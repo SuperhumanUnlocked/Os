@@ -144,8 +144,7 @@ class LimitsModel(BaseModel):
 
 
 class TurnDegenerationModel(BaseModel):
-    max_identical_calls: int = 3
-    max_consecutive_errors: int = 3
+    max_identical_signature: int = 3
     max_empty_turns: int = 2
 
 
@@ -211,8 +210,7 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
             reason_map=dict(req.governance_bundle.loop_policy.reason_map),
             failure_class_actions=dict(req.governance_bundle.loop_policy.failure_class_actions),
             turn_degeneration=TurnDegeneration(
-                max_identical_calls=req.governance_bundle.loop_policy.turn_degeneration.max_identical_calls,
-                max_consecutive_errors=req.governance_bundle.loop_policy.turn_degeneration.max_consecutive_errors,
+                max_identical_signature=req.governance_bundle.loop_policy.turn_degeneration.max_identical_signature,
                 max_empty_turns=req.governance_bundle.loop_policy.turn_degeneration.max_empty_turns,
             ),
         ),

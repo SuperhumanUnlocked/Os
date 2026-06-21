@@ -209,6 +209,25 @@ def test_task_terminal_stops_immediately():
     assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
 
 
+@pytest.mark.parametrize("fc", [
+    FailureClass.OPERATOR_REJECTED.value,
+    FailureClass.OWNERSHIP_VIOLATION.value,
+])
+def test_reject_family_stops_immediately(fc):
+    """Reject-family and ownership_violation are task-terminal: loop control
+    short-circuits to TASK_TERMINAL_DENIAL with no budget counting, even though
+    these classes are deliberately absent from failure_class_actions (AP-5)."""
+    state = LoopControlState.from_policy(_full_policy())
+    d = state.record_tool_result(
+        failure_class=fc,
+        terminal_scope=TerminalScope.TASK.value,
+        call_signature="write(/x)", is_success=False,
+    )
+    assert d.should_abort
+    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
+    assert d.failure_class == fc
+
+
 def test_untyped_error_is_ignored():
     """An error without a failure_class (raw timeout / bad JSON args) is left to
     the legacy tracker — loop control does not abort on it."""
@@ -234,3 +253,7 @@ def test_real_worker_policy_is_complete_and_valid():
     fca = data["worker_policy"]["loop_policy"]["failure_class_actions"]
     state = LoopControlState.from_policy(fca)  # raises if incomplete/malformed
     assert state._enabled is True
+    # AP-5 write-domain budgets ship in the real policy.
+    assert state._actions["write_failed"].budget_kind == "same_call_signature"
+    assert state._actions["write_failed"].budget_n == 2
+    assert state._actions["write_integrity_error"].budget_n == 3

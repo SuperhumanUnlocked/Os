@@ -39,6 +39,7 @@ from Gepetto.EC.workerbee.result_envelope import (
 from Gepetto.EC.workerbee.tool_decode import (
     DecodedFailure,
     decode_tool_failure,
+    decoded_from_class,
     maybe_emit_pre_epoptis_audit,
 )
 
@@ -196,3 +197,71 @@ def test_no_override_uses_base():
     base = decode_tool_failure(403, {"reason": "invalid_path: x"})
     empty = decode_tool_failure(403, {"reason": "invalid_path: x"}, reason_map_override={})
     assert base.failure_class == empty.failure_class == FailureClass.INVALID_PATH.value
+
+
+# ============================================================================
+# Write-domain Hub tokens (AP-5) — pending-poll failed path
+# ============================================================================
+
+
+@pytest.mark.parametrize("hub_class,exp_class,exp_outcome,exp_scope", [
+    # coarse Hub bucket + sync grab-bag both home to write_failed
+    ("domain", "write_failed", "error", "call"),
+    ("operation_failed", "write_failed", "error", "call"),
+    ("integrity", "write_integrity_error", "error", "call"),
+    # already valid members -> verbatim
+    ("ownership_violation", "ownership_violation", "rejected", "task"),
+    ("s1_unavailable", "s1_unavailable", "error", "none"),
+])
+def test_decode_write_domain_hub_tokens(hub_class, exp_class, exp_outcome, exp_scope):
+    decoded = decode_tool_failure(200, {"failure_class": hub_class, "reason": "x"})
+    assert decoded.failure_class == exp_class
+    assert decoded.outcome == exp_outcome
+    assert decoded.terminal_scope == exp_scope
+
+
+@pytest.mark.parametrize("reason,exp_class", [
+    ("path_validation_error", FailureClass.PATH_VALIDATION_ERROR.value),
+    ("is_directory", FailureClass.IS_DIRECTORY.value),
+    ("not_a_directory", FailureClass.NOT_A_DIRECTORY.value),
+])
+def test_decode_sync_write_denied_reasons(reason, exp_class):
+    """Sync auto-write races surface as denied + a reason-only body; the
+    code-level reason_map now types them instead of collapsing to UNKNOWN."""
+    decoded = decode_tool_failure(403, {"status": "denied", "reason": reason})
+    assert decoded.failure_class == exp_class
+    assert decoded.outcome == Outcome.ERROR.value
+    assert decoded.terminal_scope == TerminalScope.CALL.value
+
+
+# ============================================================================
+# decoded_from_class — body-less path parity (AP-5)
+# ============================================================================
+
+
+@pytest.mark.parametrize("fc", [
+    FailureClass.UNKNOWN_TOOL.value,
+    FailureClass.TOOL_TIMEOUT.value,
+    FailureClass.INVALID_JSON.value,
+    FailureClass.S1_UNAVAILABLE.value,
+    FailureClass.UNKNOWN.value,
+])
+def test_decoded_from_class_projects_canonically(fc):
+    d = decoded_from_class(fc)
+    assert d.failure_class == fc
+    assert d.outcome == canonical_outcome(fc)
+    assert d.terminal_scope == canonical_terminal_scope(fc)
+
+
+def test_decoded_from_class_unknown_class_is_unknown():
+    d = decoded_from_class("not_a_real_class")
+    assert d.failure_class == FailureClass.UNKNOWN.value
+
+
+def test_decoded_from_class_parity_with_wire():
+    """A body-less code path and a wire path yield identical typing for the
+    same class (single SSOT)."""
+    wire = decode_tool_failure(503, {"failure_class": "s1_unavailable"})
+    codeside = decoded_from_class(FailureClass.S1_UNAVAILABLE.value)
+    assert (wire.failure_class, wire.outcome, wire.terminal_scope) == \
+           (codeside.failure_class, codeside.outcome, codeside.terminal_scope)

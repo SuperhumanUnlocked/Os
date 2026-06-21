@@ -93,6 +93,10 @@ _REASON_MAP: dict[str, str] = {
     "file_not_found": FailureClass.FILE_NOT_FOUND.value,
     "invalid_path": FailureClass.INVALID_PATH.value,
     "workspace_root_invalid": FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
+    # Write-side denied wire tokens (sync auto-write races; reason-only body).
+    "path_validation_error": FailureClass.PATH_VALIDATION_ERROR.value,
+    "is_directory": FailureClass.IS_DIRECTORY.value,
+    "not_a_directory": FailureClass.NOT_A_DIRECTORY.value,
 }
 
 # Error-branch failure_class tokens that S1/M2 emit verbatim but the closed
@@ -106,6 +110,13 @@ _REASON_MAP: dict[str, str] = {
 _FAILURE_CLASS_MAP: dict[str, str] = {
     "edit_invalid": FailureClass.PATH_VALIDATION_ERROR.value,
     "edit_validation_failed": FailureClass.PATH_VALIDATION_ERROR.value,
+    # Write-domain: the Hub coarse bucket (pending poll) and the router/executor
+    # operation_failed grab-bag (sync error wire) both home to write_failed;
+    # target-drift integrity is its own member. ownership_violation and
+    # s1_unavailable already match FailureClass members and pass verbatim.
+    "domain": FailureClass.WRITE_FAILED.value,
+    "operation_failed": FailureClass.WRITE_FAILED.value,
+    "integrity": FailureClass.WRITE_INTEGRITY_ERROR.value,
 }
 
 # Operator/model-facing guidance per class: state the real cause and the
@@ -117,6 +128,15 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.FILE_NOT_FOUND.value:
         "No file exists at that path. Check the path or list the directory "
         "before reading.",
+    FailureClass.WRITE_FAILED.value:
+        "The write operation failed and the resulting file state is uncertain. "
+        "Verify the target before retrying; do not blindly re-submit.",
+    FailureClass.WRITE_INTEGRITY_ERROR.value:
+        "The target changed since the request was made. Re-read the file, then "
+        "retry with a fresh request.",
+    FailureClass.OWNERSHIP_VIOLATION.value:
+        "This request belongs to a different session and cannot be acted on. "
+        "Stop and report; do not retry.",
     FailureClass.INVALID_PATH.value:
         "The path is malformed. Provide a valid relative path inside the "
         "workspace.",
@@ -202,6 +222,23 @@ def decode_tool_failure(
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
         remediation=_REMEDIATION.get(failure_class),
+    )
+
+
+def decoded_from_class(failure_class: str) -> DecodedFailure:
+    """Build a DecodedFailure for a code-side failure that has no wire body to
+    decode -- a local timeout, an unknown tool, an invalid-JSON arg, or a
+    poll-state anomaly. The caller names the failure_class constant directly;
+    outcome / terminal_scope / remediation come from the same SSOT projections
+    as decode_tool_failure, so a body-less path and a wire path yield identical
+    typed results for the same class. An unrecognized class collapses to UNKNOWN
+    (fail-closed), never a silent pass."""
+    fc = failure_class if failure_class in _VALID_FAILURE_CLASSES else FailureClass.UNKNOWN.value
+    return DecodedFailure(
+        failure_class=fc,
+        outcome=canonical_outcome(fc),
+        terminal_scope=canonical_terminal_scope(fc),
+        remediation=_REMEDIATION.get(fc),
     )
 
 

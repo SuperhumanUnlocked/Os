@@ -45,7 +45,7 @@ never decides what a budget means, only N and the retry mechanic.
 
 terminal_scope ordering (caller contract): task-terminal results stop the task
 immediately (turn 1, no budget counting); call/none results go through the
-budgets; only then does the legacy StagnationTracker run.
+budgets; only then does the turn-degeneration tracker run.
 
 retry: the governed retry directive is parsed and validated here (a malformed
 retry.kind fails config load) and carried on FailureClassAction, but server-side
@@ -185,7 +185,7 @@ class LoopControlState:
     @classmethod
     def from_policy(cls, failure_class_actions: dict | None) -> "LoopControlState":
         """Build from the governed failure_class_actions. An empty/absent policy
-        disables semantic control (legacy StagnationTracker-only behavior — the
+        disables semantic control (turn-degeneration-tracker-only behavior — the
         pre-AP-4 status quo); a non-empty policy is validated for completeness
         and enables full enforcement."""
         if not failure_class_actions:

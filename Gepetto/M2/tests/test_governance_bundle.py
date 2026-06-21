@@ -103,8 +103,7 @@ WORKER_POLICY = {
             },
         },
         "turn_degeneration": {
-            "max_identical_calls": 3,
-            "max_consecutive_errors": 3,
+            "max_identical_signature": 3,
             "max_empty_turns": 2,
         },
     },
@@ -171,8 +170,7 @@ class TestEvaluateLoopPolicy:
         assert lp["reason_map"] == {}
         assert lp["failure_class_actions"] == {}
         assert lp["turn_degeneration"] == {
-            "max_identical_calls": 3,
-            "max_consecutive_errors": 3,
+            "max_identical_signature": 3,
             "max_empty_turns": 2,
         }
 
@@ -254,7 +252,6 @@ class TestAssembleBundle:
         assert lp["reason_map"] == {"path_escapes_root": "workspace_boundary_violation"}
         assert lp["failure_class_actions"]["workspace_boundary_violation"]["budget"] == 2
         assert lp["turn_degeneration"] == {
-            "max_identical_calls": 3,
-            "max_consecutive_errors": 3,
+            "max_identical_signature": 3,
             "max_empty_turns": 2,
         }

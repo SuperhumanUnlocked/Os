@@ -105,7 +105,7 @@ def evaluate_loop_policy(worker_policy: dict[str, Any]) -> dict[str, Any]:
         (tool_decode._REASON_MAP).
       - failure_class_actions: failure_class -> {retry, budget}. Transported
         now, consumed in AP-4; passed through opaque.
-      - turn_degeneration: StagnationTracker thresholds.
+      - turn_degeneration: TurnDegenerationTracker thresholds.
 
     Returns a plain dict ready to drop into the governance bundle (MK owns the
     values; M2 reads only). Sane defaults match the worker contract so an
@@ -123,8 +123,7 @@ def evaluate_loop_policy(worker_policy: dict[str, Any]) -> dict[str, Any]:
         "reason_map": dict(lp.get("reason_map") or {}),
         "failure_class_actions": dict(lp.get("failure_class_actions") or {}),
         "turn_degeneration": {
-            "max_identical_calls": td.get("max_identical_calls", 3),
-            "max_consecutive_errors": td.get("max_consecutive_errors", 3),
+            "max_identical_signature": td.get("max_identical_signature", 3),
             "max_empty_turns": td.get("max_empty_turns", 2),
         },
     }

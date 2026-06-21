@@ -479,6 +479,7 @@ def test_failure_class_closed_set():
         "client_root_changed",
         "client_root_unverifiable",
         "rejected_workspace_change",
+        "ownership_violation",
         "workspace_boundary_violation",
         "file_not_found",
         "path_validation_error",
@@ -488,6 +489,8 @@ def test_failure_class_closed_set():
         "unsupported_action",
         "unknown_tool",
         "invalid_json",
+        "write_failed",
+        "write_integrity_error",
         "s1_unavailable",
         "hub_unavailable",
         "limits_unavailable",
@@ -631,6 +634,25 @@ def test_make_rejected_sets_outcome():
     env = make_rejected_envelope(trace_ref="toolcall-0008", message="nope")
     assert env.status == "rejected"
     assert env.outcome == Outcome.REJECTED.value
+    # AP-5: a rejection is now task-terminal so loop control short-circuits it.
+    assert env.terminal_scope == TerminalScope.TASK.value
+    assert env.failure_class == FailureClass.OPERATOR_REJECTED.value
+    assert env.remediation == "nope"
+
+
+def test_make_rejected_reason_token_routes_to_reject_family():
+    env = make_rejected_envelope(
+        trace_ref="tc-1", message="m", reason_token="client_root_changed",
+    )
+    assert env.failure_class == FailureClass.CLIENT_ROOT_CHANGED.value
+    assert env.terminal_scope == TerminalScope.TASK.value
+    assert env.outcome == Outcome.REJECTED.value
+
+
+def test_make_rejected_unknown_token_falls_back_to_operator_rejected():
+    env = make_rejected_envelope(trace_ref="tc-2", message="m", reason_token="not_a_reject")
+    assert env.failure_class == FailureClass.OPERATOR_REJECTED.value
+    assert env.terminal_scope == TerminalScope.TASK.value
 
 
 def test_make_error_leaves_outcome_unset():
@@ -654,6 +676,10 @@ def test_canonical_terminal_scope_projection():
         (FailureClass.UNKNOWN, TerminalScope.CALL),
         (FailureClass.S1_UNAVAILABLE, TerminalScope.NONE),
         (FailureClass.TOOL_TIMEOUT, TerminalScope.NONE),
+        # AP-5 write-domain members
+        (FailureClass.WRITE_FAILED, TerminalScope.CALL),
+        (FailureClass.WRITE_INTEGRITY_ERROR, TerminalScope.CALL),
+        (FailureClass.OWNERSHIP_VIOLATION, TerminalScope.TASK),
     ]
     for fc, expected in cases:
         assert canonical_terminal_scope(fc.value) == expected.value
@@ -665,3 +691,11 @@ def test_canonical_terminal_scope_covers_every_failure_class():
     }
     for fc in FailureClass:
         assert canonical_terminal_scope(fc.value) in valid
+
+
+def test_canonical_outcome_write_domain_members():
+    # AP-5: write_failed/write_integrity_error are error/call; ownership_violation
+    # is a task-terminal rejection.
+    assert canonical_outcome(FailureClass.WRITE_FAILED.value) == Outcome.ERROR.value
+    assert canonical_outcome(FailureClass.WRITE_INTEGRITY_ERROR.value) == Outcome.ERROR.value
+    assert canonical_outcome(FailureClass.OWNERSHIP_VIOLATION.value) == Outcome.REJECTED.value

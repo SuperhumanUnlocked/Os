@@ -64,6 +64,12 @@ worker_policy:
       unsupported_action:    {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
       unknown_tool:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
       invalid_json:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      # write-domain -- same_call_signature (double-apply protection: identical
+      # re-submits are capped, a corrected different write still runs). write_failed
+      # carries no auto-retry (uncertain target state -> verify first); integrity
+      # allows retry after a re-read.
+      write_failed:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 2}}
+      write_integrity_error: {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       # transient family -- transient
       s1_unavailable:        {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       hub_unavailable:       {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
@@ -72,13 +78,12 @@ worker_policy:
       tool_timeout:          {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
       # sentinel -- compat alarm (single corrective attempt, then stop)
       unknown:               {retry: {allowed: false, kind: none}, budget: {kind: same_failure_class, n: 1}}
-    # Non-semantic degeneration thresholds, fed straight to StagnationTracker.
-    # max_consecutive_errors is transported here while the tracker is the
-    # authority; it retires together with the tracker in AP-5 (replaced by
-    # the semantic same_failure_class_budget).
+    # Non-semantic degeneration thresholds, fed to the TurnDegenerationTracker.
+    # max_identical_signature caps identical *successful* calls (model hanging on
+    # the same read); max_empty_turns caps no-tool no-answer turns. Error
+    # repetition is owned by the semantic loop-control budgets above, not here.
     turn_degeneration:
-      max_identical_calls: 3
-      max_consecutive_errors: 3
+      max_identical_signature: 3
       max_empty_turns: 2
 
   # --- Execution Bounds ---

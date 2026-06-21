@@ -151,6 +151,7 @@ class FailureClass(str, Enum):
     CLIENT_ROOT_CHANGED = "client_root_changed"
     CLIENT_ROOT_UNVERIFIABLE = "client_root_unverifiable"
     REJECTED_WORKSPACE_CHANGE = "rejected_workspace_change"
+    OWNERSHIP_VIOLATION = "ownership_violation"
     # Boundary -- outcome=denied, terminal_scope=call
     WORKSPACE_BOUNDARY_VIOLATION = "workspace_boundary_violation"
     # Not-found, in-root -- outcome=error
@@ -163,6 +164,11 @@ class FailureClass(str, Enum):
     UNSUPPORTED_ACTION = "unsupported_action"
     UNKNOWN_TOOL = "unknown_tool"
     INVALID_JSON = "invalid_json"
+    # Write-domain -- outcome=error, terminal_scope=call. Homes both the
+    # pending-poll Hub coarse bucket (domain) and the sync operation_failed
+    # grab-bag under write_failed; integrity (target drift) is its own member.
+    WRITE_FAILED = "write_failed"
+    WRITE_INTEGRITY_ERROR = "write_integrity_error"
     # Transient -- outcome=error, terminal_scope=none
     S1_UNAVAILABLE = "s1_unavailable"
     HUB_UNAVAILABLE = "hub_unavailable"
@@ -178,6 +184,7 @@ _REJECTED_CLASSES: frozenset[str] = frozenset({
     FailureClass.CLIENT_ROOT_CHANGED.value,
     FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
     FailureClass.REJECTED_WORKSPACE_CHANGE.value,
+    FailureClass.OWNERSHIP_VIOLATION.value,
 })
 
 
@@ -346,14 +353,29 @@ def make_error_envelope(
     )
 
 
-def make_rejected_envelope(trace_ref: str, message: str) -> ToolResultEnvelope:
-    """Governance-decision envelope: operator-rejected write. Terminal, not an
-    error — excluded from stagnation, surfaced to the LLM as a final outcome."""
+def make_rejected_envelope(
+    trace_ref: str,
+    message: str,
+    reason_token: str | None = None,
+) -> ToolResultEnvelope:
+    """Governance-decision envelope: operator/workspace rejection. Terminal at
+    task scope -- loop control short-circuits to TASK_TERMINAL_DENIAL with no
+    extra LLM turn. reason_token carries the reject-family failure_class
+    verbatim (the poll reason IS the class string); an unknown/absent token
+    falls back to the generic operator_rejected. message doubles as the
+    model-facing remediation."""
+    failure_class = (
+        reason_token if reason_token in _REJECTED_CLASSES
+        else FailureClass.OPERATOR_REJECTED.value
+    )
     return ToolResultEnvelope(
         status="rejected",
         trace_ref=trace_ref,
         message=message,
         outcome=Outcome.REJECTED.value,
+        failure_class=failure_class,
+        terminal_scope=TerminalScope.TASK.value,
+        remediation=message,
     )
 
 
@@ -391,12 +413,12 @@ class Limits:
 
 @dataclass(frozen=True)
 class TurnDegeneration:
-    """Non-semantic loop-degeneration thresholds (§3.4). Fed straight to the
-    StagnationTracker. max_consecutive_errors is transported while the tracker
-    is the authority; it retires with the tracker in AP-5 (replaced by the
-    semantic same_failure_class_budget)."""
-    max_identical_calls: int = 3
-    max_consecutive_errors: int = 3
+    """Non-semantic loop-degeneration thresholds (§3.4), fed to the
+    TurnDegenerationTracker. max_identical_signature caps identical *successful*
+    calls (the model hanging on the same read); max_empty_turns caps turns with
+    no tool call and no answer. Error repetition is owned by the semantic
+    loop-control budgets (failure_class_actions), not here -- zero overlap."""
+    max_identical_signature: int = 3
     max_empty_turns: int = 2
 
 
@@ -408,7 +430,7 @@ class LoopPolicy:
         tool_decode._REASON_MAP base (consumed by the decode layer).
       - failure_class_actions: failure_class -> {retry, budget}; transported
         here, consumed in AP-4 (kept opaque until the consumer types it).
-      - turn_degeneration: StagnationTracker thresholds.
+      - turn_degeneration: TurnDegenerationTracker thresholds.
     """
     reason_map: dict[str, str] = field(default_factory=dict)
     failure_class_actions: dict[str, Any] = field(default_factory=dict)
