@@ -61,7 +61,7 @@ Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Mod
 Governte `worker_policy.yaml`, über AP-3s unified Bundle-Transport zu S5:
 
 1. `reason_map` — governter Override/Erweiterung der Code-Basis-Tabelle (§3.2): S1-`reason`-String → `failure_class`, sodass Ops neue Gründe ohne Redeploy mappt (Basis der bekannten Reasons lebt als Code-Tabelle)
-2. `failure_class_actions` — `failure_class` → `{terminal_scope, retry, budget}`
+2. `failure_class_actions` — `failure_class` → `{retry, budget}` (`terminal_scope` ist statische §3.5-Projektion, §3.2 — strukturell, **kein** governance-Knopf; das Tuning „wie streng" lebt im `budget`)
 3. `turn_degeneration` — `max_empty_turns`, `max_identical_signature` (nicht-semantische Checks; **`empty_turns` ist kein `failure_class`-Event** und gehört bewusst in eine eigene Sektion, nicht in die Tabelle)
 
 **Drei Budgets**, gekapselt in *einem in-memory* `LoopControlState`-Objekt pro Task (Kohäsion + Testbarkeit, **keine** Serialisierung/Persistenz bis ein konkreter Konsument existiert — σ-Pivot):
