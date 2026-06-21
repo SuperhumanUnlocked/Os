@@ -140,6 +140,21 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ---
 
+## Active & Planned
+
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie:*
+
+| # | BL | Rolle |
+|---|----|----|
+| 1 | BL-064 | M² /execute Response Contract — **nächstes WP, noch nicht gestartet**; adoptiert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5), reine Adoption (M). |
+| 2 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
+
+*Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser zwei** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
+
+Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
+
+---
+
 ## 3. Repo Map & Golden Paths
 
 ### Two Repositories
@@ -354,22 +369,6 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ---
 
 ## 6. Current Ops
-
-**Strategic Sequence (BL-05W closed 2026-06-10 — Session-Store Hygiene done, C5 dropped; BL-072 closed 2026-06-09 — Write-Pipeline Consolidation Cluster komplett: 060 → 071 → 072 gemerged):**
-
-*Aktiv-Sequenz (festgelegt 2026-06-19) — Envelope/Response-Contract-Linie:*
-
-| # | BL | Rolle |
-|---|----|----|
-| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — ACTIVE WP (`feature/bl-075`, Triangle-approved 2026-06-20); behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
-| 2 | BL-064 | M² /execute Response Contract — adoptiert das Envelope-Muster an der zweiten Boundary (M²→S2/S5); reine Adoption (M). |
-| 3 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus 1 (Reject-Wortlaut, Protokoll-Doku); größtes der drei, daher zuletzt. |
-
-*Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser drei** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Das Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; die technischen Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) stehen in den jeweiligen Cards.
-
-Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
-
-**Active WP:** **BL-075** — Tool-Result Envelope & Governed Loop Control. Branch `feature/bl-075` offen; Concept `workspace/BL-075_Tool-Result_Envelope.md` (Triangle-approved 2026-06-20). Umsetzung AP-0..AP-8 (Replace-End-State, Governance-Gap-Fix = AP-3, B-Impact-IST = AP-7).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
