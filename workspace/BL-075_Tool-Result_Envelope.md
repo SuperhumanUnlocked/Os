@@ -1,12 +1,14 @@
 # BL-075 — Tool-Result Envelope & Governed Loop Control
 
-**Concept Version:** 1.1 — Triangle-approved (2 Runden: ChatGPT + Gemini, beide Go), persistiert 2026-06-20 (aus Draft v0.3); v1.1 = AP-1-IST-Refinement (kein Re-Review)
+**Concept Version:** 1.2 — Triangle-approved (2 Runden: ChatGPT + Gemini, beide Go), persistiert 2026-06-20 (aus Draft v0.3); v1.1/v1.2 = AP-1-IST-Refinement (kein Re-Review)
 **Date:** 2026-06-20
 **Author:** Claude (IST + Draft)
 **Type:** ARCH · Scope CROSS · Size L · Triangle-Pflicht: erfüllt
 **Envelope-Linie:** bestehender `routed_results`-Vertrag → **BL-075** → BL-064. Läuft **vor** BL-026.
 
 **v1.1-Refinement (AP-1-IST, 2026-06-20):** AP-1 auf reine Worker-Vertrags-Typen in `result_envelope.py` reduziert. IST-Befund: `failure_class`+`reason` sind auf `routed_results` schon First-Class; `terminal_scope` ist worker-policy-abgeleitet (gehört nicht zu S1/M²); der Worker leitet `failure_class` aus dem bereits vorhandenen `reason`-Token via data-driven `reason_map` ab → **kein S1-/`routed_results`-Eingriff in BL-075**. AP-7 zu **S1-Contract-Cleanup-IST** geschärft (zwei benannte Items), damit der S1-Wire nicht vergessen wird.
+
+**v1.2-Präzisierung (AP-1-Vertragsentscheidungen, 2026-06-21):** Drei Feldentscheidungen gegen den Concept-Buchstaben festgelegt (Triangle-Input ChatGPT): (1) Boundary = **ein** kanonischer Member `WORKSPACE_BOUNDARY_VIOLATION`; Wire-Varianten in AP-2 via `reason_map` gemappt (verhindert Budget-Bypass eine Etage tiefer). (2) Legacy `status` bleibt 3-wertig; das neue 4-wertige `outcome` (`success`/`denied`/`error`/`rejected`) wird in AP-1 **additiv** eingeführt, derivations-gekoppelt an `failure_class` (kein frei setzbares Feld). (3) `RetryPolicy.reason` = `str`, kein `RetryReason`-Enum bis ein Konsument darauf schaltet. §3.1/§3.3/§3.5/§5/§6 entsprechend geschärft.
 
 ---
 
@@ -44,7 +46,7 @@ Das Tool-Ergebnis, das der lokale Worker-LLM pro Turn sieht, ist heute informell
 ### 3.1 Typisierter Vertrag (Envelope-Erweiterung)
 `outcome` (success/denied/error/rejected) · `failure_class` (geschlossenes Enum) · `terminal_scope` (none/call/task) · `retry` (§3.3) · `remediation` · `schema_version` · `trace_ref`.
 
-**Invarianten by-construction:** Die Taxonomie-Tabelle (§3.5) ist Single Source. Envelope-Konstruktion leitet `terminal_scope` **und** `retry` aus der Klasse ab — widersprüchliche Zustände (`task` + `retry.allowed=true`) sind nicht konstruierbar. Keine Konventions-Invariante, die brechen kann.
+**Invarianten by-construction:** Die Taxonomie-Tabelle (§3.5) ist Single Source. Envelope-Konstruktion leitet `outcome`, `terminal_scope` **und** `retry` aus der `failure_class` ab — widersprüchliche Zustände (`task` + `retry.allowed=true`, oder `outcome` ≠ kanonisches Outcome der Klasse) sind nicht konstruierbar. `outcome` ist **kein frei setzbares Feld**: der Success-Pfad setzt `outcome=success` direkt, Fehler-Pfade leiten es aus der Klasse ab. Legacy `status` (3-wertig `success`/`error`/`rejected`) bleibt unberührt. Keine Konventions-Invariante, die brechen kann.
 
 ### 3.2 Single Anti-Corruption-Decode-Layer (AP-2)
 Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Modell-Projektion, Loop-Controller, Audit konsumieren das typisierte Objekt. **Data-driven:** das `reason → failure_class → terminal_scope/budget`-Mapping lebt in `worker_policy.yaml` (§3.4), nicht in ACL-Python. Der ACL bleibt dumm/data-driven; Ops mappt neue S1-Gründe ohne S5-Redeploy.
@@ -52,7 +54,7 @@ Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Mod
 **Unknown-Fallback:** unbekannte Wire-Klasse → Sentinel `UNKNOWN`, behandelt als **Kompatibilitäts-Alarm** (§3.5), Audit feuert, kein Crash.
 
 ### 3.3 `retry`-Schema
-`allowed: bool` · `kind: none|immediate|backoff|after_operator_action` · `max_attempts: int|null` · `backoff_ms: int|null` · `reason: enum`.
+`allowed: bool` · `kind: none|immediate|backoff|after_operator_action` · `max_attempts: int|null` · `backoff_ms: int|null` · `reason: str` (kein `RetryReason`-Enum bis ein Konsument darauf schaltet; Maschinensteuerung läuft ausschließlich über `failure_class`+`terminal_scope`+Policy).
 `after_operator_action` ist **projektions-deskriptiv** (für Modell/User-Anzeige) — es hält den Worker-Loop **nie** am Leben. Der einzige sanktionierte Wait-State ist das bestehende Pending-Confirmation-202-Poll-Protokoll.
 
 ### 3.4 Governed Loop Control — eine Fläche, drei Sektionen
@@ -77,7 +79,7 @@ Abbruch: `TERMINAL_DENIAL_LOOP`. Der semantische Controller liest alle drei Sekt
 | failure_class | outcome | terminal_scope | Budget |
 |---|---|---|---|
 | `operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change` | **`rejected`** | `task` | — (sofort Stopp) |
-| `workspace_boundary_violation` / `outside_client_root` | `denied` | `call` | N=2, success-resilient |
+| `workspace_boundary_violation` (kanonisch; Wire-Varianten `outside_client_root` / prefixed `workspace_boundary_violation: …` → AP-2 `reason_map`) | `denied` | `call` | N=2, success-resilient |
 | `file_not_found` (in-root) | eigene Domänenklasse (Option C, via `reason_map`) | `call` | N=3 |
 | `path_validation_error`, `invalid_path`, `not_a_directory`, `is_directory`, `unsupported_action`, `unknown_tool`, `invalid_json` | `error` | `call` | N=3 |
 | `s1_unavailable`, `hub_unavailable`, `limits_unavailable`, `hash_unavailable`, `tool_timeout` | `error` | `none` | `transient_retry_budget` |
@@ -112,7 +114,7 @@ Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Fu
 | AP | Inhalt |
 |----|--------|
 | **AP-0** | Branch `feature/bl-075` |
-| **AP-1** | Typisierter Vertrag **nur in `result_envelope.py`**: closed Enums (`FailureClass` inkl. `UNKNOWN`, `TerminalScope`), `RetryPolicy`-DTO, `ToolResultEnvelope` um `failure_class`/`terminal_scope`/`retry`/`remediation`/`schema_version` erweitert, `__post_init__`-Invariante (`task` ⇒ kein Retry). **Kein S1-/`routed_results`-Eingriff** (failure_class+reason dort schon First-Class; terminal_scope worker-only). |
+| **AP-1** | Typisierter Vertrag **nur in `result_envelope.py`**: closed Enums (`FailureClass` inkl. `UNKNOWN`, `Outcome`, `TerminalScope`, `RetryKind`), `RetryPolicy`-DTO, `ToolResultEnvelope` um `outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`/`schema_version` erweitert (Legacy `status` 3-wertig unberührt; `outcome` derivations-gekoppelt an `failure_class`), `__post_init__`-Invariante (`task` ⇒ kein aktiver Retry; `outcome` konsistent zur Klasse). **Kein S1-/`routed_results`-Eingriff** (failure_class+reason dort schon First-Class; terminal_scope worker-only). |
 | **AP-2** | Anti-Corruption-Decode-Layer (testbare Einheit, data-driven `reason_map` aus dem vorhandenen Body-`reason`, Option-C-Split, UNKNOWN-Fallback); pre-Epoptis Audit-Events; ersetzt den `TOOL_HTTP_ERROR`-Kollaps |
 | **AP-3** | Governance-Gap-Fix: unified governter Loop-Policy-Transport (YAML→M²→Bundle→S5) mit allen drei Sektionen; ersetzt hartcodierte Tracker-Defaults |
 | **AP-4** | Semantische Failure-Class-Control + drei Budgets in `LoopControlState`; Kurzschluss vor dem Degenerations-Check (BL-060-Fix, isoliert smoke-bar) |
@@ -129,7 +131,7 @@ Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Fu
 
 | File | Rolle | AP |
 |------|-------|----|
-| `Gepetto/EC/workerbee/result_envelope.py` | Envelope-Erweiterung, Enums, `RetryPolicy`, `schema_version`, by-construction-Invariante | 1 |
+| `Gepetto/EC/workerbee/result_envelope.py` | Envelope-Erweiterung (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`/`schema_version`), Enums (`FailureClass`/`Outcome`/`TerminalScope`/`RetryKind`), `RetryPolicy`-DTO, by-construction-Invariante | 1 |
 | `Gepetto/EC/workerbee/worker_loop.py` | Decode-Layer, Projektion, Loop-Control, `LoopControlState`, Tracker-Retire | 2,4,5 |
 | `Gepetto/EC/workerbee/stagnation.py` | `empty_turns`/`identical`-Migration + Tracker-Retire | 5 |
 | `Gepetto/M2/flow/routed_results.py` | **unverändert in BL-075** (`failure_class`+`reason` schon First-Class; `terminal_scope` worker-only) | — |
