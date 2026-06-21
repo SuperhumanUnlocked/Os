@@ -664,6 +664,8 @@ class AccessService:
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
         # Prevents session requests for non-existent paths.
         # Uses the canonicalised resolved_path from Step 0b — no re-resolve.
+        # file_not_found -> denied, not 404: a 404 leaks existence (anti-enumeration).
+        # write_executor returns `error` for the same miss, but only post-auth (gate passed) -> no leak; asymmetry is intentional, don't unify.
         if action in ("read_preview", "read_tail", "read_range", "edit_dry_run"):
             if not resolved_path.exists():
                 return AccessDecision(
