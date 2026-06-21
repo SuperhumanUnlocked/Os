@@ -69,6 +69,7 @@ from .result_envelope import (
     make_worker_result,
 )
 from .stagnation import StagnationTracker
+from .loop_control import LoopControlState
 from .tool_decode import decode_tool_failure, maybe_emit_pre_epoptis_audit
 from .tool_schema import (
     ALL_TOOL_NAMES,
@@ -657,6 +658,7 @@ def run_worker_task(
         max_consecutive_errors=bundle.loop_policy.turn_degeneration.max_consecutive_errors,
         max_empty_turns=bundle.loop_policy.turn_degeneration.max_empty_turns,
     )
+    loop_control = LoopControlState.from_policy(bundle.loop_policy.failure_class_actions)
 
     # Build initial messages
     messages: list[dict] = [
@@ -800,6 +802,35 @@ def run_worker_task(
 
                 # Stagnation tracking
                 stagnation.record_tool_call(tool_name, args, was_error)
+
+                # Semantic loop control (BL-060 fix) — runs BEFORE the legacy
+                # degeneration check. Aborts on an exhausted failure-class budget
+                # or a task-terminal denial; the server builds the final answer
+                # from failure_class + remediation (no extra LLM turn).
+                loop_decision = loop_control.record_tool_result(
+                    failure_class=result_dict.get("failure_class"),
+                    terminal_scope=result_dict.get("terminal_scope"),
+                    call_signature=LoopControlState.call_signature(tool_name, args),
+                    is_success=result_dict.get("status") == "success",
+                )
+                if loop_decision.should_abort:
+                    abort_error = loop_decision.detail or "terminal tool denial"
+                    remediation = result_dict.get("remediation")
+                    if remediation:
+                        abort_error = f"{abort_error}. {remediation}"
+                    logger.warning("Loop control abort: %s", abort_error)
+                    return make_worker_result(
+                        request=request, task_id=task_id,
+                        termination=Termination(loop_decision.termination),
+                        total_turns=turn, total_tool_calls=total_tool_calls,
+                        start_time=start_time,
+                        messages_tokens=estimate_tokens(messages),
+                        tool_call_log=tool_call_log,
+                        think_block_count=think_block_count,
+                        think_block_chars_total=think_block_chars_total,
+                        error=abort_error,
+                        think_blocks=think_blocks_debug if debug_think_blocks else None,
+                    )
 
                 # Write-ops counter (INV-2)
                 if result_dict.get("status") == "success" and tool_name in WRITE_TOOL_NAMES:

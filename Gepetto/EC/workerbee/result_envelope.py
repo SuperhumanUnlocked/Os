@@ -63,6 +63,9 @@ class Termination(str, Enum):
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     FINISH_LENGTH = "finish_length"
     WRITE_LIMIT_EXCEEDED = "write_limit_exceeded"
+    # BL-075 AP-4 — semantic loop control
+    TERMINAL_DENIAL_LOOP = "terminal_denial_loop"  # budget exhausted (BL-060 fix)
+    TASK_TERMINAL_DENIAL = "task_terminal_denial"  # terminal_scope=task, turn-1 stop
 
 
 # ============================================================================

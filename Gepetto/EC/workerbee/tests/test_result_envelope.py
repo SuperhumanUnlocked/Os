@@ -365,6 +365,7 @@ class TestTerminationEnum:
             "final_answer", "max_turns", "context_limit", "stagnation",
             "llm_error", "preflight_failed", "context_budget_mismatch",
             "finish_length", "write_limit_exceeded",
+            "terminal_denial_loop", "task_terminal_denial",
         }
         actual = {t.value for t in Termination}
         assert actual == expected
