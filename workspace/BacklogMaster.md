@@ -643,6 +643,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Profile-Generator und Container-Tooling (BL-050)
   - Implementation der gefundenen Optimierungen — das sind Folge-BLs
 
+- **Andock BL-075 (2026-06-21):** Der `/ops/pending/{id}`-Poll-Response (S1-Tooling-Endpoint) flacht die feine `(failure_class, reason_code)`-Achse des `write_executor` auf coarse `failure_class="domain"` — `reason_code` ist heute router-only und erreicht den Worker-Poll nicht (`mark_failed` schreibt es nicht; `reason_code` grep nur in `write_executor.py` + Tests). Folge: BL-075 typisiert Write-Domain-Fehler am Worker nur grob (`write_failed`-Bridge, error/call/same_call_signature N=2), statt die feinen bestehenden kanonischen Member (`path_validation_error`/`file_not_found`) wiederzuverwenden. Response-Shape-Fix: `reason_code` auf den Pending-Record/Poll-Body surfacen. Verwandt mit BL-075-AP-7 (S1-Contract-Cleanup-IST) und Konsument BL-026 (feinere Taxonomie → per-`failure_class`-Budgets).
 
 ---
 
@@ -711,3 +712,4 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** `routed_results.py`-Vertrag existiert (BL-070/071/072 merged). Läuft **vor** BL-026. Envelope-Linie: bestehender Vertrag → BL-075 → BL-064.
 - **Triangle-Pflicht:** ja (AP-Concept) — typisierter Vertrag über die S1↔S5-Boundary + governed Policy; Owner-erweiternde Entscheidung, die BL-064 als Muster adoptiert.
 - **Why READY:** IST code-bestätigt, Trennlinie scharf, Vertrags-Grundform existiert. Concept-Pass entscheidet Envelope-Form + Policy-Schema.
+- **Residual (vertagt, in AP-4/AP-5 dokumentiert):** (1) `RetryPolicy`-Server-Backoff-Ausführung ist geparst/validiert/auf `FailureClassAction` getragen, aber **nicht ausgeführt** — die Budgets cappen Loops allein (σ-Pivot: kein Konsument für aktive Retries). `retry.allowed/kind/backoff_ms` liegen bereit. Folge-Schritt in der Loop-Control-Domäne, kein Closure-Blocker. (2) Write-Domain wird am Worker grob via `write_failed`-Bridge typisiert; der saubere End-State (feine kanonische Member) braucht `reason_code` auf dem Poll-Response → bei **BL-069** angedockt. (3) Label-Stretch `workspace_root_invalid`→`CLIENT_ROOT_UNVERIFIABLE` / `edit_invalid`→`PATH_VALIDATION_ERROR`: Approximationen, im Code kommentiert (kein Backlog-Eintrag — Pragmatik-Gate).
