@@ -107,6 +107,101 @@ class ProcessingStage(str, Enum):
 
 
 # ============================================================================
+# Tool Result Taxonomy (typed contract)
+# ============================================================================
+
+
+class Outcome(str, Enum):
+    """Coarse typed outcome of a tool call. Additive alongside the legacy
+    3-valued `status`: set directly on the success path, derived from
+    `failure_class` on failure paths."""
+    SUCCESS = "success"
+    DENIED = "denied"
+    ERROR = "error"
+    REJECTED = "rejected"
+
+
+class TerminalScope(str, Enum):
+    """How far a failure terminates execution: nothing, the single call,
+    or the whole task."""
+    NONE = "none"
+    CALL = "call"
+    TASK = "task"
+
+
+class RetryKind(str, Enum):
+    """Shape of a retry directive. after_operator_action is projection-only
+    (model/user display); it never keeps the worker loop alive."""
+    NONE = "none"
+    IMMEDIATE = "immediate"
+    BACKOFF = "backoff"
+    AFTER_OPERATOR_ACTION = "after_operator_action"
+
+
+class FailureClass(str, Enum):
+    """Closed domain taxonomy of tool failures. Wire-level reason variants
+    (e.g. outside_client_root) are mapped onto these by the decode layer --
+    one canonical member per real-world refusal, so a varied surface form
+    cannot escape a class-keyed budget."""
+    # Reject family -- outcome=rejected, terminal_scope=task
+    OPERATOR_REJECTED = "operator_rejected"
+    CLIENT_ROOT_CHANGED = "client_root_changed"
+    CLIENT_ROOT_UNVERIFIABLE = "client_root_unverifiable"
+    REJECTED_WORKSPACE_CHANGE = "rejected_workspace_change"
+    # Boundary -- outcome=denied, terminal_scope=call
+    WORKSPACE_BOUNDARY_VIOLATION = "workspace_boundary_violation"
+    # Not-found, in-root -- outcome=error
+    FILE_NOT_FOUND = "file_not_found"
+    # Error family -- outcome=error, terminal_scope=call
+    PATH_VALIDATION_ERROR = "path_validation_error"
+    INVALID_PATH = "invalid_path"
+    NOT_A_DIRECTORY = "not_a_directory"
+    IS_DIRECTORY = "is_directory"
+    UNSUPPORTED_ACTION = "unsupported_action"
+    UNKNOWN_TOOL = "unknown_tool"
+    INVALID_JSON = "invalid_json"
+    # Transient -- outcome=error, terminal_scope=none
+    S1_UNAVAILABLE = "s1_unavailable"
+    HUB_UNAVAILABLE = "hub_unavailable"
+    LIMITS_UNAVAILABLE = "limits_unavailable"
+    HASH_UNAVAILABLE = "hash_unavailable"
+    TOOL_TIMEOUT = "tool_timeout"
+    # Sentinel -- compatibility alarm (single corrective attempt, then stop)
+    UNKNOWN = "unknown"
+
+
+_REJECTED_CLASSES: frozenset[str] = frozenset({
+    FailureClass.OPERATOR_REJECTED.value,
+    FailureClass.CLIENT_ROOT_CHANGED.value,
+    FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
+    FailureClass.REJECTED_WORKSPACE_CHANGE.value,
+})
+
+
+def canonical_outcome(failure_class: str) -> str:
+    """Single-source failure_class -> outcome projection. `denied` is reserved
+    for boundary/governance refusals and `rejected` for operator/workspace-
+    change refusals; every other class resolves to `error`."""
+    if failure_class in _REJECTED_CLASSES:
+        return Outcome.REJECTED.value
+    if failure_class == FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
+        return Outcome.DENIED.value
+    return Outcome.ERROR.value
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Typed retry directive for a failed tool call. `reason` is free text;
+    no enum until a consumer switches on it -- machine control runs on
+    failure_class + terminal_scope, never on this field."""
+    allowed: bool
+    kind: str
+    max_attempts: int | None = None
+    backoff_ms: int | None = None
+    reason: str | None = None
+
+
+# ============================================================================
 # Tool Result Envelope
 # ============================================================================
 
@@ -139,6 +234,32 @@ class ToolResultEnvelope:
     error_type: str | None = None        # ToolErrorType value
     message: str | None = None           # Human-readable description
 
+    # --- Typed failure contract (failure fields set by the decode layer) ---
+    outcome: str | None = None           # Outcome value; success path set directly
+    failure_class: str | None = None     # FailureClass value (None on success)
+    terminal_scope: str | None = None    # TerminalScope value
+    retry: RetryPolicy | None = None     # Derived from failure_class
+    remediation: str | None = None       # Operator/model-facing guidance
+    schema_version: str = "1.0"          # Envelope contract version
+
+    def __post_init__(self) -> None:
+        # By-construction taxonomy invariants: a task-terminal failure carries
+        # no active retry, and a set outcome must match the canonical outcome
+        # of a set failure_class -- contradictory envelopes are unconstructible.
+        if self.terminal_scope == TerminalScope.TASK.value:
+            if self.retry is not None and self.retry.allowed:
+                raise ValueError(
+                    "terminal_scope=task forbids an active retry policy"
+                )
+        if self.failure_class is not None and self.outcome is not None:
+            expected = canonical_outcome(self.failure_class)
+            if self.outcome != expected:
+                raise ValueError(
+                    f"outcome={self.outcome!r} contradicts "
+                    f"failure_class={self.failure_class!r} "
+                    f"(canonical {expected!r})"
+                )
+
 
 def make_success_envelope(
     trace_ref: str,
@@ -169,6 +290,7 @@ def make_success_envelope(
         source_stage=None,
         compression_method=None,
         compression_model=None,
+        outcome=Outcome.SUCCESS.value,
     )
 
 
@@ -193,6 +315,7 @@ def make_rejected_envelope(trace_ref: str, message: str) -> ToolResultEnvelope:
         status="rejected",
         trace_ref=trace_ref,
         message=message,
+        outcome=Outcome.REJECTED.value,
     )
 
 

@@ -38,16 +38,24 @@ import time
 import pytest
 
 from Gepetto.EC.workerbee.result_envelope import (
+    FailureClass,
     GovernanceBundle,
     Limits,
+    Outcome,
     Permissions,
     ProfileInfo,
+    RetryKind,
+    RetryPolicy,
+    TerminalScope,
     Termination,
     ToolErrorType,
+    ToolResultEnvelope,
     WorkerErrorType,
     WorkerResult,
     WorkerTaskRequest,
+    canonical_outcome,
     make_error_envelope,
+    make_rejected_envelope,
     make_success_envelope,
     make_worker_result,
 )
@@ -441,3 +449,194 @@ class TestMakeWorkerResult:
         assert result.total_wall_clock_ms >= 1400  # at least 1.4s
         assert result.final_answer == "The answer is 42."
         assert result.error is None
+
+
+# ============================================================================
+# Typed Tool-Result Contract (failure taxonomy, retry, by-construction)
+# ============================================================================
+
+
+def test_outcome_enum_values():
+    assert {o.value for o in Outcome} == {"success", "denied", "error", "rejected"}
+
+
+def test_terminal_scope_enum_values():
+    assert {s.value for s in TerminalScope} == {"none", "call", "task"}
+
+
+def test_retry_kind_enum_values():
+    assert {k.value for k in RetryKind} == {
+        "none", "immediate", "backoff", "after_operator_action",
+    }
+
+
+def test_failure_class_closed_set():
+    # Closed taxonomy: pinning the membership guards against silent drift.
+    assert {fc.value for fc in FailureClass} == {
+        "operator_rejected",
+        "client_root_changed",
+        "client_root_unverifiable",
+        "rejected_workspace_change",
+        "workspace_boundary_violation",
+        "file_not_found",
+        "path_validation_error",
+        "invalid_path",
+        "not_a_directory",
+        "is_directory",
+        "unsupported_action",
+        "unknown_tool",
+        "invalid_json",
+        "s1_unavailable",
+        "hub_unavailable",
+        "limits_unavailable",
+        "hash_unavailable",
+        "tool_timeout",
+        "unknown",
+    }
+
+
+def test_failure_class_has_unknown_sentinel():
+    assert FailureClass.UNKNOWN.value == "unknown"
+
+
+@pytest.mark.parametrize("failure_class,expected", [
+    (FailureClass.OPERATOR_REJECTED, Outcome.REJECTED),
+    (FailureClass.CLIENT_ROOT_CHANGED, Outcome.REJECTED),
+    (FailureClass.CLIENT_ROOT_UNVERIFIABLE, Outcome.REJECTED),
+    (FailureClass.REJECTED_WORKSPACE_CHANGE, Outcome.REJECTED),
+    (FailureClass.WORKSPACE_BOUNDARY_VIOLATION, Outcome.DENIED),
+    (FailureClass.FILE_NOT_FOUND, Outcome.ERROR),
+    (FailureClass.INVALID_PATH, Outcome.ERROR),
+    (FailureClass.UNKNOWN_TOOL, Outcome.ERROR),
+    (FailureClass.S1_UNAVAILABLE, Outcome.ERROR),
+    (FailureClass.TOOL_TIMEOUT, Outcome.ERROR),
+    (FailureClass.UNKNOWN, Outcome.ERROR),
+])
+def test_canonical_outcome_projection(failure_class, expected):
+    assert canonical_outcome(failure_class.value) == expected.value
+
+
+def test_canonical_outcome_covers_every_failure_class():
+    # No class falls through the projection undefined.
+    valid = {Outcome.REJECTED.value, Outcome.DENIED.value, Outcome.ERROR.value}
+    for fc in FailureClass:
+        assert canonical_outcome(fc.value) in valid
+
+
+def test_retry_policy_construction():
+    policy = RetryPolicy(
+        allowed=True,
+        kind=RetryKind.BACKOFF.value,
+        max_attempts=3,
+        backoff_ms=500,
+        reason="transient backend outage",
+    )
+    assert policy.allowed is True
+    assert policy.kind == "backoff"
+    assert policy.max_attempts == 3
+    assert policy.backoff_ms == 500
+    assert policy.reason == "transient backend outage"
+
+
+def test_retry_policy_defaults():
+    policy = RetryPolicy(allowed=False, kind=RetryKind.NONE.value)
+    assert policy.max_attempts is None
+    assert policy.backoff_ms is None
+    assert policy.reason is None
+
+
+def test_task_terminal_forbids_active_retry():
+    with pytest.raises(ValueError):
+        ToolResultEnvelope(
+            status="rejected",
+            trace_ref="toolcall-0001",
+            outcome=Outcome.REJECTED.value,
+            failure_class=FailureClass.OPERATOR_REJECTED.value,
+            terminal_scope=TerminalScope.TASK.value,
+            retry=RetryPolicy(allowed=True, kind=RetryKind.IMMEDIATE.value),
+        )
+
+
+def test_task_terminal_allows_inactive_retry():
+    env = ToolResultEnvelope(
+        status="rejected",
+        trace_ref="toolcall-0002",
+        outcome=Outcome.REJECTED.value,
+        failure_class=FailureClass.OPERATOR_REJECTED.value,
+        terminal_scope=TerminalScope.TASK.value,
+        retry=RetryPolicy(allowed=False, kind=RetryKind.NONE.value),
+    )
+    assert env.terminal_scope == "task"
+
+
+def test_task_terminal_allows_no_retry():
+    env = ToolResultEnvelope(
+        status="rejected",
+        trace_ref="toolcall-0003",
+        outcome=Outcome.REJECTED.value,
+        failure_class=FailureClass.OPERATOR_REJECTED.value,
+        terminal_scope=TerminalScope.TASK.value,
+    )
+    assert env.retry is None
+
+
+def test_outcome_must_match_failure_class():
+    with pytest.raises(ValueError):
+        ToolResultEnvelope(
+            status="error",
+            trace_ref="toolcall-0004",
+            outcome=Outcome.ERROR.value,  # boundary must resolve to denied
+            failure_class=FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+            terminal_scope=TerminalScope.CALL.value,
+        )
+
+
+def test_outcome_consistent_with_failure_class_ok():
+    env = ToolResultEnvelope(
+        status="error",
+        trace_ref="toolcall-0005",
+        outcome=Outcome.DENIED.value,
+        failure_class=FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+        terminal_scope=TerminalScope.CALL.value,
+    )
+    assert env.outcome == "denied"
+
+
+def test_unset_typed_fields_skip_invariant():
+    # Legacy-shaped envelope (new fields unset) constructs without raising.
+    env = ToolResultEnvelope(status="error", trace_ref="toolcall-0006")
+    assert env.outcome is None
+    assert env.failure_class is None
+    assert env.terminal_scope is None
+    assert env.retry is None
+    assert env.remediation is None
+    assert env.schema_version == "1.0"
+
+
+def test_make_success_sets_outcome():
+    env = make_success_envelope(
+        trace_ref="toolcall-0007",
+        data="hello",
+        original_chars=5,
+        truncated=False,
+        max_chars=100,
+    )
+    assert env.outcome == Outcome.SUCCESS.value
+    assert env.failure_class is None
+
+
+def test_make_rejected_sets_outcome():
+    env = make_rejected_envelope(trace_ref="toolcall-0008", message="nope")
+    assert env.status == "rejected"
+    assert env.outcome == Outcome.REJECTED.value
+
+
+def test_make_error_leaves_outcome_unset():
+    # denied vs error depends on failure_class, supplied by the decode layer.
+    env = make_error_envelope(
+        trace_ref="toolcall-0009",
+        error_type=ToolErrorType.TOOL_TIMEOUT.value,
+        message="timeout",
+    )
+    assert env.outcome is None
+    assert env.failure_class is None
