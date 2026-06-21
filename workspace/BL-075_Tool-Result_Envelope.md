@@ -49,7 +49,7 @@ Das Tool-Ergebnis, das der lokale Worker-LLM pro Turn sieht, ist heute informell
 **Invarianten by-construction:** Die Taxonomie-Tabelle (§3.5) ist Single Source. Envelope-Konstruktion leitet `outcome`, `terminal_scope` **und** `retry` aus der `failure_class` ab — widersprüchliche Zustände (`task` + `retry.allowed=true`, oder `outcome` ≠ kanonisches Outcome der Klasse) sind nicht konstruierbar. `outcome` ist **kein frei setzbares Feld**: der Success-Pfad setzt `outcome=success` direkt, Fehler-Pfade leiten es aus der Klasse ab. Legacy `status` (3-wertig `success`/`error`/`rejected`) bleibt unberührt. Keine Konventions-Invariante, die brechen kann.
 
 ### 3.2 Single Anti-Corruption-Decode-Layer (AP-2)
-Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Modell-Projektion, Loop-Controller, Audit konsumieren das typisierte Objekt. **Data-driven:** das `reason → failure_class → terminal_scope/budget`-Mapping lebt in `worker_policy.yaml` (§3.4), nicht in ACL-Python. Der ACL bleibt dumm/data-driven; Ops mappt neue S1-Gründe ohne S5-Redeploy.
+Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Modell-Projektion, Loop-Controller, Audit konsumieren das typisierte Objekt. **Data-driven (Code-Basis + governter Override, Schnitt-Entscheidung 2026-06-21):** Der ACL liest eine Datentabelle, keine prozedurale if/else-Map in der Decode-Funktion — das meint „nicht in ACL-Python". Die *bekannten* S1-`reason`s mappt eine modul-level `reason_map`-Basistabelle (Geschwister von `canonical_outcome`, AP-2); die governte `worker_policy.yaml` (§3.4) legt Override/Erweiterung additiv darüber (AP-3), sodass Ops neue S1-Gründe ohne S5-Redeploy mappt. `failure_class → terminal_scope` ist statische §3.5-Projektion (Code); `retry`/`budget` sind governance-tunebar (YAML).
 **Kein S1-Eingriff nötig (IST v1.1):** der `denied`-403-Body trägt den `reason`-Token heute schon; der ACL leitet `failure_class` daraus ab. `terminal_scope` ist worker-abgeleitet, nicht S1/M²-eigen. Der saubere typisierte-`failure_class`-auf-dem-Wire ist bewusst aufgeschoben → AP-7 (Item a).
 **Unknown-Fallback:** unbekannte Wire-Klasse → Sentinel `UNKNOWN`, behandelt als **Kompatibilitäts-Alarm** (§3.5), Audit feuert, kein Crash.
 
@@ -60,7 +60,7 @@ Eine testbare Einheit mappt S1-Wire-Response → typisiertes Domain-Outcome; Mod
 ### 3.4 Governed Loop Control — eine Fläche, drei Sektionen
 Governte `worker_policy.yaml`, über AP-3s unified Bundle-Transport zu S5:
 
-1. `reason_map` — S1-`reason`-String → `failure_class` (data-driven ACL)
+1. `reason_map` — governter Override/Erweiterung der Code-Basis-Tabelle (§3.2): S1-`reason`-String → `failure_class`, sodass Ops neue Gründe ohne Redeploy mappt (Basis der bekannten Reasons lebt als Code-Tabelle)
 2. `failure_class_actions` — `failure_class` → `{terminal_scope, retry, budget}`
 3. `turn_degeneration` — `max_empty_turns`, `max_identical_signature` (nicht-semantische Checks; **`empty_turns` ist kein `failure_class`-Event** und gehört bewusst in eine eigene Sektion, nicht in die Tabelle)
 
