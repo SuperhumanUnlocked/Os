@@ -383,15 +383,15 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05W Close, 2026-06-10, `feature/bl-05w`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1984 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-075 Close, 2026-06-21, `feature/bl-075`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-075 | 2026-06-21 | Tool-Result Envelope & Governed Loop Control: typisierter Vertrag (`failure_class`/`terminal_scope`/`outcome`/`retry`/`remediation`) + Anti-Corruption-Decode-Layer (ersetzt den `TOOL_HTTP_ERROR`-Kollaps); governte Loop-Policy (YAML→M²→Bundle→S5) — `worker_policy.yaml` um `loop_policy` erweitert (**nicht** neu; Governance-Gap: hartcodierte Tracker-Defaults durch governte YAML ersetzt); semantische Budgets (same_failure_class/same_call_signature/transient) schließen den BL-060-Burn; `StagnationTracker`→`turn_degeneration.py` (success-keyed), `consecutive_errors` retired; Live-Smoke 5/5. Suite 1894→1984, `--no-ff` gemerged. |
 | BL-05W | 2026-06-10 | Session-Store-Hygiene: geteilter SQLite-Connection-Helper, Read/Session-Seite auf UTC vereinheitlicht, toter In-Memory-`SessionRequestStore` (~300 LOC) und die tote Spalte `sessions.status` entfernt (Migration `004`). Suite 1894, `--no-ff` gemerged. |
 | BL-072 | 2026-06-09 | Write-Pipeline-Consolidation-Abschluss: Result-Contract aus `operation_router.py` nach `routed_results.py` extrahiert (1224→983 LOC); Triangle-Entscheidung — die Read/Write-Approval-Asymmetrie (Session-Entitlement vs. Per-Incident-Escrow mit Drift-Gate) bleibt bewusst getrennt. Suite 1894, `--no-ff` gemerged. |
-| BL-071 | 2026-06-08 | OperationRouter-Execution-Pfad unifiziert: auto/edit-auto/pending laufen durch den WriteExecutor-Core, direkter `file_ops`-Write im Router entfernt, typisierter `reason_code` statt Substring-Parsing. Tests 1880→1894, `--no-ff` gemerged. |
 
 ### Blockers
 
