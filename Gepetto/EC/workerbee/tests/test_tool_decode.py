@@ -155,3 +155,44 @@ def test_audit_silent_on_plain_call_error(caplog):
     with caplog.at_level(logging.WARNING):
         maybe_emit_pre_epoptis_audit(decoded, trace_ref="tc-3", tool_name="access_read")
     assert "pre_epoptis_audit" not in caplog.text
+
+
+# ============================================================================
+# Governed reason_map override (§3.4 — AP-3)
+# ============================================================================
+
+
+def test_override_maps_new_reason():
+    """A governed override maps an S1 reason the code base does not know."""
+    decoded = decode_tool_failure(
+        403, {"reason": "path_escapes_root: x"},
+        reason_map_override={"path_escapes_root": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value},
+    )
+    assert decoded.failure_class == FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value
+    assert decoded.outcome == Outcome.DENIED.value
+
+
+def test_override_wins_on_conflict():
+    """Override takes precedence over the code-level base mapping."""
+    decoded = decode_tool_failure(
+        403, {"reason": "invalid_path: x"},
+        reason_map_override={"invalid_path": FailureClass.NOT_A_DIRECTORY.value},
+    )
+    assert decoded.failure_class == FailureClass.NOT_A_DIRECTORY.value
+
+
+def test_override_invalid_target_is_unknown():
+    """A governed override pointing outside the closed taxonomy is a
+    compatibility alarm, not a silent taxonomy widening."""
+    decoded = decode_tool_failure(
+        403, {"reason": "weird: x"},
+        reason_map_override={"weird": "not_a_real_class"},
+    )
+    assert decoded.failure_class == FailureClass.UNKNOWN.value
+
+
+def test_no_override_uses_base():
+    """Empty / absent override leaves the code-level base behavior intact."""
+    base = decode_tool_failure(403, {"reason": "invalid_path: x"})
+    empty = decode_tool_failure(403, {"reason": "invalid_path: x"}, reason_map_override={})
+    assert base.failure_class == empty.failure_class == FailureClass.INVALID_PATH.value

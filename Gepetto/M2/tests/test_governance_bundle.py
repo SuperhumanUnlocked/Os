@@ -35,6 +35,7 @@ from Gepetto.M2.policy.worker_policy import (
     WorkerLimits,
     WorkerPermissions,
     evaluate_limits,
+    evaluate_loop_policy,
     evaluate_permissions,
 )
 
@@ -93,10 +94,19 @@ WORKER_POLICY = {
         "max_turns": 15,
         "max_single_tool_result_chars": 12000,
     },
-    "stagnation_detection": {
-        "max_identical_calls": 3,
-        "max_consecutive_errors": 3,
-        "max_empty_turns": 2,
+    "loop_policy": {
+        "reason_map": {"path_escapes_root": "workspace_boundary_violation"},
+        "failure_class_actions": {
+            "workspace_boundary_violation": {
+                "retry": {"allowed": False},
+                "budget": 2,
+            },
+        },
+        "turn_degeneration": {
+            "max_identical_calls": 3,
+            "max_consecutive_errors": 3,
+            "max_empty_turns": 2,
+        },
     },
     "tool_permissions": {
         "internal_2": {
@@ -146,6 +156,25 @@ class TestEvaluateLimits:
         lim = evaluate_limits({})
         assert lim.max_turns == 15
         assert lim.max_single_tool_result_chars == 12000
+
+
+class TestEvaluateLoopPolicy:
+
+    def test_sections_from_policy(self):
+        lp = evaluate_loop_policy(WORKER_POLICY)
+        assert lp["reason_map"] == {"path_escapes_root": "workspace_boundary_violation"}
+        assert "workspace_boundary_violation" in lp["failure_class_actions"]
+        assert lp["turn_degeneration"]["max_empty_turns"] == 2
+
+    def test_defaults_on_empty(self):
+        lp = evaluate_loop_policy({})
+        assert lp["reason_map"] == {}
+        assert lp["failure_class_actions"] == {}
+        assert lp["turn_degeneration"] == {
+            "max_identical_calls": 3,
+            "max_consecutive_errors": 3,
+            "max_empty_turns": 2,
+        }
 
 
 # ============================================================================
@@ -215,4 +244,17 @@ class TestAssembleBundle:
         bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
         assert "bootstrap" not in bundle
         assert "system_prompt" not in bundle
-        assert set(bundle.keys()) == {"profile", "permissions", "limits"}
+        assert set(bundle.keys()) == {"profile", "permissions", "limits", "loop_policy"}
+
+    def test_loop_policy_in_bundle(self):
+        """Governed loop policy (§3.4) is transported in the bundle, all three
+        sections, with the governed reason_map override carried verbatim."""
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        lp = bundle["loop_policy"]
+        assert lp["reason_map"] == {"path_escapes_root": "workspace_boundary_violation"}
+        assert lp["failure_class_actions"]["workspace_boundary_violation"]["budget"] == 2
+        assert lp["turn_degeneration"] == {
+            "max_identical_calls": 3,
+            "max_consecutive_errors": 3,
+            "max_empty_turns": 2,
+        }

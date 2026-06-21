@@ -37,12 +37,27 @@ worker_policy:
     max_turns: 15
     max_single_tool_result_chars: 12000
 
-  # --- Stagnation Detection Thresholds ---
-  # S5 executes detection, MK owns the thresholds
-  stagnation_detection:
-    max_identical_calls: 3
-    max_consecutive_errors: 3
-    max_empty_turns: 2
+  # --- Governed Loop Policy (BL-075 §3.4) ---
+  # One governed surface, three sections. S5 reads via governance bundle.
+  # MK owns the thresholds and the mapping; S5 executes.
+  loop_policy:
+    # Override/extension of the code-level reason->failure_class base table
+    # (tool_decode._REASON_MAP). Ops maps new S1 reasons here without an
+    # S5 redeploy. Override wins on conflict; base fills the rest.
+    # Format:  "<s1_reason_prefix>": "<failure_class>"
+    reason_map: {}
+    # failure_class -> {retry, budget}. Transported in AP-3, consumed in AP-4
+    # (LoopControlState). Empty until AP-4 authors the budgets + consumer.
+    # Format:  "<failure_class>": {retry: {...}, budget: {...}}
+    failure_class_actions: {}
+    # Non-semantic degeneration thresholds, fed straight to StagnationTracker.
+    # max_consecutive_errors is transported here while the tracker is the
+    # authority; it retires together with the tracker in AP-5 (replaced by
+    # the semantic same_failure_class_budget).
+    turn_degeneration:
+      max_identical_calls: 3
+      max_consecutive_errors: 3
+      max_empty_turns: 2
 
   # --- Execution Bounds ---
   execution_bounds:

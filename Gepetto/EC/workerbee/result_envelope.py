@@ -387,6 +387,32 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class TurnDegeneration:
+    """Non-semantic loop-degeneration thresholds (§3.4). Fed straight to the
+    StagnationTracker. max_consecutive_errors is transported while the tracker
+    is the authority; it retires with the tracker in AP-5 (replaced by the
+    semantic same_failure_class_budget)."""
+    max_identical_calls: int = 3
+    max_consecutive_errors: int = 3
+    max_empty_turns: int = 2
+
+
+@dataclass(frozen=True)
+class LoopPolicy:
+    """Governed loop-control policy, transported inline from M2 (§3.4) as one
+    surface with three sections:
+      - reason_map: governed override/extension of the code-level
+        tool_decode._REASON_MAP base (consumed by the decode layer).
+      - failure_class_actions: failure_class -> {retry, budget}; transported
+        here, consumed in AP-4 (kept opaque until the consumer types it).
+      - turn_degeneration: StagnationTracker thresholds.
+    """
+    reason_map: dict[str, str] = field(default_factory=dict)
+    failure_class_actions: dict[str, Any] = field(default_factory=dict)
+    turn_degeneration: TurnDegeneration = field(default_factory=TurnDegeneration)
+
+
+@dataclass(frozen=True)
 class GovernanceBundle:
     """
     Complete governance context passed inline from M2 to S5 (AD-3.6).
@@ -395,6 +421,7 @@ class GovernanceBundle:
     profile: ProfileInfo
     permissions: Permissions
     limits: Limits
+    loop_policy: LoopPolicy = field(default_factory=LoopPolicy)
 
 
 # ============================================================================

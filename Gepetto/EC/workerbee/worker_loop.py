@@ -134,6 +134,7 @@ def execute_tool_call(
     s1_base_url: str,
     trace_ref: str,
     max_result_chars: int,
+    reason_map_override: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """
     Execute a tool call against S1 Access Service.
@@ -195,7 +196,7 @@ def execute_tool_call(
                 body = resp.json()
             except (json.JSONDecodeError, ValueError):
                 body = {}
-            decoded = decode_tool_failure(resp.status_code, body)
+            decoded = decode_tool_failure(resp.status_code, body, reason_map_override)
             maybe_emit_pre_epoptis_audit(
                 decoded,
                 trace_ref=trace_ref,
@@ -651,7 +652,11 @@ def run_worker_task(
     max_result_chars = bundle.limits.max_single_tool_result_chars
     max_turns = bundle.limits.max_turns
 
-    stagnation = StagnationTracker()  # Uses contract defaults
+    stagnation = StagnationTracker(
+        max_identical_calls=bundle.loop_policy.turn_degeneration.max_identical_calls,
+        max_consecutive_errors=bundle.loop_policy.turn_degeneration.max_consecutive_errors,
+        max_empty_turns=bundle.loop_policy.turn_degeneration.max_empty_turns,
+    )
 
     # Build initial messages
     messages: list[dict] = [
@@ -767,6 +772,7 @@ def run_worker_task(
                         s1_base_url=s1_base_url,
                         trace_ref=trace_ref,
                         max_result_chars=max_result_chars,
+                        reason_map_override=bundle.loop_policy.reason_map,
                     )
                     was_error = result_dict.get("status") == "error"
 

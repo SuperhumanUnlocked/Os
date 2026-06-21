@@ -151,21 +151,39 @@ class DecodedFailure:
 # ============================================================================
 
 
-def _failure_class_from_reason(reason: str | None) -> str:
+def _failure_class_from_reason(
+    reason: str | None,
+    reason_map_override: dict[str, str] | None = None,
+) -> str:
     """Map a denied-branch reason token to a FailureClass via the prefix
-    (text before the first ":"). Unmapped or missing -> UNKNOWN."""
+    (text before the first ":"). The governed reason_map_override (from
+    worker_policy.yaml) is consulted first and wins on conflict; the code-level
+    _REASON_MAP base fills the rest. An override that points at a value outside
+    the closed FailureClass taxonomy is itself a compatibility alarm -> UNKNOWN
+    (a governed typo must not silently widen the taxonomy). Unmapped or missing
+    -> UNKNOWN."""
     if not reason:
         return FailureClass.UNKNOWN.value
     prefix = reason.split(":", 1)[0].strip()
+    if reason_map_override:
+        mapped = reason_map_override.get(prefix)
+        if mapped is not None:
+            return mapped if mapped in _VALID_FAILURE_CLASSES else FailureClass.UNKNOWN.value
     return _REASON_MAP.get(prefix, FailureClass.UNKNOWN.value)
 
 
-def decode_tool_failure(status_code: int, body: dict) -> DecodedFailure:
+def decode_tool_failure(
+    status_code: int,
+    body: dict,
+    reason_map_override: dict[str, str] | None = None,
+) -> DecodedFailure:
     """Decode an S1 tool-failure wire response into a typed DecodedFailure.
 
     Pure: no logging, no side effects. ``status_code`` is accepted for future
     discrimination but the body is the authoritative signal today (error branch
-    carries failure_class, denied branch carries reason).
+    carries failure_class, denied branch carries reason). ``reason_map_override``
+    is the governed denied-branch override/extension from worker_policy.yaml
+    (§3.4), layered over the code-level _REASON_MAP base.
     """
     wire_class = body.get("failure_class") if isinstance(body, dict) else None
     if wire_class:
@@ -177,7 +195,7 @@ def decode_tool_failure(status_code: int, body: dict) -> DecodedFailure:
             failure_class = FailureClass.UNKNOWN.value
     else:
         reason = body.get("reason") if isinstance(body, dict) else None
-        failure_class = _failure_class_from_reason(reason)
+        failure_class = _failure_class_from_reason(reason, reason_map_override)
 
     return DecodedFailure(
         failure_class=failure_class,
