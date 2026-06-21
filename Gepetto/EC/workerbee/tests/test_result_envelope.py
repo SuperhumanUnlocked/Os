@@ -54,6 +54,7 @@ from Gepetto.EC.workerbee.result_envelope import (
     WorkerResult,
     WorkerTaskRequest,
     canonical_outcome,
+    canonical_terminal_scope,
     make_error_envelope,
     make_rejected_envelope,
     make_success_envelope,
@@ -640,3 +641,26 @@ def test_make_error_leaves_outcome_unset():
     )
     assert env.outcome is None
     assert env.failure_class is None
+
+
+def test_canonical_terminal_scope_projection():
+    cases = [
+        (FailureClass.OPERATOR_REJECTED, TerminalScope.TASK),
+        (FailureClass.CLIENT_ROOT_UNVERIFIABLE, TerminalScope.TASK),
+        (FailureClass.WORKSPACE_BOUNDARY_VIOLATION, TerminalScope.CALL),
+        (FailureClass.FILE_NOT_FOUND, TerminalScope.CALL),
+        (FailureClass.INVALID_PATH, TerminalScope.CALL),
+        (FailureClass.UNKNOWN, TerminalScope.CALL),
+        (FailureClass.S1_UNAVAILABLE, TerminalScope.NONE),
+        (FailureClass.TOOL_TIMEOUT, TerminalScope.NONE),
+    ]
+    for fc, expected in cases:
+        assert canonical_terminal_scope(fc.value) == expected.value
+
+
+def test_canonical_terminal_scope_covers_every_failure_class():
+    valid = {
+        TerminalScope.NONE.value, TerminalScope.CALL.value, TerminalScope.TASK.value,
+    }
+    for fc in FailureClass:
+        assert canonical_terminal_scope(fc.value) in valid

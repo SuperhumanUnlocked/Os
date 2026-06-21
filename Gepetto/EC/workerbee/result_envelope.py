@@ -189,6 +189,28 @@ def canonical_outcome(failure_class: str) -> str:
     return Outcome.ERROR.value
 
 
+_TRANSIENT_CLASSES: frozenset[str] = frozenset({
+    FailureClass.S1_UNAVAILABLE.value,
+    FailureClass.HUB_UNAVAILABLE.value,
+    FailureClass.LIMITS_UNAVAILABLE.value,
+    FailureClass.HASH_UNAVAILABLE.value,
+    FailureClass.TOOL_TIMEOUT.value,
+})
+
+
+def canonical_terminal_scope(failure_class: str) -> str:
+    """Single-source failure_class -> terminal_scope projection (§3.5, static).
+    A structural property of the failure (does it end the call, the task, or
+    nothing), NOT a governed knob -- governance owns only retry + strike-budget,
+    never the scope itself. Reject classes end the task; transient classes end
+    nothing; every other class ends the single call."""
+    if failure_class in _REJECTED_CLASSES:
+        return TerminalScope.TASK.value
+    if failure_class in _TRANSIENT_CLASSES:
+        return TerminalScope.NONE.value
+    return TerminalScope.CALL.value
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     """Typed retry directive for a failed tool call. `reason` is free text;
@@ -298,13 +320,26 @@ def make_error_envelope(
     trace_ref: str,
     error_type: str,
     message: str,
+    *,
+    failure_class: str | None = None,
+    outcome: str | None = None,
+    terminal_scope: str | None = None,
+    retry: RetryPolicy | None = None,
+    remediation: str | None = None,
 ) -> ToolResultEnvelope:
-    """Create an error envelope for a failed tool call."""
+    """Create an error envelope for a failed tool call. The typed-contract
+    fields are populated by the decode layer; callers that omit them get the
+    legacy shape (all None), keeping existing call sites unchanged."""
     return ToolResultEnvelope(
         status="error",
         trace_ref=trace_ref,
         error_type=error_type,
         message=message,
+        failure_class=failure_class,
+        outcome=outcome,
+        terminal_scope=terminal_scope,
+        retry=retry,
+        remediation=remediation,
     )
 
 

@@ -1272,3 +1272,33 @@ class TestLeanErrorMessageAndRetryable:
         projected = _llm_tool_content(full)["message"]
         for field in _GOVERNANCE_DIAGNOSTIC_FIELDS:
             assert field not in projected
+
+
+    def test_typed_failure_fields_project_to_model(self):
+        # The decode layer's typed fields must reach the model projection so it
+        # sees the real cause + remediation, not just a raw HTTP string.
+        full = {
+            "status": "error", "trace_ref": "tc-tf",
+            "error_type": "tool_http_error",
+            "message": "HTTP 403: workspace_boundary_violation: ../etc",
+            "outcome": "denied",
+            "failure_class": "workspace_boundary_violation",
+            "terminal_scope": "call",
+            "remediation": "Use a path inside the workspace root.",
+        }
+        lean = _llm_tool_content(full)
+        assert lean["outcome"] == "denied"
+        assert lean["failure_class"] == "workspace_boundary_violation"
+        assert lean["terminal_scope"] == "call"
+        assert lean["remediation"] == "Use a path inside the workspace root."
+
+    def test_no_budget_state_in_projection(self):
+        # Budget is AP-4: the projection must not leak strike counts the model
+        # could game.
+        full = {
+            "status": "error", "trace_ref": "tc-nb",
+            "failure_class": "workspace_boundary_violation",
+            "outcome": "denied", "terminal_scope": "call",
+        }
+        lean = _llm_tool_content(full)
+        assert not any("budget" in k for k in lean)

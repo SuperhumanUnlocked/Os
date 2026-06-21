@@ -69,6 +69,7 @@ from .result_envelope import (
     make_worker_result,
 )
 from .stagnation import StagnationTracker
+from .tool_decode import decode_tool_failure, maybe_emit_pre_epoptis_audit
 from .tool_schema import (
     ALL_TOOL_NAMES,
     CANONICAL_TOOLS,
@@ -190,10 +191,25 @@ def execute_tool_call(
                 request_id, s1_base_url, trace_ref, max_result_chars
             )
         else:
+            try:
+                body = resp.json()
+            except (json.JSONDecodeError, ValueError):
+                body = {}
+            decoded = decode_tool_failure(resp.status_code, body)
+            maybe_emit_pre_epoptis_audit(
+                decoded,
+                trace_ref=trace_ref,
+                tool_name=tool_name,
+                reason=body.get("reason") if isinstance(body, dict) else None,
+            )
             envelope = make_error_envelope(
                 trace_ref=trace_ref,
                 error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                 message=f"HTTP {resp.status_code}: {resp.text[:500]}",
+                failure_class=decoded.failure_class,
+                outcome=decoded.outcome,
+                terminal_scope=decoded.terminal_scope,
+                remediation=decoded.remediation,
             )
             return _envelope_to_result(envelope)
     except httpx.TimeoutException:
@@ -224,6 +240,14 @@ def _envelope_to_result(envelope) -> dict[str, Any]:
         d["error_type"] = envelope.error_type
     if envelope.message:
         d["message"] = envelope.message
+    if envelope.outcome:
+        d["outcome"] = envelope.outcome
+    if envelope.failure_class:
+        d["failure_class"] = envelope.failure_class
+    if envelope.terminal_scope:
+        d["terminal_scope"] = envelope.terminal_scope
+    if envelope.remediation:
+        d["remediation"] = envelope.remediation
     return d
 
 
@@ -296,6 +320,14 @@ def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
         lean["error_type"] = result["error_type"]
     if "message" in result:
         lean["message"] = _lean_error_message(result["message"])
+    if "outcome" in result:
+        lean["outcome"] = result["outcome"]
+    if "failure_class" in result:
+        lean["failure_class"] = result["failure_class"]
+    if "terminal_scope" in result:
+        lean["terminal_scope"] = result["terminal_scope"]
+    if "remediation" in result:
+        lean["remediation"] = result["remediation"]
     if status == "rejected":
         lean["retryable"] = False
     elif status == "error":
