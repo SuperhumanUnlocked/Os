@@ -1,6 +1,6 @@
 # BL-075 — Tool-Result Envelope & Governed Loop Control
 
-**Concept Version:** 1.2 — Triangle-approved (2 Runden: ChatGPT + Gemini, beide Go), persistiert 2026-06-20 (aus Draft v0.3); v1.1/v1.2 = AP-1-IST-Refinement (kein Re-Review)
+**Concept Version:** 1.3 — Triangle-approved (2 Runden: ChatGPT + Gemini, beide Go), persistiert 2026-06-20 (aus Draft v0.3); v1.1/v1.2 = AP-1-IST-Refinement, v1.3 = AP-5-IST-Refinement (kein Re-Review)
 **Date:** 2026-06-20
 **Author:** Claude (IST + Draft)
 **Type:** ARCH · Scope CROSS · Size L · Triangle-Pflicht: erfüllt
@@ -9,6 +9,8 @@
 **v1.1-Refinement (AP-1-IST, 2026-06-20):** AP-1 auf reine Worker-Vertrags-Typen in `result_envelope.py` reduziert. IST-Befund: `failure_class`+`reason` sind auf `routed_results` schon First-Class; `terminal_scope` ist worker-policy-abgeleitet (gehört nicht zu S1/M²); der Worker leitet `failure_class` aus dem bereits vorhandenen `reason`-Token via data-driven `reason_map` ab → **kein S1-/`routed_results`-Eingriff in BL-075**. AP-7 zu **S1-Contract-Cleanup-IST** geschärft (zwei benannte Items), damit der S1-Wire nicht vergessen wird.
 
 **v1.2-Präzisierung (AP-1-Vertragsentscheidungen, 2026-06-21):** Drei Feldentscheidungen gegen den Concept-Buchstaben festgelegt (Triangle-Input ChatGPT): (1) Boundary = **ein** kanonischer Member `WORKSPACE_BOUNDARY_VIOLATION`; Wire-Varianten in AP-2 via `reason_map` gemappt (verhindert Budget-Bypass eine Etage tiefer). (2) Legacy `status` bleibt 3-wertig; das neue 4-wertige `outcome` (`success`/`denied`/`error`/`rejected`) wird in AP-1 **additiv** eingeführt, derivations-gekoppelt an `failure_class` (kein frei setzbares Feld). (3) `RetryPolicy.reason` = `str`, kein `RetryReason`-Enum bis ein Konsument darauf schaltet. §3.1/§3.3/§3.5/§5/§6 entsprechend geschärft.
+
+**v1.3-Schärfung (AP-5-IST, 2026-06-21):** Replace-Fläche von „nur empty_turns/identical migrieren“ auf die **ganze Fehler-Fläche** korrigiert (IST schlägt Konzept-Buchstaben). Drei Write-Domain-Member ergänzt: `write_failed` (Pending-Hub-`domain`-Bucket **und** sync `operation_failed`-Grab-Bag — ein Member, weil der Hub `reason_code` droppt und `domain` auf dem Poll-Pfad irreduzibel coarse ist), `write_integrity_error` (Target-Drift), `ownership_violation` (Anti-IDOR, task-terminal). `consecutive_errors` voll retired (kein Backstop, jeder Fehlerpfad typisiert); Rejected typisiert + task-terminal-kurzgeschlossen. §3.5/§5 entsprechend.
 
 ---
 
@@ -78,16 +80,18 @@ Abbruch: `TERMINAL_DENIAL_LOOP`. Der semantische Controller liest alle drei Sekt
 
 | failure_class | outcome | terminal_scope | Budget |
 |---|---|---|---|
-| `operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change` | **`rejected`** | `task` | — (sofort Stopp) |
+| `operator_rejected`, `client_root_changed`, `client_root_unverifiable`, `rejected_workspace_change`, `ownership_violation` | **`rejected`** | `task` | — (sofort Stopp) |
 | `workspace_boundary_violation` (kanonisch; Wire-Varianten `outside_client_root` / prefixed `workspace_boundary_violation: …` → AP-2 `reason_map`) | `denied` | `call` | N=2, success-resilient |
 | `file_not_found` (in-root) | eigene Domänenklasse (Option C, via `reason_map`) | `call` | N=3 |
 | `path_validation_error`, `invalid_path`, `not_a_directory`, `is_directory`, `unsupported_action`, `unknown_tool`, `invalid_json` | `error` | `call` | N=3 |
+| `write_failed` (Pending-`domain`-Bucket + sync `operation_failed`-Grab-Bag), `write_integrity_error` (Target-Drift) | `error` | `call` | `same_call_signature` — `write_failed` N=2, `write_integrity_error` N=3 |
 | `s1_unavailable`, `hub_unavailable`, `limits_unavailable`, `hash_unavailable`, `tool_timeout` | `error` | `none` | `transient_retry_budget` |
 | **`UNKNOWN`** (Sentinel) | `error` | `call` | **max_attempts=1**; Remediation: „nicht denselben Call wiederholen — Argumente anpassen oder stoppen" |
 
 - Alle vier Reject-Klassen → **`rejected`** (kein Slash): code-aligned, laufen heute schon durch `make_rejected_envelope`. Grenzfall `client_root_unverifiable` (argumentierbar `error`) — Default `rejected` zur Erhaltung des Ist-Verhaltens; Umklassifizierung nur als bewusste Entscheidung.
 - `denied` bleibt reserviert für Governance/Boundary-Refusals.
 - `file_not_found` = **Option C** über `reason_map` (kein S1-Eingriff); forward-kompatibel zu Solution B — landet B, fliegt der `reason_map`-Eintrag raus, Domänenmodell identisch.
+- **Write-Domain (AP-5):** `write_failed` ist der gemeinsame Member für den Pending-Hub-`domain`-Bucket **und** den sync `operation_failed`-Grab-Bag — kein Split-Brain, weil der Hub auf dem Poll-Pfad `reason_code` droppt und `domain` dort irreduzibel coarse ist (enthält u.a. interrupted-mid-execution = unknown-state → **kein** transient/none). `same_call_signature` kappt identische Re-Submits (Double-Apply-Schutz); ein korrigierter anderer Write läuft. `ownership_violation` (Anti-IDOR, fremder Pending-Request) ist task-terminal — `rejected` via `_REJECTED_CLASSES`, kommt aber über den `failed`-Poll-Pfad (legacy `status="error"`, `outcome="rejected"`; Verhalten korrekt via `terminal_scope=task`-Kurzschluss). Sync-`path_validation_error`/`is_directory`/`not_a_directory` (denied-Wire) und sync `operation_failed` (error-Wire) sind über `reason_map`/`_FAILURE_CLASS_MAP` typisiert statt UNKNOWN.
 - `UNKNOWN` ist **kein** „du kannst korrigieren"-Signal, sondern Kompatibilitäts-Alarm: genau ein angepasster Versuch, dann Stopp.
 
 ### 3.6 Audit
@@ -101,7 +105,7 @@ Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Fu
 |---|---|
 | Replace/Augment | **Replace verbindlicher End-State**, Augment-first gebaut; **keine Off-Ramp** — `empty_turns` als `turn_degeneration`-Sektion designt; Schutz = Regression-Smoke (AP-6) |
 | Decode-Verortung | Worker-Decode; Mapping data-driven in YAML; **kein S1-Eingriff in BL-075** (Worker leitet `failure_class` aus vorhandenem `reason` ab) |
-| Taxonomie | `file_not_found` = Option C; `outside_client_root` N=2; Reject-Klassen → `rejected`; UNKNOWN restriktiv |
+| Taxonomie | `file_not_found` = Option C; `outside_client_root` N=2; Reject-Klassen → `rejected`; UNKNOWN restriktiv; Write-Domain (AP-5) = `write_failed`/`write_integrity_error`/`ownership_violation` |
 | Budget N | Boundary N=2, allg. call N=3, transient separat; success-resilient |
 | State-Form | `LoopControlState` in-memory, gekapselt, **ohne** Serialisierung (σ-Pivot) |
 | Versionierung | `schema_version`-Feld |
@@ -118,7 +122,7 @@ Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Fu
 | **AP-2** | Anti-Corruption-Decode-Layer (testbare Einheit, data-driven `reason_map` aus dem vorhandenen Body-`reason`, Option-C-Split, UNKNOWN-Fallback); pre-Epoptis Audit-Events; ersetzt den `TOOL_HTTP_ERROR`-Kollaps |
 | **AP-3** | Governance-Gap-Fix: unified governter Loop-Policy-Transport (YAML→M²→Bundle→S5) mit allen drei Sektionen; ersetzt hartcodierte Tracker-Defaults |
 | **AP-4** | Semantische Failure-Class-Control + drei Budgets in `LoopControlState`; Kurzschluss vor dem Degenerations-Check (BL-060-Fix, isoliert smoke-bar) |
-| **AP-5** | **Replace-Abschluss (verbindlich):** `empty_turns` → `turn_degeneration`-Sektion, `same_call_signature` übernimmt `identical_calls`, `StagnationTracker` als Autorität retiren, toter Code im selben Commit |
+| **AP-5** | **Replace-Abschluss (verbindlich, ganze Fehler-Fläche):** alle untypisierten Fehlerpfade (read + write-infra + 3 neue Write-Domain-Member) typisiert über den einen Decode-Trichter (`decoded_from_class` für body-lose Pfade); `StagnationTracker`→`turn_degeneration.py` (success-keyed `identical_signature` + `empty_turns`); `consecutive_errors` voll retired (kein Backstop); Rejected task-terminal-kurzgeschlossen. Toter Code im selben Commit. |
 | **AP-6** | **Zwei Smokes:** (a) Semantic-Stop (Boundary N+1, task-terminal Turn 1, transient retry per Policy); (b) Regression (empty turns, identical calls — fängt Unknown-Unknowns, die der Tracker bisher abdeckte) |
 | **AP-7** | **S1-Contract-Cleanup-IST (read-only, kein Code):** bewertet zwei zusammengehörige S1-Wire-Verbesserungen, die BL-075 bewusst aufschiebt. **(a) Typed `failure_class` auf dem `denied`-Wire** — heute trägt der 403-`denied`-Body nur `reason` (z. T. prefixed, `workspace_boundary_violation: …`); der Worker leitet die Klasse via `reason_map` ab. Verbesserung: S1 setzt `failure_class` direkt auf dem denied-`RoutedReadResult` **und** rendert es in `routed_read_to_http` (denied-Branch), sodass alle Konsumenten (Worker, MCP-Adapter, `/execute`) einen reinen Token lesen statt `reason` zu parsen. **(b) Solution B** — `file_not_found` (in-root) von `denied` → `error`/`not_found` umetikettieren (`DecisionStatus` kennt `error`, Existenzprüfung sitzt im Gate → Relabel, kein Gate-Refactor). **Enumeration je Item:** Set-/Relabel-Sites, `_ROUTED_ERROR_STATUS`-Map (`file_not_found→404`), in-root Wire-Wechsel 403→404, MCP-/`/execute`-Konsumenten, Test-Surface. **Output:** Bericht + Größen-/Home-Empfehlung (Default-Home: BL-064/069). |
 | **AP-8** | Merge (`--no-ff`) + Docs: master.md §6; BacklogMaster-Korrekturen (worker_policy.yaml nicht NEU + Governance-Gap-Befund); AP-7-Entscheidung (S1-Wire a + Solution B) in BL-064/069-Card |
@@ -133,7 +137,7 @@ Typisierte **pre-Epoptis** Audit-Events auf terminale Denials. Epoptis bleibt Fu
 |------|-------|----|
 | `Gepetto/EC/workerbee/result_envelope.py` | Envelope-Erweiterung (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`/`schema_version`), Enums (`FailureClass`/`Outcome`/`TerminalScope`/`RetryKind`), `RetryPolicy`-DTO, by-construction-Invariante | 1 |
 | `Gepetto/EC/workerbee/worker_loop.py` | Decode-Layer, Projektion, Loop-Control, `LoopControlState`, Tracker-Retire | 2,4,5 |
-| `Gepetto/EC/workerbee/stagnation.py` | `empty_turns`/`identical`-Migration + Tracker-Retire | 5 |
+| `Gepetto/EC/workerbee/turn_degeneration.py` (ersetzt `stagnation.py`) | success-keyed `identical_signature` + `empty_turns`; `stagnation.py` gelöscht | 5 |
 | `Gepetto/M2/flow/routed_results.py` | **unverändert in BL-075** (`failure_class`+`reason` schon First-Class; `terminal_scope` worker-only) | — |
 | `Gepetto/EC/file_service/adapters/http_common.py` | **nur AP-7-Lese-Ziel** (denied-Renderer = Site für S1-Wire-Item a) | 7 |
 | `Gepetto/MK/policies/worker_policy.yaml` | drei Sektionen (`reason_map`, `failure_class_actions`, `turn_degeneration`) | 3,4,5 |
