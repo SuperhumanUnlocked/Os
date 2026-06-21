@@ -68,8 +68,10 @@ from .result_envelope import (
     BootstrapSlots,
     GovernanceBundle,
     Limits,
+    LoopPolicy,
     Permissions,
     ProfileInfo,
+    TurnDegeneration,
     WorkerTaskRequest,
 )
 from .worker_loop import run_worker_task
@@ -141,10 +143,22 @@ class LimitsModel(BaseModel):
     max_write_ops_per_task: int = 10
 
 
+class TurnDegenerationModel(BaseModel):
+    max_identical_signature: int = 3
+    max_empty_turns: int = 2
+
+
+class LoopPolicyModel(BaseModel):
+    reason_map: dict[str, str] = Field(default_factory=dict)
+    failure_class_actions: dict[str, Any] = Field(default_factory=dict)
+    turn_degeneration: TurnDegenerationModel = Field(default_factory=TurnDegenerationModel)
+
+
 class GovernanceBundleModel(BaseModel):
     profile: ProfileInfoModel
     permissions: PermissionsModel
     limits: LimitsModel
+    loop_policy: LoopPolicyModel = Field(default_factory=LoopPolicyModel)
 
 
 class BootstrapModel(BaseModel):
@@ -191,6 +205,14 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
             max_turns=req.governance_bundle.limits.max_turns,
             max_single_tool_result_chars=req.governance_bundle.limits.max_single_tool_result_chars,
             max_write_ops_per_task=req.governance_bundle.limits.max_write_ops_per_task,
+        ),
+        loop_policy=LoopPolicy(
+            reason_map=dict(req.governance_bundle.loop_policy.reason_map),
+            failure_class_actions=dict(req.governance_bundle.loop_policy.failure_class_actions),
+            turn_degeneration=TurnDegeneration(
+                max_identical_signature=req.governance_bundle.loop_policy.turn_degeneration.max_identical_signature,
+                max_empty_turns=req.governance_bundle.loop_policy.turn_degeneration.max_empty_turns,
+            ),
         ),
     )
     bootstrap = BootstrapSlots(

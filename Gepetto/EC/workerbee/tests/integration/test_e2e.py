@@ -87,8 +87,8 @@ class TestModuleImports:
     def test_result_envelope(self):
         from Gepetto.EC.workerbee.result_envelope import WorkerResult, GovernanceBundle
 
-    def test_stagnation(self):
-        from Gepetto.EC.workerbee.stagnation import StagnationTracker
+    def test_turn_degeneration(self):
+        from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
     def test_execution_profiles(self):
         from Gepetto.EC.workerbee.execution_profiles import load_execution_profiles

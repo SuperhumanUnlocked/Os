@@ -35,7 +35,9 @@ Port 8300 | POST /run | GET /health
 Architecture:
   - Tool Schema: canonical defs + OpenAI formatter
   - Result Envelope: uniform tool result + pipeline metadata
-  - Stagnation Detection: identical-call, consecutive-error, empty-turn
+  - Turn Degeneration: identical-success-signature + empty-turn detection
+  - Loop Control: semantic failure-class budgets (BL-060 fix)
+  - Tool Decode: anti-corruption S1-failure decode layer
   - Execution Profiles: YAML-based parser/flags per model
   - Preflight: health + FC verify + context budget (AD-3.4)
   - Worker Loop: multi-turn cycle with termination guards

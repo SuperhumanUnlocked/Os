@@ -361,7 +361,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 | # | BL | Rolle |
 |---|----|----|
-| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — READY; behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
+| 1 | BL-075 | Tool-Result Envelope & Governed Loop Control — ACTIVE WP (`feature/bl-075`, Triangle-approved 2026-06-20); behebt den BL-060-Befund-2-Burn und definiert die Fehlerklassen-Taxonomie + `terminal_scope`, die 2 und 3 erben. Vertrag (`routed_results.py`) existiert, wird erweitert. |
 | 2 | BL-064 | M² /execute Response Contract — adoptiert das Envelope-Muster an der zweiten Boundary (M²→S2/S5); reine Adoption (M). |
 | 3 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus 1 (Reject-Wortlaut, Protokoll-Doku); größtes der drei, daher zuletzt. |
 
@@ -369,7 +369,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strategic Sequence selbst lebt nur in master.md.
 
-**Active WP:** *(none)* — BL-05W merged 2026-06-10 (`feature/bl-05w`, `--no-ff`). Nächste Arbeit: BL-075 (Envelope-Linie), siehe Aktiv-Sequenz oben.
+**Active WP:** **BL-075** — Tool-Result Envelope & Governed Loop Control. Branch `feature/bl-075` offen; Concept `workspace/BL-075_Tool-Result_Envelope.md` (Triangle-approved 2026-06-20). Umsetzung AP-0..AP-8 (Replace-End-State, Governance-Gap-Fix = AP-3, B-Impact-IST = AP-7).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -383,15 +383,15 @@ Referenz: `BacklogMaster.md` (Cluster + Detail Cards) für Inventar. Die Strateg
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1894 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-05W Close, 2026-06-10, `feature/bl-05w`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1984 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-075 Close, 2026-06-21, `feature/bl-075`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-075 | 2026-06-21 | Tool-Result Envelope & Governed Loop Control: typisierter Vertrag (`failure_class`/`terminal_scope`/`outcome`/`retry`/`remediation`) + Anti-Corruption-Decode-Layer (ersetzt den `TOOL_HTTP_ERROR`-Kollaps); governte Loop-Policy (YAML→M²→Bundle→S5) — `worker_policy.yaml` um `loop_policy` erweitert (**nicht** neu; Governance-Gap: hartcodierte Tracker-Defaults durch governte YAML ersetzt); semantische Budgets (same_failure_class/same_call_signature/transient) schließen den BL-060-Burn; `StagnationTracker`→`turn_degeneration.py` (success-keyed), `consecutive_errors` retired; Live-Smoke 5/5. Suite 1894→1984, `--no-ff` gemerged. |
 | BL-05W | 2026-06-10 | Session-Store-Hygiene: geteilter SQLite-Connection-Helper, Read/Session-Seite auf UTC vereinheitlicht, toter In-Memory-`SessionRequestStore` (~300 LOC) und die tote Spalte `sessions.status` entfernt (Migration `004`). Suite 1894, `--no-ff` gemerged. |
 | BL-072 | 2026-06-09 | Write-Pipeline-Consolidation-Abschluss: Result-Contract aus `operation_router.py` nach `routed_results.py` extrahiert (1224→983 LOC); Triangle-Entscheidung — die Read/Write-Approval-Asymmetrie (Session-Entitlement vs. Per-Incident-Escrow mit Drift-Gate) bleibt bewusst getrennt. Suite 1894, `--no-ff` gemerged. |
-| BL-071 | 2026-06-08 | OperationRouter-Execution-Pfad unifiziert: auto/edit-auto/pending laufen durch den WriteExecutor-Core, direkter `file_ops`-Write im Router entfernt, typisierter `reason_code` statt Substring-Parsing. Tests 1880→1894, `--no-ff` gemerged. |
 
 ### Blockers
 

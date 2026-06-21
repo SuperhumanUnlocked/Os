@@ -50,7 +50,7 @@ from typing import Any
 
 from Gepetto.EC.registry.models import RuntimeInstance
 
-from .worker_policy import evaluate_limits, evaluate_permissions
+from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
 
 
 def assemble_governance_bundle(
@@ -72,6 +72,7 @@ def assemble_governance_bundle(
     """
     permissions = evaluate_permissions(worker_policy, client_id)
     limits = evaluate_limits(worker_policy)
+    loop_policy = evaluate_loop_policy(worker_policy)
 
     # context_limit: worker_context_limit is the per-request budget; cap at
     # context_ui_max (the runtime container's actual context window).
@@ -107,4 +108,5 @@ def assemble_governance_bundle(
             "max_turns": limits.max_turns,
             "max_single_tool_result_chars": limits.max_single_tool_result_chars,
         },
+        "loop_policy": loop_policy,
     }

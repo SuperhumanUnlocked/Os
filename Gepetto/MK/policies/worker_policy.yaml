@@ -37,12 +37,54 @@ worker_policy:
     max_turns: 15
     max_single_tool_result_chars: 12000
 
-  # --- Stagnation Detection Thresholds ---
-  # S5 executes detection, MK owns the thresholds
-  stagnation_detection:
-    max_identical_calls: 3
-    max_consecutive_errors: 3
-    max_empty_turns: 2
+  # --- Governed Loop Policy (BL-075 §3.4) ---
+  # One governed surface, three sections. S5 reads via governance bundle.
+  # MK owns the thresholds and the mapping; S5 executes.
+  loop_policy:
+    # Override/extension of the code-level reason->failure_class base table
+    # (tool_decode._REASON_MAP). Ops maps new S1 reasons here without an
+    # S5 redeploy. Override wins on conflict; base fills the rest.
+    # Format:  "<s1_reason_prefix>": "<failure_class>"
+    reason_map: {}
+    # failure_class -> {retry, budget}. Governed by MK, consumed by S5
+    # LoopControlState (AP-4). Reset semantics are structural per budget.kind
+    # (NOT here): same_failure_class never resets, same_call_signature resets
+    # on a successful signature, transient does not heal on arbitrary success.
+    # Must cover every non-task FailureClass member (from_policy enforces this).
+    # retry.kind/backoff are carried; server-side retry execution is deferred.
+    failure_class_actions:
+      # boundary -- same_failure_class (the BL-060 core, never reset by success)
+      workspace_boundary_violation: {retry: {allowed: false, kind: none}, budget: {kind: same_failure_class, n: 2}}
+      # not-found + call-error family -- same_call_signature
+      file_not_found:        {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      path_validation_error: {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      invalid_path:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      not_a_directory:       {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      is_directory:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      unsupported_action:    {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
+      unknown_tool:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
+      invalid_json:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      # write-domain -- same_call_signature (double-apply protection: identical
+      # re-submits are capped, a corrected different write still runs). write_failed
+      # carries no auto-retry (uncertain target state -> verify first); integrity
+      # allows retry after a re-read.
+      write_failed:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 2}}
+      write_integrity_error: {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      # transient family -- transient
+      s1_unavailable:        {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
+      hub_unavailable:       {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
+      limits_unavailable:    {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
+      hash_unavailable:      {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
+      tool_timeout:          {retry: {allowed: true, kind: backoff, max_attempts: 3, backoff_ms: 500}, budget: {kind: transient, n: 3}}
+      # sentinel -- compat alarm (single corrective attempt, then stop)
+      unknown:               {retry: {allowed: false, kind: none}, budget: {kind: same_failure_class, n: 1}}
+    # Non-semantic degeneration thresholds, fed to the TurnDegenerationTracker.
+    # max_identical_signature caps identical *successful* calls (model hanging on
+    # the same read); max_empty_turns caps no-tool no-answer turns. Error
+    # repetition is owned by the semantic loop-control budgets above, not here.
+    turn_degeneration:
+      max_identical_signature: 3
+      max_empty_turns: 2
 
   # --- Execution Bounds ---
   execution_bounds:

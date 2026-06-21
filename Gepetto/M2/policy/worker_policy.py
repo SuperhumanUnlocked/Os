@@ -94,3 +94,36 @@ def evaluate_limits(worker_policy: dict[str, Any]) -> WorkerLimits:
         max_single_tool_result_chars=safety.get("max_single_tool_result_chars", 12000),
         max_write_ops_per_task=bounds.get("max_write_ops_per_task", 10),
     )
+
+
+def evaluate_loop_policy(worker_policy: dict[str, Any]) -> dict[str, Any]:
+    """
+    Extract the governed loop-control policy (BL-075 §3.4) for the bundle.
+
+    One surface, three sections:
+      - reason_map: governed override/extension of the S5 code-level base
+        (tool_decode._REASON_MAP).
+      - failure_class_actions: failure_class -> {retry, budget}. Transported
+        now, consumed in AP-4; passed through opaque.
+      - turn_degeneration: TurnDegenerationTracker thresholds.
+
+    Returns a plain dict ready to drop into the governance bundle (MK owns the
+    values; M2 reads only). Sane defaults match the worker contract so an
+    absent section never breaks transport.
+
+    Args:
+        worker_policy: Loaded worker_policy dict.
+
+    Returns:
+        dict with keys reason_map, failure_class_actions, turn_degeneration.
+    """
+    lp = worker_policy.get("loop_policy", {})
+    td = lp.get("turn_degeneration", {})
+    return {
+        "reason_map": dict(lp.get("reason_map") or {}),
+        "failure_class_actions": dict(lp.get("failure_class_actions") or {}),
+        "turn_degeneration": {
+            "max_identical_signature": td.get("max_identical_signature", 3),
+            "max_empty_turns": td.get("max_empty_turns", 2),
+        },
+    }

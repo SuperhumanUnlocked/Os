@@ -63,6 +63,9 @@ class Termination(str, Enum):
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     FINISH_LENGTH = "finish_length"
     WRITE_LIMIT_EXCEEDED = "write_limit_exceeded"
+    # BL-075 AP-4 — semantic loop control
+    TERMINAL_DENIAL_LOOP = "terminal_denial_loop"  # budget exhausted (BL-060 fix)
+    TASK_TERMINAL_DENIAL = "task_terminal_denial"  # terminal_scope=task, turn-1 stop
 
 
 # ============================================================================
@@ -107,6 +110,130 @@ class ProcessingStage(str, Enum):
 
 
 # ============================================================================
+# Tool Result Taxonomy (typed contract)
+# ============================================================================
+
+
+class Outcome(str, Enum):
+    """Coarse typed outcome of a tool call. Additive alongside the legacy
+    3-valued `status`: set directly on the success path, derived from
+    `failure_class` on failure paths."""
+    SUCCESS = "success"
+    DENIED = "denied"
+    ERROR = "error"
+    REJECTED = "rejected"
+
+
+class TerminalScope(str, Enum):
+    """How far a failure terminates execution: nothing, the single call,
+    or the whole task."""
+    NONE = "none"
+    CALL = "call"
+    TASK = "task"
+
+
+class RetryKind(str, Enum):
+    """Shape of a retry directive. after_operator_action is projection-only
+    (model/user display); it never keeps the worker loop alive."""
+    NONE = "none"
+    IMMEDIATE = "immediate"
+    BACKOFF = "backoff"
+    AFTER_OPERATOR_ACTION = "after_operator_action"
+
+
+class FailureClass(str, Enum):
+    """Closed domain taxonomy of tool failures. Wire-level reason variants
+    (e.g. outside_client_root) are mapped onto these by the decode layer --
+    one canonical member per real-world refusal, so a varied surface form
+    cannot escape a class-keyed budget."""
+    # Reject family -- outcome=rejected, terminal_scope=task
+    OPERATOR_REJECTED = "operator_rejected"
+    CLIENT_ROOT_CHANGED = "client_root_changed"
+    CLIENT_ROOT_UNVERIFIABLE = "client_root_unverifiable"
+    REJECTED_WORKSPACE_CHANGE = "rejected_workspace_change"
+    OWNERSHIP_VIOLATION = "ownership_violation"
+    # Boundary -- outcome=denied, terminal_scope=call
+    WORKSPACE_BOUNDARY_VIOLATION = "workspace_boundary_violation"
+    # Not-found, in-root -- outcome=error
+    FILE_NOT_FOUND = "file_not_found"
+    # Error family -- outcome=error, terminal_scope=call
+    PATH_VALIDATION_ERROR = "path_validation_error"
+    INVALID_PATH = "invalid_path"
+    NOT_A_DIRECTORY = "not_a_directory"
+    IS_DIRECTORY = "is_directory"
+    UNSUPPORTED_ACTION = "unsupported_action"
+    UNKNOWN_TOOL = "unknown_tool"
+    INVALID_JSON = "invalid_json"
+    # Write-domain -- outcome=error, terminal_scope=call. Homes both the
+    # pending-poll Hub coarse bucket (domain) and the sync operation_failed
+    # grab-bag under write_failed; integrity (target drift) is its own member.
+    WRITE_FAILED = "write_failed"
+    WRITE_INTEGRITY_ERROR = "write_integrity_error"
+    # Transient -- outcome=error, terminal_scope=none
+    S1_UNAVAILABLE = "s1_unavailable"
+    HUB_UNAVAILABLE = "hub_unavailable"
+    LIMITS_UNAVAILABLE = "limits_unavailable"
+    HASH_UNAVAILABLE = "hash_unavailable"
+    TOOL_TIMEOUT = "tool_timeout"
+    # Sentinel -- compatibility alarm (single corrective attempt, then stop)
+    UNKNOWN = "unknown"
+
+
+_REJECTED_CLASSES: frozenset[str] = frozenset({
+    FailureClass.OPERATOR_REJECTED.value,
+    FailureClass.CLIENT_ROOT_CHANGED.value,
+    FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
+    FailureClass.REJECTED_WORKSPACE_CHANGE.value,
+    FailureClass.OWNERSHIP_VIOLATION.value,
+})
+
+
+def canonical_outcome(failure_class: str) -> str:
+    """Single-source failure_class -> outcome projection. `denied` is reserved
+    for boundary/governance refusals and `rejected` for operator/workspace-
+    change refusals; every other class resolves to `error`."""
+    if failure_class in _REJECTED_CLASSES:
+        return Outcome.REJECTED.value
+    if failure_class == FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
+        return Outcome.DENIED.value
+    return Outcome.ERROR.value
+
+
+_TRANSIENT_CLASSES: frozenset[str] = frozenset({
+    FailureClass.S1_UNAVAILABLE.value,
+    FailureClass.HUB_UNAVAILABLE.value,
+    FailureClass.LIMITS_UNAVAILABLE.value,
+    FailureClass.HASH_UNAVAILABLE.value,
+    FailureClass.TOOL_TIMEOUT.value,
+})
+
+
+def canonical_terminal_scope(failure_class: str) -> str:
+    """Single-source failure_class -> terminal_scope projection (§3.5, static).
+    A structural property of the failure (does it end the call, the task, or
+    nothing), NOT a governed knob -- governance owns only retry + strike-budget,
+    never the scope itself. Reject classes end the task; transient classes end
+    nothing; every other class ends the single call."""
+    if failure_class in _REJECTED_CLASSES:
+        return TerminalScope.TASK.value
+    if failure_class in _TRANSIENT_CLASSES:
+        return TerminalScope.NONE.value
+    return TerminalScope.CALL.value
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """Typed retry directive for a failed tool call. `reason` is free text;
+    no enum until a consumer switches on it -- machine control runs on
+    failure_class + terminal_scope, never on this field."""
+    allowed: bool
+    kind: str
+    max_attempts: int | None = None
+    backoff_ms: int | None = None
+    reason: str | None = None
+
+
+# ============================================================================
 # Tool Result Envelope
 # ============================================================================
 
@@ -139,6 +266,32 @@ class ToolResultEnvelope:
     error_type: str | None = None        # ToolErrorType value
     message: str | None = None           # Human-readable description
 
+    # --- Typed failure contract (failure fields set by the decode layer) ---
+    outcome: str | None = None           # Outcome value; success path set directly
+    failure_class: str | None = None     # FailureClass value (None on success)
+    terminal_scope: str | None = None    # TerminalScope value
+    retry: RetryPolicy | None = None     # Derived from failure_class
+    remediation: str | None = None       # Operator/model-facing guidance
+    schema_version: str = "1.0"          # Envelope contract version
+
+    def __post_init__(self) -> None:
+        # By-construction taxonomy invariants: a task-terminal failure carries
+        # no active retry, and a set outcome must match the canonical outcome
+        # of a set failure_class -- contradictory envelopes are unconstructible.
+        if self.terminal_scope == TerminalScope.TASK.value:
+            if self.retry is not None and self.retry.allowed:
+                raise ValueError(
+                    "terminal_scope=task forbids an active retry policy"
+                )
+        if self.failure_class is not None and self.outcome is not None:
+            expected = canonical_outcome(self.failure_class)
+            if self.outcome != expected:
+                raise ValueError(
+                    f"outcome={self.outcome!r} contradicts "
+                    f"failure_class={self.failure_class!r} "
+                    f"(canonical {expected!r})"
+                )
+
 
 def make_success_envelope(
     trace_ref: str,
@@ -169,6 +322,7 @@ def make_success_envelope(
         source_stage=None,
         compression_method=None,
         compression_model=None,
+        outcome=Outcome.SUCCESS.value,
     )
 
 
@@ -176,23 +330,52 @@ def make_error_envelope(
     trace_ref: str,
     error_type: str,
     message: str,
+    *,
+    failure_class: str | None = None,
+    outcome: str | None = None,
+    terminal_scope: str | None = None,
+    retry: RetryPolicy | None = None,
+    remediation: str | None = None,
 ) -> ToolResultEnvelope:
-    """Create an error envelope for a failed tool call."""
+    """Create an error envelope for a failed tool call. The typed-contract
+    fields are populated by the decode layer; callers that omit them get the
+    legacy shape (all None), keeping existing call sites unchanged."""
     return ToolResultEnvelope(
         status="error",
         trace_ref=trace_ref,
         error_type=error_type,
         message=message,
+        failure_class=failure_class,
+        outcome=outcome,
+        terminal_scope=terminal_scope,
+        retry=retry,
+        remediation=remediation,
     )
 
 
-def make_rejected_envelope(trace_ref: str, message: str) -> ToolResultEnvelope:
-    """Governance-decision envelope: operator-rejected write. Terminal, not an
-    error — excluded from stagnation, surfaced to the LLM as a final outcome."""
+def make_rejected_envelope(
+    trace_ref: str,
+    message: str,
+    reason_token: str | None = None,
+) -> ToolResultEnvelope:
+    """Governance-decision envelope: operator/workspace rejection. Terminal at
+    task scope -- loop control short-circuits to TASK_TERMINAL_DENIAL with no
+    extra LLM turn. reason_token carries the reject-family failure_class
+    verbatim (the poll reason IS the class string); an unknown/absent token
+    falls back to the generic operator_rejected. message doubles as the
+    model-facing remediation."""
+    failure_class = (
+        reason_token if reason_token in _REJECTED_CLASSES
+        else FailureClass.OPERATOR_REJECTED.value
+    )
     return ToolResultEnvelope(
         status="rejected",
         trace_ref=trace_ref,
         message=message,
+        outcome=Outcome.REJECTED.value,
+        failure_class=failure_class,
+        terminal_scope=TerminalScope.TASK.value,
+        remediation=message,
     )
 
 
@@ -229,6 +412,32 @@ class Limits:
 
 
 @dataclass(frozen=True)
+class TurnDegeneration:
+    """Non-semantic loop-degeneration thresholds (§3.4), fed to the
+    TurnDegenerationTracker. max_identical_signature caps identical *successful*
+    calls (the model hanging on the same read); max_empty_turns caps turns with
+    no tool call and no answer. Error repetition is owned by the semantic
+    loop-control budgets (failure_class_actions), not here -- zero overlap."""
+    max_identical_signature: int = 3
+    max_empty_turns: int = 2
+
+
+@dataclass(frozen=True)
+class LoopPolicy:
+    """Governed loop-control policy, transported inline from M2 (§3.4) as one
+    surface with three sections:
+      - reason_map: governed override/extension of the code-level
+        tool_decode._REASON_MAP base (consumed by the decode layer).
+      - failure_class_actions: failure_class -> {retry, budget}; transported
+        here, consumed in AP-4 (kept opaque until the consumer types it).
+      - turn_degeneration: TurnDegenerationTracker thresholds.
+    """
+    reason_map: dict[str, str] = field(default_factory=dict)
+    failure_class_actions: dict[str, Any] = field(default_factory=dict)
+    turn_degeneration: TurnDegeneration = field(default_factory=TurnDegeneration)
+
+
+@dataclass(frozen=True)
 class GovernanceBundle:
     """
     Complete governance context passed inline from M2 to S5 (AD-3.6).
@@ -237,6 +446,7 @@ class GovernanceBundle:
     profile: ProfileInfo
     permissions: Permissions
     limits: Limits
+    loop_policy: LoopPolicy = field(default_factory=LoopPolicy)
 
 
 # ============================================================================
