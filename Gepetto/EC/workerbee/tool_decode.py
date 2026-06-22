@@ -20,6 +20,7 @@
 # DocID: "wb-tooldecode-001"
 # Visibility: "Visible"
 # Calls:
+#   - "Gepetto.EC.FileService.Contracts.DeniedReasons"
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 # DependsOn: []
 # ---
@@ -34,9 +35,11 @@ domain failure. Two wire shapes are handled, in priority order:
      the body (S1 `_routed_error_to_http`) -> taken verbatim if it is a known
      FailureClass, else UNKNOWN (a known field with an unknown value is a
      compatibility alarm, not a silent pass).
-  2. The denied branch (HTTP 403) carries only a ``reason`` token, sometimes
-     prefixed ``"<class>: <detail>"`` -> the prefix is mapped through the
-     code-level ``_REASON_MAP``. An unmapped reason -> UNKNOWN.
+  2. The denied branch (HTTP 403): mapped reasons now also carry an explicit
+     ``failure_class`` (BL-075 Addendum C), consumed via path 1. When absent
+     (unmapped or identity reasons), the ``reason`` prefix -- sometimes
+     ``"<class>: <detail>"`` -- is mapped through the shared denied-reason base
+     map. An unmapped reason -> UNKNOWN.
 
 ``outcome`` and ``terminal_scope`` are then derived from the failure_class via
 the static §3.5 projections (canonical_outcome / canonical_terminal_scope) — no
@@ -45,9 +48,9 @@ a separate side-effect (``maybe_emit_pre_epoptis_audit``) so the decode stays
 trivially testable.
 
 reason_map scope: only the *denied* branch needs it (the error branch already
-ships failure_class). The base table covers the S1 reasons confirmed in code;
-governed override/extension (ops mapping new reasons without redeploy) lands via
-worker_policy.yaml.
+ships failure_class). The base table is the shared file_service denied-reason
+contract (one source with the M2 producer); governed override/extension (ops
+mapping new reasons without redeploy) lands via worker_policy.yaml.
 """
 
 from __future__ import annotations
@@ -55,6 +58,9 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+from Gepetto.EC.file_service.contracts.denied_reasons import (
+    BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
+)
 from Gepetto.EC.workerbee.result_envelope import (
     FailureClass,
     Outcome,
@@ -70,34 +76,9 @@ logger = logging.getLogger(__name__)
 # Code-level base maps (governed override/extension via worker_policy.yaml)
 # ============================================================================
 
-# Denied-branch reason prefix -> canonical FailureClass. The S1 access service
-# collapses resolver codes into these reason strings before the wire, so the
-# prefix token (before the first ":") is the stable key.
-#   - workspace_boundary_violation  : the BL-060 boundary refusal
-#   - file_not_found                : in-root not-found (denied, anti-enum)
-#   - invalid_path                  : malformed path
-#   - workspace_root_invalid        : root_missing / root_not_directory at
-#                                     resolve time. No exact closed-enum home;
-#                                     mapped to CLIENT_ROOT_UNVERIFIABLE for its
-#                                     task-terminal scope (a broken root cannot
-#                                     be fixed by retrying). The "rejected"
-#                                     outcome label is a conscious stretch — a
-#                                     candidate for a dedicated class in a
-#                                     later enum refinement.
-#   - outside_client_root           : defensive; on the read wire this already
-#                                     surfaces as the workspace_boundary_violation
-#                                     prefix, but other adapters may emit it raw.
-_REASON_MAP: dict[str, str] = {
-    "workspace_boundary_violation": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
-    "outside_client_root": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
-    "file_not_found": FailureClass.FILE_NOT_FOUND.value,
-    "invalid_path": FailureClass.INVALID_PATH.value,
-    "workspace_root_invalid": FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
-    # Write-side denied wire tokens (sync auto-write races; reason-only body).
-    "path_validation_error": FailureClass.PATH_VALIDATION_ERROR.value,
-    "is_directory": FailureClass.IS_DIRECTORY.value,
-    "not_a_directory": FailureClass.NOT_A_DIRECTORY.value,
-}
+# The denied-branch reason base map (_REASON_MAP) is imported above from the
+# file_service contract -- one source shared with the M2 OperationRouter
+# producer (BL-075 Addendum C); BL-076 relocates the taxonomy to a neutral home.
 
 # Error-branch failure_class tokens that S1/M2 emit verbatim but the closed
 # taxonomy has no exact member for. edit_invalid / edit_validation_failed are
@@ -177,7 +158,7 @@ def _failure_class_from_reason(
 ) -> str:
     """Map a denied-branch reason token to a FailureClass via the prefix
     (text before the first ":"). The governed reason_map_override (from
-    worker_policy.yaml) is consulted first and wins on conflict; the code-level
+    worker_policy.yaml) is consulted first and wins on conflict; the shared
     _REASON_MAP base fills the rest. An override that points at a value outside
     the closed FailureClass taxonomy is itself a compatibility alarm -> UNKNOWN
     (a governed typo must not silently widen the taxonomy). Unmapped or missing
@@ -200,10 +181,11 @@ def decode_tool_failure(
     """Decode an S1 tool-failure wire response into a typed DecodedFailure.
 
     Pure: no logging, no side effects. ``status_code`` is accepted for future
-    discrimination but the body is the authoritative signal today (error branch
-    carries failure_class, denied branch carries reason). ``reason_map_override``
+    discrimination but the body is the authoritative signal today
+    (``failure_class`` when the body carries it, else the denied-branch
+    ``reason``). ``reason_map_override``
     is the governed denied-branch override/extension from worker_policy.yaml
-    (§3.4), layered over the code-level _REASON_MAP base.
+    (§3.4), layered over the shared _REASON_MAP base.
     """
     wire_class = body.get("failure_class") if isinstance(body, dict) else None
     if wire_class:

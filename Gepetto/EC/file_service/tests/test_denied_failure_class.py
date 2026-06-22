@@ -14,8 +14,7 @@
 # Summary: >
 #   Tests for the BL-075 Addendum C denied-reason failure_class contract:
 #   enum-membership of the map values (the guard that protects the string
-#   literals), parity with the S5 tool_decode base table, reason
-#   normalization, and the read-wire render forward.
+#   literals), reason normalization, and the read-wire render forward.
 # DocID: "bl075c-denied-reasons-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -35,7 +34,6 @@ from Gepetto.EC.file_service.contracts.denied_reasons import (
     reason_key,
 )
 from Gepetto.EC.workerbee.result_envelope import FailureClass
-from Gepetto.EC.workerbee.tool_decode import _REASON_MAP
 from Gepetto.M2.flow.routed_results import RoutedReadResult
 
 
@@ -49,13 +47,6 @@ def test_every_map_value_is_a_failure_class_member() -> None:
     valid = {fc.value for fc in FailureClass}
     for reason, fc_value in BASE_DENIED_REASON_FAILURE_CLASS_MAP.items():
         assert fc_value in valid, f"{reason} -> {fc_value} is not a FailureClass"
-
-
-def test_shared_map_matches_tool_decode_base_table() -> None:
-    """Producer (this map) and S5 consumer fallback (_REASON_MAP) agree today.
-    BL-076 collapses the two into one import; until then this parity test pins
-    that the literals were transcribed correctly."""
-    assert BASE_DENIED_REASON_FAILURE_CLASS_MAP == _REASON_MAP
 
 
 # --- Reason normalization ---
