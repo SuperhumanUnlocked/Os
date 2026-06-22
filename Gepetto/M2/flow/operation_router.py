@@ -54,6 +54,9 @@ from Gepetto.EC.file_service.path_resolver import (
     resolve as resolve_path,
 )
 from Gepetto.EC.file_service.write_executor import WriteExecutor
+from Gepetto.EC.file_service.contracts.denied_reasons import (
+    failure_class_for_denied_reason,
+)
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
@@ -162,8 +165,12 @@ class OperationRouter:
 
         # Step 5: branch on decision.status.
         if decision.status == "denied":
+            # decision.reason is either a mapped path/workspace resolver reason
+            # or an identity/Gate-0a reason (unknown_client, ...); the latter is
+            # unmapped -> failure_class stays None (BL-062 owns identity).
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(decision.reason),
                 reason=decision.reason,
                 diagnostics=diagnostics,
             )
@@ -210,6 +217,7 @@ class OperationRouter:
         if isinstance(resolved, PathResolutionError):
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(_R_PATH_VALIDATION_ERROR),
                 reason=_R_PATH_VALIDATION_ERROR,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )
@@ -220,24 +228,28 @@ class OperationRouter:
         except PathValidationError:
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(_R_PATH_VALIDATION_ERROR),
                 reason=_R_PATH_VALIDATION_ERROR,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )
         except FileNotFoundError:
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(_R_FILE_NOT_FOUND),
                 reason=_R_FILE_NOT_FOUND,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )
         except NotADirectoryError:
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(_R_NOT_A_DIRECTORY),
                 reason=_R_NOT_A_DIRECTORY,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )
         except IsADirectoryError:
             return RoutedReadResult(
                 outcome="denied",
+                failure_class=failure_class_for_denied_reason(_R_IS_DIRECTORY),
                 reason=_R_IS_DIRECTORY,
                 diagnostics={**diagnostics, "race_after_access_check": True},
             )

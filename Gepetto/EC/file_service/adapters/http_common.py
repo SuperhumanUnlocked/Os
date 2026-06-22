@@ -180,6 +180,8 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
         return 200, body
     if outcome == "denied":
         body = {"status": "denied"}
+        if routed.failure_class is not None:
+            body["failure_class"] = routed.failure_class
         if routed.reason is not None:
             body["reason"] = routed.reason
         body.update(routed.diagnostics or {})

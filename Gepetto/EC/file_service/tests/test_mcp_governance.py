@@ -783,6 +783,23 @@ class TestMCPWireMapping:
         assert response["resolved_path"] == "/abs/x"
         assert response["race_after_access_check"] is True
 
+    def test_build_denied_response_forwards_failure_class_for_read(self, mcp_adapter):
+        """A mapped denied read result carries failure_class; an unmapped one
+        omits it (the is-not-None guard keeps the field read-scoped)."""
+        mapped = RoutedReadResult(
+            outcome="denied",
+            failure_class="file_not_found",
+            reason="file_not_found",
+            diagnostics={"resolved_path": "/abs/x"},
+        )
+        response = mcp_adapter._build_denied_response(mapped)
+        assert response["failure_class"] == "file_not_found"
+        assert response["status"] == "denied"
+
+        unmapped = RoutedReadResult(outcome="denied", reason="unknown_action")
+        response = mcp_adapter._build_denied_response(unmapped)
+        assert "failure_class" not in response
+
     def test_routed_write_to_mcp_response_dispatches_success(self, mcp_adapter):
         """Success routes through _build_success_response."""
         routed = RoutedWriteResult(

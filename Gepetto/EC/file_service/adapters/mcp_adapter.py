@@ -260,6 +260,8 @@ class MCPAdapter:
         diagnostics flattened on top.
         """
         response: dict = {"status": "denied"}
+        if routed.failure_class is not None:
+            response["failure_class"] = routed.failure_class
         if routed.reason is not None:
             response["reason"] = routed.reason
         response.update(routed.diagnostics or {})

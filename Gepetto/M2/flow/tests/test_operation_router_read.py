@@ -177,6 +177,8 @@ def test_route_read_denied_propagates_reason() -> None:
 
     assert result.outcome == "denied"
     assert result.reason == "boundary_violation"
+    # "boundary_violation" is not a canonical reason key -> failure_class None.
+    assert result.failure_class is None
     assert result.diagnostics["resolved_path"] == "/abs/x"
     file_ops.list_directory.assert_not_called()
 
@@ -264,6 +266,7 @@ def test_route_read_unknown_action_denied_without_check_access() -> None:
 
     assert result.outcome == "denied"
     assert result.reason == "unknown_action"
+    assert result.failure_class is None
     access_service.check_access.assert_not_called()
     file_ops.list_directory.assert_not_called()
 
@@ -316,6 +319,7 @@ def test_route_read_path_validation_error_denied() -> None:
 
     assert result.outcome == "denied"
     assert result.reason == "path_validation_error"
+    assert result.failure_class == "path_validation_error"
     assert result.diagnostics.get("race_after_access_check") is True
 
 
@@ -327,6 +331,7 @@ def test_route_read_file_not_found_denied() -> None:
 
     assert result.outcome == "denied"
     assert result.reason == "file_not_found"
+    assert result.failure_class == "file_not_found"
     assert result.diagnostics.get("race_after_access_check") is True
 
 
@@ -464,6 +469,7 @@ def test_route_read_edit_dry_run_file_not_found_denied() -> None:
 
     assert result.outcome == "denied"
     assert result.reason == "file_not_found"
+    assert result.failure_class == "file_not_found"
     assert result.diagnostics.get("race_after_access_check") is True
 
 
@@ -480,3 +486,55 @@ def test_route_read_edit_dry_run_value_error_invalid() -> None:
 
     assert result.outcome == "error"
     assert result.failure_class == "edit_invalid"
+
+
+def test_route_read_denied_decision_mapped_reason_sets_failure_class() -> None:
+    """check_access denied with a canonical resolver reason -> failure_class set."""
+    decision = _make_decision("denied", reason="workspace_boundary_violation")
+    router, _, _ = _make_router(decision=decision)
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "workspace_boundary_violation"
+    assert result.failure_class == "workspace_boundary_violation"
+
+
+def test_route_read_denied_decision_identity_reason_failure_class_none() -> None:
+    """check_access denied with an identity reason -> failure_class None.
+
+    Identity/Gate-0a reasons are owned by BL-062; the producer never
+    classifies them here (the field is omitted from the wire).
+    """
+    decision = _make_decision("denied", reason="unknown_client")
+    router, _, _ = _make_router(decision=decision)
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "unknown_client"
+    assert result.failure_class is None
+
+
+def test_route_read_not_a_directory_denied() -> None:
+    """NotADirectoryError from file_ops -> denied/not_a_directory + failure_class."""
+    router, _, _ = _make_router(file_ops_raises=NotADirectoryError("not a dir"))
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "not_a_directory"
+    assert result.failure_class == "not_a_directory"
+    assert result.diagnostics.get("race_after_access_check") is True
+
+
+def test_route_read_is_directory_denied() -> None:
+    """IsADirectoryError from file_ops -> denied/is_directory + failure_class."""
+    router, _, _ = _make_router(file_ops_raises=IsADirectoryError("is a dir"))
+
+    result = router.route_read("c1", "list", opr.ListParams(path="/x"))
+
+    assert result.outcome == "denied"
+    assert result.reason == "is_directory"
+    assert result.failure_class == "is_directory"
+    assert result.diagnostics.get("race_after_access_check") is True
