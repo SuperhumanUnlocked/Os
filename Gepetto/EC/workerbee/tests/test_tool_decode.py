@@ -105,6 +105,18 @@ def test_decode_unknown_body_failure_class_is_unknown():
     assert decoded.failure_class == FailureClass.UNKNOWN.value
 
 
+def test_decode_unknown_failure_class_on_denied_wire_is_unknown():
+    """BL-075 Addendum C drift safety net: the denied wire now carries
+    failure_class, so an unknown value there (a contract/enum drift slipping past
+    the membership guard) routes to UNKNOWN -- a known field with an unknown
+    value is a compatibility alarm, not a silent fall-back to reason."""
+    decoded = decode_tool_failure(
+        403,
+        {"status": "denied", "failure_class": "totally_new", "reason": "file_not_found"},
+    )
+    assert decoded.failure_class == FailureClass.UNKNOWN.value
+
+
 def test_decode_empty_body_is_unknown():
     assert decode_tool_failure(500, {}).failure_class == FailureClass.UNKNOWN.value
 
