@@ -4,7 +4,7 @@
 **Date:** 2026-06-02  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-075  
+**Last assigned BL-ID:** BL-076  
 
 
 
@@ -127,6 +127,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
+| BL-076 | Failure Taxonomy Consolidation (neutral home for FailureClass + denied-reason map) | EC + M2 | — | REF | ARCH | M | IDEA | 2026-06-22 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -686,3 +687,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** NEIN (lokale Typing-Hygiene, kein Vertrag).
 - **Verifikation:** Full-Suite grün (verhaltens-erhaltend); eigentliches Erfolgssignal ist der Wegfall der `# type: ignore[attr-defined]` unter statischem Type-Check.
 - **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-075 = Envelope/Loop-Control, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
+
+---
+
+### BL-076 — Failure Taxonomy Consolidation
+
+**Type:** `REF` | **Scope:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-22
+
+- **Genesis:** Surfaced 2026-06-22 during BL-075 Addendum C concept (denied-wire `failure_class` typing). Addendum C needed a shared home for its denied-reason→class map and was forced into a string-literal-values + validation-test workaround *because* `FailureClass` lives in a consumer module — the workaround is the symptom that the shared failure vocabulary sits at the wrong place.
+- **Problem:** `FailureClass` — the system-wide shared failure vocabulary — is defined in the consumer module `EC/workerbee/result_envelope.py`. Consumers reach cross-domain into it (present edge: `EC/file_service/dtos/ui/sessions.py → workerbee`); each further consumer (BL-064 /execute, BL-026 prompt-docs) adds the next mis-directed edge. Coding-Invariant #4 (No Cross-Domain Shortcuts) violation.
+- **Goal:** Consolidate the taxonomy + the denied-reason map into a neutral contract home from which both M² and EC import; resolve the mis-directed dependency edges. Absorbs Addendum C's string-literal interim (replaces it with a direct taxonomy reference, removes the validation/bridge test).
+- **Open decision (Triangle):** Where the neutral home lives — own `EC/contracts`, top-level `Gepetto/contracts`, or alongside the `EC/file_service/contracts/` module Addendum C creates.
+- **Blast-radius:** 60+ `FailureClass` occurrences (`result_envelope` def, `tool_decode`, `loop_control`, a `file_service` DTO, tests). Cycle-risk when relocating a broadly-imported class — tree-wide caller sweep before moving (BL-068/070 lesson).
+- **Dependency:** Successor to BL-075 Addendum C — **not** a blocker for it; Addendum C ships independently. If BL-064 introduces new `FailureClass` members, BL-076 is worth doing before it (define in the clean home, no re-sweep).
+- **Why IDEA:** Neutral-home location is an open Triangle decision; blast-radius + cycle-risk need a read-only IST + concept before code. Not a mechanical drive-by.
+- **Not in scope:** The denied-wire typing itself (Addendum C); behaviour changes to any failure class; new members (BL-062 owns identity members).

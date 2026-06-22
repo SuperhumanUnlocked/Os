@@ -146,10 +146,12 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 | # | BL | Rolle |
 |---|----|----|
-| 1 | BL-064 | M² /execute Response Contract — **nächstes WP, noch nicht gestartet**; adoptiert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5), reine Adoption (M). |
-| 2 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
+| 1 | BL-075 Addendum C | Denied-Wire failure_class Typing — BL-075-Residual; Concept approved + persistiert. Macht den denied-Read-Wire selbstbeschreibend (typisierte failure_class statt reason-Prefix-Parse). Kleines Debt-Closure, ready. |
+| 2 | BL-076 | Failure Taxonomy Consolidation — Nachfolger zu Addendum C; FailureClass + denied-Reason-Map in ein neutrales Contract-Home, löst die file_service→workerbee-Kante, entfernt Addendum C's String-Interim. Concept als nächstes (IST → Concept → Triangle). |
+| 3 | BL-064 | M² /execute Response Contract — adoptiert/erweitert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5). |
+| 4 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
 
-*Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser zwei** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
+*Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser Linie** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
