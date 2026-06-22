@@ -260,8 +260,12 @@ class MCPAdapter:
         diagnostics flattened on top.
         """
         response: dict = {"status": "denied"}
-        if routed.failure_class is not None:
-            response["failure_class"] = routed.failure_class
+        # getattr, not routed.failure_class: this renderer is shared across read,
+        # write, and poll-denied; only read carries failure_class, and a future
+        # divergent frozen Result type must not AttributeError here.
+        failure_class = getattr(routed, "failure_class", None)
+        if failure_class is not None:
+            response["failure_class"] = failure_class
         if routed.reason is not None:
             response["reason"] = routed.reason
         response.update(routed.diagnostics or {})
