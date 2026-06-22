@@ -146,10 +146,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 | # | BL | Rolle |
 |---|----|----|
-| 1 | BL-075 Addendum C | Denied-Wire failure_class Typing — BL-075-Residual; Concept approved + persistiert. Macht den denied-Read-Wire selbstbeschreibend (typisierte failure_class statt reason-Prefix-Parse). Kleines Debt-Closure, ready. |
-| 2 | BL-076 | Failure Taxonomy Consolidation — Nachfolger zu Addendum C; FailureClass + denied-Reason-Map in ein neutrales Contract-Home, löst die file_service→workerbee-Kante, entfernt Addendum C's String-Interim. Concept als nächstes (IST → Concept → Triangle). |
-| 3 | BL-064 | M² /execute Response Contract — adoptiert/erweitert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5). |
-| 4 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
+| 1 | BL-076 | Failure Taxonomy Consolidation — Nachfolger zu Addendum C; FailureClass + denied-Reason-Map in ein neutrales Contract-Home, löst die file_service→workerbee-Kante, entfernt Addendum C's String-Interim. Concept als nächstes (IST → Concept → Triangle). |
+| 2 | BL-064 | M² /execute Response Contract — adoptiert/erweitert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5). |
+| 3 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
 
 *Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser Linie** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
 
@@ -384,15 +383,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1984 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-075 Close, 2026-06-21, `feature/bl-075`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **1996 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-075 Addendum C Close, 2026-06-22, `feature/bl-075c`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-075 Addendum C | 2026-06-22 | Denied-Wire `failure_class`-Typisierung (BL-075-Residual): der denied-Read-Wire ist selbstbeschreibend — typisierte `failure_class` statt `reason`-Prefix-Parse. Geteilte SSoT-Map im `file_service`-Contract (String-Literale, kein `workerbee`-Import wg. Dep-Richtung); Producer (`operation_router`) setzt sie, S5-`tool_decode` adoptiert dieselbe Quelle. Defensives `getattr` am geteilten denied-Renderer (immun gegen Result-Typ-Drift); Drift-Safety-Net (unbekannter Wire-`failure_class`→UNKNOWN). Kein Semantik-/Status-Wechsel (403/Anti-Enum bleibt); Membership-Guard hält die Literale bis BL-076. Suite 1984→1996, `--no-ff` gemerged. |
 | BL-075 | 2026-06-21 | Tool-Result Envelope & Governed Loop Control: typisierter Vertrag (`failure_class`/`terminal_scope`/`outcome`/`retry`/`remediation`) + Anti-Corruption-Decode-Layer (ersetzt den `TOOL_HTTP_ERROR`-Kollaps); governte Loop-Policy (YAML→M²→Bundle→S5) — `worker_policy.yaml` um `loop_policy` erweitert (**nicht** neu; Governance-Gap: hartcodierte Tracker-Defaults durch governte YAML ersetzt); semantische Budgets (same_failure_class/same_call_signature/transient) schließen den BL-060-Burn; `StagnationTracker`→`turn_degeneration.py` (success-keyed), `consecutive_errors` retired; Live-Smoke 5/5. Suite 1894→1984, `--no-ff` gemerged. |
 | BL-05W | 2026-06-10 | Session-Store-Hygiene: geteilter SQLite-Connection-Helper, Read/Session-Seite auf UTC vereinheitlicht, toter In-Memory-`SessionRequestStore` (~300 LOC) und die tote Spalte `sessions.status` entfernt (Migration `004`). Suite 1894, `--no-ff` gemerged. |
-| BL-072 | 2026-06-09 | Write-Pipeline-Consolidation-Abschluss: Result-Contract aus `operation_router.py` nach `routed_results.py` extrahiert (1224→983 LOC); Triangle-Entscheidung — die Read/Write-Approval-Asymmetrie (Session-Entitlement vs. Per-Incident-Escrow mit Drift-Gate) bleibt bewusst getrennt. Suite 1894, `--no-ff` gemerged. |
 
 ### Blockers
 
