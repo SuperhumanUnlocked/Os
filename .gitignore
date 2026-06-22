@@ -158,3 +158,10 @@ Knowledgebase/LIFM/Media/
 Gepetto/Epoptis/assessment/results/
 # Spark Playbooks (reference, not versioned)
 workspace/Spark Playbooks/
+
+# ============================================
+# AI Tool Scaffolding (Claude Code, Codex) - local, per-tool, not versioned
+# ============================================
+.claude/
+CLAUDE.md
+AGENTS.md
