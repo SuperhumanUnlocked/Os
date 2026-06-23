@@ -127,7 +127,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
-| BL-076 | Failure Taxonomy Consolidation (neutral home for FailureClass + denied-reason map) | EC + M2 | — | REF | ARCH | M | IDEA | 2026-06-22 |
+| BL-076 | Failure Taxonomy Consolidation (extract EC tool-failure contract; dissolve bidirectional workerbee↔file_service coupling) | EC | — | REF | ARCH | M | READY | 2026-06-22 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -693,13 +693,15 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-076 — Failure Taxonomy Consolidation
 
-**Type:** `REF` | **Scope:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-22
+**Type:** `REF` | **Scope:** `ARCH` | **Maturity:** `READY` | **Last verified:** 2026-06-22
 
-- **Genesis:** Surfaced 2026-06-22 during BL-075 Addendum C concept (denied-wire `failure_class` typing). Addendum C needed a shared home for its denied-reason→class map and was forced into a string-literal-values + validation-test workaround *because* `FailureClass` lives in a consumer module — the workaround is the symptom that the shared failure vocabulary sits at the wrong place.
-- **Problem:** `FailureClass` — the system-wide shared failure vocabulary — is defined in the consumer module `EC/workerbee/result_envelope.py`. Consumers reach cross-domain into it (present edge: `EC/file_service/dtos/ui/sessions.py → workerbee`); each further consumer (BL-064 /execute, BL-026 prompt-docs) adds the next mis-directed edge. Coding-Invariant #4 (No Cross-Domain Shortcuts) violation.
-- **Goal:** Consolidate the taxonomy + the denied-reason map into a neutral contract home from which both M² and EC import; resolve the mis-directed dependency edges. Absorbs Addendum C's string-literal interim (replaces it with a direct taxonomy reference, removes the validation/bridge test).
-- **Open decision (Triangle):** Where the neutral home lives — own `EC/contracts`, top-level `Gepetto/contracts`, or alongside the `EC/file_service/contracts/` module Addendum C creates.
-- **Blast-radius:** 60+ `FailureClass` occurrences (`result_envelope` def, `tool_decode`, `loop_control`, a `file_service` DTO, tests). Cycle-risk when relocating a broadly-imported class — tree-wide caller sweep before moving (BL-068/070 lesson).
-- **Dependency:** Successor to BL-075 Addendum C — **not** a blocker for it; Addendum C ships independently. If BL-064 introduces new `FailureClass` members, BL-076 is worth doing before it (define in the clean home, no re-sweep).
-- **Why IDEA:** Neutral-home location is an open Triangle decision; blast-radius + cycle-risk need a read-only IST + concept before code. Not a mechanical drive-by.
-- **Not in scope:** The denied-wire typing itself (Addendum C); behaviour changes to any failure class; new members (BL-062 owns identity members).
+- **Genesis:** Surfaced 2026-06-22 during BL-075 Addendum C. Addendum C was forced into a string-literal map + membership-bridge-test workaround *because* the shared failure vocabulary sits in a consumer module — that workaround is the symptom this BL resolves.
+- **Problem:** The shared EC failure vocabulary is split across two sibling domains, each owning half and importing the other half from its sibling — a **bidirectional** cross-domain coupling (Coding-Invariant #4, circular-dependency risk):
+  - `EC/file_service/dtos/ui/sessions.py → EC/workerbee/result_envelope` (imports `FailureClass`)
+  - `EC/workerbee/tool_decode.py → EC/file_service/contracts/denied_reasons` (imports the denied-reason map)
+- **Solution:** Extract one **stdlib-only leaf** `Gepetto/EC/contracts/tool_failure_contract.py` that both EC domains — and M²'s `operation_router`, which already crosses into EC for the map — import top-down. Both edges dissolve at once; a stdlib-only leaf cannot re-acquire a cycle.
+- **Bundle (moves in):** `FailureClass`, `Outcome`, `TerminalScope`, `RetryKind` (4 enums) · `canonical_outcome`, `canonical_terminal_scope` (+ frozensets) · `BASE_DENIED_REASON_FAILURE_CLASS_MAP`, `reason_key`, `failure_class_for_denied_reason` (absorbed from `denied_reasons.py`).
+- **Absorb & delete:** `EC/file_service/contracts/denied_reasons.py` is fully absorbed and **deleted**; its 3 import sites (`tool_decode`, `operation_router`, test) repoint to the home. The membership-bridge test retires — the map references the enum directly, so membership holds by construction.
+- **Out of scope:** M² `domain`/`integrity` recovery-hint vocabulary (`operation_result`/`validation_outcome` dedup → BL-064 andock; a deliberately separate layer, bridged at `tool_decode`, **not** the same taxonomy). `_REMEDIATION` stays worker-side (presentation, not contract — re-home only on a second real consumer, σ-Pivot). `result_envelope` factories and `loop_control` budgets stay. No behaviour changes to any failure class; UNKNOWN/fail-closed decode behaviour unchanged. The denied-wire typing itself (Addendum C, done) and new members (BL-062 owns identity members) live elsewhere.
+- **Dependency:** Successor to BL-075 Addendum C — not a blocker. Do before BL-064 if BL-064 introduces new `FailureClass` members (define in the clean home, no re-sweep).
+- **Why READY:** Home, bundle cut, and cycle-safety Triangle-cleared on read-only IST (2026-06-22). Awaiting AP-cut.
