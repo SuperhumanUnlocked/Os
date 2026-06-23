@@ -146,8 +146,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 | # | BL | Rolle |
 |---|----|----|
-| 1 | BL-064 | M² /execute Response Contract — adoptiert/erweitert das Envelope-Muster (BL-075) an der zweiten Boundary (M²→S2/S5). |
-| 2 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
+| 1 | BL-026 | System-Kommunikation (Prompt/Comms/UI) — konsumiert die Taxonomie aus BL-075 (Reject-Wortlaut, Protokoll-Doku); das größte, daher zuletzt. |
 
 *Danach bewusst offen:* Die weitere Sequenzierung wird **nach Abschluss dieser Linie** neu diskutiert und festgelegt — mit dem dann Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
 
@@ -382,15 +381,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **1995 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-076 Close, 2026-06-23, `feature/bl-076`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **2019 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-064 Close, 2026-06-23, `feature/bl-064`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-064 | 2026-06-23 | M² `/execute` + S2 `/resolve-preview` Response Contracts (4 APs). AP-1: M²-interne `FailureClass`-Dedup (`ValidationFailureClass`-Mirror entfernt). AP-2: typisierter `/execute`-Success-Contract — diskriminierte Union (worker/chat) + `WorkerDiagnosticsDTO`, dict-basierte S5-Projektion **ohne** `WorkerResult`-Import, UI-Repoint auf `result.diagnostics.*`. AP-3: Transport-Fehler vereinheitlicht — `ExecuteErrorDTO` (kind=error) + `error_category`→Status am Erzeuger (504 timeout / 502 unreachable+upstream), der 200-auf-Fehler-Bug behoben, fünf Handler-Fehler uniformiert. AP-4: `/resolve-preview` typisiert — `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, alle 200), `effective_launch`/`ui_schema` als opake Dritt-Payloads durchgereicht (UI greift hinein). IST-Korrekturen: Transport-Fehler-Fläche real 9 Varianten statt 4 (`s2_ollama_*`-Familie übersehen); `ui_schema` produzentenseitig live (geprüft) → opak statt drop; `execution_router` blieb reiner Transport (nur `error_category`). Andock: degraded-`errors[].message`-Rendering-Gap → BL-026. Suite 1995→2019, `--no-ff` gemerged. |
 | BL-076 | 2026-06-23 | Failure Taxonomy Consolidation: die geteilte `FailureClass`-Vokabel (+ `Outcome`/`TerminalScope`/`RetryKind` + Projektionen) und die denied-reason-Map als **stdlib-only Leaf** `EC/contracts/tool_failure_contract.py` extrahiert; `denied_reasons.py` absorbiert + gelöscht; Membership-Bridge-Test retired (Map referenziert das Enum jetzt direkt → Membership per Konstruktion). Die cross-domain Map-Imports (`tool_decode` workerbee→file_service, `operation_router` M²→file_service) auf Top-Down-Imports am neutralen Leaf aufgelöst; Addendum-C-String-Interim weg. Verhaltens-erhaltend (kein Wire-/Status-Wechsel, UNKNOWN/fail-closed unverändert). IST-Korrektur: keine bidirektionale Kante — `sessions.py` zog den unbeteiligten M²-`domain`/`integrity`-Literal; dessen Duplikation an BL-064 angedockt. Suite 1996→1995 (Membership-Bridge-Test entfernt), `--no-ff` gemerged. |
 | BL-075 Addendum C | 2026-06-22 | Denied-Wire `failure_class`-Typisierung (BL-075-Residual): der denied-Read-Wire ist selbstbeschreibend — typisierte `failure_class` statt `reason`-Prefix-Parse. Geteilte SSoT-Map im `file_service`-Contract (String-Literale, kein `workerbee`-Import wg. Dep-Richtung); Producer (`operation_router`) setzt sie, S5-`tool_decode` adoptiert dieselbe Quelle. Defensives `getattr` am geteilten denied-Renderer (immun gegen Result-Typ-Drift); Drift-Safety-Net (unbekannter Wire-`failure_class`→UNKNOWN). Kein Semantik-/Status-Wechsel (403/Anti-Enum bleibt); Membership-Guard hält die Literale bis BL-076. Suite 1984→1996, `--no-ff` gemerged. |
-| BL-075 | 2026-06-21 | Tool-Result Envelope & Governed Loop Control: typisierter Vertrag (`failure_class`/`terminal_scope`/`outcome`/`retry`/`remediation`) + Anti-Corruption-Decode-Layer (ersetzt den `TOOL_HTTP_ERROR`-Kollaps); governte Loop-Policy (YAML→M²→Bundle→S5) — `worker_policy.yaml` um `loop_policy` erweitert (**nicht** neu; Governance-Gap: hartcodierte Tracker-Defaults durch governte YAML ersetzt); semantische Budgets (same_failure_class/same_call_signature/transient) schließen den BL-060-Burn; `StagnationTracker`→`turn_degeneration.py` (success-keyed), `consecutive_errors` retired; Live-Smoke 5/5. Suite 1894→1984, `--no-ff` gemerged. |
 
 ### Blockers
 

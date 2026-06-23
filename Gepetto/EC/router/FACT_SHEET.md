@@ -27,7 +27,7 @@
 | `/api/heavy/status` | GET | Current slot state | `{"state", "active_profile_id", "since", "activity", "warnings"}` |
 | `/api/heavy/load` | POST | Start profile (async, 202) | `{"ok": true, "message": "..."}` |
 | `/api/heavy/stop` | POST | Stop profile (idempotent) | `{"ok": true, "was_running", "was_cancelled"}` |
-| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | Agent resolve payload or degraded response |
+| `/api/heavy/resolve-preview` | POST | Preview parameter resolution | `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, all 200; `effective_launch`/`ui_schema` opaque pass-through) |
 | `/api/heavy/chat` | POST | Chat with Heavy runtime | `{"content", "model", "tokens", "context_trimmed", "messages_dropped"}` |
 
 ### Ollama Endpoints (`/api/ollama/*`)

@@ -157,7 +157,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-062 | Identity, Trust & Client Topology (+ Schema-Hygiene) | EC + MK | S1+MK | ARCH | CROSS | L | IDEA | 2026-05-28 |
 | BL-063 | Correlation ID Discipline (Owner: Format + Feld + Propagation) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
-| BL-064 | M² /execute Response Contract | M2 | — | REF | CROSS | M | IDEA | 2026-05-08 |
 
 ---
 
@@ -234,6 +233,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
 
 **Strang 2 ausgegliedert → BL-075 (2026-06-19):** Der typisierte Tool-Result-Vertrag (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`), der Single-Anti-Corruption-Decode-Layer, die governed Loop-Control gegen den BL-060-Befund-2-Burn und die typisierten Audit-Events sind nach **BL-075** ausgegliedert. BL-075 läuft **vor** BL-026, weil dessen Protokoll-Dokumentation im Prompt und die Reject-/Error-Text-Konsolidierung (AP5a) die dort definierte Fehlerklassen-Taxonomie + `terminal_scope` erben. Der Vertrag selbst (`routed_results.py`) existiert bereits (BL-070/071/072); BL-075 erweitert ihn. — In den Worker-Findings oben gehören `_llm_tool_content`, `_lean_error_message`, die Result-Envelopes und die Reject-*Taxonomie* zu BL-075; der Reject-*Wortlaut* und die Prompt-Texte bleiben BL-026.
+
+- **Andock BL-064 (2026-06-23, aus BL-064 AP-4 IST):** Der `/resolve-preview`-degraded-Pfad (S2) liefert `errors[{code: AGENT_DOWN|AGENT_ERROR, message}]`, aber die UI (`runtime-launch-renderer.js`) rendert nur ein generisches „⚠️ Agent Down“-Badge aus dem `agent_down`-Flag — die `errors[].message` (die konkrete Fehlerursache) erreicht den Nutzer nicht. Reiner UI-Wortlaut/Comms-Gap (kein Vertrags-/Status-Problem; das Backend ist seit BL-064 AP-4 typisiert + korrekt). Passt in die BL-026-Surface „welche System-/Fehler-Texte erreichen wen“.
 
 ---
 
@@ -407,33 +408,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Input from BL-053 Phase III (2026-05-13):**
   - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
   - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
-
----
-
-### BL-064 — M² /execute Response Contract
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-05-08
-
-- **Trigger:** Aufgekommen 2026-05-08 bei BL-061 Pre-Build IST-Lese. Original-BL-061-Scope umfasste auch `ExecuteResponseDTO`; während Code-Lese in `Gepetto/M2/service.py` zeigte sich, dass `/execute` keine einheitliche Response-Form hat: drei Erfolgs-Varianten (S5-Worker via `forward_to_s5`, S2-Heavy-Chat via `normalize_s2_response`, Ollama-Pass-Through via `normalize_s2_response`), vier Error-Codes (`missing_model_id` 400, `model_not_found` 404, `registry_unavailable` 503, `execution_routing_failed` 503/400) mit nicht-uniformem Feld-Set. Zwei Helper (`forward_to_s5`, `normalize_s2_response`) leben in Cross-Service-Modulen und ihre Schemas sind nicht in M² mit-entschieden. **Erweitert 2026-05-10 (aus BL-05Y v2.0 §A.7):** absorbiert `/api/heavy/resolve-preview` Multi-Shape Discipline. Der S2-Endpoint `POST /api/heavy/resolve-preview` (`Gepetto/EC/router/api/heavy.py`) gibt heute drei distinkte Shapes zurück (Agent-OK / agent_down / agent_error) und ist damit dasselbe Discriminated-Union-Problem-Muster wie `/execute` und `/chat`. Operator-Decision OQ-B γ (BL-05Y v2.0) verschiebt diesen Endpoint aus BL-05Y in BL-064.
-- **Motivation:** Anders als `/api/profiles` und `/api/worker/models` (rein M²-owned Aggregat-Reads) ist `/execute` ein Routing-Endpoint, dessen Response-Schema strukturell von S2 und S5 mitbestimmt wird. Ein `ExecuteResponseDTO` würde diese Verträge implizit fixieren, ohne dass S2/S5-Owner mit-entschieden haben. Vereinheitlichung der vier Error-Codes gehört zu Verhalten, nicht zu reinem REF.
-- **Goal:** Concept-Pass + Triangle-Review für ein Response-Vertrags-Modell, das (a) Erfolgs-Shapes von S5/S2/Ollama als diskriminierte Union abbildet, (b) Error-Shapes vereinheitlicht (uniformes `error`/`reason`/`correlation_id`-Feld-Set), (c) keine S2/S5-Internals leakt, (d) `correlation_id` durchgängig macht (Synergie mit BL-063), **(e) Discriminated-Union-Schema für `/api/heavy/resolve-preview` mitnimmt** (drei Shapes: Agent-OK, agent_down, agent_error). Implementation als zweite Phase nach Concept-Approval.
-- **Risk Axis:** K (Konsistenz/Encapsulation über Service-Grenzen), R (Resilience: Error-Shape-Drift macht UI-Fehlerbehandlung brüchig).
-- **Affected Files (preliminary, abhängig von Concept):**
-  - NEW: `Gepetto/M2/dtos/ui/execute.py` mit `ExecuteResponseDTO` (Discriminated Union) und `ExecuteErrorDTO`
-  - EDIT: `Gepetto/M2/service.py` (`/execute`-Handler vereinheitlicht, alle `JSONResponse`-Returns auf DTO-Konstrukte)
-  - EDIT: ggf. `forward_to_s5`-Helper für Schema-Compliance
-  - EDIT: ggf. `normalize_s2_response` für Schema-Compliance
-  - **EDIT (added 2026-05-10):** `Gepetto/EC/router/api/heavy.py` `/resolve-preview`-Handler vereinheitlicht; NEW `HeavyResolvePreviewResponseDTO` als Discriminated Union in `Gepetto/EC/router/dtos/ui/runtime.py` (oder eigenes Modul)
-  - NEW: Tests für alle Response-Shapes plus Error-Pfade (inkl. `/resolve-preview` drei Shapes)
-- **Estimated effort:** M. Concept-Pass 1 Session, Triangle-Review 1 Session, Implementation 1–2 Sessions. Cross-Service-Vertrag rechtfertigt Triangle.
-- **Why this is its own BL:** Original-BL-061-Scope war "mechanisches REF mit Pattern-Vorbild aus S1/S2". `/execute` ist kein mechanisches Refactor — Multi-Shape-Response erfordert Discriminated Union, Error-Vereinheitlichung ist Verhaltensänderung, Cross-Service-Verkettung erfordert Triangle. In ein S-Item gequetscht wäre das ein Scope-Lecker.
-- **Not in scope:**
-  - Änderungen an `forward_to_s5`-Bundle-Schema oder S5-Worker-Vertrag (eigenes BL).
-  - Änderungen am Routing-Algorithmus (`decide_route`).
-  - Streaming-Responses (BL-041).
-- **Dependencies:** **BL-051 fully merged**, **BL-061 closed** (DTO-Pattern in M² etabliert, dient als Grundlage). Synergie mit **BL-063** (Correlation ID Discipline) — wenn BL-063 vor BL-064 läuft, kann der DTO `correlation_id` als Pflichtfeld führen.
-- **Andock BL-075 (2026-06-19):** BL-075 hebt den Tool-Result-Envelope (`failure_class`, `terminal_scope`, `retry`, `remediation`, RFC-7807) auf der Achse S1→S5→LLM. BL-064s Discriminated-Union-Vertrag für `/execute` (M²→S2/S5) ist dasselbe Vertragsmuster und überlappt am Envelope-/Error-Feld-Set. Vertrags-Owner ist `routed_results.py` (transport-neutral), von dem BL-075 erweitert und BL-064 adoptiert — Feld-Taxonomie daran ausrichten statt unabhängig erfinden, sonst zwei divergierende Designs durch Triangle. Das `correlation_id`-Feld kommt von BL-063 (Owner).
-- **Andock BL-076 (2026-06-22, aus BL-076 IST):** M² führt eine **eigene**, von EC's Enum entkoppelte `FailureClass = Literal["domain", "integrity"]` (`M2/flow/operation_result.py`) plus einen handgepflegten Mirror `ValidationFailureClass` (`M2/flow/validation_outcome.py`) — zwei identische 2-Member-Literals, by-comment in Sync gehalten. Intra-M²-DRY-Stelle, **nicht** dieselbe Vokabel wie EC's `FailureClass`-Taxonomie (andere Schicht: Recovery-Hint vs. Tool-Failure-Taxonomie; gebrückt in `tool_decode._REASON_MAP` via `domain→write_failed`, `integrity→write_integrity_error`). BL-064 fasst den M²-`/execute`-Response-Contract ohnehin an: die zwei Literals dort zu einem M²-internen Alias vereinen. Reine M²-interne Dedup — keine Relokation, kein EC-Bezug, gehört nicht in BL-076.
 
 ---
 
