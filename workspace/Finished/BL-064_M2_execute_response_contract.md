@@ -4,7 +4,13 @@
 **Date:** 2026-06-23
 **Branch:** `feature/bl-064` (AP-0 done; AP-1 merged)
 **Test baseline:** 1995 green (post BL-076 close; unchanged after AP-1)
-**Status:** IN EXECUTION — AP-1 merged, survey gate resolved, AP-2 next
+**Status:** CLOSED (2026-06-23) — alle APs nach master gemerged, Suite 2019 grün.
+
+> **Closure-Note (BL-064 AP-last, 2026-06-23).** Konzept als Design-Record archiviert. Der Body unten ist der As-Designed-Stand; zwei As-Built-Deltas, die der IST während der Umsetzung erzwungen hat:
+>
+> - **§4 / AP-3:** `execution_router.py` wurde **nicht** umgebaut — es bekam nur additiv ein `error_category`-Feld (timeout/unreachable/upstream_error) pro Fehlerzweig und bleibt reiner Transport. Das HTTP-Status-Mapping (`error_category`→504/502) und `ExecuteErrorDTO` liegen in `M2/dtos/ui/execute.py`. Die Transport-Fehler-Fläche war real **9 Varianten** über drei Forward-Familien (`s5_*`/`s2_*`/`s2_ollama_*`), nicht die 4 des Konzepts.
+> - **§2.2 / AP-4:** das resolve-preview-Skelett `{validated, errors, warnings, effective_launch}` war unvollständig — das Agent-ok-Payload trägt zusätzlich `ui_schema` (UI-konsumiert, treibt die Override-Dropdowns). `HeavyResolvePreviewResponse` führt daher `effective_launch` **und** `ui_schema` als opake `dict | None` Dritt-Payload-Durchreichung (UI greift hinein); keine strenge Modellierung des Spark-Agent-Schemas. Name nach S2-Konvention `Heavy*Response` (kein `DTO`-Suffix).
+> - **Andock:** der degraded-`errors[].message`-UI-Rendering-Gap (UI zeigt nur das `agent_down`-Badge) ist an **BL-026** angedockt.
 
 ---
 
