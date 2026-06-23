@@ -56,6 +56,7 @@ class TestPublicImports:
             "ExecuteResponse",
             "ExecuteWorkerResultDTO",
             "ExecuteChatResultDTO",
+            "ExecuteErrorDTO",
             "WorkerDiagnosticsDTO",
         }
 

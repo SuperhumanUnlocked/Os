@@ -16,7 +16,7 @@
 #   /api/worker/models (WorkerModelDTO). Both DTOs share the
 #   profile/worker domain and live in one module by design.
 #   execute.py covers POST /execute (BL-064): discriminated success union
-#   (worker/chat) + worker diagnostics block.
+#   (worker/chat) + worker diagnostics block + unified ExecuteErrorDTO.
 # Version: "0.1.0"
 # DocID: "bl061-dtos-ui-init-001"
 # Visibility: "Visible"
@@ -32,6 +32,7 @@ from Gepetto.M2.dtos.ui.profiles import (
 )
 from Gepetto.M2.dtos.ui.execute import (
     ExecuteChatResultDTO,
+    ExecuteErrorDTO,
     ExecuteResponse,
     ExecuteWorkerResultDTO,
     WorkerDiagnosticsDTO,
@@ -43,5 +44,6 @@ __all__ = [
     "ExecuteResponse",
     "ExecuteWorkerResultDTO",
     "ExecuteChatResultDTO",
+    "ExecuteErrorDTO",
     "WorkerDiagnosticsDTO",
 ]

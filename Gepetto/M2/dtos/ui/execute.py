@@ -16,8 +16,9 @@
 #   ExecuteChatResultDTO ("chat", S2 heavy + Ollama). Worker telemetry lives
 #   in an explicit WorkerDiagnosticsDTO block (display-only), separate from the
 #   stable core. Projection is dict-based — S5's internal WorkerResult type is
-#   never imported. Error responses are a separate shape (BL-064 AP-3), not in
-#   this success union.
+#   never imported. Error responses use ExecuteErrorDTO (kind="error"),
+#   returned via JSONResponse with the corrected HTTP status (BL-064 AP-3),
+#   separate from this success union.
 # Version: "0.1.0"
 # DocID: "bl064-dto-execute-001"
 # Visibility: "Visible"
@@ -25,7 +26,8 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""M2 UI response contract for POST /execute (discriminated success union)."""
+"""M2 UI response contract for POST /execute: discriminated success union
+(worker/chat) plus the unified ExecuteErrorDTO for the 4xx/5xx error path."""
 
 from __future__ import annotations
 
@@ -150,8 +152,58 @@ class ExecuteChatResultDTO(BaseModel):
         )
 
 
-# 200 success response: discriminated union on `kind`. Error responses are a
-# separate shape (AP-3) returned via JSONResponse, not part of this union.
+# Transport-error -> HTTP status. error_category is set by the M2 forward
+# helpers (execution_router) at the point the failure is caught (timeout vs.
+# unreachable vs. upstream-non-200), so the status is selected from a typed
+# signal rather than reconstructed by parsing the error string downstream.
+# Total mapping; unknown categories fall closed to 502 (Bad Gateway).
+_TRANSPORT_ERROR_STATUS = {
+    "timeout": 504,         # upstream did not answer in time -> Gateway Timeout
+    "unreachable": 502,     # could not reach upstream -> Bad Gateway
+    "upstream_error": 502,  # upstream answered non-200 -> Bad Gateway
+}
+
+
+def transport_error_status(error_category: Optional[str]) -> int:
+    """Map a transport error_category to its HTTP status (fail-closed 502)."""
+    return _TRANSPORT_ERROR_STATUS.get(error_category or "", 502)
+
+
+class ExecuteErrorDTO(BaseModel):
+    """Unified /execute error contract (4xx/5xx).
+
+    One shape for every error the endpoint returns -- handler errors
+    (missing_model_id, registry_unavailable, model_not_found,
+    execution_routing_failed) and transport errors (S5/S2/Ollama timeout,
+    unreachable, upstream-non-200). `error` is a stable machine code, `reason`
+    a human-readable string; the HTTP status conveys the category (see
+    transport_error_status). EC's tool-failure taxonomy is intentionally NOT
+    imported here -- different layer (BL-064 Q1).
+    """
+
+    kind: Literal["error"] = "error"
+    error: str
+    reason: str = ""
+    correlation_id: str
+
+    @classmethod
+    def from_transport(
+        cls, result: Mapping[str, Any], correlation_id: str
+    ) -> "ExecuteErrorDTO":
+        """Build from a forward-helper error dict ({error, detail, ...}).
+
+        `detail` maps to `reason`. correlation_id falls back to the
+        handler-supplied value (the S5 forward path omits it).
+        """
+        return cls(
+            error=str(result.get("error") or "transport_error"),
+            reason=str(result.get("detail") or result.get("reason") or ""),
+            correlation_id=str(result.get("correlation_id") or correlation_id),
+        )
+
+
+# 200 success response: discriminated union on `kind`. Error responses use
+# ExecuteErrorDTO, returned via JSONResponse, and are not part of this union.
 ExecuteResponse = Annotated[
     Union[ExecuteWorkerResultDTO, ExecuteChatResultDTO],
     Field(discriminator="kind"),

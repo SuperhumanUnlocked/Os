@@ -13,20 +13,23 @@
 # Summary: >
 #   Unit tests for the BL-064 /execute success contract: worker projection
 #   (core fields vs. diagnostics block), worker-ran-but-no-answer as a success
-#   shape, chat projection, and discriminated-union resolution on `kind`.
+#   shape, chat projection, discriminated-union resolution on `kind`, and the
+#   AP-3 error contract (transport_error_status mapping + ExecuteErrorDTO).
 #   Dict-based projection only — no S5 WorkerResult type import.
 # DocID: "bl064-test-execute-contract-001"
 # Visibility: "Visible"
 # ---
 
-"""Unit tests for the BL-064 /execute response contract (AP-2)."""
+"""Unit tests for the BL-064 /execute response contract (AP-2 success + AP-3 error)."""
 
 from pydantic import TypeAdapter
 
 from Gepetto.M2.dtos.ui.execute import (
     ExecuteChatResultDTO,
+    ExecuteErrorDTO,
     ExecuteResponse,
     ExecuteWorkerResultDTO,
+    transport_error_status,
 )
 
 
@@ -153,3 +156,42 @@ class TestDiscriminatedUnion:
             {"kind": "chat", "content": "x", "model": "m", "runtime": "ollama", "correlation_id": "c"}
         )
         assert isinstance(chat, ExecuteChatResultDTO)
+
+
+class TestErrorContract:
+    """ExecuteErrorDTO + transport_error_status — unified error shape & mapping."""
+
+    def test_status_mapping_total(self):
+        assert transport_error_status("timeout") == 504
+        assert transport_error_status("unreachable") == 502
+        assert transport_error_status("upstream_error") == 502
+
+    def test_status_mapping_fails_closed(self):
+        # Unknown / missing category -> 502, never a silent 200.
+        assert transport_error_status(None) == 502
+        assert transport_error_status("") == 502
+        assert transport_error_status("something_new") == 502
+
+    def test_from_transport_maps_detail_to_reason(self):
+        result = {"error": "s5_timeout", "error_category": "timeout", "detail": "S5 timed out"}
+        dto = ExecuteErrorDTO.from_transport(result, "corr-handler")
+        assert dto.kind == "error"
+        assert dto.error == "s5_timeout"
+        assert dto.reason == "S5 timed out"
+        # S5 forward dict carries no correlation_id -> handler value is used
+        assert dto.correlation_id == "corr-handler"
+
+    def test_from_transport_prefers_upstream_correlation_id(self):
+        # S2/Ollama errors already carry correlation_id via normalize_s2_response.
+        result = {
+            "error": "s2_timeout", "error_category": "timeout",
+            "detail": "x", "correlation_id": "corr-upstream",
+        }
+        dto = ExecuteErrorDTO.from_transport(result, "corr-handler")
+        assert dto.correlation_id == "corr-upstream"
+
+    def test_from_transport_defensive_on_missing_fields(self):
+        dto = ExecuteErrorDTO.from_transport({}, "c")
+        assert dto.error == "transport_error"
+        assert dto.reason == ""
+        assert dto.correlation_id == "c"

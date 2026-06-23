@@ -319,6 +319,121 @@ class TestExecuteEndpoint:
 
 
 # ============================================================================
+# BL-064 AP-3: transport-error unification + HTTP status correction
+# ============================================================================
+
+
+class TestExecuteTransportErrors:
+    """Transport errors return the unified ExecuteErrorDTO + corrected 5xx.
+
+    Pre-AP-3 these returned on HTTP 200. Each test asserts BOTH the corrected
+    status and the unified body shape. Coverage spans all three forward
+    families (S5, S2-heavy, S2-Ollama) per the IST-widened error surface.
+    """
+
+    _S5_BUNDLE = {"profile": {"context_limit": 32768}, "permissions": {}, "limits": {}}
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s5_timeout_returns_504(self, mock_decide, mock_fwd, client):
+        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
+        mock_fwd.return_value = {
+            "error": "s5_timeout", "error_category": "timeout", "detail": "S5 /run timed out",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": "corr-test",
+        })
+        assert resp.status_code == 504
+        body = resp.json()
+        assert body["kind"] == "error"
+        assert body["error"] == "s5_timeout"
+        assert body["reason"] == "S5 /run timed out"
+        # S5 forward dict has no correlation_id -> handler value is injected
+        assert body["correlation_id"] == "corr-test"
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s5_unreachable_returns_502(self, mock_decide, mock_fwd, client):
+        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
+        mock_fwd.return_value = {
+            "error": "s5_unreachable", "error_category": "unreachable", "detail": "conn refused",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+        })
+        assert resp.status_code == 502
+        assert resp.json()["error"] == "s5_unreachable"
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s5_upstream_error_returns_502(self, mock_decide, mock_fwd, client):
+        mock_decide.return_value = RoutingDecision(target="s5", reason="worker", bundle=self._S5_BUNDLE)
+        mock_fwd.return_value = {
+            "error": "s5_error", "error_category": "upstream_error", "detail": "HTTP 500",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+        })
+        assert resp.status_code == 502
+        assert resp.json()["kind"] == "error"
+
+    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s2_timeout_returns_504(self, mock_decide, mock_fwd, client):
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat", bundle=None)
+        mock_fwd.return_value = {
+            "error": "s2_timeout", "error_category": "timeout", "detail": "S2 timed out",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+        })
+        assert resp.status_code == 504
+        body = resp.json()
+        assert body["kind"] == "error"
+        assert body["error"] == "s2_timeout"
+        # S2 errors carry correlation_id via normalize_s2_response
+        assert body["correlation_id"]
+
+    @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
+    @patch("Gepetto.M2.service.decide_route")
+    def test_s2_unreachable_returns_502(self, mock_decide, mock_fwd, client):
+        mock_decide.return_value = RoutingDecision(target="s2", reason="chat", bundle=None)
+        mock_fwd.return_value = {
+            "error": "s2_unreachable", "error_category": "unreachable", "detail": "x",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+        })
+        assert resp.status_code == 502
+        assert resp.json()["error"] == "s2_unreachable"
+
+    @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
+    def test_ollama_timeout_returns_504(self, mock_fwd, client):
+        mock_fwd.return_value = {
+            "error": "s2_ollama_timeout", "error_category": "timeout", "detail": "ollama timed out",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
+        })
+        assert resp.status_code == 504
+        body = resp.json()
+        assert body["kind"] == "error"
+        assert body["error"] == "s2_ollama_timeout"
+
+    @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
+    def test_ollama_unreachable_returns_502(self, mock_fwd, client):
+        mock_fwd.return_value = {
+            "error": "s2_ollama_unreachable", "error_category": "unreachable", "detail": "x",
+        }
+        resp = client.post("/execute", json={
+            "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
+        })
+        assert resp.status_code == 502
+        assert resp.json()["error"] == "s2_ollama_unreachable"
+
+
+# ============================================================================
 # Governance bundle content validation
 # ============================================================================
 
@@ -345,6 +460,7 @@ class TestForwardToS5Errors:
         with patch("Gepetto.M2.flow.execution_router.httpx.post", side_effect=_httpx.TimeoutException("timeout")):
             result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
             assert result["error"] == "s5_timeout"
+            assert result["error_category"] == "timeout"
 
     def test_s5_500_returns_error(self):
         mock_resp = MagicMock()
@@ -353,6 +469,7 @@ class TestForwardToS5Errors:
         with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp):
             result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
             assert result["error"] == "s5_error"
+            assert result["error_category"] == "upstream_error"
 
 
 # ============================================================================
@@ -446,6 +563,7 @@ class TestForwardToS2Payload:
                 forward_to_s2("http://localhost:8000", "Test", "corr-456")
             )
         assert result["error"] == "s2_error"
+        assert result["error_category"] == "upstream_error"
 
 
 # ============================================================================

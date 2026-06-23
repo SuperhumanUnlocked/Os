@@ -203,7 +203,10 @@ def forward_to_s5(
     llm_endpoint is passed from Registry via M². S5 uses it instead
     of its hardcoded vLLM URL. If None, S5 falls back to runtime.json default.
 
-    Returns the S5 response dict (WorkerResult) or an error dict.
+    Returns the S5 response dict (WorkerResult) or an error dict. Error dicts
+    carry an explicit `error_category` (timeout | unreachable | upstream_error)
+    set at the point the failure is caught; M2's handler maps it to the HTTP
+    status, so the status is never reconstructed by parsing the error string.
     """
     payload: dict[str, Any] = {
         "task": task,
@@ -234,16 +237,19 @@ def forward_to_s5(
         else:
             return {
                 "error": "s5_error",
+                "error_category": "upstream_error",
                 "detail": f"S5 returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
     except httpx.TimeoutException:
         return {
             "error": "s5_timeout",
+            "error_category": "timeout",
             "detail": f"S5 /run timed out after {S5_RUN_TIMEOUT}s",
         }
     except Exception as e:
         return {
             "error": "s5_unreachable",
+            "error_category": "unreachable",
             "detail": str(e)[:500],
         }
 
@@ -330,16 +336,19 @@ async def forward_to_s2(
         else:
             return {
                 "error": "s2_error",
+                "error_category": "upstream_error",
                 "detail": f"S2 returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
     except httpx.TimeoutException:
         return {
             "error": "s2_timeout",
+            "error_category": "timeout",
             "detail": f"S2 /api/heavy/chat timed out after {S2_FORWARD_TIMEOUT}s",
         }
     except Exception as e:
         return {
             "error": "s2_unreachable",
+            "error_category": "unreachable",
             "detail": str(e)[:500],
         }
 
@@ -385,15 +394,18 @@ async def forward_to_s2_ollama(
         else:
             return {
                 "error": "s2_ollama_error",
+                "error_category": "upstream_error",
                 "detail": f"S2 Ollama returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
     except httpx.TimeoutException:
         return {
             "error": "s2_ollama_timeout",
+            "error_category": "timeout",
             "detail": f"S2 Ollama /api/ollama/chat timed out after {S2_FORWARD_TIMEOUT}s",
         }
     except Exception as e:
         return {
             "error": "s2_ollama_unreachable",
+            "error_category": "unreachable",
             "detail": str(e)[:500],
         }
