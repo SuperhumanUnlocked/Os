@@ -59,13 +59,15 @@ import logging
 from dataclasses import dataclass
 from enum import Enum
 
-from Gepetto.EC.workerbee.result_envelope import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
     RetryKind,
-    RetryPolicy,
-    Termination,
     TerminalScope,
     canonical_terminal_scope,
+)
+from Gepetto.EC.workerbee.result_envelope import (
+    RetryPolicy,
+    Termination,
 )
 
 logger = logging.getLogger(__name__)

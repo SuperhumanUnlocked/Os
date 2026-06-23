@@ -29,7 +29,7 @@ import logging
 
 import pytest
 
-from Gepetto.EC.workerbee.result_envelope import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
     Outcome,
     TerminalScope,

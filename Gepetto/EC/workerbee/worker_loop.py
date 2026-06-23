@@ -59,8 +59,8 @@ import httpx
 
 from .execution_profiles import ExecutionProfile
 from .preflight import check_bootstrap_budget, run_preflight
+from Gepetto.EC.contracts.tool_failure_contract import FailureClass
 from .result_envelope import (
-    FailureClass,
     GovernanceBundle,
     Termination,
     ToolErrorType,
