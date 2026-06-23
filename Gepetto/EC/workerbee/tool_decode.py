@@ -58,10 +58,8 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from Gepetto.EC.file_service.contracts.denied_reasons import (
-    BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
-)
 from Gepetto.EC.contracts.tool_failure_contract import (
+    BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
     FailureClass,
     Outcome,
     TerminalScope,

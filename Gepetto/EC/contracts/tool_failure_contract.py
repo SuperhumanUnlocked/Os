@@ -1,3 +1,26 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Tool-Failure Contract"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Contracts.ToolFailureContract"
+# FilePath: "Gepetto/EC/contracts/tool_failure_contract.py"
+# Layer: "Contract"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   EC-neutral home for the shared tool-failure vocabulary (FailureClass,
+#   Outcome, TerminalScope, RetryKind), the static section-3.5 projections,
+#   and the denied-reason failure_class map. stdlib-only leaf (BL-076).
+# DocID: "bl076-tool-failure-contract-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
 """Tool-failure contract -- the EC-neutral home for the shared failure
 vocabulary and its pure projections.
 
@@ -119,3 +142,44 @@ def canonical_terminal_scope(failure_class: str) -> str:
     if failure_class in _TRANSIENT_CLASSES:
         return TerminalScope.NONE.value
     return TerminalScope.CALL.value
+
+
+# ============================================================================
+# Denied-Reason Failure-Class Map (BL-076: absorbed from file_service)
+# ============================================================================
+
+# Denied-branch reason token -> canonical FailureClass. The S1 AccessService
+# collapses resolver codes into stable reason strings (sometimes prefixed
+# "<token>: <detail>"). Single source for two consumers: the M2 OperationRouter
+# (producer; sets failure_class on a denied RoutedReadResult) and the S5
+# tool_decode reason-decode fallback. Keys are wire reason tokens, not enum
+# members; values reference the canonical FailureClass directly (membership by
+# construction -- no string-literal guard needed).
+BASE_DENIED_REASON_FAILURE_CLASS_MAP: dict[str, str] = {
+    "workspace_boundary_violation": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+    "outside_client_root": FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value,
+    "file_not_found": FailureClass.FILE_NOT_FOUND.value,
+    "invalid_path": FailureClass.INVALID_PATH.value,
+    "workspace_root_invalid": FailureClass.CLIENT_ROOT_UNVERIFIABLE.value,
+    "path_validation_error": FailureClass.PATH_VALIDATION_ERROR.value,
+    "is_directory": FailureClass.IS_DIRECTORY.value,
+    "not_a_directory": FailureClass.NOT_A_DIRECTORY.value,
+}
+
+
+def reason_key(reason: str | None) -> str:
+    """Normalize a denied reason to its mapping key: the token before the
+    first ":", stripped. Empty string for a missing reason."""
+    if not reason:
+        return ""
+    return reason.split(":", 1)[0].strip()
+
+
+def failure_class_for_denied_reason(reason: str | None) -> str | None:
+    """Map a denied-branch reason to its canonical failure_class string, or
+    None when the reason is unmapped or missing. None tells the producer to
+    omit the wire field -- identity/Gate-0a reasons stay unclassified here
+    (BL-062 owns them). Deliberate contrast to the decode-layer fallback, which
+    maps an unmapped reason to UNKNOWN because the worker must always resolve a
+    class."""
+    return BASE_DENIED_REASON_FAILURE_CLASS_MAP.get(reason_key(reason))

@@ -54,7 +54,7 @@ from Gepetto.EC.file_service.path_resolver import (
     resolve as resolve_path,
 )
 from Gepetto.EC.file_service.write_executor import WriteExecutor
-from Gepetto.EC.file_service.contracts.denied_reasons import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     failure_class_for_denied_reason,
 )
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
