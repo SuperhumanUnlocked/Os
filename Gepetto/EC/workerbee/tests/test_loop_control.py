@@ -35,12 +35,12 @@ from Gepetto.EC.workerbee.loop_control import (
     BudgetKind,
     LoopControlState,
 )
-from Gepetto.EC.workerbee.result_envelope import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
-    Termination,
     TerminalScope,
     canonical_terminal_scope,
 )
+from Gepetto.EC.workerbee.result_envelope import Termination
 
 
 # ============================================================================

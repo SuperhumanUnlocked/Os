@@ -61,7 +61,7 @@ from dataclasses import dataclass
 from Gepetto.EC.file_service.contracts.denied_reasons import (
     BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
 )
-from Gepetto.EC.workerbee.result_envelope import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
     Outcome,
     TerminalScope,

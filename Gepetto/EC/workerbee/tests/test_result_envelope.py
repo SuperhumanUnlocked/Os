@@ -37,24 +37,26 @@ import time
 
 import pytest
 
-from Gepetto.EC.workerbee.result_envelope import (
+from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
+    Outcome,
+    RetryKind,
+    TerminalScope,
+    canonical_outcome,
+    canonical_terminal_scope,
+)
+from Gepetto.EC.workerbee.result_envelope import (
     GovernanceBundle,
     Limits,
-    Outcome,
     Permissions,
     ProfileInfo,
-    RetryKind,
     RetryPolicy,
-    TerminalScope,
     Termination,
     ToolErrorType,
     ToolResultEnvelope,
     WorkerErrorType,
     WorkerResult,
     WorkerTaskRequest,
-    canonical_outcome,
-    canonical_terminal_scope,
     make_error_envelope,
     make_rejected_envelope,
     make_success_envelope,
