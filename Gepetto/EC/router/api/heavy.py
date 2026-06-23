@@ -43,6 +43,7 @@ from ..dtos.ui import (
     HeavyLoadResponse,
     HeavyProfileResponse,
     HeavyProfilesResponse,
+    HeavyResolvePreviewResponse,
     HeavyStopResponse,
     RuntimeStatusUiDTO,
 )
@@ -308,11 +309,7 @@ async def stop_profile():
 # POST /api/heavy/resolve-preview
 # =============================================================================
 
-# No response_model — multi-shape agent pass-through. The shape of
-# /resolve-preview depends on agent state (ok / agent_down / agent_error)
-# with three distinct response variants. A typed contract for this endpoint
-# is deferred to a future multi-shape response DTO work package.
-@router.post("/resolve-preview")
+@router.post("/resolve-preview", response_model=HeavyResolvePreviewResponse)
 async def resolve_preview(request: HeavyLoadRequest):
     """
     Preview parameter resolution without starting.
@@ -340,28 +337,16 @@ async def resolve_preview(request: HeavyLoadRequest):
         overrides=request.overrides
     )
     
-    # Normalize response for UI
     if result.ok:
-        # Agent responded - return payload directly
-        return result.payload
+        return HeavyResolvePreviewResponse.from_agent_payload(result.payload or {})
     elif result.agent_down:
-        # Agent unreachable - return normalized degraded response
-        return {
-            "validated": False,
-            "agent_down": True,
-            "errors": [{"code": "AGENT_DOWN", "message": result.error}],
-            "warnings": [],
-            "effective_launch": None
-        }
+        return HeavyResolvePreviewResponse.degraded(
+            status="agent_down", code="AGENT_DOWN", message=result.error,
+        )
     else:
-        # Agent error (404, 500, etc.)
-        return {
-            "validated": False,
-            "agent_down": False,
-            "errors": [{"code": "AGENT_ERROR", "message": result.error}],
-            "warnings": [],
-            "effective_launch": None
-        }
+        return HeavyResolvePreviewResponse.degraded(
+            status="agent_error", code="AGENT_ERROR", message=result.error,
+        )
 
 
 # =============================================================================
