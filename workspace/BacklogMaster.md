@@ -127,7 +127,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
-| BL-076 | Failure Taxonomy Consolidation (extract EC tool-failure contract; dissolve bidirectional workerbee↔file_service coupling) | EC | — | REF | ARCH | M | READY | 2026-06-22 |
+| BL-076 | Failure Taxonomy Consolidation (neutral EC home for the split FailureClass + denied-reason contract) | EC | — | REF | ARCH | M | READY | 2026-06-22 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -696,10 +696,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `REF` | **Scope:** `ARCH` | **Maturity:** `READY` | **Last verified:** 2026-06-22
 
 - **Genesis:** Surfaced 2026-06-22 during BL-075 Addendum C. Addendum C was forced into a string-literal map + membership-bridge-test workaround *because* the shared failure vocabulary sits in a consumer module — that workaround is the symptom this BL resolves.
-- **Problem:** The shared EC failure vocabulary is split across two sibling domains, each owning half and importing the other half from its sibling — a **bidirectional** cross-domain coupling (Coding-Invariant #4, circular-dependency risk):
-  - `EC/file_service/dtos/ui/sessions.py → EC/workerbee/result_envelope` (imports `FailureClass`)
-  - `EC/workerbee/tool_decode.py → EC/file_service/contracts/denied_reasons` (imports the denied-reason map)
-- **Solution:** Extract one **stdlib-only leaf** `Gepetto/EC/contracts/tool_failure_contract.py` that both EC domains — and M²'s `operation_router`, which already crosses into EC for the map — import top-down. Both edges dissolve at once; a stdlib-only leaf cannot re-acquire a cycle.
+- **Problem:** The `FailureClass` taxonomy (`workerbee/result_envelope.py`) and the denied-reason map (`file_service/contracts/denied_reasons.py`) are one logical failure-contract split across two EC sibling domains. The map cannot reference the enum without a `file_service → workerbee` edge, so Addendum C kept its values as string literals guarded by a membership-bridge test (the interim). Consumers reach cross-domain for the map — `EC/workerbee/tool_decode.py → file_service` and `M2/flow/operation_router.py → file_service` — and the enum sits in a consumer module with no neutral home (Coding-Invariant #4). (The enum itself has no file_service production consumer; `sessions.py` imports M²'s unrelated `domain`/`integrity` literal.)
+- **Solution:** Extract one **stdlib-only leaf** `Gepetto/EC/contracts/tool_failure_contract.py` holding both the enum and the map. The map references the enum directly (string-literal interim + bridge test retire); the cross-domain map-imports (`tool_decode`, `operation_router`) become top-down imports from a neutral leaf. A stdlib-only leaf cannot re-acquire a cycle.
 - **Bundle (moves in):** `FailureClass`, `Outcome`, `TerminalScope`, `RetryKind` (4 enums) · `canonical_outcome`, `canonical_terminal_scope` (+ frozensets) · `BASE_DENIED_REASON_FAILURE_CLASS_MAP`, `reason_key`, `failure_class_for_denied_reason` (absorbed from `denied_reasons.py`).
 - **Absorb & delete:** `EC/file_service/contracts/denied_reasons.py` is fully absorbed and **deleted**; its 3 import sites (`tool_decode`, `operation_router`, test) repoint to the home. The membership-bridge test retires — the map references the enum directly, so membership holds by construction.
 - **Out of scope:** M² `domain`/`integrity` recovery-hint vocabulary (`operation_result`/`validation_outcome` dedup → BL-064 andock; a deliberately separate layer, bridged at `tool_decode`, **not** the same taxonomy). `_REMEDIATION` stays worker-side (presentation, not contract — re-home only on a second real consumer, σ-Pivot). `result_envelope` factories and `loop_control` budgets stay. No behaviour changes to any failure class; UNKNOWN/fail-closed decode behaviour unchanged. The denied-wire typing itself (Addendum C, done) and new members (BL-062 owns identity members) live elsewhere.
