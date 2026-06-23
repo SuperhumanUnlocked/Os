@@ -47,10 +47,17 @@ class TestPublicImports:
         from Gepetto.M2.dtos.ui import WorkerModelDTO  # noqa: F401
 
     def test_all_exports_set(self):
-        """__all__ on the ui sub-package lists exactly the two DTOs."""
+        """__all__ on the ui sub-package lists the profile + /execute DTOs."""
         from Gepetto.M2.dtos import ui as ui_pkg
 
-        assert set(ui_pkg.__all__) == {"UnifiedProfileDTO", "WorkerModelDTO"}
+        assert set(ui_pkg.__all__) == {
+            "UnifiedProfileDTO",
+            "WorkerModelDTO",
+            "ExecuteResponse",
+            "ExecuteWorkerResultDTO",
+            "ExecuteChatResultDTO",
+            "WorkerDiagnosticsDTO",
+        }
 
 
 # ============================================================================

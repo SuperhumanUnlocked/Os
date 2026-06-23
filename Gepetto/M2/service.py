@@ -93,7 +93,13 @@ from .flow.execution_router import (
 # would break imports elsewhere first, so the optional-import pattern
 # from earlier drafts has been removed.
 from Gepetto.EC.registry.store import RegistryStore
-from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
+from Gepetto.M2.dtos.ui import (
+    ExecuteChatResultDTO,
+    ExecuteResponse,
+    ExecuteWorkerResultDTO,
+    UnifiedProfileDTO,
+    WorkerModelDTO,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -372,7 +378,7 @@ async def health():
     }
 
 
-@app.post("/execute")
+@app.post("/execute", response_model=ExecuteResponse)
 async def execute(req: ExecuteRequest):
     """
     Unified execution entry point (AD-3.2, Phase 3.1).
@@ -409,9 +415,11 @@ async def execute(req: ExecuteRequest):
             max_tokens=req.max_tokens,
             messages=req.messages,
         )
-        return JSONResponse(
-            content=normalize_s2_response(result, "ollama", correlation_id)
-        )
+        normalized = normalize_s2_response(result, "ollama", correlation_id)
+        if "error" in normalized:
+            # Transport error — unified error contract is AP-3; interim shape unchanged.
+            return JSONResponse(content=normalized)
+        return ExecuteChatResultDTO.from_normalized(normalized)
 
     # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
     # --- Step 1: Registry access (fresh connection per request) ---
@@ -488,7 +496,10 @@ async def execute(req: ExecuteRequest):
             worker_instructions=getattr(app.state, "worker_instructions", None),
             llm_endpoint=llm_endpoint,
         )
-        return JSONResponse(content=result)
+        if "error" in result:
+            # Transport error — unified error contract is AP-3; interim shape unchanged.
+            return JSONResponse(content=result)
+        return ExecuteWorkerResultDTO.from_payload(result, correlation_id)
 
     elif decision.target == "s2":
         # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
@@ -500,9 +511,11 @@ async def execute(req: ExecuteRequest):
             max_tokens=req.max_tokens,
             messages=req.messages,
         )
-        return JSONResponse(
-            content=normalize_s2_response(result, instance.runtime, correlation_id)
-        )
+        normalized = normalize_s2_response(result, instance.runtime, correlation_id)
+        if "error" in normalized:
+            # Transport error — unified error contract is AP-3; interim shape unchanged.
+            return JSONResponse(content=normalized)
+        return ExecuteChatResultDTO.from_normalized(normalized)
 
     else:
         logger.warning("Execution routing failed: %s", decision.reason)
