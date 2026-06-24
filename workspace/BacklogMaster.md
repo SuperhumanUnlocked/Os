@@ -236,6 +236,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Andock BL-064 (2026-06-23, aus BL-064 AP-4 IST):** Der `/resolve-preview`-degraded-Pfad (S2) liefert `errors[{code: AGENT_DOWN|AGENT_ERROR, message}]`, aber die UI (`runtime-launch-renderer.js`) rendert nur ein generisches „⚠️ Agent Down“-Badge aus dem `agent_down`-Flag — die `errors[].message` (die konkrete Fehlerursache) erreicht den Nutzer nicht. Reiner UI-Wortlaut/Comms-Gap (kein Vertrags-/Status-Problem; das Backend ist seit BL-064 AP-4 typisiert + korrekt). Passt in die BL-026-Surface „welche System-/Fehler-Texte erreichen wen“.
 
+- **Andock Worker-Contract-Fix (2026-06-24):** Drei Worker-Comms-Surfaces aus dem Fix — voller IST in `workspace/Finished/BL-064_Contract_Fix_Concept.md` (Closure-Note „Seed für BL-026"). (i) **Pfad-Guidance-Widerspruch & faktisch falsche Schema-Beschreibungen:** `worker_instructions.yaml` („absolute durchreichen") vs. alle 7 Tool-`path`-Beschreibungen („Relative path") vs. invalid_path-Remediation — Live-Smoke beweist, der Endpoint akzeptiert absolut; *eine* Pfad-Policy entscheiden + über Instructions/Beschreibungen/Remediation propagieren (gleiche Krankheit wie der Schema-Param-Fix, eine Schicht höher). (ii) **Read-Affordance:** Modell las 80/410 Zeilen und fasste aus dem Kopf zusammen; prüfen, ob Trunkierung/`total_lines` die Modell-Sicht erreicht; Read-Tool-Beschreibungen schärfen. (iii) **422-Recovery-Remediation** ist verdrahtet (erreicht das Modell), emergenter Self-Correct nur live-unbewiesen — billiger Loop-Integrationstest möglich.
+
 ---
 
 ### BL-028 — Research: alternative tool access for local LLMs

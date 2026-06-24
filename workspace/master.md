@@ -369,13 +369,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-> **⚠️ BRANCH-STATUS (in repair, 2026-06-23) — read first.** `feature/bl-064` is **NOT merged**.
-> The "BL-064" row in *Last Completed* below and the 2019/2021 baseline were written
-> **prematurely** (BL-064 is not actually closed/merged). The branch is in active repair: it
-> carries BL-064 (incl. the committed Error-2 502-routing fix) **plus** the BL-075 read-session
-> -over-HTTP repair (concept: `workspace/BL-075_Repair_Worker_ReadSession_HTTP.md`). Both land
-> together and the docs get their truthful close + single `--no-ff` merge at the end. Until then,
-> do not treat BL-064 as done. Current suite on branch: 2021 green.
+> **BRANCH-STATUS (closing, 2026-06-24).** `feature/bl-064` repair complete — closes via single
+> `--no-ff` merge. It carries BL-064 (M²/execute + S2 response contracts, incl. the Error-2
+> 502-routing fix) **plus** the worker tool-schema↔HTTP-DTO contract-fix (schema params aligned,
+> HTTP-422 → recoverable `invalid_tool_args` instead of the fail-closed `unknown` sentinel,
+> all-tools contract test) **plus** the BL-075 read-session-over-HTTP repair
+> (`workspace/BL-075_Repair_Worker_ReadSession_HTTP.md`). Suite on branch: **2093 green**;
+> happy-path live-smoke green (file read, no 422). Known follow-items (non-blocking): 422-recovery
+> emergent self-correct live-unproven (wiring confirmed); BL-026 worker-comms surfaces
+> (path-guidance contradiction, read-affordance). Record: `workspace/Finished/BL-064_Contract_Fix_Concept.md`.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -389,13 +391,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2019 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-064 Close, 2026-06-23, `feature/bl-064`). Phase 4.3 Smoke-Lehre bleibt gültig: **Tests grün != Live-System grün**. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **2093 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand Worker-Contract-Fix Close, 2026-06-24, `feature/bl-064`). Phase 4.3 Smoke-Lehre erneut bestätigt: **Tests grün != Live-System grün** — die volle Unit-Suite blieb über den Worker-Verhaltens-Fix grün, der Schema↔DTO-Vertragsbruch wurde nur vom Live-Smoke sichtbar; der 422-Recovery-Pfad ist verdrahtet, aber emergent live-unbewiesen. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
-| BL-064 | 2026-06-23 | M² `/execute` + S2 `/resolve-preview` Response Contracts (4 APs). AP-1: M²-interne `FailureClass`-Dedup (`ValidationFailureClass`-Mirror entfernt). AP-2: typisierter `/execute`-Success-Contract — diskriminierte Union (worker/chat) + `WorkerDiagnosticsDTO`, dict-basierte S5-Projektion **ohne** `WorkerResult`-Import, UI-Repoint auf `result.diagnostics.*`. AP-3: Transport-Fehler vereinheitlicht — `ExecuteErrorDTO` (kind=error) + `error_category`→Status am Erzeuger (504 timeout / 502 unreachable+upstream), der 200-auf-Fehler-Bug behoben, fünf Handler-Fehler uniformiert. AP-4: `/resolve-preview` typisiert — `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, alle 200), `effective_launch`/`ui_schema` als opake Dritt-Payloads durchgereicht (UI greift hinein). IST-Korrekturen: Transport-Fehler-Fläche real 9 Varianten statt 4 (`s2_ollama_*`-Familie übersehen); `ui_schema` produzentenseitig live (geprüft) → opak statt drop; `execution_router` blieb reiner Transport (nur `error_category`). Andock: degraded-`errors[].message`-Rendering-Gap → BL-026. Suite 1995→2019, `--no-ff` gemerged. |
+| BL-064 | 2026-06-23 | M² `/execute` + S2 `/resolve-preview` Response Contracts (4 APs). AP-1: M²-interne `FailureClass`-Dedup (`ValidationFailureClass`-Mirror entfernt). AP-2: typisierter `/execute`-Success-Contract — diskriminierte Union (worker/chat) + `WorkerDiagnosticsDTO`, dict-basierte S5-Projektion **ohne** `WorkerResult`-Import, UI-Repoint auf `result.diagnostics.*`. AP-3: Transport-Fehler vereinheitlicht — `ExecuteErrorDTO` (kind=error) + `error_category`→Status am Erzeuger (504 timeout / 502 unreachable+upstream), der 200-auf-Fehler-Bug behoben, fünf Handler-Fehler uniformiert. AP-4: `/resolve-preview` typisiert — `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, alle 200), `effective_launch`/`ui_schema` als opake Dritt-Payloads durchgereicht (UI greift hinein). IST-Korrekturen: Transport-Fehler-Fläche real 9 Varianten statt 4 (`s2_ollama_*`-Familie übersehen); `ui_schema` produzentenseitig live (geprüft) → opak statt drop; `execution_router` blieb reiner Transport (nur `error_category`). Andock: degraded-`errors[].message`-Rendering-Gap → BL-026. **Close (2026-06-24):** zusammen mit dem Worker-Tool-Schema↔HTTP-DTO-Contract-Fix (Schema-Params `start/end`, HTTP-422 → `invalid_tool_args` statt `unknown`-Sentinel, All-Tools-Contract-Test) + BL-075 Read-Session-AP-3 → landet via einzelnem `--no-ff`-Merge (dieser Close). Suite 1995→**2093**. |
 | BL-076 | 2026-06-23 | Failure Taxonomy Consolidation: die geteilte `FailureClass`-Vokabel (+ `Outcome`/`TerminalScope`/`RetryKind` + Projektionen) und die denied-reason-Map als **stdlib-only Leaf** `EC/contracts/tool_failure_contract.py` extrahiert; `denied_reasons.py` absorbiert + gelöscht; Membership-Bridge-Test retired (Map referenziert das Enum jetzt direkt → Membership per Konstruktion). Die cross-domain Map-Imports (`tool_decode` workerbee→file_service, `operation_router` M²→file_service) auf Top-Down-Imports am neutralen Leaf aufgelöst; Addendum-C-String-Interim weg. Verhaltens-erhaltend (kein Wire-/Status-Wechsel, UNKNOWN/fail-closed unverändert). IST-Korrektur: keine bidirektionale Kante — `sessions.py` zog den unbeteiligten M²-`domain`/`integrity`-Literal; dessen Duplikation an BL-064 angedockt. Suite 1996→1995 (Membership-Bridge-Test entfernt), `--no-ff` gemerged. |
 | BL-075 Addendum C | 2026-06-22 | Denied-Wire `failure_class`-Typisierung (BL-075-Residual): der denied-Read-Wire ist selbstbeschreibend — typisierte `failure_class` statt `reason`-Prefix-Parse. Geteilte SSoT-Map im `file_service`-Contract (String-Literale, kein `workerbee`-Import wg. Dep-Richtung); Producer (`operation_router`) setzt sie, S5-`tool_decode` adoptiert dieselbe Quelle. Defensives `getattr` am geteilten denied-Renderer (immun gegen Result-Typ-Drift); Drift-Safety-Net (unbekannter Wire-`failure_class`→UNKNOWN). Kein Semantik-/Status-Wechsel (403/Anti-Enum bleibt); Membership-Guard hält die Literale bis BL-076. Suite 1984→1996, `--no-ff` gemerged. |
 
