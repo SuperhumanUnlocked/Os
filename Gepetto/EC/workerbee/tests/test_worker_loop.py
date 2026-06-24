@@ -754,6 +754,21 @@ class TestBlockingPollForWrite:
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_write_poll_timeout_failure_class_is_approval_timeout(self, mock_get, mock_sleep):
+        """BL-075 repair: a write-approval poll that never resolves yields
+        failure_class=approval_timeout + terminal_scope=task (task-terminal),
+        NOT the old `unknown` sentinel that mis-fired the n=1 same_failure_class
+        budget as a loop abort. Guards the worker write-timeout typing and the
+        projection flow-through via decoded_from_class."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_pending_response()  # always pending
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert result["terminal_scope"] == "task"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")

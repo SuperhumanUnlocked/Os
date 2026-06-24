@@ -228,6 +228,21 @@ def test_reject_family_stops_immediately(fc):
     assert d.failure_class == fc
 
 
+def test_approval_timeout_is_task_terminal_not_unknown_loop():
+    """BL-075 repair: an approval timeout stops the task via APPROVAL_TIMEOUT
+    (task-terminal, TASK_TERMINAL_DENIAL, no budget counting) -- NOT the `unknown`
+    sentinel that previously mis-fired the n=1 same_failure_class budget as a loop
+    abort. _fail derives terminal_scope from the real projection, so this also
+    pins canonical_terminal_scope(approval_timeout) == task. The class is
+    deliberately absent from failure_class_actions (task classes are exempt from
+    the completeness guard)."""
+    state = LoopControlState.from_policy(_full_policy())
+    d = _fail(state, FailureClass.APPROVAL_TIMEOUT.value, signature="read(/x)")
+    assert d.should_abort
+    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
+    assert d.failure_class == FailureClass.APPROVAL_TIMEOUT.value
+
+
 def test_untyped_error_is_ignored():
     """An error without a failure_class (raw timeout / bad JSON args) is left to
     the legacy tracker — loop control does not abort on it."""

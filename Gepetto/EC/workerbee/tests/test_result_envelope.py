@@ -498,6 +498,7 @@ def test_failure_class_closed_set():
         "limits_unavailable",
         "hash_unavailable",
         "tool_timeout",
+        "approval_timeout",
         "unknown",
     }
 
@@ -517,6 +518,7 @@ def test_failure_class_has_unknown_sentinel():
     (FailureClass.UNKNOWN_TOOL, Outcome.ERROR),
     (FailureClass.S1_UNAVAILABLE, Outcome.ERROR),
     (FailureClass.TOOL_TIMEOUT, Outcome.ERROR),
+    (FailureClass.APPROVAL_TIMEOUT, Outcome.ERROR),
     (FailureClass.UNKNOWN, Outcome.ERROR),
 ])
 def test_canonical_outcome_projection(failure_class, expected):
@@ -682,6 +684,9 @@ def test_canonical_terminal_scope_projection():
         (FailureClass.WRITE_FAILED, TerminalScope.CALL),
         (FailureClass.WRITE_INTEGRITY_ERROR, TerminalScope.CALL),
         (FailureClass.OWNERSHIP_VIOLATION, TerminalScope.TASK),
+        # BL-075 repair: approval timeout is task-terminal, but an error
+        # outcome (not a reject) -- distinct projection path.
+        (FailureClass.APPROVAL_TIMEOUT, TerminalScope.TASK),
     ]
     for fc, expected in cases:
         assert canonical_terminal_scope(fc.value) == expected.value

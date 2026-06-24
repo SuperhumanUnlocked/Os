@@ -571,7 +571,7 @@ def _poll_for_write_approval(
         trace_ref=trace_ref,
         error_type=ToolErrorType.WRITE_APPROVAL_TIMEOUT.value,
         message=f"Write approval timed out after {WRITE_POLL_MAX}s",
-        failure_class=FailureClass.UNKNOWN.value,
+        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
     )
 
 

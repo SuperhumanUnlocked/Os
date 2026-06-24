@@ -98,6 +98,12 @@ class FailureClass(str, Enum):
     LIMITS_UNAVAILABLE = "limits_unavailable"
     HASH_UNAVAILABLE = "hash_unavailable"
     TOOL_TIMEOUT = "tool_timeout"
+    # Approval-timeout -- outcome=error, terminal_scope=task. The operator did
+    # not approve a pending read-session/write within the worker's poll window.
+    # Task-terminal, but an ERROR (not a reject) and NOT the unknown sentinel:
+    # routing an approval timeout through `unknown` would mis-fire the n=1
+    # same_failure_class budget as a loop abort instead of an honest timeout.
+    APPROVAL_TIMEOUT = "approval_timeout"
     # Sentinel -- compatibility alarm (single corrective attempt, then stop)
     UNKNOWN = "unknown"
 
@@ -131,13 +137,23 @@ _TRANSIENT_CLASSES: frozenset[str] = frozenset({
 })
 
 
+# Task-terminal *errors* -- distinct from the reject family: the failure ends the
+# whole task but is an `error` outcome, not an operator/workspace rejection. Kept
+# separate from _REJECTED_CLASSES so canonical_outcome stays `error` here while
+# canonical_terminal_scope still reports `task`.
+_TASK_TERMINAL_ERROR_CLASSES: frozenset[str] = frozenset({
+    FailureClass.APPROVAL_TIMEOUT.value,
+})
+
+
 def canonical_terminal_scope(failure_class: str) -> str:
     """Single-source failure_class -> terminal_scope projection (section 3.5,
     static). A structural property of the failure (does it end the call, the
     task, or nothing), NOT a governed knob -- governance owns only retry +
-    strike-budget, never the scope itself. Reject classes end the task;
-    transient classes end nothing; every other class ends the single call."""
-    if failure_class in _REJECTED_CLASSES:
+    strike-budget, never the scope itself. Reject classes and task-terminal
+    errors (e.g. approval_timeout) end the task; transient classes end nothing;
+    every other class ends the single call."""
+    if failure_class in _REJECTED_CLASSES or failure_class in _TASK_TERMINAL_ERROR_CLASSES:
         return TerminalScope.TASK.value
     if failure_class in _TRANSIENT_CLASSES:
         return TerminalScope.NONE.value
