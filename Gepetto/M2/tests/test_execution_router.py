@@ -251,6 +251,49 @@ class TestExecuteEndpoint:
         assert resp.status_code == 200
         assert resp.json()["termination"] == "final_answer"
 
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_worker_success_with_error_field_is_200(self, mock_decide, mock_fwd, client):
+        """Regression: a WorkerResult ALWAYS carries an `error` field (None on
+        success). Its mere presence must NOT be read as a transport error —
+        only `error_category` (forward_* marker) denotes transport failure.
+        """
+        mock_decide.return_value = RoutingDecision(
+            target="s5", reason="worker",
+            bundle={"profile": {"context_limit": 32768}, "permissions": {}, "limits": {}},
+        )
+        mock_fwd.return_value = {
+            "termination": "final_answer", "final_answer": "file contents here",
+            "error": None, "correlation_id": "c", "model_id": "nvidia/Qwen3-8B-NVFP4",
+        }
+        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["kind"] == "worker"
+        assert body["final_answer"] == "file contents here"
+
+    @patch("Gepetto.M2.service.forward_to_s5")
+    @patch("Gepetto.M2.service.decide_route")
+    def test_worker_safety_abort_with_error_diagnostic_is_200(self, mock_decide, mock_fwd, client):
+        """Regression: worker safety-abort (final_answer None + populated `error`
+        diagnostic, no error_category) is a served result — 200 worker member,
+        not 5xx. The diagnostic is surfaced on the worker member's `error`.
+        """
+        mock_decide.return_value = RoutingDecision(
+            target="s5", reason="worker",
+            bundle={"profile": {"context_limit": 32768}, "permissions": {}, "limits": {}},
+        )
+        mock_fwd.return_value = {
+            "termination": "max_turns", "final_answer": None,
+            "error": "hit max turns", "correlation_id": "c",
+        }
+        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["kind"] == "worker"
+        assert body["final_answer"] is None
+        assert body["error"] == "hit max turns"
+
     @patch("Gepetto.M2.service.forward_to_s2", new_callable=AsyncMock)
     @patch("Gepetto.M2.service.decide_route")
     def test_chat_routes_to_s2(self, mock_decide, mock_fwd, client):

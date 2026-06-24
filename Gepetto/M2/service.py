@@ -431,7 +431,7 @@ async def execute(req: ExecuteRequest):
             messages=req.messages,
         )
         normalized = normalize_s2_response(result, "ollama", correlation_id)
-        if "error" in normalized:
+        if "error_category" in normalized:
             err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
             return JSONResponse(
                 status_code=transport_error_status(normalized.get("error_category")),
@@ -523,7 +523,11 @@ async def execute(req: ExecuteRequest):
             worker_instructions=getattr(app.state, "worker_instructions", None),
             llm_endpoint=llm_endpoint,
         )
-        if "error" in result:
+        # Transport errors are marked by `error_category` (set only by the
+        # forward_* helpers). A WorkerResult ALWAYS carries its own `error`
+        # field (None on success, a diagnostic string on safety-abort), so
+        # testing for the "error" key would misroute every worker result to 5xx.
+        if "error_category" in result:
             err = ExecuteErrorDTO.from_transport(result, correlation_id)
             return JSONResponse(
                 status_code=transport_error_status(result.get("error_category")),
@@ -542,7 +546,7 @@ async def execute(req: ExecuteRequest):
             messages=req.messages,
         )
         normalized = normalize_s2_response(result, instance.runtime, correlation_id)
-        if "error" in normalized:
+        if "error_category" in normalized:
             err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
             return JSONResponse(
                 status_code=transport_error_status(normalized.get("error_category")),
