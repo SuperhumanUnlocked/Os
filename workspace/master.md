@@ -369,6 +369,14 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
+> **⚠️ BRANCH-STATUS (in repair, 2026-06-23) — read first.** `feature/bl-064` is **NOT merged**.
+> The "BL-064" row in *Last Completed* below and the 2019/2021 baseline were written
+> **prematurely** (BL-064 is not actually closed/merged). The branch is in active repair: it
+> carries BL-064 (incl. the committed Error-2 502-routing fix) **plus** the BL-075 read-session
+> -over-HTTP repair (concept: `workspace/BL-075_Repair_Worker_ReadSession_HTTP.md`). Both land
+> together and the docs get their truthful close + single `--no-ff` merge at the end. Until then,
+> do not treat BL-064 as done. Current suite on branch: 2021 green.
+
 **Document Hierarchy (Pflicht-Read pro WP):**
 
 *Active anchor documents (post-BL-051):*
