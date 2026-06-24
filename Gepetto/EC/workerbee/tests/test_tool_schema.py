@@ -41,7 +41,17 @@ from Gepetto.EC.workerbee.tool_schema import (
     format_openai_tools,
     get_http_endpoint,
 )
-from Gepetto.EC.file_service.adapters.http_endpoints_fileops import ReadRangeRequest
+from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
+    DeleteRequest,
+    EditRequest,
+    ListRequest,
+    ReadMultiRequest,
+    ReadRangeRequest,
+    ReadRequest,
+    SearchContentRequest,
+    TreeRequest,
+    WriteRequest,
+)
 
 
 # ============================================================================
@@ -379,34 +389,101 @@ class TestAccessDeleteTool:
 
 
 # ============================================================================
-# Contract: worker tool-schema params == HTTP request DTO fields (BL-064)
+# Contract: worker tool-schema params <-> HTTP request DTOs (BL-064, all tools)
 # ============================================================================
-# Guards against tool-schema <-> endpoint drift: the worker advertised
-# access_read_range as start_line/end_line while the endpoint validated
-# start/end, so the LLM-correct call hit HTTP 422 before any governance step.
-# This test fails on that drift. AP-3 generalizes it to all tools via an
-# explicit {endpoint: request_model} registry.
+# Guards the whole tool-schema <-> endpoint drift class. For every canonical
+# tool two failure modes are pinned: (1) a tool must not advertise a param its
+# endpoint DTO rejects -- access_read_range once advertised start_line/end_line
+# while the DTO validated start/end, so the LLM-correct call hit HTTP 422 before
+# any governance step; (2) every required DTO field must be advertised as
+# required, or the model omits it -> 422. Optional DTO fields (with defaults)
+# may be withheld from the model, so the checks are subset-based, not equality.
+#
+# The single hand-maintained link is the {endpoint: DTO} registry; FastAPI
+# routes are deliberately NOT introspected (a test must not re-implement the
+# framework). A new tool with no registry entry fails the coverage test.
+
+_ENDPOINT_DTO = {
+    "/access_list": ListRequest,
+    "/access_read_preview": ReadRequest,
+    "/access_read_tail": ReadRequest,
+    "/access_read_range": ReadRangeRequest,
+    "/access_tree": TreeRequest,
+    "/access_search_content": SearchContentRequest,
+    "/access_read_multi": ReadMultiRequest,
+    "/access_write": WriteRequest,
+    "/access_append": WriteRequest,
+    "/access_edit": EditRequest,
+    "/access_delete": DeleteRequest,
+}
+
+# Only unambiguous scalar annotations are type-checked; parametrized/optional
+# annotations (list[str], list[EditItem], ...) are skipped rather than parsed --
+# a contract test must not grow its own type system.
+_PY_TO_JSON = {str: "string", int: "integer", bool: "boolean", float: "number"}
+
+
+def _advertised(defn):
+    return set(defn["parameters"]) - set(defn.get("governance_fields", []))
+
+
+def _dto_fields(model):
+    return set(model.model_fields) - {"client_id"}
+
+
+def _dto_required(model):
+    return {
+        name
+        for name, field in model.model_fields.items()
+        if field.is_required() and name != "client_id"
+    }
 
 
 class TestToolSchemaEndpointContract:
-    """Worker-advertised tool params must match the endpoint's request DTO."""
+    """Every worker-advertised param must be accepted by its endpoint DTO, and
+    every required DTO field must be advertised as required (BL-064)."""
 
-    def test_read_range_params_match_dto(self):
-        defn = CANONICAL_TOOLS["access_read_range"]
-        advertised = set(defn["parameters"]) - set(defn["governance_fields"])
-        dto_fields = set(ReadRangeRequest.model_fields) - {"client_id"}
-        assert advertised == dto_fields, (
-            f"access_read_range advertises {advertised}, endpoint expects {dto_fields}"
+    def test_every_tool_has_a_registered_endpoint(self):
+        for name, defn in CANONICAL_TOOLS.items():
+            assert defn["http_endpoint"] in _ENDPOINT_DTO, (
+                f"{name}: endpoint {defn['http_endpoint']} missing from _ENDPOINT_DTO"
+            )
+
+    def test_registry_endpoints_exist_in_schema(self):
+        schema_endpoints = {d["http_endpoint"] for d in CANONICAL_TOOLS.values()}
+        for endpoint in _ENDPOINT_DTO:
+            assert endpoint in schema_endpoints, (
+                f"registry endpoint {endpoint} has no CANONICAL_TOOLS tool"
+            )
+
+    @pytest.mark.parametrize("name", sorted(CANONICAL_TOOLS))
+    def test_advertised_params_accepted_by_dto(self, name):
+        defn = CANONICAL_TOOLS[name]
+        model = _ENDPOINT_DTO[defn["http_endpoint"]]
+        rejected = _advertised(defn) - _dto_fields(model)
+        assert not rejected, f"{name} advertises params the DTO rejects: {rejected}"
+
+    @pytest.mark.parametrize("name", sorted(CANONICAL_TOOLS))
+    def test_required_dto_fields_advertised_required(self, name):
+        defn = CANONICAL_TOOLS[name]
+        model = _ENDPOINT_DTO[defn["http_endpoint"]]
+        adv_required = set(defn.get("required", [])) - set(defn.get("governance_fields", []))
+        missing = _dto_required(model) - adv_required
+        assert not missing, (
+            f"{name} omits required DTO fields from schema required: {missing}"
         )
 
-    def test_read_range_required_matches_dto(self):
-        defn = CANONICAL_TOOLS["access_read_range"]
-        required = set(defn["required"]) - set(defn["governance_fields"])
-        dto_required = {
-            name
-            for name, field in ReadRangeRequest.model_fields.items()
-            if field.is_required() and name != "client_id"
-        }
-        assert required == dto_required, (
-            f"access_read_range required={required}, endpoint required={dto_required}"
-        )
+    @pytest.mark.parametrize("name", sorted(CANONICAL_TOOLS))
+    def test_advertised_scalar_types_match_dto(self, name):
+        defn = CANONICAL_TOOLS[name]
+        model = _ENDPOINT_DTO[defn["http_endpoint"]]
+        for param, spec in defn["parameters"].items():
+            if param not in model.model_fields:
+                continue
+            expected = _PY_TO_JSON.get(model.model_fields[param].annotation)
+            schema_type = spec.get("type")
+            if expected is None or schema_type is None:
+                continue
+            assert schema_type == expected, (
+                f"{name}.{param}: schema type {schema_type!r}, DTO expects {expected!r}"
+            )
