@@ -43,6 +43,8 @@ Matrix:
     7.  Actor!=Actor still enforced (rename regression)
     8.  /ops/sessions  GET unauthorized -> 403 (M2/identity router covered)
     9.  /ops/* across all 3 routers, authorized caller -> not 403
+    10. /ops/sessions/self/poll: worker-self exception (worker_authorized,
+        NOT governance_authorized) + Anti-IDOR (server-derived anchor)
 
 Fixture strategy: each test builds its own AccessService via the shared
 _make_app() helper. The helper accepts a list of SlotActivation objects
@@ -53,12 +55,14 @@ any of those slots may be used as caller without IP-binding noise.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Iterable
 
 import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
+from Gepetto.EC.file_service.adapters.http_common import routed_poll_to_http
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
@@ -153,6 +157,18 @@ _OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
     slot="internal_2",
     display_name="Spark",
     governance_authorized=False,
+)
+# Worker-self poll identities (BL-075 AP-2).
+# internal_2 is the seeded worker slot (worker_authorized=1, governance=0): it
+# can reach /ops/sessions/self/poll but NOT the governance-gated mgmt routes.
+_WORKER_SELF = SlotActivation(
+    slot="internal_2",
+    display_name="Spark",
+)
+# external_1 seeds with zero authz flags: occupied but not worker_authorized.
+_OCCUPIED_NON_WORKER = SlotActivation(
+    slot="external_1",
+    display_name="Claude Desktop",
 )
 
 
@@ -388,3 +404,154 @@ class TestAllOpsRoutersAuthorized:
         # /ops/sessions/list (M2/identity) -> not 403 from authz
         r4 = client.get("/ops/sessions/list", headers=headers)
         assert r4.status_code != 403, f"/ops/sessions/list blocked by authz: {r4.text}"
+
+
+# ============================================
+# Test 10: GET /ops/sessions/self/poll (BL-075 AP-2)
+# ============================================
+
+def _poll_stub(outcome, *, failure_class=None, reason=None, meta=None,
+               data=None, diagnostics=None):
+    """Minimal duck-typed RoutedPollResult for pure-mapper unit tests."""
+    return SimpleNamespace(
+        outcome=outcome, failure_class=failure_class, reason=reason,
+        meta=meta, data=data, diagnostics=diagnostics or {},
+    )
+
+
+class TestRoutedPollToHttp:
+    """Pure unit tests for the routed_poll_to_http wire mapper. Every non-error
+    poll state is a 200 (the worker discriminates on `outcome`); only true poll
+    errors carry a non-200, mapped by failure_class.
+    """
+
+    def test_session_required_is_200_with_meta(self):
+        status, body = routed_poll_to_http(
+            _poll_stub("session_required", meta={"requested_at": "t0"}))
+        assert status == 200
+        assert body["outcome"] == "session_required"
+        assert body["meta"] == {"requested_at": "t0"}
+
+    def test_approved_is_200(self):
+        status, body = routed_poll_to_http(
+            _poll_stub("approved", meta={"repeat_original_call": True}))
+        assert status == 200
+        assert body["outcome"] == "approved"
+        assert body["meta"]["repeat_original_call"] is True
+
+    def test_denied_is_200(self):
+        status, body = routed_poll_to_http(_poll_stub("denied"))
+        assert status == 200
+        assert body["outcome"] == "denied"
+
+    def test_ownership_violation_is_403(self):
+        status, body = routed_poll_to_http(
+            _poll_stub("error", failure_class="ownership_violation"))
+        assert status == 403
+        assert body["outcome"] == "error"
+        assert body["failure_class"] == "ownership_violation"
+
+    def test_s1_unavailable_is_503(self):
+        status, _ = routed_poll_to_http(
+            _poll_stub("error", failure_class="s1_unavailable"))
+        assert status == 503
+
+    def test_unmapped_error_is_500(self):
+        status, _ = routed_poll_to_http(
+            _poll_stub("error", failure_class="operation_failed"))
+        assert status == 500
+
+
+class TestOpsSessionsSelfPoll:
+    """GET /ops/sessions/self/poll -- the worker-self exception to the otherwise
+    governance-gated /ops/sessions/* surface. Auth is worker_authorized; the
+    session anchor is server-derived (session:<client_id>), never wire-supplied
+    (Anti-IDOR). End-to-end through the real OperationRouter + session stores.
+    """
+
+    @staticmethod
+    def _seed_pending(client, cid):
+        svc = client.app.state.access_service
+        svc.session_request_store.upsert(
+            client_id=cid, source_ip="127.0.0.1",
+            scopes=["read"], reason="test read",
+        )
+
+    @staticmethod
+    def _approve(client, cid):
+        svc = client.app.state.access_service
+        svc.session_request_store.approve(cid)
+        rev = svc.session_store.get_current_root_revision()
+        svc.session_manager.create_session(cid, rev)
+
+    def test_pending_returns_session_required(self, tmp_path):
+        client = _make_app(tmp_path, [_WORKER_SELF])
+        self._seed_pending(client, "internal_2")
+        resp = client.get(
+            "/ops/sessions/self/poll",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["outcome"] == "session_required"
+
+    def test_approved_returns_approved_with_repeat_hint(self, tmp_path):
+        client = _make_app(tmp_path, [_WORKER_SELF])
+        self._seed_pending(client, "internal_2")
+        self._approve(client, "internal_2")
+        resp = client.get(
+            "/ops/sessions/self/poll",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["outcome"] == "approved"
+        assert body["meta"]["repeat_original_call"] is True
+
+    def test_no_session_row_is_403_ownership(self, tmp_path):
+        # Anti-IDOR: an unknown anchor collapses to ownership_violation -> 403.
+        client = _make_app(tmp_path, [_WORKER_SELF])
+        resp = client.get(
+            "/ops/sessions/self/poll",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json().get("failure_class") == "ownership_violation"
+
+    def test_non_worker_is_403_not_worker_authorized(self, tmp_path):
+        client = _make_app(tmp_path, [_OCCUPIED_NON_WORKER])
+        resp = client.get(
+            "/ops/sessions/self/poll",
+            headers={"X-Access-Client-Id": "external_1"},
+        )
+        assert resp.status_code == 403, resp.text
+        assert resp.json().get("reason") == "not_worker_authorized"
+
+    def test_supplied_client_id_is_ignored(self, tmp_path):
+        # The anchor is derived from the authenticated header, never from a wire
+        # param: a caller authenticated as internal_2 cannot target internal_0
+        # by passing ?client_id=internal_0.
+        client = _make_app(tmp_path, [_WORKER_SELF])
+        self._seed_pending(client, "internal_2")
+        resp = client.get(
+            "/ops/sessions/self/poll?client_id=internal_0",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        # Still polls internal_2's own seeded session, not internal_0's.
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["outcome"] == "session_required"
+
+    def test_worker_only_slot_bypasses_governance_gate(self, tmp_path):
+        # internal_2 is worker-only (governance_authorized=0): denied on the
+        # management route, allowed on /self/poll. Proves the exception is real.
+        client = _make_app(tmp_path, [_WORKER_SELF])
+        mgmt = client.get(
+            "/ops/sessions/list",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert mgmt.status_code == 403, mgmt.text
+        self._seed_pending(client, "internal_2")
+        poll = client.get(
+            "/ops/sessions/self/poll",
+            headers={"X-Access-Client-Id": "internal_2"},
+        )
+        assert poll.status_code == 200, poll.text

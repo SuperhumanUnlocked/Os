@@ -18,7 +18,8 @@
 #   read-only view used by `/router/api/clients/{slot_id}/status`.
 #   RuntimeStatusUiDTO is the response_model for `/router/api/heavy/status`.
 #   HeavyProfileResponse / HeavyProfilesResponse / HeavyLoadResponse /
-#   HeavyStopResponse are response wrappers for `/router/api/heavy/*`.
+#   HeavyStopResponse / HeavyResolvePreviewResponse are response wrappers
+#   for `/router/api/heavy/*`.
 #   OllamaModelResponse / OllamaModelsResponse / OllamaDaemonStartResponse /
 #   OllamaDaemonStopResponse / OllamaDaemonStatusResponse cover
 #   `/router/api/ollama/*`.
@@ -334,6 +335,68 @@ class HeavyStopResponse(BaseModel):
     ok: bool
     was_running: bool
     was_cancelled: bool
+
+
+class HeavyResolvePreviewResponse(BaseModel):
+    """Response model for POST /api/heavy/resolve-preview.
+
+    One shape for all three agent states (ok / agent_down / agent_error),
+    disambiguated by `status`. The envelope fields (validated, agent_down,
+    errors, warnings, status) are S2-owned. `effective_launch` and `ui_schema`
+    are Spark-Agent third-party payloads passed through opaquely: the UI
+    reaches into them (effective_launch.preview.effective.*,
+    ui_schema.constraints.<key>.allowed). S2 deliberately does NOT model the
+    Spark-Agent schema here (third-party contract; BL-064 R3) — hence `dict`,
+    not a nested DTO, and no extra="allow".
+    """
+
+    validated: bool
+    agent_down: bool = False
+    status: Literal["ok", "agent_down", "agent_error"]
+    errors: List[dict] = Field(default_factory=list)
+    warnings: List[dict] = Field(default_factory=list)
+    effective_launch: Optional[dict] = None
+    ui_schema: Optional[dict] = None
+
+    @classmethod
+    def from_agent_payload(cls, payload: dict) -> "HeavyResolvePreviewResponse":
+        """Project the Agent /resolve ok-payload into the typed envelope.
+
+        Envelope fields are read from the payload; the two third-party blocks
+        pass through untouched (None-safe). Unknown Agent keys are dropped —
+        the UI consumes only the fields named here.
+        """
+        return cls(
+            validated=bool(payload.get("validated", False)),
+            agent_down=False,
+            status="ok",
+            errors=list(payload.get("errors") or []),
+            warnings=list(payload.get("warnings") or []),
+            effective_launch=payload.get("effective_launch"),
+            ui_schema=payload.get("ui_schema"),
+        )
+
+    @classmethod
+    def degraded(
+        cls,
+        status: Literal["agent_down", "agent_error"],
+        code: str,
+        message: Optional[str],
+    ) -> "HeavyResolvePreviewResponse":
+        """Construct a degraded response (Agent unreachable or Agent HTTP error).
+
+        Degraded responses are still HTTP 200 — they are expected preview
+        outcomes the UI renders as a degraded state, not transport failures.
+        """
+        return cls(
+            validated=False,
+            agent_down=(status == "agent_down"),
+            status=status,
+            errors=[{"code": code, "message": message}],
+            warnings=[],
+            effective_launch=None,
+            ui_schema=None,
+        )
 
 
 # ---- /router/api/ollama/* response wrappers ----

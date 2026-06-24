@@ -15,8 +15,8 @@
 #   profiles.py covers /api/profiles (UnifiedProfileDTO) and
 #   /api/worker/models (WorkerModelDTO). Both DTOs share the
 #   profile/worker domain and live in one module by design.
-#   /execute response contract is deferred to BL-064 (cross-service
-#   discriminated union, Triangle-required).
+#   execute.py covers POST /execute (BL-064): discriminated success union
+#   (worker/chat) + worker diagnostics block + unified ExecuteErrorDTO.
 # Version: "0.1.0"
 # DocID: "bl061-dtos-ui-init-001"
 # Visibility: "Visible"
@@ -30,8 +30,20 @@ from Gepetto.M2.dtos.ui.profiles import (
     UnifiedProfileDTO,
     WorkerModelDTO,
 )
+from Gepetto.M2.dtos.ui.execute import (
+    ExecuteChatResultDTO,
+    ExecuteErrorDTO,
+    ExecuteResponse,
+    ExecuteWorkerResultDTO,
+    WorkerDiagnosticsDTO,
+)
 
 __all__ = [
     "UnifiedProfileDTO",
     "WorkerModelDTO",
+    "ExecuteResponse",
+    "ExecuteWorkerResultDTO",
+    "ExecuteChatResultDTO",
+    "ExecuteErrorDTO",
+    "WorkerDiagnosticsDTO",
 ]

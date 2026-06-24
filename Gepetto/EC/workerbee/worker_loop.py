@@ -98,6 +98,14 @@ WRITE_POLL_INTERVAL = 5   # seconds between polls
 WRITE_POLL_MAX = 45        # max wait time
 WRITE_POLL_MAX_SERVER_ERRORS = 3  # consecutive poll 5xx before failing fast (vs. masking as timeout)
 
+# Read-session approval polling (BL-075 AP-3). A read that triggers a session
+# approval gets a longer human window than a write: the operator must notice
+# the request, open the UI, grasp context, and approve. 180s is generous vs.
+# the 45s write window while still bounding the synchronous worker-thread block.
+READ_SESSION_POLL_INTERVAL = 5          # seconds between polls
+READ_SESSION_POLL_MAX = 180             # max wait (3-min human window)
+READ_SESSION_POLL_MAX_SERVER_ERRORS = 3  # consecutive poll 5xx before failing fast
+
 
 # ============================================================================
 # Think Block Extraction
@@ -143,12 +151,18 @@ def execute_tool_call(
     trace_ref: str,
     max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
+    allow_session_poll: bool = True,
 ) -> dict[str, Any]:
     """
     Execute a tool call against S1 Access Service.
 
     Returns a dict suitable for the LLM messages array (tool result content)
     and a log entry dict for the tool_call_log.
+
+    allow_session_poll gates the read-session poll-and-repeat (BL-075 AP-3).
+    The default True drives the normal path; the post-approval re-issue calls
+    back with False so a second session_required cannot re-enter a poll window
+    (single-shot bound).
     """
     endpoint, method = get_http_endpoint(tool_name)
 
@@ -182,11 +196,38 @@ def execute_tool_call(
             )
             return _envelope_to_result(envelope)
         elif resp.status_code == 202:
-            # Pending confirmation — poll for approval (AD-3.17)
+            # A 202 carries one of two governance waits, discriminated on the
+            # body `status` (BL-075 AP-3):
+            #   session_required     -> read-session poll-and-repeat (new path)
+            #   pending_confirmation -> write-approval poll (unchanged AD-3.17)
             try:
-                request_id = resp.json().get("request_id")
+                body202 = resp.json()
             except Exception:
-                request_id = None
+                body202 = {}
+            if not isinstance(body202, dict):
+                body202 = {}
+            status202 = body202.get("status")
+            request_id = body202.get("request_id")
+
+            if status202 == "session_required":
+                if not allow_session_poll:
+                    # Single-shot bound: the re-issued read after approval hit
+                    # session_required again (store race / instant re-expiry).
+                    # Never re-enter a fresh poll window -- surface the honest
+                    # approval timeout instead of recursing.
+                    return _typed_error_result(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
+                        message="Read session re-required after approval; not re-polling",
+                        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
+                    )
+                logger.info("Tool %s returned 202 (session_required), polling read session",
+                            tool_name)
+                return _poll_for_read_session(
+                    tool_name, arguments, s1_base_url, trace_ref, max_result_chars,
+                    reason_map_override,
+                )
+
             if not request_id:
                 return _typed_error_result(
                     trace_ref=trace_ref,
@@ -571,7 +612,160 @@ def _poll_for_write_approval(
         trace_ref=trace_ref,
         error_type=ToolErrorType.WRITE_APPROVAL_TIMEOUT.value,
         message=f"Write approval timed out after {WRITE_POLL_MAX}s",
-        failure_class=FailureClass.UNKNOWN.value,
+        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
+    )
+
+
+# ============================================================================
+# Read-Session Approval Polling (BL-075 AP-3)
+# ============================================================================
+
+
+def _poll_for_read_session(
+    tool_name: str,
+    arguments: dict,
+    s1_base_url: str,
+    trace_ref: str,
+    max_result_chars: int,
+    reason_map_override: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """
+    Poll S1 for a read-session approval after an HTTP 202 `session_required`.
+
+    Mirrors _poll_for_write_approval's shape but targets the worker-self read
+    surface GET /ops/sessions/self/poll. The worker sends only its authenticated
+    id header; S1 derives the anchor (session:<cid>) server-side (Anti-IDOR by
+    construction). The original tool call carries no anchor -- sessions are an
+    entitlement token, not a cached operation -- so an approved session is
+    consumed by repeating the original call.
+
+    Discriminates on `outcome` in the 200 body:
+      - approved         -> repeat the ORIGINAL tool call exactly once, bounded
+                            (allow_session_poll=False so a second
+                            session_required cannot re-enter a poll window);
+                            return its result
+      - session_required -> keep polling until READ_SESSION_POLL_MAX
+      - denied / rejected -> operator_rejected (rejected envelope, task-terminal)
+      - expired          -> APPROVAL_TIMEOUT (error, task-terminal)
+
+    HTTP error outcomes (non-200, per routed_poll_to_http):
+      - 403 (ownership_violation) -> terminal error; must not occur for a
+                            server-derived self-anchor
+      - 5xx (503 transient / 500 drift) -> tolerate up to
+                            READ_SESSION_POLL_MAX_SERVER_ERRORS consecutive,
+                            then s1_unavailable (transient)
+      - poll window exhausted -> APPROVAL_TIMEOUT (mirrors the write timeout)
+    """
+    elapsed = 0
+    server_errors = 0
+    while elapsed < READ_SESSION_POLL_MAX:
+        time.sleep(READ_SESSION_POLL_INTERVAL)
+        elapsed += READ_SESSION_POLL_INTERVAL
+
+        try:
+            resp = httpx.get(
+                f"{s1_base_url}/ops/sessions/self/poll",
+                headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
+                timeout=TOOL_REQUEST_TIMEOUT,
+            )
+
+            if resp.status_code == 200:
+                # A healthy poll clears the consecutive server-error counter.
+                server_errors = 0
+                try:
+                    body = resp.json()
+                except (json.JSONDecodeError, ValueError):
+                    body = {}
+                outcome = body.get("outcome") if isinstance(body, dict) else None
+
+                if outcome == "session_required":
+                    continue
+
+                if outcome == "approved":
+                    logger.info("Read session: approved after %ds, re-issuing %s",
+                                elapsed, tool_name)
+                    # Bounded single-shot re-issue. The repeat runs through the
+                    # normal path; a transient failure returns a normal result
+                    # into the worker loop (its transient budget applies). The
+                    # bound only disables re-entry into a NEW poll window.
+                    return execute_tool_call(
+                        tool_name=tool_name,
+                        arguments=arguments,
+                        s1_base_url=s1_base_url,
+                        trace_ref=trace_ref,
+                        max_result_chars=max_result_chars,
+                        reason_map_override=reason_map_override,
+                        allow_session_poll=False,
+                    )
+
+                if outcome in ("denied", "rejected"):
+                    logger.info("Read session: %s after %ds", outcome, elapsed)
+                    # Governance "no" -- same task-terminal reject envelope as a
+                    # write rejection. No separate "denied" reject class exists;
+                    # both governance refusals home to operator_rejected.
+                    envelope = make_rejected_envelope(
+                        trace_ref=trace_ref,
+                        message=_reject_message(FailureClass.OPERATOR_REJECTED.value),
+                        reason_token=FailureClass.OPERATOR_REJECTED.value,
+                    )
+                    return _envelope_to_result(envelope)
+
+                if outcome == "expired":
+                    logger.info("Read session: expired after %ds", elapsed)
+                    return _typed_error_result(
+                        trace_ref=trace_ref,
+                        error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
+                        message="Read session expired before approval",
+                        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
+                    )
+
+                # Unknown 200 outcome -- defensive (the poll contract is closed).
+                logger.warning("Read session: unexpected outcome=%s after %ds",
+                               outcome, elapsed)
+                return _typed_error_result(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=f"Read session poll: unexpected outcome {outcome}",
+                    failure_class=FailureClass.UNKNOWN.value,
+                )
+
+            if resp.status_code == 403:
+                # Anti-IDOR rejection. For a server-derived self-anchor this
+                # must not happen; if it does the session is unpollable.
+                logger.warning("Read session: poll 403 (ownership) after %ds", elapsed)
+                return _typed_error_result(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message="Read session poll rejected (ownership_violation)",
+                    failure_class=FailureClass.OWNERSHIP_VIOLATION.value,
+                )
+
+            # Any other status is a poll-endpoint 5xx (503 transient / 500
+            # drift). A single blip is tolerated; a persistent server error
+            # fails fast as transient rather than burning the whole window.
+            server_errors += 1
+            logger.warning("Read session: poll HTTP %d after %ds (%d consecutive)",
+                           resp.status_code, elapsed, server_errors)
+            if server_errors >= READ_SESSION_POLL_MAX_SERVER_ERRORS:
+                return _typed_error_result(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=f"Read session poll returned HTTP {resp.status_code} repeatedly — server error",
+                    failure_class=FailureClass.S1_UNAVAILABLE.value,
+                )
+
+        except httpx.TimeoutException:
+            logger.warning("Read session: poll request timeout after %ds", elapsed)
+        except Exception as e:
+            logger.warning("Read session: poll error after %ds: %s", elapsed, e)
+
+    # Poll window exhausted -- approval not granted in time.
+    logger.warning("Read session: timed out after %ds for %s", elapsed, tool_name)
+    return _typed_error_result(
+        trace_ref=trace_ref,
+        error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
+        message=f"Read session approval timed out after {READ_SESSION_POLL_MAX}s",
+        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
     )
 
 

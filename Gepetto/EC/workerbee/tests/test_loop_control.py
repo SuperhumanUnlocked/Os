@@ -228,6 +228,21 @@ def test_reject_family_stops_immediately(fc):
     assert d.failure_class == fc
 
 
+def test_approval_timeout_is_task_terminal_not_unknown_loop():
+    """BL-075 repair: an approval timeout stops the task via APPROVAL_TIMEOUT
+    (task-terminal, TASK_TERMINAL_DENIAL, no budget counting) -- NOT the `unknown`
+    sentinel that previously mis-fired the n=1 same_failure_class budget as a loop
+    abort. _fail derives terminal_scope from the real projection, so this also
+    pins canonical_terminal_scope(approval_timeout) == task. The class is
+    deliberately absent from failure_class_actions (task classes are exempt from
+    the completeness guard)."""
+    state = LoopControlState.from_policy(_full_policy())
+    d = _fail(state, FailureClass.APPROVAL_TIMEOUT.value, signature="read(/x)")
+    assert d.should_abort
+    assert d.termination == Termination.TASK_TERMINAL_DENIAL.value
+    assert d.failure_class == FailureClass.APPROVAL_TIMEOUT.value
+
+
 def test_untyped_error_is_ignored():
     """An error without a failure_class (raw timeout / bad JSON args) is left to
     the legacy tracker — loop control does not abort on it."""
@@ -257,3 +272,33 @@ def test_real_worker_policy_is_complete_and_valid():
     assert state._actions["write_failed"].budget_kind == "same_call_signature"
     assert state._actions["write_failed"].budget_n == 2
     assert state._actions["write_integrity_error"].budget_n == 3
+
+
+# ============================================================================
+# invalid_tool_args (HTTP 422) -- recoverable, capped, never the n=1 sentinel
+# ============================================================================
+
+
+def test_invalid_tool_args_recoverable_then_capped():
+    """BL-064: a single 422 (invalid_tool_args) must NOT terminate the task --
+    the model can retry with corrected args. Identical wrong-arg repeats are
+    capped at the same_call_signature budget (n=3), never the unknown n=1
+    sentinel."""
+    state = LoopControlState.from_policy(_full_policy())
+    fc = FailureClass.INVALID_TOOL_ARGS.value
+    sig = "read_range(/f, start_line, end_line)"
+    assert not _fail(state, fc, signature=sig).should_abort   # 1st survives
+    assert not _fail(state, fc, signature=sig).should_abort   # 2nd survives
+    d = _fail(state, fc, signature=sig)                        # 3rd caps
+    assert d.should_abort
+    assert d.termination == Termination.TERMINAL_DENIAL_LOOP.value
+
+
+def test_invalid_tool_args_corrected_signature_not_capped():
+    """A corrected call (different signature) does not inherit the wrong call's
+    strikes -- self-correction is not penalized."""
+    state = LoopControlState.from_policy(_full_policy())
+    fc = FailureClass.INVALID_TOOL_ARGS.value
+    _fail(state, fc, signature="read_range(/f, wrong)")
+    _fail(state, fc, signature="read_range(/f, wrong)")
+    assert not _fail(state, fc, signature="read_range(/f, fixed)").should_abort

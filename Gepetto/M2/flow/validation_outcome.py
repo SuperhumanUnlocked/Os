@@ -18,7 +18,7 @@
 # DocID: "d3e4f5a6b7c8901234567890abcdef34"
 # Visibility: "Visible"
 # Calls: []
-# DependsOn: []
+# DependsOn: ["Gepetto.M2.flow.operation_result"]
 # ---
 
 """Hub-internal validation result contract.
@@ -34,6 +34,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
+
+from Gepetto.M2.flow.operation_result import FailureClass
 
 
 # ---------------------------------------------------------------------------
@@ -58,20 +60,6 @@ ValidationStatus = Literal[
 """
 
 
-ValidationFailureClass = Literal[
-    "domain",
-    "integrity",
-]
-"""Failure category for non-ok validations. Mirrors OperationResult.FailureClass
-vocabulary but is internal contract only.
-
-- domain:    Caller did something the domain disallows. Maps to
-             OperationResult.failure_class="domain".
-- integrity: Data-integrity failure (hash mismatch). Maps to
-             OperationResult.failure_class="integrity".
-"""
-
-
 # ---------------------------------------------------------------------------
 # Result type
 # ---------------------------------------------------------------------------
@@ -90,7 +78,7 @@ class ValidationOutcome:
     """
 
     status: ValidationStatus
-    failure_class: ValidationFailureClass | None = None
+    failure_class: FailureClass | None = None
     reason: str | None = None
     details: Mapping[str, Any] = field(default_factory=dict)
 

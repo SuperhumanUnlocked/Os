@@ -233,6 +233,44 @@ def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
     # outcome == "error"
     return _routed_error_to_http(routed)
 
+
+# Poll error-outcome -> HTTP status for the worker poll surface. Default 500.
+_POLL_ERROR_STATUS: dict[str, int] = {
+    # Anti-IDOR: foreign owner and unknown anchor both collapse to
+    # ownership_violation upstream (route_poll), indistinguishable from outside.
+    "ownership_violation": 403,
+    "s1_unavailable": 503,  # transient store/backend failure
+}
+
+
+def routed_poll_to_http(routed: 'RoutedPollResult') -> tuple[int, dict]:
+    """Render a RoutedPollResult to (status_code, body) for the worker poll
+    surface (GET /ops/sessions/self/poll).
+
+    The worker discriminates on ``outcome`` in the body, so every non-error
+    poll state is a 200 -- the poll request itself succeeded; the governance
+    state (approved / session_required / denied / rejected / expired) lives in
+    the body. Only true poll errors carry a non-200: ownership_violation -> 403
+    (Anti-IDOR), s1_unavailable -> 503 (transient), anything else -> 500.
+    """
+    outcome = routed.outcome
+    if outcome == "error":
+        status_code = _POLL_ERROR_STATUS.get(routed.failure_class, 500)
+        err_body: dict = {"outcome": "error"}
+        if routed.failure_class is not None:
+            err_body["failure_class"] = routed.failure_class
+        return status_code, err_body
+    body: dict = {"outcome": outcome}
+    if routed.reason is not None:
+        body["reason"] = routed.reason
+    if routed.meta:
+        body["meta"] = dict(routed.meta)
+    if routed.data is not None:
+        body["data"] = routed.data
+    body.update(routed.diagnostics or {})
+    return 200, body
+
+
 def normalize_path(path: str) -> str:
     """Canonicalise a relative path; raise ValueError on violations
     (absolute path, drive letter, '..' traversal). Returns forward-slash
@@ -375,6 +413,61 @@ def extract_and_validate_worker_self_read(
     if owner_client_id is None or owner_client_id != client_id:
         return None, JSONResponse(
             {"status": "denied", "reason": "not_request_owner"},
+            status_code=403
+        )
+
+    return client_id, None
+
+
+def extract_and_validate_worker_self(
+    request: Request,
+) -> tuple[Optional[str], Optional['JSONResponse']]:
+    """Header-only gate for a worker acting on its OWN session-scoped resource
+    (GET /ops/sessions/self/poll). Layers: header -> IP binding ->
+    worker_authorized. Deliberately has NO owner-match layer: the polled
+    resource is derived server-side as ``session:<authenticated_client_id>``,
+    so 'self' is structural -- there is no wire-supplied target to spoof, and a
+    worker can only ever poll its own session. This is the worker-self exception
+    to the otherwise governance-gated /ops/sessions/* surface (operator
+    management). Distinct from extract_and_validate_worker_self_read, which is
+    bound to a ConfirmationHub record owner.
+    Returns (client_id, None) or (None, JSONResponse).
+    """
+    from fastapi.responses import JSONResponse
+
+    # Layer 1: Header only (no body fallback for Ops).
+    client_id = (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    )
+    if not client_id:
+        return None, JSONResponse(
+            {"status": "error", "error": "MissingClientId",
+             "message": "X-Access-Client-Id header required"},
+            status_code=400
+        )
+
+    # Layer 2: IP binding.
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return None, JSONResponse(error, status_code=403)
+
+    # Layer 3: Worker capability (MKStore is the single source of truth).
+    svc = request.app.state.access_service
+    client = svc.mk_store.get_client(client_id)
+    if client is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unknown_client"},
+            status_code=403
+        )
+    if client.display_name is None:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "unoccupied_slot"},
+            status_code=403
+        )
+    if not client.worker_authorized:
+        return None, JSONResponse(
+            {"status": "denied", "reason": "not_worker_authorized"},
             status_code=403
         )
 

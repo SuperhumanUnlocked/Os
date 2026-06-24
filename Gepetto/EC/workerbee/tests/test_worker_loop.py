@@ -44,11 +44,15 @@ from Gepetto.EC.workerbee.result_envelope import (
     WorkerTaskRequest,
 )
 from Gepetto.EC.workerbee.worker_loop import (
+    READ_SESSION_POLL_INTERVAL,
+    READ_SESSION_POLL_MAX,
+    READ_SESSION_POLL_MAX_SERVER_ERRORS,
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
     _GOVERNANCE_DIAGNOSTIC_FIELDS,
     _lean_error_message,
     _llm_tool_content,
+    _poll_for_read_session,
     _reject_message,
     estimate_tokens,
     extract_think_block,
@@ -754,6 +758,21 @@ class TestBlockingPollForWrite:
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_write_poll_timeout_failure_class_is_approval_timeout(self, mock_get, mock_sleep):
+        """BL-075 repair: a write-approval poll that never resolves yields
+        failure_class=approval_timeout + terminal_scope=task (task-terminal),
+        NOT the old `unknown` sentinel that mis-fired the n=1 same_failure_class
+        budget as a loop abort. Guards the worker write-timeout typing and the
+        projection flow-through via decoded_from_class."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_pending_response()  # always pending
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert result["terminal_scope"] == "task"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -942,6 +961,283 @@ def _request_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> WorkerT
         governance_bundle=_bundle_write_limit(max_write_ops, max_turns),
         correlation_id="corr-test-limit",
     )
+
+
+# ============================================================================
+# Read-Session Approval Poll (BL-075 AP-3)
+# ============================================================================
+
+
+def _bundle_with_reads(max_turns: int = 15) -> GovernanceBundle:
+    """Bundle with read tools allowed (read-session approval path)."""
+    return GovernanceBundle(
+        profile=ProfileInfo(
+            model_display_name="Qwen3-8B-FP4",
+            runtime="vllm",
+            model_id="nvidia/Qwen3-8B-FP4",
+            capabilities=["chat", "worker"],
+            context_limit=32768,
+            max_tokens=2048,
+            temperature=0,
+        ),
+        permissions=Permissions(
+            allowed_tools=["access_read_preview", "access_list", "access_search_content"],
+            denied_tools=[],
+        ),
+        limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
+    )
+
+
+def _request_with_reads(max_turns: int = 15) -> WorkerTaskRequest:
+    return WorkerTaskRequest(
+        task="Read a file",
+        model_id="nvidia/Qwen3-8B-FP4",
+        governance_bundle=_bundle_with_reads(max_turns),
+        correlation_id="corr-test-read",
+    )
+
+
+def _s1_202_session_required() -> MagicMock:
+    """S1 returns 202 session_required (read approval); NO top-level
+    request_id -- the asymmetry that the original bug mis-handled."""
+    resp = MagicMock()
+    resp.status_code = 202
+    resp.json.return_value = {
+        "status": "session_required",
+        "meta": {"reason": "read approval required"},
+    }
+    return resp
+
+
+def _session_poll_response(outcome: str, *, meta: dict | None = None) -> MagicMock:
+    """A 200 read-session poll response (routed_poll_to_http shape: the
+    governance state lives in `outcome`)."""
+    resp = MagicMock()
+    resp.status_code = 200
+    body: dict = {"outcome": outcome}
+    if meta is not None:
+        body["meta"] = meta
+    resp.json.return_value = body
+    return resp
+
+
+def _session_poll_http(status_code: int) -> MagicMock:
+    """A non-200 read-session poll response (403 ownership / 5xx transient)."""
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.json.return_value = {"outcome": "error"}
+    return resp
+
+
+class TestReadSessionPoll:
+    """BL-075 AP-3: worker read-session poll-and-repeat over HTTP.
+
+    The original bug: a read that triggered a session approval 202'd with
+    status=session_required (no request_id) and was mis-typed UNKNOWN -> the
+    n=1 same_failure_class budget aborted the loop instantly. These cover the
+    new poll path, the typed terminal outcomes, and the bounded re-issue.
+    """
+
+    def test_constants(self):
+        assert READ_SESSION_POLL_INTERVAL == 5
+        assert READ_SESSION_POLL_MAX == 180
+        assert READ_SESSION_POLL_MAX_SERVER_ERRORS == 3
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_approved_reissues_original_call_once(self, mock_get, mock_post, mock_sleep):
+        """Matrix #1: approved -> the original tool call is repeated exactly
+        once (bounded single-shot) and its success result is returned."""
+        mock_get.return_value = _session_poll_response(
+            "approved", meta={"repeat_original_call": True})
+        mock_post.return_value = _s1_success_response()
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "success"
+        assert mock_post.call_count == 1  # exactly one re-issue
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_session_required_until_window_is_approval_timeout(self, mock_get, mock_sleep):
+        """Matrix #2: poll stays session_required past READ_SESSION_POLL_MAX ->
+        approval_timeout (task), NOT unknown, NOT operator_rejected."""
+        mock_get.return_value = _session_poll_response("session_required")
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert result["terminal_scope"] == "task"
+        assert mock_get.call_count == 36  # 180s / 5s
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_denied_is_operator_rejected(self, mock_get, mock_sleep):
+        """Matrix #3a: denied -> task-terminal operator_rejected (rejected
+        envelope, governance decision)."""
+        mock_get.return_value = _session_poll_response("denied")
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "rejected"
+        assert result["failure_class"] == "operator_rejected"
+        assert result["terminal_scope"] == "task"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_rejected_is_operator_rejected(self, mock_get, mock_sleep):
+        """Matrix #3a: rejected -> task-terminal operator_rejected."""
+        mock_get.return_value = _session_poll_response("rejected")
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "rejected"
+        assert result["failure_class"] == "operator_rejected"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_expired_is_approval_timeout(self, mock_get, mock_sleep):
+        """Matrix #3b: expired -> approval_timeout (error, task-terminal)."""
+        mock_get.return_value = _session_poll_response("expired")
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert result["terminal_scope"] == "task"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_reissue_session_required_does_not_repoll(self, mock_get, mock_post, mock_sleep):
+        """Matrix #5: approved -> re-issue hits session_required again ->
+        approval_timeout, NOT a nested poll window. The single-shot bound
+        prevents re-entry into _poll_for_read_session."""
+        mock_get.return_value = _session_poll_response("approved")
+        mock_post.return_value = _s1_202_session_required()
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert mock_post.call_count == 1  # re-issued exactly once
+        assert mock_get.call_count == 1   # the 2nd session_required did NOT re-poll
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_approved_reissue_transient_flows_through(self, mock_get, mock_post, mock_sleep):
+        """Matrix #6: approved -> re-issue hits a transient (S1 down) -> a normal
+        transient result flows back (s1_unavailable), NOT swallowed, NOT
+        crashed. The worker loop's transient budget then owns it."""
+        mock_get.return_value = _session_poll_response("approved")
+        mock_post.side_effect = RuntimeError("connection refused")
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "s1_unavailable"
+        assert mock_post.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_persistent_5xx_fails_fast_as_s1_unavailable(self, mock_get, mock_sleep):
+        """Matrix #9: consecutive poll 5xx -> fail fast as s1_unavailable
+        (transient) after READ_SESSION_POLL_MAX_SERVER_ERRORS, not a 180s
+        timeout."""
+        mock_get.return_value = _session_poll_http(503)
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "s1_unavailable"
+        assert mock_get.call_count == READ_SESSION_POLL_MAX_SERVER_ERRORS
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_intermittent_5xx_resets_counter(self, mock_get, mock_post, mock_sleep):
+        """A healthy 200 between 5xx blips resets the consecutive-error counter,
+        so transient blips never reach the fail-fast threshold."""
+        mock_get.side_effect = [
+            _session_poll_http(503),
+            _session_poll_http(503),
+            _session_poll_response("session_required"),  # resets the counter
+            _session_poll_http(503),
+            _session_poll_response("approved"),
+        ]
+        mock_post.return_value = _s1_success_response()
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "success"
+        assert mock_get.call_count == 5
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_403_ownership_is_terminal(self, mock_get, mock_sleep):
+        """403 ownership_violation on a self-poll (must not happen for a
+        server-derived anchor) -> terminal, not retried."""
+        mock_get.return_value = _session_poll_http(403)
+        result = _poll_for_read_session(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
+        )
+        assert result["status"] == "error"
+        assert result["failure_class"] == "ownership_violation"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_full_loop_approved_then_success(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """End-to-end: read -> 202 session_required -> poll approved -> original
+        read re-issued -> 200 success -> LLM continues to a final answer. The
+        original instant-unknown-abort is gone."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_read_preview", {"path": "a.txt"}),
+            _llm_stop_response("Read complete."),
+        ]
+        mock_post.side_effect = [
+            _s1_202_session_required(),   # first read -> session approval
+            _s1_success_response(),       # re-issue after approval
+        ]
+        mock_get.return_value = _session_poll_response(
+            "approved", meta={"repeat_original_call": True})
+
+        result = run_worker_task(_request_with_reads(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "success"
+        assert result.tool_call_log[0]["was_error"] is False
+        assert mock_post.call_count == 2  # original + single re-issue
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.post")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    def test_full_loop_write_202_unaffected(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
+        """Matrix #4 regression: a pending_confirmation (write) 202 still takes
+        the unchanged write-poll path -- status-discrimination must not divert
+        it into the read-session branch."""
+        mock_pf.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
+            _llm_stop_response("File written."),
+        ]
+        mock_post.return_value = _s1_202_response()  # write: top-level request_id
+        mock_get.return_value = _poll_executed_response()
+
+        result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
+
+        assert result.termination == "final_answer"
+        assert result.tool_call_log[0]["status"] == "success"
 
 
 class TestWriteOpsCounter:

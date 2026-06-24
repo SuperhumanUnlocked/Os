@@ -60,8 +60,8 @@ const ChatViewWorker = {
 
     const timestamp = new Date().toLocaleTimeString();
     const termBadge = this.getTerminationBadge(result.termination);
-    const wallTime = result.total_wall_clock_ms
-      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+    const wallTime = result.diagnostics?.total_wall_clock_ms
+      ? (result.diagnostics.total_wall_clock_ms / 1000).toFixed(1) + 's'
       : '—';
 
     let html = `
@@ -72,21 +72,21 @@ const ChatViewWorker = {
     `;
 
     // Think blocks (collapsible)
-    if (result.think_block_count > 0) {
-      const thinkContent = result.think_blocks?.length
-        ? result.think_blocks.map(b => this.escapeHtml(b)).join('\n---\n')
-        : `${result.think_block_count} blocks (${result.think_block_chars_total || 0} chars)`;
+    if (result.diagnostics?.think_block_count > 0) {
+      const thinkContent = result.diagnostics.think_blocks?.length
+        ? result.diagnostics.think_blocks.map(b => this.escapeHtml(b)).join('\n---\n')
+        : `${result.diagnostics.think_block_count} blocks (${result.diagnostics.think_block_chars_total || 0} chars)`;
       html += `
         <details class="think-block">
-          <summary>\u{1F4AD} Thinking (${result.think_block_count} blocks)</summary>
+          <summary>\u{1F4AD} Thinking (${result.diagnostics.think_block_count} blocks)</summary>
           <div class="think-content">${thinkContent}</div>
         </details>
       `;
     }
 
     // Tool call log (collapsible, aggressively truncated)
-    if (result.tool_call_log?.length > 0) {
-      const toolLines = result.tool_call_log.map(tc => {
+    if (result.diagnostics?.tool_call_log?.length > 0) {
+      const toolLines = result.diagnostics.tool_call_log.map(tc => {
         const name = tc.tool_name || tc.name || 'unknown';
         const args = this.truncateToolArgs(tc.arguments || tc.args || {});
         const status = tc.status || tc.result?.status || '—';
@@ -99,7 +99,7 @@ const ChatViewWorker = {
 
       html += `
         <details class="tool-call-log">
-          <summary>\u{1F527} Tool Calls (${result.tool_call_log.length})</summary>
+          <summary>\u{1F527} Tool Calls (${result.diagnostics.tool_call_log.length})</summary>
           <div class="tool-call-list">${toolLines}</div>
         </details>
       `;
@@ -108,7 +108,7 @@ const ChatViewWorker = {
     // Final answer or error
     if (result.final_answer) {
       const { think, rest } = this.extractThinkBlock(result.final_answer);
-      if (think && result.think_block_count === 0) {
+      if (think && result.diagnostics?.think_block_count === 0) {
         html += `
           <details class="think-block">
             <summary>\u{1F4AD} Thinking</summary>
@@ -129,7 +129,7 @@ const ChatViewWorker = {
     html += `
       <div class="telemetry">
         <span>\u{23F1} ${wallTime}</span>
-        <span>\u{1F527} ${result.total_tool_calls || 0} calls \u{00B7} ${result.total_turns || 0} turns</span>
+        <span>\u{1F527} ${result.diagnostics?.total_tool_calls || 0} calls \u{00B7} ${result.diagnostics?.total_turns || 0} turns</span>
         <span>${termBadge} ${this.escapeHtml(result.termination || '—')}</span>
         <span>\u{1F9E0} ${this.escapeHtml(result.model_id || '—')}</span>
         <button class="copy-btn" data-copy-target="true">Copy</button>
@@ -193,15 +193,15 @@ const ChatViewWorker = {
    * @returns {object} Telemetry object
    */
   formatWorkerTelemetry(result) {
-    const wallTime = result.total_wall_clock_ms
-      ? (result.total_wall_clock_ms / 1000).toFixed(1) + 's'
+    const wallTime = result.diagnostics?.total_wall_clock_ms
+      ? (result.diagnostics.total_wall_clock_ms / 1000).toFixed(1) + 's'
       : '—';
     return {
       time: wallTime,
-      tokens: `${result.messages_array_tokens_final || '—'} ctx`,
+      tokens: `${result.diagnostics?.messages_array_tokens_final || '—'} ctx`,
       model: result.model_id || '—',
-      turns: result.total_turns || 0,
-      tool_calls: result.total_tool_calls || 0,
+      turns: result.diagnostics?.total_turns || 0,
+      tool_calls: result.diagnostics?.total_tool_calls || 0,
       termination: result.termination || '—',
     };
   },

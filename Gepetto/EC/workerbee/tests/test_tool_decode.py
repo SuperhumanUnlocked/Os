@@ -277,3 +277,47 @@ def test_decoded_from_class_parity_with_wire():
     codeside = decoded_from_class(FailureClass.S1_UNAVAILABLE.value)
     assert (wire.failure_class, wire.outcome, wire.terminal_scope) == \
            (codeside.failure_class, codeside.outcome, codeside.terminal_scope)
+
+
+# ============================================================================
+# HTTP 422 -- request-model validation -> invalid_tool_args (BL-064)
+# ============================================================================
+
+
+def test_decode_422_with_detail_is_invalid_tool_args():
+    body = {"detail": [
+        {"loc": ["body", "start"], "msg": "Field required"},
+        {"loc": ["body", "end"], "msg": "Field required"},
+    ]}
+    decoded = decode_tool_failure(422, body, None)
+    assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
+    assert decoded.outcome == Outcome.ERROR.value
+    assert decoded.terminal_scope == TerminalScope.CALL.value
+    # remediation names the offending fields so the model can self-correct
+    assert "start" in decoded.remediation
+    assert "end" in decoded.remediation
+
+
+def test_decode_422_without_detail_falls_back_generic():
+    decoded = decode_tool_failure(422, {}, None)
+    assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
+    assert decoded.remediation  # non-empty generic guidance
+
+
+def test_decode_422_never_unknown_even_with_unexpected_body():
+    # status discrimination wins over the body-driven UNKNOWN fallback
+    decoded = decode_tool_failure(422, {"unexpected": "shape"}, None)
+    assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
+
+
+def test_decode_non_422_unaffected_by_422_branch():
+    # a body-carried failure_class still wins on non-422 statuses
+    decoded = decode_tool_failure(403, {"failure_class": "file_not_found"}, None)
+    assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
+
+
+def test_decode_422_with_explicit_failure_class_is_not_overridden():
+    # A 422 that carries a typed body failure_class is decoded by that class,
+    # NOT blanket-reclassified to invalid_tool_args (BL-064 precedence guard).
+    decoded = decode_tool_failure(422, {"failure_class": "file_not_found"}, None)
+    assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value

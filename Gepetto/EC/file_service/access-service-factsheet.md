@@ -64,6 +64,7 @@
 | `/ops/sessions/requests` | GET | Ops authz | List pending session requests |
 | `/ops/sessions/requests/approve` | POST | Ops authz | Approve session request → create session |
 | `/ops/sessions/requests/deny` | POST | Ops authz | Deny session request |
+| `/ops/sessions/self/poll` | GET | **Worker-self** (worker_authorized, NOT Ops authz) | Worker polls its OWN read-session status; anchor server-derived (Anti-IDOR) |
 | `/ops/clients` | GET | Ops authz | List all 7 governance slots |
 | `/ops/clients/{slot_id}` | PUT | Ops authz | Update read/write auto-approve flags |
 | `/ops/clients/{slot_id}/workspace_root` | PUT | Ops authz | Change per-client workspace root |
@@ -251,7 +252,7 @@ Gepetto/EC/file_service/                # S1: File Operations
 │   ├── http_deps.py                    # FastAPI dependency injection
 │   ├── http_endpoints_fileops.py       # /access_* endpoints (11)
 │   ├── http_endpoints_ops_pending.py   # /ops/pending/* (4 endpoints)
-│   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (5 endpoints)
+│   ├── http_endpoints_ops_sessions.py  # /ops/sessions/* (6 endpoints, incl. worker-self /self/poll)
 │   └── http_endpoints_ops_clients.py   # /ops/clients/* (4 endpoints incl. workspace_root + preview)
 ├── dtos/
 │   └── ui/
@@ -272,6 +273,24 @@ Gepetto/EC/file_service/                # S1: File Operations
 ---
 
 ## Recent Changes
+
+### BL-075 — Worker Read-Session Approval over HTTP (Repair)
+
+- New endpoint `GET /ops/sessions/self/poll`: lets a local worker poll the
+  status of its OWN pending read-session after an HTTP 202 (`session_required`).
+  The session anchor is derived server-side as `session:<authenticated_client_id>`
+  and is never wire-supplied — Anti-IDOR by construction.
+- **Auth exception:** gated on `worker_authorized` (header → IP → capability),
+  NOT the governance_authorized Ops gate that fronts the other `/ops/sessions/*`
+  management routes. A worker-only slot (e.g. `internal_2`) can reach `/self/poll`
+  but is still denied on `/list`, `/revoke`, `/requests*`.
+- **Class-C endpoint (deliberate):** returns a multi-shape body keyed on
+  `outcome` (approved / session_required / denied / rejected / expired) via the
+  `routed_poll_to_http` mapper + `JSONResponse`, mirroring the fileops
+  `/access_*` reads rather than the DTO-typed management routes. It therefore
+  has NO `response_model` and is intentionally absent from the DTO discipline
+  allowlist (`Gepetto/tests/test_dto_discipline.py`). Poll-error mapping:
+  ownership_violation → 403 (Anti-IDOR), s1_unavailable → 503, else 500.
 
 ### BL-05W — Legacy Profile-Binding Retire (2026-05-11)
 

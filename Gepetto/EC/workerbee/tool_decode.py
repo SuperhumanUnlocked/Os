@@ -122,6 +122,9 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.CLIENT_ROOT_UNVERIFIABLE.value:
         "The workspace root is misconfigured or unverifiable. Stop and report "
         "— this cannot be fixed by retrying.",
+    FailureClass.INVALID_TOOL_ARGS.value:
+        "The tool arguments failed validation. Re-check the parameter names and "
+        "types against the tool schema, then retry with corrected arguments.",
     FailureClass.UNKNOWN.value:
         "Unexpected failure class. Do not repeat the same call — adjust the "
         "arguments or stop.",
@@ -171,6 +174,34 @@ def _failure_class_from_reason(
     return _REASON_MAP.get(prefix, FailureClass.UNKNOWN.value)
 
 
+def _remediation_from_422_detail(body: object) -> str:
+    """Project a FastAPI 422 validation body into a compact, sanitized,
+    machine-facing remediation: per error, the final ``loc`` segment (the
+    field) and ``msg``, capped to keep the worker context lean. Only loc+msg
+    are surfaced -- never the raw detail blob. Generic fallback when the detail
+    is absent or malformed."""
+    detail = body.get("detail") if isinstance(body, dict) else None
+    fields: list[str] = []
+    if isinstance(detail, list):
+        for item in detail:
+            if not isinstance(item, dict):
+                continue
+            loc = item.get("loc") or []
+            field = str(loc[-1]) if isinstance(loc, list) and loc else "?"
+            msg = str(item.get("msg", "invalid"))
+            fields.append(f"{field}: {msg}")
+    if fields:
+        return (
+            "Tool arguments failed validation: "
+            + "; ".join(fields[:6])
+            + ". Fix the arguments to match the tool schema and retry."
+        )
+    return (
+        "Tool arguments failed validation. Re-check parameter names and types "
+        "against the tool schema, then retry."
+    )
+
+
 def decode_tool_failure(
     status_code: int,
     body: dict,
@@ -178,12 +209,12 @@ def decode_tool_failure(
 ) -> DecodedFailure:
     """Decode an S1 tool-failure wire response into a typed DecodedFailure.
 
-    Pure: no logging, no side effects. ``status_code`` is accepted for future
-    discrimination but the body is the authoritative signal today
-    (``failure_class`` when the body carries it, else the denied-branch
-    ``reason``). ``reason_map_override``
-    is the governed denied-branch override/extension from worker_policy.yaml
-    (§3.4), layered over the shared _REASON_MAP base.
+    Pure: no logging, no side effects. An explicit body ``failure_class`` is
+    authoritative regardless of status; absent one, a bare HTTP 422 (request-
+    model validation, cause in ``detail``) -> invalid_tool_args; otherwise the
+    denied-branch ``reason`` is mapped. ``reason_map_override`` is the governed
+    denied-branch override/extension from worker_policy.yaml (§3.4), layered
+    over the shared _REASON_MAP base.
     """
     wire_class = body.get("failure_class") if isinstance(body, dict) else None
     if wire_class:
@@ -193,6 +224,21 @@ def decode_tool_failure(
             failure_class = _FAILURE_CLASS_MAP[wire_class]
         else:
             failure_class = FailureClass.UNKNOWN.value
+    elif status_code == 422:
+        # HTTP 422 with no typed body signal -- a FastAPI request-model
+        # validation error. The cause lives in ``detail`` (not failure_class/
+        # reason), so it never matched the typed paths and fell to the fail-
+        # closed UNKNOWN sentinel (BL-064). Project a compact, machine-facing
+        # remediation from the detail so the model can self-correct. An explicit
+        # body failure_class on a 422 (e.g. edit_invalid) is honored above --
+        # status alone never overrides a typed signal.
+        fc = FailureClass.INVALID_TOOL_ARGS.value
+        return DecodedFailure(
+            failure_class=fc,
+            outcome=canonical_outcome(fc),
+            terminal_scope=canonical_terminal_scope(fc),
+            remediation=_remediation_from_422_detail(body),
+        )
     else:
         reason = body.get("reason") if isinstance(body, dict) else None
         failure_class = _failure_class_from_reason(reason, reason_map_override)

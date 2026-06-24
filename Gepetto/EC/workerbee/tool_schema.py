@@ -108,16 +108,16 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
                 "type": "string",
                 "description": "Relative path to the file",
             },
-            "start_line": {
+            "start": {
                 "type": "integer",
                 "description": "First line to read (1-based)",
             },
-            "end_line": {
+            "end": {
                 "type": "integer",
                 "description": "Last line to read (inclusive)",
             },
         },
-        "required": ["path", "start_line", "end_line"],
+        "required": ["path", "start", "end"],
         "http_endpoint": "/access_read_range",
         "http_method": "POST",
         "governance_fields": ["client_id"],

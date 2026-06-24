@@ -93,7 +93,15 @@ from .flow.execution_router import (
 # would break imports elsewhere first, so the optional-import pattern
 # from earlier drafts has been removed.
 from Gepetto.EC.registry.store import RegistryStore
-from Gepetto.M2.dtos.ui import UnifiedProfileDTO, WorkerModelDTO
+from Gepetto.M2.dtos.ui import (
+    ExecuteChatResultDTO,
+    ExecuteErrorDTO,
+    ExecuteResponse,
+    ExecuteWorkerResultDTO,
+    UnifiedProfileDTO,
+    WorkerModelDTO,
+)
+from Gepetto.M2.dtos.ui.execute import transport_error_status
 
 logging.basicConfig(
     level=logging.INFO,
@@ -372,7 +380,17 @@ async def health():
     }
 
 
-@app.post("/execute")
+@app.post(
+    "/execute",
+    response_model=ExecuteResponse,
+    responses={
+        400: {"model": ExecuteErrorDTO},
+        404: {"model": ExecuteErrorDTO},
+        502: {"model": ExecuteErrorDTO},
+        503: {"model": ExecuteErrorDTO},
+        504: {"model": ExecuteErrorDTO},
+    },
+)
 async def execute(req: ExecuteRequest):
     """
     Unified execution entry point (AD-3.2, Phase 3.1).
@@ -392,11 +410,14 @@ async def execute(req: ExecuteRequest):
     # --- Ollama: pass-through, no DB, no governance ---
     if req.runtime == "ollama":
         if not req.model_id:
-            return JSONResponse(status_code=400, content={
-                "error": "missing_model_id",
-                "reason": "Ollama execution requires model_id",
-                "correlation_id": correlation_id,
-            })
+            return JSONResponse(
+                status_code=400,
+                content=ExecuteErrorDTO(
+                    error="missing_model_id",
+                    reason="Ollama execution requires model_id",
+                    correlation_id=correlation_id,
+                ).model_dump(),
+            )
         logger.info(
             "POST /execute (ollama pass-through) — model=%s corr=%s msg=%s",
             req.model_id, correlation_id, req.message[:80],
@@ -409,29 +430,40 @@ async def execute(req: ExecuteRequest):
             max_tokens=req.max_tokens,
             messages=req.messages,
         )
-        return JSONResponse(
-            content=normalize_s2_response(result, "ollama", correlation_id)
-        )
+        normalized = normalize_s2_response(result, "ollama", correlation_id)
+        if "error_category" in normalized:
+            err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
+            return JSONResponse(
+                status_code=transport_error_status(normalized.get("error_category")),
+                content=err.model_dump(),
+            )
+        return ExecuteChatResultDTO.from_normalized(normalized)
 
     # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
     # --- Step 1: Registry access (fresh connection per request) ---
     store = _get_fresh_store()
     if store is None:
-        return JSONResponse(status_code=503, content={
-            "error": "registry_unavailable",
-            "reason": "Registry DB not available",
-            "correlation_id": correlation_id,
-        })
+        return JSONResponse(
+            status_code=503,
+            content=ExecuteErrorDTO(
+                error="registry_unavailable",
+                reason="Registry DB not available",
+                correlation_id=correlation_id,
+            ).model_dump(),
+        )
 
     with store:
         # --- Step 2: Instance lookup ---
         # UI always passes model_id; routing on req.runtime+model_id pair.
         if not req.model_id:
-            return JSONResponse(status_code=400, content={
-                "error": "missing_model_id",
-                "reason": f"runtime '{req.runtime}' execution requires model_id",
-                "correlation_id": correlation_id,
-            })
+            return JSONResponse(
+                status_code=400,
+                content=ExecuteErrorDTO(
+                    error="missing_model_id",
+                    reason=f"runtime '{req.runtime}' execution requires model_id",
+                    correlation_id=correlation_id,
+                ).model_dump(),
+            )
 
         # Sort: running first, then by runtime priority (vllm > trt > sglang),
         # then alphabetically by runtime_profile_id. Ollama excluded above.
@@ -445,11 +477,14 @@ async def execute(req: ExecuteRequest):
             ),
         )
         if not instances:
-            return JSONResponse(status_code=404, content={
-                "error": "model_not_found",
-                "reason": f"No instance found for model_id '{req.model_id}'",
-                "correlation_id": correlation_id,
-            })
+            return JSONResponse(
+                status_code=404,
+                content=ExecuteErrorDTO(
+                    error="model_not_found",
+                    reason=f"No instance found for model_id '{req.model_id}'",
+                    correlation_id=correlation_id,
+                ).model_dump(),
+            )
         instance = instances[0]
 
         logger.info(
@@ -488,7 +523,17 @@ async def execute(req: ExecuteRequest):
             worker_instructions=getattr(app.state, "worker_instructions", None),
             llm_endpoint=llm_endpoint,
         )
-        return JSONResponse(content=result)
+        # Transport errors are marked by `error_category` (set only by the
+        # forward_* helpers). A WorkerResult ALWAYS carries its own `error`
+        # field (None on success, a diagnostic string on safety-abort), so
+        # testing for the "error" key would misroute every worker result to 5xx.
+        if "error_category" in result:
+            err = ExecuteErrorDTO.from_transport(result, correlation_id)
+            return JSONResponse(
+                status_code=transport_error_status(result.get("error_category")),
+                content=err.model_dump(),
+            )
+        return ExecuteWorkerResultDTO.from_payload(result, correlation_id)
 
     elif decision.target == "s2":
         # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
@@ -500,19 +545,24 @@ async def execute(req: ExecuteRequest):
             max_tokens=req.max_tokens,
             messages=req.messages,
         )
-        return JSONResponse(
-            content=normalize_s2_response(result, instance.runtime, correlation_id)
-        )
+        normalized = normalize_s2_response(result, instance.runtime, correlation_id)
+        if "error_category" in normalized:
+            err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
+            return JSONResponse(
+                status_code=transport_error_status(normalized.get("error_category")),
+                content=err.model_dump(),
+            )
+        return ExecuteChatResultDTO.from_normalized(normalized)
 
     else:
         logger.warning("Execution routing failed: %s", decision.reason)
         return JSONResponse(
             status_code=503 if "unavailable" in decision.reason else 400,
-            content={
-                "error": "execution_routing_failed",
-                "reason": decision.reason,
-                "correlation_id": correlation_id,
-            },
+            content=ExecuteErrorDTO(
+                error="execution_routing_failed",
+                reason=decision.reason,
+                correlation_id=correlation_id,
+            ).model_dump(),
         )
 
 

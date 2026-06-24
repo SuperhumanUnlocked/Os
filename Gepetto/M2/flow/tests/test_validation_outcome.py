@@ -193,7 +193,7 @@ def test_all_validation_statuses_accepted(status):
 
 @pytest.mark.parametrize("failure_class", ["domain", "integrity"])
 def test_all_failure_classes_accepted(failure_class):
-    """Every documented ValidationFailureClass value constructs without error."""
+    """Every documented FailureClass value constructs without error."""
     outcome = ValidationOutcome(
         status="payload_modified",
         failure_class=failure_class,  # type: ignore[arg-type]

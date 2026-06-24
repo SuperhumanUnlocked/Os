@@ -15,7 +15,7 @@
 
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
-| `/execute` | POST | Unified execution — routes to S5 (worker) or S2 (chat) | S5 WorkerResult or S2 chat response |
+| `/execute` | POST | Unified execution — routes to S5 (worker) or S2 (chat) | 200: `ExecuteResponse` union (worker/chat DTOs); 4xx/5xx: `ExecuteErrorDTO` (kind=error) |
 | `/api/profiles` | GET | Unified profile view from S0 Registry (+ live Ollama) | `list[UnifiedProfileDTO]` |
 | `/api/worker/models` | GET | Worker-capable models (capabilities + status) | `list[WorkerModelDTO]` |
 | `/health` | GET | Health check (worker-eligible count) | `{"status": "healthy", "worker_eligible_count": int}` |
@@ -129,7 +129,7 @@ ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; co
 - **`llm_endpoint` dynamic:** Resolved from Registry per-request via fresh `RegistryStore` (WAL snapshot freshness across processes)
 - **Multi-active Heavies:** Registry permits multiple RUNNING Heavies per device; `get_running_heavy_instance` returns deterministic first by `runtime_profile_id` (interim single-Heavy routing — per-client routing is a future architectural step)
 - **Messages passthrough sanitization:** History truncated to 50 msgs / 100k chars, only `{role, content}` keys
-- **No Pydantic DTO layer on /execute input:** Only `/api/profiles` and `/api/worker/models` use DTOs (BL-05Y scope ended outside M²)
+- **/execute: response typed, input not:** BL-064 typed the `/execute` response — `ExecuteResponse` discriminated union (worker/chat) on 200 + `ExecuteErrorDTO` (kind=error) on 4xx/5xx (transport errors corrected to 504/502); `ExecuteRequest` input stays untyped. `/api/profiles` and `/api/worker/models` also use DTOs
 
 ---
 

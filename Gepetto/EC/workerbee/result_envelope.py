@@ -88,6 +88,7 @@ class ToolErrorType(str, Enum):
     TOOL_HTTP_ERROR = "tool_http_error"
     TOOL_TIMEOUT = "tool_timeout"
     WRITE_APPROVAL_TIMEOUT = "write_approval_timeout"
+    READ_SESSION_APPROVAL_TIMEOUT = "read_session_approval_timeout"
 
 
 class WorkerErrorType(str, Enum):

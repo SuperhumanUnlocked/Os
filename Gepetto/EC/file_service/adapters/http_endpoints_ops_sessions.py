@@ -30,7 +30,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 # Cross-domain imports: shared HTTP infrastructure from EC/file_service
-from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
+from Gepetto.EC.file_service.adapters.http_common import (
+    extract_and_validate_ops_client,
+    extract_and_validate_worker_self,
+    routed_poll_to_http,
+)
 
 # Typed response/request DTOs for /ops/sessions/* surface.
 from Gepetto.EC.file_service.dtos.ui.sessions import (
@@ -211,3 +215,31 @@ async def deny_session_request(req: dict, request: Request):
         status="ok",
         denied=denied,
     )
+
+
+# ============================================
+# Worker-Self Read-Session Poll
+# ============================================
+
+@router.get("/self/poll")
+async def poll_own_session(request: Request):
+    """Worker-self read-session poll. A worker_authorized client polls the
+    status of ITS OWN pending read-session. The session anchor is derived
+    server-side from the authenticated client_id (``session:<client_id>``) and
+    is NEVER taken from the request -- Anti-IDOR by construction. Dispatches
+    through OperationRouter.route_poll, which owns the session-store lookup and
+    the owner-check (trivially satisfied here: the anchor cid IS the caller).
+
+    Auth exception: unlike the other /ops/sessions/* routes (operator
+    management, governance_authorized), this is a worker-self route gated on
+    worker_authorized. The wire body mirrors the RoutedPollResult outcomes;
+    every non-error poll state is 200 (the worker discriminates on ``outcome``).
+    """
+    client_id, error_resp = extract_and_validate_worker_self(request)
+    if error_resp:
+        return error_resp
+
+    router_ = request.app.state.operation_router
+    routed = router_.route_poll(client_id, f"session:{client_id}")
+    status_code, body = routed_poll_to_http(routed)
+    return JSONResponse(body, status_code=status_code)
