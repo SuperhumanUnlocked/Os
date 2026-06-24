@@ -699,6 +699,55 @@ class TestMCPResponseDiagnostics:
         assert result['requested_path_kind'] == 'relative'
 
 
+class TestFastPathTerminalApprovalOutcome:
+    """Write fast-path must nachziehen the TERMINAL operator decision onto
+    approval_outcome. routed.diagnostics carries the 202 snapshot ('pending');
+    a terminal reject/approve overrides it so a consumer reading approval_outcome
+    (not just status) sees the real outcome. Regression guard for the governance
+    smoke finding (rejected write reported approval_outcome=pending).
+    """
+
+    def test_rejected_overrides_pending_approval_outcome(self, mcp_adapter):
+        routed = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_x",
+            diagnostics={
+                "approval_mode": "workflow",
+                "approval_outcome": "pending",
+                "resolved_path": "/abs/w.txt",
+            },
+            meta={},
+        )
+        with patch.object(
+            mcp_adapter, "_fast_path_poll",
+            return_value=RoutedPollResult(outcome="rejected", reason="operator_rejected"),
+        ):
+            resp = mcp_adapter._handle_pending_confirmation(routed)
+        assert resp["status"] == "rejected"
+        assert resp["reason"] == "operator_rejected"
+        assert resp["approval_outcome"] == "rejected"
+        # Other diagnostics still flow through.
+        assert resp["resolved_path"] == "/abs/w.txt"
+
+    def test_success_overrides_pending_approval_outcome(self, mcp_adapter):
+        routed = RoutedWriteResult(
+            outcome="pending_confirmation",
+            request_id="req_x",
+            diagnostics={
+                "approval_mode": "workflow",
+                "approval_outcome": "pending",
+                "resolved_path": "/abs/w.txt",
+            },
+            meta={},
+        )
+        with patch.object(
+            mcp_adapter, "_fast_path_poll",
+            return_value=RoutedPollResult(outcome="success", data={"status": "executed"}),
+        ):
+            resp = mcp_adapter._handle_pending_confirmation(routed)
+        assert resp["approval_outcome"] == "approved"
+
+
 # TestMCPWireMapping
 # Wire mapping helpers translate RoutedReadResult into MCP tool response
 # shape. Helpers are tested with synthetic RoutedReadResult values; full

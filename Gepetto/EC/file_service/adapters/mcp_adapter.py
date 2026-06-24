@@ -361,15 +361,23 @@ class MCPAdapter:
             # The Hub-executed OperationResult lives in poll.data.
             # Merge the original write diagnostics so the consumer
             # sees the same diagnostic surface as the synchronous
-            # auto-approve path.
+            # auto-approve path. approval_outcome reflects the TERMINAL
+            # operator decision: routed.diagnostics carries the 202
+            # snapshot ('pending'); an executed write means approved.
             response = dict(poll.data or {})
             response.update(routed.diagnostics or {})
+            response["approval_outcome"] = "approved"
             return response
         if poll.outcome == "rejected":
+            # approval_outcome reflects the TERMINAL operator decision, not
+            # the 202 snapshot in routed.diagnostics ('pending'). 'rejected'
+            # is ConfirmationHub-only (see AccessDecision docstring) -- the
+            # adapter sets it here once the poll resolves to rejected.
             return {
                 "status": "rejected",
                 "reason": poll.reason,
                 **(routed.diagnostics or {}),
+                "approval_outcome": "rejected",
             }
         if poll.outcome == "expired":
             return {
