@@ -41,6 +41,7 @@ from Gepetto.EC.workerbee.tool_schema import (
     format_openai_tools,
     get_http_endpoint,
 )
+from Gepetto.EC.file_service.adapters.http_endpoints_fileops import ReadRangeRequest
 
 
 # ============================================================================
@@ -375,3 +376,37 @@ class TestAccessDeleteTool:
         assert len(CANONICAL_TOOLS) == 11
         tools = format_openai_tools()
         assert len(tools) == 11
+
+
+# ============================================================================
+# Contract: worker tool-schema params == HTTP request DTO fields (BL-064)
+# ============================================================================
+# Guards against tool-schema <-> endpoint drift: the worker advertised
+# access_read_range as start_line/end_line while the endpoint validated
+# start/end, so the LLM-correct call hit HTTP 422 before any governance step.
+# This test fails on that drift. AP-3 generalizes it to all tools via an
+# explicit {endpoint: request_model} registry.
+
+
+class TestToolSchemaEndpointContract:
+    """Worker-advertised tool params must match the endpoint's request DTO."""
+
+    def test_read_range_params_match_dto(self):
+        defn = CANONICAL_TOOLS["access_read_range"]
+        advertised = set(defn["parameters"]) - set(defn["governance_fields"])
+        dto_fields = set(ReadRangeRequest.model_fields) - {"client_id"}
+        assert advertised == dto_fields, (
+            f"access_read_range advertises {advertised}, endpoint expects {dto_fields}"
+        )
+
+    def test_read_range_required_matches_dto(self):
+        defn = CANONICAL_TOOLS["access_read_range"]
+        required = set(defn["required"]) - set(defn["governance_fields"])
+        dto_required = {
+            name
+            for name, field in ReadRangeRequest.model_fields.items()
+            if field.is_required() and name != "client_id"
+        }
+        assert required == dto_required, (
+            f"access_read_range required={required}, endpoint required={dto_required}"
+        )
