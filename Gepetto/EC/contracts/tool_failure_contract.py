@@ -87,6 +87,11 @@ class FailureClass(str, Enum):
     UNSUPPORTED_ACTION = "unsupported_action"
     UNKNOWN_TOOL = "unknown_tool"
     INVALID_JSON = "invalid_json"
+    # Tool-argument validation failure (HTTP 422 from the endpoint's request
+    # model). Recoverable by fixing the args; distinct from invalid_json (the
+    # JSON parsed, the fields did not validate) and from unknown (fail-closed
+    # sentinel) -- a known, correctable cause must not hit the n=1 sentinel.
+    INVALID_TOOL_ARGS = "invalid_tool_args"
     # Write-domain -- outcome=error, terminal_scope=call. Homes both the
     # pending-poll Hub coarse bucket (domain) and the sync operation_failed
     # grab-bag under write_failed; integrity (target drift) is its own member.

@@ -64,6 +64,8 @@ worker_policy:
       unsupported_action:    {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
       unknown_tool:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
       invalid_json:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      # tool-arg validation (HTTP 422) -- recoverable by fixing args; same_call_signature caps identical wrong-arg repeats; must not hit the unknown sentinel
+      invalid_tool_args:     {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       # write-domain -- same_call_signature (double-apply protection: identical
       # re-submits are capped, a corrected different write still runs). write_failed
       # carries no auto-retry (uncertain target state -> verify first); integrity

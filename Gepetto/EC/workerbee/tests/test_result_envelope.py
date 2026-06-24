@@ -491,6 +491,7 @@ def test_failure_class_closed_set():
         "unsupported_action",
         "unknown_tool",
         "invalid_json",
+        "invalid_tool_args",
         "write_failed",
         "write_integrity_error",
         "s1_unavailable",
