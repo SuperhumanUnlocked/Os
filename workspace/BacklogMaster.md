@@ -4,7 +4,7 @@
 **Date:** 2026-06-02  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-076  
+**Last assigned BL-ID:** BL-077  
 
 
 
@@ -139,6 +139,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
+| BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
 
 ### Cluster G — Research & Spikes
 
@@ -246,7 +247,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   5. **degraded `errors[].message`-Gap — VERSCHÄRFT, sitzt eine Schicht früher als der Andock oben sagt:** NICHT erst der Renderer — `heavy-client.js` L45–46 verwirft im `agent_down`-Zweig das getypte `errors[]`-Payload (gibt hartcodiert `warnings: []` zurück); `runtime-launch-renderer.js` L411 baut nur ein Boolean-Badge. Fix-Surface = Client (durchreichen) + Renderer (anzeigen), nicht Renderer allein.
   - **Watchpoint:** `worker_loop.py` = 1183 Zeilen (>1000-Refactor-Schwelle). Die Authorship-Konsolidierung (AP5a) editiert genau diese Datei → ob der Refactor vor/mit/nach BL-026 läuft, ist Konzept-Frage, nicht beiläufig.
   - **NICHT erneut geprüft (im AP verifizieren):** Cache-Lifecycle (M²-Lifespan-Load, strukturell + contract-fix-unberührt) · 422-Recovery emergent self-correct (Loop-Verhalten, nicht statisch sichtbar).
-  - **Krankheit B (Token-Budget/-Resilienz, F1/F2) bewusst NICHT hier** — bleibt Post-BL-026-Revisit des (SUPERSEDED) `BL-064_Worker_Context_Fix_Concept.md`. Stand dort live bestätigt: `estimate_tokens` (L136) messages-only + 4-char, nur fürs Logging (L941) genutzt → kein Pre-Call-Guard; `max_tokens` starr (L951); `finish_reason==length`-Handler (L1137) nur post-call; keine History-Kompaktierung.
+  - **Krankheit B (Token-Budget/-Resilienz, F1/F2) bewusst NICHT hier** → eigenes **BL-077** (Card unten; Design-/Evidenz-Quelle = archiviertes `workspace/Finished/BL-064_Worker_Context_Fix_Concept.md`). READY-Gate: nach BL-026-Closure (F1-Repro braucht den behobenen Flail).
 
 ---
 
@@ -673,4 +674,25 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** NEIN (lokale Typing-Hygiene, kein Vertrag).
 - **Verifikation:** Full-Suite grün (verhaltens-erhaltend); eigentliches Erfolgssignal ist der Wegfall der `# type: ignore[attr-defined]` unter statischem Type-Check.
 - **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-075 = Envelope/Loop-Control, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
+
+---
+
+### BL-077 — Worker context resilience: pre-call token guard + history compaction
+
+**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-25 (Mini-IST gegen master)
+
+- **Genesis:** Lebende Reste des per Live-Smoke widerlegten `BL-064_Worker_Context_Fix_Concept.md` (Overflow-Prämisse falsch — realer BL-064-Bug war der Schema↔DTO-Contract-Mismatch). Konzept nach `workspace/Finished/` archiviert; dessen Token-Mathematik (§0–2) + F1/F2-Design bleiben dort als Evidenz-/Design-Quelle. BL-077 ist der eigenständige Home für die zwei überlebenden Maßnahmen — eigene Krankheit (Control-Flow/Budget, kein Comms-Text), die BL-064s Closure überlebt.
+- **Symptom:** Worker fragt starr volles Output-Budget an, ohne vor dem Call zu prüfen, ob Input+Output ins Kontextfenster passen → bei langer Tool-Loop blinder vLLM-400 statt sauberer Terminierung. Token-Schätzung zudem systematisch zu niedrig.
+- **IST (live gegen master, 2026-06-25):**
+  - `estimate_tokens` (`worker_loop.py` L136): `~4 chars/token`, zählt **nur** `messages` — **nicht** das pro Turn mitgesendete Tool-Schema-Array. Genutzt **ausschließlich** fürs Logging (L941) + Diagnostics — **nichts verzweigt vor dem Call.**
+  - `max_tokens=bundle.profile.max_tokens` (L951) starr an `call_llm` (kein Clamp/Guard).
+  - `finish_reason=="length"`-Handler (L1137) fängt Output-Erschöpfung **nach** dem Call, nicht den Input-über-Decke-400.
+  - Keine History-Kürzung — Tool-Historie wächst ungebremst.
+- **F1 — Pre-Call-Guard + adaptives Budget (Triangle-resolved im archivierten Konzept §3/§6):** `available_output = context_limit − estimated_input − MARGIN`; unter `MIN_OUTPUT` → saubere `CONTEXT_LIMIT`-Terminierung **ohne** vLLM-Call; sonst `min(profile.max_tokens, available_output)`. **Harte Verzweigung, KEIN `clamp(floor=MIN_OUTPUT)`** (zöge bei vollem Kontext hoch → erzeugt den Overflow selbst). `context_limit` aus Profil-/Runtime-Vertrag, nicht hart „32768". `estimated_input` muss Tool-Schema-Tokens **mit einrechnen**. `MARGIN` 2–4k. Profilabhängig (16k-Profile schlagen früher zu).
+- **F2 — History-Kompaktierung (Triangle-resolved):** deterministisch, **paar-erhaltend** (Tool-Call+Result = ein Protokoll-Paar, nie einzeln droppen). Result-**Inhalt** in-place durch Platzhalter ersetzen, größte alte `access_tree`/Search-Results zuerst; Task + letzte N Turns + letzte Datei-Reads behalten. **Kein LLM-Summarize.**
+- **Akzeptanz:** nahe Limit `max_tokens` reduziert; unter `MIN_OUTPUT` sauberer `CONTEXT_LIMIT` ohne Call; Tool-Schema-Overhead in `estimated_input`; 16k-Profil löst früher aus; Diagnostics nennen est. Tokens + effektive `max_tokens` + Grund.
+- **Dependency / READY-Gate:** F1-Symptom (blinder 400) tritt **nur unter langem Flailing** auf — und das Flailing ist der BL-026-Pfad-Widerspruch. **READY erst nach BL-026-Closure** (F1-Smoke ohne behobenen Flail = kein sauberes Repro). Zudem macht BL-026s Segment-/Source-Modell F1s Tool-Schema-Zählung billiger (Tool-Schema = ein Segment mit Count). → **nach/auf BL-026.**
+- **Affected Files (preliminary):** `Gepetto/EC/workerbee/worker_loop.py`. **Watchpoint:** bereits 1183 Zeilen (>1000-Refactor-Schwelle) — gemeinsam mit BL-026 betrachten.
+- **Triangle:** leicht (F1/F2-Design bereits resolved im archivierten Konzept §6); offen nur Symptom-Konditionalität + Integration in den Post-BL-026-Stand.
+- **Why INSUFFICIENT:** Mechanik + Design klar; READY-Gate hängt an BL-026-Closure (Repro) + Tool-Schema-Zähl-Integration ins konsolidierte Modell.
 
