@@ -1,0 +1,82 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Tool Catalog Tests"
+# DocType: "Test"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Contracts.Tests.ToolCatalog"
+# FilePath: "Gepetto/EC/contracts/tests/test_tool_catalog.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   Drift guards for the Tool Catalog (BL-026): channel membership (worker 11,
+#   mcp 13, worker subset of mcp, mcp-only = read + poll), worker-schema shape,
+#   the worker tool-schema is a projection of the catalog, and MCP docstrings
+#   are ASCII. The strict <=2-sentence MCP brevity rule is enforced in AP-B1
+#   when the MCP adapter renders from the catalog.
+# DocID: "bl026-tool-catalog-tests-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.Contracts.ToolCatalog"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Drift tests for the Tool Catalog -- one semantics, two channel projections."""
+
+from __future__ import annotations
+
+from Gepetto.EC.contracts.tool_catalog import (
+    is_mcp_brevity_exempt,
+    mcp_docstring,
+    mcp_tool_names,
+    worker_canonical,
+    worker_tool_names,
+)
+from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
+
+
+class TestChannelMembership:
+    def test_worker_count(self):
+        assert len(worker_tool_names()) == 11
+
+    def test_mcp_count(self):
+        assert len(mcp_tool_names()) == 13
+
+    def test_worker_is_subset_of_mcp(self):
+        assert set(worker_tool_names()) <= set(mcp_tool_names())
+
+    def test_mcp_only_tools(self):
+        mcp_only = set(mcp_tool_names()) - set(worker_tool_names())
+        assert mcp_only == {"access_read", "access_poll"}
+
+
+class TestWorkerProjection:
+    def test_worker_surface_sources_from_catalog(self):
+        # the worker tool-schema is a projection of the catalog -- this is the
+        # core drift guard: worker text can no longer diverge from the source.
+        assert CANONICAL_TOOLS == worker_canonical()
+
+    def test_worker_entry_shape(self):
+        for name, defn in worker_canonical().items():
+            assert isinstance(defn["description"], str) and defn["description"], name
+            assert isinstance(defn["parameters"], dict), name
+            assert isinstance(defn["required"], list), name
+            assert defn["http_endpoint"].startswith("/"), name
+            assert defn["http_method"] == "POST", name
+            assert defn["governance_fields"] == ["client_id"], name
+
+
+class TestMcpText:
+    def test_every_mcp_tool_has_ascii_docstring(self):
+        for name in mcp_tool_names():
+            doc = mcp_docstring(name)
+            assert doc, name
+            assert doc.isascii(), name
+
+    def test_only_poll_is_brevity_exempt(self):
+        exempt = [n for n in mcp_tool_names() if is_mcp_brevity_exempt(n)]
+        assert exempt == ["access_poll"]

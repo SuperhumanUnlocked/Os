@@ -1,0 +1,333 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Tool Catalog"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Contracts.ToolCatalog"
+# FilePath: "Gepetto/EC/contracts/tool_catalog.py"
+# Layer: "Contract"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   Single neutral source of model-facing tool semantics + per-channel text.
+#   One entry per tool carries channel membership (worker/mcp), the worker
+#   schema description + parameters, and the MCP docstring. The two adapters
+#   PROJECT from here; the catalog is never sent to a model. stdlib-only leaf
+#   (BL-026), no domain imports. The worker tool-schema consumes it now; the
+#   MCP adapter consumes it in AP-B1.
+# DocID: "bl026-tool-catalog-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""Tool catalog -- one semantics, two channel projections.
+
+The worker channel (local LLMs via the S1 HTTP tools) exposes 11 tools; the
+MCP channel (cloud AI) exposes 13 -- additionally a whole-file read and the
+internal poll tool. Channel membership and the channel-native description text
+both live here so the two adapters can no longer drift on tool text. The
+adapters read this module; models never see it.
+
+stdlib-only leaf: imports nothing from workerbee, file_service, or M2.
+
+Scope note (BL-026 AP-A1): path-policy phrasing is still inline in the
+descriptions (behaviour-preserving). AP-A2 factors the path policy into a
+single phrasing source. The MCP docstrings are consumed by the MCP adapter in
+AP-B1; until then they are the staged single source, not yet wired.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+WORKER = "worker"
+MCP = "mcp"
+
+# One entry per tool. Keys:
+#   channels            tuple of WORKER / MCP -- which channels expose the tool
+#   http_endpoint       S1 endpoint (None for MCP-only meta tools)
+#   http_method         "POST" or None
+#   governance_fields   adapter-injected, never shown to the model
+#   worker_description  verbose worker-schema description (None if not WORKER)
+#   parameters          worker-schema parameter specs (type + description [+ items])
+#   required            required parameter names
+#   mcp_docstring       MCP-channel description (<=2 sentences / ASCII, except
+#                       mcp_brevity_exempt tools)
+#   mcp_hint            "read_only" | "write" | "destructive"
+#   mcp_brevity_exempt  True for the poll tool whose docstring documents a protocol
+_CATALOG: dict[str, dict[str, Any]] = {
+    "access_list": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_list",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "List directory contents. Paths relative to workspace root (e.g., 'Gepetto/EC/'). Returns names, types, sizes.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative workspace path (e.g. 'Gepetto/' or 'Gepetto/EC/')"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "List directory contents for a relative workspace path.",
+        "mcp_hint": "read_only",
+    },
+    "access_read": {
+        "channels": (MCP,),
+        "http_endpoint": "/access_read",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": None,
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "Read the complete contents of a file. Path is relative.",
+        "mcp_hint": "read_only",
+    },
+    "access_read_preview": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_read_preview",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file"},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "Read the first N lines of a file for a quick preview. Path is relative.",
+        "mcp_hint": "read_only",
+    },
+    "access_read_tail": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_read_tail",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Read last N lines of a file (default 50). Useful for log tails or file endings.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file"},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 50, max: 500)"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "Read the last N lines of a file. Useful for logs and recent entries.",
+        "mcp_hint": "read_only",
+    },
+    "access_read_range": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_read_range",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Read line range from a file (1-based, inclusive). Use after preview to go deeper without re-reading header.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file"},
+            "start": {"type": "integer", "description": "First line to read (1-based)"},
+            "end": {"type": "integer", "description": "Last line to read (inclusive)"},
+        },
+        "required": ["path", "start", "end"],
+        "mcp_docstring": "Read a line range from a file. Lines are 1-based and inclusive.",
+        "mcp_hint": "read_only",
+    },
+    "access_tree": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_tree",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Recursive directory tree. Start here to understand structure before reading files. Default depth: 3. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative workspace path (default: '.')"},
+            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)"},
+        },
+        "required": [],
+        "mcp_docstring": "Recursive directory tree. Set max_depth to limit traversal.",
+        "mcp_hint": "read_only",
+    },
+    "access_search_content": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_search_content",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Search text patterns across files (grep-like). Returns matching lines with context. Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root.",
+        "parameters": {
+            "query": {"type": "string", "description": "Text to search for (min 1 char)"},
+            "path": {"type": "string", "description": "Directory to search in (default: '.')"},
+            "file_pattern": {"type": "string", "description": "Glob pattern for files (default: '*', e.g. '*.py')"},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)"},
+        },
+        "required": ["query"],
+        "mcp_docstring": "Search for text within files (grep-like). Skips binary files.",
+        "mcp_hint": "read_only",
+    },
+    "access_read_multi": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_read_multi",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files.",
+        "parameters": {
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)"},
+            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)"},
+        },
+        "required": ["paths"],
+        "mcp_docstring": "Read first N lines of multiple files. Returns partial results on per-file errors.",
+        "mcp_hint": "read_only",
+    },
+    "access_write": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_write",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Create or overwrite a file with full content. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path for the file to write"},
+            "content": {"type": "string", "description": "Full file content to write"},
+        },
+        "required": ["path", "content"],
+        "mcp_docstring": "Overwrite a file completely. Requires human approval before execution.",
+        "mcp_hint": "destructive",
+    },
+    "access_append": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_append",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Append content to an existing file. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path of the file to append to"},
+            "content": {"type": "string", "description": "Content to append"},
+        },
+        "required": ["path", "content"],
+        "mcp_docstring": "Append content to an existing file. Requires human approval before execution.",
+        "mcp_hint": "write",
+    },
+    "access_edit": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_edit",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Apply search-and-replace edits to a file. Each edit specifies old_text to find and new_text to replace it with. If dry_run is true, returns preview/diff without writing. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file"},
+            "edits": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "old_text": {"type": "string"},
+                        "new_text": {"type": "string"},
+                    },
+                    "required": ["old_text", "new_text"],
+                },
+                "description": "List of edits, each with old_text and new_text",
+            },
+            "dry_run": {"type": "boolean", "description": "If true, returns preview/diff without writing (default: false)"},
+        },
+        "required": ["path", "edits"],
+        "mcp_docstring": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.",
+        "mcp_hint": "destructive",
+    },
+    "access_delete": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_delete",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Delete a file. Directories not supported. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to the file to delete"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "Delete a file. Requires human approval. Directories not supported.",
+        "mcp_hint": "destructive",
+    },
+    "access_poll": {
+        "channels": (MCP,),
+        "http_endpoint": None,
+        "http_method": None,
+        "governance_fields": ["client_id"],
+        "worker_description": None,
+        "parameters": {
+            "request_id": {"type": "string", "description": "request_id of the pending operation to poll"},
+        },
+        "required": ["request_id"],
+        "mcp_docstring": (
+            "Poll the status of a pending operation by request_id.\n"
+            "\n"
+            "Use this when a previous tool call returned status='pending_confirmation'\n"
+            "or status='session_required' with a request_id in meta. Returns the\n"
+            "current state of the operation.\n"
+            "\n"
+            "On approved (read-session): meta.repeat_original_call=True signals\n"
+            "that you should repeat the original read tool call with the same\n"
+            "parameters; the now-active session will deliver the file content.\n"
+            "\n"
+            "On success (write): the executed operation result is in data.\n"
+            "On pending: meta.retry_after_seconds suggests when to poll again.\n"
+            "On denied/rejected/expired/error: terminal, do not retry."
+        ),
+        "mcp_hint": "read_only",
+        "mcp_brevity_exempt": True,
+    },
+}
+
+# Worker-schema entry shape (legacy CANONICAL_TOOLS contract the worker
+# tool-schema and its consumers expect).
+_WORKER_KEYS = (
+    "description",
+    "parameters",
+    "required",
+    "http_endpoint",
+    "http_method",
+    "governance_fields",
+)
+
+
+def worker_canonical() -> dict[str, dict[str, Any]]:
+    """Project the catalog into the worker tool-schema shape.
+
+    Exactly the WORKER-channel tools, in the legacy CANONICAL_TOOLS dict shape
+    the worker tool-schema (and format_openai_tools / get_http_endpoint) expect.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name, spec in _CATALOG.items():
+        if WORKER not in spec["channels"]:
+            continue
+        out[name] = {
+            "description": spec["worker_description"],
+            "parameters": spec["parameters"],
+            "required": spec["required"],
+            "http_endpoint": spec["http_endpoint"],
+            "http_method": spec["http_method"],
+            "governance_fields": spec["governance_fields"],
+        }
+    return out
+
+
+def worker_tool_names() -> list[str]:
+    """Sorted names of tools the worker channel exposes."""
+    return sorted(n for n, s in _CATALOG.items() if WORKER in s["channels"])
+
+
+def mcp_tool_names() -> list[str]:
+    """Sorted names of tools the MCP channel exposes."""
+    return sorted(n for n, s in _CATALOG.items() if MCP in s["channels"])
+
+
+def catalog_tool_names() -> list[str]:
+    """All tool names in the catalog (any channel)."""
+    return sorted(_CATALOG.keys())
+
+
+def mcp_docstring(name: str) -> str:
+    """MCP-channel description for a tool. Consumed by the MCP adapter (AP-B1)."""
+    return _CATALOG[name]["mcp_docstring"]
+
+
+def mcp_hint(name: str) -> str:
+    """MCP annotation hint: 'read_only' | 'write' | 'destructive'."""
+    return _CATALOG[name]["mcp_hint"]
+
+
+def is_mcp_brevity_exempt(name: str) -> bool:
+    """True for MCP tools whose docstring intentionally documents a protocol."""
+    return bool(_CATALOG[name].get("mcp_brevity_exempt", False))

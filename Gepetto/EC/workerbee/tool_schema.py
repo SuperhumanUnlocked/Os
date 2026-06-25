@@ -12,23 +12,25 @@
 # Maturity: "3 - Stable"
 # Status: "Active"
 # Summary: >
-#   Two-layer tool schema: Layer 1 = canonical semantics (what the tool IS),
-#   Layer 2 = OpenAI formatter (JSON Schema Draft-07 for vLLM/Ollama).
-#   S1 remains semantic authority; S5 holds normalized copy.
-#   Governance fields (client_id, session_id) never exposed to LLM.
+#   Two-layer tool schema: Layer 1 = canonical worker tool defs PROJECTED from
+#   the Tool Catalog (Gepetto/EC/contracts/tool_catalog.py, the single source
+#   for both channels); Layer 2 = OpenAI formatter (JSON Schema Draft-07 for
+#   vLLM/Ollama). Governance fields (client_id) never exposed to the LLM.
 # DocID: "wb-toolschema-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn: []
+# DependsOn:
+#   - "Gepetto.EC.Contracts.ToolCatalog"
 # ---
 
 """
 Tool Schema Contract
 
 Two-layer architecture:
-  Layer 1: Canonical tool definitions — what each tool does, its parameters,
-           HTTP endpoint, and which parameters are governance-only.
+  Layer 1: Canonical tool definitions — projected from the Tool Catalog
+           (Gepetto/EC/contracts/tool_catalog.py), the single source of
+           model-facing tool text + semantics for both channels.
   Layer 2: OpenAI formatter — converts canonical defs to OpenAI Function Calling
            format (JSON Schema Draft-07). Single formatter for vLLM + Ollama.
 
@@ -44,234 +46,19 @@ from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.contracts.tool_catalog import worker_canonical
+
 
 # ============================================================================
-# Layer 1: Canonical Tool Definitions
+# Layer 1: Canonical Tool Definitions (projected from the Tool Catalog)
 # ============================================================================
-# Source of truth: Gepetto/EC/file_service/adapters/http_endpoints_fileops.py
-# Only LLM-visible parameters are listed here. Governance parameters
-# (client_id) are injected by the worker loop, never seen by the LLM.
+# Single source of model-facing tool text + semantics:
+# Gepetto/EC/contracts/tool_catalog.py. The worker channel renders its tools
+# from there; the MCP adapter renders the same catalog (AP-B1). Governance
+# parameters (client_id) are injected by the worker loop, never seen by the LLM.
 # ============================================================================
 
-CANONICAL_TOOLS: dict[str, dict[str, Any]] = {
-    "access_list": {
-        "description": "List directory contents. Paths relative to workspace root (e.g., 'Gepetto/EC/'). Returns names, types, sizes.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative workspace path (e.g. 'Gepetto/' or 'Gepetto/EC/')",
-            },
-        },
-        "required": ["path"],
-        "http_endpoint": "/access_list",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_read_preview": {
-        "description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path to the file",
-            },
-            "lines": {
-                "type": "integer",
-                "description": "Number of lines to read (default: 80, max: 500)",
-            },
-        },
-        "required": ["path"],
-        "http_endpoint": "/access_read_preview",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_read_tail": {
-        "description": "Read last N lines of a file (default 50). Useful for log tails or file endings.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path to the file",
-            },
-            "lines": {
-                "type": "integer",
-                "description": "Number of lines to read (default: 50, max: 500)",
-            },
-        },
-        "required": ["path"],
-        "http_endpoint": "/access_read_tail",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_read_range": {
-        "description": "Read line range from a file (1-based, inclusive). Use after preview to go deeper without re-reading header.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path to the file",
-            },
-            "start": {
-                "type": "integer",
-                "description": "First line to read (1-based)",
-            },
-            "end": {
-                "type": "integer",
-                "description": "Last line to read (inclusive)",
-            },
-        },
-        "required": ["path", "start", "end"],
-        "http_endpoint": "/access_read_range",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_tree": {
-        "description": (
-            "Recursive directory tree. Start here to understand structure before reading files. "
-            "Default depth: 3. Paths relative to workspace root."
-        ),
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative workspace path (default: '.')",
-            },
-            "max_depth": {
-                "type": "integer",
-                "description": "Maximum recursion depth (default: 3, max: 10)",
-            },
-        },
-        "required": [],
-        "http_endpoint": "/access_tree",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_search_content": {
-        "description": (
-            "Search text patterns across files (grep-like). Returns matching lines with context. "
-            "Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root."
-        ),
-        "parameters": {
-            "query": {
-                "type": "string",
-                "description": "Text to search for (min 1 char)",
-            },
-            "path": {
-                "type": "string",
-                "description": "Directory to search in (default: '.')",
-            },
-            "file_pattern": {
-                "type": "string",
-                "description": "Glob pattern for files (default: '*', e.g. '*.py')",
-            },
-            "max_results": {
-                "type": "integer",
-                "description": "Maximum matches to return (default: 20, max: 100)",
-            },
-        },
-        "required": ["query"],
-        "http_endpoint": "/access_search_content",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_read_multi": {
-        "description": (
-            "Read first N lines of multiple files in one call. "
-            "Efficient for comparing related files. Max 50 files."
-        ),
-        "parameters": {
-            "paths": {
-                "type": "array",
-                "items": {"type": "string"},
-                "description": "List of relative file paths (max 50)",
-            },
-            "lines": {
-                "type": "integer",
-                "description": "Lines to read per file (default: 80, max: 500)",
-            },
-        },
-        "required": ["paths"],
-        "http_endpoint": "/access_read_multi",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_write": {
-        "description": "Create or overwrite a file with full content. Paths relative to workspace root.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path for the file to write",
-            },
-            "content": {
-                "type": "string",
-                "description": "Full file content to write",
-            },
-        },
-        "required": ["path", "content"],
-        "http_endpoint": "/access_write",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_append": {
-        "description": "Append content to an existing file. Paths relative to workspace root.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path of the file to append to",
-            },
-            "content": {
-                "type": "string",
-                "description": "Content to append",
-            },
-        },
-        "required": ["path", "content"],
-        "http_endpoint": "/access_append",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_edit": {
-        "description": (
-            "Apply search-and-replace edits to a file. Each edit specifies old_text to find "
-            "and new_text to replace it with. If dry_run is true, returns preview/diff without "
-            "writing. Paths relative to workspace root."
-        ),
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path to the file",
-            },
-            "edits": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "old_text": {"type": "string"},
-                        "new_text": {"type": "string"},
-                    },
-                    "required": ["old_text", "new_text"],
-                },
-                "description": "List of edits, each with old_text and new_text",
-            },
-            "dry_run": {
-                "type": "boolean",
-                "description": "If true, returns preview/diff without writing (default: false)",
-            },
-        },
-        "required": ["path", "edits"],
-        "http_endpoint": "/access_edit",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-    "access_delete": {
-        "description": "Delete a file. Directories not supported. Paths relative to workspace root.",
-        "parameters": {
-            "path": {
-                "type": "string",
-                "description": "Relative path to the file to delete",
-            },
-        },
-        "required": ["path"],
-        "http_endpoint": "/access_delete",
-        "http_method": "POST",
-        "governance_fields": ["client_id"],
-    },
-}
+CANONICAL_TOOLS: dict[str, dict[str, Any]] = worker_canonical()
 
 # All known tool names (for validation)
 ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
