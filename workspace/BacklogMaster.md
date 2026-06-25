@@ -226,6 +226,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-06-25
 
+**APPROVED 2026-06-25 (Triangle: ChatGPT + Gemini) — in execution on `feature/bl-026`.** Concept = SSOT for design + AP plan: `workspace/BL-026_System_Communication_Consolidation_Concept.md`.
+
 - **Goal:** Transparency and efficiency in system communication. Inventory, consolidate, and optimize all system texts and tool messages sent to LLMs — cloud AI via MCP, and local LLMs via the chat and worker paths. **Scope-Revision (2026-06-25):** measure + consolidate only — the UI-editable prompt surface is removed from this BL (see Scope-Revision note below).
 - **Constraint (Triangle 2026-04-12):** Only context *additions* to the system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives. Drives the layered target structure: MK-core (governed, operator-immutable) + operator additions (UI-editable, append-only) + runtime injection (workspace_root etc.) + the structured tool-result protocol. **Note (2026-06-25):** the *operator-additions (UI-editable)* layer is deferred (see Scope-Revision); the rest of the layered structure (MK-core immutable + runtime injection + tool-result protocol) still governs the Slice-A consolidation.
 
@@ -233,15 +235,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Observability (measure communication + transparent, read-only UI display)** → first concrete slice of **BL-001** (Epoptis Observer). Observation data is owned by the Epoptis domain (Coding-Invariant #2, Semantic Ownership); keeping it under EC would be cross-domain shadow state. Slice A here provides the named, single-source comms surfaces that BL-001 instruments — **EC emits, Epoptis owns + stores, UI displays read-only**. See BL-001 card → Slice 1.
 - **Free / UI-editable prompt adjustment** → **deferred** to a future, separately-designed BL. Operator stance: free edits are too dangerous to ship without a dedicated design discussion (Triangle / operator). The 2026-04-12 additions-only Constraint governs *that* future BL; until then the worker prompt stays governed-yaml + M2-restart only.
 
-**AP breakdown:**
-- **AP0** — Open branch `feature/bl-026`.
-- **AP1** — Inventory (read-only): MCP channel to cloud AI — all system/tool texts the cloud model receives.
-- **AP2** — Inventory (read-only): chat channel S2 Router → local LLM.
-- **AP3** — Inventory (read-only): worker channel M2→S5→vLLM (incl. S1 tool-result texts relayed by the worker). **Done** — see Mini-IST (2026-06-25) below.
-- **AP4** — Concept (**Triangle**): consolidated, layered, compressed communication structure; a separate track per channel; compression validated against smoke behaviour, not terseness (small local models need explicit scaffolding). One path-policy decided + propagated across all authorship sites; the undocumented tool-result protocol documented in the prompt.
-- **AP5** — Implementation (fan-out): AP5a authorship consolidation (move hardcoded strings out of `worker_loop.py` into the governed bundle); further sub-APs per concept.
-- **AP6** — Smoke (M2 restart + re-smoke, all channels).
-- **AP7** — Merge (`--no-ff`, branch close).
+**AP breakdown:** approved concept is SSOT — `workspace/BL-026_System_Communication_Consolidation_Concept.md` §9 (APs A0–A6 + B1 + C1). Headline decisions: contract-vs-prose ownership split (YAML = prose, EC contract = shape); new neutral `tool_catalog` leaf — one semantics, two renderers (worker + MCP); path policy relative-canonical + operator-absolute-passthrough (no self-synthesis from root); read-affordance = structured envelope fields + generated hint; **AP-C1** surfaces the BL-064 degraded-error read-only in the existing chat `#chat-system-messages` area. Card kept thin to avoid drift with the concept.
 
 **Findings — worker channel (S5), from BL-060 live analysis:**
 - **System message** = `bootstrap.system_prompt`, sourced live from `MK/policies/worker_instructions.yaml` (`worker_instructions.system_prompt`) — NOT the worker default. Loaded once at M2 startup (`lifespan`), cached in `app.state`; mapped to the bootstrap by `M2/flow/execution_router.py`; injected as `messages[0]` by `worker_loop.py`. Sent to S5 once per `/run`, re-sent to the LLM every turn.
