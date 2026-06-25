@@ -31,7 +31,7 @@ class HeavyClient extends GepettoApiClient {
    * Calls Agent /resolve via Router passthrough. Display only - Start uses server truth.
    * @param {string} profileId - e.g. "vllm-qwen32b-fp4"
    * @param {object} overrides - { kv_cache_budget: 0.85 }
-   * @returns {Promise<object>} { validated, warnings[], effective_launch, agent_down? }
+   * @returns {Promise<object>} HeavyResolvePreviewResponse { validated, agent_down, status, errors[], warnings[], effective_launch, ui_schema }. Degraded (agent down/error) is status != 'ok', still HTTP 200.
    */
   async resolvePreview(profileId, overrides = {}) {
     const response = await this.request('POST', '/api/heavy/resolve-preview', {
@@ -40,11 +40,9 @@ class HeavyClient extends GepettoApiClient {
     });
     
     if (!response.ok) {
+      // Degraded agent states (down/error) are HTTP 200 with status != 'ok';
+      // a non-200 here is a genuine transport/server failure.
       const data = await response.json().catch(() => ({}));
-      // Agent down is a valid state, not an exception
-      if (data.agent_down) {
-        return { validated: false, agent_down: true, warnings: [], effective_launch: null };
-      }
       throw new Error(data.detail || 'Resolve preview failed');
     }
     

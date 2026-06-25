@@ -226,6 +226,16 @@ const RuntimeLaunchOverrides = {
       console.log(`[RuntimeLaunchPanel] Resolve result:`, result);
       this.updateResolvedUI(slot, runtimeId);
 
+      // Degraded preview (agent down/error) is HTTP 200 with status != 'ok'
+      // and errors[{code, message}] -- surface the real cause, not just the badge.
+      if (result.status && result.status !== 'ok') {
+        const detail = (result.errors || [])
+          .map(e => e && e.message)
+          .filter(Boolean)
+          .join('; ');
+        this.showFeedback(slot, runtimeId, 'warning', detail || 'Agent preview unavailable');
+      }
+
     } catch (e) {
       console.error(`[RuntimeLaunchPanel] Resolve preview failed:`, e);
       this.showFeedback(slot, runtimeId, 'error', `Preview failed: ${e.message}`);
