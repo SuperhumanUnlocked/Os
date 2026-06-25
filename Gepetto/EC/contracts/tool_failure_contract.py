@@ -29,9 +29,10 @@ can never re-acquire a cross-domain cycle. Consumers import top-down from here
 (workerbee result/decode/loop; the M2 operation_router for the denied-reason
 map absorbed in AP2).
 
-Owns ONLY the failure vocabulary (enums), the static section-3.5 projections,
-and -- from AP2 -- the denied-reason map. NOT envelope factories, loop-control
-budgets, RetryPolicy, _REMEDIATION, or M2's domain/integrity recovery-hint
+Owns ONLY the failure vocabulary (enums), the static section-3.5 projections
+(outcome, terminal_scope, and -- BL-026 -- the canonical model-facing
+remediation), and -- from AP2 -- the denied-reason map. NOT envelope factories,
+loop-control budgets, RetryPolicy, or M2's domain/integrity recovery-hint
 literal.
 """
 from enum import Enum
@@ -163,6 +164,98 @@ def canonical_terminal_scope(failure_class: str) -> str:
     if failure_class in _TRANSIENT_CLASSES:
         return TerminalScope.NONE.value
     return TerminalScope.CALL.value
+
+
+# Canonical model-facing remediation per FailureClass (BL-026): the prose twin
+# of the outcome/terminal_scope projection. Short, ASCII, action-guiding -- the
+# model sees it on every failed turn. Co-located with the projection it must
+# agree with, so retry/stop wording cannot drift from terminal_scope (the bug
+# that split _REJECT_MESSAGES from _REMEDIATION). Render-only, not a prompt
+# store: cause then action, no tone, no path-policy re-teaching.
+_REMEDIATION: dict[str, str] = {
+    # Reject family -- terminal_scope=task: stop, no retry, no "new request".
+    FailureClass.OPERATOR_REJECTED.value:
+        "The operator refused this write. This is a final human decision. "
+        "Stop and report; do not retry.",
+    FailureClass.CLIENT_ROOT_CHANGED.value:
+        "The client workspace root changed. Stop and report; retrying will "
+        "not fix this.",
+    FailureClass.CLIENT_ROOT_UNVERIFIABLE.value:
+        "Stop and report. The client workspace root cannot be verified; "
+        "retrying or changing the path will not fix this task.",
+    FailureClass.REJECTED_WORKSPACE_CHANGE.value:
+        "The workspace root changed. Stop and report; retrying will not fix "
+        "this.",
+    FailureClass.OWNERSHIP_VIOLATION.value:
+        "This request belongs to a different session and cannot be acted on. "
+        "Stop and report; do not retry.",
+    # Boundary -- denied, terminal_scope=call.
+    FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
+        "The path escapes the workspace root. Retry with a path inside the "
+        "workspace; the escaping path will keep failing.",
+    # Not-found -- error, terminal_scope=call.
+    FailureClass.FILE_NOT_FOUND.value:
+        "No file exists at that path. Verify the path or list the directory "
+        "before reading.",
+    # Error family -- terminal_scope=call: fix the cause, then retry.
+    FailureClass.PATH_VALIDATION_ERROR.value:
+        "The path could not be validated. Check that it is well-formed, then "
+        "retry.",
+    FailureClass.INVALID_PATH.value:
+        "The path is malformed. Provide a well-formed path, then retry.",
+    FailureClass.NOT_A_DIRECTORY.value:
+        "The target is a file, not a directory. Use a directory path or the "
+        "matching file tool.",
+    FailureClass.IS_DIRECTORY.value:
+        "The target is a directory, not a file. Use a directory tool or point "
+        "at a file.",
+    FailureClass.UNSUPPORTED_ACTION.value:
+        "This tool does not support that action. Use a tool that supports the "
+        "operation.",
+    FailureClass.UNKNOWN_TOOL.value:
+        "No such tool exists. Use one of the available tools.",
+    FailureClass.INVALID_JSON.value:
+        "The tool arguments were not valid JSON. Re-emit the call with "
+        "well-formed JSON.",
+    FailureClass.INVALID_TOOL_ARGS.value:
+        "The tool arguments failed validation. Check the parameter names and "
+        "types, then retry with corrected arguments.",
+    FailureClass.WRITE_FAILED.value:
+        "The write failed and the file state is uncertain. Verify the target "
+        "before retrying; do not blindly re-submit.",
+    FailureClass.WRITE_INTEGRITY_ERROR.value:
+        "The target changed since the request was made. Re-read the file, then "
+        "retry with a fresh request.",
+    # Transient -- terminal_scope=none: a plain retry may succeed.
+    FailureClass.S1_UNAVAILABLE.value:
+        "The file service is temporarily unavailable; retry.",
+    FailureClass.HUB_UNAVAILABLE.value:
+        "The approval hub is temporarily unavailable; retry.",
+    FailureClass.LIMITS_UNAVAILABLE.value:
+        "The limits service is temporarily unavailable; retry.",
+    FailureClass.HASH_UNAVAILABLE.value:
+        "The hash service is temporarily unavailable; retry.",
+    FailureClass.TOOL_TIMEOUT.value:
+        "The tool call timed out. Retry once; if it times out again, stop and "
+        "report.",
+    # Approval-timeout -- error but terminal_scope=task: terminal, no retry.
+    FailureClass.APPROVAL_TIMEOUT.value:
+        "The operator did not approve in time. Stop and report; this task "
+        "cannot continue.",
+    # Sentinel -- one corrective attempt, then stop.
+    FailureClass.UNKNOWN.value:
+        "Unexpected failure. Do not repeat the same call; adjust the arguments "
+        "once, then stop if it recurs.",
+}
+
+
+def canonical_remediation(failure_class: str) -> str:
+    """Single-source failure_class -> model-facing remediation projection
+    (BL-026). Total over the closed taxonomy; an unmapped class falls back to
+    the UNKNOWN guidance (fail-closed, never empty), matching the decode
+    layer's UNKNOWN resolution. Both render paths (reject + wire-decode)
+    consume this; neither holds its own prose."""
+    return _REMEDIATION.get(failure_class, _REMEDIATION[FailureClass.UNKNOWN.value])
 
 
 # ============================================================================

@@ -51,6 +51,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     Outcome,
     TerminalScope,
     canonical_outcome,
+    canonical_remediation,
     _REJECTED_CLASSES,
 )
 
@@ -259,8 +260,9 @@ def make_rejected_envelope(
     task scope -- loop control short-circuits to TASK_TERMINAL_DENIAL with no
     extra LLM turn. reason_token carries the reject-family failure_class
     verbatim (the poll reason IS the class string); an unknown/absent token
-    falls back to the generic operator_rejected. message doubles as the
-    model-facing remediation."""
+    falls back to the generic operator_rejected. message is the path-contextual
+    event description; remediation is the canonical projection of the
+    failure_class (BL-026), not the message."""
     failure_class = (
         reason_token if reason_token in _REJECTED_CLASSES
         else FailureClass.OPERATOR_REJECTED.value
@@ -272,7 +274,7 @@ def make_rejected_envelope(
         outcome=Outcome.REJECTED.value,
         failure_class=failure_class,
         terminal_scope=TerminalScope.TASK.value,
-        remediation=message,
+        remediation=canonical_remediation(failure_class),
     )
 
 

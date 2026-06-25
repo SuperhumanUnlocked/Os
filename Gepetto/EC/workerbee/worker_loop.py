@@ -256,7 +256,7 @@ def execute_tool_call(
             envelope = make_error_envelope(
                 trace_ref=trace_ref,
                 error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
-                message=f"HTTP {resp.status_code}: {resp.text[:500]}",
+                message=decoded.detail or f"HTTP {resp.status_code}: {resp.text[:500]}",
                 failure_class=decoded.failure_class,
                 outcome=decoded.outcome,
                 terminal_scope=decoded.terminal_scope,
@@ -409,22 +409,6 @@ def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     return lean
 
 
-_REJECT_MESSAGES = {
-    "operator_rejected": "Write rejected by the operator. This is a final human decision, not a path or workspace-boundary error.",
-    "client_root_changed": "Write rejected: the client workspace root changed after the request was made. Submit a new request.",
-    "client_root_unverifiable": "Write rejected: the original client workspace root could not be verified. Submit a new request.",
-    "rejected_workspace_change": "Write rejected: the workspace root changed after the request was made. Submit a new request.",
-}
-
-
-def _reject_message(reason: str | None) -> str:
-    """Reason-specific reject message so the model states the real cause instead
-    of confabulating a path/boundary explanation. Falls back to the raw reason."""
-    if reason in _REJECT_MESSAGES:
-        return _REJECT_MESSAGES[reason]
-    return f"Write rejected: {reason or 'request rejected'}"
-
-
 # ============================================================================
 # Write Approval Polling (AD-3.17)
 # ============================================================================
@@ -529,7 +513,7 @@ def _poll_for_write_approval(
                     logger.info("Write poll: rejected after %ds: %s", elapsed, reason or "no reason")
                     envelope = make_rejected_envelope(
                         trace_ref=trace_ref,
-                        message=_reject_message(reason),
+                        message=f"Write rejected: {reason or 'governance refusal'}",
                         reason_token=reason,
                     )
                     return _envelope_to_result(envelope)
@@ -705,7 +689,7 @@ def _poll_for_read_session(
                     # both governance refusals home to operator_rejected.
                     envelope = make_rejected_envelope(
                         trace_ref=trace_ref,
-                        message=_reject_message(FailureClass.OPERATOR_REJECTED.value),
+                        message="Read rejected by the operator",
                         reason_token=FailureClass.OPERATOR_REJECTED.value,
                     )
                     return _envelope_to_result(envelope)
@@ -912,11 +896,7 @@ def run_worker_task(
     workspace_root = preflight_result.workspace_root
     workspace_info = ""
     if workspace_root:
-        workspace_info = (
-            f"The workspace root is: {workspace_root}\n"
-            f"All tool paths MUST be relative to this root.\n"
-            f"Do NOT use absolute system paths.\n\n"
-        )
+        workspace_info = f"The workspace root is: {workspace_root}\n\n"
         logger.info("Workspace root injected: %s", workspace_root)
 
     # Pre-task context + workspace info

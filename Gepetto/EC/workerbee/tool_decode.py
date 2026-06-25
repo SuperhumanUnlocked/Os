@@ -64,6 +64,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     Outcome,
     TerminalScope,
     canonical_outcome,
+    canonical_remediation,
     canonical_terminal_scope,
 )
 
@@ -98,38 +99,6 @@ _FAILURE_CLASS_MAP: dict[str, str] = {
     "integrity": FailureClass.WRITE_INTEGRITY_ERROR.value,
 }
 
-# Operator/model-facing guidance per class: state the real cause and the
-# corrective action so the model does not confabulate a path explanation.
-_REMEDIATION: dict[str, str] = {
-    FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
-        "Path is outside the workspace root. Use a path inside the workspace; "
-        "do not retry paths that escape it.",
-    FailureClass.FILE_NOT_FOUND.value:
-        "No file exists at that path. Check the path or list the directory "
-        "before reading.",
-    FailureClass.WRITE_FAILED.value:
-        "The write operation failed and the resulting file state is uncertain. "
-        "Verify the target before retrying; do not blindly re-submit.",
-    FailureClass.WRITE_INTEGRITY_ERROR.value:
-        "The target changed since the request was made. Re-read the file, then "
-        "retry with a fresh request.",
-    FailureClass.OWNERSHIP_VIOLATION.value:
-        "This request belongs to a different session and cannot be acted on. "
-        "Stop and report; do not retry.",
-    FailureClass.INVALID_PATH.value:
-        "The path is malformed. Provide a valid relative path inside the "
-        "workspace.",
-    FailureClass.CLIENT_ROOT_UNVERIFIABLE.value:
-        "The workspace root is misconfigured or unverifiable. Stop and report "
-        "— this cannot be fixed by retrying.",
-    FailureClass.INVALID_TOOL_ARGS.value:
-        "The tool arguments failed validation. Re-check the parameter names and "
-        "types against the tool schema, then retry with corrected arguments.",
-    FailureClass.UNKNOWN.value:
-        "Unexpected failure class. Do not repeat the same call — adjust the "
-        "arguments or stop.",
-}
-
 _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureClass)
 
 
@@ -141,11 +110,15 @@ _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureCla
 @dataclass(frozen=True)
 class DecodedFailure:
     """Typed result of decoding an S1 tool-failure response. outcome and
-    terminal_scope are the static §3.5 projections of failure_class."""
+    terminal_scope are the static §3.5 projections of failure_class;
+    remediation is the canonical model-facing projection (BL-026). detail is an
+    optional path-contextual event description (e.g. the 422 failing fields)
+    that the renderer surfaces in the envelope message -- never the action."""
     failure_class: str
     outcome: str
     terminal_scope: str
     remediation: str | None
+    detail: str | None = None
 
 
 # ============================================================================
@@ -174,12 +147,12 @@ def _failure_class_from_reason(
     return _REASON_MAP.get(prefix, FailureClass.UNKNOWN.value)
 
 
-def _remediation_from_422_detail(body: object) -> str:
-    """Project a FastAPI 422 validation body into a compact, sanitized,
-    machine-facing remediation: per error, the final ``loc`` segment (the
-    field) and ``msg``, capped to keep the worker context lean. Only loc+msg
-    are surfaced -- never the raw detail blob. Generic fallback when the detail
-    is absent or malformed."""
+def _message_from_422_detail(body: object) -> str:
+    """Project a FastAPI 422 validation body into a compact, sanitized event
+    message: per error, the final ``loc`` segment (the field) and ``msg``,
+    capped to keep the worker context lean. Only loc+msg are surfaced -- never
+    the raw detail blob. Names what failed; the corrective action is the
+    canonical INVALID_TOOL_ARGS remediation, not repeated here."""
     detail = body.get("detail") if isinstance(body, dict) else None
     fields: list[str] = []
     if isinstance(detail, list):
@@ -191,15 +164,8 @@ def _remediation_from_422_detail(body: object) -> str:
             msg = str(item.get("msg", "invalid"))
             fields.append(f"{field}: {msg}")
     if fields:
-        return (
-            "Tool arguments failed validation: "
-            + "; ".join(fields[:6])
-            + ". Fix the arguments to match the tool schema and retry."
-        )
-    return (
-        "Tool arguments failed validation. Re-check parameter names and types "
-        "against the tool schema, then retry."
-    )
+        return "Tool arguments failed validation: " + "; ".join(fields[:6]) + "."
+    return "Tool arguments failed validation."
 
 
 def decode_tool_failure(
@@ -237,7 +203,8 @@ def decode_tool_failure(
             failure_class=fc,
             outcome=canonical_outcome(fc),
             terminal_scope=canonical_terminal_scope(fc),
-            remediation=_remediation_from_422_detail(body),
+            remediation=canonical_remediation(fc),
+            detail=_message_from_422_detail(body),
         )
     else:
         reason = body.get("reason") if isinstance(body, dict) else None
@@ -247,7 +214,7 @@ def decode_tool_failure(
         failure_class=failure_class,
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
-        remediation=_REMEDIATION.get(failure_class),
+        remediation=canonical_remediation(failure_class),
     )
 
 
@@ -264,7 +231,7 @@ def decoded_from_class(failure_class: str) -> DecodedFailure:
         failure_class=fc,
         outcome=canonical_outcome(fc),
         terminal_scope=canonical_terminal_scope(fc),
-        remediation=_REMEDIATION.get(fc),
+        remediation=canonical_remediation(fc),
     )
 
 

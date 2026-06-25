@@ -53,7 +53,6 @@ from Gepetto.EC.workerbee.worker_loop import (
     _lean_error_message,
     _llm_tool_content,
     _poll_for_read_session,
-    _reject_message,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -1474,29 +1473,6 @@ class TestGovernanceFieldStripping:
         body = {"entries": ["a.txt"], "count": 1}
         full = {"status": "success", "trace_ref": "tc-4", "data": json.dumps(body)}
         assert json.loads(_llm_tool_content(full)["data"]) == body
-
-
-class TestRejectMessages:
-    """Reason-specific reject text so the model states the real cause instead
-    of confabulating a path/boundary explanation."""
-
-    def test_operator_rejected_disclaims_boundary_error(self):
-        msg = _reject_message("operator_rejected")
-        assert "operator" in msg.lower()
-        assert "boundary" in msg.lower()  # explicitly NOT a path/boundary error
-
-    def test_each_known_reason_has_specific_prose(self):
-        for reason in ("operator_rejected", "client_root_changed",
-                       "client_root_unverifiable", "rejected_workspace_change"):
-            msg = _reject_message(reason)
-            assert msg
-            assert reason not in msg  # specific prose, not the raw reason code
-
-    def test_unknown_reason_falls_back_to_raw(self):
-        assert _reject_message("some_new_reason") == "Write rejected: some_new_reason"
-
-    def test_none_reason_has_safe_fallback(self):
-        assert _reject_message(None) == "Write rejected: request rejected"
 
 
 # ============================================================================
