@@ -1,10 +1,12 @@
 # BL-026 — System Communication Consolidation
 
-**Concept v0.3 — Triangle-amended (chat artifact, NOT persisted to repo until final approval)**
-**Date:** 2026-06-25 · **Branch (planned):** `feature/bl-026` · **Lifecycle:** Step 4 (Triangle feedback integrated → re-review / approve)
+**Concept v0.4 — Triangle-amended (persisted; in execution on `feature/bl-026`)**
+**Date:** 2026-06-25 · **Branch:** `feature/bl-026` · **Lifecycle:** Step 6 (Execute). AP-A1..A3 done; v0.4 amends AP-A4.
 **Scope:** worker channel heal (A) + MCP/chat inventory & single-source (B) + read-only degraded-error visibility (C). Deferred: editable prompt, observability (BL-001), adapter ergonomics audit (BL-069).
 
 **v0.3 delta vs. v0.2:** integrates ChatGPT + Gemini review. Both voted **Go, with amendments**; the amendments are folded in below. Key changes: (1) contract vs. governed-prose ownership split, (2) a neutral `tool_catalog` leaf with two renderers instead of deriving descriptions from HTTP endpoints, (3) reordered APs (single-source foundation first), (4) YAML startup validation, (5) drift tests, (6) two-stage smoke gate, (7) AP-C1 folds the BL-064 degraded-error visibility in (read-only, reuses an existing UI surface).
+
+**v0.4 delta vs. v0.3 (AP-A4 IST + re-Triangle):** the AP-A4 mini-IST found that model-facing failure prose is **two** hardcoded literal maps (`_REJECT_MESSAGES` in `worker_loop.py`, `_REMEDIATION` in `tool_decode.py`), contradicting each other on `client_root_unverifiable` ("submit a new request" vs. "stop and report"). The contract already classifies that class reject/`terminal_scope=task`, so the contradiction is objectively resolvable — one string had drifted from the semantics. Re-Triangle (ChatGPT + Gemini, both **Go**): remediation is not free prose but the **canonical model-facing projection** of a `FailureClass`, so it moves to **EC contract**, not MK (revises §4.1). AP-A4 becomes: add `canonical_remediation(failure_class)` to `tool_failure_contract.py`, render both paths from it, delete both literals, correct `client_root_unverifiable`. `message` stays path-contextual; `remediation` is one canonical string per class. **No operator override** (YAGNI; would re-open the drift door). Pinned non-change: pending stays an approval-state, never a `FailureClass`.
 
 ---
 
@@ -46,15 +48,16 @@ Authorship fragmentation (finding 2) is the single root: it produces the path co
 
 ### 4.1 Ownership — contract vs. governed prose (core amendment)
 
-"One governed source" must NOT mean the YAML becomes a contract dumping ground. Split by surface:
+"One governed source" must NOT mean the YAML becomes a contract dumping ground. The split axis is **not** prose-vs-machine but **model-directed instruction (MK) vs. structural failure semantics projected as prose (EC contract) vs. operator-governed budgets/retry policy (MK policy)**. By surface:
 
 | Surface | Owner | Content |
 |---------|-------|---------|
-| `worker_instructions.yaml` | **MK** | model-directed prose only: normative rules, path policy *in words*, tool strategy, human-readable remediation, the protocol *legend* |
-| `EC/.../contracts/tool_failure_contract.py` (exists, BL-075/076) | **EC Contract** | field names, enums, `failure_class`, `terminal_scope`, retry semantics, envelope shape |
-| `EC/file_service/contracts/tool_catalog.py` (**new leaf**) | **EC Contract** | tool semantics, parameter descriptions, path-policy phrasing, read/write/destructive hints, worker rendering, MCP rendering |
+| `worker_instructions.yaml` | **MK** | model-directed prose only: normative rules, path policy *in words*, tool strategy, the protocol *legend* |
+| `Gepetto/EC/contracts/tool_failure_contract.py` (exists, BL-075/076) | **EC Contract** | field names, enums, `failure_class`, `terminal_scope`, retry semantics, envelope shape, **and the canonical model-facing remediation projection (v0.4)** |
+| `tool_catalog.py` (**new leaf**, AP-A1) | **EC Contract** | tool semantics, parameter descriptions, path-policy phrasing, read/write/destructive hints, worker rendering, MCP rendering |
+| `worker_policy.yaml` | **MK policy** | governable behavior frame: strike budgets, retry policy. **Not** remediation text. |
 
-This keeps MK = policy/prose, EC = contract — aligned with the Target Architecture (MK defines, M² enforces, EC executes). The YAML never owns machine-relevant protocol *shape*; it only explains it in prose.
+This keeps MK = model-instruction/policy, EC = failure semantics (incl. their canonical prose twin) — aligned with the Target Architecture (MK defines, M² enforces, EC executes). **v0.4 correction:** per-`FailureClass` remediation is *not* MK prose — its retry/stop content must equal the contract's `terminal_scope`/retry projection, so it lives with that projection. Putting it in YAML would re-decouple the prose from the semantics it must mirror (the exact origin of the `client_root_unverifiable` contradiction). The YAML never owns machine-relevant protocol *shape* or failure semantics; it explains the contract in prose and carries model-directed instruction.
 
 ### 4.2 Neutral `tool_catalog` leaf — one semantics, two renderers
 
@@ -76,9 +79,14 @@ Authored once (catalog path-policy phrasing + YAML prose), propagated to all sit
 
 Compact legend in the governed prompt explaining the fields the model already receives and how to act (esp. `retryable`/`terminal_scope` → retry vs. stop). Inherits the BL-075 vocabulary; **explains** the contract, does not redefine it. Use the MCP `access_poll` docstring as a style template.
 
-### 4.5 Reject / envelope wording
+### 4.5 Failure remediation — canonical contract projection (v0.4, replaces "reject/envelope wording → YAML")
 
-Move the **wording** out of literals into the governed bundle; the **shape** (envelope fields, failure classes) stays in contract code. Taxonomy = BL-075; wording = BL-026.
+The two literal prose maps (`_REJECT_MESSAGES` in `worker_loop.py`, `_REMEDIATION` in `tool_decode.py`) collapse into **one** `canonical_remediation(failure_class)` projection in `tool_failure_contract.py`, beside `canonical_outcome`/`canonical_terminal_scope`. It is the **third projection** of a `FailureClass`: short, ASCII, stable, action-guiding — *not* a prompt-text store (no tone, no explanation blocks). The leaf docstring's current `_REMEDIATION` exclusion is corrected (an artifact of the old fragmented split).
+
+- **`remediation` = one canonical string per class.** Both render paths (reject-poll in `result_envelope`/`worker_loop`, wire-decode in `tool_decode`) source it by `failure_class`. Identical class ⇒ identical mandated next action, regardless of which path reported it.
+- **`message` stays path-contextual.** The renderers still build a short event description per path (e.g. "write approval rejected", the 422 field detail) — it names *what happened*, never *what to do*. The `make_rejected_envelope` `remediation = message` alias is removed; rejected envelopes draw `remediation` from the canonical projection. The `INVALID_TOOL_ARGS` 422-detail (today fed into `remediation` by `_remediation_from_422_detail`) migrates to `message`; `remediation` becomes the canonical INVALID_TOOL_ARGS guidance. The model still sees the failing-field detail — in the correct field. (This removes the apparent last exception to one-remediation-per-class: 422 is the textbook *contextual message, canonical remediation* case.)
+- **No operator override** in this BL (YAGNI; both partners). A governed remediation override would re-decouple prose from semantics. If ever built, only under hard rules (override may not change `outcome`, may not weaken `terminal_scope`, carries no retry language at `terminal_scope=task`, validates against the closed `FailureClass`, is drift-tested) — a separate BL.
+- **Semantic correction:** `client_root_unverifiable` is reject/`terminal_scope=task`; the single retained string is terminal: *"Stop and report. The client workspace root cannot be verified; retrying or changing the path will not fix this task."* The contradictory "submit a new request" variant is deleted.
 
 ### 4.6 Read affordance (structured + hint)
 
@@ -105,8 +113,10 @@ When the bundle gains sub-keys (`path_policy`, `tool_protocol`, `read_affordance
 | Q3 Read affordance | **Both** structured fields + a hint generated from them; hint is not a second truth. |
 | Q4 `worker_loop.py` | **String/projection extraction only** (it is the cure, not refactor); re-measure at close; if still >1000, a separate refactor WP — no exception to the master.md rule. |
 | Q5 Tool-description single-source | **Yes, in this BL**, via the neutral `tool_catalog` leaf (not HTTP-endpoint-derived). Deeper ergonomics/symmetry audit stays BL-069. |
+| Q6 Remediation ownership (v0.4) | **EC contract**, not MK. Per-`FailureClass` remediation is the canonical model-facing projection of structural failure semantics; it lives with `outcome`/`terminal_scope`. (Revises §4.1.) |
+| Q7 `message` vs. `remediation` (v0.4) | **`remediation` canonical per class; `message` path-contextual.** One mandated action per class; the event description may name the path. No operator override in this BL. |
 
-The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved in favour of the neutral leaf.
+The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved in favour of the neutral leaf. v0.4 (Q6/Q7): re-Triangle on the AP-A4 IST — both partners **Go**, converged on contract-owned canonical remediation + path-contextual message, no override.
 
 ---
 
@@ -115,11 +125,13 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | File | Change |
 |------|--------|
 | **NEW** `Gepetto/EC/file_service/contracts/tool_catalog.py` | Neutral tool semantics + worker renderer + MCP renderer. |
-| `Gepetto/MK/policies/worker_instructions.yaml` | New governed sub-keys (prose only); absorbs workspace block + reject/remediation wording; separated from persona block. **MK approval (Mirko).** |
+| `Gepetto/MK/policies/worker_instructions.yaml` | New governed sub-keys (prose only): path policy, protocol legend (AP-A3, done). **No** remediation text (v0.4). Separated from persona block. **MK approval (Mirko).** |
+| `Gepetto/EC/contracts/tool_failure_contract.py` | **(v0.4)** + `canonical_remediation(failure_class)` projection beside `canonical_outcome`/`canonical_terminal_scope`; docstring `_REMEDIATION`-exclusion corrected. |
+| `Gepetto/EC/workerbee/tool_decode.py` | **(v0.4)** renders `remediation` from the canonical projection; `_REMEDIATION` literal deleted; 422 detail → `message`. |
 | `Gepetto/EC/workerbee/tool_schema.py` | Worker descriptions = catalog worker renderer (no independent wording). |
 | `Gepetto/EC/file_service/adapters/mcp_adapter.py` | MCP docstrings = catalog MCP renderer (≤2 sentences, ASCII). |
-| `Gepetto/EC/workerbee/worker_loop.py` | Workspace block + reject wording from bundle; read metadata lifted into envelope + projected; reads catalog. |
-| `Gepetto/EC/workerbee/result_envelope.py` | Success envelope carries read line-metadata fields (truncation-safe placement); shape stays contract. |
+| `Gepetto/EC/workerbee/worker_loop.py` | **(v0.4)** `_REJECT_MESSAGES` literal deleted; reject path renders canonical remediation. (AP-A5) read metadata lifted into envelope + projected; reads catalog. LOC decreases. |
+| `Gepetto/EC/workerbee/result_envelope.py` | **(v0.4)** `make_rejected_envelope` no longer aliases `remediation = message`; draws canonical remediation. (AP-A5) success envelope carries read line-metadata fields (truncation-safe). Shape stays contract. |
 | M2 startup bundle load (lifespan / `execution_router` bootstrap) | YAML schema validation, fail-fast. |
 | `Gepetto/EC/ui/js/clients/heavy-client.js` + `chat-view*` | (AP-C1) stop discarding `errors[].message`; route to existing `#chat-system-messages`. |
 | `Gepetto/EC/workerbee/tests/*` | Drift tests + behavior tests (section 9). |
@@ -155,7 +167,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | AP-A1 | Create neutral `tool_catalog` leaf (structure + both renderers), **no semantic change yet** — the single-source foundation laid before it is consumed. |
 | AP-A2 | Path policy → YAML prose + catalog phrasing; reconcile worker block + tool descriptions to the one rule. |
 | AP-A3 | Protocol legend → YAML, from the BL-075 contract. |
-| AP-A4 | Reject/envelope **wording** → governed bundle; **shape** stays contract code. |
+| AP-A4 | **(v0.4)** Failure remediation → canonical contract projection `canonical_remediation(failure_class)`; both render paths source it; both literal maps deleted; `message` stays path-contextual (incl. 422-detail migration); `client_root_unverifiable` corrected to terminal. EC contract, not governed prose — **no MK wording approval needed**; Triangle done. |
 | AP-A5 | Read affordance: structured envelope metadata + generated continuation hint. |
 | AP-B1 | MCP docstrings render from the same catalog. |
 | AP-C1 | UI: stop discarding `errors[].message`; route into the existing `#chat-system-messages` surface (read-only). |
@@ -177,6 +189,10 @@ Reordering vs. v0.2: the catalog foundation (AP-A1) now precedes the path-wordin
 | `_llm_tool_content` carries line metadata separable from / ahead of the body | truncation can't eat continuation info |
 | YAML bundle missing a key → startup fail-fast or defined fallback | no silent degradation |
 | MCP docstrings stay ≤2 sentences / ASCII / no Args-Returns | MCP rules stay clean |
+| **(v0.4)** every `FailureClass` has a `canonical_remediation`; both reject + error render paths source it | one mandated action per class; no second prose home |
+| **(v0.4)** remediation language vs. scope: `terminal_scope=task` carries no retry/new-request wording; rejected carries no path-fix wording (except `invalid_path`) | catch retry/stop drift — *heuristic (keyword denylist), advisory not proving* |
+
+The two **structural** v0.4 checks (existence + both paths source one projection) are hard guarantees. The **language** check is a keyword heuristic — it catches the found bug-class but does not prove correctness; marked as such so no one over-trusts it.
 
 **Per AP:** full suite (Golden Path §3) green.
 
@@ -194,10 +210,12 @@ Plus the path case (relative + operator-absolute) and the AP-C1 degraded-resolve
 - **Observability** — BL-001 Slice 1.
 - **Adapter ergonomics/symmetry audit** — BL-069.
 - **Multi-prompt resolution/delivery** — BL-078.
+- **Operator override of remediation text (v0.4)** — YAGNI now; if ever built, only under the hard rules in §4.5 (no `outcome`/`terminal_scope` change, no retry language at `terminal_scope=task`, closed-taxonomy + drift-tested). Own BL.
 
 ---
 
 ## 12. Handoff / open
 
-- All five review questions are resolved (section 5). No blocking decision remains; AP-C1's open bridge is an in-AP detail, not a gate.
-- Triangle-Pflicht satisfied: this v0.3 is the amended AP4 artifact. Recommend a short re-confirmation pass (the amendments are substantial) before persisting to repo + updating the BL-026 card (which then gains AP-C1 and the ownership split).
+- All seven review questions are resolved (section 5). No blocking decision remains; AP-C1's open bridge is an in-AP detail, not a gate.
+- Triangle-Pflicht satisfied: v0.4 integrates the second Triangle pass (AP-A4 remediation ownership; ChatGPT + Gemini both **Go**). AP-A1..A3 implemented + committed; v0.4 amends the open AP-A4 and downstream.
+- **Known doc drift (not v0.4 scope):** §4.2 and §6 still cite the `tool_catalog.py` leaf at `EC/file_service/contracts/`; it actually lives at `Gepetto/EC/contracts/` (AP-A1 as built). Correct on next touch.
