@@ -48,6 +48,9 @@ from mcp.types import ToolAnnotations
 from ..access_service import AccessService
 from ..file_ops import EditOperation
 
+# Tool catalog leaf (BL-026): single source for MCP tool text + hints.
+from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
+
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.operation_params import (
     DeleteParams,
@@ -70,37 +73,36 @@ from Gepetto.M2.flow.routed_results import (
 )
 
 
-# Per-action MCP tool annotations. The 8 read tools share one read-only
-# instance; writes differ only in destructiveHint (append is
-# non-destructive). access_poll keeps its inline annotation. edit_dry_run
-# is the dry_run flag on access_edit, not a tool -> no entry here.
+# MCP tool metadata projects from the tool catalog -- the single source
+# shared with the worker schema (BL-026 AP-B1). The catalog stays
+# stdlib-only, so the hint -> ToolAnnotations mapping (an mcp.types concern)
+# lives here, not in the leaf. access_poll also projects from the catalog.
 _READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
-_MCP_ANNOTATIONS: dict[str, ToolAnnotations] = {
-    "read": _READ_ONLY_ANNOTATION,
-    "list": _READ_ONLY_ANNOTATION,
-    "read_preview": _READ_ONLY_ANNOTATION,
-    "read_tail": _READ_ONLY_ANNOTATION,
-    "read_range": _READ_ONLY_ANNOTATION,
-    "search_content": _READ_ONLY_ANNOTATION,
-    "read_multi": _READ_ONLY_ANNOTATION,
-    "tree": _READ_ONLY_ANNOTATION,
-    "write": ToolAnnotations(
-        readOnlyHint=False, destructiveHint=True,
-        idempotentHint=False, openWorldHint=False,
-    ),
-    "append": ToolAnnotations(
-        readOnlyHint=False, destructiveHint=False,
-        idempotentHint=False, openWorldHint=False,
-    ),
-    "edit": ToolAnnotations(
-        readOnlyHint=False, destructiveHint=True,
-        idempotentHint=False, openWorldHint=False,
-    ),
-    "delete": ToolAnnotations(
-        readOnlyHint=False, destructiveHint=True,
-        idempotentHint=False, openWorldHint=False,
-    ),
-}
+_WRITE_ANNOTATION = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False,
+    idempotentHint=False, openWorldHint=False,
+)
+_DESTRUCTIVE_ANNOTATION = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True,
+    idempotentHint=False, openWorldHint=False,
+)
+
+
+def _annotations_for(hint: str) -> ToolAnnotations:
+    """Project a catalog mcp_hint into MCP ToolAnnotations."""
+    if hint == "read_only":
+        return _READ_ONLY_ANNOTATION
+    if hint == "write":
+        return _WRITE_ANNOTATION
+    return _DESTRUCTIVE_ANNOTATION  # "destructive"
+
+
+def _catalog_meta(name: str) -> dict:
+    """description + annotations for one tool, both from the catalog."""
+    return {
+        "description": mcp_docstring(name),
+        "annotations": _annotations_for(mcp_hint(name)),
+    }
 
 
 class MCPAdapter:
@@ -785,32 +787,27 @@ def main():
     
     # Read Tools.
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["list"])
+    @mcp.tool(**_catalog_meta("access_list"))
     def access_list(path: str) -> dict:
-        """List directory contents for a relative workspace path."""
         return adapter.handle_list(path)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["read"])
+    @mcp.tool(**_catalog_meta("access_read"))
     def access_read(path: str) -> dict:
-        """Read the complete contents of a file. Path is relative."""
         return adapter.handle_read(path)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_preview"])
+    @mcp.tool(**_catalog_meta("access_read_preview"))
     def access_read_preview(path: str, lines: int = 80) -> dict:
-        """Read the first N lines of a file for a quick preview. Path is relative."""
         return adapter.handle_read_preview(path, lines)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_tail"])
+    @mcp.tool(**_catalog_meta("access_read_tail"))
     def access_read_tail(path: str, lines: int = 80) -> dict:
-        """Read the last N lines of a file. Useful for logs and recent entries."""
         return adapter.handle_read_tail(path, lines)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_range"])
+    @mcp.tool(**_catalog_meta("access_read_range"))
     def access_read_range(path: str, start: int, end: int) -> dict:
-        """Read a line range from a file. Lines are 1-based and inclusive."""
         return adapter.handle_read_range(path, start, end)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["search_content"])
+    @mcp.tool(**_catalog_meta("access_search_content"))
     def access_search_content(
         query: str,
         path: str = ".",
@@ -818,72 +815,51 @@ def main():
         max_results: int = 20,
         context_lines: int = 2,
     ) -> dict:
-        """Search for text within files (grep-like). Skips binary files."""
         return adapter.handle_search_content(
             query, path, file_pattern, max_results, context_lines
         )
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["read_multi"])
+    @mcp.tool(**_catalog_meta("access_read_multi"))
     def access_read_multi(
         paths: list[str],
         lines: int = 80,
     ) -> dict:
-        """Read first N lines of multiple files. Returns partial results on per-file errors."""
         return adapter.handle_read_multi(paths, lines)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["tree"])
+    @mcp.tool(**_catalog_meta("access_tree"))
     def access_tree(
         path: str = ".",
         max_depth: int = 3,
         exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
     ) -> dict:
-        """Recursive directory tree. Set max_depth to limit traversal."""
         return adapter.handle_tree(path, max_depth, exclude_patterns)
     
     # Write Tools.
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["write"])
+    @mcp.tool(**_catalog_meta("access_write"))
     def access_write(path: str, content: str) -> dict:
-        """Overwrite a file completely. Requires human approval before execution."""
         return adapter.handle_write(path, content)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["append"])
+    @mcp.tool(**_catalog_meta("access_append"))
     def access_append(path: str, content: str) -> dict:
-        """Append content to an existing file. Requires human approval before execution."""
         return adapter.handle_append(path, content)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["edit"])
+    @mcp.tool(**_catalog_meta("access_edit"))
     def access_edit(
         path: str,
         edits: list[dict],
         dry_run: bool = False,
     ) -> dict:
-        """Apply search-and-replace edits. Set dry_run=True to preview changes without writing."""
         return adapter.handle_edit(path, edits, dry_run)
     
-    @mcp.tool(annotations=_MCP_ANNOTATIONS["delete"])
+    @mcp.tool(**_catalog_meta("access_delete"))
     def access_delete(path: str) -> dict:
-        """Delete a file. Requires human approval. Directories not supported."""
         return adapter.handle_delete(path)
     
     # Poll Tool.
     
-    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
+    @mcp.tool(**_catalog_meta("access_poll"))
     def access_poll(request_id: str) -> dict:
-        """Poll the status of a pending operation by request_id.
-        
-        Use this when a previous tool call returned status='pending_confirmation'
-        or status='session_required' with a request_id in meta. Returns the
-        current state of the operation.
-        
-        On approved (read-session): meta.repeat_original_call=True signals
-        that you should repeat the original read tool call with the same
-        parameters; the now-active session will deliver the file content.
-        
-        On success (write): the executed operation result is in data.
-        On pending: meta.retry_after_seconds suggests when to poll again.
-        On denied/rejected/expired/error: terminal, do not retry.
-        """
         return adapter.handle_poll(request_id)
     
     # Run server

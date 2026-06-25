@@ -237,7 +237,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             "path": {"type": "string", "description": "Relative path to the file to delete"},
         },
         "required": ["path"],
-        "mcp_docstring": "Delete a file. Requires human approval. Directories not supported.",
+        "mcp_docstring": "Delete a file (directories not supported). Requires human approval.",
         "mcp_hint": "destructive",
     },
     "access_poll": {

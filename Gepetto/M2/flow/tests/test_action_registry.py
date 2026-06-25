@@ -90,16 +90,23 @@ def test_action_spec_is_frozen() -> None:
         spec.name = "mutated"  # type: ignore[misc]
 
 
-def test_mcp_annotations_keys_are_registry_subset() -> None:
-    """Every _MCP_ANNOTATIONS key is a registry action; edit_dry_run is registry-only.
+def test_mcp_tools_are_registry_subset() -> None:
+    """The MCP file tools are a strict subset of the registry actions.
 
-    The 12 MCP file tools are a strict subset of the 13 registry actions.
-    edit_dry_run is the dry_run flag on access_edit, not its own MCP tool,
-    so it lives in the registry but carries no annotation entry.
+    Sourced from the tool catalog (BL-026 AP-B1) -- the adapter no longer
+    holds an annotation dict. The 12 file tools (mcp tools minus the poll
+    meta-tool) map to registry actions by short name. edit_dry_run is the
+    dry_run flag on access_edit, not its own MCP tool, so it lives in the
+    registry only.
     """
-    from Gepetto.EC.file_service.adapters.mcp_adapter import _MCP_ANNOTATIONS
+    from Gepetto.EC.contracts.tool_catalog import mcp_tool_names
 
-    assert set(_MCP_ANNOTATIONS.keys()) <= set(REGISTRY.keys())
-    assert len(_MCP_ANNOTATIONS) == 12
-    assert "edit_dry_run" not in _MCP_ANNOTATIONS
+    mcp_file_tools = {
+        name[len("access_"):]
+        for name in mcp_tool_names()
+        if name != "access_poll"
+    }
+    assert mcp_file_tools <= set(REGISTRY.keys())
+    assert len(mcp_file_tools) == 12
     assert "edit_dry_run" in REGISTRY
+    assert "edit_dry_run" not in mcp_file_tools

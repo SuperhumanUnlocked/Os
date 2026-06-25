@@ -61,7 +61,7 @@ This keeps MK = model-instruction/policy, EC = failure semantics (incl. their ca
 
 ### 4.2 Neutral `tool_catalog` leaf — one semantics, two renderers
 
-- New stdlib-only leaf `EC/file_service/contracts/tool_catalog.py` (same pattern BL-076 used for `tool_failure_contract.py`). **Not** derived from `http_endpoints_fileops.py` — an HTTP endpoint is transport/adapter surface, not the semantic source; deriving model-facing text from it makes an adapter the semantic parent. Rejected.
+- New stdlib-only leaf `EC/contracts/tool_catalog.py` (same pattern BL-076 used for `tool_failure_contract.py`). **Not** derived from `http_endpoints_fileops.py` — an HTTP endpoint is transport/adapter surface, not the semantic source; deriving model-facing text from it makes an adapter the semantic parent. Rejected.
 - One neutral semantics per tool (id, operation, params, path-policy phrasing, hints), **two channel renderers**:
   - **Worker renderer** → `tool_schema.py` descriptions (more verbose; small local models need scaffolding).
   - **MCP renderer** → `mcp_adapter.py` docstrings (≤2 sentences, ASCII, no Args/Returns blocks; parameter detail via annotations/fields).
@@ -124,7 +124,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 
 | File | Change |
 |------|--------|
-| **NEW** `Gepetto/EC/file_service/contracts/tool_catalog.py` | Neutral tool semantics + worker renderer + MCP renderer. |
+| **NEW** `Gepetto/EC/contracts/tool_catalog.py` | Neutral tool semantics + worker renderer + MCP renderer. |
 | `Gepetto/MK/policies/worker_instructions.yaml` | New governed sub-keys (prose only): path policy, protocol legend (AP-A3, done). **No** remediation text (v0.4). Separated from persona block. **MK approval (Mirko).** |
 | `Gepetto/EC/contracts/tool_failure_contract.py` | **(v0.4)** + `canonical_remediation(failure_class)` projection beside `canonical_outcome`/`canonical_terminal_scope`; docstring `_REMEDIATION`-exclusion corrected. |
 | `Gepetto/EC/workerbee/tool_decode.py` | **(v0.4)** renders `remediation` from the canonical projection; `_REMEDIATION` literal deleted; 422 detail → `message`. |
@@ -219,4 +219,3 @@ Plus the path case (relative + operator-absolute) and the AP-C1 degraded-resolve
 
 - All seven review questions are resolved (section 5). No blocking decision remains; AP-C1's open bridge is an in-AP detail, not a gate.
 - Triangle-Pflicht satisfied: v0.4 integrates the second Triangle pass (AP-A4 remediation ownership; ChatGPT + Gemini both **Go**). AP-A1..A3 implemented + committed; v0.4 amends the open AP-A4 and downstream.
-- **Known doc drift (not v0.4 scope):** §4.2 and §6 still cite the `tool_catalog.py` leaf at `EC/file_service/contracts/`; it actually lives at `Gepetto/EC/contracts/` (AP-A1 as built). Correct on next touch.

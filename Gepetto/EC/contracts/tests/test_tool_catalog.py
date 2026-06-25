@@ -15,8 +15,9 @@
 #   Drift guards for the Tool Catalog (BL-026): channel membership (worker 11,
 #   mcp 13, worker subset of mcp, mcp-only = read + poll), worker-schema shape,
 #   the worker tool-schema is a projection of the catalog, and MCP docstrings
-#   are ASCII. The strict <=2-sentence MCP brevity rule is enforced in AP-B1
-#   when the MCP adapter renders from the catalog.
+#   are ASCII, and non-exempt MCP docstrings stay <=2 sentences with no
+#   Args/Returns blocks (AP-B1: enforced now the adapter renders from the
+#   catalog).
 # DocID: "bl026-tool-catalog-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -28,6 +29,8 @@
 """Drift tests for the Tool Catalog -- one semantics, two channel projections."""
 
 from __future__ import annotations
+
+import re
 
 from Gepetto.EC.contracts.tool_catalog import (
     is_mcp_brevity_exempt,
@@ -80,3 +83,19 @@ class TestMcpText:
     def test_only_poll_is_brevity_exempt(self):
         exempt = [n for n in mcp_tool_names() if is_mcp_brevity_exempt(n)]
         assert exempt == ["access_poll"]
+
+    def test_non_exempt_docstrings_within_two_sentences(self):
+        for name in mcp_tool_names():
+            if is_mcp_brevity_exempt(name):
+                continue
+            doc = mcp_docstring(name)
+            sentences = [s for s in re.split(r"(?<=[.!?])\s+", doc.strip()) if s]
+            assert len(sentences) <= 2, (name, len(sentences), doc)
+
+    def test_non_exempt_docstrings_have_no_args_returns(self):
+        for name in mcp_tool_names():
+            if is_mcp_brevity_exempt(name):
+                continue
+            doc = mcp_docstring(name)
+            assert "Args:" not in doc, name
+            assert "Returns:" not in doc, name
