@@ -171,7 +171,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | AP-A5 | Read affordance: structured envelope metadata + generated continuation hint. |
 | AP-B1 | MCP docstrings render from the same catalog. |
 | AP-C1 | UI: stop discarding `errors[].message`; route into the existing `#chat-system-messages` surface (read-only). |
-| AP-A6 | LOC re-measure + refactor-follow decision; final consolidated checks. |
+| AP-A6 | LOC re-measure + refactor-follow decision; **read-cap coordination analysis (A5 IST)** — measure S1 read byte-cap vs worker `max_result_chars`, then park or spawn a follow-up WP (the fix is resource-budgeting, out of BL-026 scope); final consolidated checks. |
 | AP-* | Two-stage live smoke (section 9) + `--no-ff` branch close. |
 
 Reordering vs. v0.2: the catalog foundation (AP-A1) now precedes the path-wording and MCP work, so descriptions are touched once, not twice.
@@ -211,6 +211,7 @@ Plus the path case (relative + operator-absolute) and the AP-C1 degraded-resolve
 - **Adapter ergonomics/symmetry audit** — BL-069.
 - **Multi-prompt resolution/delivery** — BL-078.
 - **Operator override of remediation text (v0.4)** — YAGNI now; if ever built, only under the hard rules in §4.5 (no `outcome`/`terminal_scope` change, no retry language at `terminal_scope=task`, closed-taxonomy + drift-tested). Own BL.
+- **Line-coherent read bounding / read-cap coordination (A5 IST)** — the worker char-cut stacks on S1 line-truncation (AP-A5 D3b); coordinating the two caps (or bounding reads by whole lines) dissolves the stack but is resource-budgeting, not communication. AP-A6 measures + decides; the fix, if warranted, is its own WP outside BL-026.
 
 ---
 
