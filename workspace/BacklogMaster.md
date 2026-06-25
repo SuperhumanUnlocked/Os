@@ -97,7 +97,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-026 | System communication — inventory, consolidation + UI-editable prompt | EC | UI | FEAT | CROSS | L | READY | 2026-06-06 |
+| BL-026 | System communication — inventory + consolidation (worker/chat/MCP) | EC | UI | FEAT | CROSS | L | READY | 2026-06-25 |
 | BL-073 | Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel) | EC | UI | REF | CROSS | M | INSUFFICIENT | 2026-06-08 |
 
 ### Cluster C — Governance & Security
@@ -120,7 +120,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-001 | Epoptis: Observer subsystem (telemetry, audit, anomaly) | EPOPTIS | — | NEW | ARCH | XL | INSUFFICIENT | 2026-03-24 |
+| BL-001 | Epoptis: Observer subsystem (telemetry, audit, anomaly) | EPOPTIS | — | NEW | ARCH | XL | INSUFFICIENT | 2026-06-25 |
 | BL-014 | CORDIS rebuild (dialectical knowledge base) | CORDIS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-029 | Domain restructuring: EC Router→M2, Spark Agent→EC? | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
@@ -163,6 +163,29 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ## 3. Detail Cards
 
+### BL-001 — Epoptis: Observer subsystem (telemetry, audit, anomaly)
+
+**Type:** `NEW` | **Module:** `EPOPTIS` | **Scope:** `ARCH` | **Size:** `XL` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-25
+
+- **Vision:** The Epoptis Observer is the system's dynamic observation layer — telemetry, audit-event collection, anomaly surfacing across all domains. The full subsystem is XL and stays under-defined on purpose; grown one evidenced slice at a time, not designed top-down. Static self-inventory and the unified Epoptis event contract remain pending (cf. `Legacy_Patterns.md` → Deferred Epoptis Seed; Coding-Invariant #3 `NEEDS-EPOPTIS-CONTRACT`).
+
+**Slice 1 — Communication Observability (measure + UI), seeded from BL-026:**
+- **Goal:** Make system communication *measurable and transparent*, read-only. The operator sees in the UI which texts/tokens reach which model on which channel, per worker run/turn. No editing — free prompt adjustment is explicitly out (own deferred BL, see BL-026 Scope-Revision).
+- **Why here, not BL-026:** observation data has exactly one semantic owner — Epoptis (Coding-Invariant #2). Putting comms metrics under EC would be cross-domain shadow state.
+- **Domain split:**
+  - **EC emits** (instrumentation on the BL-026-consolidated surfaces): structured observability events — per turn, which named segments/sources were sent, token cost per segment, the tool-result signals actually projected to the model. Marked `NEEDS-EPOPTIS-CONTRACT` until the Epoptis event spec settles (Invariant #3, forward-looking).
+  - **Epoptis owns + stores** the observation records (owner of the persistent state).
+  - **UI displays read-only** (UI as Read-Only Consumer, Governance_Process).
+- **σ-Pivot:** no emission without a consumer in the same slice → EC-emit + minimal Epoptis store + UI panel ship together. That coupling *is* Slice 1; it does not attempt the full XL Observer.
+- **v1 observables (Triangle trims):** named comms segments per source per turn; token cost per segment (also unblocks BL-077's tool-schema token count); projected tool-result signals per turn; first transparency case — what reached the user vs. what the backend produced (the BL-064/BL-026 degraded `errors[].message` gap).
+- **Dependency:** **BL-026 Slice A (consolidation)** — instrumentation needs single-source, named segments first. Sequence: BL-026 (A+B) → BL-001 Slice 1. Same Sammel-Branch vs. separate = branch hygiene, decided later, not an architecture question.
+- **Triangle-Pflicht:** JA (ARCH; cross-domain EC↔Epoptis boundary; first Epoptis event contract). Concept decides: event shape / `NEEDS-EPOPTIS-CONTRACT` resolution, Epoptis store form, UI panel scope.
+- **Boundary (Slice 1 NOT in scope):** anomaly detection, health probes, distributed-tracing backend (Jaeger/Tempo — cf. BL-063), log aggregation, the static self-inventory layer. These stay the un-sliced XL remainder.
+
+- **Why INSUFFICIENT:** the XL subsystem as a whole has no concept; only Slice 1 is scope-able, and it reaches READY after BL-026 Slice A closes (its data source). Other slices stay IDEA-level until evidenced.
+
+---
+
 ### BL-019 — Phi-4-reasoning-plus: vLLM model handle + reasoning timeout
 
 **Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
@@ -198,23 +221,26 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-026 — System communication — inventory, consolidation + UI-editable prompt
+### BL-026 — System communication — inventory + consolidation (worker/chat/MCP)
 
-**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-06-06
+**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-06-25
 
-- **Goal:** Transparency, efficiency, and flexibility in system communication. Inventory, consolidate, and optimize all system texts and tool messages sent to LLMs — cloud AI via MCP, and local LLMs via the chat and worker paths — then expose the worker system prompt as a governed, UI-editable surface.
-- **Constraint (Triangle 2026-04-12):** Only context *additions* to the system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives. Drives the layered target structure: MK-core (governed, operator-immutable) + operator additions (UI-editable, append-only) + runtime injection (workspace_root etc.) + the structured tool-result protocol.
+- **Goal:** Transparency and efficiency in system communication. Inventory, consolidate, and optimize all system texts and tool messages sent to LLMs — cloud AI via MCP, and local LLMs via the chat and worker paths. **Scope-Revision (2026-06-25):** measure + consolidate only — the UI-editable prompt surface is removed from this BL (see Scope-Revision note below).
+- **Constraint (Triangle 2026-04-12):** Only context *additions* to the system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives. Drives the layered target structure: MK-core (governed, operator-immutable) + operator additions (UI-editable, append-only) + runtime injection (workspace_root etc.) + the structured tool-result protocol. **Note (2026-06-25):** the *operator-additions (UI-editable)* layer is deferred (see Scope-Revision); the rest of the layered structure (MK-core immutable + runtime injection + tool-result protocol) still governs the Slice-A consolidation.
+
+**Scope-Revision (2026-06-25, decided with operator):** BL-026 = **measure + consolidate only**. Two parts move out of this BL:
+- **Observability (measure communication + transparent, read-only UI display)** → first concrete slice of **BL-001** (Epoptis Observer). Observation data is owned by the Epoptis domain (Coding-Invariant #2, Semantic Ownership); keeping it under EC would be cross-domain shadow state. Slice A here provides the named, single-source comms surfaces that BL-001 instruments — **EC emits, Epoptis owns + stores, UI displays read-only**. See BL-001 card → Slice 1.
+- **Free / UI-editable prompt adjustment** → **deferred** to a future, separately-designed BL. Operator stance: free edits are too dangerous to ship without a dedicated design discussion (Triangle / operator). The 2026-04-12 additions-only Constraint governs *that* future BL; until then the worker prompt stays governed-yaml + M2-restart only.
 
 **AP breakdown:**
 - **AP0** — Open branch `feature/bl-026`.
 - **AP1** — Inventory (read-only): MCP channel to cloud AI — all system/tool texts the cloud model receives.
 - **AP2** — Inventory (read-only): chat channel S2 Router → local LLM.
-- **AP3** — Inventory (read-only): worker channel M2→S5→vLLM (incl. S1 tool-result texts relayed by the worker).
-- **AP4** — Concept (**Triangle**): consolidated, layered, compressed communication structure; a separate track per channel; compression validated against smoke behaviour, not terseness (small local models need explicit scaffolding).
-- **AP5** — Implementation (fan-out): AP5a authorship consolidation (move hardcoded strings out of `worker_loop.py` into the governed bundle); AP5b cache-invalidation / reload; further sub-APs per concept.
-- **AP6** — UI implementation (additions-only, governed surface).
-- **AP7** — Smoke (M2 restart + re-smoke, all channels).
-- **AP8** — Merge (`--no-ff`, branch close).
+- **AP3** — Inventory (read-only): worker channel M2→S5→vLLM (incl. S1 tool-result texts relayed by the worker). **Done** — see Mini-IST (2026-06-25) below.
+- **AP4** — Concept (**Triangle**): consolidated, layered, compressed communication structure; a separate track per channel; compression validated against smoke behaviour, not terseness (small local models need explicit scaffolding). One path-policy decided + propagated across all authorship sites; the undocumented tool-result protocol documented in the prompt.
+- **AP5** — Implementation (fan-out): AP5a authorship consolidation (move hardcoded strings out of `worker_loop.py` into the governed bundle); further sub-APs per concept.
+- **AP6** — Smoke (M2 restart + re-smoke, all channels).
+- **AP7** — Merge (`--no-ff`, branch close).
 
 **Findings — worker channel (S5), from BL-060 live analysis:**
 - **System message** = `bootstrap.system_prompt`, sourced live from `MK/policies/worker_instructions.yaml` (`worker_instructions.system_prompt`) — NOT the worker default. Loaded once at M2 startup (`lifespan`), cached in `app.state`; mapped to the bootstrap by `M2/flow/execution_router.py`; injected as `messages[0]` by `worker_loop.py`. Sent to S5 once per `/run`, re-sent to the LLM every turn.
@@ -228,8 +254,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Cross-cutting findings:**
 - **Undocumented protocol:** `retryable` and the whole tool-result protocol (`status`/`error_type`) are explained to the model NOWHERE — verified workspace-wide (1446 files). Lives only in code + tests. Any prose compression (e.g. shortening reject texts) must first document the protocol in the prompt, or it removes the model's only signal. **The protocol itself is typed in BL-075** — BL-026 documents the resulting stable protocol in the prompt, which is why BL-075 runs first.
-- **Authorship fragmentation:** local-LLM system text originates from ≥3 places — the governed yaml, hardcoded strings in `worker_loop.py`, and the tool schemas. Only the yaml is governed/editable; the hardcoded strings are invisible to governance and to any future UI. Consolidation (AP5a) is a prerequisite for the UI (AP6).
-- **Cache lifecycle:** the yaml is loaded once at M2 startup with no per-request reload → edits require an M2 restart. UI live-editability (AP6) must solve reload + cache invalidation (AP5b).
+- **Authorship fragmentation:** local-LLM system text originates from ≥3 places — the governed yaml, hardcoded strings in `worker_loop.py`, and the tool schemas. Only the yaml is governed/editable; the hardcoded strings are invisible to governance and to any future UI. Consolidation (AP5a) is the prerequisite for clean observability emission (BL-001 Slice 1).
+- **Cache lifecycle:** the yaml is loaded once at M2 startup with no per-request reload → edits require an M2 restart. Relevant only to the deferred editable BL (reload + cache invalidation move there); measure-only / consolidation does not need it.
 
 **Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
 
