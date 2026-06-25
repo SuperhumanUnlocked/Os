@@ -1,13 +1,16 @@
 # BL-026 — System Communication Consolidation
 
-**Status:** APPROVED 2026-06-25 (Triangle: ChatGPT + Gemini, both Go-with-amendments; amendments integrated) · **Branch:** `feature/bl-026` · **Lifecycle:** Step 6 (Execute)
-**Scope:** worker channel heal (A) + MCP/chat inventory & single-source (B) + read-only degraded-error visibility (C). Deferred: editable prompt, observability (BL-001), adapter ergonomics audit (BL-069), multi-prompt resolution (BL-078).
+**Concept v0.3 — Triangle-amended (chat artifact, NOT persisted to repo until final approval)**
+**Date:** 2026-06-25 · **Branch (planned):** `feature/bl-026` · **Lifecycle:** Step 4 (Triangle feedback integrated → re-review / approve)
+**Scope:** worker channel heal (A) + MCP/chat inventory & single-source (B) + read-only degraded-error visibility (C). Deferred: editable prompt, observability (BL-001), adapter ergonomics audit (BL-069).
+
+**v0.3 delta vs. v0.2:** integrates ChatGPT + Gemini review. Both voted **Go, with amendments**; the amendments are folded in below. Key changes: (1) contract vs. governed-prose ownership split, (2) a neutral `tool_catalog` leaf with two renderers instead of deriving descriptions from HTTP endpoints, (3) reordered APs (single-source foundation first), (4) YAML startup validation, (5) drift tests, (6) two-stage smoke gate, (7) AP-C1 folds the BL-064 degraded-error visibility in (read-only, reuses an existing UI surface).
 
 ---
 
 ## 1. Context & Scope
 
-BL-026 is *measure + consolidate only*. Governing boundary: **read-only making existing system communication visible = in BL-026; mutating prompts or measuring for Epoptis = out.** AP-C1 (surface an error the system already produces but currently discards) is in; the editable-prompt surface (deferred BL) and observability (BL-001) are out.
+BL-026 is *measure + consolidate only*. The governing boundary, sharpened with the operator: **read-only making existing system communication visible = in BL-026; mutating prompts or measuring for Epoptis = out.** That is why AP-C1 (surface an error the system already produces but currently discards) belongs here, while the editable-prompt surface (deferred BL) and observability (BL-001) do not.
 
 ---
 
@@ -28,14 +31,14 @@ BL-026 is *measure + consolidate only*. Governing boundary: **read-only making e
 
 ## 2C. IST — UI degraded-error visibility (verified 2026-06-25, for AP-C1)
 
-- A system-message surface already exists: `chat-view-renderer.js` `#chat-system-messages` (ephemeral, max 5, FIFO) + `showSystemMessage`. `chat-view.js` `handleStatusChange` already emits lifecycle messages there, including `Error: {last_error}` and `Spark runtime READY`.
-- The BL-064 gap is a **different stream**: `/resolve-preview` returns `errors[{code, message}]`, but `heavy-client.js` discards the typed `errors[]` (hardcoded `warnings: []`) before any renderer sees it; `runtime-launch-renderer.js` shows only a boolean badge. The concrete cause never reaches a `last_error`-like field the existing surface could pick up — dropped one layer too early.
+- A system-message surface already exists: `chat-view-renderer.js` `#chat-system-messages` (ephemeral, max 5, FIFO) + `showSystemMessage`. `chat-view.js` `handleStatusChange` already emits lifecycle messages there, including `❌ Error: {last_error}` and `✅ Spark runtime READY`.
+- The BL-064 gap is a **different stream**: `/resolve-preview` returns `errors[{code, message}]`, but `heavy-client.js` discards the typed `errors[]` (hardcoded `warnings: []`) before any renderer sees it; `runtime-launch-renderer.js` shows only a boolean badge. The concrete cause never reaches a `last_error`-like field the existing surface could pick up — it is dropped one layer too early.
 
 ---
 
 ## 3. The disease and the cure (one sentence)
 
-Authorship fragmentation (finding 2) is the single root: it produces the path contradiction (1), is why the protocol has no governed home (3); the read affordance (4) and the discarded degraded-error (2C) are adjacent projection/transport drops on the same theme — system communication authored or thrown away in the wrong place. One semantic source per surface + documented protocol + projections that survive truncation cure all of it.
+Authorship fragmentation (finding 2) is the single root: it produces the path contradiction (1), is why the protocol has no governed home (3); the read affordance (4) and the discarded degraded-error (2C) are adjacent projection/transport drops on the same theme — system communication that is authored or thrown away in the wrong place. One semantic source per surface + documented protocol + projections that survive truncation cure all of it.
 
 ---
 
@@ -51,7 +54,7 @@ Authorship fragmentation (finding 2) is the single root: it produces the path co
 | `EC/.../contracts/tool_failure_contract.py` (exists, BL-075/076) | **EC Contract** | field names, enums, `failure_class`, `terminal_scope`, retry semantics, envelope shape |
 | `EC/file_service/contracts/tool_catalog.py` (**new leaf**) | **EC Contract** | tool semantics, parameter descriptions, path-policy phrasing, read/write/destructive hints, worker rendering, MCP rendering |
 
-Keeps MK = policy/prose, EC = contract — aligned with the Target Architecture (MK defines, M² enforces, EC executes). The YAML never owns machine-relevant protocol *shape*; it only explains it in prose.
+This keeps MK = policy/prose, EC = contract — aligned with the Target Architecture (MK defines, M² enforces, EC executes). The YAML never owns machine-relevant protocol *shape*; it only explains it in prose.
 
 ### 4.2 Neutral `tool_catalog` leaf — one semantics, two renderers
 
@@ -63,7 +66,7 @@ Keeps MK = policy/prose, EC = contract — aligned with the Target Architecture 
 
 ### 4.3 Path policy (precise model rule)
 
-**Canonical:** workspace-relative, with operator-absolute passthrough; S1 stays tolerant (behavior-preserving). The model rule, narrowed against self-synthesis:
+**Canonical (Triangle-confirmed):** workspace-relative, with operator-absolute passthrough; S1 stays tolerant (behavior-preserving). The model rule, narrowed against self-synthesis:
 
 > Use workspace-relative paths for all paths discovered through tools or created by you. If the operator explicitly provides an absolute path in the task, pass that exact path unchanged. Do not synthesize absolute paths from the workspace root. S1 validates that every path remains inside the workspace.
 
@@ -89,7 +92,7 @@ Move the **wording** out of literals into the governed bundle; the **shape** (en
 
 ### 4.8 YAML startup validation
 
-When the bundle gains sub-keys (`path_policy`, `tool_protocol`, `read_affordance`, `messages`), M2's startup load validates: required keys present, fallbacks defined, no empty critical strings, optional `schema`/`version` field. Missing/empty → **fail-fast or defined fallback**, never silent degradation.
+When the bundle gains sub-keys (`path_policy`, `tool_protocol`, `read_affordance`, `messages`), M2's startup load validates: required keys present, fallbacks defined, no empty critical strings, optional `schema`/`version` field. Missing/empty → **fail-fast or defined fallback**, never silent degradation (otherwise hardcode-fragility just becomes config-fragility).
 
 ---
 
@@ -97,11 +100,11 @@ When the bundle gains sub-keys (`path_policy`, `tool_protocol`, `read_affordance
 
 | Q | Decision |
 |---|----------|
-| Q1 Path policy | Relative-canonical + operator-absolute-passthrough, S1 tolerant. No backend reject in this BL. |
-| Q2 Governed source shape | New governed sub-keys, clearly separated from persona/normative block; **prose only**, never contract shape. |
-| Q3 Read affordance | Both structured fields + a hint generated from them; hint is not a second truth. |
-| Q4 `worker_loop.py` | String/projection extraction only (the cure, not refactor); re-measure at close; if still >1000, a separate refactor WP — no exception to the master.md rule. |
-| Q5 Tool-description single-source | Yes, in this BL, via the neutral `tool_catalog` leaf (not HTTP-endpoint-derived). Deeper ergonomics/symmetry audit stays BL-069. |
+| Q1 Path policy | **Relative-canonical + operator-absolute-passthrough, S1 tolerant.** No backend reject in this BL. |
+| Q2 Governed source shape | **New governed sub-keys** in the YAML, clearly separated from persona/normative block; **prose only**, never contract shape. |
+| Q3 Read affordance | **Both** structured fields + a hint generated from them; hint is not a second truth. |
+| Q4 `worker_loop.py` | **String/projection extraction only** (it is the cure, not refactor); re-measure at close; if still >1000, a separate refactor WP — no exception to the master.md rule. |
+| Q5 Tool-description single-source | **Yes, in this BL**, via the neutral `tool_catalog` leaf (not HTTP-endpoint-derived). Deeper ergonomics/symmetry audit stays BL-069. |
 
 The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved in favour of the neutral leaf.
 
@@ -112,7 +115,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | File | Change |
 |------|--------|
 | **NEW** `Gepetto/EC/file_service/contracts/tool_catalog.py` | Neutral tool semantics + worker renderer + MCP renderer. |
-| `Gepetto/MK/policies/worker_instructions.yaml` | New governed sub-keys (prose only); absorbs workspace block + reject/remediation wording; separated from persona block. MK approval (Mirko). |
+| `Gepetto/MK/policies/worker_instructions.yaml` | New governed sub-keys (prose only); absorbs workspace block + reject/remediation wording; separated from persona block. **MK approval (Mirko).** |
 | `Gepetto/EC/workerbee/tool_schema.py` | Worker descriptions = catalog worker renderer (no independent wording). |
 | `Gepetto/EC/file_service/adapters/mcp_adapter.py` | MCP docstrings = catalog MCP renderer (≤2 sentences, ASCII). |
 | `Gepetto/EC/workerbee/worker_loop.py` | Workspace block + reject wording from bundle; read metadata lifted into envelope + projected; reads catalog. |
@@ -125,22 +128,22 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 
 ## 7. Dependencies
 
-- **BL-075** typed taxonomy — live; protocol vocabulary stable.
-- **BL-069** — single-sourcing the descriptions here overlaps BL-069's symmetry concern; this BL does the *structure*, BL-069 keeps the *ergonomics/symmetry audit*.
+- **BL-075** typed taxonomy — live; the protocol vocabulary is stable.
+- **BL-069** — single-sourcing the descriptions here overlaps BL-069's symmetry concern; this BL does the *structure*, BL-069 keeps the *ergonomics/symmetry audit* (missing commands, token efficiency).
 - **Downstream:** BL-001 Slice 1 (observability) consumes the named single-source surfaces; BL-077 (token guard) gated on BL-026 closure; BL-078 (multi-prompt resolution) builds on the consolidated source.
 
 ---
 
 ## 8. Risks & Fallback
 
-- YAML as contract dumping ground → ownership split (4.1).
-- Adapter as semantic parent → neutral `tool_catalog` leaf (4.2).
-- Over-compression breaks small models → validate against live smoke, not byte count; worker renderer stays verbose.
-- Path self-synthesis → narrowed rule (4.3).
-- Silent config degradation → startup validation (4.8) fails fast.
-- Governed-surface change → YAML edits need Mirko's MK approval.
-- LOC → re-measure at close; separate refactor WP if still >1000.
-- Fallback: YAML is the load-once governed source; `tool_catalog` is additive; reverts are contained diffs; full `venv`/branch isolation per AP.
+- **YAML as contract dumping ground** → mitigated by the 4.1 ownership split (prose-only in YAML).
+- **Adapter as semantic parent** → mitigated by the neutral `tool_catalog` leaf (4.2).
+- **Over-compression** breaks small models → validate against live smoke, not byte count; worker renderer stays verbose.
+- **Path self-synthesis** → the narrowed rule (4.3) forbids building absolute paths from the root.
+- **Silent config degradation** → startup validation (4.8) fails fast.
+- **Governed-surface change** → YAML edits need Mirko's MK approval.
+- **LOC** → re-measure at close; separate refactor WP if still >1000.
+- **Fallback:** YAML is the load-once governed source; `tool_catalog` is an additive leaf; reverts are contained diffs; full `venv`/branch isolation per AP.
 
 ---
 
@@ -149,7 +152,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | AP | Step |
 |----|------|
 | AP-A0 | Open branch. |
-| AP-A1 | Create neutral `tool_catalog` leaf (structure + both renderers), **no semantic change yet** — single-source foundation laid before it is consumed. |
+| AP-A1 | Create neutral `tool_catalog` leaf (structure + both renderers), **no semantic change yet** — the single-source foundation laid before it is consumed. |
 | AP-A2 | Path policy → YAML prose + catalog phrasing; reconcile worker block + tool descriptions to the one rule. |
 | AP-A3 | Protocol legend → YAML, from the BL-075 contract. |
 | AP-A4 | Reject/envelope **wording** → governed bundle; **shape** stays contract code. |
@@ -157,9 +160,9 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | AP-B1 | MCP docstrings render from the same catalog. |
 | AP-C1 | UI: stop discarding `errors[].message`; route into the existing `#chat-system-messages` surface (read-only). |
 | AP-A6 | LOC re-measure + refactor-follow decision; final consolidated checks. |
-| AP-* | Two-stage live smoke (section 10) + `--no-ff` branch close. |
+| AP-* | Two-stage live smoke (section 9) + `--no-ff` branch close. |
 
-The catalog foundation (AP-A1) precedes path-wording and MCP work, so descriptions are touched once, not twice.
+Reordering vs. v0.2: the catalog foundation (AP-A1) now precedes the path-wording and MCP work, so descriptions are touched once, not twice.
 
 ---
 
@@ -179,15 +182,22 @@ The catalog foundation (AP-A1) precedes path-wording and MCP work, so descriptio
 
 **Two-stage merge smoke** ("Tests grün ≠ Live grün"):
 1. **Deterministic:** the tool projection contains `lines_returned`, `total_lines`, `truncated`, `next_start_line` (or equivalent) — proves the contract.
-2. **Emergent:** the model is asked to report exactly which range it read and how it would continue — proves the model can act on it.
+2. **Emergent:** the model is asked to report exactly which range it read and how it would continue — proves the model can act on it. (Separates "contract broken" from "model having an off day".)
 Plus the path case (relative + operator-absolute) and the AP-C1 degraded-resolve-preview showing the real message (UI is pytest-blind → live smoke is its only proof).
 
 ---
 
 ## 11. Deferred / out of scope
 
-- **S1 strict-relative with clean reject** — parked note (long-term grey zone of "tolerated absolute"). No BL now; raise only on concrete need.
-- **Editable / UI-mutable prompts** — deferred BL.
+- **S1 strict-relative with clean reject** — parked note (both partners flagged the long-term grey zone of "tolerated absolute"). No BL now; raise only on concrete need.
+- **Editable / UI-mutable prompts** — deferred BL (dangerous; own design).
 - **Observability** — BL-001 Slice 1.
 - **Adapter ergonomics/symmetry audit** — BL-069.
 - **Multi-prompt resolution/delivery** — BL-078.
+
+---
+
+## 12. Handoff / open
+
+- All five review questions are resolved (section 5). No blocking decision remains; AP-C1's open bridge is an in-AP detail, not a gate.
+- Triangle-Pflicht satisfied: this v0.3 is the amended AP4 artifact. Recommend a short re-confirmation pass (the amendments are substantial) before persisting to repo + updating the BL-026 card (which then gains AP-C1 and the ownership split).
