@@ -184,15 +184,8 @@ def execute_tool_call(
     try:
         resp = httpx.post(url, json=body, headers=headers, timeout=TOOL_REQUEST_TIMEOUT)
         if resp.status_code == 200:
-            raw_str = resp.text
-            original_chars = len(raw_str)
-            truncated = original_chars > max_result_chars
-            envelope = make_success_envelope(
-                trace_ref=trace_ref,
-                data=raw_str,
-                original_chars=original_chars,
-                truncated=truncated,
-                max_chars=max_result_chars,
+            envelope = _success_envelope_from_200(
+                resp.text, tool_name, trace_ref, max_result_chars,
             )
             return _envelope_to_result(envelope)
         elif resp.status_code == 202:
@@ -287,6 +280,12 @@ def _envelope_to_result(envelope) -> dict[str, Any]:
         d["processing_stage"] = envelope.processing_stage
         d["original_chars"] = envelope.original_chars
         d["delivered_chars"] = envelope.delivered_chars
+        if envelope.lines_returned is not None:
+            d["lines_returned"] = envelope.lines_returned
+            d["total_lines"] = envelope.total_lines
+            d["line_truncated"] = envelope.line_truncated
+            d["continuation_hint"] = envelope.continuation_hint
+            d["content_char_truncated"] = envelope.content_char_truncated
     if envelope.error_type:
         d["error_type"] = envelope.error_type
     if envelope.message:
@@ -380,6 +379,81 @@ def _lean_error_message(message: str | None) -> str | None:
     return f"{prefix}{json.dumps(cleaned, ensure_ascii=False)}"
 
 
+# Single-file read tools: the affordance below lifts S1 line metadata only for
+# these. A renamed/new read tool simply falls back to the whole-body path until
+# added here (degraded, never misread) -- the shape check is the real guard.
+_SINGLE_READ_TOOLS = frozenset({
+    "access_read", "access_read_preview", "access_read_range", "access_read_tail",
+})
+
+
+def _is_single_read_result(payload: object) -> bool:
+    """True for a single-file read body: content + line metadata at top level.
+    Shape, not name -- paired with a tool-name guard at the call site so a
+    field-name collision in another tool's body cannot be read as a file."""
+    return (
+        isinstance(payload, dict)
+        and isinstance(payload.get("content"), str)
+        and isinstance(payload.get("lines_returned"), int)
+        and isinstance(payload.get("total_lines"), int)
+        and isinstance(payload.get("truncated"), bool)
+    )
+
+
+def _success_envelope_from_200(
+    body_text: str,
+    tool_name: str,
+    trace_ref: str,
+    max_result_chars: int,
+):
+    """Build a success envelope from an S1 200 body, parsing BEFORE truncation.
+    Single-file reads project their content as model data with line metadata
+    lifted to envelope fields (so a char cut cannot eat the continuation info);
+    other JSON has the governance wrapper stripped before the cut (a truncated
+    JSON can no longer be stripped at projection time)."""
+    try:
+        payload = json.loads(body_text)
+    except (json.JSONDecodeError, ValueError):
+        payload = None
+
+    if tool_name in _SINGLE_READ_TOOLS and _is_single_read_result(payload):
+        content = payload["content"]
+        original_chars = len(content)
+        char_cut = original_chars > max_result_chars
+        # S1's per-mode continuation marker is accurate only if the worker did
+        # not further char-cut the shown content; otherwise it would promise
+        # lines the model never saw, so report the worker's own cut instead.
+        if char_cut:
+            hint = (
+                "Shown content was further truncated to fit the result limit; "
+                "read a smaller line range to see the rest."
+            )
+        else:
+            hint = payload.get("truncation_marker")
+        return make_success_envelope(
+            trace_ref=trace_ref,
+            data=content,
+            original_chars=original_chars,
+            truncated=char_cut,
+            max_chars=max_result_chars,
+            lines_returned=payload["lines_returned"],
+            total_lines=payload["total_lines"],
+            line_truncated=payload["truncated"],
+            continuation_hint=hint,
+            content_char_truncated=char_cut,
+        )
+
+    data = _strip_governance_fields(body_text) if isinstance(payload, dict) else body_text
+    original_chars = len(data)
+    return make_success_envelope(
+        trace_ref=trace_ref,
+        data=data,
+        original_chars=original_chars,
+        truncated=original_chars > max_result_chars,
+        max_chars=max_result_chars,
+    )
+
+
 def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     """Lean projection of a tool result for the LLM messages array. The model
     sees only decision-relevant fields: status, payload (success), and a compact
@@ -390,6 +464,12 @@ def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     lean: dict[str, Any] = {"status": status}
     if "data" in result:
         lean["data"] = _strip_governance_fields(result["data"])
+    for _read_field in (
+        "lines_returned", "total_lines", "line_truncated",
+        "continuation_hint", "content_char_truncated",
+    ):
+        if result.get(_read_field) is not None:
+            lean[_read_field] = result[_read_field]
     if "error_type" in result:
         lean["error_type"] = result["error_type"]
     if "message" in result:
