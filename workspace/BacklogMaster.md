@@ -97,7 +97,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-026 | System communication — inventory + consolidation (worker/chat/MCP) | EC | UI | FEAT | CROSS | L | READY | 2026-06-25 |
 | BL-073 | Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel) | EC | UI | REF | CROSS | M | INSUFFICIENT | 2026-06-08 |
 
 ### Cluster C — Governance & Security
@@ -219,57 +218,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
 
 - **Why INSUFFICIENT:** Need cross-check Registry DB + profile scripts against container images.
-
----
-
-### BL-026 — System communication — inventory + consolidation (worker/chat/MCP)
-
-**Type:** `FEAT` | **Maturity:** `READY` | **Last verified:** 2026-06-25
-
-**APPROVED 2026-06-25 (Triangle: ChatGPT + Gemini) — in execution on `feature/bl-026`.** Concept = SSOT for design + AP plan: `workspace/BL-026_System_Communication_Consolidation_Concept.md`.
-
-- **Goal:** Transparency and efficiency in system communication. Inventory, consolidate, and optimize all system texts and tool messages sent to LLMs — cloud AI via MCP, and local LLMs via the chat and worker paths. **Scope-Revision (2026-06-25):** measure + consolidate only — the UI-editable prompt surface is removed from this BL (see Scope-Revision note below).
-- **Constraint (Triangle 2026-04-12):** Only context *additions* to the system prompt, never MK-core-prompt replacement. Operator must not bypass `worker_governance.yaml` security directives. Drives the layered target structure: MK-core (governed, operator-immutable) + operator additions (UI-editable, append-only) + runtime injection (workspace_root etc.) + the structured tool-result protocol. **Note (2026-06-25):** the *operator-additions (UI-editable)* layer is deferred (see Scope-Revision); the rest of the layered structure (MK-core immutable + runtime injection + tool-result protocol) still governs the Slice-A consolidation.
-
-**Scope-Revision (2026-06-25, decided with operator):** BL-026 = **measure + consolidate only**. Two parts move out of this BL:
-- **Observability (measure communication + transparent, read-only UI display)** → first concrete slice of **BL-001** (Epoptis Observer). Observation data is owned by the Epoptis domain (Coding-Invariant #2, Semantic Ownership); keeping it under EC would be cross-domain shadow state. Slice A here provides the named, single-source comms surfaces that BL-001 instruments — **EC emits, Epoptis owns + stores, UI displays read-only**. See BL-001 card → Slice 1.
-- **Free / UI-editable prompt adjustment** → **deferred** to a future, separately-designed BL. Operator stance: free edits are too dangerous to ship without a dedicated design discussion (Triangle / operator). The 2026-04-12 additions-only Constraint governs *that* future BL; until then the worker prompt stays governed-yaml + M2-restart only.
-
-**AP breakdown:** approved concept is SSOT — `workspace/BL-026_System_Communication_Consolidation_Concept.md` §9 (APs A0–A6 + B1 + C1). Headline decisions: contract-vs-prose ownership split (YAML = prose, EC contract = shape); new neutral `tool_catalog` leaf — one semantics, two renderers (worker + MCP); path policy relative-canonical + operator-absolute-passthrough (no self-synthesis from root); read-affordance = structured envelope fields + generated hint; **AP-C1** surfaces the BL-064 degraded-error read-only in the existing chat `#chat-system-messages` area. Card kept thin to avoid drift with the concept.
-
-**Findings — worker channel (S5), from BL-060 live analysis:**
-- **System message** = `bootstrap.system_prompt`, sourced live from `MK/policies/worker_instructions.yaml` (`worker_instructions.system_prompt`) — NOT the worker default. Loaded once at M2 startup (`lifespan`), cached in `app.state`; mapped to the bootstrap by `M2/flow/execution_router.py`; injected as `messages[0]` by `worker_loop.py`. Sent to S5 once per `/run`, re-sent to the LLM every turn.
-- **User-turn prefix** (`pre_task_context`) = `worker_instructions.codebase_overview` (same yaml).
-- **Inline workspace-rules block** — HARDCODED in `worker_loop.py` (workspace root / paths relative / no absolute paths). Second authorship location, not in the yaml.
-- **Tool schemas** — via `format_openai_tools`, delivered through the OpenAI `tools` param (not prompt text).
-- **Per-tool-result projection** — `_llm_tool_content`: `status`, `data`/`message`, `error_type`, structured `retryable`. Per turn.
-- **Reject messages** — `_REJECT_MESSAGES` + `_reject_message` (4 reasons). HARDCODED.
-- **Error compaction** — `_lean_error_message`: relays the S1 deny/error reason to the LLM (strips the governance wrapper).
-- **Result envelopes** — `result_envelope.py` (rejected/error) + the worker poll fail-fast server-error envelope. HARDCODED strings.
-
-**Cross-cutting findings:**
-- **Undocumented protocol:** `retryable` and the whole tool-result protocol (`status`/`error_type`) are explained to the model NOWHERE — verified workspace-wide (1446 files). Lives only in code + tests. Any prose compression (e.g. shortening reject texts) must first document the protocol in the prompt, or it removes the model's only signal. **The protocol itself is typed in BL-075** — BL-026 documents the resulting stable protocol in the prompt, which is why BL-075 runs first.
-- **Authorship fragmentation:** local-LLM system text originates from ≥3 places — the governed yaml, hardcoded strings in `worker_loop.py`, and the tool schemas. Only the yaml is governed/editable; the hardcoded strings are invisible to governance and to any future UI. Consolidation (AP5a) is the prerequisite for clean observability emission (BL-001 Slice 1).
-- **Cache lifecycle:** the yaml is loaded once at M2 startup with no per-request reload → edits require an M2 restart. Relevant only to the deferred editable BL (reload + cache invalidation move there); measure-only / consolidation does not need it.
-
-**Not yet inventoried:** the MCP channel (AP1) and the chat/S2 channel (AP2) — no verified findings yet; these are the content of their respective APs.
-
-**Strang 2 ausgegliedert → BL-075 (2026-06-19):** Der typisierte Tool-Result-Vertrag (`outcome`/`failure_class`/`terminal_scope`/`retry`/`remediation`), der Single-Anti-Corruption-Decode-Layer, die governed Loop-Control gegen den BL-060-Befund-2-Burn und die typisierten Audit-Events sind nach **BL-075** ausgegliedert. BL-075 läuft **vor** BL-026, weil dessen Protokoll-Dokumentation im Prompt und die Reject-/Error-Text-Konsolidierung (AP5a) die dort definierte Fehlerklassen-Taxonomie + `terminal_scope` erben. Der Vertrag selbst (`routed_results.py`) existiert bereits (BL-070/071/072); BL-075 erweitert ihn. — In den Worker-Findings oben gehören `_llm_tool_content`, `_lean_error_message`, die Result-Envelopes und die Reject-*Taxonomie* zu BL-075; der Reject-*Wortlaut* und die Prompt-Texte bleiben BL-026.
-
-- **Andock BL-064 (2026-06-23, aus BL-064 AP-4 IST):** Der `/resolve-preview`-degraded-Pfad (S2) liefert `errors[{code: AGENT_DOWN|AGENT_ERROR, message}]`, aber die UI (`runtime-launch-renderer.js`) rendert nur ein generisches „⚠️ Agent Down“-Badge aus dem `agent_down`-Flag — die `errors[].message` (die konkrete Fehlerursache) erreicht den Nutzer nicht. Reiner UI-Wortlaut/Comms-Gap (kein Vertrags-/Status-Problem; das Backend ist seit BL-064 AP-4 typisiert + korrekt). Passt in die BL-026-Surface „welche System-/Fehler-Texte erreichen wen“.
-
-- **Andock Worker-Contract-Fix (2026-06-24):** Drei Worker-Comms-Surfaces aus dem Fix — voller IST in `workspace/Finished/BL-064_Contract_Fix_Concept.md` (Closure-Note „Seed für BL-026"). (i) **Pfad-Guidance-Widerspruch & faktisch falsche Schema-Beschreibungen:** `worker_instructions.yaml` („absolute durchreichen") vs. alle 7 Tool-`path`-Beschreibungen („Relative path") vs. invalid_path-Remediation — Live-Smoke beweist, der Endpoint akzeptiert absolut; *eine* Pfad-Policy entscheiden + über Instructions/Beschreibungen/Remediation propagieren (gleiche Krankheit wie der Schema-Param-Fix, eine Schicht höher). (ii) **Read-Affordance:** Modell las 80/410 Zeilen und fasste aus dem Kopf zusammen; prüfen, ob Trunkierung/`total_lines` die Modell-Sicht erreicht; Read-Tool-Beschreibungen schärfen. (iii) **422-Recovery-Remediation** ist verdrahtet (erreicht das Modell), emergenter Self-Correct nur live-unbewiesen — billiger Loop-Integrationstest möglich.
-
-- **Mini-IST (2026-06-25, live gegen `master`, HEAD = bl-064-Merge) — verifiziert + verschärft die beiden Andocks oben.** Der Contract-Fix hat die Text-/Policy-Ebene erwartungsgemäß NICHT berührt; alle Comms-Surfaces bestehen unverändert auf master.
-  1. **Pfad-Widerspruch dreifach (live):** `worker_instructions.yaml` system_prompt trägt BEIDES — „pass absolute exactly … faithfully" UND „all paths relative to workspace root"; `worker_loop.py` L915–918 injiziert hardcodiert „relative … no absolute"; alle 7 `path`-Beschreibungen in `tool_schema.py` sagen „Relative path". Smoke beweist: Endpoint akzeptiert absolut → mind. eine Beschreibung faktisch falsch. Eine Policy entscheiden, über alle drei Orte propagieren.
-  2. **Authorship-Fragmentierung (live, ≥4 Orte):** governed YAML · hardcodierter `workspace_info` (`worker_loop.py` L915) · `tool_schema.py`-Beschreibungen · `_REJECT_MESSAGES` (`worker_loop.py` L412). Nur die YAML governed. Wurzel von #1 → Konsolidierung heilt beides strukturell.
-  3. **Protokoll undokumentiert (live):** `_llm_tool_content` (`worker_loop.py` L383) projiziert `retryable`/`outcome`/`failure_class`/`terminal_scope`/`remediation` ans Modell; die YAML erklärt keines davon. Signale ohne Legende.
-  4. **Read-Affordance — Mechanismus gefunden (teil-verifiziert):** `_llm_tool_content` reicht dem Modell nur `data` (governance-gestrippt) + status-Felder; `total_lines`/`truncated`/`truncation_marker` liegen auf Envelope-Top-Level, NICHT in `data` (MCP-Adapter-Shape bestätigt). Verdacht: HTTP-Worker-Pfad shapet gleich → Projektion droppt sie → Modell sieht nicht, dass es 80/410 Zeilen las. Offene AP-Sub-Frage: trägt `data` auf dem HTTP-Read-Pfad `total_lines`?
-  5. **degraded `errors[].message`-Gap — VERSCHÄRFT, sitzt eine Schicht früher als der Andock oben sagt:** NICHT erst der Renderer — `heavy-client.js` L45–46 verwirft im `agent_down`-Zweig das getypte `errors[]`-Payload (gibt hartcodiert `warnings: []` zurück); `runtime-launch-renderer.js` L411 baut nur ein Boolean-Badge. Fix-Surface = Client (durchreichen) + Renderer (anzeigen), nicht Renderer allein.
-  - **Watchpoint:** `worker_loop.py` = 1183 Zeilen (>1000-Refactor-Schwelle). Die Authorship-Konsolidierung (AP5a) editiert genau diese Datei → ob der Refactor vor/mit/nach BL-026 läuft, ist Konzept-Frage, nicht beiläufig.
-  - **NICHT erneut geprüft (im AP verifizieren):** Cache-Lifecycle (M²-Lifespan-Load, strukturell + contract-fix-unberührt) · 422-Recovery emergent self-correct (Loop-Verhalten, nicht statisch sichtbar).
-  - **Krankheit B (Token-Budget/-Resilienz, F1/F2) bewusst NICHT hier** → eigenes **BL-077** (Card unten; Design-/Evidenz-Quelle = archiviertes `workspace/Finished/BL-064_Worker_Context_Fix_Concept.md`). READY-Gate: nach BL-026-Closure (F1-Repro braucht den behobenen Flail).
-  - **Close-Smoke-Vorbedingung (Andock BL-062, 2026-06-25):** Der Zwei-Stufen-Close-Smoke (Read-Leg) braucht den Worker-Slot `internal_2` in der governance.db scharfgeschaltet — live ist die `clients`-Tabelle leer (`get_client`→None → File-Ops nicht autorisiert). Operator-Provisionierung ist ein manueller Vorschritt vor dem Smoke; die *systematische/governte* Provisionierung + die Read-Cap-Koordination (Worker-12K-Char-Cap ↔ S1-`max_bytes`) sind nach **BL-062** Sub-Goal IV angedockt, nicht BL-026-Scope.
 
 ---
 
