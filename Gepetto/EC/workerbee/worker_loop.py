@@ -1102,6 +1102,10 @@ def run_worker_task(
                     "original_chars": result_dict.get("original_chars"),
                     "delivered_chars": result_dict.get("delivered_chars"),
                     "was_error": was_error,
+                    # Operator-facing reason: same message+remediation the model
+                    # gets via _llm_tool_content; without this the UI shows bare status.
+                    "message": result_dict.get("message"),
+                    "remediation": result_dict.get("remediation"),
                 })
 
                 # Turn-degeneration tracking -- identical-signature is success-keyed;
