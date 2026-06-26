@@ -109,10 +109,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-018 | NVIDIA bugreport: Scout+rc7 MoE deadlock SM121 | SPARK | — | BUG | LOCAL | S | INSUFFICIENT | 2026-03-20 |
 | BL-019 | Phi-4-reasoning-plus: vLLM model handle + reasoning timeout | SPARK | — | BUG | LOCAL | M | INSUFFICIENT | 2026-04-17 |
-| BL-020 | Consolidate model caches (two cache dirs) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
-| BL-021 | Clean old containers (vLLM 26.01, TRT rc2) | SPARK | — | OPS | LOCAL | S | INSUFFICIENT | 2026-03-24 |
 | BL-039 | Automated LLM container update checks | SPARK | Agent | FEAT | LOCAL | M | IDEA | 2026-03-24 |
 
 ### Cluster E — Architecture Evolution (Triangle Review)
@@ -183,41 +180,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Boundary (Slice 1 NOT in scope):** anomaly detection, health probes, distributed-tracing backend (Jaeger/Tempo — cf. BL-063), log aggregation, the static self-inventory layer. These stay the un-sliced XL remainder.
 
 - **Why INSUFFICIENT:** the XL subsystem as a whole has no concept; only Slice 1 is scope-able, and it reaches READY after BL-026 Slice A closes (its data source). Other slices stay IDEA-level until evidenced.
-
----
-
-### BL-019 — Phi-4-reasoning-plus: vLLM model handle + reasoning timeout
-
-**Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-04-17
-
-- **Original Issue:** fp8 kv-cache produces garbage on vLLM. **Resolved:** Root cause was wrong model variant — `nvidia/Phi-4-reasoning-plus-FP4` is TRT-only, nicht für vLLM. NVIDIA Playbook hatte den Handle selbst falsch dokumentiert (Forum-Korrektur bestätigt). vLLM-Profil auf `nvidia/Phi-4-reasoning-plus-NVFP4` umgestellt.
-- **Verbleibendes Problem:** Phi-4-reasoning-plus denkt exzessiv lang (17+ Minuten für einfache Chat-Anfragen). S2 Router Upstream-Timeout (504) bevor Antwort kommt. Betrifft sowohl vLLM (NVFP4) als auch TRT (FP4).
-- **Root Cause:** Phi-4-reasoning-plus erzeugt ~50% mehr Tokens als Phi-4-reasoning (laut Microsoft). Ohne `max_tokens`-Begrenzung und ohne `</think>`-Handling auf Client-Seite sind die Reasoning-Ketten praktisch endlos.
-- **Empfohlene Maßnahmen (aus Research):**
-  - `max_tokens` auf 1024–2048 begrenzen
-  - Kein `--reasoning-parser` verwenden (kein Phi-4-Parser in vLLM vorhanden)
-  - `<think>` als normalen Text behandeln, clientseitig trennen
-  - Optional: Stop-Sequence `</think>` setzen
-  - System-Prompt mit klarer Thought/Solution-Trennung (Microsoft-Muster)
-- **Betroffene Profile:** `vllm-phi4-fp4` (jetzt NVFP4), `trt-phi4-fp4`
-- **Verdict:** conditional (excessive reasoning time, requires max_tokens limits)
-- **Why INSUFFICIENT:** Fix erfordert Änderungen an S2 Router (Timeout-Erhöhung oder Streaming), Worker-System-Prompt, und ggf. UI (Think-Block-Darstellung). Konzeptentscheidung nötig.
-
----
-
-### BL-020 — Consolidate model caches
-
-**Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
-
-- **Why INSUFFICIENT:** Which directories? Need Spark filesystem inspection.
-
----
-
-### BL-021 — Clean old containers
-
-**Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-03-24
-
-- **Why INSUFFICIENT:** Need cross-check Registry DB + profile scripts against container images.
 
 ---
 

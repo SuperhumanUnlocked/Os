@@ -414,7 +414,7 @@ Hängt bei 54% Weight-Loading auf rc11. Gepinnt auf rc2. vLLM als Alternative ve
 |-------|--------|------------|
 | Gemma 4 auf NGC vLLM | `gemma4` Architektur nicht erkannt (transformers zu alt) | Eigenen Container verwenden: `vllm/vllm-openai:gemma4-cu130` |
 | Phi-4-reasoning-plus FP4 auf vLLM | FP4 ist TRT-only. Garbage/Hänger auf vLLM. | NVFP4 oder FP8 für vLLM verwenden (Playbook bestätigt) |
-| Phi-4-reasoning-plus Timeout | 17+ Min Reasoning für einfache Fragen (vLLM + TRT) | `max_tokens` begrenzen (1024–2048). Details in BL-019. |
+| Phi-4-reasoning-plus Timeout | 17+ Min Reasoning für einfache Fragen (vLLM + TRT) | `max_tokens` begrenzen (1024–2048). |
 | GPT-OSS `reasoning` Feld | Warmup erkennt `reasoning` nicht (nur `reasoning_content`) | Gefixt in `_health.py` (Chat 4) |
 | GPT-OSS-120B Context | Agent Spec erlaubt max 16384, UI-Slider sendet 32768 | Slider manuell setzen. Details in BL-025. |
 | Llama-4-Scout MoE auf TRT | rc7 Deadlock, rc11 hängt bei 54% Weight-Loading | rc2 gepinnt für Scout TRT. vLLM als Alternative. |
