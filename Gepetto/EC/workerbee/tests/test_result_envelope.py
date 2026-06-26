@@ -43,6 +43,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     RetryKind,
     TerminalScope,
     canonical_outcome,
+    canonical_remediation,
     canonical_terminal_scope,
 )
 from Gepetto.EC.workerbee.result_envelope import (
@@ -642,7 +643,11 @@ def test_make_rejected_sets_outcome():
     # AP-5: a rejection is now task-terminal so loop control short-circuits it.
     assert env.terminal_scope == TerminalScope.TASK.value
     assert env.failure_class == FailureClass.OPERATOR_REJECTED.value
-    assert env.remediation == "nope"
+    # BL-026: remediation is the canonical projection of the class, not the
+    # message; message stays the path-contextual event description.
+    assert env.message == "nope"
+    assert env.remediation == canonical_remediation(FailureClass.OPERATOR_REJECTED.value)
+    assert env.remediation != env.message
 
 
 def test_make_rejected_reason_token_routes_to_reject_family():

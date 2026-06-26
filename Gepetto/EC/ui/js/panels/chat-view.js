@@ -574,6 +574,14 @@ class ChatView {
       };
     }
 
+    // Fallback: leading reasoning ended by a lone closing tag, no opening tag
+    // (some models emit reasoning then a bare </think>, raw or escaped).
+    match = content.match(/^([\s\S]*?)<\/think>([\s\S]*)$/)
+         || content.match(/^([\s\S]*?)&lt;\/think&gt;([\s\S]*)$/);
+    if (match) {
+      return { think: match[1].trim(), rest: match[2].trim() };
+    }
+
     // No think block found
     return { think: null, rest: content };
   }

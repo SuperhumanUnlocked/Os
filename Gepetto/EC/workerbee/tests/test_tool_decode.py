@@ -34,6 +34,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     Outcome,
     TerminalScope,
     canonical_outcome,
+    canonical_remediation,
     canonical_terminal_scope,
 )
 from Gepetto.EC.workerbee.tool_decode import (
@@ -293,15 +294,18 @@ def test_decode_422_with_detail_is_invalid_tool_args():
     assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
     assert decoded.outcome == Outcome.ERROR.value
     assert decoded.terminal_scope == TerminalScope.CALL.value
-    # remediation names the offending fields so the model can self-correct
-    assert "start" in decoded.remediation
-    assert "end" in decoded.remediation
+    # BL-026: the offending fields are the path-contextual message (detail);
+    # remediation is the canonical INVALID_TOOL_ARGS guidance.
+    assert "start" in decoded.detail
+    assert "end" in decoded.detail
+    assert decoded.remediation == canonical_remediation(FailureClass.INVALID_TOOL_ARGS.value)
 
 
 def test_decode_422_without_detail_falls_back_generic():
     decoded = decode_tool_failure(422, {}, None)
     assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
-    assert decoded.remediation  # non-empty generic guidance
+    assert decoded.remediation == canonical_remediation(FailureClass.INVALID_TOOL_ARGS.value)
+    assert decoded.detail  # generic event message
 
 
 def test_decode_422_never_unknown_even_with_unexpected_body():

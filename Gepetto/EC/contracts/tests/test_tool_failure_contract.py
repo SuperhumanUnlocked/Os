@@ -24,12 +24,17 @@
 #   - "pip:pytest"
 # ---
 
-"""Contract tests for the tool-failure denied-reason map (BL-076)."""
+"""Contract tests: denied-reason map helpers (BL-076) + canonical remediation projection (BL-026)."""
 
 from __future__ import annotations
 
 from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
+    Outcome,
+    TerminalScope,
+    canonical_outcome,
+    canonical_remediation,
+    canonical_terminal_scope,
     failure_class_for_denied_reason,
     reason_key,
 )
@@ -69,3 +74,68 @@ def test_failure_class_for_unmapped_reason_is_none() -> None:
     # identity/Gate-0a reasons are owned by BL-062, not classified here.
     assert failure_class_for_denied_reason("unknown_client") is None
     assert failure_class_for_denied_reason(None) is None
+
+
+# --- Canonical remediation projection (BL-026) ---
+
+
+def test_canonical_remediation_total_over_taxonomy() -> None:
+    """Every FailureClass member resolves to a non-empty ASCII remediation: the
+    projection is total over the closed taxonomy, so no class can surface to the
+    model without guidance, and both render paths (reject + wire-decode) source
+    it (asserted in test_result_envelope / test_tool_decode)."""
+    for fc in FailureClass:
+        text = canonical_remediation(fc.value)
+        assert text, f"no remediation for {fc.value}"
+        assert text.isascii(), f"non-ASCII remediation for {fc.value}"
+
+
+def test_canonical_remediation_unknown_fallback() -> None:
+    """An unmapped class string falls back to the UNKNOWN guidance (fail-closed,
+    never empty) -- matches the decode layer's UNKNOWN resolution."""
+    assert canonical_remediation("not_a_real_class") == (
+        canonical_remediation(FailureClass.UNKNOWN.value)
+    )
+
+
+# Heuristic guards (advisory, not proving): keyword scans that catch the
+# bug-class that split the old maps -- prose whose retry/path-fix wording
+# contradicts the structural projection. Phrase-based, not bare "retry", so
+# anti-retry negations ("retrying will not fix") do not false-positive.
+_RETRY_DIRECTIVE_PHRASES = (
+    "then retry", "and retry", "retry with", "retry once",
+    "may succeed on retry", "submit a new request", "new request",
+    "try again", "re-issue", "reissue", "resubmit", "re-submit",
+)
+_PATH_FIX_PHRASES = (
+    "valid path", "path inside", "correct the path", "fix the path",
+    "well-formed path",
+)
+
+
+def test_task_terminal_remediation_has_no_retry_directive() -> None:
+    """A task-terminal failure must not tell the model to retry or submit a new
+    request -- the exact drift (terminal scope vs. retry wording) that produced
+    the client_root_unverifiable contradiction."""
+    for fc in FailureClass:
+        if canonical_terminal_scope(fc.value) != TerminalScope.TASK.value:
+            continue
+        text = canonical_remediation(fc.value).lower()
+        for phrase in _RETRY_DIRECTIVE_PHRASES:
+            assert phrase not in text, (
+                f"{fc.value} remediation directs a retry: {phrase!r}"
+            )
+
+
+def test_reject_family_remediation_has_no_path_fix_directive() -> None:
+    """Reject-family failures are governance/root/session refusals, not path
+    errors -- the remediation must not nudge the model to fix the path and
+    confabulate a path explanation."""
+    for fc in FailureClass:
+        if canonical_outcome(fc.value) != Outcome.REJECTED.value:
+            continue
+        text = canonical_remediation(fc.value).lower()
+        for phrase in _PATH_FIX_PHRASES:
+            assert phrase not in text, (
+                f"{fc.value} remediation nudges a path fix: {phrase!r}"
+            )

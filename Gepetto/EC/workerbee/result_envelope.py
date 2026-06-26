@@ -51,6 +51,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     Outcome,
     TerminalScope,
     canonical_outcome,
+    canonical_remediation,
     _REJECTED_CLASSES,
 )
 
@@ -154,6 +155,14 @@ class ToolResultEnvelope:
     original_chars: int | None = None    # Char count before processing
     delivered_chars: int | None = None   # Char count after processing
 
+    # --- Single-file read affordance (line metadata; distinct from the char
+    #     level above. Defaults keep non-read and char-only paths unchanged) ---
+    lines_returned: int | None = None    # S1: lines in this payload
+    total_lines: int | None = None       # S1: lines in the whole file
+    line_truncated: bool | None = None   # S1: read omitted trailing lines
+    continuation_hint: str | None = None # S1 marker, or worker note if char-cut
+    content_char_truncated: bool | None = None  # worker char-cut the shown text
+
     # --- Reserved Phase 3.x (schema-present, value=None in Phase 1) ---
     source_stage: str | None = None
     compression_method: str | None = None
@@ -196,8 +205,16 @@ def make_success_envelope(
     original_chars: int,
     truncated: bool,
     max_chars: int,
+    *,
+    lines_returned: int | None = None,
+    total_lines: int | None = None,
+    line_truncated: bool | None = None,
+    continuation_hint: str | None = None,
+    content_char_truncated: bool | None = None,
 ) -> ToolResultEnvelope:
-    """Create a success envelope, applying truncation if needed."""
+    """Create a success envelope, applying truncation if needed. The optional
+    read-metadata fields are set for single-file reads (lifted from S1) and
+    left None elsewhere."""
     if truncated:
         notice = (
             f"\n\n[NOTICE: Result truncated from {original_chars} "
@@ -220,6 +237,11 @@ def make_success_envelope(
         compression_method=None,
         compression_model=None,
         outcome=Outcome.SUCCESS.value,
+        lines_returned=lines_returned,
+        total_lines=total_lines,
+        line_truncated=line_truncated,
+        continuation_hint=continuation_hint,
+        content_char_truncated=content_char_truncated,
     )
 
 
@@ -259,8 +281,9 @@ def make_rejected_envelope(
     task scope -- loop control short-circuits to TASK_TERMINAL_DENIAL with no
     extra LLM turn. reason_token carries the reject-family failure_class
     verbatim (the poll reason IS the class string); an unknown/absent token
-    falls back to the generic operator_rejected. message doubles as the
-    model-facing remediation."""
+    falls back to the generic operator_rejected. message is the path-contextual
+    event description; remediation is the canonical projection of the
+    failure_class (BL-026), not the message."""
     failure_class = (
         reason_token if reason_token in _REJECTED_CLASSES
         else FailureClass.OPERATOR_REJECTED.value
@@ -272,7 +295,7 @@ def make_rejected_envelope(
         outcome=Outcome.REJECTED.value,
         failure_class=failure_class,
         terminal_scope=TerminalScope.TASK.value,
-        remediation=message,
+        remediation=canonical_remediation(failure_class),
     )
 
 

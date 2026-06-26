@@ -59,10 +59,7 @@ const ChatViewWorker = {
     div.className = 'message assistant worker-result';
 
     const timestamp = new Date().toLocaleTimeString();
-    const termBadge = this.getTerminationBadge(result.termination);
-    const wallTime = result.diagnostics?.total_wall_clock_ms
-      ? (result.diagnostics.total_wall_clock_ms / 1000).toFixed(1) + 's'
-      : '—';
+    const tel = this.formatWorkerTelemetry(result);
 
     let html = `
       <div class="message-header">
@@ -90,10 +87,16 @@ const ChatViewWorker = {
         const name = tc.tool_name || tc.name || 'unknown';
         const args = this.truncateToolArgs(tc.arguments || tc.args || {});
         const status = tc.status || tc.result?.status || '—';
+        // Surface the real reason on error (remediation preferred); else bare status.
+        const reason = tc.was_error ? (tc.remediation || tc.message || '') : '';
+        const reasonHtml = reason
+          ? `<span class="tool-reason">${this.escapeHtml(reason)}</span>`
+          : '';
         return `<div class="tool-call-entry">
           <span class="tool-name">${this.escapeHtml(name)}</span>
           <span class="tool-args">${this.escapeHtml(args)}</span>
           <span class="tool-status">${this.escapeHtml(status)}</span>
+          ${reasonHtml}
         </div>`;
       }).join('');
 
@@ -128,10 +131,10 @@ const ChatViewWorker = {
     // Telemetry (display-only, not persisted)
     html += `
       <div class="telemetry">
-        <span>\u{23F1} ${wallTime}</span>
-        <span>\u{1F527} ${result.diagnostics?.total_tool_calls || 0} calls \u{00B7} ${result.diagnostics?.total_turns || 0} turns</span>
-        <span>${termBadge} ${this.escapeHtml(result.termination || '—')}</span>
-        <span>\u{1F9E0} ${this.escapeHtml(result.model_id || '—')}</span>
+        <span>\u{23F1} ${tel.time}</span>
+        <span>\u{1F527} ${tel.tool_calls} calls \u{00B7} ${tel.turns} turns</span>
+        <span>\u{1F3AB} ${this.escapeHtml(tel.tokens)}</span>
+        <span>\u{1F9E0} ${this.escapeHtml(tel.model)}</span>
         <button class="copy-btn" data-copy-target="true">Copy</button>
       </div>
     `;
@@ -204,25 +207,6 @@ const ChatViewWorker = {
       tool_calls: result.diagnostics?.total_tool_calls || 0,
       termination: result.termination || '—',
     };
-  },
-
-  /**
-   * Get termination badge emoji.
-   * @param {string} termination - WorkerResult termination type
-   * @returns {string} Badge emoji
-   */
-  getTerminationBadge(termination) {
-    const badges = {
-      'final_answer': '\u2705',
-      'max_turns': '\u26A0\uFE0F',
-      'stagnation': '\u{1F504}',
-      'llm_error': '\u274C',
-      'preflight_failed': '\u{1F6AB}',
-      'context_budget_mismatch': '\u{1F6AB}',
-      'context_limit': '\u26A0\uFE0F',
-      'finish_length': '\u26A0\uFE0F',
-    };
-    return badges[termination] || '\u2753';
   },
 
   /**
