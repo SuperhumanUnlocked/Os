@@ -91,7 +91,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-074 | OperationRouter dispatch param-narrowing (retire `# type: ignore[attr-defined]`) | M2 | Flow | REF | LOCAL | S | IDEA | 2026-06-09 |
 
 ### Cluster B — UI/UX Polish
 
@@ -109,7 +108,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-019 | Phi-4-reasoning-plus: vLLM model handle + reasoning timeout | SPARK | — | BUG | LOCAL | M | INSUFFICIENT | 2026-04-17 |
 | BL-039 | Automated LLM container update checks | SPARK | Agent | FEAT | LOCAL | M | IDEA | 2026-03-24 |
 
 ### Cluster E — Architecture Evolution (Triangle Review)
@@ -594,20 +592,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Verifikation:** UI-only (pytest-blind). Smoke: Hard-Reload chat-first → senden ohne RuntimeLaunch-Besuch; RuntimeLaunch-Start/Stop weiterhin korrekt.
 
 - **Why INSUFFICIENT:** Root-Cause + Ziel klar, taktischer Fix live. Offen: Store-Form, Verortung am serviceHub, Load-Timing + Cache-Invalidation → Concept + Triangle beim WP-Start.
-
----
-
-### BL-074 — OperationRouter dispatch param-narrowing (retire `# type: ignore[attr-defined]`)
-
-**Type:** `REF` | **Maturity:** `IDEA` | **Last verified:** 2026-06-09
-
-- **Trigger:** BL-072 Mini-IST (2026-06-09). `operation_router.py` greift in `route_read`/`_dispatch_read`/`route_write`/`_dispatch_*` durchgängig auf `params.path`/`.content`/`.lines`/… mit `# type: ignore[attr-defined]` zu, weil `ReadParams`/`WriteParams` Union-Typen sind und der per-Action-Subtyp statisch nicht eingegrenzt wird. Type-Checker-Lärm, kein Runtime-Bug.
-- **Current State:** Die strukturelle Action→Param-Garantie liegt in `route_*` Step 1 (REGISTRY-Lookup `params_type` + `isinstance`-Check), aber der Typ wird danach nicht narrowed → jeder Attribut-Zugriff trägt ein `# type: ignore[attr-defined]`.
-- **Target State:** Narrowing-Strategie, sodass die `# type: ignore[attr-defined]` entfallen. Optionen offen (Concept): per-Action `cast` an der Dispatch-Entry, `TypeGuard`-Helper, oder Umbau des `operation_params`-Modells (getrennte Dispatch-Signaturen statt Union-Param).
-- **Affected Files (preliminary):** `Gepetto/M2/flow/operation_router.py`, ggf. `Gepetto/M2/flow/operation_params.py`.
-- **Triangle-Pflicht:** NEIN (lokale Typing-Hygiene, kein Vertrag).
-- **Verifikation:** Full-Suite grün (verhaltens-erhaltend); eigentliches Erfolgssignal ist der Wegfall der `# type: ignore[attr-defined]` unter statischem Type-Check.
-- **Why IDEA:** Befund dokumentiert, Narrowing-Ansatz offen. Kein Andock an bestehende BLs (BL-075 = Envelope/Loop-Control, BL-05W = Session-Stores, BL-072 = Relocation/Approval, kein Typing-Cleanup) → eigenständiger Cluster-A-Kandidat.
 
 ---
 
