@@ -263,6 +263,11 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   fallback returning `PolicyLoadResult` (source/faults); the fallback passes the same validation
   path as the file. Consumed now by the CLI `resilience-policy-check` (exit 0 = file loaded,
   3 = fallback engaged); boot-time consumption wires at AP-5. CLI gains that command.
+- **NEW** `Gepetto/persistence/classification.py` — owner classification-manifest contract +
+  parser + enforcement engine. Vocabulary stays in the MK policy (class names validated against
+  `classification_vocabulary`); `db_role`+`schema_owner` verified against the L0 stamp; hard-aborts
+  with structured `ClassificationFault` codes on unclassified table/column or unknown class.
+  AP-1b = contract+engine+synthetic tests; real owner manifests + live-schema sync at AP-1c/AP-4.
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification
