@@ -71,6 +71,8 @@ def governance_spec(tmp_path):
         db_path=tmp_path / "governance.db",
         migrations_dir=_GOVERNANCE_DIR / "migrations",
         seeds_dir=_GOVERNANCE_DIR / "seeds",
+        db_role="governance",
+        schema_owner="MK",
     )
 
 
@@ -131,6 +133,8 @@ class TestGovernanceDbSpec:
             db_path=tmp_path / "governance.db",
             migrations_dir=_GOVERNANCE_DIR / "migrations",
             seeds_dir=_GOVERNANCE_DIR / "seeds",
+            db_role="governance",
+            schema_owner="MK",
         )
         rc = main(
             ["status", "--db", "governance"],

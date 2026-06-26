@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -26,11 +26,12 @@ Subcommands:
   adopt --db <n> --as-version N  One-shot adoption with fingerprint check.
   seed --db <n>                  Apply seed files. Refuses on non-empty target.
                                  [--force]
+  stamp                          Stamp DB identity (db_role + schema_owner).
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
-    Two entries (``registry``, ``governance``); no YAML config for a
-    short table.
+    Three entries (``registry``, ``governance``, ``access``); no YAML
+    config for a short table.
   - Paths resolved relative to ``Path(__file__).resolve()`` to the repo
     root, so the CLI works regardless of cwd.
   - Expected schema version is dynamic, computed via
@@ -79,6 +80,13 @@ from Gepetto.persistence.adopt import (
     adopt,
 )
 from Gepetto.persistence.bootstrap import check
+from Gepetto.persistence.identity import (
+    IdentityError,
+    IdentityState,
+    IdentityStampRefused,
+    stamp_identity,
+    verify_identity,
+)
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.seed import SeedError, apply_seeds
 
@@ -108,12 +116,18 @@ class DbSpec:
                         configuration error).
         seeds_dir:      Directory holding ``NNN_<desc>.sql`` seed files,
                         or ``None`` if the DB has no seeds.
+        db_role:        Authoritative role this DB carries in its identity
+                        stamp (e.g. ``"registry"``). BL-054 L0.
+        schema_owner:   Owning domain in the identity stamp (``"MK"``,
+                        ``"EC"``). BL-054 L0.
     """
 
     name: str
     db_path: Path
     migrations_dir: Path
     seeds_dir: Path | None
+    db_role: str
+    schema_owner: str
 
 
 _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
@@ -127,6 +141,8 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
             _REPO_ROOT / "Gepetto" / "EC" / "registry" / "migrations"
         ),
         seeds_dir=None,
+        db_role="registry",
+        schema_owner="EC",
     ),
     "governance": DbSpec(
         name="governance",
@@ -140,6 +156,8 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
         seeds_dir=(
             _REPO_ROOT / "Gepetto" / "MK" / "governance" / "seeds"
         ),
+        db_role="governance",
+        schema_owner="MK",
     ),
     "access": DbSpec(
         name="access",
@@ -151,6 +169,8 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
             _REPO_ROOT / "Gepetto" / "EC" / "file_service" / "migrations"
         ),
         seeds_dir=None,
+        db_role="access",
+        schema_owner="EC",
     ),
 }
 
@@ -260,7 +280,25 @@ def _status_one(spec: DbSpec) -> bool:
     )
     if not result.ok and result.recovery_command:
         print(f"  recovery: {result.recovery_command}")
-    return result.ok
+
+    # Phase 4: identity verify (BL-054 L0). Only meaningful for an existing
+    # DB; DB_MISSING has nothing to verify. UNSTAMPED is the expected
+    # pre-first-stamp state and is reported quietly (no line, no failure) —
+    # the operator stamps known-good DBs via the `stamp` command. Only
+    # DIVERGENT (wrong role/owner) is a real identity fault: it prints and
+    # fails status. Corruption is handled in Phase 2 and never reaches here.
+    identity_ok = True
+    if spec.db_path.exists():
+        identity = verify_identity(
+            spec.db_path,
+            expected_role=spec.db_role,
+            expected_owner=spec.schema_owner,
+        )
+        if identity.state is IdentityState.DIVERGENT:
+            print(f"  identity: {identity.reason}")
+            identity_ok = False
+
+    return result.ok and identity_ok
 
 
 # ==========================================================================
@@ -322,6 +360,23 @@ def cmd_adopt(
         print(f"{spec.name}: adoption failed: {e}", file=sys.stderr)
         return 1
 
+    # BL-054 L0: stamp identity at the adoption moment (created_from=adopt).
+    # Idempotent for the same identity; a refusal here means the freshly
+    # adopted DB already carries a conflicting role — surface it as failure.
+    try:
+        stamp_identity(
+            spec.db_path,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            created_from="adopt",
+        )
+    except (IdentityError, sqlite3.DatabaseError) as e:
+        print(
+            f"{spec.name}: adopted but identity stamp failed: {e}",
+            file=sys.stderr,
+        )
+        return 1
+
     print(
         f"{spec.name}: adopted at version {result.adopted_version} "
         f"({result.description})"
@@ -378,6 +433,54 @@ def cmd_seed(
 
 
 # ==========================================================================
+# Command: stamp
+# ==========================================================================
+
+
+def cmd_stamp(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Stamp DB identity (db_role + schema_owner) into known-good DBs.
+
+    One-shot operator action for the existing live DBs. Idempotent for an
+    identical identity; refuses to overwrite a differing stamp (a swapped /
+    wrong-role DB). ``--db`` stamps one DB; default stamps all configured.
+    Exit 0 iff every targeted DB stamped (or was already identically
+    stamped), 1 otherwise.
+    """
+    if args.db is not None:
+        specs = [db_registry[args.db]]
+    else:
+        specs = [db_registry[name] for name in sorted(db_registry)]
+
+    all_ok = True
+    for spec in specs:
+        if not _stamp_one(spec):
+            all_ok = False
+    return 0 if all_ok else 1
+
+
+def _stamp_one(spec: DbSpec) -> bool:
+    """Stamp one DB. Return ``True`` on success or idempotent no-op."""
+    try:
+        stamp_identity(
+            spec.db_path,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            created_from="manual",
+        )
+    except IdentityStampRefused as e:
+        print(f"{spec.name} | REFUSED | {e}", file=sys.stderr)
+        return False
+    except (IdentityError, sqlite3.DatabaseError) as e:
+        print(f"{spec.name} | ERROR | {e}", file=sys.stderr)
+        return False
+    print(
+        f"{spec.name} | stamped | "
+        f"role={spec.db_role} owner={spec.schema_owner}"
+    )
+    return True
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -392,7 +495,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m Gepetto.persistence",
         description=(
-            "Gepetto persistence CLI: status, migrate, adopt, seed. "
+            "Gepetto persistence CLI: status, migrate, adopt, seed, stamp. "
             "Operates on system databases (Charter KR-18)."
         ),
     )
@@ -488,6 +591,23 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Override the non-empty-target refusal. Other safeguards remain.",
     )
 
+    # --- stamp ------------------------------------------------------------
+    p_stamp = subparsers.add_parser(
+        "stamp",
+        help="Stamp DB identity (db_role + schema_owner) into known-good DBs.",
+        description=(
+            "Write the identity stamp into a known-good DB. Idempotent for "
+            "an identical identity; refuses to overwrite a differing stamp "
+            "(a swapped or wrong-role DB). Exit 0 if all stamped, 1 otherwise."
+        ),
+    )
+    p_stamp.add_argument(
+        "--db",
+        choices=db_choices,
+        default=None,
+        help="Stamp a single DB (default: all configured DBs).",
+    )
+
     return parser
 
 
@@ -530,6 +650,8 @@ def main(
         return cmd_adopt(args, db_registry)
     if args.command == "seed":
         return cmd_seed(args, db_registry)
+    if args.command == "stamp":
+        return cmd_stamp(args, db_registry)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)

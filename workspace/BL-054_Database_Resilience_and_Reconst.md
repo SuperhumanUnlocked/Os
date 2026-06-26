@@ -24,10 +24,13 @@ alive through corruption, loss and failed change.
 - **Snapshots** (`VACUUM INTO`, local, rotating, binary) preserve the **latest live state**.
 - **Seeds** (git-tracked, text) reconstruct the **last operator-committed curated baseline**.
 
-**Scope (v1):** exactly two databases — `governance.db` (MK-owned data) and `registry.db`
-(EC-S0-owned data). The framework is reusable, but **later semantic stores (CORDIS, Epoptis, E³,
-Kalliope, …) must opt in explicitly** with their own classification + invariants. v1 does not
-generalise into an all-DB recovery framework.
+**Scope (v1):** Two scope tiers. **Identity (L0)** covers **all managed system DBs** in the
+persistence registry — `governance.db` (MK), `registry.db` (EC), and `access.db` (EC): every
+operational system DB declares and verifies its role + owner. **Seed / snapshot / recovery (L1+)**
+remain exactly two for v1 — `governance.db` and `registry.db`; `access.db` gets an identity stamp
+only, no seed/snapshot mechanics this round. The framework is reusable, but **later semantic stores
+(CORDIS, Epoptis, E³, Kalliope, …) must opt in explicitly** with their own classification +
+invariants. v1 does not generalise into an all-DB recovery framework.
 
 ---
 
@@ -105,9 +108,12 @@ Cannot check integrity until the **authoritative** DB is confirmed (BL-062 surfa
 divergence between the Access/CLI-resolved `governance.db` and the live worker stack's DB). Both DBs
 are valid SQLite, so path + schema alone cannot tell a swapped file apart.
 
-- A small persisted identity stamp per DB (e.g. `_sys_metadata`): **`db_role` + `schema_owner`
-  (mandatory)**; `schema_version`; **`db_instance_id` optional**, `created_from`
-  (seed/snapshot/migration) optional. No full DB-UUID lifecycle in v1.
+- A small persisted identity stamp per DB (`_sys_metadata`): **`db_role` + `schema_owner`
+  (mandatory)**; **`db_instance_id` optional**, `created_from` (manual/adopt/migration) optional.
+  `schema_version` is **deliberately not** duplicated into the stamp — `_schema_version` is the
+  framework's single source of truth for version; a second copy would drift. `db_role` +
+  `schema_owner` are mandatory fields on the persistence DB registry (`DbSpec`), declared for all
+  managed system DBs. No full DB-UUID lifecycle in v1.
 - Startup resolves the canonical path and confirms role + owner + schema identity.
 - A divergent / non-authoritative DB is its **own failure class** — an identity error, **never**
   mistaken for corruption. Integrity checks run only against confirmed-authoritative DBs.
@@ -244,8 +250,15 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 
 - **NEW** `Gepetto/MK/policies/resilience_policy.yaml` — MK-owned immunity policy (V1.4,
   MK-approval-gated). *The only new structural home.*
-- `Gepetto/persistence/bootstrap.py` — L0 identity, L2 classification engine (reads MK policy),
-  **hardcoded fallback policy**. Raw schema-state check unchanged.
+- `Gepetto/persistence/bootstrap.py` — L2 classification engine (reads MK policy),
+  **hardcoded fallback policy**. Raw schema-state check unchanged. (L0 identity moved to a
+  dedicated `identity.py`; see below.)
+- **NEW** `Gepetto/persistence/identity.py` — L0 DB identity stamp + verify (`_sys_metadata`,
+  role/owner, refuse-overwrite). Read by the persistence CLI `status` (verify), written by a new
+  CLI `stamp` command + post-adopt. Boot-time identity gating wires in at AP-5 (no live startup
+  caller of the persistence bootstrap exists yet).
+- `Gepetto/persistence/cli.py` — `DbSpec` gains `db_role` + `schema_owner` for all managed DBs;
+  new `stamp` command; `status` verifies identity; `adopt` stamps on success.
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification
@@ -321,6 +334,12 @@ instance-id optional**; ownership sharpened to **owner manifests + MK approval**
 1a–1d**, AP-2 fenced; **Testing checklist restored (§13)**.
 
 ---
+
+**v0.5 → v0.6 (BL-054 L0 IST):** identity scope widened to **all managed system DBs** (governance,
+registry, access) per operator decision; seed/snapshot/recovery stay two for v1. The stamp drops
+`schema_version` (no second version SSOT vs `_schema_version`). L0 identity lives in a dedicated
+`persistence/identity.py` with the CLI `status`/`stamp`/`adopt` as live consumers — not in
+`bootstrap.py`, which has no live startup caller; boot-time gating deferred to AP-5.
 
 ## 13. Testing checklist
 
