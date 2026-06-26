@@ -1,0 +1,345 @@
+# BL-054 — Database Resilience & Reconstructability
+
+**Status:** Concept v0.5 (chat artifact — Triangle round 2 resolved; approval-ready pending sign-off)
+**Type:** `NEW` (merged: absorbs former BL-055 Registry Seed as foundation layer)
+**Module:** `MK` (policy owner) · `persistence` (mechanics, neutral platform) · `EC`/S0 (domain input) | **Scope:** `CROSS` | **Size:** `L` | `PROTECTED`
+**Triangle:** required (immunity policy + fail-mode + cross-DB integrity + seed paradigm)
+
+> **Ownership note:** BL-054 is MK's stewardship/immunity function (§2). BL-055 (Registry Seed) is
+> absorbed as the L1 foundation slice and removed from the backlog — no parallel item remains.
+
+---
+
+## 1. Goal & Scope
+
+Make the system's operational SQLite databases reconstructable from a known-good source,
+self-checking at startup, and recoverable through a **case- and severity-appropriate decision
+tree** — never a blind auto-repair. Recovery must never silently destroy live state or propagate
+corruption; the correct failure mode is the least-destructive one that preserves diagnosis.
+
+This is **MK's immunity/stewardship function** — the Beekeeper keeping the hive (the databases)
+alive through corruption, loss and failed change.
+
+**Two recovery sources, two jobs (the load-bearing distinction):**
+- **Snapshots** (`VACUUM INTO`, local, rotating, binary) preserve the **latest live state**.
+- **Seeds** (git-tracked, text) reconstruct the **last operator-committed curated baseline**.
+
+**Scope (v1):** exactly two databases — `governance.db` (MK-owned data) and `registry.db`
+(EC-S0-owned data). The framework is reusable, but **later semantic stores (CORDIS, Epoptis, E³,
+Kalliope, …) must opt in explicitly** with their own classification + invariants. v1 does not
+generalise into an all-DB recovery framework.
+
+---
+
+## 2. Ownership & Authority (anchored to Target Architecture — kept lean)
+
+The constitution places *immunity* in MK (N3, *Melissokómos* — the Beekeeper): MK authorities
+include **"Policy definition and ownership (all policy config files)"** and **"Ethics and immunity
+review"**; the ownership matrix lists **Ethics / Immunity → MK** (detected by *MK + Epoptis*),
+domain = **"Value drift, corruption, principles"**. *Corruption* is constitutionally MK's.
+
+`persistence/` is **not** ownerless: Fact Sheet declares `Owner: Mirko Kubin`,
+`Layer: Infrastructure`, Stable; it is a **domain-neutral platform** serving both DBs. It stays
+neutral — moving it under MK would make MK own EC's registry migrations.
+
+**Three-tier ownership (conceptual; the only new structure is one MK policy file):**
+
+| Tier | Owner | Owns |
+|---|---|---|
+| **Policy / approval** | **MK** | severity gradient (boot vs degrade), corruption/immunity-event definition, recovery rules, circuit-breaker thresholds, the **approved classification vocabulary + severity mapping + global safety constraints + thresholds** |
+| **Domain classification** | DB owners (`EC/registry`; `MK/governance` for its own data) | **classification manifests** — which of *their* tables/columns are curated / transient / secret (the factual classification) |
+| **Mechanics** | `persistence/` (unchanged) | execution: snapshot, seed import/restore, classification *engine*, temp-DB validation, circuit-breaker sidecar. **Refuses export if an owner manifest and MK policy disagree.** |
+
+This keeps the separation **conceptual, not structural**: no mechanics move, no `MK/immunity/`
+directory. The one new home is `MK/policies/resilience_policy.yaml`; persistence reads it — the
+established `worker_policy.yaml` pattern.
+
+**Detection / decision / execution:** detection = **MK + Epoptis** axis (v1 = mechanical bootstrap
+check; richer integrity-event emission = future Epoptis contract, not built here); decision = **MK
+policy**; execution = **persistence mechanics** reading that policy.
+
+**Lifecycle nuance:** recovery fires at **bootstrap, before M² is up** → the policy is read
+**directly from the MK policy file**, not via M²'s runtime governance bundle.
+
+**BL-062 relationship:** BL-062 (Identity/Trust) and BL-054 (Resilience) are **both MK organs** —
+the AP-4 governance watchpoint is MK-internal sequencing, not a cross-domain boundary.
+
+---
+
+## 3. IST (verified live)
+
+- `*.db` globally gitignored (correct). `governance.db` has a **baseline-only** git seed; `registry.db`
+  has **no seed** — ~22 rows in the binary only.
+- Only safety net: `RegistryTooling._auto_export` — JSON of one table, on pre-delete/pre-import,
+  gitignored backups dir. Not periodic, not full-DB, not git.
+- **No `VACUUM INTO` anywhere** (1645 files) → no WAL-safe snapshot, no pre-migration backup hook.
+- `persistence/bootstrap.py::check()` = read-only 6-state schema-version gate emitting recovery
+  commands; file corruption **raised, not classified**; cross-DB FK + data-drift unchecked.
+- `persistence/` Fact Sheet: `Owner: Mirko`, `Layer: Infrastructure`, Stable; manages both
+  `registry` + `governance`. Neutral platform, not ownerless.
+- **No cloud-sync on `D:\Lab`** (operator-confirmed) → torn-WAL-via-sync void; `VACUUM INTO` still
+  correct. Stray `.tmp.driveupload` gitignore line = dead residue (trivial future cleanup).
+- MK policy surface today: `MK/policies/worker_policy.yaml` + `worker_instructions.yaml` (V1.4 header,
+  MK-approval-gated). The resilience policy is one more such file.
+- Write-surface gap: `RegistryTooling` validation reached only via `cli.py`; S2 writes directly
+  through `RegistryStore`, bypassing validation, cross-DB FK checks and auto-backup.
+
+---
+
+## 4. Design — four layers + one primitive (+ a hardcoded floor)
+
+Throughout: **MK policy decides, persistence mechanics execute.**
+
+### Hardcoded fallback policy (protects the Beekeeper)
+
+The bootstrap layer must parse `resilience_policy.yaml` to know how to behave on error. If that file
+is **missing, unreadable or invalid YAML**, the immunity system would die before it checks a single
+DB. Therefore a **minimal hardcoded fallback policy lives in `persistence/bootstrap.py`**: on
+policy-load failure it engages immediately with the safest defaults — **full fail-closed for every
+class except `missing`/`empty`** — and surfaces the policy-load failure itself as a distinct fault.
+Policy file corruption never escalates to an unhandled crash.
+
+### L0 — DB Identity & Authority (runs first)
+
+Cannot check integrity until the **authoritative** DB is confirmed (BL-062 surfaced a real
+divergence between the Access/CLI-resolved `governance.db` and the live worker stack's DB). Both DBs
+are valid SQLite, so path + schema alone cannot tell a swapped file apart.
+
+- A small persisted identity stamp per DB (e.g. `_sys_metadata`): **`db_role` + `schema_owner`
+  (mandatory)**; `schema_version`; **`db_instance_id` optional**, `created_from`
+  (seed/snapshot/migration) optional. No full DB-UUID lifecycle in v1.
+- Startup resolves the canonical path and confirms role + owner + schema identity.
+- A divergent / non-authoritative DB is its **own failure class** — an identity error, **never**
+  mistaken for corruption. Integrity checks run only against confirmed-authoritative DBs.
+
+### L1 — Reconstructable **baseline** seed (foundation)
+
+The git seed is the **validated deployment baseline**, committed by the operator in the dev cycle —
+**not** auto-committed at runtime. Live state lives in the snapshots, not in git.
+
+- Git-tracked **text**, JSON + Pydantic for both DBs (readable diffs; Pydantic defaults let seeds
+  self-migrate across schema additions). The CLI path produces a **curated baseline export**.
+- **Table AND column classification** via **owner manifests**, approved by MK policy:
+  - tables: `durable-curated` (→ seed) vs `transient-runtime` (→ never seeded).
+  - columns: `seedable-public` · `seedable-local` · `secret-never-seed` · `runtime-never-seed`.
+  - **Export hard-aborts on any unclassified new column.** Additionally a **full-suite pytest fails
+    hard when schema and policy/manifest are out of sync** — so a new secret column is caught at
+    development time, not only at the next export.
+  - Edge-case defaults: `capabilities` → transient; `root_revision` → durable-curated;
+    `pending_requests` → transient (discard at boot).
+- **Validate-before-overwrite** (load-bearing — §6) before a baseline export replaces the committed
+  seed; on failure keep the **last good** seed + alert.
+
+### L2 — Startup integrity classification (extend `bootstrap.check`)
+
+Produce a **failure class**, not a boolean: `ok` · `missing/empty` · `file/header corruption` ·
+`schema drift` · `cross-DB FK inconsistency` · `data drift`. The *raw schema-state check* is generic
+framework (unchanged); the *corruption classification + severity meaning* is MK-policy-driven (engine
+reads thresholds/gradient from the policy file), **without** relocating code into MK.
+
+### L3 — Recovery decision tree with a severity gradient (MK policy)
+
+Only the top severity blocks boot; lesser issues **degrade + warn** and are **never** blindly
+overwritten.
+
+| Failure class | Boots? | Action |
+|---|---|---|
+| `ok` | yes | normal start |
+| `missing` / `empty` | yes (after restore) | **latest validated snapshot if available → committed seed fallback → verify** |
+| **file / header corruption** | **NO** (until restored) | preserve corrupt file (forensics) → latest validated snapshot → committed seed fallback → verify |
+| `schema drift` | conditional | migration path; fail-closed **only** if the migration fails |
+| `cross-DB FK inconsistency` | **yes, degraded** | deterministic absorb (below); **never** overwrite seed/snapshot |
+| `data drift` | **per severity (below)** | warn / disable subset / fail-closed |
+| non-authoritative / wrong DB (L0) | **NO** | report as identity error, not corruption |
+| policy-load failure | **per fallback** | hardcoded fallback engages |
+
+**Data-drift severity** (MK policy evaluates owner-invariant severities, not just the class):
+
+| Subtype | Boots? | Action |
+|---|---|---|
+| non-critical invariant warning | yes, degraded | warn |
+| service-local unusable subset | yes, degraded | disable affected rows/profiles |
+| critical invariant failure (e.g. no bootstrap operator, no default routing) | **NO** | fail-closed + operator command |
+
+**Deterministic "absorb"** (what cross-DB FK / service-local degradation means — the policy, not
+every service's implementation): the row stays in the DB; it is **marked invalid/degraded**; S2
+must **not** offer it as startable; UI shows it disabled / warns; **seed and snapshot are not
+overwritten** because of it; the operator receives a concrete repair command.
+
+- **Restore precedence (uniform):** latest **validated snapshot** → committed **seed** fallback.
+  Never from an unvalidated working-tree artifact. A snapshot is "validated" only if it carries a
+  manifest (§6) whose validation status is `ok`.
+- **Circuit breaker:** automatic actions bounded by max-N attempts/window (threshold = MK policy);
+  per-DB counter in a **sidecar file** on a safe local path — **not** in the possibly-corrupt DB. On
+  exhaustion → write a **Panic Marker** (diagnosis + recovery command) → `sys.exit(1)`. **Reset only
+  via (a) a stabilization window** (e.g. N minutes error-free uptime after boot) **or (b) explicit
+  CLI** (`restore --reset-breaker`) — **never on every boot** (a DB that boots then crashes 30 s
+  later must not whip the counter in circles).
+
+### Cross-cutting — WAL-safe snapshot primitive (`VACUUM INTO`)
+
+- Consistent full-DB binary snapshots; **pre-migration hook** (gated on a non-empty plan) + rotating
+  local snapshots. Lands **early** so every later destructive AP has a recovery point.
+- Each snapshot carries a **sidecar manifest** (§6) — without it a snapshot is not restore-eligible.
+
+---
+
+## 5. (folded into §2 + §4)
+
+---
+
+## 6. Validation artifacts
+
+### Validate-before-overwrite (seed) — concrete invariants
+
+Temp-DB re-import proves *serialisability*, not *truth*. Gate (thresholds = MK policy / owner
+manifest; validators = DB owners) before a baseline export replaces the last good seed:
+
+1. `PRAGMA integrity_check` and `PRAGMA foreign_key_check` both `ok`.
+2. **Schema version** matches code expectation.
+3. **Required singletons** exist (bootstrap operator; default routing).
+4. **Min-row-count guard:** critical tables must not shrink below a threshold (global MK default
+   ~80%, **owner-overridable per table** — a session table may fall to 0, a client table may not).
+   **An operator `--force` / `--override-invariants` flag** is mandatory on the CLI export path so
+   *organic* shrinkage (legitimate gradual deletion) does not permanently block writing a new seed.
+5. **Cross-DB references close** against the L0-authoritative governance DB.
+6. **Owner-specific invariants** run (provided by the DB-owning module), each carrying a severity.
+7. *(optional)* semantic diff vs last seed, flagging dangerous changes.
+
+### Snapshot manifest (what makes a snapshot "validated")
+
+Each snapshot gets a sidecar manifest: source DB path · `db_role` · schema version · code/schema
+expectation · creation timestamp · checksum · validation status · validation report · policy
+version/hash · migration-plan id (if pre-migration). No manifest / status ≠ `ok` → **not eligible
+for restore**.
+
+---
+
+## 7. Alerting (v1 — deliberately dumb, no Epoptis scope creep)
+
+CLI exit code · startup-failure response · health endpoint `degraded`/`fail` · log line with recovery
+command · the **Panic Marker** file (doubles as the breaker's durable record). Network webhook
+**deferred**. Richer integrity-event emission = future Epoptis contract, not here.
+
+---
+
+## 8. Resolved decisions (Triangle round 2)
+
+1. **Where the rules live:** MK YAML owns severity/thresholds/vocabulary/safety; persistence owns
+   mechanism; DB owners own factual classification **manifests** + invariant validators; persistence
+   refuses export when manifest and policy disagree.
+2. **Policy file:** `MK/policies/resilience_policy.yaml`, V1.4 header, read **directly by bootstrap**
+   pre-M², with a **hardcoded fallback** in code.
+3. **L0 identity:** `db_role` + `schema_owner` stamp **mandatory**; `db_instance_id` optional (no
+   UUID lifecycle in v1).
+4. **Column enforcement:** runtime export-gate **and** a full-suite schema↔policy sync pytest.
+5. **Min-row threshold:** global MK default, **owner-overridable per table**, operator `--force`.
+6. **Write-surface closure:** for BL-054 only an **import-guard test + seed-refresh contract**;
+   store-privatisation only if locally small; any larger S2 write rebuild → **separate BL**.
+7. **Circuit-breaker reset:** stabilization window **or** explicit CLI only.
+
+---
+
+## 9. Affected files (preliminary)
+
+- **NEW** `Gepetto/MK/policies/resilience_policy.yaml` — MK-owned immunity policy (V1.4,
+  MK-approval-gated). *The only new structural home.*
+- `Gepetto/persistence/bootstrap.py` — L0 identity, L2 classification engine (reads MK policy),
+  **hardcoded fallback policy**. Raw schema-state check unchanged.
+- `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
+  orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
+- `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification
+  manifest.
+- `Gepetto/MK/governance/` — classification manifest of its own data + framework hookup (governance
+  seed content deferred — AP-4).
+- MigrationRunner — pre-migration snapshot hook.
+- CLI — `seed-export` / `seed-import` / `restore` / `integrity-check` / `restore --reset-breaker`.
+- Tests — schema↔policy sync pytest (full suite).
+- `master.md` §3 — Golden Path: re-seed / restore an empty or corrupt DB.
+
+---
+
+## 10. Implementation order (APs)
+
+- **AP-0** — branch.
+- **L0** — DB identity stamp + canonical-location/role check.
+- **AP-1a** — `resilience_policy.yaml` + policy loader + schema/test + **hardcoded fallback**.
+- **AP-1b** — seed manifest contract + classification-enforcement skeleton + **schema↔policy sync
+  pytest**.
+- **AP-1c** — Registry JSON/Pydantic **baseline** export/import seed.
+- **AP-1d** — validate-before-overwrite for the registry seed (incl. `--force`).
+- **AP-2** — Registry write-surface: **import-guard test + seed-refresh contract only** (larger
+  rebuild = separate BL).
+- **AP-3** — WAL-safe snapshot primitive (`VACUUM INTO`) + manifest + pre-migration hook.
+- **AP-4** — Governance **classification manifest + framework hookup only** — not a full governance
+  seed (BL-062 will reshape that schema; MK-internal sequencing). Explicit BL-062 watchpoint.
+- **AP-5** — Startup integrity classification (read-only, severity-graded, reads MK policy).
+- **AP-6** — Recovery decision tree + deterministic absorb + circuit breaker + Panic Marker +
+  restore CLI.
+- **AP-7** — Docs / Golden Path / Testing checklist verification / backlog cleanup (BL-055 done).
+
+**Phase-1 minimal safety net:** **L0 + AP-1a–d (registry baseline seed) + AP-3 (pre-migration
+snapshot)**.
+
+---
+
+## 11. Risks
+
+- **Meta-boot death:** a corrupt policy file crashing the bootstrap → hardcoded fallback floor.
+- **Over-correction into structure:** ownership as code-relocation → persistence stays neutral, MK
+  gains one policy file only.
+- **Seed mirrors corruption** without validate-before-overwrite → non-optional gate.
+- **Secret leak** if classification stays table-only or export-only → column manifest + hard
+  export-abort + sync pytest.
+- **Silent live-state loss** if reconstruct ignores snapshots → snapshot-first restore precedence.
+- **Organic-shrinkage lockout** if the min-row guard has no override → `--force` + per-table override.
+- **Crash-loop reset whipping** → reset only on stabilization window / explicit CLI.
+- **Seed staleness** if direct-store writes bypass refresh → AP-2 guard + seed-refresh contract.
+- **Double build** if a full governance seed precedes BL-062 → AP-4 is classification-only.
+- **Scope creep:** AP-2 swelling into an S2 refactor → fenced to guard/contract; Epoptis alerting →
+  deferred.
+
+---
+
+## 12. Review resolutions
+
+**v0.1 → v0.2:** L0 added; git-baseline/snapshot split; table→table+column classification + hard
+export-abort; cross-DB/data-drift → degraded+warn; governance seed deferred; circuit breaker
+externalised + Panic Marker; alerting dumb; scope fenced to two DBs; no-sync confirmed.
+
+**v0.2 → v0.3:** re-anchored to **MK (Beekeeper / immunity)**; two-tier → three-tier.
+
+**v0.3 → v0.4:** de-complication — persistence is owned + neutral; **no mechanics move, no MK
+subdir**; structural delta = one MK policy file.
+
+**v0.4 → v0.5 (hardening, Triangle round 2):** added **hardcoded fallback policy** (meta-boot);
+**schema↔policy sync pytest** (not export-only); cleaned seed wording to **validated baseline seed**;
+fixed **missing/empty restore to snapshot-first**; added **snapshot manifest** + validated-snapshot
+criteria; **data-drift severity gradient**; made **"absorb" deterministic**; **breaker reset** =
+stabilization window / CLI only; **min-row override + `--force`**; L0 **role-stamp mandatory /
+instance-id optional**; ownership sharpened to **owner manifests + MK approval**; **AP-1 split into
+1a–1d**, AP-2 fenced; **Testing checklist restored (§13)**.
+
+---
+
+## 13. Testing checklist
+
+Each AP: full suite green (commit gate). Recovery smoke matrix:
+
+- delete a DB file → restore (snapshot-first, seed fallback) → verify.
+- corrupt header → fail-closed, **corrupt file preserved**, last good seed/snapshot untouched.
+- corrupt a durable row → classified, not blindly overwritten.
+- schema-version mismatch → migration path, not seed.
+- orphan cross-DB `client_id` → deterministic absorb (row marked invalid, S2 hides, no overwrite,
+  repair command emitted).
+- critical data-drift (no bootstrap operator) → fail-closed; non-critical → degraded+warn.
+- wrong DB role stamp in a path → **L0 identity error**, not corruption.
+- unclassified new column → export hard-abort **and** schema↔policy sync pytest fails.
+- secret column misclassified as seedable → export refuses.
+- latest validated snapshot restored **before** seed; missing/invalid manifest → not eligible.
+- repeated failure → breaker stops after N → Panic Marker written; reset only via stabilization
+  window / explicit CLI.
+- validate-before-overwrite: a corrupt live DB does **not** overwrite the committed seed.
+- min-row guard blocks a shrunk export, then `--force` overrides.
+- **corrupt `resilience_policy.yaml` → hardcoded fallback engages** (meta-boot), policy-load failure
+  surfaced.
