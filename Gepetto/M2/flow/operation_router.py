@@ -40,7 +40,7 @@ maps it to a write of the materialized content_after.
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any, Optional, Protocol, cast
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.file_ops import (
@@ -60,8 +60,17 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
+    EditDryRunParams,
     EditParams,
+    ListParams,
+    ReadFileParams,
     ReadParams,
+    ReadPreviewParams,
+    ReadRangeParams,
+    ReadTailParams,
+    SearchContentParams,
+    TreeParams,
+    WriteContentParams,
     WriteParams,
 )
 from Gepetto.M2.flow.routed_results import (
@@ -95,6 +104,18 @@ from Gepetto.M2.flow.routed_results import (
 # Router validates structurally (REGISTRY: action-whitelist + param-type),
 # check_access validates policy. Unknown / miscategorized action -> denied
 # without consulting check_access.
+
+
+class _HasPath(Protocol):
+    """Structural view for the universal `path` attribute.
+
+    Routed read params (read_multi excluded in route_read step 2) and all
+    write params carry `path`; the union base markers do not declare it.
+    Used only to read path before the concrete type is known; variant
+    attrs are narrowed by type instead.
+    """
+
+    path: str
 
 
 class OperationRouter:
@@ -150,7 +171,7 @@ class OperationRouter:
             )
 
         # Step 3: extract path (all remaining actions have params.path).
-        path = params.path  # type: ignore[attr-defined]
+        path = cast(_HasPath, params).path
 
         # Step 4: access decision (fail-closed on any exception).
         try:
@@ -224,7 +245,7 @@ class OperationRouter:
 
         # Step 7: dispatch + map known file_ops exceptions.
         try:
-            raw = self._dispatch_read(action, params, resolved, limits)
+            raw = self._dispatch_read(params, resolved, limits)
         except PathValidationError:
             return RoutedReadResult(
                 outcome="denied",
@@ -296,66 +317,65 @@ class OperationRouter:
 
     def _dispatch_read(
         self,
-        action: str,
         params: ReadParams,
         resolved: ResolvedPath,
         limits: Any,
     ) -> Any:
-        """Call the FileOperations method matching the action.
+        """Call the FileOperations method matching the params type.
 
-        Action/params compatibility is guaranteed by route_read step 1.
-        read_multi is filtered out in step 2 and never reaches here.
-        `resolved` is the boundary-resolved target built in route_read step
-        6b; stateless file_ops consumes it instead of the raw path.
+        Type/params compatibility is guaranteed by route_read step 1
+        (REGISTRY action->params_type + isinstance). read_multi is filtered
+        out in step 2 and never reaches here. `resolved` is the
+        boundary-resolved target built in route_read step 6b; stateless
+        file_ops consumes it instead of the raw path. Dispatch keys on the
+        concrete params type so attribute access is statically narrowed.
         """
-        if action == "list":
-            return self._file_ops.list_directory(resolved, limits)
-        if action == "read":
-            return self._file_ops.read_file(resolved, limits)
-        if action == "read_preview":
-            return self._file_ops.read_preview(
-                resolved, params.lines, limits  # type: ignore[attr-defined]
-            )
-        if action == "read_tail":
-            return self._file_ops.read_tail(
-                resolved, params.lines, limits  # type: ignore[attr-defined]
-            )
-        if action == "read_range":
-            return self._file_ops.read_range(
-                resolved, params.start, params.end, limits  # type: ignore[attr-defined]
-            )
-        if action == "search_content":
-            # Search byte ceiling is not in ClientLimits -- file_ops default
-            # (1MB) stands.
-            return self._file_ops.search_content(
-                resolved,
-                params.query,  # type: ignore[attr-defined]
-                params.file_pattern,  # type: ignore[attr-defined]
-                params.max_results,  # type: ignore[attr-defined]
-                params.context_lines,  # type: ignore[attr-defined]
-            )
-        if action == "tree":
-            # exclude_patterns kwarg: None = file_ops default excludes,
-            # () = explicit "no excludes". max_entries at file_ops default.
-            return self._file_ops.directory_tree(
-                resolved,
-                params.max_depth,  # type: ignore[attr-defined]
-                exclude_patterns=(
-                    list(params.exclude_patterns)  # type: ignore[attr-defined]
-                    if params.exclude_patterns is not None  # type: ignore[attr-defined]
-                    else None
-                ),
-            )
-        if action == "edit_dry_run":
-            # edit_file is pure: in-memory replace, no disk write.
-            # limits unused (no read-byte/line limits for diff materialization).
-            return self._file_ops.edit_file(
-                resolved,
-                list(params.edits),  # type: ignore[attr-defined]
-            )
-        # Should be unreachable -- step 1 + 2 in route_read filter all
-        # other cases. Defense-in-depth.
-        raise ValueError(f"unroutable read action: {action}")
+        match params:
+            case ListParams():
+                return self._file_ops.list_directory(resolved, limits)
+            case ReadFileParams():
+                return self._file_ops.read_file(resolved, limits)
+            case ReadPreviewParams():
+                return self._file_ops.read_preview(resolved, params.lines, limits)
+            case ReadTailParams():
+                return self._file_ops.read_tail(resolved, params.lines, limits)
+            case ReadRangeParams():
+                return self._file_ops.read_range(
+                    resolved, params.start, params.end, limits
+                )
+            case SearchContentParams():
+                # Search byte ceiling is not in ClientLimits -- file_ops
+                # default (1MB) stands.
+                return self._file_ops.search_content(
+                    resolved,
+                    params.query,
+                    params.file_pattern,
+                    params.max_results,
+                    params.context_lines,
+                )
+            case TreeParams():
+                # exclude_patterns kwarg: None = file_ops default excludes,
+                # () = explicit "no excludes". max_entries at file_ops default.
+                return self._file_ops.directory_tree(
+                    resolved,
+                    params.max_depth,
+                    exclude_patterns=(
+                        list(params.exclude_patterns)
+                        if params.exclude_patterns is not None
+                        else None
+                    ),
+                )
+            case EditDryRunParams():
+                # edit_file is pure: in-memory replace, no disk write.
+                # limits unused (no read-byte/line limits for diff
+                # materialization).
+                return self._file_ops.edit_file(resolved, list(params.edits))
+            case _:
+                # Unreachable -- route_read step 1 + 2 filter all other
+                # cases (incl. read_multi). Defense-in-depth.
+                raise ValueError(
+                    f"unroutable read params: {type(params).__name__}"
+                )
 
     def route_write(
         self,
@@ -384,11 +404,11 @@ class OperationRouter:
         # Edit is structurally a write action but with content_after
         # materialization. The dry_run variant routes via route_read as
         # edit_dry_run; the non-dry path goes through this handler.
-        if action == "edit":
-            return self._dispatch_edit(client_id, params)  # type: ignore[arg-type]
+        if isinstance(params, EditParams):
+            return self._dispatch_edit(client_id, params)
 
         # Step 2: extract path (all remaining actions have params.path).
-        path = params.path  # type: ignore[attr-defined]
+        path = cast(_HasPath, params).path
 
         # Step 3: access decision (fail-closed on any exception).
         try:
@@ -453,12 +473,11 @@ class OperationRouter:
         """
         # content-in-memory for write/append; delete carries none.
         content = (
-            None if action == "delete"
-            else params.content  # type: ignore[attr-defined]
+            params.content if isinstance(params, WriteContentParams) else None
         )
         core = self._write_executor.execute_from_content(
             action=action,
-            path=params.path,  # type: ignore[attr-defined]
+            path=cast(_HasPath, params).path,
             current_client_root=diagnostics["client_workspace_root"],
             content=content,
         )
@@ -541,7 +560,7 @@ class OperationRouter:
         is the adapter's concern; this method returns immediately after
         the Hub call.
         """
-        path = params.path  # type: ignore[attr-defined]
+        path = cast(_HasPath, params).path
         race_diag = {**diagnostics, "race_after_access_check": True}
 
         # P1: resolve path (boundary check at this moment).
@@ -587,9 +606,7 @@ class OperationRouter:
 
         # P4: stage the pending request with the hub.
         content = (
-            params.content  # type: ignore[attr-defined]
-            if action in ("write", "append")
-            else None
+            params.content if isinstance(params, WriteContentParams) else None
         )
         try:
             request_id = self._confirmation_hub.create_request(
