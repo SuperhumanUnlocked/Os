@@ -184,7 +184,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             "content": {"type": "string", "description": "Full file content to write"},
         },
         "required": ["path", "content"],
-        "mcp_docstring": "Overwrite a file completely. Requires human approval before execution.",
+        "mcp_docstring": "Overwrite a file completely.",
         "mcp_hint": "destructive",
     },
     "access_append": {
@@ -198,7 +198,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             "content": {"type": "string", "description": "Content to append"},
         },
         "required": ["path", "content"],
-        "mcp_docstring": "Append content to an existing file. Requires human approval before execution.",
+        "mcp_docstring": "Append content to an existing file.",
         "mcp_hint": "write",
     },
     "access_edit": {
@@ -237,7 +237,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             "path": {"type": "string", "description": "Relative path to the file to delete"},
         },
         "required": ["path"],
-        "mcp_docstring": "Delete a file (directories not supported). Requires human approval.",
+        "mcp_docstring": "Delete a file (directories not supported).",
         "mcp_hint": "destructive",
     },
     "access_poll": {
