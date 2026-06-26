@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -27,6 +27,7 @@ Subcommands:
   seed --db <n>                  Apply seed files. Refuses on non-empty target.
                                  [--force]
   stamp                          Stamp DB identity (db_role + schema_owner).
+  resilience-policy-check        Load + validate the MK resilience policy.
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
@@ -46,8 +47,9 @@ Design decisions:
     their own against ``tmp_path``. No monkey-patches, no global
     state leaks.
   - Exit codes: ``0`` success, ``1`` operational failure, ``2``
-    argparse usage error. The startup PowerShell preflight keys on
-    this contract.
+    argparse usage error, ``3`` resilience-policy-check fallback
+    engaged (policy file missing/invalid; safe fail-closed default in
+    use). The startup PowerShell preflight keys on this contract.
   - Output is simple line-based, one block per DB, format:
     ``name | state | current=N | expected=N``, recovery command on
     failure only. No ASCII tables (whitespace alignment would be
@@ -88,6 +90,7 @@ from Gepetto.persistence.identity import (
     verify_identity,
 )
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.seed import SeedError, apply_seeds
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
@@ -481,6 +484,42 @@ def _stamp_one(spec: DbSpec) -> bool:
 
 
 # ==========================================================================
+# Command: resilience-policy-check
+# ==========================================================================
+
+
+def cmd_resilience_policy_check(args: argparse.Namespace) -> int:
+    """Load + validate the MK resilience policy; report source and faults.
+
+    Reads the policy directly from the MK file (pre-M2) — the same path
+    persistence will use at boot. Exit 0 if the file loaded and validated;
+    exit 3 if the hardcoded fail-closed fallback engaged (safe, but not
+    green).
+    """
+    path = Path(args.policy_path) if args.policy_path else None
+    result = load_resilience_policy(path)
+
+    fallback = result.source == "fallback"
+    version = (
+        "builtin-safe-default" if fallback
+        else str(result.policy.policy_version)
+    )
+    print("policy: resilience")
+    print(f"source: {result.source}")
+    print(f"path: {result.path}")
+    print(f"version: {version}")
+    print(f"fallback: {str(fallback).lower()}")
+    if result.faults:
+        print("faults:")
+        for fault in result.faults:
+            print(f"- {fault.value}")
+    else:
+        print("faults: 0")
+
+    return 3 if fallback else 0
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -495,7 +534,8 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m Gepetto.persistence",
         description=(
-            "Gepetto persistence CLI: status, migrate, adopt, seed, stamp. "
+            "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
+            "resilience-policy-check. "
             "Operates on system databases (Charter KR-18)."
         ),
     )
@@ -608,6 +648,23 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Stamp a single DB (default: all configured DBs).",
     )
 
+    # --- resilience-policy-check ------------------------------------------
+    p_rpc = subparsers.add_parser(
+        "resilience-policy-check",
+        help="Load + validate the MK resilience policy; report source/faults.",
+        description=(
+            "Load the MK resilience policy directly (pre-M2) and report its "
+            "source and faults. Exit 0 if the file loaded and validated; "
+            "exit 3 if the hardcoded fail-closed fallback engaged."
+        ),
+    )
+    p_rpc.add_argument(
+        "--policy-path",
+        default=None,
+        metavar="PATH",
+        help="Validate an alternate policy file (default: canonical MK path).",
+    )
+
     return parser
 
 
@@ -652,6 +709,8 @@ def main(
         return cmd_seed(args, db_registry)
     if args.command == "stamp":
         return cmd_stamp(args, db_registry)
+    if args.command == "resilience-policy-check":
+        return cmd_resilience_policy_check(args)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)

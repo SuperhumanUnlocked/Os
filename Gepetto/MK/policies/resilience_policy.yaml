@@ -1,0 +1,90 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Resilience Policy"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Policies.ResiliencePolicy"
+# FilePath: "Gepetto/MK/policies/resilience_policy.yaml"
+# Layer: "Governance"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   MK-owned immunity/resilience policy (BL-054). Defines the boot-vs-degrade
+#   severity gradient per DB failure class, circuit-breaker thresholds, and
+#   the approved classification vocabulary. Read directly by persistence at
+#   bootstrap (pre-M2); a hardcoded fail-closed fallback engages if this file
+#   is missing/unreadable/invalid. MK approval needed for changes.
+# DocID: "mk-resiliencepolicy-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Resilience Policy (MK-owned, BL-054)
+#
+# MK decides (severity gradient, thresholds, vocabulary); persistence
+# mechanics execute. Read directly at bootstrap, before M2 is up. If this
+# file cannot be loaded, persistence engages a hardcoded fail-closed fallback
+# (safe defaults: only `ok` and `missing_empty` boot) and surfaces the
+# policy-load failure as its own fault.
+#
+# AP-1a scope = scaffolding only: version, severity gradient, circuit breaker,
+# classification vocabulary. Owner table/column manifests are NOT here
+# (AP-1b); threshold consumption / recovery execution is NOT here (AP-5/6).
+#
+# Changes require MK approval (Mirko).
+# ============================================================================
+
+resilience_policy:
+  policy_version: 1
+
+  # Per failure class: does the DB boot, does it degrade, does it fail closed.
+  # `boot` is tri-state: true | false | conditional. Only the top severity
+  # blocks boot; lesser issues degrade + warn, never blind-overwrite.
+  severity_gradient:
+    ok:
+      boot: true
+      degraded: false
+      fail_closed: false
+    missing_empty:
+      boot: true
+      degraded: false
+      fail_closed: false
+    file_header_corruption:
+      boot: false
+      degraded: false
+      fail_closed: true
+    schema_drift:
+      boot: conditional
+      degraded: true
+      fail_closed: false
+    cross_db_fk_inconsistency:
+      boot: true
+      degraded: true
+      fail_closed: false
+    data_drift:
+      boot: conditional
+      degraded: true
+      fail_closed: false
+    non_authoritative_db:
+      boot: false
+      degraded: false
+      fail_closed: true
+
+  circuit_breaker:
+    max_attempts: 3
+    window_minutes: 30
+    stabilization_minutes: 10
+
+  classification_vocabulary:
+    table_classes:
+      - durable-curated
+      - transient-runtime
+    column_classes:
+      - seedable-public
+      - seedable-local
+      - secret-never-seed
+      - runtime-never-seed

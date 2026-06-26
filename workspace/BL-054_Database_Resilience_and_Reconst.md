@@ -259,6 +259,10 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   caller of the persistence bootstrap exists yet).
 - `Gepetto/persistence/cli.py` — `DbSpec` gains `db_role` + `schema_owner` for all managed DBs;
   new `stamp` command; `status` verifies identity; `adopt` stamps on success.
+- **NEW** `Gepetto/persistence/resilience_policy.py` — typed loader + hardcoded fail-closed
+  fallback returning `PolicyLoadResult` (source/faults); the fallback passes the same validation
+  path as the file. Consumed now by the CLI `resilience-policy-check` (exit 0 = file loaded,
+  3 = fallback engaged); boot-time consumption wires at AP-5. CLI gains that command.
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification
