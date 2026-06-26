@@ -142,9 +142,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Active & Planned
 
-*Aktiv-Sequenz — Envelope/Response-Contract-Linie: **abgeschlossen** (BL-064 → BL-075 → BL-026 geschlossen).*
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie abgeschlossen (BL-064 → BL-075 → BL-026). **Aktiv: BL-054 — Database Resilience & Reconstructability** (Konzept v0.5 persistiert, Branch `feature/bl-054`).*
 
-**Next Action:** `BacklogMaster.md` analysieren und das nächste BL mit Mirko besprechen — Sequenzierung mit dem Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054+056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-054 vor BL-056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
+**Active WP:** **BL-054 — Database Resilience & Reconstructability** — MK-owned Immunity/Stewardship (Beekeeper), merged BL-055-Reconstructability als L1-Fundament. Konzept: `workspace/BL-054_Database_Resilience_and_Reconst.md`. Nächster Schritt: AP-0 (Branch) → L0 (DB-Identity-Stamp) → AP-1a. Open downstream (Cluster + Detail Cards im BacklogMaster): BL-056 (nach BL-054), Architektur-Strang BL-062, Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041; technische Abhängigkeiten (BL-054 vor BL-056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
@@ -365,15 +365,12 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-> **BRANCH-STATUS (closing, 2026-06-24).** `feature/bl-064` repair complete — closes via single
-> `--no-ff` merge. It carries BL-064 (M²/execute + S2 response contracts, incl. the Error-2
-> 502-routing fix) **plus** the worker tool-schema↔HTTP-DTO contract-fix (schema params aligned,
-> HTTP-422 → recoverable `invalid_tool_args` instead of the fail-closed `unknown` sentinel,
-> all-tools contract test) **plus** the BL-075 read-session-over-HTTP repair
-> (`workspace/BL-075_Repair_Worker_ReadSession_HTTP.md`). Suite on branch: **2093 green**;
-> happy-path live-smoke green (file read, no 422). Known follow-items (non-blocking): 422-recovery
-> emergent self-correct live-unproven (wiring confirmed); BL-026 worker-comms surfaces
-> (path-guidance contradiction, read-affordance). Record: `workspace/Finished/BL-064_Contract_Fix_Concept.md`.
+> **BRANCH-STATUS (active, 2026-06-26).** Active WP: **BL-054 — Database Resilience & Reconstructability**
+> (MK-owned immunity/stewardship; merges former BL-055 Registry-Reconstructability as its L1 foundation).
+> Concept v0.5 persisted: `workspace/BL-054_Database_Resilience_and_Reconst.md`. Branch `feature/bl-054`;
+> implementation starts at AP-0 (branch) → L0 (DB-Identity stamp) → AP-1a (MK `resilience_policy.yaml` +
+> hardcoded fallback). Phase-1 minimal safety net = L0 + registry baseline seed (AP-1a–d) + pre-migration
+> `VACUUM INTO` snapshot (AP-3). Prior line closed: BL-064 → BL-075 → BL-026 (`--no-ff` merged, suite 2114).
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
