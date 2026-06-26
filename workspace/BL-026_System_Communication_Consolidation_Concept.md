@@ -171,7 +171,7 @@ The one divergence (Q5 location: HTTP-endpoint source vs. neutral leaf) resolved
 | AP-A5 | Read affordance: structured envelope metadata + generated continuation hint. |
 | AP-B1 | MCP docstrings render from the same catalog. |
 | AP-C1 | UI: stop discarding `errors[].message` on the degraded (HTTP-200, `status != ok`) resolve-preview; surface the real cause via the launch panel's existing `showFeedback` (read-only). **IST correction (built):** the client already passes the full DTO through on 200 -- the discard was in the panel resolve-consumer, not `heavy-client.js`; `showFeedback` is where the panel already reports `agent_down`, so the message lands there, not in `#chat-system-messages`. |
-| AP-A6 | LOC re-measure + refactor-follow decision; **read-cap coordination analysis (A5 IST)** — measure S1 read byte-cap vs worker `max_result_chars`, then park or spawn a follow-up WP (the fix is resource-budgeting, out of BL-026 scope); final consolidated checks. |
+| AP-A6 | **Resolved (2026-06-26).** LOC re-measure: catalog 333 / mcp_adapter 870 (under threshold; consolidation thinned the adapter), worker_loop.py 1243 (over threshold) → **split parked to BL-077** (σ-Pivot; size ≠ BL-026's tool-comms disease; BL-077 reworks the file with F1/F2). Read-cap coordination → **parked to BL-062 Sub-Goal IV** (S1 `max_bytes` default 0=unlimited → 12K char-cap is the sole ceiling; promote-trigger = close-smoke stage-2 shows the model mishandling a truncated read). No code; final consolidated checks fold into Close. |
 | AP-* | Two-stage live smoke (section 9) + `--no-ff` branch close. |
 
 Reordering vs. v0.2: the catalog foundation (AP-A1) now precedes the path-wording and MCP work, so descriptions are touched once, not twice.
