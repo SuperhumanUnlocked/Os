@@ -144,7 +144,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 *Aktiv-Sequenz — Envelope/Response-Contract-Linie: **abgeschlossen** (BL-064 → BL-075 → BL-026 geschlossen).*
 
-**Next Action:** `BacklogMaster.md` analysieren und das nächste BL mit Mirko besprechen — Sequenzierung mit dem Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054-055-056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-055 vor BL-054/056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
+**Next Action:** `BacklogMaster.md` analysieren und das nächste BL mit Mirko besprechen — Sequenzierung mit dem Gelernten statt als Vorrats-Planung. Inventar der offenen Items (Architektur-Strang BL-062 / DB-Resilience BL-054+056 / Multi-Device BL-036 / Profile BL-050+052; Correlation-Owner BL-063; Vision BL-014/029/041) lebt als Cluster + Detail Cards im BacklogMaster; technische Abhängigkeiten (BL-054 vor BL-056, BL-062 braucht BL-036-Concept) in den jeweiligen Cards.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 

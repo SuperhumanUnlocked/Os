@@ -129,8 +129,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-054 | Database Resilience & Recovery Strategy | INFRA | — | SPIKE | CROSS | M | IDEA | 2026-05-01 |
-| BL-055 | Registry Seed / Reconstructability | EC | S0 | NEW | CROSS | M | IDEA | 2026-05-01 |
+| BL-054 | Database Resilience & Reconstructability (incl. Registry Seed) | INFRA | — | NEW | CROSS | L | INSUFFICIENT | 2026-06-26 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
@@ -414,55 +413,25 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-054 — Database Resilience & Recovery Strategy
+### BL-054 — Database Resilience & Reconstructability
 
-**Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-04-30 | `PROTECTED`
+**Type:** `NEW` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-26 | `PROTECTED`
 
-- **Motivation:** Gepetto OS now depends critically on two SQLite databases as Single-Source-of-Truth: `Gepetto/MK/governance/data/governance.db` (clients, slots, policies) and `Gepetto/EC/registry/data/registry.db` (runtime profiles, capabilities, KV-cache, sedcards). Today there is no automatic backup, no corruption detection, no recovery workflow, and no defined fail-mode. Operator unease is well-calibrated: Single-User architecture amplifies the risk because there is no second copy of the same truth running anywhere.
-- **Question:** What is the right resilience and recovery strategy for these two databases? "Self-Repair" is deliberately NOT in the title — the right answer might be controlled fail-closed + manual restore from snapshot, not automated repair. SPIKE-first prevents premature commitment to a sexy-but-wrong solution.
-- **Sub-questions to clarify before committing to any implementation:**
-  1. **Taxonomy:** What classes of failure exist? SQLite header corruption, missing tables, schema drift (DB schema does not match expected version), data drift (rows present but invariants violated), Foreign-Key cross-DB inconsistency (registry references a non-existent client_id), missing migrations, complete file loss. Which are realistic, which are theoretical?
-  2. **Detection:** How does Gepetto know a DB is corrupt? At service startup only? Continuous? On every transaction? `bootstrap.check()` covers the schema-version 6-state table but explicitly does NOT classify corruption (cf. `Gepetto/persistence/bootstrap.py` docstring).
-  3. **Backup strategy:** Periodic file-snapshots? How many generations, where, rotation policy? Pre-destructive snapshots already exist in `RegistryTooling._auto_export()` (pre-import, pre-delete) but only as JSON of `runtime_instances`, not full DB. Is a `.db.bak` rotation worth the disk cost? **Andock (BL-05W/C4, 2026-06-09):** the `MigrationRunner` performs NO pre-migration backup today (`runner.py`: no down-migrations, "downgrade is manual from backup"). A schema-destructive migration (e.g. the C4 sessions table-rebuild) thus relies purely on operator discipline. Candidate mechanism: an automatic pre-migration full-DB snapshot hooked into the runner — gated on a non-empty plan (idempotent no-op runs must not snapshot), WAL-safe (SQLite backup-API / `VACUUM INTO`, not raw file copy), with rotation. Applies to all framework DBs, hence framework-level, not per-migration.
-  4. **Recovery decision-tree:** What gets auto-repaired (if anything), what triggers fail-closed, what requires operator intervention? Granularity: per-DB, per-table, per-row?
-  5. **Operator UX:** When Gepetto detects "DB corrupt at startup", what are the next 3 steps the operator sees? Restore-from-backup CLI command, diagnostic dump, escalation path?
-  6. **Cross-DB integrity:** When `registry.runtime_instances.client_id` references a `governance.clients.client_id` that is missing (cross-DB FK is application-level, not SQL-enforced), is that corruption or just inconsistency? How is it surfaced and resolved?
-- **Expected output of the SPIKE:** A short concept document (2–3 pages) that classifies failure modes, recommends a backup/recovery strategy with concrete cost-benefit, and produces zero or more follow-up `NEW` BL items for actual implementation. The SPIKE itself does NOT build anything.
-- **Time-box:** 1–2 sessions of analysis. If the SPIKE balloons, the scope is wrong and needs re-cutting.
-- **Dependencies:** None hard. Best run after BL-055 closes (Git-Tracked-Seed als Restore-Quelle macht Recovery-Pfad reproduzierbar). Could run earlier if a corruption incident occurs.
-- **Why IDEA:** Resilience strategy is not a one-call decision — it touches backup discipline, operator workflow, fail-mode policy, and possibly cross-DB consistency rules. Concept design pending.
-- **Not in scope (of this SPIKE):**
-  - Implementation of any backup or recovery mechanism.
-  - SQLite-internal corruption diagnostics tooling (this is library territory).
-  - Multi-Device replication (separate concern, see BL-036).
+Merged item: absorbs the former Registry-Seed reconstructability work as its foundation layer. Concept v0.1 drafted, Triangle pending.
 
----
-
-### BL-055 — Registry Seed / Reconstructability
-
-**Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-30 | `PROTECTED`
-
-- **Trigger:** Architectural gap surfaced 2026-04-30. `Gepetto/MK/governance/seeds/001_all_slots.sql` provides Git-tracked reconstructability for the seven client slots. `Gepetto/EC/registry/` has no equivalent seed mechanism — the ~22 profile rows in `registry.db` exist only in the binary database file, not in any Git-tracked artefact.
-- **Implication:** If `registry.db` is lost or corrupted, today's recovery requires manual reconstruction from operator memory or from external backups (e.g. `Z_Archiv\BL-046_Slice2_Compact_backup\registry_dump.sql`, which is not a maintained artefact). The unidirectional "DB as truth, derived artefacts in Git" architecture rests on a foundation that itself is not Git-reconstructible. This is the missing bottom safety layer.
-- **Vision:** A canonical, Git-tracked seed/export format for `runtime_instances` rows. Re-running the seed on an empty migrated DB produces the operator's curated profile set bit-identically.
-- **Three options for Concept-phase comparison:**
-  - **α (SQL seeds):** Like MK governance — raw `INSERT` statements in `Gepetto/EC/registry/seeds/NNN_<desc>.sql`, manually maintained. Pro: same pattern as MK, same tooling (`persistence/seed.py` already supports it). Contra: 49 columns per row, several JSON-string fields, hand-writing SQL is error-prone and unreviewable.
-  - **β (DB-export script generates SQL):** A CLI command exports current `runtime_instances` to SQL, which is committed. Pro: hand-writing avoided. Contra: roundtrip still through brittle SQL; JSON fields stay opaque in diffs.
-  - **γ (JSON + Pydantic, preferred direction):** Use the existing `RegistryTooling.export_snapshot()` JSON format as canonical seed. Re-import via `RegistryTooling.import_instances()` after migrations. Pro: human-readable diffs, Pydantic validation on read, reuses existing tooling, JSON fields stay structured. Contra: deviates from MK's SQL-seed pattern — introduces a second seed paradigm in the codebase. **Triangle-Review-pflichtig** during Concept phase.
-- **Coupling with BL-050 (Profile Generator):** BL-050 builds the Generator DB→Script+Spec. BL-055 builds DB→Seed (Git). Both are derived-artefact pipelines from the same source. Concept phase of BL-050 must decide explicitly: include BL-055 as scope expansion, declare it prerequisite, or run separately as follow-up. Decision recorded in BL-050 Detail Card as Reconstructability Watchpoint.
-- **Affected Components:**
-  - `Gepetto/EC/registry/seeds/` (new directory)
-  - `Gepetto/EC/registry/cli.py` (new `seed-export` / `seed-import` subcommands, or reuse `export` / `import`)
-  - `Gepetto/persistence/seed.py` (potentially extend to support JSON-format seeds, if option γ wins)
-  - `master.md` §3 (Golden Path: re-seed an empty DB)
-- **Why IDEA:** Three real options exist with different tradeoffs. Decision is concept-level, not just implementation. JSON-vs-SQL precedent affects future seed work in any new domain.
-- **Estimated Aufwand:** M. Mostly tooling work plus initial seed file generation from current DB state.
-- **Dependencies:** None hard. Logical successor to BL-046 Slice 2 (current registry schema is stable). Concept phase coordinates with BL-050 Concept phase via the Watchpoint.
-- **Not in scope:**
-  - Backup/recovery mechanics (BL-054 territory).
-  - Cross-DB consistency tooling.
-  - MK governance seed evolution (already exists, separate concern).
-- **Input from BL-053 Phase III (PIII-1, 2026-05-13):** `RegistryTooling` Write-Surface hat heute nur `cli.py` als Production-Konsument; S2 Router schreibt direkt über `RegistryStore` und umgeht damit Pydantic-Validation, Cross-DB-FK-Check und Auto-Backup. Concept-Phase BL-055 soll die vier Reaktionen mit-bewerten: α Status Quo, β Import-Guard-Test gegen weiteren Drift, γ Write-Methoden auf `RegistryStore` privatisieren (zwingt zukünftige Konsumenten durch `RegistryTooling`), δ eigener Refactor-BL mit Triangle. Option γ aus dem Hauptblock (JSON-Seeds via `import_instances()`) würde `RegistryTooling` als zweiten Production-Konsument etablieren und damit die Konsumenten-Lücke organisch schließen — γ und Konsumenten-Frage sind gekoppelt zu betrachten.
+- **Goal:** Make both SSOT databases (`governance.db`, `registry.db`) reconstructable from a git-tracked known-good source, self-checking for integrity at startup, and recoverable through a case-appropriate decision tree — never a blind auto-repair. Recovery must never silently destroy live state or propagate corruption; a clean fail-closed beats a green start on lobotomised data.
+- **IST anchors (live):** `registry.db` has no seed (rows live only in the binary); `governance.db` has a baseline-only seed. Only safety net is `_auto_export` (one table, JSON, destructive-op-only, gitignored). No `VACUUM INTO` primitive anywhere → no WAL-safe snapshot, no pre-migration backup hook. `bootstrap.check()` is a read-only 6-state startup gate that raises but does not classify corruption and ignores cross-DB FK + data-drift. `D:\Lab` likely under file-sync → torn-WAL snapshot risk (unsafe backup that looks safe).
+- **Design — three layers + one primitive:**
+  - **L1 Reconstructable current-state seed:** git-tracked text export of durable-curated tables (transient-runtime tables never seeded). Regenerated on curation events, not every write. **Validate-before-overwrite** (re-import to temp DB + invariant check; keep last good seed on failure) so a corrupt live DB cannot poison its own backup.
+  - **L2 Startup integrity classification:** extend `bootstrap.check` to a failure *class* — corruption, schema-drift, cross-DB FK inconsistency, data-drift.
+  - **L3 Recovery decision tree:** reconstruct-from-seed only for missing/empty; preserve corrupt file + restore-from-last-validated-seed for header corruption; migration path for schema-drift; fail-closed + operator-guided for data-drift / cross-DB. Circuit-breaker bounds any auto-action (max-N → hard fail + alert; no unbounded restart loop).
+  - **Cross-cutting WAL-safe snapshot primitive (`VACUUM INTO`):** pre-migration hook (gated on non-empty plan) + optional rotating local snapshots. Distinct from the git seed (full live binary, local, rotated).
+- **Open Triangle questions:** seed format (JSON+Pydantic vs SQL; one paradigm or two); shared framework vs per-DB; durable-vs-transient table classification; auto-action boundary (missing/empty only?); validate-before-overwrite invariants; snapshot rotation + location + runner hook; cross-DB FK = corruption or inconsistency; circuit-breaker threshold + alert channel.
+- **Affected (preliminary):** `persistence/bootstrap.py` (classification), `persistence/` (snapshot primitive + seed/restore framework + recovery orchestration), `EC/registry/seeds/` (new) + registry tooling, `MK/governance/seeds/` (baseline→current-state), MigrationRunner (pre-migration hook), CLI (`seed-export`/`seed-import`/`restore`/`integrity-check`), `master.md` §3.
+- **Implementation order:** AP-1 registry current-state seed + validate-before-overwrite → AP-2 governance seed + table classification → AP-3 `VACUUM INTO` snapshot + pre-migration hook → AP-4 `bootstrap.check` corruption + cross-DB classification → AP-5 decision tree + circuit breaker + CLI restore → AP-6 docs / merge.
+- **Fallback:** if too large for one pass, AP-1 (registry seed) + AP-3 (pre-migration snapshot) alone remove the sharpest edges; L2/L3 follow as a separate item.
+- **Triangle-Pflicht:** YES (resilience / fail-mode policy + cross-DB integrity + seed paradigm).
+- **Not in scope:** Multi-Device replication (separate concern, see BL-036); SQLite-internal corruption diagnostics tooling (library territory).
 
 ---
 
@@ -478,7 +447,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   3. **Idempotency:** Wie verhält sich der Generator bei Re-Run? Idempotent-deterministisch (gleiche Spec → identisches Ergebnis) ist Pflicht.
   4. **Backwards-Compatibility:** Existierende BL-046/BL-051-Migrations bleiben Hand-geschrieben — Generator ist nur für neue Schema-Änderungen ab BL-056-Closure?
   5. **Cross-Module-Coordination:** Schema-Änderung in `governance.db` berührt manchmal Code in `M2/`, `EC/router/`, `EC/file_service/`. Generator deckt nur den DB-Owner-Pfad ab oder propagiert auch in Konsumenten?
-- **Coupling with BL-050 (Profile Generator) plus BL-055 (Reconstructability):** Drei Generator-Themen. BL-050 erzeugt Profile-Daten aus DB-Inhalt. BL-055 erzeugt Git-Tracked-Seed aus DB. BL-056 erzeugt Code aus Schema-Spec. Architektonisch verwandt (alle drei sind "derived artefact pipelines"), aber jedes adressiert anderen Aspekt. Concept-Phase muss klären, ob ein gemeinsames Generator-Framework existiert oder drei separate.
+- **Coupling with BL-050 (Profile Generator) plus BL-054 (Reconstructability):** Drei Generator-Themen. BL-050 erzeugt Profile-Daten aus DB-Inhalt. BL-054 erzeugt Git-Tracked-Seed aus DB. BL-056 erzeugt Code aus Schema-Spec. Architektonisch verwandt (alle drei sind "derived artefact pipelines"), aber jedes adressiert anderen Aspekt. Concept-Phase muss klären, ob ein gemeinsames Generator-Framework existiert oder drei separate.
 - **Risk:** Generator-Pattern multipliziert Komplexität, wenn der Generator selbst schlechter geschrieben ist als manueller Code. BL-056 Concept-Phase muss explizit fragen: rechtfertigt die Schema-Änderungs-Frequenz einen Generator? BL-046 plus BL-051 in 6 Monaten = zwei Schema-Sprünge. Wenn Frequenz nach BL-051-Closure stabil bleibt, ist der Generator Overkill. Wenn weiter ansteigt, ist er essentiell.
 - **Affected Components (preliminary):**
   - `Gepetto/persistence/generator/` (new directory, central generator)
@@ -487,7 +456,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `Gepetto/<module>/models.py`, `store.py` (Generator updates)
 - **Why IDEA:** Spec-Format-Entscheidung plus Generator-vs-Manual-Tradeoff sind Concept-Level-Fragen, nicht Implementation. Triangle-Review-pflichtig.
 - **Estimated Aufwand:** L. Concept-Phase 1–2 Sessions, dann Implementation 3–5 Sessions je nach Spec-Format-Entscheidung.
-- **Dependencies:** BL-055 closed (Reconstructability als Sicherheitsnetz für Generator-erzeugte Schema-Änderungen). BL-051 closed (Patterns gelernt: was tut sich pro Schema-Änderung tatsächlich, was ist mechanisierbar).
+- **Dependencies:** BL-054 closed (Reconstructability als Sicherheitsnetz für Generator-erzeugte Schema-Änderungen). BL-051 closed (Patterns gelernt: was tut sich pro Schema-Änderung tatsächlich, was ist mechanisierbar).
 - **Not in scope:**
   - Migrations-Runner-Erweiterung (BL-046 hat den; bleibt unberührt).
   - Code-Generation außerhalb des Schema-Änderungs-Use-Cases.
