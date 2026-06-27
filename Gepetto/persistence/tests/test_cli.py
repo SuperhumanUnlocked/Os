@@ -571,7 +571,8 @@ class TestCorruptDB:
 
         out, _ = capsys.readouterr()
         assert rc == 1
-        assert "registry | ERROR" in out
+        assert "registry | file_header_corruption" in out
+        assert "boot: no" in out
 
     def test_migrate_up_on_corrupt_db_exits_one(self, tmp_path, capsys):
         db_path = tmp_path / "registry.db"

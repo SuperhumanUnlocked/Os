@@ -83,7 +83,6 @@ from Gepetto.persistence.adopt import (
     AdoptFingerprintError,
     adopt,
 )
-from Gepetto.persistence.bootstrap import check
 from Gepetto.persistence.baseline import export_baseline
 from Gepetto.persistence.classification import (
     ClassificationError,
@@ -92,12 +91,11 @@ from Gepetto.persistence.classification import (
 )
 from Gepetto.persistence.identity import (
     IdentityError,
-    IdentityState,
     IdentityStampRefused,
     stamp_identity,
-    verify_identity,
 )
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.seed import SeedError, apply_seeds
 from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
@@ -277,28 +275,28 @@ def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
 
 
 def _status_one(spec: DbSpec) -> bool:
-    """Print one status line for ``spec``. Return ``True`` iff OK."""
-    # Phase 1: discover expected version. A missing or empty migrations
-    # directory is a development-state error; report and continue.
+    """Print one status line for ``spec``. Return ``True`` iff OK.
+
+    Phase 1 (expected version) stays here; the integrity classification —
+    corruption, schema drift, identity, and the policy severity grade — lives in
+    startup_integrity.classify so AP-6 service-boot can reuse the same path.
+    """
     try:
         expected = _expected_version(spec)
     except MigrationError as e:
         print(f"{spec.name} | ERROR | {e}")
         return False
 
-    # Phase 2: bootstrap check. Corrupt DB files surface as
-    # sqlite3.DatabaseError; treat as operational failure.
-    try:
-        result = check(
-            spec.db_path,
-            expected_version=expected,
-            db_name=spec.name,
-        )
-    except sqlite3.DatabaseError as e:
-        print(f"{spec.name} | ERROR | {e}")
-        return False
+    result = classify(
+        spec.db_path,
+        expected_version=expected,
+        db_role=spec.db_role,
+        schema_owner=spec.schema_owner,
+        policy=load_resilience_policy().policy,
+        db_name=spec.name,
+    )
 
-    # Phase 3: render the line + optional recovery suggestion.
+    label = result.raw_state or result.failure_class or result.setup_state
     current_str = (
         str(result.current_version)
         if result.current_version is not None
@@ -306,33 +304,20 @@ def _status_one(spec: DbSpec) -> bool:
     )
     print(
         _format_status_line(
-            spec.name,
-            result.state.value,
-            current_str,
-            str(result.expected_version),
+            spec.name, label, current_str, str(result.expected_version)
         )
     )
-    if not result.ok and result.recovery_command:
+    if result.category is IntegrityCategory.INTEGRITY_FAULT:
+        print(
+            f"  failure_class: {result.failure_class} "
+            f"| boot: {result.rule.boot.value}"
+        )
+        if result.detail:
+            print(f"  detail: {result.detail}")
+    if result.recovery_command:
         print(f"  recovery: {result.recovery_command}")
 
-    # Phase 4: identity verify (BL-054 L0). Only meaningful for an existing
-    # DB; DB_MISSING has nothing to verify. UNSTAMPED is the expected
-    # pre-first-stamp state and is reported quietly (no line, no failure) —
-    # the operator stamps known-good DBs via the `stamp` command. Only
-    # DIVERGENT (wrong role/owner) is a real identity fault: it prints and
-    # fails status. Corruption is handled in Phase 2 and never reaches here.
-    identity_ok = True
-    if spec.db_path.exists():
-        identity = verify_identity(
-            spec.db_path,
-            expected_role=spec.db_role,
-            expected_owner=spec.schema_owner,
-        )
-        if identity.state is IdentityState.DIVERGENT:
-            print(f"  identity: {identity.reason}")
-            identity_ok = False
-
-    return result.ok and identity_ok
+    return result.category is IntegrityCategory.OK
 
 
 # ==========================================================================
