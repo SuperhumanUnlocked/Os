@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Tests for the registry baseline restore: roundtrip fidelity, timestamp synthesis, and the pre-restore guards (BL-054 AP-1d)."
+# Summary: "Tests for the registry baseline restore (AP-1d) plus the write-surface guard + seed-refresh contract (AP-2b) (BL-054)."
 # DocID: "b1c2d3e4f5a6789012345678901bcd11"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
@@ -30,6 +30,11 @@ separately (timezone-aware, within the import window).
 Pre-restore guards each refuse (exit 1) before any write: envelope/format,
 non-public columns, unknown tables, missing table, live L0 identity, and
 exact schema-version match.
+
+AP-2b adds the write-surface guard + seed-refresh contract: a restore cannot
+inject rows that bypass validation (the validated batch import precedes the
+clear, so a bad row leaves the DB untouched), and the export reads live
+state so it reflects writes made through the raw store too.
 """
 from __future__ import annotations
 
@@ -196,3 +201,55 @@ class TestGuards:
     def test_missing_source_refused(self, tmp_path):
         db = _prepared_db(tmp_path)
         assert cmd_import_baseline(_ns(db, tmp_path / "nope.json")) == 1
+
+
+# ==========================================================================
+# Write-surface guard + seed-refresh contract (BL-054 AP-2b)
+# ==========================================================================
+
+
+class TestWriteSurfaceGuard:
+    """A restore must not inject rows that bypass validation.
+
+    cmd_import_baseline restores only via the validated tooling import, which
+    validates the whole batch (InstanceWriteModel + cross-DB FK) before any
+    clear. A baseline row that passes the envelope guard but violates a field
+    invariant is rejected with no partial write.
+    """
+
+    def test_invalid_row_rejected_no_partial_write(self, tmp_path):
+        db = _prepared_db(tmp_path, n_rows=2)
+        base = _export(db)
+        # Tamper a seedable-public value: passes the envelope/column guard,
+        # fails InstanceWriteModel inside the validated import.
+        base["tables"]["runtime_instances"]["rows"][0]["worker_status"] = "bogus"
+        rc = cmd_import_baseline(_ns(db, _write(tmp_path, base)))
+        assert rc == 1
+        # Batch validation precedes the clear -> the original rows survive.
+        with RegistryStore(db) as store:
+            assert store.count_instances() == 2
+
+
+class TestSeedRefreshContract:
+    """The git seed is operator-refreshed via export-baseline (a live read).
+
+    export-baseline reads live state, so a row written via the raw
+    RegistryStore (the S2 bypass path, not RegistryTooling) is captured at the
+    next refresh. Nothing auto-refreshes the seed; closing the raw-store
+    bypass entirely is a separate BL.
+    """
+
+    def test_reexport_tracks_live_mutation_via_raw_store(self, tmp_path):
+        db = _prepared_db(tmp_path, n_rows=1)
+        before = {
+            r["runtime_profile_id"]
+            for r in _export(db)["tables"]["runtime_instances"]["rows"]
+        }
+        with RegistryStore(db) as store:  # raw write, bypasses tooling
+            store.add_instance(_inst(9))
+        after = {
+            r["runtime_profile_id"]
+            for r in _export(db)["tables"]["runtime_instances"]["rows"]
+        }
+        assert "vllm-test-9" not in before
+        assert "vllm-test-9" in after

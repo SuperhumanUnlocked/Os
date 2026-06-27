@@ -247,6 +247,16 @@ class RegistryStore:
     Status writes target only the named instance — no cross-instance
     side-effects. Single-active per device is a UI-state-machine concern,
     not a DB invariant.
+
+    Write-surface contract (BL-054): these write methods are the *raw*
+    surface and do NOT run RegistryTooling's validation (Pydantic
+    InstanceWriteModel, cross-DB client_id FK, auto-backup). Writes that must
+    be validated go through RegistryTooling. The curated git seed is
+    operator-refreshed via the persistence ``export-baseline`` CLI, which
+    reads live state — so direct writes here are captured at the next
+    refresh, but nothing auto-refreshes the seed. Forcing all writes through
+    the validated path (store privatisation) is out of scope and tracked as a
+    separate BL.
     """
 
     def __init__(self, db_path: str | Path | None = None):
