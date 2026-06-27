@@ -287,6 +287,12 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   pre-migration snapshot of an existing DB is taken **in-engine** before any migration
   (dry-run / fresh DB → none). Snapshots land in `<db>.parent/snapshots/` (gitignored binary,
   the full-state counterpart to the curated public seed).
+- **NEW** `Gepetto/MK/governance/classification_manifest.yaml` (AP-4) — MK's classification of
+  governance.db `clients` (14 seedable-public = permission matrix + config / 1 seedable-local =
+  `workspace_root`, per-client machine path / 3 runtime-never-seed = `created_at`/`updated_at`/
+  `updated_by` audit triple / 0 secret). governance `DbSpec` gains `manifest_path` +
+  `baseline_path` (→ `MK/governance/seeds/governance_baseline.json`); reuses the AP-1c export path
+  + `export-baseline --db governance`. Export-only (no governance import).
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification

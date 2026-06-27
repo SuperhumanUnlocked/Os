@@ -183,6 +183,14 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
         ),
         db_role="governance",
         schema_owner="MK",
+        manifest_path=(
+            _REPO_ROOT / "Gepetto" / "MK" / "governance"
+            / "classification_manifest.yaml"
+        ),
+        baseline_path=(
+            _REPO_ROOT / "Gepetto" / "MK" / "governance" / "seeds"
+            / "governance_baseline.json"
+        ),
     ),
     "access": DbSpec(
         name="access",

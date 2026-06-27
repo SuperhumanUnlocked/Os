@@ -1,0 +1,143 @@
+{
+  "db_role": "governance",
+  "schema_owner": "MK",
+  "schema_version": 5,
+  "classes": [
+    "seedable-public"
+  ],
+  "exported_at": "2026-06-27T15:58:46.778175+00:00",
+  "tables": {
+    "clients": {
+      "columns": [
+        "client_id",
+        "display_name",
+        "client_type",
+        "visible_in_ui",
+        "max_lines",
+        "max_bytes",
+        "allow_full_file",
+        "read_auto_approve",
+        "write_auto_approve",
+        "ollama_authorized",
+        "worker_authorized",
+        "governance_authorized",
+        "registry_authorized",
+        "description"
+      ],
+      "rows": [
+        {
+          "client_id": "external_1",
+          "display_name": "Claude",
+          "client_type": "external",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 1,
+          "read_auto_approve": 1,
+          "write_auto_approve": 1,
+          "ollama_authorized": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": "Claude via MCP (Anthropic)"
+        },
+        {
+          "client_id": "external_2",
+          "display_name": null,
+          "client_type": "external",
+          "visible_in_ui": 0,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 0,
+          "read_auto_approve": 0,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": null
+        },
+        {
+          "client_id": "external_3",
+          "display_name": null,
+          "client_type": "external",
+          "visible_in_ui": 0,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 0,
+          "read_auto_approve": 0,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": null
+        },
+        {
+          "client_id": "internal_0",
+          "display_name": "Gepetto_UI",
+          "client_type": "internal",
+          "visible_in_ui": 0,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 1,
+          "read_auto_approve": 1,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 1,
+          "governance_authorized": 1,
+          "registry_authorized": 1,
+          "description": "Gepetto Workbench UI (Admin)"
+        },
+        {
+          "client_id": "internal_1",
+          "display_name": null,
+          "client_type": "internal",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 0,
+          "read_auto_approve": 0,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": null
+        },
+        {
+          "client_id": "internal_2",
+          "display_name": "Spark",
+          "client_type": "internal",
+          "visible_in_ui": 1,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 1,
+          "read_auto_approve": 1,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 1,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": "Local LLMs on Spark via HTTP"
+        },
+        {
+          "client_id": "internal_3",
+          "display_name": null,
+          "client_type": "internal",
+          "visible_in_ui": 0,
+          "max_lines": 0,
+          "max_bytes": 0,
+          "allow_full_file": 0,
+          "read_auto_approve": 0,
+          "write_auto_approve": 0,
+          "ollama_authorized": 0,
+          "worker_authorized": 0,
+          "governance_authorized": 0,
+          "registry_authorized": 0,
+          "description": null
+        }
+      ]
+    }
+  }
+}

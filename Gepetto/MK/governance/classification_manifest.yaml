@@ -1,0 +1,75 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Governance Classification Manifest"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Governance"
+# FilePath: "Gepetto/MK/governance/classification_manifest.yaml"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   MK-owned classification of governance.db (clients). Drives the
+#   manifest-validated baseline export (BL-054 AP-4). Class vocabulary is
+#   owned by the MK resilience policy; this file only assigns columns to it.
+# DocID: "b1c2d3e4f5a6789012345678901bcf10"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: ["Gepetto.MK.Policies.ResiliencePolicy"]
+# ---
+
+# ============================================================================
+# Governance classification manifest (MK-owned, BL-054 AP-4)
+#
+# Every live domain column of governance.db is classified here. The single
+# domain table is `clients` (the 7-slot client universe + permission matrix).
+# The persistence classification engine hard-aborts on any unclassified
+# column, so a future migration adding a column MUST add it here before it
+# can be exported.
+#
+# Class vocabulary is the MK resilience policy's classification_vocabulary;
+# this file assigns columns to those names, it does not define them.
+#
+# Partition (18 columns): 14 seedable-public, 1 seedable-local,
+# 3 runtime-never-seed, 0 secret-never-seed. clients holds no secrets (no
+# tokens or credentials); the permission matrix is curated config,
+# intentionally part of the portable baseline. workspace_root is a per-client
+# absolute filesystem path -> machine-specific, so seedable-local (NOT public:
+# a public baseline must stay portable; a machine path would be wrong on any
+# other host). created_at/updated_at/updated_by are the mutable write-internal
+# audit triple -> runtime-never-seed (a restored row's last-writer/timestamps
+# would be stale if frozen into the seed).
+# ============================================================================
+
+classification_manifest:
+  db_role: governance
+  schema_owner: MK
+  tables:
+    - table: clients
+      table_class: durable-curated
+      columns:
+        # --- seedable-public (14): client config + permission matrix --------
+        # No secrets. The authz/limit matrix is the canonical client setup a
+        # restore is meant to reinstate.
+        - { column: client_id,             column_class: seedable-public }
+        - { column: display_name,          column_class: seedable-public }
+        - { column: client_type,           column_class: seedable-public }
+        - { column: visible_in_ui,         column_class: seedable-public }
+        - { column: max_lines,             column_class: seedable-public }
+        - { column: max_bytes,             column_class: seedable-public }
+        - { column: allow_full_file,       column_class: seedable-public }
+        - { column: read_auto_approve,     column_class: seedable-public }
+        - { column: write_auto_approve,    column_class: seedable-public }
+        - { column: ollama_authorized,     column_class: seedable-public }
+        - { column: worker_authorized,     column_class: seedable-public }
+        - { column: governance_authorized, column_class: seedable-public }
+        - { column: registry_authorized,   column_class: seedable-public }
+        - { column: description,           column_class: seedable-public }
+        # --- seedable-local (1): per-client machine-specific path -----------
+        - { column: workspace_root,        column_class: seedable-local }
+        # --- runtime-never-seed (3): mutable write-internal audit triple ----
+        - { column: created_at,            column_class: runtime-never-seed }
+        - { column: updated_at,            column_class: runtime-never-seed }
+        - { column: updated_by,            column_class: runtime-never-seed }
