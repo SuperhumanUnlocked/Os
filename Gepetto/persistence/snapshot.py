@@ -106,6 +106,23 @@ def snapshot_database(
     return dest
 
 
+def list_snapshots(dest_dir: str | Path, stem: str) -> list[Path]:
+    """Return existing snapshots of ``stem`` in ``dest_dir``, newest-first.
+
+    Recency is the embedded UTC timestamp via name sort (fixed-width, so
+    lexically chronological) — the same basis as retention pruning, NOT
+    filesystem mtime (which a copy/checkout/restore can reset). Returns ``[]``
+    when the directory is absent. Read-only; the restore candidate scan
+    (BL-054 AP-6) consumes this newest-first to pick the freshest valid one.
+    """
+    dest_dir = Path(dest_dir)
+    if not dest_dir.is_dir():
+        return []
+    return sorted(
+        dest_dir.glob(f"{stem}.*{_SNAPSHOT_SUFFIX}"), reverse=True
+    )
+
+
 def _verify(snapshot_path: Path) -> None:
     """Run ``PRAGMA integrity_check`` on the snapshot; raise on any failure.
 

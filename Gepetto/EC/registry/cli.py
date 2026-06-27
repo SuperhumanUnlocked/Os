@@ -45,6 +45,7 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -57,6 +58,7 @@ from Gepetto.EC.registry.tooling import (
     _auto_export,
     _instance_to_dict,
 )
+from Gepetto.persistence._db import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
 from Gepetto.persistence.identity import verify_identity
 
@@ -436,127 +438,123 @@ def _public_columns() -> set[str]:
     }
 
 
-def _live_schema_version(store: RegistryStore) -> Optional[int]:
-    """Highest applied schema version on the live DB, or None if untracked."""
-    conn = store.connection
-    present = conn.execute(
-        "SELECT 1 FROM sqlite_schema "
-        "WHERE type='table' AND name='_schema_version'"
-    ).fetchone()
-    if present is None:
-        return None
-    row = conn.execute("SELECT MAX(version) FROM _schema_version").fetchone()
-    return row[0] if row else None
-
-
-def _check_baseline_envelope(data: Any, source: Path) -> int:
+def _check_baseline_envelope(data: Any, source: Path) -> str | None:
     """Pre-restore envelope guard.
 
-    Return 0 if the baseline is a well-formed registry/EC baseline carrying
-    only seedable-public columns; else 1. This is the counter-check to the
-    AP-1c export: the importer accepts only a legitimate baseline format,
-    never arbitrary JSON.
+    Return None if the baseline is a well-formed registry/EC baseline carrying
+    only seedable-public columns; else a sachliche refusal reason (no UX
+    prefix — the caller frames it). The counter-check to the AP-1c export:
+    only a legitimate baseline format is accepted, never arbitrary JSON.
     """
     if not isinstance(data, dict):
-        print(f"Refusing import: baseline is not a JSON object: {source}",
-              file=sys.stderr)
-        return 1
+        return f"baseline is not a JSON object: {source}"
     if data.get("db_role") != "registry" or data.get("schema_owner") != "EC":
-        print(
-            f"Refusing import: not a registry/EC baseline "
+        return (
+            f"not a registry/EC baseline "
             f"(db_role={data.get('db_role')!r}, "
-            f"schema_owner={data.get('schema_owner')!r}).",
-            file=sys.stderr,
+            f"schema_owner={data.get('schema_owner')!r})."
         )
-        return 1
     tables = data.get("tables")
     if not isinstance(tables, dict):
-        print("Refusing import: baseline has no 'tables' object.",
-              file=sys.stderr)
-        return 1
+        return "baseline has no 'tables' object."
     unknown = set(tables) - _ALLOWED_BASELINE_TABLES
     if unknown:
-        print(f"Refusing import: unknown table(s) in baseline: {sorted(unknown)}",
-              file=sys.stderr)
-        return 1
+        return f"unknown table(s) in baseline: {sorted(unknown)}"
     if "runtime_instances" not in tables:
-        print("Refusing import: baseline missing 'runtime_instances'.",
-              file=sys.stderr)
-        return 1
+        return "baseline missing 'runtime_instances'."
     try:
         allowed = _public_columns()
     except (ManifestParseError, OSError) as e:
-        print(f"Refusing import: cannot read registry manifest: {e}",
-              file=sys.stderr)
-        return 1
+        return f"cannot read registry manifest: {e}"
     cols = set(tables["runtime_instances"].get("columns", []))
     illegal = cols - allowed
     if illegal:
-        print(
-            f"Refusing import: baseline contains non-public column(s): "
-            f"{sorted(illegal)}. Only seedable-public columns may be imported.",
-            file=sys.stderr,
+        return (
+            f"baseline contains non-public column(s): {sorted(illegal)}. "
+            "Only seedable-public columns may be imported."
         )
-        return 1
-    return 0
+    return None
 
 
-def cmd_import_baseline(args: argparse.Namespace) -> int:
-    """Restore the curated public baseline into the registry (BL-054 AP-1d).
+@dataclass(frozen=True)
+class BaselineRestoreResult:
+    """Outcome of a registry baseline restore.
 
-    Pre-restore guards (all before any write): envelope/format, live L0
-    identity, schema present + exact version match. Restore runs through the
-    validated tooling import (clear_first, atomic batch validation) behind a
-    fail-closed pre-backup. last_updated/registered_at are synthesized
-    (one UTC timestamp per run) since they are runtime-never-seed and absent
-    from the baseline.
+    ``ok`` True on success; otherwise ``detail`` carries a sachliche refusal/
+    error reason (no UX prefix). ``fk_error`` flags a cross-DB client FK
+    violation, which the CLI maps to a distinct exit code and the AP-6
+    recovery orchestrator records in its panic marker. ``backup`` is the
+    pre-restore backup path when one was written (the fail-closed pre-clear
+    backup ran).
     """
-    source = Path(args.source)
+    ok: bool
+    detail: str
+    instances: int = 0
+    cleared: bool = False
+    fk_error: bool = False
+    backup: Optional[Path] = None
+
+
+def restore_baseline_into(
+    db_path: Optional[Path], source: Path
+) -> BaselineRestoreResult:
+    """Restore the curated public baseline at ``source`` into the registry DB.
+
+    The owner-validated registry seed-restore mechanic (BL-054 AP-1d), reused
+    both by the operator CLI (``cmd_import_baseline``) and by the BL-054 AP-6
+    recovery orchestrator's seed-fallback. ``persistence`` never imports this;
+    the CLI layer injects it as the registry seed-restore callback.
+
+    Pre-restore guards (all before any write): source present + valid JSON,
+    envelope/format, live L0 identity, schema present + exact version match.
+    Restore runs through the validated tooling import (clear_first, atomic
+    batch validation) behind a fail-closed pre-backup. last_updated/
+    registered_at are synthesized (one UTC timestamp per run) since they are
+    runtime-never-seed and absent from the baseline.
+
+    Structured: never raises on an expected fault; returns ``ok=False``. Only a
+    genuinely unexpected import failure is caught and surfaced as a fault too,
+    so a recovery caller can panic cleanly rather than crash.
+    """
     if not source.exists():
-        print(f"Baseline source not found: {source}", file=sys.stderr)
-        return 1
+        return BaselineRestoreResult(False, f"Baseline source not found: {source}")
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except json.JSONDecodeError as e:
-        print(f"Baseline is not valid JSON: {e}", file=sys.stderr)
-        return 1
+        return BaselineRestoreResult(False, f"Baseline is not valid JSON: {e}")
 
-    # Guard 1: envelope / format (counter-check to the export).
-    rc = _check_baseline_envelope(data, source)
-    if rc != 0:
-        return rc
+    envelope_fault = _check_baseline_envelope(data, source)
+    if envelope_fault is not None:
+        return BaselineRestoreResult(False, envelope_fault)
 
-    with RegistryStore(args.db) as store:
-        # Guard 2: live L0 identity (never restore into a swapped DB).
+    with RegistryStore(db_path) as store:
+        # Guard: live L0 identity (never restore into a swapped DB).
         identity = verify_identity(
             store.db_path, expected_role="registry", expected_owner="EC"
         )
         if not identity.ok:
-            print(f"Refusing import: {identity.reason}", file=sys.stderr)
-            return 1
+            return BaselineRestoreResult(False, identity.reason)
 
-        # Guard 3: schema present + exact version match. A seed restores data
+        # Guard: schema present + exact version match. A seed restores data
         # into an existing schema; it does not bootstrap one.
-        live_version = _live_schema_version(store)
+        live_version = applied_schema_version(store.connection)
         if live_version is None:
-            print(
-                "Refusing import: registry schema not initialized "
-                "(no _schema_version). Run `migrate up` first.",
-                file=sys.stderr,
+            return BaselineRestoreResult(
+                False,
+                "registry schema not initialized (no _schema_version). "
+                "Run `migrate up` first.",
             )
-            return 1
         base_version = data.get("schema_version")
         if base_version != live_version:
-            print(
-                "Refusing import: schema version mismatch.\n"
+            return BaselineRestoreResult(
+                False,
+                "schema version mismatch.\n"
                 f"  baseline: {base_version}\n"
                 f"  live:     {live_version}\n"
                 f"  source:   {source}\n"
                 "  hint: bring code/migrations and the baseline to the same "
                 "schema version before importing.",
-                file=sys.stderr,
             )
-            return 1
 
         # Build instances. Synthesize the two required runtime-never-seed
         # timestamps with one UTC value for the whole run.
@@ -570,35 +568,53 @@ def cmd_import_baseline(args: argparse.Namespace) -> int:
             try:
                 instances.append(RuntimeInstance(**kwargs))
             except TypeError as e:
-                print(f"Bad baseline row: {e}", file=sys.stderr)
-                return 1
+                return BaselineRestoreResult(False, f"Bad baseline row: {e}")
 
         # Fail-closed pre-backup: no clear without a successful backup.
         backup = _auto_export(store, "pre_restore_baseline")
         if backup is None:
-            print(
-                "Refusing import: pre-restore backup failed; "
-                "the registry was not cleared.",
-                file=sys.stderr,
+            return BaselineRestoreResult(
+                False,
+                "pre-restore backup failed; the registry was not cleared.",
             )
-            return 1
-        print(f"Pre-restore backup: {backup}")
 
         try:
             tooling = RegistryTooling(store)
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
-            print(f"Error: {e}", file=sys.stderr)
-            return 2
-        except Exception as e:
-            print(f"Error during baseline import: {e}", file=sys.stderr)
-            return 1
+            return BaselineRestoreResult(False, str(e), fk_error=True, backup=backup)
+        except Exception as e:  # noqa: BLE001 - surface any import failure as a fault
+            return BaselineRestoreResult(
+                False, f"Error during baseline import: {e}", backup=backup
+            )
 
-        print(
-            f"Baseline restored: {result['instances']} instances "
-            f"(cleared={result['cleared']}) from {source}"
-        )
-    return 0
+    return BaselineRestoreResult(
+        True,
+        f"Baseline restored: {result['instances']} instances "
+        f"(cleared={result['cleared']}) from {source}",
+        instances=result["instances"],
+        cleared=bool(result["cleared"]),
+        backup=backup,
+    )
+
+
+def cmd_import_baseline(args: argparse.Namespace) -> int:
+    """CLI wrapper over ``restore_baseline_into`` (BL-054 AP-1d).
+
+    Maps the structured result onto operator output + exit codes: 0 success,
+    2 cross-DB client FK violation, 1 any other refusal/error.
+    """
+    outcome = restore_baseline_into(args.db, Path(args.source))
+    if outcome.backup is not None:
+        print(f"Pre-restore backup: {outcome.backup}")
+    if outcome.ok:
+        print(outcome.detail)
+        return 0
+    if outcome.fk_error:
+        print(f"Error: {outcome.detail}", file=sys.stderr)
+        return 2
+    print(f"Refusing import: {outcome.detail}", file=sys.stderr)
+    return 1
 
 
 # =====================================================================

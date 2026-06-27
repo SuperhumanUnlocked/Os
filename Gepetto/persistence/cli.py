@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -29,6 +29,8 @@ Subcommands:
   stamp                          Stamp DB identity (db_role + schema_owner).
   resilience-policy-check        Load + validate the MK resilience policy.
   export-baseline --db <n>       Export the curated seedable-public baseline.
+  recover --db <n>               Classify a DB and attempt bounded recovery.
+                                 [--dry-run] [--reset-breaker]
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
@@ -99,6 +101,15 @@ from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.seed import SeedError, apply_seeds
 from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
+from Gepetto.persistence.recovery import (
+    RecoveryCapability,
+    RecoveryContext,
+    RecoveryResult,
+    SeedRestore,
+    SeedRestoreOutcome,
+    plan_recovery,
+    recover_database,
+)
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
@@ -668,6 +679,137 @@ def cmd_export_baseline(
     return 0
 
 
+def _registry_seed_restore(baseline_path: Path) -> SeedRestore:
+    """Bind the EC registry baseline import as a persistence SeedRestore callback.
+
+    Lazy EC import: keeps the persistence CLI import-light and EC-free until a
+    registry recovery actually needs the seed arm. recovery.py itself never
+    imports EC \u2014 this CLI layer is the only seam between the two.
+    """
+    from Gepetto.EC.registry.cli import restore_baseline_into
+
+    def _restore(db_path: Path) -> SeedRestoreOutcome:
+        res = restore_baseline_into(db_path, baseline_path)
+        return SeedRestoreOutcome(ok=res.ok, detail=res.detail)
+
+    return _restore
+
+
+def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
+    """Resolve a DbSpec into a RecoveryContext with its v1 capability arms.
+
+    The capability matrix (BL-054 v1) is keyed on the authoritative ``db_role``,
+    not the CLI name, and defaults fail-closed (no arms) for any unknown role:
+      registry   -> snapshot + seed   (EC baseline callback, if baseline_path)
+      governance -> snapshot only      (no seed in v1; awaits BL-062)
+      access /…  -> neither            (identity stamp only -> fail-closed)
+    The snapshot directory is the ``snapshots`` sibling of the DB file.
+    """
+    snapshot_dir = spec.db_path.parent / "snapshots"
+    if spec.db_role == "registry":
+        has_seed = spec.baseline_path is not None
+        cap = RecoveryCapability(
+            spec.name, snapshot_restore=True, seed_restore=has_seed
+        )
+        seed = (
+            _registry_seed_restore(spec.baseline_path) if has_seed else None
+        )
+    elif spec.db_role == "governance":
+        cap = RecoveryCapability(
+            spec.name, snapshot_restore=True, seed_restore=False
+        )
+        seed = None
+    else:
+        cap = RecoveryCapability(
+            spec.name, snapshot_restore=False, seed_restore=False
+        )
+        seed = None
+    return RecoveryContext(
+        db_path=spec.db_path,
+        db_name=spec.name,
+        db_role=spec.db_role,
+        schema_owner=spec.schema_owner,
+        expected_version=expected,
+        snapshot_dir=snapshot_dir,
+        migrations_dir=spec.migrations_dir,
+        capability=cap,
+        seed_restore=seed,
+    )
+
+
+def _render_recovery_result(name: str, result: RecoveryResult) -> int:
+    """Print a recovery outcome block; return the exit code (0 bootable / 1 not)."""
+    print(
+        f"{name} | recovery {result.action_taken.value} "
+        f"| success={result.success}"
+    )
+    if result.detail:
+        print(f"  detail: {result.detail}")
+    if result.source is not None:
+        print(f"  restored from: {result.source}")
+    if result.preserved is not None:
+        print(f"  preserved live file: {result.preserved}")
+    if result.breaker is not None:
+        print(
+            f"  breaker: attempts={result.breaker.attempts} "
+            f"tripped={result.breaker.tripped}"
+        )
+    if result.panic_marker is not None:
+        print(
+            f"  PANIC marker written: {result.panic_marker}", file=sys.stderr
+        )
+    if result.recovery_command:
+        print(f"  recovery: {result.recovery_command}", file=sys.stderr)
+    return 0 if result.success else 1
+
+
+def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Classify one DB and attempt bounded automatic recovery.
+
+    ``--dry-run`` renders the plan (classify + plan_recovery) and mutates
+    nothing. A live run executes it: snapshot-first restore precedence, seed
+    fallback where the capability allows, else fail-closed + panic. The damaged
+    file is always preserved before any overwrite; a circuit breaker caps
+    repeated attempts (clearable with ``--reset-breaker``). Exit 0 iff the DB
+    is bootable afterwards (restored + verified, or already OK); 1 on any
+    non-bootable outcome (fail-closed, breaker trip, panic, nothing valid to
+    restore from).
+    """
+    spec = db_registry[args.db]
+    try:
+        expected = _expected_version(spec)
+    except MigrationError as e:
+        print(f"{spec.name}: {e}", file=sys.stderr)
+        return 1
+
+    policy = load_resilience_policy().policy
+    context = _recovery_context(spec, expected)
+
+    if args.dry_run:
+        result = classify(
+            spec.db_path,
+            expected_version=expected,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            policy=policy,
+            db_name=spec.name,
+        )
+        plan = plan_recovery(result, context.capability)
+        print(
+            f"{spec.name} | DRY-RUN | action={plan.action.value} "
+            f"| boots={plan.boots}"
+        )
+        print(f"  reason: {plan.reason}")
+        if plan.recovery_command:
+            print(f"  recovery: {plan.recovery_command}")
+        return 0
+
+    result = recover_database(
+        context, policy, reset_breaker=args.reset_breaker
+    )
+    return _render_recovery_result(spec.name, result)
+
+
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -841,6 +983,39 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
+    # --- recover ----------------------------------------------------------
+    p_recover = subparsers.add_parser(
+        "recover",
+        help="Classify a DB and attempt bounded automatic recovery.",
+        description=(
+            "Classify one database and attempt bounded automatic recovery: "
+            "snapshot-first restore precedence, seed fallback where the v1 "
+            "capability allows, else fail-closed with a panic marker. The "
+            "damaged file is always preserved before any overwrite, and a "
+            "circuit breaker caps repeated attempts. Exit 0 iff the DB is "
+            "bootable afterwards; 1 on any non-bootable outcome."
+        ),
+    )
+    p_recover.add_argument(
+        "--db",
+        choices=db_choices,
+        required=True,
+        help="Which configured DB to recover.",
+    )
+    p_recover.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Classify and print the recovery plan only; mutate nothing.",
+    )
+    p_recover.add_argument(
+        "--reset-breaker",
+        action="store_true",
+        help=(
+            "Clear the recovery circuit breaker for this DB before running "
+            "(operator override after addressing the root cause)."
+        ),
+    )
+
     return parser
 
 
@@ -889,6 +1064,8 @@ def main(
         return cmd_resilience_policy_check(args)
     if args.command == "export-baseline":
         return cmd_export_baseline(args, db_registry)
+    if args.command == "recover":
+        return cmd_recover(args, db_registry)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)

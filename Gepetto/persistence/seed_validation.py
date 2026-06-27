@@ -55,7 +55,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from Gepetto.persistence._db import connect_read
+from Gepetto.persistence._db import applied_schema_version, connect_read
 
 
 class ExportGateFault(StrEnum):
@@ -83,18 +83,6 @@ class GateFault:
         return self.code in _FORCEABLE
 
 
-def _applied_schema_version(conn: sqlite3.Connection) -> int:
-    """Highest applied schema version, or 0 if untracked (mirrors runner)."""
-    row = conn.execute(
-        "SELECT name FROM sqlite_schema "
-        "WHERE type='table' AND name='_schema_version'"
-    ).fetchone()
-    if row is None:
-        return 0
-    row = conn.execute("SELECT MAX(version) FROM _schema_version").fetchone()
-    return int(row[0]) if row and row[0] is not None else 0
-
-
 def _check_integrity(conn: sqlite3.Connection) -> GateFault | None:
     rows = conn.execute("PRAGMA integrity_check").fetchall()
     if rows == [("ok",)]:
@@ -117,7 +105,7 @@ def _check_foreign_keys(conn: sqlite3.Connection) -> GateFault | None:
     )
 
 
-def _check_schema_version(applied: int, expected: int) -> GateFault | None:
+def _check_schema_version(applied: int | None, expected: int) -> GateFault | None:
     if applied == expected:
         return None
     return GateFault(
@@ -176,7 +164,7 @@ def validate_export(
         for fault in (_check_integrity(conn), _check_foreign_keys(conn)):
             if fault is not None:
                 faults.append(fault)
-        applied = _applied_schema_version(conn)
+        applied = applied_schema_version(conn)
 
     sv = _check_schema_version(applied, expected_version)
     if sv is not None:
