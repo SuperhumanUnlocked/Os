@@ -100,6 +100,7 @@ from Gepetto.persistence.identity import (
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.seed import SeedError, apply_seeds
+from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
 # parents go persistence -> Gepetto -> D:\Lab (= repo root).
@@ -333,12 +334,39 @@ def _status_one(spec: DbSpec) -> bool:
 def cmd_migrate_up(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
-    """Apply pending migrations up to ``--target`` (or all if unset)."""
+    """Apply pending migrations up to ``--target`` (or all if unset).
+
+    Before the first migration is applied, a verified pre-migration snapshot
+    of the existing DB is taken (BL-054 AP-3); a snapshot failure aborts the
+    migration. Dry-runs and fresh DBs take no snapshot.
+    """
     spec = db_registry[args.db]
-    runner = MigrationRunner(spec.db_path, spec.migrations_dir)
+    snapshot_dir = spec.db_path.parent / "snapshots"
+
+    def _pre_migration_snapshot() -> None:
+        snap = snapshot_database(
+            spec.db_path,
+            snapshot_dir,
+            tag="pre_migration",
+            schema_version=runner.current_version(),
+        )
+        if snap is not None:
+            print(f"{spec.name}: pre-migration snapshot -> {snap}")
+
+    runner = MigrationRunner(
+        spec.db_path,
+        spec.migrations_dir,
+        pre_migration_hook=_pre_migration_snapshot,
+    )
 
     try:
         applied = runner.migrate_up(target=args.target, dry_run=args.dry_run)
+    except SnapshotError as e:
+        print(
+            f"{spec.name}: pre-migration snapshot failed, migration aborted: {e}",
+            file=sys.stderr,
+        )
+        return 1
     except (MigrationError, sqlite3.DatabaseError) as e:
         print(f"{spec.name}: migration failed: {e}", file=sys.stderr)
         return 1

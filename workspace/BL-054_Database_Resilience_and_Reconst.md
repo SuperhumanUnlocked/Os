@@ -281,6 +281,12 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   pre-backup, restore via the validated `tooling.import_instances` (clear_first).
   `last_updated`/`registered_at` synthesized (runtime-never-seed, absent from the baseline).
   Import lives **EC-side** (validated write); export stays in persistence (read-only).
+- **NEW** `Gepetto/persistence/snapshot.py` (AP-3) — binary `VACUUM INTO` full-state snapshot,
+  verified (`integrity_check`) + name-based retention (keep-last-N), fail-closed. Wired via a new
+  optional `MigrationRunner(pre_migration_hook=...)`; the `migrate` CLI injects it so a
+  pre-migration snapshot of an existing DB is taken **in-engine** before any migration
+  (dry-run / fresh DB → none). Snapshots land in `<db>.parent/snapshots/` (gitignored binary,
+  the full-state counterpart to the curated public seed).
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification

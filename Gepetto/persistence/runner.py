@@ -59,6 +59,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -206,9 +207,23 @@ class MigrationRunner:
     Raises ``MigrationError`` on invalid state or failed execution.
     """
 
-    def __init__(self, db_path: str | Path, migrations_dir: str | Path):
+    def __init__(
+        self,
+        db_path: str | Path,
+        migrations_dir: str | Path,
+        *,
+        pre_migration_hook: Callable[[], None] | None = None,
+    ):
+        """``pre_migration_hook``: optional callable fired once inside
+        ``migrate_up``, after pending migrations are confirmed and before any
+        migration is applied (BL-054 AP-3). The runner stays free of backup
+        infrastructure — it only knows there is a lifecycle point. If the hook
+        raises, no migration runs. Not fired on dry-run or when nothing is
+        pending.
+        """
         self._db_path = Path(db_path)
         self._migrations_dir = Path(migrations_dir)
+        self._pre_migration_hook = pre_migration_hook
 
     # ------------------------------------------------------------------
     # Properties
@@ -375,6 +390,12 @@ class MigrationRunner:
         pending = self.pending_migrations(target=target)
         if dry_run or not pending:
             return [m.version for m in pending]
+
+        # Pre-migration lifecycle hook (BL-054 AP-3): fired only for a real
+        # apply with pending work, before any write. A raising hook aborts
+        # the migration (fail-closed: no migration without a rollback point).
+        if self._pre_migration_hook is not None:
+            self._pre_migration_hook()
 
         # Create parent directory for fresh DB creation.
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
