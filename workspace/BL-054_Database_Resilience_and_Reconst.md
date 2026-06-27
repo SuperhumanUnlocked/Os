@@ -268,6 +268,14 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   `classification_vocabulary`); `db_role`+`schema_owner` verified against the L0 stamp; hard-aborts
   with structured `ClassificationFault` codes on unclassified table/column or unknown class.
   AP-1b = contract+engine+synthetic tests; real owner manifests + live-schema sync at AP-1c/AP-4.
+- **NEW** `Gepetto/persistence/baseline.py` — manifest-validated, read-only baseline export
+  (durable-curated tables, selected column classes → JSON dict; self-protecting via the
+  enforcement engine). Consumed by the CLI `export-baseline`. Import (restore via the owning
+  store) is AP-1d.
+- **NEW** `Gepetto/EC/registry/classification_manifest.yaml` — EC's classification of
+  registry.db (44 seedable-public / 6 seedable-local / 5 runtime-never-seed / 0 secret).
+  `DbSpec` gains `manifest_path` + `baseline_path`; the generated git baseline lands at
+  `EC/registry/seeds/registry_baseline.json`.
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification

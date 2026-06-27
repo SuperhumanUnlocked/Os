@@ -56,6 +56,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+import yaml
+
 from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.identity import IdentityState, verify_identity
 from Gepetto.persistence.resilience_policy import ResiliencePolicy
@@ -192,6 +194,23 @@ def parse_manifest(raw: object) -> DbClassificationManifest:
         schema_owner=schema_owner,
         tables=tuple(tables),
     )
+
+
+def load_manifest(path: str | Path) -> DbClassificationManifest:
+    """Load + parse an owner classification manifest from a YAML file.
+
+    Raises:
+        ManifestParseError: the file is missing the top-level
+            ``classification_manifest`` key or is structurally malformed.
+        OSError:            the file cannot be read.
+    """
+    path = Path(path)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, Mapping) or "classification_manifest" not in raw:
+        raise ManifestParseError(
+            "top-level 'classification_manifest' key missing"
+        )
+    return parse_manifest(raw["classification_manifest"])
 
 
 # ==========================================================================

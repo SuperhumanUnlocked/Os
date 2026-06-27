@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -28,6 +28,7 @@ Subcommands:
                                  [--force]
   stamp                          Stamp DB identity (db_role + schema_owner).
   resilience-policy-check        Load + validate the MK resilience policy.
+  export-baseline --db <n>       Export the curated seedable-public baseline.
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
@@ -71,6 +72,7 @@ Empty migrations directory:
 from __future__ import annotations
 
 import argparse
+import json
 import sqlite3
 import sys
 from dataclasses import dataclass
@@ -82,6 +84,12 @@ from Gepetto.persistence.adopt import (
     adopt,
 )
 from Gepetto.persistence.bootstrap import check
+from Gepetto.persistence.baseline import export_baseline
+from Gepetto.persistence.classification import (
+    ClassificationError,
+    ManifestParseError,
+    load_manifest,
+)
 from Gepetto.persistence.identity import (
     IdentityError,
     IdentityState,
@@ -123,6 +131,9 @@ class DbSpec:
                         stamp (e.g. ``"registry"``). BL-054 L0.
         schema_owner:   Owning domain in the identity stamp (``"MK"``,
                         ``"EC"``). BL-054 L0.
+        manifest_path:  Owner classification manifest path, or ``None`` if
+                        the DB has no baseline yet. BL-054 AP-1c.
+        baseline_path:  Git-tracked baseline seed output path, or ``None``.
     """
 
     name: str
@@ -131,6 +142,8 @@ class DbSpec:
     seeds_dir: Path | None
     db_role: str
     schema_owner: str
+    manifest_path: Path | None = None
+    baseline_path: Path | None = None
 
 
 _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
@@ -146,6 +159,14 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
         seeds_dir=None,
         db_role="registry",
         schema_owner="EC",
+        manifest_path=(
+            _REPO_ROOT / "Gepetto" / "EC" / "registry"
+            / "classification_manifest.yaml"
+        ),
+        baseline_path=(
+            _REPO_ROOT / "Gepetto" / "EC" / "registry" / "seeds"
+            / "registry_baseline.json"
+        ),
     ),
     "governance": DbSpec(
         name="governance",
@@ -520,6 +541,58 @@ def cmd_resilience_policy_check(args: argparse.Namespace) -> int:
 
 
 # ==========================================================================
+# Command: export-baseline
+# ==========================================================================
+
+
+def cmd_export_baseline(
+    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+) -> int:
+    """Export a DB's curated seedable-public baseline to its git seed file.
+
+    Manifest-validated + read-only. Exit 0 on success; 1 if the DB has no
+    manifest configured, the manifest is malformed, or the classification
+    engine rejects it (unclassified column, identity mismatch, etc.).
+    """
+    spec = db_registry[args.db]
+    if spec.manifest_path is None or spec.baseline_path is None:
+        print(
+            f"{spec.name}: no baseline manifest configured for this DB",
+            file=sys.stderr,
+        )
+        return 1
+
+    policy = load_resilience_policy().policy
+    try:
+        manifest = load_manifest(spec.manifest_path)
+        data = export_baseline(
+            spec.db_path,
+            manifest,
+            policy,
+            classes=frozenset({"seedable-public"}),
+        )
+    except ManifestParseError as e:
+        print(f"{spec.name}: invalid manifest: {e}", file=sys.stderr)
+        return 1
+    except ClassificationError as e:
+        print(f"{spec.name}: {e.code.value}: {e}", file=sys.stderr)
+        return 1
+
+    spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
+    spec.baseline_path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    n_tables = len(data["tables"])
+    n_rows = sum(len(t["rows"]) for t in data["tables"].values())
+    print(
+        f"{spec.name}: baseline exported -> {spec.baseline_path} "
+        f"({n_tables} table(s), {n_rows} row(s))"
+    )
+    return 0
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -535,7 +608,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         prog="python -m Gepetto.persistence",
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
-            "resilience-policy-check. "
+            "resilience-policy-check, export-baseline. "
             "Operates on system databases (Charter KR-18)."
         ),
     )
@@ -665,6 +738,24 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Validate an alternate policy file (default: canonical MK path).",
     )
 
+    # --- export-baseline --------------------------------------------------
+    p_export = subparsers.add_parser(
+        "export-baseline",
+        help="Export the curated seedable-public baseline to the git seed file.",
+        description=(
+            "Manifest-validated, read-only export of a DB's durable-curated "
+            "seedable-public columns to its git-tracked baseline seed. "
+            "Exit 0 on success; 1 if no manifest is configured or the "
+            "classification engine rejects the manifest."
+        ),
+    )
+    p_export.add_argument(
+        "--db",
+        choices=db_choices,
+        required=True,
+        help="Which configured DB to export.",
+    )
+
     return parser
 
 
@@ -711,6 +802,8 @@ def main(
         return cmd_stamp(args, db_registry)
     if args.command == "resilience-policy-check":
         return cmd_resilience_policy_check(args)
+    if args.command == "export-baseline":
+        return cmd_export_baseline(args, db_registry)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)

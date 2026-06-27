@@ -1,0 +1,278 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Baseline Export Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.Persistence.Tests"
+# FilePath: "Gepetto/persistence/tests/test_baseline.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Tests for load_manifest, the manifest-driven baseline export, and the export-baseline CLI (BL-054 AP-1c)."
+# DocID: "a1b2c3d4e5f67890123456789abc100b"
+# Visibility: "Visible"
+# Calls: ["Gepetto.Persistence"]
+# DependsOn: ["Gepetto.Persistence"]
+# ---
+"""
+Tests for ``Gepetto.persistence.baseline`` + ``load_manifest`` + the
+``export-baseline`` CLI (BL-054 AP-1c).
+
+Covers:
+  - load_manifest parses a YAML manifest; missing key -> ManifestParseError
+  - export_baseline emits only seedable-public columns of durable-curated
+    tables (local + runtime-never-seed stripped, transient tables skipped)
+  - schema_version is captured
+  - an unclassified column hard-aborts the export
+  - the CLI writes the JSON and exits 0; a DB without a manifest exits 1
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+import yaml
+
+from Gepetto.persistence.baseline import export_baseline
+from Gepetto.persistence.classification import (
+    ClassificationError,
+    ClassificationFault,
+    ColumnClassification,
+    DbClassificationManifest,
+    ManifestParseError,
+    TableClassification,
+    load_manifest,
+)
+from Gepetto.persistence.cli import DbSpec, cmd_export_baseline
+from Gepetto.persistence.identity import stamp_identity
+from Gepetto.persistence.resilience_policy import load_resilience_policy
+
+POLICY = load_resilience_policy().policy
+PUBLIC = frozenset({"seedable-public"})
+
+
+def _make_db(tmp_path: Path, *, role: str = "registry", owner: str = "EC",
+             extra_col: bool = False) -> Path:
+    """Stamped DB: durable widgets table + transient logs table.
+
+    widgets: id/name (public), secret_local (local), live_state (runtime).
+    logs: transient-runtime, skipped on export.
+    """
+    p = tmp_path / "r.db"
+    with closing(sqlite3.connect(str(p))) as conn:
+        conn.execute(
+            "CREATE TABLE _schema_version "
+            "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL, "
+            "description TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO _schema_version VALUES (3, 't', 'd')"
+        )
+        extra = ", drifted TEXT" if extra_col else ""
+        conn.execute(
+            f"CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT, "
+            f"secret_local TEXT, live_state TEXT{extra})"
+        )
+        conn.execute(
+            "INSERT INTO widgets (id, name, secret_local, live_state) "
+            "VALUES (2, 'b', 'local-b', 'OFF')"
+        )
+        conn.execute(
+            "INSERT INTO widgets (id, name, secret_local, live_state) "
+            "VALUES (1, 'a', 'local-a', 'RUNNING')"
+        )
+        conn.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, msg TEXT)")
+        conn.execute("INSERT INTO logs VALUES (1, 'x')")
+        conn.commit()
+    stamp_identity(p, db_role=role, schema_owner=owner)
+    return p
+
+
+def _manifest(role: str = "registry", owner: str = "EC"
+              ) -> DbClassificationManifest:
+    return DbClassificationManifest(
+        db_role=role,
+        schema_owner=owner,
+        tables=(
+            TableClassification(
+                table="widgets",
+                table_class="durable-curated",
+                columns=(
+                    ColumnClassification("id", "seedable-public"),
+                    ColumnClassification("name", "seedable-public"),
+                    ColumnClassification("secret_local", "seedable-local"),
+                    ColumnClassification("live_state", "runtime-never-seed"),
+                ),
+            ),
+            TableClassification(
+                table="logs",
+                table_class="transient-runtime",
+                columns=(
+                    ColumnClassification("id", "runtime-never-seed"),
+                    ColumnClassification("msg", "runtime-never-seed"),
+                ),
+            ),
+        ),
+    )
+
+
+# ==========================================================================
+# load_manifest
+# ==========================================================================
+
+
+class TestLoadManifest:
+    def test_parses_yaml(self, tmp_path):
+        raw = {
+            "classification_manifest": {
+                "db_role": "registry",
+                "schema_owner": "EC",
+                "tables": [
+                    {
+                        "table": "widgets",
+                        "table_class": "durable-curated",
+                        "columns": [
+                            {"column": "id", "column_class": "seedable-public"},
+                        ],
+                    }
+                ],
+            }
+        }
+        p = tmp_path / "m.yaml"
+        p.write_text(yaml.safe_dump(raw), encoding="utf-8")
+        m = load_manifest(p)
+        assert m.db_role == "registry"
+        assert m.tables[0].table == "widgets"
+
+    def test_missing_top_key(self, tmp_path):
+        p = tmp_path / "m.yaml"
+        p.write_text(yaml.safe_dump({"nope": {}}), encoding="utf-8")
+        with pytest.raises(ManifestParseError):
+            load_manifest(p)
+
+
+# ==========================================================================
+# export_baseline
+# ==========================================================================
+
+
+class TestExport:
+    def test_only_public_columns(self, tmp_path):
+        db = _make_db(tmp_path)
+        data = export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        assert set(data["tables"]) == {"widgets"}  # logs (transient) skipped
+        assert data["tables"]["widgets"]["columns"] == ["id", "name"]
+
+    def test_local_and_runtime_stripped(self, tmp_path):
+        db = _make_db(tmp_path)
+        data = export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        for row in data["tables"]["widgets"]["rows"]:
+            assert "secret_local" not in row
+            assert "live_state" not in row
+
+    def test_rows_deterministic_order(self, tmp_path):
+        db = _make_db(tmp_path)
+        data = export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        rows = data["tables"]["widgets"]["rows"]
+        # Inserted 2 then 1; ORDER BY id,name -> 1 then 2.
+        assert rows == [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+
+    def test_schema_version_captured(self, tmp_path):
+        db = _make_db(tmp_path)
+        data = export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        assert data["schema_version"] == 3
+        assert data["db_role"] == "registry"
+        assert data["schema_owner"] == "EC"
+
+    def test_unclassified_column_aborts(self, tmp_path):
+        db = _make_db(tmp_path, extra_col=True)  # widgets gets a 'drifted' col
+        with pytest.raises(ClassificationError) as exc:
+            export_baseline(db, _manifest(), POLICY, classes=PUBLIC)
+        assert exc.value.code is ClassificationFault.UNCLASSIFIED_COLUMN
+
+    def test_identity_mismatch_aborts(self, tmp_path):
+        db = _make_db(tmp_path, role="governance", owner="MK")
+        with pytest.raises(ClassificationError) as exc:
+            export_baseline(db, _manifest("registry", "EC"), POLICY, classes=PUBLIC)
+        assert exc.value.code is ClassificationFault.IDENTITY_MISMATCH
+
+
+# ==========================================================================
+# CLI export-baseline
+# ==========================================================================
+
+
+def _write_manifest_yaml(path: Path) -> Path:
+    raw = {
+        "classification_manifest": {
+            "db_role": "registry",
+            "schema_owner": "EC",
+            "tables": [
+                {
+                    "table": "widgets",
+                    "table_class": "durable-curated",
+                    "columns": [
+                        {"column": "id", "column_class": "seedable-public"},
+                        {"column": "name", "column_class": "seedable-public"},
+                        {"column": "secret_local",
+                         "column_class": "seedable-local"},
+                        {"column": "live_state",
+                         "column_class": "runtime-never-seed"},
+                    ],
+                },
+                {
+                    "table": "logs",
+                    "table_class": "transient-runtime",
+                    "columns": [
+                        {"column": "id", "column_class": "runtime-never-seed"},
+                        {"column": "msg", "column_class": "runtime-never-seed"},
+                    ],
+                },
+            ],
+        }
+    }
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def _spec(tmp_path: Path, *, with_manifest: bool) -> DbSpec:
+    return DbSpec(
+        name="reg",
+        db_path=_make_db(tmp_path),
+        migrations_dir=tmp_path / "migrations",
+        seeds_dir=None,
+        db_role="registry",
+        schema_owner="EC",
+        manifest_path=(
+            _write_manifest_yaml(tmp_path / "manifest.yaml")
+            if with_manifest else None
+        ),
+        baseline_path=(tmp_path / "out" / "baseline.json"
+                       if with_manifest else None),
+    )
+
+
+class TestCli:
+    def test_export_writes_file_and_exits_zero(self, tmp_path, capsys):
+        spec = _spec(tmp_path, with_manifest=True)
+        rc = cmd_export_baseline(
+            argparse.Namespace(db="reg"), {"reg": spec}
+        )
+        assert rc == 0
+        assert spec.baseline_path.exists()
+        data = json.loads(spec.baseline_path.read_text(encoding="utf-8"))
+        assert set(data["tables"]) == {"widgets"}
+
+    def test_no_manifest_exits_one(self, tmp_path):
+        spec = _spec(tmp_path, with_manifest=False)
+        rc = cmd_export_baseline(
+            argparse.Namespace(db="reg"), {"reg": spec}
+        )
+        assert rc == 1
