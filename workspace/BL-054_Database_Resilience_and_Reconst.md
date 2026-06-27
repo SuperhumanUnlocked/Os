@@ -276,6 +276,11 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
   registry.db (44 seedable-public / 6 seedable-local / 5 runtime-never-seed / 0 secret).
   `DbSpec` gains `manifest_path` + `baseline_path`; the generated git baseline lands at
   `EC/registry/seeds/registry_baseline.json`.
+- `Gepetto/EC/registry/cli.py` — new `import-baseline` (AP-1d): pre-restore guards
+  (envelope/format counter-check, live L0 identity, exact schema-version match) + fail-closed
+  pre-backup, restore via the validated `tooling.import_instances` (clear_first).
+  `last_updated`/`registered_at` synthesized (runtime-never-seed, absent from the baseline).
+  Import lives **EC-side** (validated write); export stays in persistence (read-only).
 - `Gepetto/persistence/` — snapshot primitive + manifest, shared seed/restore framework, recovery
   orchestration, temp-DB validation, circuit-breaker sidecar. **Stays here; no relocation.**
 - `Gepetto/EC/registry/seeds/` (new) + registry tooling — baseline export + EC classification
