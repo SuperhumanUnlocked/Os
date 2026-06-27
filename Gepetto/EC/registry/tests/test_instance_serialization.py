@@ -34,6 +34,8 @@ validate (so a complete backup round-trips through the import path's
 """
 from __future__ import annotations
 
+from dataclasses import fields
+
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import _INSTANCE_COLUMNS
 from Gepetto.EC.registry.tooling import InstanceWriteModel, _instance_to_dict
@@ -65,3 +67,41 @@ def test_full_serialized_row_validates():
     forbids, import (extra="forbid") would reject a full backup.
     """
     InstanceWriteModel.model_validate(_instance_to_dict(_sample()))
+
+
+def _distinct_instance() -> RuntimeInstance:
+    """A RuntimeInstance with a unique value per field, to catch value swaps.
+
+    Built by introspecting the dataclass so the test cannot drift behind the
+    field set. Each column gets a value distinct from every other within its
+    type group, so a key mapped to the wrong source attribute fails loudly.
+    """
+    kwargs: dict[str, object] = {}
+    n_int = n_float = 0
+    for f in fields(RuntimeInstance):
+        ann = str(f.type)
+        if "bool" in ann:
+            kwargs[f.name] = True
+        elif "float" in ann:
+            n_float += 1
+            kwargs[f.name] = 100.0 + n_float
+        elif "int" in ann:
+            n_int += 1
+            kwargs[f.name] = 1000 + n_int
+        else:
+            kwargs[f.name] = f.name  # unique string = field name
+    return RuntimeInstance(**kwargs)
+
+
+def test_value_fidelity_per_column():
+    """Every column must serialize the VALUE of its own attribute.
+
+    The completeness test catches missing keys; this catches a present key
+    wired to the wrong source attribute (a value swap) — structurally valid,
+    so neither completeness, validation, nor a smoke would flag it; only a
+    real disaster-recovery would. Distinct per-field values make a swap fail.
+    """
+    inst = _distinct_instance()
+    d = _instance_to_dict(inst)
+    for col in _INSTANCE_COLUMNS:
+        assert d[col] == getattr(inst, col), f"value mismatch at {col!r}"
