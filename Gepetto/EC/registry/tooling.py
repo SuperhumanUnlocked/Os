@@ -112,7 +112,7 @@ def _auto_export(store: RegistryStore, operation: str) -> Optional[Path]:
 def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
     """Render a RuntimeInstance to a JSON-serializable dict.
 
-    Preserves all 49 columns. Used by auto-backup and CLI export.
+    Preserves all 55 columns. Used by auto-backup and CLI export.
     """
     return {
         # Identity
@@ -140,18 +140,24 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "capabilities": inst.capabilities,
         "worker_capable": inst.worker_capable,
         "fc_parser": inst.fc_parser,
-        # KV-cache + Profile-Start
+        # KV-cache + Profile-Start (bounds + UI-values)
         "context_max_technical": inst.context_max_technical,
         "context_ui_max": inst.context_ui_max,
+        "max_context_ui_value": inst.max_context_ui_value,
+        "max_context_ui_min": inst.max_context_ui_min,
         "kv_cache_budget_max_technical": inst.kv_cache_budget_max_technical,
         "kv_cache_budget_ui_max": inst.kv_cache_budget_ui_max,
+        "kv_cache_budget_ui_value": inst.kv_cache_budget_ui_value,
+        "kv_cache_budget_ui_min": inst.kv_cache_budget_ui_min,
         "kv_cache_dtype": inst.kv_cache_dtype,
         "kv_cache_dtype_allowed": inst.kv_cache_dtype_allowed,
+        "kv_cache_dtype_ui_value": inst.kv_cache_dtype_ui_value,
         # Worker Governance
         "worker_status": inst.worker_status,
         "default_max_tokens": inst.default_max_tokens,
         "default_temperature": inst.default_temperature,
         "worker_context_limit": inst.worker_context_limit,
+        "worker_context_ui_value": inst.worker_context_ui_value,
         # Runtime extras
         "cli_flags": inst.cli_flags,
         "quirks": inst.quirks,
@@ -170,8 +176,9 @@ def _instance_to_dict(inst: RuntimeInstance) -> dict[str, Any]:
         "warmup_prompt": inst.warmup_prompt,
         "warmup_max_tokens": inst.warmup_max_tokens,
         "warmup_timeout_sec": inst.warmup_timeout_sec,
-        # State
+        # State (incl. lifecycle timestamp)
         "runtime_status": inst.runtime_status,
+        "runtime_status_since": inst.runtime_status_since,
         # Provenance
         "created_via": inst.created_via,
         "created_by": inst.created_by,
@@ -244,18 +251,28 @@ class InstanceWriteModel(BaseModel):
     fc_parser: Optional[str] = None
 
     # --- KV-cache + Profile-Start -------------------------------------
+    # *_ui_max bounds are tooling-authored. The *_ui_value / *_ui_min are
+    # S2/operator-authored runtime state; tooling does not author them but
+    # MUST accept them so a full backup round-trips (extra="forbid"). No
+    # bounds here by design — restored as-is.
     context_max_technical: Optional[int] = Field(default=None, ge=1)
     context_ui_max: Optional[int] = Field(default=None, ge=1)
+    max_context_ui_value: Optional[int] = None
+    max_context_ui_min: Optional[int] = None
     kv_cache_budget_max_technical: Optional[float] = Field(default=None, gt=0.0, le=1.0)
     kv_cache_budget_ui_max: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    kv_cache_budget_ui_value: Optional[float] = None
+    kv_cache_budget_ui_min: Optional[float] = None
     kv_cache_dtype: Optional[str] = None
     kv_cache_dtype_allowed: Optional[str] = None
+    kv_cache_dtype_ui_value: Optional[str] = None
 
     # --- Worker Governance --------------------------------------------
     worker_status: Optional[str] = None
     default_max_tokens: Optional[int] = Field(default=None, ge=1)
     default_temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     worker_context_limit: Optional[int] = Field(default=None, ge=1)
+    worker_context_ui_value: Optional[int] = None
 
     # --- Runtime extras -----------------------------------------------
     cli_flags: Optional[str] = None
@@ -263,6 +280,7 @@ class InstanceWriteModel(BaseModel):
 
     # --- State (validated for completeness; mutation goes via update_status) -
     runtime_status: Optional[str] = None
+    runtime_status_since: Optional[str] = None
 
     # --- Sedcard ------------------------------------------------------
     model_display_name: Optional[str] = None
