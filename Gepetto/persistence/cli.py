@@ -100,6 +100,7 @@ from Gepetto.persistence.identity import (
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.seed import SeedError, apply_seeds
+from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
@@ -586,9 +587,12 @@ def cmd_export_baseline(
 ) -> int:
     """Export a DB's curated seedable-public baseline to its git seed file.
 
-    Manifest-validated + read-only. Exit 0 on success; 1 if the DB has no
-    manifest configured, the manifest is malformed, or the classification
-    engine rejects it (unclassified column, identity mismatch, etc.).
+    Manifest-validated, then gated by the structural validate-before-overwrite
+    checks (integrity / internal FK / schema version / min-row-shrink) so a
+    broken or shrunk DB cannot overwrite a good seed. Exit 0 on success; 1 if
+    no manifest is configured, the manifest is malformed, the classification
+    engine rejects it, or the export gate blocks (min-row-shrink is overridable
+    via --force-min-row-shrink; structural faults are not).
     """
     spec = db_registry[args.db]
     if spec.manifest_path is None or spec.baseline_path is None:
@@ -614,6 +618,56 @@ def cmd_export_baseline(
         print(f"{spec.name}: {e.code.value}: {e}", file=sys.stderr)
         return 1
 
+    # Validate-before-overwrite: never let a broken or massively shrunk DB
+    # overwrite the committed seed (seed-poisoning). Structural floor only;
+    # the min-row guard compares the *exported data* against the last seed.
+    # Cross-DB / owner-semantic invariants are AP-5/6 and re-hook here later.
+    try:
+        expected = _expected_version(spec)
+    except MigrationError as e:
+        print(f"{spec.name}: {e}", file=sys.stderr)
+        return 1
+
+    last_seed = None
+    if spec.baseline_path.exists():
+        try:
+            last_seed = json.loads(
+                spec.baseline_path.read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as e:
+            print(
+                f"{spec.name}: cannot read existing seed for validation: {e}",
+                file=sys.stderr,
+            )
+            return 1
+
+    allow_shrink = getattr(args, "force_min_row_shrink", False)
+    faults = validate_export(
+        spec.db_path,
+        data,
+        last_seed,
+        expected_version=expected,
+        min_row_fraction=policy.validation.min_row_fraction_default,
+    )
+    # --force-min-row-shrink clears ONLY the min-row fault; physical /
+    # structural faults stay blocking regardless of the flag.
+    blocking = [f for f in faults if not (f.forceable and allow_shrink)]
+    if blocking:
+        for f in blocking:
+            print(
+                f"{spec.name}: export blocked [{f.code.value}]: {f.detail}",
+                file=sys.stderr,
+            )
+        if any(
+            f.code is ExportGateFault.MIN_ROW_SHRINK and not allow_shrink
+            for f in blocking
+        ):
+            print(
+                "  override the min-row guard with --force-min-row-shrink",
+                file=sys.stderr,
+            )
+        return 1
+
     spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
     spec.baseline_path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
@@ -623,7 +677,8 @@ def cmd_export_baseline(
     n_rows = sum(len(t["rows"]) for t in data["tables"].values())
     print(
         f"{spec.name}: baseline exported -> {spec.baseline_path} "
-        f"({n_tables} table(s), {n_rows} row(s))"
+        f"({n_tables} table(s), {n_rows} row(s); structural gate only \u2014 "
+        f"cross-DB/owner invariants not validated)"
     )
     return 0
 
@@ -790,6 +845,15 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         choices=db_choices,
         required=True,
         help="Which configured DB to export.",
+    )
+    p_export.add_argument(
+        "--force-min-row-shrink",
+        action="store_true",
+        help=(
+            "Allow the export even if rows shrank below the policy threshold "
+            "vs the last seed (legitimate mass-delete / cleanup). Does NOT "
+            "bypass integrity, FK, schema-version or identity faults."
+        ),
     )
 
     return parser

@@ -242,11 +242,22 @@ def _write_manifest_yaml(path: Path) -> Path:
     return path
 
 
+def _write_migrations(mig_dir: Path, versions: tuple[int, ...] = (1, 2, 3)) -> Path:
+    """Create NNN_m.sql files so _expected_version matches the DB's version 3.
+
+    discover_migrations parses filenames only; file content is irrelevant.
+    """
+    mig_dir.mkdir(parents=True, exist_ok=True)
+    for v in versions:
+        (mig_dir / f"{v:03d}_m.sql").write_text("-- noop\n", encoding="utf-8")
+    return mig_dir
+
+
 def _spec(tmp_path: Path, *, with_manifest: bool) -> DbSpec:
     return DbSpec(
         name="reg",
         db_path=_make_db(tmp_path),
-        migrations_dir=tmp_path / "migrations",
+        migrations_dir=_write_migrations(tmp_path / "migrations"),
         seeds_dir=None,
         db_role="registry",
         schema_owner="EC",
@@ -276,3 +287,35 @@ class TestCli:
             argparse.Namespace(db="reg"), {"reg": spec}
         )
         assert rc == 1
+
+    def test_min_row_shrink_blocks_and_keeps_seed(self, tmp_path):
+        # First export writes a 2-row seed; then the source shrinks to 1 row
+        # (< 0.8 x 2). A plain re-export must be blocked and the seed kept.
+        spec = _spec(tmp_path, with_manifest=True)
+        reg = {"reg": spec}
+        assert cmd_export_baseline(argparse.Namespace(db="reg"), reg) == 0
+        before = spec.baseline_path.read_text(encoding="utf-8")
+
+        with closing(sqlite3.connect(str(spec.db_path))) as conn:
+            conn.execute("DELETE FROM widgets WHERE id = 2")
+            conn.commit()
+
+        rc = cmd_export_baseline(argparse.Namespace(db="reg"), reg)
+        assert rc == 1
+        assert spec.baseline_path.read_text(encoding="utf-8") == before
+
+    def test_force_min_row_shrink_overrides(self, tmp_path):
+        spec = _spec(tmp_path, with_manifest=True)
+        reg = {"reg": spec}
+        assert cmd_export_baseline(argparse.Namespace(db="reg"), reg) == 0
+
+        with closing(sqlite3.connect(str(spec.db_path))) as conn:
+            conn.execute("DELETE FROM widgets WHERE id = 2")
+            conn.commit()
+
+        rc = cmd_export_baseline(
+            argparse.Namespace(db="reg", force_min_row_shrink=True), reg
+        )
+        assert rc == 0
+        data = json.loads(spec.baseline_path.read_text(encoding="utf-8"))
+        assert len(data["tables"]["widgets"]["rows"]) == 1

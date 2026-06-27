@@ -60,6 +60,12 @@ _DEFAULT_POLICY_PATH = (
 
 _TOP_LEVEL_KEY = "resilience_policy"
 
+# Export validate-before-overwrite default (BL-054). MK-owned; a policy
+# file's `validation.min_row_fraction_default` overrides it. Applied when a
+# policy omits the `validation` section so older files and the hardcoded
+# fallback stay valid through the one parse path.
+_DEFAULT_MIN_ROW_FRACTION = 0.8
+
 # Failure classes the severity gradient must cover. A policy missing any of
 # these fails validation and engages the fallback.
 _REQUIRED_FAILURE_CLASSES = frozenset({
@@ -117,12 +123,23 @@ class ClassificationVocabulary:
 
 
 @dataclass(frozen=True)
+class ValidationPolicy:
+    """Export validate-before-overwrite thresholds.
+
+    Per-table overrides are deferred until a real multi-table divergence
+    exists; today every managed DB has a single durable-curated table.
+    """
+    min_row_fraction_default: float
+
+
+@dataclass(frozen=True)
 class ResiliencePolicy:
     """The full MK resilience policy, validated."""
     policy_version: int
     severity_gradient: Mapping[str, FailureSeverityRule]
     circuit_breaker: CircuitBreakerPolicy
     classification_vocabulary: ClassificationVocabulary
+    validation: ValidationPolicy
 
 
 @dataclass(frozen=True)
@@ -204,6 +221,28 @@ def _parse_str_list(section: Mapping, key: str, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _parse_validation(raw: Mapping) -> ValidationPolicy:
+    """Parse the optional ``validation`` section (safe default if absent)."""
+    section = raw.get("validation")
+    if section is None:
+        return ValidationPolicy(
+            min_row_fraction_default=_DEFAULT_MIN_ROW_FRACTION
+        )
+    if not isinstance(section, Mapping):
+        raise PolicyValidationError("validation must be a mapping")
+    frac = section.get("min_row_fraction_default", _DEFAULT_MIN_ROW_FRACTION)
+    if isinstance(frac, bool) or not isinstance(frac, (int, float)):
+        raise PolicyValidationError(
+            "validation.min_row_fraction_default must be a number"
+        )
+    frac = float(frac)
+    if not 0.0 <= frac <= 1.0:
+        raise PolicyValidationError(
+            "validation.min_row_fraction_default must be in [0.0, 1.0]"
+        )
+    return ValidationPolicy(min_row_fraction_default=frac)
+
+
 def parse_policy(raw: object) -> ResiliencePolicy:
     """Validate a raw ``resilience_policy`` mapping into a ResiliencePolicy.
 
@@ -253,11 +292,14 @@ def parse_policy(raw: object) -> ResiliencePolicy:
         ),
     )
 
+    validation = _parse_validation(raw)
+
     return ResiliencePolicy(
         policy_version=version,
         severity_gradient=gradient,
         circuit_breaker=circuit_breaker,
         classification_vocabulary=vocabulary,
+        validation=validation,
     )
 
 
@@ -296,6 +338,7 @@ _FALLBACK_RAW: dict = {
             "runtime-never-seed",
         ],
     },
+    "validation": {"min_row_fraction_default": 0.8},
 }
 
 # Validated at import so a broken fallback is a build-time failure, not a
