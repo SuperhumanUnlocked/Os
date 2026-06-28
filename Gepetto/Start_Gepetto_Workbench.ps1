@@ -155,30 +155,6 @@ Write-StartupLog "Spark:         $($Config.spark.endpoint)"
 Write-StartupLog "Spark Host:    $($SparkUri.Host)"
 Write-StartupLog "Python:        $VenvPython"
 
-# ============================================================================
-# Persistence Preflight (BL-054 B2: classify + bounded auto-recovery, all DBs)
-# ============================================================================
-
-$env:PYTHONPATH = $PythonPathParent
-$PreflightResult = & $VenvPython -m Gepetto.persistence preflight 2>&1
-$PreflightExit = $LASTEXITCODE
-# Always surface the preflight output — an auto-recovery action is worth seeing.
-$PreflightResult | ForEach-Object { Write-Host "  $_" }
-if ($PreflightExit -ne 0) {
-    Write-Host "[FATAL] Persistence preflight failed (exit $PreflightExit)." -ForegroundColor Red
-    Write-Host "        Auto-recovery could not make all databases bootable." -ForegroundColor Red
-    $PreflightResult | ForEach-Object { Write-StartupLog "PREFLIGHT: $_" }
-    Write-StartupLog "Preflight:     FAILED (exit $PreflightExit)"
-    # Hold the window open: the operator must be able to read the panic marker
-    # path + recovery command before this console closes on exit.
-    Write-Host ""
-    Write-Host "Press Enter to close..." -ForegroundColor Yellow
-    Read-Host | Out-Null
-    exit 1
-}
-Write-Host "[OK] Persistence preflight passed" -ForegroundColor Green
-Write-StartupLog "Preflight:     OK"
-
 # Mode detection
 $script:useWindowsTerminal = $false
 $script:processes = @()
@@ -603,6 +579,27 @@ if ($Transcript) {
     Start-Transcript -Path $transcriptPath
     Write-Host "[*] Logging to: $transcriptPath" -ForegroundColor Gray
 }
+
+# Phase 0: Database integrity preflight (BL-054 B2) — bounded auto-recovery of
+# every managed DB before any service starts.
+Write-Host "`n[*] Database integrity preflight..." -ForegroundColor Cyan
+$env:PYTHONPATH = $PythonPathParent
+$PreflightResult = & $VenvPython -m Gepetto.persistence preflight 2>&1
+$PreflightExit = $LASTEXITCODE
+$PreflightResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Gray }
+if ($PreflightExit -ne 0) {
+    Write-Host "  [!] Preflight failed (exit $PreflightExit) — auto-recovery could not make all databases bootable." -ForegroundColor Red
+    $PreflightResult | ForEach-Object { Write-StartupLog "PREFLIGHT: $_" }
+    Write-StartupLog "Preflight:     FAILED (exit $PreflightExit)"
+    # Hold the window open: the operator must read the panic marker path +
+    # recovery command before this console closes on exit.
+    Write-Host ""
+    Write-Host "Press Enter to close..." -ForegroundColor Yellow
+    Read-Host | Out-Null
+    exit 1
+}
+Write-Host "  [+] All databases bootable" -ForegroundColor Green
+Write-StartupLog "Preflight:     OK"
 
 try {
     # Phase 1: Prerequisites & Mode Detection
