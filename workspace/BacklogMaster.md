@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.63.0  
-**Date:** 2026-06-02  
+**Version:** v0.64.0  
+**Date:** 2026-06-28  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-078  
+**Last assigned BL-ID:** BL-079  
 
 
 
@@ -133,6 +133,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
+| BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 
 ### Cluster G — Research & Spikes
 
@@ -380,6 +381,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** **BL-051 fully merged**, **BL-036 Concept ready** (Multi-Device-Design beeinflusst Identitäts-Modell), idealerweise **BL-058 abgeschlossen oder co-designed** (S1 als Single-Point-of-Audit als Voraussetzung für sinnvolle Identitäts-Verifikation).
 - **Andock BL-05V (2026-06-19):** BL-05V (`GovernanceTooling`-Surface-Trennung) aufgelöst — die Multi-Schreiber-Trigger (a)/(c) sind im Operator-only-Schreibmodell strukturell ausgeschlossen (nur der Operator schreibt Governance-Config, sequenziell, über eine Schreibfläche; kein selbst-schreibendes Device/Agent). Verbleibende Erwägung hier verankert: Sub-Goal II führt Client-Lifecycle-Schreiboperationen (anlegen/deaktivieren/löschen) in `Gepetto/MK/governance/tooling.py` ein. `GovernanceTooling` trägt heute 6 Schreibmethoden; die mechanische Aufteilungs-Schwelle (>10 Methoden oder >600 Zeilen, strenger als die 1000-Zeilen-Regel wegen zentraler MK-Sicherheits-Surface) ist der einzige verbleibende Trigger. Falls die neuen Lifecycle-Methoden die Surface über die Schwelle treiben, die Repository-Surface-Trennung (`ClientGovernanceStore` für Trust + Workspace-Boundary, ggf. `MigrationTooling`) im selben Concept mitentscheiden statt als Folge-BL. Import-Guard (S2 fern von der MK-Schreibfläche) bleibt unabhängig davon primärer Schutz.
 - **Andock (2026-06-25) — Live-IST aus dem Limit-/Config-Gesamtthema (BL-026-Kontext):** Der in IST-Finding #3 vermutete „least-privilege bootstrap" ist live bestätigt: `client list` gegen die Default-Live-DB (`Gepetto/MK/governance/data/governance.db`; access_service löst genau diesen Pfad auf, **kein ENV-Override**, „sole authorization surface") liefert **null Client-Rows** (exit 0). `internal_2` (Worker-Slot) ist nicht provisioniert → `get_client`→None → Worker für File-Ops **nicht autorisiert**. Verifiziert: der Worker-Launch befüllt nur die *registry.db* (`runtime_instances`, Context-Budget #1), **nicht** die governance.db-`clients` → Slot-Provisionierung ist ein separater Operator-/Bootstrap-Schritt (Sub-Goal II), kein Launch-Seiteneffekt. **Near-term-Kopplung:** der BL-026-Close-Smoke braucht `internal_2` scharfgeschaltet, sonst scheitert der Read-Leg an der Autorisierung statt am Code. **Drei-Limit-Abgrenzung (je eigener Store/Owner, damit nicht erneut verwechselt):** #1 Context-Budget `worker_context_limit` (registry.db/`runtime_instances`, EC/S0, UI-Launch-Dropdown 2/4/8/16K, gedeckelt durch `context_ui_max`) → Konsument **BL-077** (Pre-Call-Guard), **bleibt dort**, Cross-Link, **nicht** BL-062; #2 Tool-Result-Cap (MK-YAML) + #3 Read-Byte-Cap (governance.db-`clients`) → Sub-Goal IV hier. CLI kann Slots nur `set-*`/`clear` (editieren), nicht anlegen — Anlegen braucht Code-Change (7-Slot-Universum hartcodiert in `Gepetto.MK.governance.slots`), exakt Sub-Goal II. **Korrektur (2026-06-26, Operator-IST):** Der laufende Worker (`internal_2` = DGX Spark) ist live autorisiert und macht File-Ops ohne Probleme — die oben gemessene leere `clients`-Tabelle war die vom Access-/CLI-Checkout aufgelöste governance.db, **nicht** die Autorisierungs-Surface des laufenden Worker-Stacks. D.h. der BL-026-Close-Smoke-Read-Leg ist **nicht** blockiert. Warum CLI/Access-DB und Live-Worker-DB divergieren (separate Instanz/Pfad), gehört zur Client-Topologie hier (Sub-Goal II).
+- **Cross-Link BL-079 (2026-06-28):** Owner-semantic consistency validation (cross_db_fk registry→MK, required-singletons, data_drift, owner-invariants) is split out of BL-054 into **BL-079**, which **depends on this BL**: those checks validate against the client topology (Sub-Goal II) and the bootstrap-operator identity contract (Sub-Goal I/III) defined here. BL-079 must follow BL-062's concept; building it earlier would validate against a moving topology.
 - **Concrete IST Findings (BL-070 IST, 2026-05-28) — Belege für die drei Sub-Goals:**
   1. **(Sub-Goal III) Schema-Hygiene Authz-Flags:** `clients.{ollama,worker,governance,registry}_authorized` sind `INTEGER NOT NULL DEFAULT 0` **ohne** `CHECK (... IN (0,1))`-Constraint — asymmetrisch zu `visible_in_ui`, `allow_full_file`, `read_auto_approve`, `write_auto_approve` (alle mit Constraint). Authz-Flags akzeptieren beliebige Integer. Wird im BL-062-Concept als Schema-Migration adressiert.
   2. **(Sub-Goal III) `ollama_authorized` empirisch tot:** Codebase-weite Suche bestätigt **0 Konsumenten**: vollständig in Schema/Model (`models.py:48`)/Store (`store.py:132`)/CLI (`cli.py:153,189`)/Flag-Liste (`tooling.py:80`)/Tests instrumentiert, aber kein einziger Service-Code-Pfad prüft `client.ollama_authorized`. Im Seed ist es zudem bei keinem Slot gesetzt. Concept-Entscheidung ist binär: entweder mit operativer Bedeutung füllen (Inference-Gate konkret spezifizieren und implementieren) oder Feld entfernen (Migration removes column, Model/Store/CLI/Tests vereinfachen sich). Default-Empfehlung: entfernen, falls niemand sich an den Use-Case erinnert; Vorrats-Felder erzeugen Cognitive Load ohne Gegenwert.
@@ -432,6 +434,25 @@ Merged item: absorbs the former Registry-Seed reconstructability work as its fou
 - **Fallback:** if too large for one pass, AP-1 (registry seed) + AP-3 (pre-migration snapshot) alone remove the sharpest edges; L2/L3 follow as a separate item.
 - **Triangle-Pflicht:** YES (resilience / fail-mode policy + cross-DB integrity + seed paradigm).
 - **Not in scope:** Multi-Device replication (separate concern, see BL-036); SQLite-internal corruption diagnostics tooling (library territory).
+
+---
+
+### BL-079 — Owner-Semantic Data-Consistency Validation
+
+**Type:** `FEAT` | **Module:** `EC+MK` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-06-28
+
+- **Trigger:** Split out of BL-054 during the export-gate (§6) review, 2026-06-28. The *structural* export gate — integrity_check / internal foreign_key_check / schema-version / min-row — is DB-agnostic and already complete (`seed_validation.py`, built in BL-054/AP-2a). The *owner-semantic* checks BL-054's L2/L3 vision named (cross-DB FK, data-drift, required-singletons, owner-invariants) are a different problem class: **content correctness, not file integrity.** They were wrongly carried inside the file-resilience BL; this BL is their single home.
+- **Goal:** The owner-owned consistency validators, each re-hooking into the structural seams BL-054 already provides:
+  - **(a) cross_db_fk** — scan registry `client_id` → MK governance `clients` for orphaned references (an *already-inconsistent* DB; distinct from the write-time per-row guard `_validate_client_fk`, which only blocks new bad rows and never scans an existing DB).
+  - **(b) required-singletons** — verify the "main switch" rows survive an export/restore (bootstrap-operator, default-routing). An export missing them produces a backup that cannot boot. Needs per-DB config of which rows are heilig (domain knowledge), which is exactly why it does NOT belong in the DB-agnostic structural gate.
+  - **(c) data_drift** — define the detection contract first (drift of *what*, against *what*: live vs. committed baseline? required invariants? cross-DB value divergence?), then detect. No definition exists today.
+  - **(d) owner-invariants** — owner-specific cross-field / domain rules beyond the above.
+- **Re-hook targets (seams already built in BL-054):** `seed_validation.validate_export` (append `_check_*` — the gate's discrete-function seam, designed for exactly this); `recovery.plan_recovery` deferred-semantic branch (already policy-aware as of BL-054/A1); `startup_integrity.classify` (semantic-class emission). Each check is a pure validator injected via an MKStore-aware seam (analog to the `SeedRestore` protocol) so persistence stays owner-free.
+- **Why its own BL (not BL-062):** distinct purpose — consistency *validation* vs. BL-062's identity/topology *definition*. Owner-semantic + per-DB domain config; cannot live in the structural gate. Shares a seam with BL-054 but is not file-resilience.
+- **Why IDEA — dependency on BL-062:** these checks validate *against* the client topology and identity contract that **BL-062** defines and is rebuilding (hardcoded 7-slot → dynamic clients; bootstrap-operator identity contract). cross_db_fk needs BL-062's client topology; required-singletons needs BL-062's bootstrap-operator definition. Building them earlier means validating against a moving target. **Must follow BL-062's concept.** data_drift additionally needs its own semantics defined before it is buildable.
+- **Affected (preliminary):** `Gepetto/persistence/seed_validation.py` (+`_check_*`), `Gepetto/persistence/recovery.py` (emission consumer), `Gepetto/persistence/startup_integrity.py` (emission), `Gepetto/EC/registry/tooling.py` (batched cross-DB scan, reusing `_validate_client_fk` logic), MKStore access seam.
+- **Triangle-Pflicht:** YES (CROSS, EC↔MK boundary; semantic emission + boot disposition).
+- **Not in scope:** the structural export gate (done, BL-054/AP-2a); the identity / topology / schema-hygiene rebuild (BL-062); file-resilience detection & repair (BL-054).
 
 ---
 
