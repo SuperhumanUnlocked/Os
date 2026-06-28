@@ -49,7 +49,26 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
 
 **Remaining inside BL-054 (completeness bar — closes only when all green):**
 
-- **A2** — registry write-surface import-guard + seed-refresh contract (scope-fence decision first).
+- **A2 — DONE (registry write-surface guard + seed-refresh contract).** The six raw `RegistryStore`
+  write methods (`RAW_WRITE_METHODS`, SSOT in `store.py`) may originate, per method, only from a
+  sanctioned set. Two tiers: **facade-backed** writes (`add/update/delete_instance` →
+  `RegistryTooling`; `update_status` → `RuntimeLifecycleStore`), where a direct call bypasses
+  validation; and **self-validating direct writers** (`update_runtime_ui_values`,
+  `update_runtime_bounds`), which validate inside the store method and have no facade by design —
+  their owner calls them directly (S2 profiles API for UI values; Assessment Center for bounds, no
+  live writer yet). A static AST drift-sensor (`test_registry_write_surface_guard.py`, separate from
+  the cross-domain `test_import_guard.py`) pins it. Its first run flagged **exactly one** production
+  raw write — the profiles-API ui_values patch — confirming it is the *only* direct writer and is
+  sanctioned-by-design (doubly validated, handler + store layer), not a bypass; everything else
+  already routes through a facade. The §3 raw-S2-write concern is thereby closed. Seed-refresh pinned structurally: the write modules don't import the seed-export
+  machinery, so a write can never auto-refresh the git baseline (refresh = explicit operator
+  `export-baseline`). **Mechanism note (IST schlägt Triangle):** Triangle briefly favoured inverting
+  the import-guard (forbid `RegistryStore` imports outside the facades); IST refuted it — eight
+  production modules (router + M2) import `RegistryStore` for reads, so an import ban would either
+  whitelist the whole router (proving nothing) or force the vetoed S2 rewrite. A per-method
+  raw-call drift-sensor is the correct axis. Grey mutators classified for B3:
+  `update_runtime_ui_values`/`update_runtime_bounds` = durable-curated (origin: profiles API /
+  Assessment Center), `update_status` = lifecycle/transient.
 - **A3 — DONE (manual `snapshot --db` producer).** A new `snapshot --db` CLI subcommand writes a
   verified current-version restore point: it classifies first and snapshots **only an OK DB**
   (healthy + current-version + correctly-stamped), refusing a damaged / drifted / wrong-identity DB
@@ -423,8 +442,8 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 
 **[v0.7] Status:** L0, AP-1a–d, AP-3, AP-4, AP-5, **AP-6** (recovery tree + `recover` CLI + breaker +
 Panic Marker, **exact-version restore / Option A**) and the structural export gate are **green &
-committed**; the A1 policy-disposition fix landed on top, then **B2 (preflight boot automat)** and
-**A3 (manual snapshot producer)**. **Remaining in BL-054:** AP-2 (write-surface guard), automatic
+committed**; the A1 policy-disposition fix landed on top, then **B2 (preflight boot automat)**,
+**A3 (manual snapshot producer)**, and **A2 (write-surface guard)**. **Remaining in BL-054:** automatic
 snapshot producer (B3), restore-then-migrate (B4), AP-7 close. **Split to BL-079:** owner-semantic detectors
 (cross_db_fk, required-singletons, data_drift, owner-invariants). Full map: §0.
 

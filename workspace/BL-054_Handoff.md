@@ -55,9 +55,14 @@ identity contract BL-062 defines; not BL-054 work. (Was A4 + B1 in the earlier a
   (`integrity_check`, internal `foreign_key_check`, schema-version, min-row + `--force`) was already
   built in `seed_validation.py`. The required-singletons part is owner-semantic → BL-079. Nothing
   left here.
-- **A2 — registry write-surface guard.** Import-guard test + seed-refresh contract. **First sub-task
-  is a scope decision:** fix the exact fenced scope *inside* BL-054 (standing rule: not carved to its
-  own BL). DoD pinned once scope is fixed. Informs B3 (curation-event snapshot trigger gates on this).
+- **A2 — DONE (write-surface guard).** AST raw-call drift-sensor + structural seed-refresh contract
+  (`test_registry_write_surface_guard.py`): per-method origins — facade-backed CRUD/status via
+  `RegistryTooling`/`RuntimeLifecycleStore`, self-validating ui_values/bounds direct from their owner
+  (S2 profiles API / Assessment Center). The guard found the single direct writer (profiles
+  ui_values), sanctioned-by-design (doubly validated), not a bypass.
+  **Unblocks B3:** the durable-curated write set is now defined (`RAW_WRITE_METHODS` classification in
+  `store.py`: ui_values/bounds curated, status transient). Rationale + import-inversion mechanism note:
+  concept §0.
 - **A3 — manual `snapshot --db <n>` producer.** A CLI command that writes a verified
   **current-version** snapshot on demand. Fills the steady-state snapshot-restore arm that the
   pre-migration hook structurally cannot (temporal paradox), so `recover`'s snapshot precedence has
@@ -80,8 +85,10 @@ concrete AP inside BL-054.
   bar ("*automatically* detects and repairs") needs detect→repair to run without manual action. No
   service-boot path exists yet. **Settle:** does BL-054 build a minimal service-boot / startup hook
   (or worker-loop hook / scheduled job) that runs `recover_database` automatically? Per the bar, it
-  should. This is also the natural consumer for BL-079's cross-DB scan, so settling B2 likely settles
-  that consumer question too. **Triangle.**
+  should. **Consumer = the already-built `classify → recover` machine (L2/L3, live & committed)** — B2
+  has a real, same-BL consumer; do **not** scope or justify it around BL-079. *(Forward-looking only:
+  BL-079's cross-DB scan sits behind BL-062 (IDEA) and does not exist; if it is ever built, this same
+  auto-trigger hook would be its natural caller — but that is not a B2 dependency.)* **Triangle.**
 - **B3 — automatic snapshot producer (periodic / curation-triggered).** A3 is the manual floor;
   "automatically creates a backup" wants the producer to run on its own. **Settle:** curation-event
   hook (gated on A2's write-surface closure) vs. periodic (host module owns the schedule — **never** a

@@ -152,6 +152,24 @@ _BOUNDS_FIELDS = {
     "kv_cache_dtype_allowed",
 }
 
+# Raw write-method names on RegistryStore. SSOT for the write-surface guard
+# (tests/test_registry_write_surface_guard.py, BL-054 A2): production code
+# outside the sanctioned facades must not call these directly. The contract is
+# in the class docstring; this list is only its machine-checkable form.
+# B3 (snapshot-trigger) classification of these writes:
+#   add/update/delete_instance, update_runtime_ui_values, update_runtime_bounds
+#       -> durable-curated state (snapshot-worthy; written by their sanctioned
+#          owner, see the write-surface guard's per-method origins)
+#   update_status -> runtime-lifecycle / transient (never a snapshot trigger)
+RAW_WRITE_METHODS = frozenset({
+    "add_instance",
+    "update_instance",
+    "delete_instance",
+    "update_status",
+    "update_runtime_ui_values",
+    "update_runtime_bounds",
+})
+
 
 def _now_iso() -> str:
     """Return current UTC time as ISO string."""
