@@ -98,7 +98,7 @@ $M2Port      = if ($Config.services.m2) { $Config.services.m2.port } else { 8200
 $WBHost      = if ($Config.services.workerbee) { $Config.services.workerbee.host } else { "127.0.0.1" }
 $WBPort      = if ($Config.services.workerbee) { $Config.services.workerbee.port } else { 8300 }
 
-# $ServicesDir removed (Phase 2.20 — services/ no longer exists)
+# $ServicesDir removed (Phase 2.20 - services/ no longer exists)
 $CaddyExe    = $Config.paths.caddy_bin
 $Caddyfile   = $Config.paths.caddyfile
 $CaddyDir    = Split-Path $CaddyExe
@@ -185,7 +185,7 @@ function Test-Prerequisites {
     
     $missing = @()
     
-    # Services directory check removed (Phase 2.20 — Access Service now starts from BundleRoot)
+    # Services directory check removed (Phase 2.20 - Access Service now starts from BundleRoot)
     if (-not (Test-Path $CaddyExe)) {
         $missing += "Caddy executable: $CaddyExe"
     }
@@ -580,7 +580,7 @@ if ($Transcript) {
     Write-Host "[*] Logging to: $transcriptPath" -ForegroundColor Gray
 }
 
-# Phase 0: Database integrity preflight (BL-054 B2) — bounded auto-recovery of
+# Phase 0: Database integrity preflight (BL-054 B2) - bounded auto-recovery of
 # every managed DB before any service starts.
 Write-Host "`n[*] Database integrity preflight..." -ForegroundColor Cyan
 $env:PYTHONPATH = $PythonPathParent
@@ -588,7 +588,7 @@ $PreflightResult = & $VenvPython -m Gepetto.persistence preflight 2>&1
 $PreflightExit = $LASTEXITCODE
 $PreflightResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Gray }
 if ($PreflightExit -ne 0) {
-    Write-Host "  [!] Preflight failed (exit $PreflightExit) — auto-recovery could not make all databases bootable." -ForegroundColor Red
+    Write-Host "  [!] Preflight failed (exit $PreflightExit) - auto-recovery could not make all databases bootable." -ForegroundColor Red
     $PreflightResult | ForEach-Object { Write-StartupLog "PREFLIGHT: $_" }
     Write-StartupLog "Preflight:     FAILED (exit $PreflightExit)"
     # Hold the window open: the operator must read the panic marker path +
@@ -624,16 +624,16 @@ try {
         throw "Router Service failed to start"
     }
     
-    # WP 3.3: S5 and M2 health checks (non-fatal — M2 tolerates S5 being down per AD-3.9)
+    # WP 3.3: S5 and M2 health checks (non-fatal - M2 tolerates S5 being down per AD-3.9)
     $s5Healthy = Test-ServiceHealth "S5 Worker Bee" "http://${WBHost}:${WBPort}/health"
     if (-not $s5Healthy) {
-        Write-Host "  [!] S5 Worker Bee not available — worker execution degraded" -ForegroundColor Yellow
+        Write-Host "  [!] S5 Worker Bee not available - worker execution degraded" -ForegroundColor Yellow
         Write-StartupLog "WARNING: S5 Worker Bee not healthy"
     }
     
     $m2Healthy = Test-ServiceHealth "M2 Service" "http://${M2Host}:${M2Port}/health"
     if (-not $m2Healthy) {
-        Write-Host "  [!] M2 Service not available — execution routing unavailable" -ForegroundColor Yellow
+        Write-Host "  [!] M2 Service not available - execution routing unavailable" -ForegroundColor Yellow
         Write-StartupLog "WARNING: M2 Service not healthy"
     }
     
@@ -647,7 +647,7 @@ try {
         throw "Caddy proxy routing to Router failed"
     }
     
-    # WP 3.3: Caddy → M2 (non-fatal, M2 may not be running)
+    # WP 3.3: Caddy -> M2 (non-fatal, M2 may not be running)
     if ($m2Healthy) {
         if (-not (Test-ServiceHealth "Caddy -> M2" "http://${CaddyHost}:${CaddyPort}/m2/health")) {
             Write-Host "  [!] Caddy -> M2 routing not working" -ForegroundColor Yellow
