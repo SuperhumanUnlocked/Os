@@ -102,7 +102,7 @@ def snapshot_database(
         raise SnapshotError(f"VACUUM INTO failed for {db_path}: {e}") from e
 
     _verify(dest)
-    _prune(dest_dir, db_path.stem, keep)
+    _prune(dest_dir, db_path.stem, tag, keep)
     return dest
 
 
@@ -142,8 +142,11 @@ def _verify(snapshot_path: Path) -> None:
         raise SnapshotError(f"snapshot failed integrity check: {snapshot_path}")
 
 
-def _prune(dest_dir: Path, stem: str, keep: int) -> None:
-    """Keep the newest ``keep`` snapshots of ``stem``; delete older ones.
+def _prune(dest_dir: Path, stem: str, tag: str, keep: int) -> None:
+    """Keep the newest ``keep`` snapshots of ``stem`` carrying ``tag``; delete
+    older ones of the same tag. Retention is per tag (BL-054 B3): pruning is
+    scoped to the snapshot class just written, so a high-frequency ``auto``
+    floor never evicts a ``manual`` or ``pre_migration`` restore point.
 
     Recency is the embedded UTC timestamp via name sort (fixed-width, so
     lexicographically chronological) — NOT filesystem mtime, which a copy,
@@ -152,7 +155,7 @@ def _prune(dest_dir: Path, stem: str, keep: int) -> None:
     """
     if keep <= 0:
         return
-    snaps = sorted(dest_dir.glob(f"{stem}.*{_SNAPSHOT_SUFFIX}"))
+    snaps = sorted(dest_dir.glob(f"{stem}.*.{tag}{_SNAPSHOT_SUFFIX}"))
     for old in snaps[:-keep]:
         _safe_unlink(old)
 

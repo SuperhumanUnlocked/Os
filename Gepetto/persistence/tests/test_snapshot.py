@@ -124,6 +124,19 @@ class TestSnapshotPrimitive:
         snapshot_database(db, dest, tag="t", schema_version=1, keep=1)
         assert foreign.exists()
 
+    def test_retention_is_per_tag(self, tmp_path):
+        # Pruning one tag must never evict another tag's snapshots: the auto
+        # rolling floor must not consume manual / pre_migration restore points.
+        db = tmp_path / "reg.db"
+        _make_db(db)
+        dest = tmp_path / "snaps"
+        snapshot_database(db, dest, tag="manual", schema_version=1, keep=5)
+        snapshot_database(db, dest, tag="manual", schema_version=2, keep=5)
+        for i in range(5):
+            snapshot_database(db, dest, tag="auto", schema_version=i, keep=1)
+        assert len(list(dest.glob("reg.*.manual.snapshot.db"))) == 2
+        assert len(list(dest.glob("reg.*.auto.snapshot.db"))) == 1
+
 
 # ==========================================================================
 # Runner pre-migration hook
