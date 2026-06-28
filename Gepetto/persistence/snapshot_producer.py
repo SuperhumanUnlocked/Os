@@ -50,10 +50,20 @@ from Gepetto.persistence.resilience_policy import (
     ResiliencePolicy,
     load_resilience_policy,
 )
-from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
+from Gepetto.persistence.snapshot import (
+    SnapshotError,
+    newest_snapshot_age,
+    snapshot_database,
+)
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 
 logger = logging.getLogger(__name__)
+
+# Leading-skip coalesce window for tag="auto" (BL-054 B3): inside this window a
+# burst of curation writes yields one snapshot at the leading edge. One
+# constant, deliberately not policy-configurable (avoid a timer-value biotope);
+# manual / pre_migration snapshots never coalesce.
+_AUTO_COALESCE_SECONDS = 120
 
 
 def produce_validated_snapshot(
@@ -138,3 +148,57 @@ def produce_validated_snapshot(
         f", trigger={reason}" if reason else "",
     )
     return snap
+
+
+def produce_auto_snapshot(
+    *,
+    db_path: Path,
+    expected_version: int,
+    db_role: str,
+    schema_owner: str,
+    db_name: str,
+    reason: str,
+    keep: int | None = None,
+    policy: ResiliencePolicy | None = None,
+    coalesce_seconds: float = _AUTO_COALESCE_SECONDS,
+) -> Path | None:
+    """Curation-event auto-snapshot (``tag="auto"``) with stateless leading-skip
+    coalesce.
+
+    If the newest existing ``auto`` snapshot of this DB is younger than
+    ``coalesce_seconds``, skip (logged) and return ``None`` — a burst of
+    curation writes yields one snapshot at the window's leading edge, not one
+    per write. Manual / pre_migration snapshots never coalesce (they call
+    ``produce_validated_snapshot`` directly).
+
+    Honest property: the snapshot reflects the state at the *first* event of a
+    window, not the burst end. The live DB holds the truth; the precise
+    post-session restore point is the manual ``snapshot`` command (A3). The
+    auto producer is a rolling recent restore point, not a capture-every-change
+    mechanism.
+
+    Best-effort; never raises (delegates to ``produce_validated_snapshot``).
+    """
+    snapshot_dir = db_path.parent / "snapshots"
+    age = newest_snapshot_age(snapshot_dir, db_path.stem, "auto")
+    if age is not None and age < coalesce_seconds:
+        logger.info(
+            "%s: auto-snapshot coalesced (last %.0fs ago < %.0fs window), "
+            "trigger=%s",
+            db_name,
+            age,
+            coalesce_seconds,
+            reason,
+        )
+        return None
+    return produce_validated_snapshot(
+        db_path=db_path,
+        expected_version=expected_version,
+        db_role=db_role,
+        schema_owner=schema_owner,
+        db_name=db_name,
+        tag="auto",
+        reason=reason,
+        keep=keep,
+        policy=policy,
+    )

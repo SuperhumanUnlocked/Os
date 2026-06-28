@@ -43,7 +43,7 @@ import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -446,6 +446,8 @@ class RegistryTooling:
         self,
         store: RegistryStore,
         mk_store: Any = None,
+        *,
+        snapshot_hook: Optional[Callable[[str], None]] = None,
     ) -> None:
         """Bind a RegistryStore (and optionally an MKStore) for writes.
 
@@ -453,9 +455,27 @@ class RegistryTooling:
             store: The registry store to write to.
             mk_store: Optional MKStore-like object exposing get_client(id) → client | None.
                 When None, cross-DB FK validation for client_id is skipped.
+            snapshot_hook: Optional best-effort curation-snapshot callback
+                (BL-054 B3), called post-success with the operation name after a
+                durable-curated write. Injected by the composition site (the
+                registry CLI); the facade never resolves snapshot specs itself.
         """
         self._store = store
         self._mk = mk_store
+        self._snapshot_hook = snapshot_hook
+
+    def _fire_snapshot_hook(self, operation: str) -> None:
+        """Best-effort post-success curation snapshot (BL-054 B3). Never raises:
+        a snapshot failure must not fail the curation write that triggered it.
+        """
+        if self._snapshot_hook is None:
+            return
+        try:
+            self._snapshot_hook(operation)
+        except Exception as e:  # noqa: BLE001 - best-effort by contract
+            logger.warning(
+                "RegistryTooling: snapshot hook failed for '%s': %s", operation, e
+            )
 
     # ------------------------------------------------------------------
     # Cross-DB FK
@@ -495,6 +515,7 @@ class RegistryTooling:
         self._validate_client_fk(inst.client_id)
         self._store.add_instance(inst)
         logger.info("RegistryTooling: added instance '%s'", inst.runtime_profile_id)
+        self._fire_snapshot_hook("add_instance")
 
     def update_instance(self, runtime_profile_id: str, /, **fields: Any) -> bool:
         """Validate + update fields on an existing instance.
@@ -537,6 +558,8 @@ class RegistryTooling:
             "RegistryTooling: updated instance '%s' (fields: %s)",
             runtime_profile_id, sorted(fields),
         )
+        if ok:
+            self._fire_snapshot_hook("update_instance")
         return ok
 
     def delete_instance(self, runtime_profile_id: str) -> bool:
@@ -558,6 +581,8 @@ class RegistryTooling:
             "RegistryTooling: deleted instance '%s' (existed=%s)",
             runtime_profile_id, ok,
         )
+        if ok:
+            self._fire_snapshot_hook("delete_instance")
         return ok
 
     # ------------------------------------------------------------------
@@ -605,6 +630,7 @@ class RegistryTooling:
             "RegistryTooling: imported %d instances (cleared=%d)",
             len(instances), cleared,
         )
+        self._fire_snapshot_hook("import_instances")
         return {"instances": len(instances), "cleared": cleared}
 
     # ------------------------------------------------------------------

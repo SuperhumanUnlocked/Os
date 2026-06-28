@@ -84,6 +84,7 @@ import argparse
 import json
 import sqlite3
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -121,7 +122,10 @@ from Gepetto.persistence.recovery import (
     recover_database,
 )
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
-from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
+from Gepetto.persistence.snapshot_producer import (
+    produce_auto_snapshot,
+    produce_validated_snapshot,
+)
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
 # parents go persistence -> Gepetto -> D:\Lab (= repo root).
@@ -270,6 +274,39 @@ def _expected_version(spec: DbSpec) -> int:
 # schema version per DB without re-implementing or hardcoding it.
 # Internal call sites in this module continue to use the underscore name.
 expected_version = _expected_version
+
+
+def make_auto_snapshot_hook(role: str, db_path: Path) -> Callable[[str], None]:
+    """Build a best-effort ``tag="auto"`` curation snapshot hook for ``role``'s
+    DB at ``db_path``, bound to that role's production schema version + L0
+    identity. Returns a ``Callable[[str], None]`` a write-facade calls
+    post-success with the operation name (e.g. ``"add_instance"``).
+
+    Spec resolution lives here at the composition site so the EC/MK domain
+    facades never import ``persistence.cli`` — they only receive the hook. The
+    hook is a no-op when the role has no migrations configured.
+
+    Watchpoint: if ``DEFAULT_DB_REGISTRY`` gets consumed widely outside the
+    CLIs, move it to a neutral ``persistence`` module rather than importing the
+    CLI from a domain layer.
+    """
+    spec = _DEFAULT_DB_REGISTRY[role]
+    try:
+        expected = _expected_version(spec)
+    except MigrationError:
+        return lambda operation: None
+
+    def _hook(operation: str) -> None:
+        produce_auto_snapshot(
+            db_path=db_path,
+            expected_version=expected,
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            db_name=spec.name,
+            reason=operation,
+        )
+
+    return _hook
 
 
 def _format_status_line(name: str, state: str, current: str, expected: str) -> str:

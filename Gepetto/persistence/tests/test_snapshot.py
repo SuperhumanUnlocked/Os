@@ -43,10 +43,17 @@ from Gepetto.persistence.cli import (
     cmd_recover,
     cmd_snapshot,
 )
-from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
+from Gepetto.persistence.snapshot_producer import (
+    produce_auto_snapshot,
+    produce_validated_snapshot,
+)
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
+from Gepetto.persistence.snapshot import (
+    SnapshotError,
+    newest_snapshot_age,
+    snapshot_database,
+)
 
 
 def _make_db(path: Path, rows: int = 3) -> None:
@@ -408,3 +415,65 @@ class TestProduceValidatedSnapshot:
         rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
         assert rc == 0
         assert len(_snaps(spec, "manual")) == 1
+
+
+# ==========================================================================
+# produce_auto_snapshot + coalesce (B3-3)
+# ==========================================================================
+
+
+class TestProduceAutoSnapshot:
+    """``produce_auto_snapshot`` (BL-054 B3-3): tag="auto" with a stateless
+    leading-skip coalesce. A burst of curation writes inside the window yields
+    one snapshot at the leading edge; non-OK DBs are refused (delegates to the
+    classify-gated producer).
+    """
+
+    def _kw(self, spec):
+        return dict(
+            db_path=spec.db_path,
+            expected_version=_expected_version(spec),
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            db_name=spec.name,
+        )
+
+    def test_first_call_produces_auto_snapshot(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        snap = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
+        assert snap is not None and snap.name.endswith(".auto.snapshot.db")
+        assert len(_snaps(spec, "auto")) == 1
+
+    def test_burst_is_coalesced_to_one(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        first = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
+        second = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
+        assert first is not None
+        assert second is None  # inside the coalesce window -> skipped
+        assert len(_snaps(spec, "auto")) == 1
+
+    def test_non_ok_db_is_refused(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        spec.db_path.write_bytes(b"not a database")
+        snap = produce_auto_snapshot(reason="add_instance", **self._kw(spec))
+        assert snap is None
+        assert _snaps(spec, "auto") == []
+
+
+class TestNewestSnapshotAge:
+    """``newest_snapshot_age`` (B3-3 coalesce basis): embedded-timestamp age of
+    the newest snapshot of a given tag, tag-scoped, None when absent.
+    """
+
+    def test_none_when_no_snapshots(self, tmp_path):
+        assert newest_snapshot_age(tmp_path / "snaps", "reg", "auto") is None
+
+    def test_age_after_snapshot_and_tag_scope(self, tmp_path):
+        db = tmp_path / "reg.db"
+        _make_db(db)
+        dest = tmp_path / "snaps"
+        snapshot_database(db, dest, tag="auto", schema_version=1)
+        age = newest_snapshot_age(dest, "reg", "auto")
+        assert age is not None and age >= 0
+        # A different tag has no snapshots here -> None (tag-scoped).
+        assert newest_snapshot_age(dest, "reg", "manual") is None

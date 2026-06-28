@@ -61,6 +61,7 @@ from Gepetto.EC.registry.tooling import (
 from Gepetto.persistence._db import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
 from Gepetto.persistence.identity import verify_identity
+from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,9 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 created_by=args.created_by,
                 created_at=now,
             )
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
         except ClientFKError as e:
@@ -316,7 +319,9 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             ok = tooling.update_instance(args.profile_id, **fields)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -335,7 +340,9 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
     """Delete an instance with auto pre-backup."""
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             ok = tooling.delete_instance(args.profile_id)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -390,7 +397,9 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             result = tooling.import_instances(instances, clear_first=True)
             print(
                 f"Imported: {result['instances']} instances "
@@ -579,7 +588,9 @@ def restore_baseline_into(
             )
 
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             result = tooling.import_instances(instances, clear_first=True)
         except ClientFKError as e:
             return BaselineRestoreResult(False, str(e), fk_error=True, backup=backup)

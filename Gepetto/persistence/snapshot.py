@@ -123,6 +123,38 @@ def list_snapshots(dest_dir: str | Path, stem: str) -> list[Path]:
     )
 
 
+def newest_snapshot_age(
+    dest_dir: str | Path, stem: str, tag: str, *, now: datetime | None = None
+) -> float | None:
+    """Age in seconds of the newest ``tag`` snapshot of ``stem``, or ``None``.
+
+    Recency is the embedded UTC timestamp in the name (not filesystem mtime,
+    which a copy/checkout/restore can reset) — consistent with retention and
+    ``list_snapshots`` ordering. Used by the BL-054 B3 auto-snapshot coalesce
+    (leading-skip): a burst of curation writes inside the window yields one
+    snapshot at its leading edge.
+    """
+    dest_dir = Path(dest_dir)
+    if not dest_dir.is_dir():
+        return None
+    snaps = sorted(
+        dest_dir.glob(f"{stem}.*.{tag}{_SNAPSHOT_SUFFIX}"), reverse=True
+    )
+    if not snaps:
+        return None
+    # Name scheme: {stem}.{ts}.v{n}.{tag}.snapshot.db ; ts is the field after
+    # the stem (stems carry no dots, so a prefix strip isolates it).
+    ts_field = snaps[0].name[len(stem) + 1 :].split(".", 1)[0]
+    try:
+        ts = datetime.strptime(ts_field, "%Y%m%dT%H%M%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError:
+        return None
+    now = now or datetime.now(timezone.utc)
+    return (now - ts).total_seconds()
+
+
 def _verify(snapshot_path: Path) -> None:
     """Run ``PRAGMA integrity_check`` on the snapshot; raise on any failure.
 
