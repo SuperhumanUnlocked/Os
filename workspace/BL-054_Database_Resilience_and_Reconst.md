@@ -50,10 +50,15 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
 **Remaining inside BL-054 (completeness bar — closes only when all green):**
 
 - **A2** — registry write-surface import-guard + seed-refresh contract (scope-fence decision first).
-- **A3 (hard pre-close gate)** — manual `snapshot --db` producer (steady-state floor; mechanics
-  decided). **BL-054 does not close until A3 exists:** without it the governance snapshot arm is
-  empty, so governance auto-repair at boot is fail-closed-only. Registry auto-repair is already
-  demonstrable (snapshot/seed); A3 lights up the governance arm.
+- **A3 — DONE (manual `snapshot --db` producer).** A new `snapshot --db` CLI subcommand writes a
+  verified current-version restore point: it classifies first and snapshots **only an OK DB**
+  (healthy + current-version + correctly-stamped), refusing a damaged / drifted / wrong-identity DB
+  so a poisoned restore point can never be minted (frozen principle). The snapshot is restore-eligible
+  by construction — `VACUUM INTO` carries the current schema version + L0 stamp, and the primitive
+  integrity-verifies + retention-prunes it — filling the steady-state arm the pre-migration hook
+  structurally cannot (temporal paradox). The **governance snapshot arm is now demonstrable**
+  end-to-end (snapshot → corrupt → `recover` restores from the manual snapshot; governance is
+  snapshot-only, so the manual snapshot is its only restore source).
 - **B2 (keystone) — DONE (preflight automat).** A new `preflight` CLI subcommand classifies + runs
   bounded recovery over all managed DBs (aggregate exit 0/1, exit 3 on policy fallback, never resets
   the breaker); the Workbench launcher calls it before any service starts (replacing the detect-only
@@ -418,9 +423,9 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 
 **[v0.7] Status:** L0, AP-1a–d, AP-3, AP-4, AP-5, **AP-6** (recovery tree + `recover` CLI + breaker +
 Panic Marker, **exact-version restore / Option A**) and the structural export gate are **green &
-committed**; the A1 policy-disposition fix landed on top. **Remaining in BL-054:** AP-2 (write-surface
-guard), manual snapshot producer (A3), the *automatic* trigger (B2 — keystone), automatic snapshot
-producer (B3), restore-then-migrate (B4), AP-7 close. **Split to BL-079:** owner-semantic detectors
+committed**; the A1 policy-disposition fix landed on top, then **B2 (preflight boot automat)** and
+**A3 (manual snapshot producer)**. **Remaining in BL-054:** AP-2 (write-surface guard), automatic
+snapshot producer (B3), restore-then-migrate (B4), AP-7 close. **Split to BL-079:** owner-semantic detectors
 (cross_db_fk, required-singletons, data_drift, owner-invariants). Full map: §0.
 
 - **AP-0** — branch.

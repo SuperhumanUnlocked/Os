@@ -36,7 +36,13 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import DbSpec, cmd_migrate_up
+from Gepetto.persistence.cli import (
+    DbSpec,
+    cmd_migrate_up,
+    cmd_recover,
+    cmd_snapshot,
+)
+from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 
@@ -214,3 +220,102 @@ class TestCliSnapshot:
         snaps_dir = db.parent / "snapshots"
         assert not (snaps_dir.exists()
                     and list(snaps_dir.glob("*.snapshot.db")))
+
+
+# ==========================================================================
+# CLI: snapshot --db (manual current-version restore-point producer, A3)
+# ==========================================================================
+
+
+def _ready_db(tmp_path, name, role, owner, *, target=None):
+    """A migrated + identity-stamped DbSpec whose ``classify()`` is OK.
+
+    ``target=None`` migrates to the latest version (== expected); a lower
+    target produces a deliberately schema-drifted DB for a refusal test.
+    """
+    mig = _migrations(tmp_path)
+    db = tmp_path / f"{name}.db"
+    MigrationRunner(db, mig).migrate_up(target=target)
+    stamp_identity(db, db_role=role, schema_owner=owner, created_from="manual")
+    return DbSpec(
+        name=name, db_path=db, migrations_dir=mig, seeds_dir=None,
+        db_role=role, schema_owner=owner,
+    )
+
+
+def _manual_snaps(spec):
+    d = spec.db_path.parent / "snapshots"
+    return list(d.glob(f"{spec.db_path.stem}.*.manual.snapshot.db")) if d.exists() else []
+
+
+class TestCliSnapshotCommand:
+    """``snapshot --db`` (BL-054 A3): the manual current-version producer.
+
+    Distinct from ``TestCliSnapshot`` above, which covers the *migrate*-time
+    pre-migration hook. These cover the on-demand producer: it snapshots only
+    an OK DB, refuses everything else, and the snapshot it writes is what
+    ``recover`` restores from in steady state -- proven end-to-end on
+    governance, whose only recovery arm in v1 is the snapshot.
+    """
+
+    def test_healthy_db_produces_manual_snapshot(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+        assert rc == 0
+        assert len(_manual_snaps(spec)) == 1
+
+    def test_snapshot_then_recover_restores_governance(self, tmp_path):
+        spec = _ready_db(tmp_path, "governance", "governance", "MK")
+        reg = {"governance": spec}
+        # A row, so we prove data round-trips through the snapshot.
+        conn = sqlite3.connect(str(spec.db_path))
+        conn.execute("INSERT INTO widgets (name, color) VALUES ('w', 'red')")
+        conn.commit()
+        conn.close()
+
+        assert cmd_snapshot(argparse.Namespace(db="governance"), reg) == 0
+        assert len(_manual_snaps(spec)) == 1
+
+        # Corrupt the live DB: a non-SQLite header -> file_header_corruption.
+        spec.db_path.write_bytes(b"definitely not a sqlite database")
+
+        # governance is snapshot-only (no seed arm in v1), so the manual
+        # snapshot is the ONLY source recovery can restore from. A clean
+        # recover here is the proof that A3 lit the governance arm.
+        rc = cmd_recover(
+            argparse.Namespace(
+                db="governance", dry_run=False, reset_breaker=False
+            ),
+            reg,
+        )
+        assert rc == 0
+
+        conn = sqlite3.connect(str(spec.db_path))
+        rows = conn.execute("SELECT name, color FROM widgets").fetchall()
+        conn.close()
+        assert rows == [("w", "red")]
+
+    def test_refuses_corrupt_db(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        spec.db_path.write_bytes(b"not a database")
+        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+        assert rc == 1
+        assert _manual_snaps(spec) == []
+
+    def test_refuses_schema_drift(self, tmp_path):
+        # DB at v1, migrations dir defines v2 -> expected=2 -> schema_drift.
+        spec = _ready_db(tmp_path, "registry", "registry", "EC", target=1)
+        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+        assert rc == 1
+        assert _manual_snaps(spec) == []
+
+    def test_refuses_missing_db(self, tmp_path):
+        mig = _migrations(tmp_path)
+        spec = DbSpec(
+            name="registry", db_path=tmp_path / "registry.db",
+            migrations_dir=mig, seeds_dir=None,
+            db_role="registry", schema_owner="EC",
+        )
+        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+        assert rc == 1
+        assert _manual_snaps(spec) == []

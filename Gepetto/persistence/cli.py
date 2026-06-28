@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover, preflight)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover, preflight, snapshot)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -35,6 +35,9 @@ Subcommands:
                                  aggregated. Refuses on policy fallback
                                  (exit 3); never resets the breaker.
                                  [--dry-run]
+  snapshot --db <n>              Write a verified current-version snapshot
+                                 (steady-state restore point). Refuses unless
+                                 the DB is healthy + at the expected version.
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
@@ -936,6 +939,76 @@ def _preflight_one(
 
 
 # ==========================================================================
+# Command: snapshot (manual current-version restore-point producer)
+# ==========================================================================
+
+
+def cmd_snapshot(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
+    """Write a verified current-version snapshot of one DB on demand (A3).
+
+    The steady-state snapshot producer (BL-054 A3). It fills the snapshot-
+    restore arm that ``recover``/``preflight`` consume but the pre-migration
+    hook structurally cannot supply in steady state: a pre-migration snapshot
+    carries the *previous* schema version, so it is never a current-version
+    restore point (the temporal paradox). For governance \u2014 snapshot-only, no
+    seed arm in v1 \u2014 this command is the *only* way to give recovery something
+    to restore from.
+
+    It snapshots ONLY a healthy, current-version, correctly-stamped DB
+    (``classify`` == OK) and refuses otherwise: snapshotting a damaged, drifted,
+    or wrong-identity DB would mint a poisoned restore point, against the frozen
+    principle (never snapshot an unexpected state). Because the source is OK,
+    the snapshot is restore-eligible by construction \u2014 ``VACUUM INTO`` carries
+    the current schema version and the L0 identity stamp, and the primitive
+    integrity-verifies and retention-prunes it. Exit 0 on success; 1 if the DB
+    is not OK or the snapshot could not be produced.
+    """
+    spec = db_registry[args.db]
+    try:
+        expected = _expected_version(spec)
+    except MigrationError as e:
+        print(f"{spec.name}: {e}", file=sys.stderr)
+        return 1
+
+    policy = load_resilience_policy().policy
+    result = classify(
+        spec.db_path,
+        expected_version=expected,
+        db_role=spec.db_role,
+        schema_owner=spec.schema_owner,
+        policy=policy,
+        db_name=spec.name,
+    )
+    if result.category is not IntegrityCategory.OK:
+        label = result.failure_class or result.setup_state or "not-ok"
+        print(
+            f"{spec.name}: refusing to snapshot a non-OK DB [{label}] \u2014 a "
+            "snapshot must be a known-good current-version restore point.",
+            file=sys.stderr,
+        )
+        if result.recovery_command:
+            print(f"  recovery: {result.recovery_command}", file=sys.stderr)
+        return 1
+
+    snapshot_dir = spec.db_path.parent / "snapshots"
+    try:
+        snap = snapshot_database(
+            spec.db_path, snapshot_dir, tag="manual", schema_version=expected
+        )
+    except SnapshotError as e:
+        print(f"{spec.name}: snapshot failed: {e}", file=sys.stderr)
+        return 1
+
+    if snap is None:
+        # Defensive: classify == OK already excludes a missing/empty source.
+        print(f"{spec.name}: nothing to snapshot (empty source).", file=sys.stderr)
+        return 1
+
+    print(f"{spec.name}: snapshot -> {snap} (v{expected}, restore-eligible)")
+    return 0
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -951,7 +1024,8 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         prog="python -m Gepetto.persistence",
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
-            "resilience-policy-check, export-baseline, recover, preflight. "
+            "resilience-policy-check, export-baseline, recover, preflight, "
+            "snapshot. "
             "Operates on system databases (Charter KR-18)."
         ),
     )
@@ -1163,6 +1237,27 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Classify and print the recovery plan for all DBs; mutate nothing.",
     )
 
+    # --- snapshot ---------------------------------------------------------
+    p_snapshot = subparsers.add_parser(
+        "snapshot",
+        help="Write a verified current-version snapshot of a DB on demand.",
+        description=(
+            "Create an on-demand current-version snapshot restore point for "
+            "a DB (BL-054 A3, the steady-state producer). Refuses unless the "
+            "DB is healthy and at the expected schema version (classify OK), "
+            "so a damaged or drifted state can never become a restore point. "
+            "The snapshot is integrity-verified and retention-pruned, and is "
+            "what recover/preflight restore from in steady state. Exit 0 on "
+            "success; 1 if the DB is not OK or the snapshot could not be taken."
+        ),
+    )
+    p_snapshot.add_argument(
+        "--db",
+        choices=db_choices,
+        required=True,
+        help="Which configured DB to snapshot.",
+    )
+
     return parser
 
 
@@ -1215,6 +1310,8 @@ def main(
         return cmd_recover(args, db_registry)
     if args.command == "preflight":
         return cmd_preflight(args, db_registry)
+    if args.command == "snapshot":
+        return cmd_snapshot(args, db_registry)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)
