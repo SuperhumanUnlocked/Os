@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Stable"
 # Status: "Active"
-# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover)."
+# Summary: "CLI entry point: python -m Gepetto.persistence (status, migrate, adopt, seed, stamp, resilience-policy-check, export-baseline, recover, preflight)."
 # DocID: "a1b2c3d4e5f67890123456789abc0005"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Persistence"]
@@ -31,6 +31,10 @@ Subcommands:
   export-baseline --db <n>       Export the curated seedable-public baseline.
   recover --db <n>               Classify a DB and attempt bounded recovery.
                                  [--dry-run] [--reset-breaker]
+  preflight                      Boot automat: classify + recover ALL DBs,
+                                 aggregated. Refuses on policy fallback
+                                 (exit 3); never resets the breaker.
+                                 [--dry-run]
 
 Design decisions:
   - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
@@ -98,7 +102,10 @@ from Gepetto.persistence.identity import (
 )
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
-from Gepetto.persistence.resilience_policy import load_resilience_policy
+from Gepetto.persistence.resilience_policy import (
+    ResiliencePolicy,
+    load_resilience_policy,
+)
 from Gepetto.persistence.seed import SeedError, apply_seeds
 from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
 from Gepetto.persistence.recovery import (
@@ -811,6 +818,124 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
 
 
 # ==========================================================================
+# Command: preflight (boot-time auto-recovery automat)
+# ==========================================================================
+
+
+def cmd_preflight(
+    args: argparse.Namespace, db_registry: dict[str, DbSpec]
+) -> int:
+    """Boot-time auto-recovery over every managed DB (the launcher entry).
+
+    The unattended counterpart to ``recover --db``: the Workbench launcher runs
+    this once, before any service starts. It is a boot *safety automat*, not the
+    operator toolbox \u2014 deliberately a separate command so the two never blur.
+
+    The MK resilience policy is loaded a single time. If only the hardcoded
+    fail-closed fallback is available (the policy file is missing/invalid),
+    preflight REFUSES to auto-repair \u2014 acting without the authoritative breaker
+    thresholds and boot disposition would be repairing without the constitution
+    \u2014 and exits ``3`` without touching any DB. Otherwise it runs the bounded,
+    capability-gated, fail-closed recovery for each DB in turn and aggregates:
+    exit ``0`` iff every DB is bootable afterwards, ``1`` if any is not.
+
+    It NEVER resets the circuit breaker (no ``--reset-breaker`` here): a tripped
+    breaker means repeated boot-time failure, which *must* be an explicit
+    operator action via ``recover --db <n> --reset-breaker`` after the root
+    cause is fixed. ``--dry-run`` classifies and plans all DBs, mutating nothing.
+
+    Per-class disposition is inherited verbatim from ``plan_recovery`` \u2014
+    preflight only loops and aggregates, it adds no new repair logic:
+
+      ok                       -> continue
+      missing_empty            -> restore (snapshot->seed) if the DB has an arm,
+                                  else fail-closed
+      file_header_corruption   -> preserve, then restore if an arm exists, else
+                                  fail-closed
+      schema_drift             -> fail-closed + migrate command; NO auto-migrate
+                                  at boot in v1 (operator-gated \u2014 B2 decision A)
+      non_authoritative_db     -> fail-closed (never restore the wrong DB)
+      cross_db_fk / data_drift -> not emitted yet (split to BL-079); disposition
+                                  is policy-driven once their detectors land
+      policy fallback          -> refuse all repair, exit 3
+      breaker exhausted/panic  -> fail-closed (panic marker present)
+
+    DBs with no restore arm (access in v1) fail closed on any fault, including a
+    missing/empty file on first install \u2014 the operator prepares them via
+    ``migrate up`` (B2 decision B: no auto-create at boot in v1).
+    """
+    policy_result = load_resilience_policy()
+    fallback = policy_result.source == "fallback"
+
+    if fallback and not args.dry_run:
+        print(
+            "preflight | REFUSED | resilience policy unavailable "
+            "(hardcoded fallback active) \u2014 auto-recovery needs the "
+            "authoritative MK policy; not repairing. Fix the policy file, "
+            "then retry.",
+            file=sys.stderr,
+        )
+        for fault in policy_result.faults:
+            print(f"  policy fault: {fault.value}", file=sys.stderr)
+        return 3
+
+    policy = policy_result.policy
+    if fallback:
+        print(
+            "preflight | WARNING | policy fallback active \u2014 a live run would "
+            "refuse (exit 3); the plans below use the fallback policy."
+        )
+
+    specs = [db_registry[name] for name in sorted(db_registry)]
+    worst = 0
+    for spec in specs:
+        worst = max(worst, _preflight_one(spec, policy, dry_run=args.dry_run))
+
+    mode = "DRY-RUN" if args.dry_run else "preflight"
+    print(f"{mode} | {len(specs)} DB(s) checked | exit={worst}")
+    return worst
+
+
+def _preflight_one(
+    spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool
+) -> int:
+    """Recover (or, in dry-run, plan) one DB. Print its block; return 0/1.
+
+    ``0`` = the DB is (dry-run: would be) bootable; ``1`` = not. Mirrors the
+    single-DB ``cmd_recover`` body but is driven by the all-DB preflight loop
+    and never resets the breaker. In dry-run the exit reflects the *plan*
+    disposition (``plan.boots``); execute-time source availability is only
+    discovered on a live run.
+    """
+    try:
+        expected = _expected_version(spec)
+    except MigrationError as e:
+        print(f"{spec.name} | ERROR | {e}", file=sys.stderr)
+        return 1
+
+    context = _recovery_context(spec, expected)
+
+    if dry_run:
+        result = classify(
+            spec.db_path, expected_version=expected,
+            db_role=spec.db_role, schema_owner=spec.schema_owner,
+            policy=policy, db_name=spec.name,
+        )
+        plan = plan_recovery(result, context.capability)
+        print(
+            f"{spec.name} | DRY-RUN | action={plan.action.value} "
+            f"| boots={plan.boots}"
+        )
+        print(f"  reason: {plan.reason}")
+        if plan.recovery_command:
+            print(f"  recovery: {plan.recovery_command}")
+        return 0 if plan.boots else 1
+
+    result = recover_database(context, policy)
+    return _render_recovery_result(spec.name, result)
+
+
+# ==========================================================================
 # Argparse
 # ==========================================================================
 
@@ -826,7 +951,7 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         prog="python -m Gepetto.persistence",
         description=(
             "Gepetto persistence CLI: status, migrate, adopt, seed, stamp, "
-            "resilience-policy-check, export-baseline. "
+            "resilience-policy-check, export-baseline, recover, preflight. "
             "Operates on system databases (Charter KR-18)."
         ),
     )
@@ -1016,6 +1141,28 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         ),
     )
 
+    # --- preflight --------------------------------------------------------
+    p_preflight = subparsers.add_parser(
+        "preflight",
+        help="Boot automat: classify + recover ALL managed DBs, aggregated.",
+        description=(
+            "Boot-time auto-recovery over every managed DB \u2014 the unattended "
+            "automat the Workbench launcher runs before starting services. "
+            "Loads the MK resilience policy once and REFUSES to repair (exit "
+            "3) if only the hardcoded fallback is available. Runs bounded, "
+            "capability-gated, fail-closed recovery per DB; schema drift and "
+            "arm-less DBs fail closed with an operator command (no auto-"
+            "migrate, no auto-create in v1). NEVER resets the circuit breaker. "
+            "Exit 0 iff every DB is bootable, 1 if any is not, 3 on policy "
+            "fallback."
+        ),
+    )
+    p_preflight.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Classify and print the recovery plan for all DBs; mutate nothing.",
+    )
+
     return parser
 
 
@@ -1066,6 +1213,8 @@ def main(
         return cmd_export_baseline(args, db_registry)
     if args.command == "recover":
         return cmd_recover(args, db_registry)
+    if args.command == "preflight":
+        return cmd_preflight(args, db_registry)
 
     # Unreachable: subparsers is required=True.
     parser.print_help(sys.stderr)

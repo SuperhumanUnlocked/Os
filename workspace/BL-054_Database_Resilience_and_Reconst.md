@@ -50,9 +50,18 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
 **Remaining inside BL-054 (completeness bar — closes only when all green):**
 
 - **A2** — registry write-surface import-guard + seed-refresh contract (scope-fence decision first).
-- **A3** — manual `snapshot --db` producer (steady-state floor; mechanics decided).
-- **B2 (keystone)** — the *automatic* trigger. AP-6 is CLI-only by design; the closing bar requires
-  detect→repair to run without manual action, and no service-boot path exists yet. Triangle round.
+- **A3 (hard pre-close gate)** — manual `snapshot --db` producer (steady-state floor; mechanics
+  decided). **BL-054 does not close until A3 exists:** without it the governance snapshot arm is
+  empty, so governance auto-repair at boot is fail-closed-only. Registry auto-repair is already
+  demonstrable (snapshot/seed); A3 lights up the governance arm.
+- **B2 (keystone) — DONE (preflight automat).** A new `preflight` CLI subcommand classifies + runs
+  bounded recovery over all managed DBs (aggregate exit 0/1, exit 3 on policy fallback, never resets
+  the breaker); the Workbench launcher calls it before any service starts (replacing the detect-only
+  `status` preflight) and holds the window open on failure so the panic marker / operator command
+  stays visible. Per-class disposition inherited from `plan_recovery`: schema_drift and arm-less DBs
+  fail closed with an operator command (no auto-migrate / no auto-create at boot in v1 — B2 decisions
+  A/B, Triangle-confirmed). The detect path was already live (launcher `status` ran the full
+  `classify`); B2 added the repair arm.
 - **B3** — automatic snapshot producer (periodic / curation-event; host-owned scheduler, never
   persistence-owned).
 - **B4** — restore-then-migrate (repair-quality refinement; deferred).

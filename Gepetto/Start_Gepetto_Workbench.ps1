@@ -156,18 +156,28 @@ Write-StartupLog "Spark Host:    $($SparkUri.Host)"
 Write-StartupLog "Python:        $VenvPython"
 
 # ============================================================================
-# Registry Preflight (BL-046 Slice 0: single source of truth via persistence CLI)
+# Persistence Preflight (BL-054 B2: classify + bounded auto-recovery, all DBs)
 # ============================================================================
 
 $env:PYTHONPATH = $PythonPathParent
-$PreflightResult = & $VenvPython -m Gepetto.persistence status 2>&1
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[FATAL] Persistence preflight failed:" -ForegroundColor Red
-    $PreflightResult | ForEach-Object { Write-Host "  $_" -ForegroundColor Red }
+$PreflightResult = & $VenvPython -m Gepetto.persistence preflight 2>&1
+$PreflightExit = $LASTEXITCODE
+# Always surface the preflight output — an auto-recovery action is worth seeing.
+$PreflightResult | ForEach-Object { Write-Host "  $_" }
+if ($PreflightExit -ne 0) {
+    Write-Host "[FATAL] Persistence preflight failed (exit $PreflightExit)." -ForegroundColor Red
+    Write-Host "        Auto-recovery could not make all databases bootable." -ForegroundColor Red
+    $PreflightResult | ForEach-Object { Write-StartupLog "PREFLIGHT: $_" }
+    Write-StartupLog "Preflight:     FAILED (exit $PreflightExit)"
+    # Hold the window open: the operator must be able to read the panic marker
+    # path + recovery command before this console closes on exit.
+    Write-Host ""
+    Write-Host "Press Enter to close..." -ForegroundColor Yellow
+    Read-Host | Out-Null
     exit 1
 }
 Write-Host "[OK] Persistence preflight passed" -ForegroundColor Green
-Write-StartupLog "Registry:      OK"
+Write-StartupLog "Preflight:     OK"
 
 # Mode detection
 $script:useWindowsTerminal = $false
