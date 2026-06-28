@@ -25,7 +25,7 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
 | **Structural export gate** | `integrity_check` · internal `foreign_key_check` · schema-version · min-row (`--force`) | `persistence/seed_validation.py` |
 | Snapshot primitive | `VACUUM INTO` + retention + pre-migration hook | `persistence/snapshot.py` |
 | L2 detection | `classify`: missing/empty · file-header corruption (forensics) · schema-drift · L0 identity · ok | `persistence/startup_integrity.py` |
-| L3 repair | `recover` CLI: snapshot→seed precedence, preserve+atomic-swap+re-verify, circuit breaker, panic marker, `--dry-run`/`--reset-breaker` | `persistence/recovery.py` + `cli.py` |
+| L3 repair | `recover` CLI: snapshot→seed precedence (registry; governance snapshot-only → fail-closed), preserve+atomic-swap+re-verify, circuit breaker, panic marker, `--dry-run`/`--reset-breaker` | `persistence/recovery.py` + `cli.py` |
 | Policy | severity gradient + breaker + hardcoded fallback floor | `MK/policies/resilience_policy.yaml` + loader |
 
 **Locked decisions since v0.6 (supersede §1–§13 where flagged):**
@@ -56,12 +56,14 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
 - **B3** — automatic snapshot producer (periodic / curation-event; host-owned scheduler, never
   persistence-owned).
 - **B4** — restore-then-migrate (repair-quality refinement; deferred).
-- **A5 / AP-7** — golden path, consolidated live-smoke, dock the reference docs, single `--no-ff`
-  merge. **No merge** before the whole chain is green and B2 satisfied.
+- **A5 / AP-7** — golden path, consolidated live-smoke, reconcile §1–§13 prose with §0 + fold in the
+  frozen snapshot-trigger principle (from the Handoff), single `--no-ff` merge. **No merge** before
+  the whole chain is green and B2 satisfied.
 
-Reference artifacts (chat-only, **dock at AP-7**): `BL-054_AP-6_Concept.md`,
-`BL-054_Open-Topic_Snapshot-Trigger-Strategy.md`, `BL-054_Restkonzept_Replanning-Agenda.md` (detailed
-Part-A/B work map — note its A4/B1 predate the BL-079 split and are superseded by §0.3 here).
+**Work map & next-session entry point:** `workspace/BL-054_Handoff.md` (remaining Part-A/B work +
+bootstrap rules; points back here for state). The former chat-artifacts (AP-6 concept, Open-Topic
+snapshot-trigger, replanning agenda) are **dissolved**, not docked: AP-6 mechanics → §4;
+snapshot-trigger open points + frozen principle → Handoff Part B; status → this §0.
 
 ---
 
@@ -230,12 +232,27 @@ overwritten** because of it; the operator receives a concrete repair command.
 `cross_db_fk_inconsistency` / `data_drift` is deferred to **BL-079** (§0.3) — in BL-054 these classes
 are therefore never raised yet (no emitter).
 
-- **Restore precedence (uniform):** latest **validated snapshot** → committed **seed** fallback.
-  Never from an unvalidated working-tree artifact. A snapshot is "validated" only if it carries a
-  manifest (§6) whose validation status is `ok`.
-  **[v0.7]** Restore-eligibility additionally requires `snapshot_version == expected_version`
+- **Restore precedence (per DB, capability-gated):** scan the snapshot dir **newest-first** → first
+  candidate that passes restore-time revalidation → else committed **seed** fallback *iff the DB's
+  capability allows* → else **fail-closed + panic marker + operator command**. Never from an
+  unvalidated working-tree artifact.
+  **[v0.7] How AP-6 actually defines "validated":** not a sidecar manifest (concept deviation, noted)
+  but **restore-time revalidation** — at restore the candidate must be readable, valid SQLite,
+  `integrity_check` ok, **L0 role/owner match**, and **`schema_version == current code expectation`**
   (exact-version rule, Option A — §0.1). The pre-migration hook cannot fill the steady-state arm
   (temporal paradox); the manual `snapshot` producer (A3) does. Restore-then-migrate = deferred (B4).
+- **[v0.7] Universal safety clause (every restore, no exception):** (1) preserve the live file first
+  (`.pre-recover.<ts>`, or `.corrupt.<ts>` for corruption) — no overwrite without a successful
+  preserve; (2) copy the source into a **temp** restore file; (3) revalidate the temp (clause above);
+  (4) **atomically** replace the target; (5) **re-verify** the target post-replace; (6) only then
+  record the outcome / reset the breaker.
+- **[v0.7] Recovery capability matrix:** `registry` = snapshot-restore **+** seed fallback (owner
+  callback → `import-baseline` core via the `SeedRestore` protocol; `persistence` never imports `EC`);
+  `governance` = snapshot-restore **only**, no seed arm in v1 (awaits BL-062) → fail-closed if no valid
+  snapshot. Orchestrator `recovery.py`: `plan_recovery` is pure (→ `--dry-run`), `execute_recovery_plan`
+  runs the clause; the contracts live in the code, not duplicated here. **Only two classes drive a
+  restore** — `missing_empty` and `file_header_corruption`; `schema_drift`→migrate, `non_authoritative`→
+  fail-closed (restoring would overwrite the *wrong* DB).
 - **Circuit breaker:** automatic actions bounded by max-N attempts/window (threshold = MK policy);
   per-DB counter in a **sidecar file** on a safe local path — **not** in the possibly-corrupt DB. On
   exhaustion → write a **Panic Marker** (diagnosis + recovery command) → `sys.exit(1)`. **Reset only
@@ -247,7 +264,8 @@ are therefore never raised yet (no emitter).
 
 - Consistent full-DB binary snapshots; **pre-migration hook** (gated on a non-empty plan) + rotating
   local snapshots. Lands **early** so every later destructive AP has a recovery point.
-- Each snapshot carries a **sidecar manifest** (§6) — without it a snapshot is not restore-eligible.
+- **[v0.7]** Restore-eligibility is decided at **restore time by revalidation** (§4 restore
+  precedence), **not** by a sidecar manifest — the manifest (§6) was not built (concept deviation).
 
 ---
 
@@ -280,6 +298,10 @@ owner-semantic content checks → **BL-079** (§0.3); check 7 stays optional/def
 the **export** path (distinct from the restore path — why it is not folded into AP-6).
 
 ### Snapshot manifest (what makes a snapshot "validated")
+
+**[v0.7] Not built — superseded by restore-time revalidation (§4).** AP-6 decides restore-eligibility
+at restore time (readable · valid SQLite · `integrity_check` ok · L0 role/owner match · exact
+schema-version), not via a sidecar file. The manifest design below is retained as original intent only.
 
 Each snapshot gets a sidecar manifest: source DB path · `db_role` · schema version · code/schema
 expectation · creation timestamp · checksum · validation status · validation report · policy
@@ -464,7 +486,10 @@ authoritative current-state summary, and recorded the three locked decisions —
 exact-version restore** + temporal paradox (§0.1 / §4 / §8.8), **A1 policy-driven boot disposition**
 (§0.2 / §8.9), and the **owner-semantic detector split to BL-079** (§0.3 / §6 / §8.10 / §13) — with the
 affected §4/§6/§13 spots flagged **[v0.7]**. No design reversal; only reconciliation with what was
-built and the BL-079 carve-out. Full §1–§13 prose rewrite stays AP-7.
+built and the BL-079 carve-out. Full §1–§13 prose rewrite stays AP-7. **Folded in the AP-6 concept**
+(→ §4: capability matrix, universal safety clause, restore-time revalidation replacing the unbuilt
+sidecar manifest of §6) and **moved the snapshot-trigger open points to the Handoff**; the AP-6 and
+Open-Topic chat-artifacts are thereby dissolved (not docked).
 
 ## 13. Testing checklist
 
