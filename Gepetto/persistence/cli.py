@@ -121,6 +121,7 @@ from Gepetto.persistence.recovery import (
     recover_database,
 )
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
+from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 
 # Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
 # parents go persistence -> Gepetto -> D:\Lab (= repo root).
@@ -970,38 +971,21 @@ def cmd_snapshot(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> in
         print(f"{spec.name}: {e}", file=sys.stderr)
         return 1
 
-    policy = load_resilience_policy().policy
-    result = classify(
-        spec.db_path,
+    snap = produce_validated_snapshot(
+        db_path=spec.db_path,
         expected_version=expected,
         db_role=spec.db_role,
         schema_owner=spec.schema_owner,
-        policy=policy,
         db_name=spec.name,
+        tag="manual",
+        reason="cli snapshot",
     )
-    if result.category is not IntegrityCategory.OK:
-        label = result.failure_class or result.setup_state or "not-ok"
+    if snap is None:
         print(
-            f"{spec.name}: refusing to snapshot a non-OK DB [{label}] \u2014 a "
-            "snapshot must be a known-good current-version restore point.",
+            f"{spec.name}: snapshot not produced \u2014 the DB is not a known-good "
+            "current-version restore point (see 'status' / 'recover').",
             file=sys.stderr,
         )
-        if result.recovery_command:
-            print(f"  recovery: {result.recovery_command}", file=sys.stderr)
-        return 1
-
-    snapshot_dir = spec.db_path.parent / "snapshots"
-    try:
-        snap = snapshot_database(
-            spec.db_path, snapshot_dir, tag="manual", schema_version=expected
-        )
-    except SnapshotError as e:
-        print(f"{spec.name}: snapshot failed: {e}", file=sys.stderr)
-        return 1
-
-    if snap is None:
-        # Defensive: classify == OK already excludes a missing/empty source.
-        print(f"{spec.name}: nothing to snapshot (empty source).", file=sys.stderr)
         return 1
 
     print(f"{spec.name}: snapshot -> {snap} (v{expected}, restore-eligible)")

@@ -38,10 +38,12 @@ import pytest
 
 from Gepetto.persistence.cli import (
     DbSpec,
+    _expected_version,
     cmd_migrate_up,
     cmd_recover,
     cmd_snapshot,
 )
+from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
@@ -319,3 +321,77 @@ class TestCliSnapshotCommand:
         rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
         assert rc == 1
         assert _manual_snaps(spec) == []
+
+
+# ==========================================================================
+# produce_validated_snapshot - the shared classify-gated producer (B3-1)
+# ==========================================================================
+
+
+def _snaps(spec, tag):
+    """Snapshots of ``spec`` carrying ``tag``, by name glob."""
+    d = spec.db_path.parent / "snapshots"
+    if not d.exists():
+        return []
+    return list(d.glob(f"{spec.db_path.stem}.*.{tag}.snapshot.db"))
+
+
+class TestProduceValidatedSnapshot:
+    """``produce_validated_snapshot`` (BL-054 B3-1): the shared, classify-gated
+    producer that both the manual CLI (tag="manual") and the B3-3 curation-event
+    hooks (tag="auto") call. Takes primitives (not a DbSpec) so the EC/MK
+    write-facade hooks can call it without importing the CLI module. Returns the
+    snapshot path or None; never raises.
+    """
+
+    def _produce(self, spec, *, tag="auto", keep=None):
+        return produce_validated_snapshot(
+            db_path=spec.db_path,
+            expected_version=_expected_version(spec),
+            db_role=spec.db_role,
+            schema_owner=spec.schema_owner,
+            db_name=spec.name,
+            tag=tag,
+            keep=keep,
+        )
+
+    def test_healthy_db_returns_tagged_snapshot(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        snap = self._produce(spec, tag="auto")
+        assert snap is not None and snap.exists()
+        assert snap.name.endswith(".auto.snapshot.db")
+        assert len(_snaps(spec, "auto")) == 1
+
+    def test_tag_is_honored(self, tmp_path):
+        spec = _ready_db(tmp_path, "governance", "governance", "MK")
+        assert self._produce(spec, tag="manual") is not None
+        assert _snaps(spec, "manual") and _snaps(spec, "auto") == []
+
+    def test_corrupt_db_returns_none_writes_nothing(self, tmp_path):
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        spec.db_path.write_bytes(b"not a database")
+        assert self._produce(spec, tag="auto") is None
+        assert _snaps(spec, "auto") == []
+
+    def test_schema_drift_returns_none(self, tmp_path):
+        # DB at v1 while the migration set expects v2 -> schema_drift -> refused.
+        spec = _ready_db(tmp_path, "registry", "registry", "EC", target=1)
+        assert self._produce(spec, tag="auto") is None
+        assert _snaps(spec, "auto") == []
+
+    def test_missing_db_returns_none(self, tmp_path):
+        mig = _migrations(tmp_path)
+        spec = DbSpec(
+            name="registry", db_path=tmp_path / "registry.db",
+            migrations_dir=mig, seeds_dir=None,
+            db_role="registry", schema_owner="EC",
+        )
+        assert self._produce(spec, tag="auto") is None
+
+    def test_cli_consumes_the_same_producer(self, tmp_path):
+        # The manual CLI path is now a thin consumer of the producer: a healthy
+        # DB still yields exactly one manual-tagged snapshot (behavior-preserved).
+        spec = _ready_db(tmp_path, "registry", "registry", "EC")
+        rc = cmd_snapshot(argparse.Namespace(db="registry"), {"registry": spec})
+        assert rc == 0
+        assert len(_snaps(spec, "manual")) == 1
