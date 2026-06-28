@@ -1,12 +1,67 @@
 # BL-054 — Database Resilience & Reconstructability
 
-**Status:** Concept v0.5 (chat artifact — Triangle round 2 resolved; approval-ready pending sign-off)
+**Status:** Concept v0.7 (in implementation — L0…AP-6 + A1 green & committed on `feature/bl-054`; owner-semantic detectors split to BL-079; current state + remaining work in §0). §1–§13 are design intent; locked decisions in §0 supersede them inline where flagged **[v0.7]**.
 **Type:** `NEW` (merged: absorbs former BL-055 Registry Seed as foundation layer)
 **Module:** `MK` (policy owner) · `persistence` (mechanics, neutral platform) · `EC`/S0 (domain input) | **Scope:** `CROSS` | **Size:** `L` | `PROTECTED`
 **Triangle:** required (immunity policy + fail-mode + cross-DB integrity + seed paradigm)
 
 > **Ownership note:** BL-054 is MK's stewardship/immunity function (§2). BL-055 (Registry Seed) is
 > absorbed as the L1 foundation slice and removed from the backlog — no parallel item remains.
+
+---
+
+## 0. Implementation Status (v0.7 — authoritative current-state summary)
+
+§1–§13 are the **design intent**. Where implementation later diverged, the locked decisions
+here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose reconciliation of
+§1–§13 is AP-7 (close) — until then **this section is the source of truth for current state**.
+
+**Delivered — green & committed:**
+
+| Layer | Built | Where |
+|---|---|---|
+| L0 identity | role/owner stamp + verify; `stamp`/`adopt`/`status` | `persistence/identity.py` |
+| L1 seed | curated baseline export + validate-before-overwrite → git JSON | `persistence/baseline.py`; EC/MK manifests |
+| **Structural export gate** | `integrity_check` · internal `foreign_key_check` · schema-version · min-row (`--force`) | `persistence/seed_validation.py` |
+| Snapshot primitive | `VACUUM INTO` + retention + pre-migration hook | `persistence/snapshot.py` |
+| L2 detection | `classify`: missing/empty · file-header corruption (forensics) · schema-drift · L0 identity · ok | `persistence/startup_integrity.py` |
+| L3 repair | `recover` CLI: snapshot→seed precedence, preserve+atomic-swap+re-verify, circuit breaker, panic marker, `--dry-run`/`--reset-breaker` | `persistence/recovery.py` + `cli.py` |
+| Policy | severity gradient + breaker + hardcoded fallback floor | `MK/policies/resilience_policy.yaml` + loader |
+
+**Locked decisions since v0.6 (supersede §1–§13 where flagged):**
+
+1. **[v0.7] Recovery restore = exact-version rule (Option A, AP-6).** A snapshot is restore-eligible
+   only if `snapshot_version == expected_version` (on top of manifest-`ok`). Pre-migration snapshots
+   carry V(n−1) → structurally **not** current-version restore points for steady-state corruption
+   (**temporal paradox**): they are rollback / migrate-forward sources, not steady-state restore.
+   **Restore-then-migrate (Option B) deferred** (→ B4). The steady-state snapshot arm is filled by a
+   **manual `snapshot` producer** (→ A3), since the pre-migration hook structurally cannot.
+2. **[v0.7] Deferred-class boot disposition reads policy (A1).** `plan_recovery`'s semantic branch no
+   longer hardcodes `boots=True`; it reads `BootDecision` from MK policy (NO→fail-closed,
+   YES→degraded-boot, CONDITIONAL→boot + repair-command). Disposition is wired; **detectors are not**
+   (next point).
+3. **[v0.7] Owner-semantic *detectors* split to BL-079** (depends BL-062). `cross_db_fk_inconsistency`,
+   `data_drift`, and the export checks **required-singletons** + **owner-invariants** are
+   content-correctness validators, not file-resilience. Their **detectors do not exist** in BL-054
+   (the recovery branch + policy disposition are prepared and wait for them); they validate against
+   the client topology / identity contract **BL-062** defines, so they live in **BL-079**, downstream
+   of BL-062. The **structural** export gate (table above) stays in BL-054 and is done.
+
+**Remaining inside BL-054 (completeness bar — closes only when all green):**
+
+- **A2** — registry write-surface import-guard + seed-refresh contract (scope-fence decision first).
+- **A3** — manual `snapshot --db` producer (steady-state floor; mechanics decided).
+- **B2 (keystone)** — the *automatic* trigger. AP-6 is CLI-only by design; the closing bar requires
+  detect→repair to run without manual action, and no service-boot path exists yet. Triangle round.
+- **B3** — automatic snapshot producer (periodic / curation-event; host-owned scheduler, never
+  persistence-owned).
+- **B4** — restore-then-migrate (repair-quality refinement; deferred).
+- **A5 / AP-7** — golden path, consolidated live-smoke, dock the reference docs, single `--no-ff`
+  merge. **No merge** before the whole chain is green and B2 satisfied.
+
+Reference artifacts (chat-only, **dock at AP-7**): `BL-054_AP-6_Concept.md`,
+`BL-054_Open-Topic_Snapshot-Trigger-Strategy.md`, `BL-054_Restkonzept_Replanning-Agenda.md` (detailed
+Part-A/B work map — note its A4/B1 predate the BL-079 split and are superseded by §0.3 here).
 
 ---
 
@@ -154,8 +209,8 @@ overwritten.
 | `missing` / `empty` | yes (after restore) | **latest validated snapshot if available → committed seed fallback → verify** |
 | **file / header corruption** | **NO** (until restored) | preserve corrupt file (forensics) → latest validated snapshot → committed seed fallback → verify |
 | `schema drift` | conditional | migration path; fail-closed **only** if the migration fails |
-| `cross-DB FK inconsistency` | **yes, degraded** | deterministic absorb (below); **never** overwrite seed/snapshot |
-| `data drift` | **per severity (below)** | warn / disable subset / fail-closed |
+| `cross-DB FK inconsistency` | **yes, degraded** | deterministic absorb (below); **never** overwrite seed/snapshot — **[v0.7] detector → BL-079 (§0.3); disposition built & policy-driven (§0.2)** |
+| `data drift` | **per severity (below)** | warn / disable subset / fail-closed — **[v0.7] detector → BL-079 (§0.3)** |
 | non-authoritative / wrong DB (L0) | **NO** | report as identity error, not corruption |
 | policy-load failure | **per fallback** | hardcoded fallback engages |
 
@@ -171,10 +226,16 @@ overwritten.
 every service's implementation): the row stays in the DB; it is **marked invalid/degraded**; S2
 must **not** offer it as startable; UI shows it disabled / warns; **seed and snapshot are not
 overwritten** because of it; the operator receives a concrete repair command.
+**[v0.7]** This disposition is built and policy-driven; the *detector* that emits
+`cross_db_fk_inconsistency` / `data_drift` is deferred to **BL-079** (§0.3) — in BL-054 these classes
+are therefore never raised yet (no emitter).
 
 - **Restore precedence (uniform):** latest **validated snapshot** → committed **seed** fallback.
   Never from an unvalidated working-tree artifact. A snapshot is "validated" only if it carries a
   manifest (§6) whose validation status is `ok`.
+  **[v0.7]** Restore-eligibility additionally requires `snapshot_version == expected_version`
+  (exact-version rule, Option A — §0.1). The pre-migration hook cannot fill the steady-state arm
+  (temporal paradox); the manual `snapshot` producer (A3) does. Restore-then-migrate = deferred (B4).
 - **Circuit breaker:** automatic actions bounded by max-N attempts/window (threshold = MK policy);
   per-DB counter in a **sidecar file** on a safe local path — **not** in the possibly-corrupt DB. On
   exhaustion → write a **Panic Marker** (diagnosis + recovery command) → `sys.exit(1)`. **Reset only
@@ -212,6 +273,12 @@ manifest; validators = DB owners) before a baseline export replaces the last goo
 6. **Owner-specific invariants** run (provided by the DB-owning module), each carrying a severity.
 7. *(optional)* semantic diff vs last seed, flagging dangerous changes.
 
+**[v0.7]** Split by problem class: checks **1, 2, 4 are structural** and **built**
+(`seed_validation.py`; `--force` clears only the min-row guard, never the physical/structural
+faults). Checks **3 (required singletons), 5 (cross-DB references), 6 (owner-invariants)** are
+owner-semantic content checks → **BL-079** (§0.3); check 7 stays optional/deferred. This gate sits on
+the **export** path (distinct from the restore path — why it is not folded into AP-6).
+
 ### Snapshot manifest (what makes a snapshot "validated")
 
 Each snapshot gets a sidecar manifest: source DB path · `db_role` · schema version · code/schema
@@ -243,6 +310,16 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 6. **Write-surface closure:** for BL-054 only an **import-guard test + seed-refresh contract**;
    store-privatisation only if locally small; any larger S2 write rebuild → **separate BL**.
 7. **Circuit-breaker reset:** stabilization window **or** explicit CLI only.
+8. **[v0.7] Recovery restore = exact-version (Option A, AP-6):** a snapshot is eligible only if
+   `snapshot_version == expected_version`; pre-migration snapshots are not steady-state restore
+   points (temporal paradox); restore-then-migrate deferred (B4); the steady-state arm is the manual
+   snapshot producer (A3). See §0.1.
+9. **[v0.7] Deferred-class boot disposition reads MK policy (A1):** the semantic recovery branch
+   reads `BootDecision` (fail-closed / degraded / boot+repair-command) instead of hardcoding a boot
+   result. See §0.2.
+10. **[v0.7] Owner-semantic detectors split to BL-079** (depends BL-062): cross_db_fk, data_drift,
+    required-singletons, owner-invariants are content-correctness validators, downstream of BL-062's
+    client topology / identity contract. The structural export gate stays in BL-054. See §0.3.
 
 ---
 
@@ -307,6 +384,13 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 ---
 
 ## 10. Implementation order (APs)
+
+**[v0.7] Status:** L0, AP-1a–d, AP-3, AP-4, AP-5, **AP-6** (recovery tree + `recover` CLI + breaker +
+Panic Marker, **exact-version restore / Option A**) and the structural export gate are **green &
+committed**; the A1 policy-disposition fix landed on top. **Remaining in BL-054:** AP-2 (write-surface
+guard), manual snapshot producer (A3), the *automatic* trigger (B2 — keystone), automatic snapshot
+producer (B3), restore-then-migrate (B4), AP-7 close. **Split to BL-079:** owner-semantic detectors
+(cross_db_fk, required-singletons, data_drift, owner-invariants). Full map: §0.
 
 - **AP-0** — branch.
 - **L0** — DB identity stamp + canonical-location/role check.
@@ -375,6 +459,13 @@ registry, access) per operator decision; seed/snapshot/recovery stay two for v1.
 `persistence/identity.py` with the CLI `status`/`stamp`/`adopt` as live consumers — not in
 `bootstrap.py`, which has no live startup caller; boot-time gating deferred to AP-5.
 
+**v0.6 → v0.7 (implementation reconciliation):** added **§0 Implementation Status** as the
+authoritative current-state summary, and recorded the three locked decisions — **Option A
+exact-version restore** + temporal paradox (§0.1 / §4 / §8.8), **A1 policy-driven boot disposition**
+(§0.2 / §8.9), and the **owner-semantic detector split to BL-079** (§0.3 / §6 / §8.10 / §13) — with the
+affected §4/§6/§13 spots flagged **[v0.7]**. No design reversal; only reconciliation with what was
+built and the BL-079 carve-out. Full §1–§13 prose rewrite stays AP-7.
+
 ## 13. Testing checklist
 
 Each AP: full suite green (commit gate). Recovery smoke matrix:
@@ -384,8 +475,9 @@ Each AP: full suite green (commit gate). Recovery smoke matrix:
 - corrupt a durable row → classified, not blindly overwritten.
 - schema-version mismatch → migration path, not seed.
 - orphan cross-DB `client_id` → deterministic absorb (row marked invalid, S2 hides, no overwrite,
-  repair command emitted).
+  repair command emitted). **[v0.7] detector → BL-079; the disposition path is testable in BL-054.**
 - critical data-drift (no bootstrap operator) → fail-closed; non-critical → degraded+warn.
+  **[v0.7] detector + `data_drift` semantics → BL-079.**
 - wrong DB role stamp in a path → **L0 identity error**, not corruption.
 - unclassified new column → export hard-abort **and** schema↔policy sync pytest fails.
 - secret column misclassified as seedable → export refuses.
