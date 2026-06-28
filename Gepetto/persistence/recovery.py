@@ -73,7 +73,7 @@ from typing import Protocol
 
 from Gepetto.persistence._db import applied_schema_version, connect_read
 from Gepetto.persistence.identity import stamp_identity, verify_identity
-from Gepetto.persistence.resilience_policy import ResiliencePolicy
+from Gepetto.persistence.resilience_policy import BootDecision, ResiliencePolicy
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import list_snapshots
 from Gepetto.persistence.startup_integrity import (
@@ -195,13 +195,26 @@ def plan_recovery(
         )
 
     if fc in _DEFERRED_SEMANTIC_CLASSES:
-        # Prepared branch. classify does not emit these in AP-5/AP-6; AP-6b
-        # wires emission + the degraded "absorb" handling. Until then this is
-        # unreachable; treat defensively as degraded-but-boots.
+        # Prepared branch. classify does not emit these yet; the detectors are
+        # AP-6b (cross_db_fk) and the data_drift-semantics work. The disposition
+        # is READ FROM THE POLICY, not guessed: boot=no fails closed (operator
+        # must act); boot=yes/conditional is absorbed degraded (a restore would
+        # discard live state), and the conditional case carries the operator
+        # instruction so the boot gate stays visible.
+        rule = result.rule
+        if rule.boot is BootDecision.NO:
+            return RecoveryPlan(
+                RecoveryAction.FAIL_CLOSED, fc,
+                f"{fc}: policy boot=no; operator action required.",
+                boots=False, recovery_command=result.recovery_command,
+            )
+        conditional = rule.boot is BootDecision.CONDITIONAL
         return RecoveryPlan(
             RecoveryAction.NONE, fc,
-            f"{fc}: semantic fault handled in AP-6b; degraded, no restore.",
+            f"{fc}: degraded, no restore; policy boot={rule.boot.value}"
+            + ("; verify before relying on data." if conditional else "."),
             boots=True,
+            recovery_command=result.recovery_command if conditional else None,
         )
 
     # Unknown class: the policy gradient is total (AP-1a), so this is a real

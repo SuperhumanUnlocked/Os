@@ -59,10 +59,17 @@ from Gepetto.persistence.recovery import (
     revalidate_snapshot,
     scan_restore_candidates,
 )
-from Gepetto.persistence.resilience_policy import load_resilience_policy
+from Gepetto.persistence.resilience_policy import (
+    DEFAULT_FAIL_CLOSED_POLICY,
+    load_resilience_policy,
+)
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import snapshot_database
-from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
+from Gepetto.persistence.startup_integrity import (
+    IntegrityCategory,
+    StartupIntegrityResult,
+    classify,
+)
 
 POLICY = load_resilience_policy().policy
 EXPECTED = 2  # matches _migrations() below: 001 + 002
@@ -155,6 +162,19 @@ def _failing_seed(db_path: Path) -> SeedRestoreOutcome:
     return SeedRestoreOutcome(ok=False, detail="seed boom")
 
 
+def _deferred_result(fc: str, policy=POLICY) -> StartupIntegrityResult:
+    """A synthetic INTEGRITY_FAULT result for a deferred semantic class, so the
+    prepared plan_recovery branch can be exercised (classify does not emit these
+    yet). The disposition under test comes from ``policy``'s severity gradient."""
+    return StartupIntegrityResult(
+        category=IntegrityCategory.INTEGRITY_FAULT,
+        failure_class=fc, rule=policy.severity_gradient[fc],
+        setup_state=None, raw_state=fc, recovery_command="<operator-cmd>",
+        detail="", current_version=EXPECTED, expected_version=EXPECTED,
+        db_name="x", db_path=Path("x.db"),
+    )
+
+
 # ==========================================================================
 # plan_recovery — pure decision tree
 # ==========================================================================
@@ -195,6 +215,40 @@ class TestPlanRecovery:
         db = _good_db(tmp_path, _migrations(tmp_path), role="governance", owner="MK")
         result = _classify(db, role="registry", owner="EC")  # wrong identity
         plan = plan_recovery(result, RecoveryCapability("x", True, True))
+        assert plan.action is RecoveryAction.FAIL_CLOSED
+        assert not plan.boots
+
+    # --- deferred semantic classes: disposition is read from the policy -----
+
+    def test_cross_db_fk_degraded_boots_per_policy(self):
+        # MK policy: cross_db_fk_inconsistency boots degraded, fault absorbed.
+        plan = plan_recovery(
+            _deferred_result("cross_db_fk_inconsistency"),
+            RecoveryCapability("x", True, True),
+        )
+        assert plan.action is RecoveryAction.NONE
+        assert plan.boots
+        assert plan.recovery_command is None  # fully absorbed, no operator gate
+
+    def test_data_drift_conditional_per_policy(self):
+        # MK policy: data_drift is conditional -> boots degraded but surfaces
+        # the operator condition; NOT a flat hardcoded boots-true.
+        plan = plan_recovery(
+            _deferred_result("data_drift"),
+            RecoveryCapability("x", True, True),
+        )
+        assert plan.action is RecoveryAction.NONE
+        assert plan.boots
+        assert plan.recovery_command is not None
+        assert "boot=conditional" in plan.reason
+
+    def test_deferred_disposition_follows_policy_not_hardcode(self):
+        # Same class under the fail-closed fallback (boot=no) -> fail-closed.
+        # Proves the branch reads the policy rule instead of hardcoding boots.
+        plan = plan_recovery(
+            _deferred_result("data_drift", DEFAULT_FAIL_CLOSED_POLICY),
+            RecoveryCapability("x", True, True),
+        )
         assert plan.action is RecoveryAction.FAIL_CLOSED
         assert not plan.boots
 
