@@ -86,8 +86,30 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
   fail closed with an operator command (no auto-migrate / no auto-create at boot in v1 — B2 decisions
   A/B, Triangle-confirmed). The detect path was already live (launcher `status` ran the full
   `classify`); B2 added the repair arm.
-- **B3** — automatic snapshot producer (periodic / curation-event; host-owned scheduler, never
-  persistence-owned).
+- **B3 — DONE (automatic snapshot producer: curation-event trigger).** Durable-curated writes now
+  mint a verified `auto`-tagged restore point on their own. **Trigger = curation-event only;
+  periodic deferred indefinitely** (no host scheduler exists — a time-driven cadence would be
+  net-new infrastructure with no consumer; σ-Pivot). **Tight allowlist** ("in a snapshot" ≠
+  "triggers a snapshot"): registry `add`/`delete`/`import`/`update_instance` and governance
+  `set_approval`/`set_limits`/`set_authz_flag`/`set_workspace_root` trigger; `update_status`,
+  `update_runtime_ui_values`/`bounds`, `set_display_name`, `clear_slot`, and the migration /
+  scaffolding paths do **not**. **Seam = injection** (Triangle-locked): the write facades
+  (`RegistryTooling`, `GovernanceTooling`) take an optional best-effort `snapshot_hook` and fire it
+  post-success; the hook is built + injected by the composition sites (registry CLI, governance CLI,
+  S1 `/ops/clients`, `set_workspace_root`) via `make_auto_snapshot_hook(role, db_path)`, so a domain
+  facade never imports `persistence.cli` and never resolves snapshot specs itself. **Producer:** the
+  classify-gate is extracted from the manual `snapshot` command into the shared
+  `produce_validated_snapshot(...)` (primitives, not `DbSpec` — mirrors `classify`/`recover_database`);
+  `cmd_snapshot` is its first consumer (`tag="manual"`), the hooks the second (`tag="auto"`).
+  `produce_auto_snapshot` adds a **stateless leading-skip coalesce** (~2 min, `tag="auto"` only): a
+  burst of curation writes yields one snapshot at the window's leading edge — honest property, the
+  live DB holds the truth and the precise post-session point is the manual `snapshot`. **Retention is
+  now per-tag** (`snapshot.py::_prune` scoped to the tag just written): a high-frequency `auto` floor
+  can never evict a `manual` / `pre_migration` restore point. **Best-effort throughout** — a snapshot
+  failure logs and never fails the curation write. Frozen principle upheld: only intended, validated
+  curated writes trigger, the producer stays classify-gated (a semantic operator error is not
+  corruption — `classify=OK` is correct and the snapshot is exactly the rollback point before the
+  next mistake), and detection is never a trigger.
 - **B4** — restore-then-migrate (repair-quality refinement; deferred).
 - **A5 / AP-7** — golden path, consolidated live-smoke, reconcile §1–§13 prose with §0 + fold in the
   frozen snapshot-trigger principle (from the Handoff), single `--no-ff` merge. **No merge** before
