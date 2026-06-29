@@ -60,6 +60,7 @@ from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 # Cross-domain imports: MK governance (read-only)
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 # Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
@@ -387,7 +388,10 @@ class AccessService:
             }
 
         # 1. Write the new root via the canonical MK schreib-Surface.
-        tooling = GovernanceTooling(self.mk_db_path)
+        tooling = GovernanceTooling(
+            self.mk_db_path,
+            snapshot_hook=make_auto_snapshot_hook("governance", self.mk_db_path),
+        )
         tooling.set_workspace_root(slot_id, new_root, actor=actor)
 
         # 2. Reject pending write-confirmation requests for this client.

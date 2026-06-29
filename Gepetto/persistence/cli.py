@@ -290,6 +290,7 @@ def make_auto_snapshot_hook(role: str, db_path: Path) -> Callable[[str], None]:
     CLIs, move it to a neutral ``persistence`` module rather than importing the
     CLI from a domain layer.
     """
+    db_path = Path(db_path)
     spec = _DEFAULT_DB_REGISTRY[role]
     try:
         expected = _expected_version(spec)

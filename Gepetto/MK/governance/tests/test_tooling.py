@@ -614,3 +614,53 @@ class TestRowcountIdempotent:
         row = read_row("external_1")
         assert row["worker_authorized"] == 1
         assert row["updated_by"] == "op2"
+
+
+# ==========================================================================
+# TestGovernanceToolingSnapshotHook (BL-054 B3-3b)
+# ==========================================================================
+
+
+class TestGovernanceToolingSnapshotHook:
+    """Injection contract for the curation-snapshot hook: the four policy
+    setters fire the injected hook post-success; cosmetic (set_display_name)
+    and clear_slot do not; a failing hook never blocks the governance write.
+    Spy hook -> pure in-memory, no real snapshots (producer mechanics are
+    covered in persistence/tests/test_snapshot.py).
+    """
+
+    def test_policy_setters_fire_hook(self, seeded_db_path):
+        events: list[str] = []
+        t = GovernanceTooling(seeded_db_path, snapshot_hook=events.append)
+        t.set_approval("external_1", write=True, actor="op")
+        t.set_limits("external_1", max_lines=100, actor="op")
+        t.set_authz_flag("external_1", "worker_authorized", True, actor="op")
+        t.set_workspace_root("external_1", "/tmp/ws", actor="op")
+        assert events == [
+            "set_approval",
+            "set_limits",
+            "set_authz_flag",
+            "set_workspace_root",
+        ]
+
+    def test_display_name_and_clear_do_not_fire(self, seeded_db_path):
+        events: list[str] = []
+        t = GovernanceTooling(seeded_db_path, snapshot_hook=events.append)
+        t.set_display_name("external_1", "Claude", actor="op")
+        t.clear_slot("external_1", actor="op")
+        assert events == []
+
+    def test_hook_failure_does_not_block_write(self, seeded_db_path, read_row):
+        def boom(operation: str) -> None:
+            raise RuntimeError("snapshot blew up")
+
+        t = GovernanceTooling(seeded_db_path, snapshot_hook=boom)
+        t.set_approval("external_1", write=True, actor="op")
+        # The write committed despite the failing hook (best-effort).
+        assert read_row("external_1")["write_auto_approve"] == 1
+
+    def test_no_hook_is_a_clean_noop(self, seeded_db_path, read_row):
+        GovernanceTooling(seeded_db_path).set_approval(
+            "external_1", write=True, actor="op"
+        )
+        assert read_row("external_1")["write_auto_approve"] == 1

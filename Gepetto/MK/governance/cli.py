@@ -86,6 +86,7 @@ from typing import Optional
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 # Resolution: cli.py sits at <repo>/Gepetto/MK/governance/cli.py.
 # The live DB sits at <repo>/Gepetto/MK/governance/data/governance.db.
@@ -598,7 +599,10 @@ def main(
             if args.command == "show":
                 return cmd_client_show(args, s)
         else:
-            t = tooling if tooling is not None else GovernanceTooling(db_path)
+            t = tooling if tooling is not None else GovernanceTooling(
+                db_path,
+                snapshot_hook=make_auto_snapshot_hook("governance", db_path),
+            )
             if args.command == "set-name":
                 return cmd_client_set_name(args, t)
             if args.command == "set-approval":
