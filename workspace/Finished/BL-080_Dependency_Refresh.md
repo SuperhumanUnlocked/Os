@@ -276,3 +276,32 @@ sse-starlette 3.3.2->3.4.5 · tqdm 4.67.3->4.68.3 · uvicorn 0.41.0->0.49.0 · w
 **Note:** [D] entries are confirmed fastmcp-rooted via pipdeptree; some U/MX entries (rich, typer,
 huggingface_hub, openapi-pydantic, jsonref, pyperclip, python-dotenv, websockets) also dissolve unless
 an independent root exists. The T1 clean-rebuild re-audit is authoritative.
+
+---
+
+## 13. As-built (v1.0 close, 2026-06-29)
+
+Outcome vs the v0.4 plan:
+
+- **pip-audit 38 -> 0.** All vulnerabilities cleared (v0.4 estimated ~11 residual; actual 0 once
+  cryptography / starlette / pytest fences were lifted).
+- **T1 keystone confirmed:** `fastmcp` was a pure leaf (`Required-by:` empty); the suite stayed green
+  after `pip uninstall fastmcp` before any rebuild. The heavy subtree (authlib, redis, lupa, diskcache,
+  pydocket, cyclopts, ...) dissolved as predicted; both no-fix CVEs (lupa, diskcache) evaporated with it.
+- **T1b (emergent):** FastAPI 0.138 `include_router` no longer flattens routes into `app.routes`
+  (wrapper objects expose neither `.path` nor `.routes`). The 2 ops-mount tests were rewritten to
+  functional `TestClient` checks (404 = not mounted) instead of structural introspection. Product
+  mounting was never broken -- confirmed by the functional probe and by the other (already-functional)
+  HTTP tests staying green.
+- **T3b (emergent, not in plan):** starlette 1.x routes its TestClient through `httpx2`. Added as a
+  test-only dependency in `requirements.txt` -- declared honestly, no warning suppression.
+- **Lock cadence:** `requirements.lock.txt` refreshed per critical tranche (not only at the end), so
+  every step is a tracked rollback point.
+- **Tranche order as executed:** T1 + T1b (keystone drop + clean rebuild) -> T2 (cryptography 49) ->
+  T3 (starlette 1.3.1) -> T3b (httpx2 declared) -> T4 (pytest 9.1.1) -> T5 (ceiling removed, master.md
+  reconciled, `--no-ff` merge).
+- **Final stack:** fastapi 0.138.2, starlette 1.3.1, cryptography 49.0.0, pytest 9.1.1, mcp 1.28.1,
+  httpx 0.28.1 (runtime) + httpx2 2.5.0 (test). Suite 2298 throughout; live-smoke (tool-calling + chat
+  on the restarted venv) green.
+- **No product code changed.** The only source edit in the entire WP was the T1b test-introspection fix.
+- **Open:** D4 (pip-tools / uv) deferred to a post-WP decision, now informed by this refresh's low pain.
