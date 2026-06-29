@@ -37,7 +37,7 @@ pyyaml>=6.0,<7.0
 mcp>=1.26,<2.0
 
 # === Testing ===
-pytest>=8.0,<9.0
+pytest>=9.0,<10.0
 pytest-asyncio>=1.0,<2.0
 # starlette 1.x routes its TestClient (used via fastapi.testclient in tests) through
 # httpx2 instead of httpx; declared here as a test-only dependency (BL-080 T3b).
