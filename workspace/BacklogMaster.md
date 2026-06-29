@@ -4,7 +4,7 @@
 **Date:** 2026-06-28  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-079  
+**Last assigned BL-ID:** BL-081  
 
 
 
@@ -133,6 +133,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
 | BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
+| BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 
 ### Cluster G — Research & Spikes
 
@@ -593,3 +594,17 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **READY-Gate (σ-Pivot):** a *concrete* second prompt that is actually needed — a real chat-persona requirement, or a second worker-prompt variant per profile/task-type. No multi-prompt infrastructure without an active consumer. Until then: park (same discipline as BL-063).
 - **Triangle-Pflicht:** YES (governed surface + cross-module ownership/flow: MK content authority, M2 resolution point, S2/S5 delivery contract).
 
+---
+
+### BL-081 — Dependency Lock-Workflow Maturity (pip-tools / uv)
+
+**Type:** `RESEARCH` | **Module:** `INFRA` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-06-29
+
+- **Genesis:** Split out of **BL-080** (Dependency Refresh) as deferred decision D4. The BL-080 close left it homeless — it andocks to no existing BL (BL-056 is schema-codegen; BL-069 explicitly scopes out pytest-/dev-tooling-hygiene), and an archive-only park = lost. This card is its live home.
+- **Question:** Adopt `pip-tools` (`pip-compile` / `pip-sync`) or `uv` (Astral) to automate the abstract-vs-concrete dependency split — loose ranges in `requirements.txt` ↔ exact pins in `requirements.lock.txt` — instead of hand-maintaining the lock via `pip freeze`?
+- **Evidence base (post-BL-080):** one full refresh was run manually (freeze baseline → fenced clean rebuild → per-tranche `pip freeze` snapshots). Pain was low; the manual model held. The decision is therefore **not urgent** — it is a "do we want tool-assisted reproducibility going forward" question, now informed by real experience rather than speculation.
+- **Decides:** keep the manual `pip freeze` workflow vs. introduce a compile/sync tool. If a tool: which (`pip-tools` = minimal/conservative; `uv` = fast/all-in-one but younger), and whether to migrate `requirements.txt` → `requirements.in`.
+- **READY-Gate (σ-Pivot):** a concrete trigger — a reproducibility incident (lock drift biting), a multi-device need for deterministic installs (cf. **BL-036**), or recurring manual-freeze friction. No tooling adoption without a felt need. Until then: park.
+- **Cross-link:** **BL-036** (Multi-Device) — deterministic cross-device installs would be a natural trigger; the **BL-069** "Not in scope" note (pytest-/dev-tooling hygiene) is the adjacent homeless-hygiene theme.
+- **Triangle-Pflicht:** light — INFRA/dev-tooling, no runtime contract. Concept-level only if a tool is actually adopted (then: migration path + lockfile governance).
+- **Why IDEA:** no trigger yet; pure forward-looking maturity decision, parked with its evidence base intact.
