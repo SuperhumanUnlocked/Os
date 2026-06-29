@@ -218,6 +218,33 @@ curl http://127.0.0.1:8200/health            # M² Service direct
 curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
 ```
 
+### Golden Path: Database Resilience
+
+From `D:\Lab`; prefix `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence`. DBs: `registry`, `governance`, `access`. Design + rationale: `workspace/Finished/BL-054_Database_Resilience_and_Reconst.md` (§0).
+
+| Command | Purpose |
+|---------|---------|
+| `status [--db X]` | Detect / classify, read-only. |
+| `preflight [--dry-run]` | Boot automat: classify + recover ALL DBs (the launcher runs this). |
+| `snapshot --db X` | Verified current-version restore point now (refuses a non-OK DB). |
+| `recover --db X [--dry-run] [--reset-breaker]` | Repair one DB: preserve → restore (snapshot → seed) → re-verify. |
+| `export-baseline --db X` | Refresh the git-tracked curated baseline, then commit the JSON. |
+
+```powershell
+# Manual restore point before risky curation
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence snapshot --db governance
+
+# Recover a corrupted DB (inspect, then act)
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry --dry-run
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry
+
+# Refresh the disk-loss net after curation, then commit the baselines
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence export-baseline --db registry
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence export-baseline --db governance
+```
+
+**Two nets:** snapshots = latest live state (local, gitignored, lost with the disk); baselines = curated, git-tracked, survive disk loss (only as current as the last `export-baseline`). **Per-DB:** `registry` snapshot+seed; `governance` snapshot-only; `access` identity-only (transient state → re-create empty via `migrate up`).
+
 ### Golden Path: Run Tests
 
 ```powershell
