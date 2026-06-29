@@ -142,9 +142,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Active & Planned
 
-*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Kein aktives WP — zwischen Work-Packages, `master` sauber.** Nächstes WP noch zu wählen.*
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Aktiv: BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization** (Concept-Phase).*
 
-**Active WP:** *(none)* — letzter Merge `bl-080` Dependency Refresh (`--no-ff`; pip-audit 38→0, Suite 2298). Downstream-Kandidaten (Cluster + Detail Cards im BacklogMaster): BL-056, Architektur-Strang BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041; technische Abhängigkeiten in den jeweiligen Cards. **BL-079** (Owner-Semantic Detectors, aus BL-054 ausgegliedert) hängt an BL-062.
+**Active WP:** **BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization** (RESEARCH · CROSS · M; Maturity IDEA → Concept). Vollständiges Audit der eigenen Tooling-Adapter mit MCP↔HTTP-Symmetrie (`gepetto-access` ↔ S1 `file_service`) — Ziel: keine AI greift mehr zu Fremd-Tools. **Triangle-Pflicht vor Implementation** (Interface-First, betrifft alle AI-Konsumenten). Detail-Card: `BacklogMaster.md` → BL-069. Downstream danach: BL-056, Architektur-Strang BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041. **BL-079** hängt an BL-062; **BL-081** (Dependency-Tooling) geparkt.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
@@ -392,14 +392,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-> **BRANCH-STATUS (2026-06-29).** No active WP — on `master`, clean, between work-packages.
-> Last merge: **BL-080 — Dependency Refresh & Environment Snapshot Baseline** (`--no-ff`). Dropped
-> unused standalone `fastmcp` (keystone — sole root of a heavy vulnerable subtree); declared `mcp` SDK
-> + `httpx2` test-dep directly. Stack now: fastapi 0.138, starlette 1.3.1, cryptography 49, pytest
-> 9.1.1, mcp 1.28. **pip-audit 38→0**, suite 2298, live-smoke (tool-calling + chat) green.
-> `requirements.lock.txt` = exact-pin snapshot alongside the loose `requirements.txt` ranges.
-> Concept + handoff archived to `workspace/Finished/`. Deferred D4: pip-tools/uv evaluation post-WP.
-> Prior closes: BL-054 (DB Resilience v1.0) · BL-064 → BL-075 → BL-026.
+> **BRANCH-STATUS (2026-06-29).** Active WP: **BL-069 — Gepetto MCP Tooling Adapter Audit &
+> Optimization** (RESEARCH · CROSS · M). Goal: full audit of Gepetto's own tooling adapters with
+> MCP↔HTTP symmetry (`gepetto-access` ↔ S1 `file_service`) so no AI reaches for foreign tools.
+> **Triangle-Pflicht before implementation** (Interface-First; affects all AI consumers). Maturity
+> IDEA → Concept; branch + AP rhythm set at concept start. Detail card: `BacklogMaster.md` → BL-069.
+> Last merge: **BL-080 — Dependency Refresh** (`--no-ff`; pip-audit 38→0, suite 2298; fastmcp dropped,
+> `mcp` SDK + `httpx2` declared; stack fastapi 0.138 / starlette 1.3.1 / cryptography 49 / pytest 9.1.1).
+> BL-081 (pip-tools/uv) registered + parked. Prior closes: BL-054 (DB Resilience v1.0) · BL-064 →
+> BL-075 → BL-026.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
