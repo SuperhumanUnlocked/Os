@@ -142,9 +142,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Active & Planned
 
-*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026) und Database-Resilience-Linie (BL-054) abgeschlossen. **Kein aktives WP — zwischen Work-Packages, `master` sauber.** Nächstes WP noch zu wählen.*
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Kein aktives WP — zwischen Work-Packages, `master` sauber.** Nächstes WP noch zu wählen.*
 
-**Active WP:** *(none)* — letzter Merge `bl-054` v1.0 (`--no-ff`, commit `46d0a26`). Downstream-Kandidaten (Cluster + Detail Cards im BacklogMaster): BL-056, Architektur-Strang BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041; technische Abhängigkeiten in den jeweiligen Cards. **BL-079** (Owner-Semantic Detectors, aus BL-054 ausgegliedert) hängt an BL-062.
+**Active WP:** *(none)* — letzter Merge `bl-080` Dependency Refresh (`--no-ff`; pip-audit 38→0, Suite 2298). Downstream-Kandidaten (Cluster + Detail Cards im BacklogMaster): BL-056, Architektur-Strang BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041; technische Abhängigkeiten in den jeweiligen Cards. **BL-079** (Owner-Semantic Detectors, aus BL-054 ausgegliedert) hängt an BL-062.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
@@ -393,14 +393,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Current Ops
 
 > **BRANCH-STATUS (2026-06-29).** No active WP — on `master`, clean, between work-packages.
-> Last merge: **BL-054 — Database Resilience & Reconstructability v1.0** (`--no-ff`, commit `46d0a26`;
-> absorbs former BL-055 Registry-Reconstructability as its L1 seed foundation). Delivered: L0 identity
-> · L1 seed + structural export gate · `VACUUM INTO` snapshot primitive (tag-aware retention) · L2
-> `classify` detection · L3 `recover` (exact-version restore, breaker, panic marker) · MK
-> `resilience_policy.yaml` · A2 write-surface guard · A3 manual snapshot · B2 preflight boot automat ·
-> B3 curation-event auto-snapshot producer. Deferred: B4 (restore-then-migrate). Split out: BL-079
-> (owner-semantic detectors, depends BL-062). Concept + handoffs archived to `workspace/Finished/`.
-> Prior line closed: BL-064 → BL-075 → BL-026.
+> Last merge: **BL-080 — Dependency Refresh & Environment Snapshot Baseline** (`--no-ff`). Dropped
+> unused standalone `fastmcp` (keystone — sole root of a heavy vulnerable subtree); declared `mcp` SDK
+> + `httpx2` test-dep directly. Stack now: fastapi 0.138, starlette 1.3.1, cryptography 49, pytest
+> 9.1.1, mcp 1.28. **pip-audit 38→0**, suite 2298, live-smoke (tool-calling + chat) green.
+> `requirements.lock.txt` = exact-pin snapshot alongside the loose `requirements.txt` ranges.
+> Concept + handoff archived to `workspace/Finished/`. Deferred D4: pip-tools/uv evaluation post-WP.
+> Prior closes: BL-054 (DB Resilience v1.0) · BL-064 → BL-075 → BL-026.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -414,15 +413,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2298 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-054 Close, 2026-06-29, gemergt auf `master`). Phase 4.3 Smoke-Lehre erneut bestätigt: **Tests grün != Live-System grün** — die volle Unit-Suite blieb über den Worker-Verhaltens-Fix grün, der Schema↔DTO-Vertragsbruch wurde nur vom Live-Smoke sichtbar; der 422-Recovery-Pfad ist verdrahtet, aber emergent live-unbewiesen. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **2298 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-080 Dependency-Refresh Close, 2026-06-29 — Count unverändert ggü. BL-054; gemergt auf `master`). Phase 4.3 Smoke-Lehre erneut bestätigt: **Tests grün != Live-System grün** — die volle Unit-Suite blieb über den Worker-Verhaltens-Fix grün, der Schema↔DTO-Vertragsbruch wurde nur vom Live-Smoke sichtbar; der 422-Recovery-Pfad ist verdrahtet, aber emergent live-unbewiesen. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-080 | 2026-06-29 | Dependency Refresh & Environment Snapshot Baseline (pulled forward, not pre-backlogged). **pip-audit 38→0** Vulns. Keystone: standalone `fastmcp` war ungenutzt (kein top-level import, `Required-by:` leer) und alleinige Wurzel eines schweren, verwundbaren Subtrees (authlib, redis, lupa, diskcache, pydocket, …) → gedroppt; `mcp`-SDK direkt deklariert (Declaration-Gap geschlossen). Tranchen: T1 fastmcp-Drop + clean venv-Rebuild (Survivors auf newest-within-range unter critical-majors-Ceiling) · T1b FastAPI 0.138 `include_router` flacht nicht mehr in `app.routes` ab → 2 Ops-Mount-Tests auf funktionale TestClient-Checks umgestellt (Mounting produktiv intakt) · T2 cryptography→49 · T3 starlette 0.52→1.3.1 (6 ASGI-CVEs) · T3b `httpx2` als Test-Dep deklariert (starlette-1.x-TestClient) · T4 pytest→9.1.1. Lose Ranges in `requirements.txt` + exakter `requirements.lock.txt` (per-Tranche-Snapshot). Deferred D4: pip-tools/uv-Evaluierung post-WP. Suite durchgängig 2298, Live-Smoke (Tool-Calling + Chat) grün, `--no-ff` gemerged. |
 | BL-054 | 2026-06-29 | Database Resilience & Reconstructability v1.0 (absorbs former BL-055 as L1 seed). L0 DB-identity stamp · L1 curated baseline + structural export gate (`seed_validation.py`) · `VACUUM INTO` snapshot primitive + tag-aware retention (never evicts `manual`/`pre_migration`) · L2 `classify` detection (missing/empty, header-corruption forensics, schema-drift, identity) · L3 `recover` CLI (snapshot→seed precedence, exact-version restore = Option A, circuit breaker, panic marker, `--dry-run`/`--reset-breaker`) · MK `resilience_policy.yaml` severity gradient + hardcoded fallback floor · A2 registry write-surface guard (AST drift-sensor) + seed-refresh contract · A3 manual `snapshot --db` producer · B2 preflight boot automat (Phase-0 launcher step) · B3 curation-event auto-snapshot producer (`produce_validated_snapshot`, classify-gated, leading-skip coalesce, best-effort + visible). B4 (restore-then-migrate) deferred post-v1 (Triangle: governance-staleness risk). Owner-semantic detectors split to BL-079 (depends BL-062). `--no-ff` gemerged. |
 | BL-026 | 2026-06-26 | System Communication Consolidation (worker/chat/MCP). Neutraler `tool_catalog`-Leaf als SSoT für Tool-Semantik + Per-Channel-Text — Worker-Schema **und** MCP-Adapter (Beschreibungen + `ToolAnnotations`) projizieren daraus (AP-A1/B1). Pfad-Policy relative-canonical + operator-absolute-passthrough; Failure-Remediation als kanonische Contract-Projektion (AP-A4); Read-Affordance via Envelope-Line-Metadata + generierter Hint (AP-A5). AP-C1: degradierte `/resolve-preview`-`errors[].message` read-only im Chat-Panel als Warnung surfaced (status≠ok-Pfad statt verworfen). Phase-Cleanup: Think-Block-Fallback (dangling `</think>`), Footer-Token-Readout statt termination-Badge, Tool-Call-Denial-Reason in UI; statische Approval-Klausel aus write/append/delete-MCP-Beschreibungen entfernt (Governance ist dynamisch/UI-governed). AP-A6 aufgelöst: worker_loop-Split → BL-077, Read-Cap-Koordination → BL-062 Sub-Goal IV (kein Code). Live-Smoke: Read-Approval-Workflow, A5/A4, Item-1/2/3-Surfaces, B1-Beschreibung bestätigt; C1 code-verifiziert (degradierter Pfad live nicht auslösbar — Chat-Sperre bei gestopptem Agent). Suite 2093→**2114**, `--no-ff` gemerged. |
-| BL-064 | 2026-06-23 | M² `/execute` + S2 `/resolve-preview` Response Contracts (4 APs). AP-1: M²-interne `FailureClass`-Dedup (`ValidationFailureClass`-Mirror entfernt). AP-2: typisierter `/execute`-Success-Contract — diskriminierte Union (worker/chat) + `WorkerDiagnosticsDTO`, dict-basierte S5-Projektion **ohne** `WorkerResult`-Import, UI-Repoint auf `result.diagnostics.*`. AP-3: Transport-Fehler vereinheitlicht — `ExecuteErrorDTO` (kind=error) + `error_category`→Status am Erzeuger (504 timeout / 502 unreachable+upstream), der 200-auf-Fehler-Bug behoben, fünf Handler-Fehler uniformiert. AP-4: `/resolve-preview` typisiert — `HeavyResolvePreviewResponse` (ok/agent_down/agent_error via `status`, alle 200), `effective_launch`/`ui_schema` als opake Dritt-Payloads durchgereicht (UI greift hinein). IST-Korrekturen: Transport-Fehler-Fläche real 9 Varianten statt 4 (`s2_ollama_*`-Familie übersehen); `ui_schema` produzentenseitig live (geprüft) → opak statt drop; `execution_router` blieb reiner Transport (nur `error_category`). Andock: degraded-`errors[].message`-Rendering-Gap → BL-026. **Close (2026-06-24):** zusammen mit dem Worker-Tool-Schema↔HTTP-DTO-Contract-Fix (Schema-Params `start/end`, HTTP-422 → `invalid_tool_args` statt `unknown`-Sentinel, All-Tools-Contract-Test) + BL-075 Read-Session-AP-3 → landet via einzelnem `--no-ff`-Merge (dieser Close). Suite 1995→**2093**. |
 
 ### Blockers
 
