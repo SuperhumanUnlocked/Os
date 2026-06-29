@@ -152,6 +152,24 @@ _BOUNDS_FIELDS = {
     "kv_cache_dtype_allowed",
 }
 
+# Raw write-method names on RegistryStore. SSOT for the write-surface guard
+# (tests/test_registry_write_surface_guard.py, BL-054 A2): production code
+# outside the sanctioned facades must not call these directly. The contract is
+# in the class docstring; this list is only its machine-checkable form.
+# B3 (snapshot-trigger) classification of these writes:
+#   add/update/delete_instance, update_runtime_ui_values, update_runtime_bounds
+#       -> durable-curated state (snapshot-worthy; written by their sanctioned
+#          owner, see the write-surface guard's per-method origins)
+#   update_status -> runtime-lifecycle / transient (never a snapshot trigger)
+RAW_WRITE_METHODS = frozenset({
+    "add_instance",
+    "update_instance",
+    "delete_instance",
+    "update_status",
+    "update_runtime_ui_values",
+    "update_runtime_bounds",
+})
+
 
 def _now_iso() -> str:
     """Return current UTC time as ISO string."""
@@ -247,6 +265,16 @@ class RegistryStore:
     Status writes target only the named instance — no cross-instance
     side-effects. Single-active per device is a UI-state-machine concern,
     not a DB invariant.
+
+    Write-surface contract (BL-054): these write methods are the *raw*
+    surface and do NOT run RegistryTooling's validation (Pydantic
+    InstanceWriteModel, cross-DB client_id FK, auto-backup). Writes that must
+    be validated go through RegistryTooling. The curated git seed is
+    operator-refreshed via the persistence ``export-baseline`` CLI, which
+    reads live state — so direct writes here are captured at the next
+    refresh, but nothing auto-refreshes the seed. Forcing all writes through
+    the validated path (store privatisation) is out of scope and tracked as a
+    separate BL.
     """
 
     def __init__(self, db_path: str | Path | None = None):

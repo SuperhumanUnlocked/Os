@@ -51,6 +51,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     WorkspaceRootChangePreviewResponse,
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 # ============================================
 # Router Setup
@@ -181,7 +182,10 @@ async def update_client_settings(
         )
 
     # Apply update via the sole writer for governance.db.
-    tooling = GovernanceTooling(svc.mk_db_path)
+    tooling = GovernanceTooling(
+        svc.mk_db_path,
+        snapshot_hook=make_auto_snapshot_hook("governance", svc.mk_db_path),
+    )
     tooling.set_approval(
         slot_id,
         read=req.read_auto_approve,

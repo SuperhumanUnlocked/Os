@@ -79,6 +79,8 @@ def _spec(
     db_path: Path,
     migrations_dir: Path,
     seeds_dir: Path | None = None,
+    db_role: str = "test_role",
+    schema_owner: str = "TEST",
 ) -> DbSpec:
     """Construct a single ``DbSpec``."""
     return DbSpec(
@@ -86,6 +88,8 @@ def _spec(
         db_path=db_path,
         migrations_dir=migrations_dir,
         seeds_dir=seeds_dir,
+        db_role=db_role,
+        schema_owner=schema_owner,
     )
 
 
@@ -567,7 +571,8 @@ class TestCorruptDB:
 
         out, _ = capsys.readouterr()
         assert rc == 1
-        assert "registry | ERROR" in out
+        assert "registry | file_header_corruption" in out
+        assert "boot: no" in out
 
     def test_migrate_up_on_corrupt_db_exits_one(self, tmp_path, capsys):
         db_path = tmp_path / "registry.db"

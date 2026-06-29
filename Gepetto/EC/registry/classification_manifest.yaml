@@ -1,0 +1,103 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Registry Classification Manifest"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Registry"
+# FilePath: "Gepetto/EC/registry/classification_manifest.yaml"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   EC-owned classification of registry.db (runtime_instances). Drives the
+#   manifest-validated baseline export (BL-054 AP-1c). Class vocabulary is
+#   owned by the MK resilience policy; this file only assigns columns to it.
+# DocID: "b1c2d3e4f5a6789012345678901bce10"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: ["Gepetto.MK.Policies.ResiliencePolicy"]
+# ---
+
+# ============================================================================
+# Registry classification manifest (EC-owned, BL-054 AP-1c)
+#
+# Every live domain column of registry.db is classified here. The persistence
+# classification engine hard-aborts on any unclassified column, so a new
+# column added by a future migration MUST be added here before it can be
+# exported — that is the intended "new column -> classify it" gate.
+#
+# Class vocabulary is the MK resilience policy's classification_vocabulary;
+# this file assigns columns to those names, it does not define them.
+#
+# Partition (55 columns): 44 seedable-public, 6 seedable-local,
+# 5 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
+# ============================================================================
+
+classification_manifest:
+  db_role: registry
+  schema_owner: EC
+  tables:
+    - table: runtime_instances
+      table_class: durable-curated
+      columns:
+        # --- seedable-public (44): curated config / capabilities / sedcard ---
+        # Shared git baseline. Portable, machine-independent.
+        - { column: runtime_profile_id,            column_class: seedable-public }
+        - { column: model_id,                      column_class: seedable-public }
+        - { column: runtime,                       column_class: seedable-public }
+        - { column: device,                        column_class: seedable-public }
+        - { column: container_image,               column_class: seedable-public }
+        - { column: runtime_version,               column_class: seedable-public }
+        - { column: client_id,                     column_class: seedable-public }
+        - { column: max_seq_len,                   column_class: seedable-public }
+        - { column: capabilities,                  column_class: seedable-public }
+        - { column: worker_capable,                column_class: seedable-public }
+        - { column: fc_parser,                     column_class: seedable-public }
+        - { column: context_max_technical,         column_class: seedable-public }
+        - { column: context_ui_max,                column_class: seedable-public }
+        - { column: max_context_ui_value,          column_class: seedable-public }
+        - { column: max_context_ui_min,            column_class: seedable-public }
+        - { column: kv_cache_budget_max_technical, column_class: seedable-public }
+        - { column: kv_cache_budget_ui_max,        column_class: seedable-public }
+        - { column: kv_cache_budget_ui_value,      column_class: seedable-public }
+        - { column: kv_cache_budget_ui_min,        column_class: seedable-public }
+        - { column: kv_cache_dtype,                column_class: seedable-public }
+        - { column: kv_cache_dtype_allowed,        column_class: seedable-public }
+        - { column: kv_cache_dtype_ui_value,       column_class: seedable-public }
+        - { column: worker_status,                 column_class: seedable-public }
+        - { column: default_max_tokens,            column_class: seedable-public }
+        - { column: default_temperature,           column_class: seedable-public }
+        - { column: worker_context_limit,          column_class: seedable-public }
+        - { column: worker_context_ui_value,       column_class: seedable-public }
+        - { column: cli_flags,                     column_class: seedable-public }
+        - { column: quirks,                        column_class: seedable-public }
+        - { column: model_display_name,            column_class: seedable-public }
+        - { column: model_family,                  column_class: seedable-public }
+        - { column: parameter_count,               column_class: seedable-public }
+        - { column: quantization,                  column_class: seedable-public }
+        - { column: training_language,             column_class: seedable-public }
+        - { column: strengths,                     column_class: seedable-public }
+        - { column: reasoning_depth,               column_class: seedable-public }
+        - { column: notes,                         column_class: seedable-public }
+        - { column: work_quality,                  column_class: seedable-public }
+        - { column: response_time_avg,             column_class: seedable-public }
+        - { column: warmup_prompt,                 column_class: seedable-public }
+        - { column: warmup_max_tokens,             column_class: seedable-public }
+        - { column: warmup_timeout_sec,            column_class: seedable-public }
+        - { column: created_via,                   column_class: seedable-public }
+        - { column: created_by,                    column_class: seedable-public }
+        # --- seedable-local (6): machine topology, local layer only ----------
+        - { column: endpoint,                      column_class: seedable-local }
+        - { column: health_url,                    column_class: seedable-local }
+        - { column: port,                          column_class: seedable-local }
+        - { column: container_name,                column_class: seedable-local }
+        - { column: start_script,                  column_class: seedable-local }
+        - { column: stop_script,                   column_class: seedable-local }
+        # --- runtime-never-seed (5): live state / timestamps -----------------
+        - { column: runtime_status,                column_class: runtime-never-seed }
+        - { column: runtime_status_since,          column_class: runtime-never-seed }
+        - { column: last_updated,                  column_class: runtime-never-seed }
+        - { column: registered_at,                 column_class: runtime-never-seed }
+        - { column: created_at,                    column_class: runtime-never-seed }

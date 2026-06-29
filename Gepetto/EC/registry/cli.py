@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Operator CLI for S0 Registry: list, show, add-instance, update-instance, delete-instance, export, import."
+# Summary: "Operator CLI for S0 Registry: list, show, add-instance, update-instance, delete-instance, export, import, import-baseline."
 # DocID: "e4f5a6b7c8d9012345678901234ef012"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
@@ -31,6 +31,7 @@ Subcommands:
     delete-instance    — Remove an instance (auto pre-backup)
     export             — Snapshot to JSON
     import             — Restore from JSON snapshot (auto pre-backup, validated batch)
+    import-baseline    — Restore the curated public baseline (pre-restore guards)
 
 Usage:
     python -m Gepetto.EC.registry.cli list
@@ -44,6 +45,7 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -53,10 +55,23 @@ from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.tooling import (
     ClientFKError,
     RegistryTooling,
+    _auto_export,
     _instance_to_dict,
 )
+from Gepetto.persistence._db import applied_schema_version
+from Gepetto.persistence.classification import ManifestParseError, load_manifest
+from Gepetto.persistence.identity import verify_identity
+from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 logger = logging.getLogger(__name__)
+
+_MANIFEST_PATH = (
+    Path(__file__).resolve().parent / "classification_manifest.yaml"
+)
+_BASELINE_PATH = (
+    Path(__file__).resolve().parent / "seeds" / "registry_baseline.json"
+)
+_ALLOWED_BASELINE_TABLES = {"runtime_instances"}
 
 
 # =====================================================================
@@ -244,7 +259,9 @@ def cmd_add_instance(args: argparse.Namespace) -> int:
                 created_by=args.created_by,
                 created_at=now,
             )
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             tooling.add_instance(inst)
             print(f"Added instance: {inst.runtime_profile_id}")
         except ClientFKError as e:
@@ -302,7 +319,9 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             ok = tooling.update_instance(args.profile_id, **fields)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -321,7 +340,9 @@ def cmd_delete_instance(args: argparse.Namespace) -> int:
     """Delete an instance with auto pre-backup."""
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             ok = tooling.delete_instance(args.profile_id)
             if not ok:
                 print(f"Instance not found: {args.profile_id}", file=sys.stderr)
@@ -376,7 +397,9 @@ def cmd_import(args: argparse.Namespace) -> int:
 
     with RegistryStore(args.db) as store:
         try:
-            tooling = RegistryTooling(store)
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
             result = tooling.import_instances(instances, clear_first=True)
             print(
                 f"Imported: {result['instances']} instances "
@@ -406,6 +429,203 @@ def _minimal_instance() -> RuntimeInstance:
         registered_at="",
         client_id="_probe",
     )
+
+
+# =====================================================================
+# Baseline restore (BL-054 AP-1d)
+# =====================================================================
+
+
+def _public_columns() -> set[str]:
+    """The seedable-public column allow-list from the registry manifest."""
+    manifest = load_manifest(_MANIFEST_PATH)
+    return {
+        c.column
+        for t in manifest.tables
+        for c in t.columns
+        if c.column_class == "seedable-public"
+    }
+
+
+def _check_baseline_envelope(data: Any, source: Path) -> str | None:
+    """Pre-restore envelope guard.
+
+    Return None if the baseline is a well-formed registry/EC baseline carrying
+    only seedable-public columns; else a sachliche refusal reason (no UX
+    prefix — the caller frames it). The counter-check to the AP-1c export:
+    only a legitimate baseline format is accepted, never arbitrary JSON.
+    """
+    if not isinstance(data, dict):
+        return f"baseline is not a JSON object: {source}"
+    if data.get("db_role") != "registry" or data.get("schema_owner") != "EC":
+        return (
+            f"not a registry/EC baseline "
+            f"(db_role={data.get('db_role')!r}, "
+            f"schema_owner={data.get('schema_owner')!r})."
+        )
+    tables = data.get("tables")
+    if not isinstance(tables, dict):
+        return "baseline has no 'tables' object."
+    unknown = set(tables) - _ALLOWED_BASELINE_TABLES
+    if unknown:
+        return f"unknown table(s) in baseline: {sorted(unknown)}"
+    if "runtime_instances" not in tables:
+        return "baseline missing 'runtime_instances'."
+    try:
+        allowed = _public_columns()
+    except (ManifestParseError, OSError) as e:
+        return f"cannot read registry manifest: {e}"
+    cols = set(tables["runtime_instances"].get("columns", []))
+    illegal = cols - allowed
+    if illegal:
+        return (
+            f"baseline contains non-public column(s): {sorted(illegal)}. "
+            "Only seedable-public columns may be imported."
+        )
+    return None
+
+
+@dataclass(frozen=True)
+class BaselineRestoreResult:
+    """Outcome of a registry baseline restore.
+
+    ``ok`` True on success; otherwise ``detail`` carries a sachliche refusal/
+    error reason (no UX prefix). ``fk_error`` flags a cross-DB client FK
+    violation, which the CLI maps to a distinct exit code and the AP-6
+    recovery orchestrator records in its panic marker. ``backup`` is the
+    pre-restore backup path when one was written (the fail-closed pre-clear
+    backup ran).
+    """
+    ok: bool
+    detail: str
+    instances: int = 0
+    cleared: bool = False
+    fk_error: bool = False
+    backup: Optional[Path] = None
+
+
+def restore_baseline_into(
+    db_path: Optional[Path], source: Path
+) -> BaselineRestoreResult:
+    """Restore the curated public baseline at ``source`` into the registry DB.
+
+    The owner-validated registry seed-restore mechanic (BL-054 AP-1d), reused
+    both by the operator CLI (``cmd_import_baseline``) and by the BL-054 AP-6
+    recovery orchestrator's seed-fallback. ``persistence`` never imports this;
+    the CLI layer injects it as the registry seed-restore callback.
+
+    Pre-restore guards (all before any write): source present + valid JSON,
+    envelope/format, live L0 identity, schema present + exact version match.
+    Restore runs through the validated tooling import (clear_first, atomic
+    batch validation) behind a fail-closed pre-backup. last_updated/
+    registered_at are synthesized (one UTC timestamp per run) since they are
+    runtime-never-seed and absent from the baseline.
+
+    Structured: never raises on an expected fault; returns ``ok=False``. Only a
+    genuinely unexpected import failure is caught and surfaced as a fault too,
+    so a recovery caller can panic cleanly rather than crash.
+    """
+    if not source.exists():
+        return BaselineRestoreResult(False, f"Baseline source not found: {source}")
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        return BaselineRestoreResult(False, f"Baseline is not valid JSON: {e}")
+
+    envelope_fault = _check_baseline_envelope(data, source)
+    if envelope_fault is not None:
+        return BaselineRestoreResult(False, envelope_fault)
+
+    with RegistryStore(db_path) as store:
+        # Guard: live L0 identity (never restore into a swapped DB).
+        identity = verify_identity(
+            store.db_path, expected_role="registry", expected_owner="EC"
+        )
+        if not identity.ok:
+            return BaselineRestoreResult(False, identity.reason)
+
+        # Guard: schema present + exact version match. A seed restores data
+        # into an existing schema; it does not bootstrap one.
+        live_version = applied_schema_version(store.connection)
+        if live_version is None:
+            return BaselineRestoreResult(
+                False,
+                "registry schema not initialized (no _schema_version). "
+                "Run `migrate up` first.",
+            )
+        base_version = data.get("schema_version")
+        if base_version != live_version:
+            return BaselineRestoreResult(
+                False,
+                "schema version mismatch.\n"
+                f"  baseline: {base_version}\n"
+                f"  live:     {live_version}\n"
+                f"  source:   {source}\n"
+                "  hint: bring code/migrations and the baseline to the same "
+                "schema version before importing.",
+            )
+
+        # Build instances. Synthesize the two required runtime-never-seed
+        # timestamps with one UTC value for the whole run.
+        now_utc = datetime.now(timezone.utc).isoformat()
+        rows = data["tables"]["runtime_instances"]["rows"]
+        instances: list[RuntimeInstance] = []
+        for row in rows:
+            kwargs = dict(row)
+            kwargs["last_updated"] = now_utc
+            kwargs["registered_at"] = now_utc
+            try:
+                instances.append(RuntimeInstance(**kwargs))
+            except TypeError as e:
+                return BaselineRestoreResult(False, f"Bad baseline row: {e}")
+
+        # Fail-closed pre-backup: no clear without a successful backup.
+        backup = _auto_export(store, "pre_restore_baseline")
+        if backup is None:
+            return BaselineRestoreResult(
+                False,
+                "pre-restore backup failed; the registry was not cleared.",
+            )
+
+        try:
+            tooling = RegistryTooling(
+                store, snapshot_hook=make_auto_snapshot_hook("registry", store.db_path)
+            )
+            result = tooling.import_instances(instances, clear_first=True)
+        except ClientFKError as e:
+            return BaselineRestoreResult(False, str(e), fk_error=True, backup=backup)
+        except Exception as e:  # noqa: BLE001 - surface any import failure as a fault
+            return BaselineRestoreResult(
+                False, f"Error during baseline import: {e}", backup=backup
+            )
+
+    return BaselineRestoreResult(
+        True,
+        f"Baseline restored: {result['instances']} instances "
+        f"(cleared={result['cleared']}) from {source}",
+        instances=result["instances"],
+        cleared=bool(result["cleared"]),
+        backup=backup,
+    )
+
+
+def cmd_import_baseline(args: argparse.Namespace) -> int:
+    """CLI wrapper over ``restore_baseline_into`` (BL-054 AP-1d).
+
+    Maps the structured result onto operator output + exit codes: 0 success,
+    2 cross-DB client FK violation, 1 any other refusal/error.
+    """
+    outcome = restore_baseline_into(args.db, Path(args.source))
+    if outcome.backup is not None:
+        print(f"Pre-restore backup: {outcome.backup}")
+    if outcome.ok:
+        print(outcome.detail)
+        return 0
+    if outcome.fk_error:
+        print(f"Error: {outcome.detail}", file=sys.stderr)
+        return 2
+    print(f"Refusing import: {outcome.detail}", file=sys.stderr)
+    return 1
 
 
 # =====================================================================
@@ -529,6 +749,16 @@ def build_parser() -> argparse.ArgumentParser:
     imp_p = subparsers.add_parser("import", help="Import Registry from JSON (clears existing)")
     imp_p.add_argument("--source", required=True, help="Source JSON file")
 
+    # --- import-baseline ---
+    imb_p = subparsers.add_parser(
+        "import-baseline",
+        help="Restore the curated public baseline (pre-restore guards + backup)",
+    )
+    imb_p.add_argument(
+        "--source", type=Path, default=_BASELINE_PATH,
+        help="Baseline JSON (default: the configured registry baseline)",
+    )
+
     return parser
 
 
@@ -554,6 +784,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         "delete-instance": cmd_delete_instance,
         "export": cmd_export,
         "import": cmd_import,
+        "import-baseline": cmd_import_baseline,
     }
 
     handler = dispatch.get(args.command)

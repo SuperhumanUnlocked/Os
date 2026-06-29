@@ -1,0 +1,747 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Recovery Orchestrator"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.Persistence"
+# FilePath: "Gepetto/persistence/recovery.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Recovery decision tree + restore mechanics: maps a startup-integrity classification to a bounded, capability-gated, fail-closed restore action. Service-shaped (no print/argparse/exit-codes)."
+# DocID: "a1b2c3d4e5f67890123456789abc0010"
+# Visibility: "Visible"
+# Calls: ["Gepetto.Persistence"]
+# DependsOn: ["Gepetto.Persistence"]
+# ---
+"""
+Recovery orchestration (BL-054 AP-6).
+
+The consumer side of the resilience stack: ``startup_integrity.classify``
+says *what* is wrong; this module decides *what to do* and does it, bounded
+by the MK policy's circuit breaker and never destroying diagnosis. It is
+service-shaped — no ``print``/argparse/exit-codes in the core, so the CLI
+(today) and a future service-boot caller share one path.
+
+Two cleanly separated halves:
+
+  - **Decide (pure):** ``plan_recovery`` maps a ``StartupIntegrityResult`` +
+    a per-DB ``RecoveryCapability`` onto a ``RecoveryPlan`` (the action, the
+    boot disposition, the operator command). No I/O — this is what
+    ``--dry-run`` renders.
+  - **Validate + execute (I/O):** the candidate scan + restore-time
+    revalidation (this file) and the safe-replace mechanic + breaker + panic
+    marker (AP-6 part 2).
+
+The decision tree (only the least-destructive disposition that preserves
+diagnosis):
+
+  ok                      -> none (boots)
+  missing_empty           -> restore precedence (snapshot-first, seed fallback)
+  file_header_corruption  -> preserve corrupt file, then restore precedence
+  schema_drift            -> migrate (NOT restore — a migratable DB is recoverable)
+  non_authoritative_db    -> fail-closed (restoring would overwrite the WRONG DB)
+  cross_db_fk / data_drift-> prepared but UNREACHABLE until AP-6b emits them
+
+So exactly two classes drive a restore: ``missing_empty`` and
+``file_header_corruption``. Everything else routes to migrate or fail-closed.
+
+**Restore-time revalidation = the definition of "validated snapshot".** There
+is no persisted sidecar manifest (deliberate concept deviation, BL-054 open
+topic): a snapshot is restore-eligible iff, *now*, it is readable + valid
+SQLite + ``integrity_check`` ok + L0 role/owner match + schema version ==
+the current code expectation. A stale pre-migration snapshot fails the
+version check and is skipped — this is what makes governance snapshot-restore
+safe across BL-062 schema changes.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import StrEnum
+from pathlib import Path
+from typing import Protocol
+
+from Gepetto.persistence._db import applied_schema_version, connect_read
+from Gepetto.persistence.identity import stamp_identity, verify_identity
+from Gepetto.persistence.resilience_policy import BootDecision, ResiliencePolicy
+from Gepetto.persistence.runner import MigrationRunner
+from Gepetto.persistence.snapshot import list_snapshots
+from Gepetto.persistence.startup_integrity import (
+    IntegrityCategory,
+    StartupIntegrityResult,
+    classify,
+)
+
+logger = logging.getLogger(__name__)
+
+# Classes that drive an actual restore (vs migrate / fail-closed / none).
+_RESTORE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
+# Semantic classes prepared in the tree but not emitted until AP-6b.
+_DEFERRED_SEMANTIC_CLASSES = frozenset({"cross_db_fk_inconsistency", "data_drift"})
+
+
+class RecoveryAction(StrEnum):
+    """The disposition chosen for a classified DB."""
+    NONE = "none"                      # ok — no recovery
+    RESTORE_SNAPSHOT = "restore_snapshot"  # snapshot-first restore precedence
+    RESTORE_SEED = "restore_seed"      # seed fallback (precedence resolves to seed)
+    MIGRATE = "migrate"                # schema drift — operator migration, not restore
+    FAIL_CLOSED = "fail_closed"        # do not boot, do not restore; operator must act
+
+
+@dataclass(frozen=True)
+class RecoveryCapability:
+    """Which restore arms a DB has (BL-054 v1 capability matrix).
+
+    registry: snapshot + seed. governance: snapshot only (no seed in v1,
+    awaits BL-062). access / others: neither (identity stamp only) -> a fault
+    routes straight to fail-closed.
+    """
+    db_name: str
+    snapshot_restore: bool
+    seed_restore: bool
+
+
+@dataclass(frozen=True)
+class SnapshotCandidate:
+    """One snapshot file plus its restore-time revalidation verdict."""
+    path: Path
+    valid: bool
+    reason: str
+
+
+@dataclass(frozen=True)
+class RecoveryPlan:
+    """The pure decision for a classified DB (no I/O performed yet).
+
+    ``action`` is what to attempt. ``boots`` is whether the system would boot
+    *if the action succeeds* (restore/none -> True; migrate/fail-closed ->
+    False). ``recovery_command`` carries the operator instruction for the
+    non-automatable paths. ``failure_class`` is echoed for rendering/panic.
+    """
+    action: RecoveryAction
+    failure_class: str | None
+    reason: str
+    boots: bool
+    recovery_command: str | None = None
+
+
+def plan_recovery(
+    result: StartupIntegrityResult, capability: RecoveryCapability
+) -> RecoveryPlan:
+    """Map a classification + capability onto a recovery plan. Pure, no I/O.
+
+    The restore *precedence* (snapshot-first, then seed) is resolved at
+    execute time against what actually validates on disk; the plan only picks
+    the entry action. For a restore class with no restore capability at all,
+    the plan is fail-closed (nothing to restore from).
+    """
+    fc = result.failure_class
+
+    if result.category is IntegrityCategory.OK:
+        return RecoveryPlan(RecoveryAction.NONE, fc, "DB is OK.", boots=True)
+
+    if result.category is IntegrityCategory.OPERATOR_SETUP:
+        # needs_adoption / unstamped: a deployment state, not damage. Not
+        # auto-recoverable — the operator onboards/stamps the DB.
+        return RecoveryPlan(
+            RecoveryAction.FAIL_CLOSED, None,
+            f"operator setup required ({result.setup_state}); not auto-recoverable.",
+            boots=False, recovery_command=result.recovery_command,
+        )
+
+    # INTEGRITY_FAULT below.
+    if fc in _RESTORE_CLASSES:
+        if capability.snapshot_restore or capability.seed_restore:
+            return RecoveryPlan(
+                RecoveryAction.RESTORE_SNAPSHOT, fc,
+                "restore precedence: newest valid snapshot, then seed fallback "
+                f"if available (snapshot={capability.snapshot_restore}, "
+                f"seed={capability.seed_restore}).",
+                boots=True,
+            )
+        return RecoveryPlan(
+            RecoveryAction.FAIL_CLOSED, fc,
+            f"{fc}: no restore capability for {capability.db_name}; fail-closed.",
+            boots=False, recovery_command=result.recovery_command,
+        )
+
+    if fc == "schema_drift":
+        # A schema-drifted DB is recoverable by migration; restoring would
+        # discard live state. Route to the operator migration command.
+        return RecoveryPlan(
+            RecoveryAction.MIGRATE, fc,
+            "schema drift — run the migration; restore is not the remedy.",
+            boots=False, recovery_command=result.recovery_command,
+        )
+
+    if fc == "non_authoritative_db":
+        # L0 identity fault: this is the WRONG DB. Restoring over it would
+        # destroy a possibly-fine authoritative DB elsewhere. Never restore.
+        return RecoveryPlan(
+            RecoveryAction.FAIL_CLOSED, fc,
+            "L0 identity fault — wrong/swapped DB; never restore over it.",
+            boots=False, recovery_command=result.recovery_command,
+        )
+
+    if fc in _DEFERRED_SEMANTIC_CLASSES:
+        # Prepared branch. classify does not emit these yet; the detectors are
+        # AP-6b (cross_db_fk) and the data_drift-semantics work. The disposition
+        # is READ FROM THE POLICY, not guessed: boot=no fails closed (operator
+        # must act); boot=yes/conditional is absorbed degraded (a restore would
+        # discard live state), and the conditional case carries the operator
+        # instruction so the boot gate stays visible.
+        rule = result.rule
+        if rule.boot is BootDecision.NO:
+            return RecoveryPlan(
+                RecoveryAction.FAIL_CLOSED, fc,
+                f"{fc}: policy boot=no; operator action required.",
+                boots=False, recovery_command=result.recovery_command,
+            )
+        conditional = rule.boot is BootDecision.CONDITIONAL
+        return RecoveryPlan(
+            RecoveryAction.NONE, fc,
+            f"{fc}: degraded, no restore; policy boot={rule.boot.value}"
+            + ("; verify before relying on data." if conditional else "."),
+            boots=True,
+            recovery_command=result.recovery_command if conditional else None,
+        )
+
+    # Unknown class: the policy gradient is total (AP-1a), so this is a real
+    # bug rather than a config gap — fail closed rather than guess.
+    return RecoveryPlan(
+        RecoveryAction.FAIL_CLOSED, fc,
+        f"unknown failure_class {fc!r}; refusing to guess.",
+        boots=False, recovery_command=result.recovery_command,
+    )
+
+
+# ==========================================================================
+# Restore-time revalidation (read-only) — the "validated snapshot" definition
+# ==========================================================================
+
+
+def revalidate_snapshot(
+    path: Path,
+    *,
+    expected_version: int,
+    expected_role: str,
+    expected_owner: str,
+) -> SnapshotCandidate:
+    """Restore-time revalidation of a single snapshot (read-only).
+
+    The universal safety clause, applied per candidate BEFORE it may overwrite
+    a live DB: readable + valid SQLite + ``integrity_check`` ok + schema
+    version == ``expected_version`` + L0 role/owner match. Any miss yields an
+    invalid candidate with a sachliche reason; the scan then tries the next.
+    """
+    # 1. Readable + valid SQLite + integrity, and read the schema version in
+    #    the same open. A DatabaseError here means the snapshot is unusable.
+    try:
+        with closing(connect_read(path)) as conn:
+            rows = conn.execute("PRAGMA integrity_check").fetchall()
+            version = applied_schema_version(conn)
+    except sqlite3.DatabaseError as e:
+        return SnapshotCandidate(path, False, f"not readable / not SQLite: {e}")
+    if rows != [("ok",)]:
+        detail = "; ".join(str(r[0]) for r in rows[:5])
+        return SnapshotCandidate(path, False, f"integrity_check failed: {detail}")
+
+    # 2. Schema version must match the current code expectation. This is what
+    #    skips a stale pre-migration / pre-BL-062 snapshot.
+    if version != expected_version:
+        return SnapshotCandidate(
+            path, False,
+            f"schema version {version} != expected {expected_version}",
+        )
+
+    # 3. L0 identity: never restore a snapshot of the wrong role/owner.
+    identity = verify_identity(
+        path, expected_role=expected_role, expected_owner=expected_owner
+    )
+    if not identity.ok:
+        return SnapshotCandidate(
+            path, False, f"identity {identity.state.value}: {identity.reason}"
+        )
+
+    return SnapshotCandidate(path, True, "valid")
+
+
+def scan_restore_candidates(
+    snapshot_dir: str | Path,
+    stem: str,
+    *,
+    expected_version: int,
+    expected_role: str,
+    expected_owner: str,
+) -> list[SnapshotCandidate]:
+    """Revalidate all snapshots of ``stem``, newest-first (read-only).
+
+    Returns every candidate with its verdict (not just the first valid one) so
+    the caller and ``--dry-run`` can show what was found and why a newer one
+    was skipped. The first ``valid`` entry is the one execute will restore.
+    """
+    return [
+        revalidate_snapshot(
+            path,
+            expected_version=expected_version,
+            expected_role=expected_role,
+            expected_owner=expected_owner,
+        )
+        for path in list_snapshots(snapshot_dir, stem)
+    ]
+
+
+def first_valid(candidates: list[SnapshotCandidate]) -> SnapshotCandidate | None:
+    """Return the newest valid candidate, or ``None`` if none validate."""
+    return next((c for c in candidates if c.valid), None)
+
+
+# ==========================================================================
+# Execution contracts
+# ==========================================================================
+
+
+class RecoveryMechanicError(RuntimeError):
+    """A restore mechanic (copy/replace/migrate/import) failed mid-operation."""
+
+
+@dataclass(frozen=True)
+class SeedRestoreOutcome:
+    """Result of an owner seed import: ``ok`` + a sachliche ``detail``."""
+    ok: bool
+    detail: str
+
+
+class SeedRestore(Protocol):
+    """Owner-supplied seed import into a schema-ready DB (EC injects this).
+
+    The orchestrator rebuilds the schema (migrate) and stamps identity first;
+    this callback only loads the curated baseline data. Keeps persistence free
+    of any EC import — the CLI layer wires the concrete registry callback.
+    """
+    def __call__(self, db_path: Path) -> SeedRestoreOutcome: ...
+
+
+@dataclass(frozen=True)
+class BreakerState:
+    """Circuit-breaker counter, persisted in an off-DB sidecar.
+
+    ``attempts`` recovery attempts within the current window starting at
+    ``window_start`` (ISO); ``tripped`` once attempts exceed the policy max.
+    """
+    attempts: int
+    window_start: str | None
+    tripped: bool
+
+
+@dataclass(frozen=True)
+class RecoveryContext:
+    """Everything ``recover_database`` needs, resolved from a DbSpec by the CLI.
+
+    Primitives, not a DbSpec, so a future service-boot caller can build one
+    without the CLI's registry. ``seed_restore`` is ``None`` for DBs with no
+    seed arm (governance v1, access).
+    """
+    db_path: Path
+    db_name: str
+    db_role: str
+    schema_owner: str
+    expected_version: int
+    snapshot_dir: Path
+    migrations_dir: Path
+    capability: RecoveryCapability
+    seed_restore: SeedRestore | None = None
+
+
+@dataclass(frozen=True)
+class RecoveryResult:
+    """Outcome of an executed recovery plan.
+
+    ``success`` means the DB is now bootable (restored + verified, or already
+    OK). ``action_taken`` is what actually happened (may differ from the
+    plan's entry action when precedence falls through snapshot -> seed).
+    ``source`` is the snapshot/seed used; ``preserved`` the saved old file;
+    ``panic_marker`` is set when the breaker tripped or a marker blocked the
+    run.
+    """
+    plan: RecoveryPlan
+    success: bool
+    action_taken: RecoveryAction
+    detail: str
+    source: Path | None = None
+    preserved: Path | None = None
+    panic_marker: Path | None = None
+    breaker: BreakerState | None = None
+    recovery_command: str | None = None
+
+
+# ==========================================================================
+# Circuit breaker + panic marker (off-DB sidecars)
+# ==========================================================================
+
+
+def _ts(now: datetime) -> str:
+    return now.strftime("%Y%m%dT%H%M%SZ")
+
+
+def _safe_unlink(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def _breaker_path(db_path: Path, db_name: str) -> Path:
+    """Breaker sidecar next to the DB — NOT inside it (the DB may be the
+    corrupt thing)."""
+    return db_path.parent / f"recovery_breaker.{db_name}.json"
+
+
+def _panic_path(db_path: Path, db_name: str) -> Path:
+    return db_path.parent / f"PANIC_recovery.{db_name}.marker"
+
+
+def _load_breaker(path: Path) -> BreakerState:
+    """Read the breaker sidecar. Missing/unreadable = fresh (0 attempts)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return BreakerState(0, None, False)
+    return BreakerState(
+        attempts=int(data.get("attempts", 0)),
+        window_start=data.get("window_start"),
+        tripped=bool(data.get("tripped", False)),
+    )
+
+
+def _save_breaker(path: Path, state: BreakerState) -> None:
+    path.write_text(
+        json.dumps({
+            "attempts": state.attempts,
+            "window_start": state.window_start,
+            "tripped": state.tripped,
+        }),
+        encoding="utf-8",
+    )
+
+
+def _tick_breaker(
+    state: BreakerState, policy: ResiliencePolicy, now: datetime
+) -> BreakerState:
+    """Register one recovery attempt; return the updated state.
+
+    Attempts older than ``window_minutes`` are forgotten (a fresh window
+    opens). ``tripped`` once attempts exceed ``max_attempts`` in the window —
+    that is the loop guard: a DB that keeps failing recovery stops auto-trying.
+    """
+    cb = policy.circuit_breaker
+    window_start = state.window_start
+    attempts = state.attempts
+    if window_start is not None:
+        elapsed_min = (
+            now - datetime.fromisoformat(window_start)
+        ).total_seconds() / 60.0
+        if elapsed_min > cb.window_minutes:
+            window_start = None
+            attempts = 0
+    if window_start is None:
+        window_start = now.isoformat()
+        attempts = 0
+    attempts += 1
+    return BreakerState(attempts, window_start, attempts > cb.max_attempts)
+
+
+def _reset_breaker(breaker_path: Path, panic_path: Path) -> None:
+    """Clear the counter and any panic marker (recovery succeeded / override)."""
+    _safe_unlink(breaker_path)
+    _safe_unlink(panic_path)
+
+
+def _write_panic(
+    path: Path,
+    *,
+    db_name: str,
+    failure_class: str | None,
+    detail: str,
+    recovery_command: str | None,
+    now: datetime,
+) -> None:
+    """Write the panic marker: auto-recovery stays halted while it exists."""
+    path.write_text(
+        json.dumps({
+            "db_name": db_name,
+            "failure_class": failure_class,
+            "detail": detail,
+            "recovery_command": recovery_command,
+            "written_at": now.isoformat(),
+        }, indent=2),
+        encoding="utf-8",
+    )
+
+
+# ==========================================================================
+# Restore mechanics (destructive — the universal safety clause)
+# ==========================================================================
+
+
+def _safe_replace(
+    target: Path,
+    source: Path,
+    *,
+    corruption: bool,
+    expected_version: int,
+    expected_role: str,
+    expected_owner: str,
+    now: datetime,
+) -> Path | None:
+    """Binary snapshot restore under the universal safety clause.
+
+    Preserve the live file (``.corrupt.<ts>`` on corruption, else
+    ``.pre-recover.<ts>``) -> copy the source into a temp in the target dir ->
+    revalidate the temp -> atomically replace the target -> re-verify the
+    target. Returns the preserved path (``None`` if nothing live to preserve).
+    Raises ``RecoveryMechanicError`` on any failure, live file already saved.
+    """
+    preserved: Path | None = None
+    if target.exists() and target.stat().st_size > 0:
+        suffix = "corrupt" if corruption else "pre-recover"
+        preserved = target.with_name(f"{target.name}.{suffix}.{_ts(now)}")
+        shutil.copy2(target, preserved)
+
+    tmp = target.with_name(f"{target.name}.restore-tmp.{_ts(now)}")
+    try:
+        shutil.copy2(source, tmp)
+    except OSError as e:
+        _safe_unlink(tmp)
+        raise RecoveryMechanicError(f"could not stage snapshot copy: {e}") from e
+
+    verdict = revalidate_snapshot(
+        tmp, expected_version=expected_version,
+        expected_role=expected_role, expected_owner=expected_owner,
+    )
+    if not verdict.valid:
+        _safe_unlink(tmp)
+        raise RecoveryMechanicError(
+            f"staged snapshot copy failed revalidation: {verdict.reason}"
+        )
+
+    os.replace(tmp, target)  # atomic on the same filesystem
+
+    final = revalidate_snapshot(
+        target, expected_version=expected_version,
+        expected_role=expected_role, expected_owner=expected_owner,
+    )
+    if not final.valid:
+        raise RecoveryMechanicError(
+            f"target failed post-restore verification: {final.reason}"
+        )
+    return preserved
+
+
+def _seed_fallback(
+    context: RecoveryContext, corruption: bool, now: datetime
+) -> Path | None:
+    """Two-stage seed restore: preserve+clear -> migrate (schema) -> stamp ->
+    seed import.
+
+    A seed carries only curated data, so the schema is rebuilt first. A freshly
+    migrated DB is unstamped and the seed import enforces L0 identity, so the
+    DB is stamped before the import. Raises ``RecoveryMechanicError`` on any
+    stage failure (live file already preserved).
+    """
+    db_path = context.db_path
+    preserved: Path | None = None
+    if db_path.exists() and db_path.stat().st_size > 0:
+        suffix = "corrupt" if corruption else "pre-recover"
+        preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
+        shutil.copy2(db_path, preserved)
+    _safe_unlink(db_path)  # fresh start so migrate builds a clean schema
+
+    # Stage 1: schema. Fresh DB -> no pre-migration snapshot is taken.
+    try:
+        MigrationRunner(db_path, context.migrations_dir).migrate_up()
+    except Exception as e:  # noqa: BLE001 - any migration failure aborts recovery
+        raise RecoveryMechanicError(f"schema rebuild (migrate) failed: {e}") from e
+
+    # A recovered DB must carry its identity before the seed import's L0 gate.
+    stamp_identity(
+        db_path, db_role=context.db_role, schema_owner=context.schema_owner,
+        created_from="recovery",
+    )
+
+    # Stage 2: curated data.
+    if context.seed_restore is None:  # defensive; caller gates on capability
+        raise RecoveryMechanicError("no seed-restore callback supplied")
+    outcome = context.seed_restore(db_path)
+    if not outcome.ok:
+        raise RecoveryMechanicError(f"seed import failed: {outcome.detail}")
+    return preserved
+
+
+# ==========================================================================
+# Orchestration: execute + recover
+# ==========================================================================
+
+
+def execute_recovery_plan(
+    plan: RecoveryPlan,
+    context: RecoveryContext,
+    policy: ResiliencePolicy,
+    *,
+    now: datetime | None = None,
+    reset_breaker: bool = False,
+) -> RecoveryResult:
+    """Execute a recovery plan — the destructive counterpart to plan_recovery.
+
+    Non-restore actions (none/migrate/fail_closed) report without touching the
+    DB or breaker. A restore action runs the breaker gate, then the precedence:
+    newest valid snapshot -> seed fallback (if the DB has that arm) ->
+    fail-closed + panic marker. ``reset_breaker`` clears a prior trip + marker
+    first (the operator's 'I fixed the cause' override).
+    """
+    now = now or datetime.now(timezone.utc)
+    db_path = context.db_path
+    breaker_path = _breaker_path(db_path, context.db_name)
+    panic_path = _panic_path(db_path, context.db_name)
+
+    if reset_breaker:
+        _reset_breaker(breaker_path, panic_path)
+
+    if plan.action is RecoveryAction.NONE:
+        return RecoveryResult(
+            plan, success=True, action_taken=RecoveryAction.NONE,
+            detail=plan.reason,
+        )
+    if plan.action is RecoveryAction.MIGRATE:
+        return RecoveryResult(
+            plan, success=False, action_taken=RecoveryAction.MIGRATE,
+            detail=plan.reason, recovery_command=plan.recovery_command,
+        )
+    if plan.action is RecoveryAction.FAIL_CLOSED:
+        return RecoveryResult(
+            plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+            detail=plan.reason, recovery_command=plan.recovery_command,
+        )
+
+    # RESTORE_SNAPSHOT: the precedence path. Breaker gate first.
+    if panic_path.exists():
+        return RecoveryResult(
+            plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+            panic_marker=panic_path,
+            detail="panic marker present; auto-recovery halted. Fix the cause, "
+                   "then `recover --reset-breaker`.",
+        )
+    breaker = _tick_breaker(_load_breaker(breaker_path), policy, now)
+    _save_breaker(breaker_path, breaker)
+    if breaker.tripped:
+        _write_panic(
+            panic_path, db_name=context.db_name,
+            failure_class=plan.failure_class,
+            detail="circuit breaker exhausted; recovery attempts bounded.",
+            recovery_command=plan.recovery_command, now=now,
+        )
+        return RecoveryResult(
+            plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+            panic_marker=panic_path, breaker=breaker,
+            detail="circuit breaker exhausted; panic marker written.",
+        )
+
+    corruption = plan.failure_class == "file_header_corruption"
+
+    # Step 1: newest valid snapshot.
+    if context.capability.snapshot_restore:
+        candidates = scan_restore_candidates(
+            context.snapshot_dir, db_path.stem,
+            expected_version=context.expected_version,
+            expected_role=context.db_role,
+            expected_owner=context.schema_owner,
+        )
+        valid = first_valid(candidates)
+        if valid is not None:
+            try:
+                preserved = _safe_replace(
+                    db_path, valid.path, corruption=corruption,
+                    expected_version=context.expected_version,
+                    expected_role=context.db_role,
+                    expected_owner=context.schema_owner, now=now,
+                )
+            except RecoveryMechanicError as e:
+                return RecoveryResult(
+                    plan, success=False,
+                    action_taken=RecoveryAction.RESTORE_SNAPSHOT,
+                    breaker=breaker, detail=f"snapshot restore failed: {e}",
+                )
+            _reset_breaker(breaker_path, panic_path)
+            return RecoveryResult(
+                plan, success=True,
+                action_taken=RecoveryAction.RESTORE_SNAPSHOT,
+                source=valid.path, preserved=preserved,
+                detail=f"restored from snapshot {valid.path.name}.",
+            )
+
+    # Step 2: seed fallback (only if this DB has that arm).
+    if context.capability.seed_restore and context.seed_restore is not None:
+        try:
+            preserved = _seed_fallback(context, corruption, now)
+        except RecoveryMechanicError as e:
+            return RecoveryResult(
+                plan, success=False, action_taken=RecoveryAction.RESTORE_SEED,
+                breaker=breaker, detail=f"seed fallback failed: {e}",
+            )
+        _reset_breaker(breaker_path, panic_path)
+        return RecoveryResult(
+            plan, success=True, action_taken=RecoveryAction.RESTORE_SEED,
+            preserved=preserved,
+            detail="restored from committed seed baseline.",
+        )
+
+    # Step 3: nothing to restore from -> fail-closed + panic.
+    _write_panic(
+        panic_path, db_name=context.db_name, failure_class=plan.failure_class,
+        detail="no valid snapshot and no seed fallback available.",
+        recovery_command=plan.recovery_command, now=now,
+    )
+    return RecoveryResult(
+        plan, success=False, action_taken=RecoveryAction.FAIL_CLOSED,
+        panic_marker=panic_path, breaker=breaker,
+        detail="no valid snapshot and no seed fallback; manual recovery required.",
+        recovery_command=plan.recovery_command,
+    )
+
+
+def recover_database(
+    context: RecoveryContext,
+    policy: ResiliencePolicy,
+    *,
+    now: datetime | None = None,
+    reset_breaker: bool = False,
+) -> RecoveryResult:
+    """Orchestrate classify -> plan -> execute for one DB.
+
+    The single entry point the CLI (today) and a future service-boot caller
+    share. Read-only classification decides the action; execution is bounded
+    by the breaker and never overwrites without preserving.
+    """
+    result = classify(
+        context.db_path,
+        expected_version=context.expected_version,
+        db_role=context.db_role,
+        schema_owner=context.schema_owner,
+        policy=policy,
+        db_name=context.db_name,
+    )
+    plan = plan_recovery(result, context.capability)
+    return execute_recovery_plan(
+        plan, context, policy, now=now, reset_breaker=reset_breaker,
+    )

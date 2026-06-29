@@ -64,13 +64,16 @@ threads.
 """
 from __future__ import annotations
 
+import logging
 from contextlib import closing
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from Gepetto.persistence._db import connect_write
 
 from .slots import is_valid_slot
+
+logger = logging.getLogger(__name__)
 
 
 # Whitelist of columns writable via ``set_authz_flag``. SQL identifiers
@@ -93,7 +96,12 @@ class GovernanceTooling:
     handler (C-3), migration CLI (A-6).
     """
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        snapshot_hook: Optional[Callable[[str], None]] = None,
+    ) -> None:
         path = Path(db_path)
         if not path.exists():
             raise FileNotFoundError(
@@ -103,6 +111,24 @@ class GovernanceTooling:
                 f"&& python -m Gepetto.persistence seed --db governance"
             )
         self._db_path = path
+        self._snapshot_hook = snapshot_hook
+
+    def _fire_snapshot_hook(self, operation: str) -> None:
+        """Best-effort post-success curation snapshot (BL-054 B3). Never raises:
+        a snapshot failure must not fail the governance write that triggered it.
+
+        The hook is injected by the composition site (governance CLI / S1
+        /ops/clients); the facade never resolves snapshot specs itself.
+        """
+        if self._snapshot_hook is None:
+            return
+        try:
+            self._snapshot_hook(operation)
+        except Exception as e:  # noqa: BLE001 - best-effort by contract
+            logger.warning(
+                "GovernanceTooling: snapshot hook failed for '%s': %s",
+                operation, e,
+            )
 
     @property
     def db_path(self) -> Path:
@@ -190,6 +216,7 @@ class GovernanceTooling:
             "WHERE client_id = ?",
             (root, actor, slot),
             slot=slot,
+            operation="set_workspace_root",
         )
 
     def set_approval(
@@ -231,7 +258,7 @@ class GovernanceTooling:
             f"UPDATE clients SET {', '.join(assignments)} "
             f"WHERE client_id = ?"
         )
-        self._execute_update(sql, tuple(params), slot=slot)
+        self._execute_update(sql, tuple(params), slot=slot, operation="set_approval")
 
     def set_limits(
         self,
@@ -285,7 +312,7 @@ class GovernanceTooling:
             f"UPDATE clients SET {', '.join(assignments)} "
             f"WHERE client_id = ?"
         )
-        self._execute_update(sql, tuple(params), slot=slot)
+        self._execute_update(sql, tuple(params), slot=slot, operation="set_limits")
 
     def set_authz_flag(
         self,
@@ -319,6 +346,7 @@ class GovernanceTooling:
             sql,
             (1 if value else 0, actor, slot),
             slot=slot,
+            operation="set_authz_flag",
         )
 
     def clear_slot(self, slot: str, *, actor: str) -> None:
@@ -408,6 +436,7 @@ class GovernanceTooling:
         params: tuple,
         *,
         slot: str,
+        operation: Optional[str] = None,
     ) -> None:
         """Execute a single-row UPDATE; raise if no row was matched.
 
@@ -426,3 +455,5 @@ class GovernanceTooling:
                     f"UPDATE matched zero rows for slot {slot!r} — "
                     f"governance.db may be missing seed rows"
                 )
+        if operation is not None:
+            self._fire_snapshot_hook(operation)

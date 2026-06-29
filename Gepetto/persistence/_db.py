@@ -108,3 +108,21 @@ def connect_write(db_path: str | Path) -> sqlite3.Connection:
     )
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def applied_schema_version(conn: sqlite3.Connection) -> int | None:
+    """Highest applied schema version on ``conn``'s DB, or ``None`` if untracked.
+
+    ``None`` when the ``_schema_version`` table is absent or carries no row
+    — i.e. the DB has not been migrated. Single source for the "what version
+    is this DB at?" read shared by status classification, seed-export
+    validation, baseline import, and recovery revalidation. Read-only.
+    """
+    present = conn.execute(
+        "SELECT name FROM sqlite_schema "
+        "WHERE type='table' AND name='_schema_version'"
+    ).fetchone()
+    if present is None:
+        return None
+    row = conn.execute("SELECT MAX(version) FROM _schema_version").fetchone()
+    return int(row[0]) if row and row[0] is not None else None
