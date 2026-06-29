@@ -1,0 +1,8 @@
+# Temporary guardrail for controlled dependency refresh (BL-080).
+# Only passed via -c during refresh; NOT part of normal runtime install.
+cryptography<47
+redis<8
+fastmcp<3
+pytest<9
+pytest-cov<7
+starlette<1
