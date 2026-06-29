@@ -1,6 +1,6 @@
 # BL-054 — Database Resilience & Reconstructability
 
-**Status:** Concept v0.7 (in implementation — L0…AP-6 + A1 green & committed on `feature/bl-054`; owner-semantic detectors split to BL-079; current state + remaining work in §0). §1–§13 are design intent; locked decisions in §0 supersede them inline where flagged **[v0.7]**.
+**Status:** v1.0 — complete; ready to merge. All layers + APs green & committed on `feature/bl-054` (L0…AP-6, A1, A2, A3, B2, B3); B4 deferred (Triangle: governance-staleness / MK-decision-rollback risk, not a v1 need); owner-semantic detectors split to BL-079; `access.db` identity-only by design (transient runtime state — see §0). §1–§13 are the original design intent; the authoritative as-built record is §0, with inline **[v0.7]** notes marking where implementation refined the design (now reconciled, not pending).
 **Type:** `NEW` (merged: absorbs former BL-055 Registry Seed as foundation layer)
 **Module:** `MK` (policy owner) · `persistence` (mechanics, neutral platform) · `EC`/S0 (domain input) | **Scope:** `CROSS` | **Size:** `L` | `PROTECTED`
 **Triangle:** required (immunity policy + fail-mode + cross-DB integrity + seed paradigm)
@@ -10,11 +10,13 @@
 
 ---
 
-## 0. Implementation Status (v0.7 — authoritative current-state summary)
+## 0. Implementation Status (v1.0 — authoritative as-built record)
 
-§1–§13 are the **design intent**. Where implementation later diverged, the locked decisions
-here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose reconciliation of
-§1–§13 is AP-7 (close) — until then **this section is the source of truth for current state**.
+§1–§13 are the **original design intent**, preserved for rationale. Where implementation refined the
+design, the as-built decision is recorded here and flagged **[v0.7]** at the relevant inline spot.
+AP-7 reconciliation: the flags *are* the reconciliation — design intent above, as-built beside it —
+so the rationale history is kept rather than overwritten. **This section is the authoritative
+as-built record.**
 
 **Delivered — green & committed:**
 
@@ -47,7 +49,7 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
    the client topology / identity contract **BL-062** defines, so they live in **BL-079**, downstream
    of BL-062. The **structural** export gate (table above) stays in BL-054 and is done.
 
-**Remaining inside BL-054 (completeness bar — closes only when all green):**
+**Completeness bar (all green; B4 deferred, see below):**
 
 - **A2 — DONE (registry write-surface guard + seed-refresh contract).** The six raw `RegistryStore`
   write methods (`RAW_WRITE_METHODS`, SSOT in `store.py`) may originate, per method, only from a
@@ -110,15 +112,41 @@ here win; they are flagged **[v0.7]** at the relevant inline spot. Full prose re
   curated writes trigger, the producer stays classify-gated (a semantic operator error is not
   corruption — `classify=OK` is correct and the snapshot is exactly the rollback point before the
   next mistake), and detection is never a trigger.
-- **B4** — restore-then-migrate (repair-quality refinement; deferred).
-- **A5 / AP-7** — golden path, consolidated live-smoke, reconcile §1–§13 prose with §0 + fold in the
-  frozen snapshot-trigger principle (from the Handoff), single `--no-ff` merge. **No merge** before
-  the whole chain is green and B2 satisfied.
+- **B4 — DEFERRED (Triangle, no backlog item).** Restore-then-migrate (relax exact-version so an
+  older snapshot is restored *then* migrated forward). Both reviewers voted defer: B3 already healed
+  the root cause (every curation now mints a current-version snapshot, so "only a stale snapshot
+  exists" went from likely to exotic), and the real risk is not the migration but **semantic
+  staleness** — an old `governance.db` snapshot can resurrect removed authz flags / old limits /
+  rescinded approvals = an unnoticed MK-decision rollback, not mere data loss. No backlog item: the
+  current risk is already massively reduced and `governance` stays fail-closed-with-operator-hint on
+  stale-only. **Future shape if ever built:** manual-only explicit opt-in (never boot-auto-recovery),
+  single-version gap only, `migrate-on-temp-before-swap` containment mandatory, precedence
+  current-snapshot > seed > explicit stale snapshot.
+- **AP-7 — DONE (close).** `Golden Path: Database Resilience` runbook folded into master.md §3,
+  consolidated live-smoke, §1–§13 reconciled with §0 (flags relabelled as-built, not pending), frozen
+  principle folded in (below), disposable B3-Triangle relay artifact deleted, this concept + the
+  BL-054 handoffs archived to `workspace/Finished/`, single `--no-ff` merge.
 
-**Work map & next-session entry point:** `workspace/BL-054_Handoff.md` (remaining Part-A/B work +
-bootstrap rules; points back here for state). The former chat-artifacts (AP-6 concept, Open-Topic
-snapshot-trigger, replanning agenda) are **dissolved**, not docked: AP-6 mechanics → §4;
-snapshot-trigger open points + frozen principle → Handoff Part B; status → this §0.
+**Frozen snapshot-trigger principle (load-bearing — do not weaken):** a snapshot is minted *only*
+from an OK DB (the producer is classify-gated: healthy + current-version + correctly-stamped), *only*
+on an intended validated curated write (tight allowlist), and **never** by detection or the migration
+path. A semantic operator error is **not** corruption — `classify=OK` is correct, and the snapshot is
+exactly the rollback point taken *before* the next mistake. This is what makes auto-snapshots safe to
+fire blind: a damaged / drifted / wrong-identity DB can never become a poisoned restore point.
+
+**`access.db` is identity-only by design (not a gap).** Its four tables are transient runtime state
+(sessions, pre-auth requests, a forensic log, a migration-seeded `root_revision` counter) — there is
+nothing curatable to baseline, and restoring a stale snapshot would resurrect dead sessions / stale
+approvals. Correct recovery is the one already wired: fail-closed → `migrate up` → fresh empty schema,
+sessions re-establish on reconnect. The authoritative access-control data (client policy, authz,
+limits, workspace_root) lives in `governance.db`, which is fully protected.
+
+**Work map (v1.0 close):** the operational runbook is master.md §3 (`Golden Path: Database
+Resilience`); the design + rationale is this concept. This concept and the BL-054 handoffs are
+archived to `workspace/Finished/` at close; the handoff's frozen snapshot-trigger principle is folded
+into this §0 above. The former chat-artifacts (AP-6 concept, Open-Topic snapshot-trigger, replanning
+agenda, B3-Triangle relay) are **dissolved**, not docked: AP-6 mechanics → §4; status + principle →
+this §0.
 
 ---
 
@@ -462,12 +490,13 @@ command · the **Panic Marker** file (doubles as the breaker's durable record). 
 
 ## 10. Implementation order (APs)
 
-**[v0.7] Status:** L0, AP-1a–d, AP-3, AP-4, AP-5, **AP-6** (recovery tree + `recover` CLI + breaker +
+**[v0.7] Status — v1.0 complete:** L0, AP-1a–d, AP-3, AP-4, AP-5, **AP-6** (recovery tree + `recover` CLI + breaker +
 Panic Marker, **exact-version restore / Option A**) and the structural export gate are **green &
 committed**; the A1 policy-disposition fix landed on top, then **B2 (preflight boot automat)**,
-**A3 (manual snapshot producer)**, and **A2 (write-surface guard)**. **Remaining in BL-054:** automatic
-snapshot producer (B3), restore-then-migrate (B4), AP-7 close. **Split to BL-079:** owner-semantic detectors
-(cross_db_fk, required-singletons, data_drift, owner-invariants). Full map: §0.
+**A3 (manual snapshot producer)**, **A2 (write-surface guard)**, and **B3 (automatic snapshot producer)**.
+**B4 (restore-then-migrate) deferred** (Triangle; §0). **AP-7 (close)** done: golden-path doc, live-smoke,
+reconcile, merge. **Split to BL-079:** owner-semantic detectors (cross_db_fk, required-singletons, data_drift,
+owner-invariants). Full map: §0.
 
 - **AP-0** — branch.
 - **L0** — DB identity stamp + canonical-location/role check.
@@ -546,6 +575,17 @@ built and the BL-079 carve-out. Full §1–§13 prose rewrite stays AP-7. **Fold
 sidecar manifest of §6) and **moved the snapshot-trigger open points to the Handoff**; the AP-6 and
 Open-Topic chat-artifacts are thereby dissolved (not docked).
 
+**v0.7 → v1.0 (AP-7 close):** B2 (preflight automat), A3 (manual snapshot), A2 (write-surface guard),
+and B3 (automatic curation-triggered snapshot producer + per-tag retention + coalesce) landed green.
+**B4 deferred** (Triangle, no backlog item) — B3 healed the root cause, and an auto restore-then-migrate
+of `governance.db` risks an unnoticed MK-decision rollback (§0). `access.db` confirmed identity-only by
+design (transient runtime state, §0). The **[v0.7]** inline flags are now the reconciled as-built record
+(design intent above, as-built beside it — rationale history kept, not overwritten); the planned full
+prose rewrite was deliberately *not* done, as the flags already reconcile §1–§13 with §0. Added a `Golden Path:
+Database Resilience` runbook to master.md §3; deleted the disposable B3-Triangle relay artifact;
+archived this concept + the BL-054 handoffs to `workspace/Finished/`; folded the frozen
+snapshot-trigger principle into §0.
+
 ## 13. Testing checklist
 
 Each AP: full suite green (commit gate). Recovery smoke matrix:
@@ -566,5 +606,10 @@ Each AP: full suite green (commit gate). Recovery smoke matrix:
   window / explicit CLI.
 - validate-before-overwrite: a corrupt live DB does **not** overwrite the committed seed.
 - min-row guard blocks a shrunk export, then `--force` overrides.
+- **[B3]** a curated write (registry `add` / governance `set_approval`) mints an `auto`-tagged
+  snapshot; a burst yields one (leading-skip coalesce); the `auto` floor never evicts a `manual` /
+  `pre_migration` point (per-tag retention).
+- **[B3]** a snapshot is refused for a damaged / drifted / wrong-identity DB (frozen principle); a
+  snapshot failure logs and never fails the curation write (best-effort).
 - **corrupt `resilience_policy.yaml` → hardcoded fallback engages** (meta-boot), policy-load failure
   surfaced.

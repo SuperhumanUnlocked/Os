@@ -129,7 +129,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
-| BL-054 | Database Resilience & Reconstructability (incl. Registry Seed) | INFRA | — | NEW | CROSS | L | INSUFFICIENT | 2026-06-26 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
@@ -412,28 +411,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
 - **Andock BL-075 (2026-06-19):** Der Tool-Result-Envelope (BL-075) braucht ein Korrelations-Feld, nutzt dafür aber das bestehende lokale `trace_ref`. Das system-weite `correlation_id` definiert BL-063 als Owner; falls BL-063 nach BL-075 läuft, bindet es `trace_ref` ins durchgängige Format ein. Ein Format, nicht zwei.
-
----
-
-### BL-054 — Database Resilience & Reconstructability
-
-**Type:** `NEW` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-26 | `PROTECTED`
-
-Merged item: absorbs the former Registry-Seed reconstructability work as its foundation layer. Concept v0.1 drafted, Triangle pending.
-
-- **Goal:** Make both SSOT databases (`governance.db`, `registry.db`) reconstructable from a git-tracked known-good source, self-checking for integrity at startup, and recoverable through a case-appropriate decision tree — never a blind auto-repair. Recovery must never silently destroy live state or propagate corruption; a clean fail-closed beats a green start on lobotomised data.
-- **IST anchors (live):** `registry.db` has no seed (rows live only in the binary); `governance.db` has a baseline-only seed. Only safety net is `_auto_export` (one table, JSON, destructive-op-only, gitignored). No `VACUUM INTO` primitive anywhere → no WAL-safe snapshot, no pre-migration backup hook. `bootstrap.check()` is a read-only 6-state startup gate that raises but does not classify corruption and ignores cross-DB FK + data-drift. `D:\Lab` likely under file-sync → torn-WAL snapshot risk (unsafe backup that looks safe).
-- **Design — three layers + one primitive:**
-  - **L1 Reconstructable current-state seed:** git-tracked text export of durable-curated tables (transient-runtime tables never seeded). Regenerated on curation events, not every write. **Validate-before-overwrite** (re-import to temp DB + invariant check; keep last good seed on failure) so a corrupt live DB cannot poison its own backup.
-  - **L2 Startup integrity classification:** extend `bootstrap.check` to a failure *class* — corruption, schema-drift, cross-DB FK inconsistency, data-drift.
-  - **L3 Recovery decision tree:** reconstruct-from-seed only for missing/empty; preserve corrupt file + restore-from-last-validated-seed for header corruption; migration path for schema-drift; fail-closed + operator-guided for data-drift / cross-DB. Circuit-breaker bounds any auto-action (max-N → hard fail + alert; no unbounded restart loop).
-  - **Cross-cutting WAL-safe snapshot primitive (`VACUUM INTO`):** pre-migration hook (gated on non-empty plan) + optional rotating local snapshots. Distinct from the git seed (full live binary, local, rotated).
-- **Open Triangle questions:** seed format (JSON+Pydantic vs SQL; one paradigm or two); shared framework vs per-DB; durable-vs-transient table classification; auto-action boundary (missing/empty only?); validate-before-overwrite invariants; snapshot rotation + location + runner hook; cross-DB FK = corruption or inconsistency; circuit-breaker threshold + alert channel.
-- **Affected (preliminary):** `persistence/bootstrap.py` (classification), `persistence/` (snapshot primitive + seed/restore framework + recovery orchestration), `EC/registry/seeds/` (new) + registry tooling, `MK/governance/seeds/` (baseline→current-state), MigrationRunner (pre-migration hook), CLI (`seed-export`/`seed-import`/`restore`/`integrity-check`), `master.md` §3.
-- **Implementation order:** AP-1 registry current-state seed + validate-before-overwrite → AP-2 governance seed + table classification → AP-3 `VACUUM INTO` snapshot + pre-migration hook → AP-4 `bootstrap.check` corruption + cross-DB classification → AP-5 decision tree + circuit breaker + CLI restore → AP-6 docs / merge.
-- **Fallback:** if too large for one pass, AP-1 (registry seed) + AP-3 (pre-migration snapshot) alone remove the sharpest edges; L2/L3 follow as a separate item.
-- **Triangle-Pflicht:** YES (resilience / fail-mode policy + cross-DB integrity + seed paradigm).
-- **Not in scope:** Multi-Device replication (separate concern, see BL-036); SQLite-internal corruption diagnostics tooling (library territory).
 
 ---
 
