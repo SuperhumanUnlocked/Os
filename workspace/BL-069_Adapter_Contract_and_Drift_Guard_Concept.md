@@ -2,7 +2,7 @@
 
 **Type:** RESEARCH → Build · **Scope:** CROSS · **Size:** M–L
 **Date:** 2026-06-30 · **Maintainer:** Mirko Kubin
-**Status:** Approved (Triangle r2) + AP-0 IST integrated (WireResult pivot). AP-1 next.
+**Status:** Approved (Triangle r2) + AP-0 IST integrated (WireResult pivot). Execute phase (`feature/bl-069`).
 
 ---
 
@@ -76,9 +76,11 @@ Governed read-volume (`max_lines`/`max_bytes`, enforced in `file_ops`, symmetric
 | `issue` | Why not normally successful (errors + denials **only**). | `{code, class, message}` — `code` stable + family-prefixed (`file.not_found`); `class` coarse (from `failure_class`); `message` readable |
 | `signals` | Success-with-constraint observations (**not** errors). | `result.truncated` · `search.files_skipped` · `tree.stat_unavailable` — each `{code, message, continuation?}` |
 
+**Issue invariant:** `error` → `issue` REQUIRED; `denied` → `issue` OPTIONAL (a groundless terminal denial is legitimate-as-mapped; reaching denial reasons to the consumer at the source is BL-083); every other `outcome` → `issue` FORBIDDEN.
+
 `issue`/`signals` are **mapped from existing distinction** (failure_class / reason_code / file_ops markers), never invented. **No `remediation`/`retryable`** — no producer today (σ-Pivot; candidate follow-up, see §6). The MCP `reason→message` rename and the HTTP-poll `reason`-drop are **bugs to fix**, not variants — field names are identical across adapters.
 
-**Profiles:** `model_compact` (requester-facing) = `outcome` + `issue`/`signals` + `data`, **identical across MCP and HTTP**. `operator_detail`/`debug` add `diagnostics` + `meta`. **Legitimate transport divergence (hull-resident only):** HTTP status code (a *projection* of `outcome`/`issue.class`), MCP error-object framing. The body is semantically identical.
+**Profiles (internal):** `model_compact` (requester-facing) = `outcome` + `issue`/`signals` + `data`; `operator_detail`/`debug` add `diagnostics` + `meta`. **External surface keeps its per-surface idiom:** requester-facing external bodies stay `status`-keyed (MCP + HTTP read/write) / `outcome`-keyed (HTTP poll) — WireResult is the **internal** contract; the hull applies a deterministic, **lossless SurfaceProjection** (may rename `outcome→status`, must not drop `reason`/`failure_class`/`data`/`meta`/`diagnostics` or any `issue`/`signal` admitted by the profile). **Hull-resident transport concerns:** SurfaceProjection, HTTP status code (a *projection* of `outcome`/`issue.class`), MCP error-object framing. Both adapters' semantic surfaces are identical + lossless; a native `outcome`-keyed external shape is **rejected** (§4).
 
 **Issue taxonomy — small, family-based, mapped (not invented):** `path.*` · `file.*` · `access.*` · `action.*` · `edit.*` · `system.*` · `poll.*` (real poll problems only — `approved`/`expired`/`rejected` are `outcome`s, not issues). Existing `failure_class`/`reason_code` values map into these families; write's `reason_code` is *a* source, not the sole truth.
 
@@ -95,7 +97,7 @@ Governed read-volume (`max_lines`/`max_bytes`, enforced in `file_ops`, symmetric
 The drift lives at the render boundary, not in the router (which already supplies the fields). So the lever is a shared renderer; `operation_router` is **not** rebuilt (smaller blast radius, less test churn):
 
 - `RoutedReadResult` / `RoutedPollResult` / `OperationResult` → `WireResult`.
-- Each adapter = thin hull: MCP returns the dict; HTTP wraps it `(status_code, JSONResponse)`. Status map + MCP error-object framing are the only hull-resident transport concerns.
+- Each adapter = thin hull: it renders `Routed*` → `WireResult` (internal), then applies the **SurfaceProjection** to its existing external body shape (`status`-keyed read/write, `outcome`-keyed poll). SurfaceProjection + HTTP status map + MCP error-object framing are the hull-resident transport concerns; the projection may rename `outcome→status` but stays lossless on every profile-admitted field.
 - **Home: `M2/flow`** (e.g. `wire_renderers.py`, sibling to `routed_results.py`) — AP-0/T5: a renderer in `EC/contracts` importing `M2.flow.routed_results` would create a bidirectional package edge; both adapters already import from `M2/flow`, so this home adds no edge and no cycle.
 - `read_multi` builds each per-file entry via the same single-read renderer → A2 + the per-path losses dissolve.
 - Poll is normalized, not treated as a FileOp: terminal states (`approved`/`expired`/`rejected`) stay `outcome`s; only real problems carry an `issue`.
@@ -122,7 +124,8 @@ The drift lives at the render boundary, not in the router (which already supplie
 | Topic | Decision |
 |---|---|
 | Result surface | Neutral **WireResult** with `outcome`/`issue`/`signals`; adapters transport, not interpret. Lossless rendering first; no taxonomy inflation. |
-| issue vs signals | Errors/denials → `issue`; truncation/skips/observations → `signals`. No `remediation`/`retryable` (no producer; follow-up). |
+| external shape | Requester-facing external bodies keep their existing per-surface idiom (`status`-keyed read/write, `outcome`-keyed poll). WireResult is **internal only**; the hull applies a deterministic, **lossless SurfaceProjection** (may rename `outcome→status`, must not drop reason/failure_class/data/meta/diagnostics/issue/signals per profile). A native `outcome`-keyed external shape is **rejected** for BL-069: cross-consumer migration (worker ingestion, `decode_tool_failure`, UI/Assessment) with no active consumer and no functional gain over loss-fixing (σ-Pivot). |
+| issue vs signals | `error` → `issue` REQUIRED, `denied` → `issue` OPTIONAL (groundless denial legitimate), other outcomes → `issue` FORBIDDEN; truncation/skips/observations → `signals`. No `remediation`/`retryable` (no producer; follow-up). |
 | reason_code | Not expanded blindly. `failure_class` → `issue.class`; `reason_code` (where it exists) → `issue.code`; mapped, never collapsed to `domain`. |
 | role-class | **Exposure, not flow** (AP-0). No new field; catalog membership = requester; operator surface = named HTTP-only list. |
 | renderer home | **`M2/flow`** (sibling to routed_results) — avoids the EC/contracts↔M2/flow cycle (AP-0). Router untouched. |
@@ -170,20 +173,20 @@ NEW `M2/flow/wire_renderers.py` + WireResult/Issue/Signal DTOs; NEW `EC/file_ser
 | AP-1 | Parity **phase 1** (inventory) + operation-manifest test → permanent Golden Path. | full suite |
 | AP-2 | WireResult / Issue / Signal DTOs (M2/flow); pin the target shape. | full suite |
 | AP-3 | Raw `Routed*`/`OperationResult` → WireResult mapping for read/poll — close the T5 wire-losses (no router behaviour change). | full suite |
-| AP-4 | HTTP + MCP renderers onto WireResult; fix `reason→message` rename + poll-error drops; diagnostics/meta to operator/debug only. | full suite |
-| AP-5 | `read_multi` per-path via the shared renderer (A2). | full suite |
-| AP-6 | Small issue-taxonomy families + mapping table (signals separate; no remediation/retryable). | full suite |
-| AP-7 | Audit-suppression three modes on WireResult; server-ENV debug. | full suite |
-| AP-8 | BoundSource (`bounds.py`) + contract-sourced runtime validators; boundary validation retained; `file_ops` backstop; Option-2 safety default + explicit MCP `unlimited`; truncation/skips as signals. | full suite |
+| AP-4 | HTTP + MCP hull → `WireResult` → **SurfaceProjection**: fix the three losses — HTTP poll-error `reason`/`data`/`meta`/`diagnostics` drop, MCP read-error `reason→message` rename, MCP session-handoff dropping the original read `reason`/`diagnostics`. Behaviour-neutral otherwise: status codes **and** diagnostics presence unchanged. | full suite |
+| AP-5 | `read_multi` per-path via the same single-read projection (A2). | full suite |
+| AP-8 | BoundSource (`bounds.py`) + contract-sourced runtime validators; boundary validation retained; `file_ops` backstop; Option-2 safety default + explicit MCP `unlimited` — closes the `max_bytes=0` OOM window. (Truncation/skips-as-signals → AP-6 block, not here.) | full suite |
+| AP-7 | Audit-suppression three modes on `WireResult` + **diagnostics/meta relocation to operator/debug only**; server-ENV debug. (Relocation lives here with the switch — no AP-4 regression window.) | full suite |
 | AP-9 | Requester-poll contract-name (`pending_poll_own`); no new route (A1). | full suite |
 | AP-10 | Header/comment drift cleanup (factual `DependsOn`/summary only — Comment Rule). | full suite |
-| AP-last | Docs (master.md §6, fact sheets); live smoke — read/poll/write error cases, default vs debug suppression, signal symmetry, `pending_poll_own`; persist parity map; register follow-ups. | full suite + live smoke |
+| AP-6 | issue-family taxonomy + mapping table **and** signals-surfacing (truncation/skips/observations). **RE-GATE at entry:** the external `status` body carries no `issue.code`-family field nor a `signals` array; surfacing either externally needs a consumer (worker `decode_tool_failure` migration / a field nobody reads today) — same σ-question as the rejected flip. Likely a follow-up BL, not forced into BL-069; decide at entry. | full suite |
+| AP-last | Docs (master.md §6, fact sheets); live smoke — read/poll/session error cases, default vs debug suppression, bound enforcement, `pending_poll_own`; persist parity map; register follow-ups. | full suite + live smoke |
 
-Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Entry baseline: **2298**. Code work AP-1+ delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
+**Execution order = row order** (AP-IDs are content labels, no longer ascending after the Option-A resequence): AP-4 → AP-5 (losses, back-to-back) → AP-8 (OOM safety) → AP-7 (suppression + diagnostics relocation) → AP-9/AP-10 (low-risk cleanup) → AP-6 (taxonomy/signals — re-gate, likely defer) → AP-last. Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Code work delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
 
 ---
 
 ## 9. Open Items / Handoff
 - AP-0 resolved: role-class = exposure (no new field); renderer home = M2/flow; BoundSource = `EC/file_service/bounds.py`; scope-gate not triggered; reason_code reality → WireResult three-level model.
-- Candidate follow-ups to register if pursued: `failure_class` mapping completeness; `issue.remediation`/`retryable`.
-- Next: AP-1 Codex work order (parity + manifest test).
+- Issue invariant (post-persist, AP-3): `error` → issue REQUIRED; `denied` → issue OPTIONAL; all other outcomes → issue FORBIDDEN. Code matches; §2/§4 reflect it.
+- Follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial reason completeness, incl. `failure_class`-mapping gaps). Still candidate: `issue.remediation`/`retryable` (no producer).
