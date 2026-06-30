@@ -142,9 +142,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Active & Planned
 
-*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Aktiv: BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization** (Concept-Phase).*
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Aktiv: BL-069 — Tooling Adapter Contract & Drift Guard** (Execute-Phase, Branch `feature/bl-069`).*
 
-**Active WP:** **BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization** (RESEARCH · CROSS · M; Maturity IDEA → Concept). Vollständiges Audit der eigenen Tooling-Adapter mit MCP↔HTTP-Symmetrie (`gepetto-access` ↔ S1 `file_service`) — Ziel: keine AI greift mehr zu Fremd-Tools. **Triangle-Pflicht vor Implementation** (Interface-First, betrifft alle AI-Konsumenten). Detail-Card: `BacklogMaster.md` → BL-069. Downstream danach: BL-056, Architektur-Strang BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041. **BL-079** hängt an BL-062; **BL-081** (Dependency-Tooling) geparkt.
+**Active WP:** **BL-069 — Tooling Adapter Contract & Drift Guard** (RESEARCH → Build · CROSS · M–L). Concept approved (Triangle r2 + AP-0 IST), pivoted from "symmetry audit" to a neutral **WireResult contract** (`outcome`/`issue`/`signals`; adapters transport, not interpret) — the real disease is wire-loss at the adapter render boundary, not missing taxonomy. Router stays untouched; a neutral renderer (`M2/flow`) is the fix; bounds via a stdlib-only `BoundSource` leaf, sequenced last. Concept: `workspace/BL-069_Adapter_Contract_and_Drift_Guard_Concept.md`. Detail-Card: `BacklogMaster.md` → BL-069. **Split follow-ups:** **BL-082** (command completeness), **BL-083** (reject/denial reason completeness). Downstream danach: BL-056, BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041. **BL-079** hängt an BL-062; **BL-081** (Dependency-Tooling) geparkt.
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
@@ -392,15 +392,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-> **BRANCH-STATUS (2026-06-29).** Active WP: **BL-069 — Gepetto MCP Tooling Adapter Audit &
-> Optimization** (RESEARCH · CROSS · M). Goal: full audit of Gepetto's own tooling adapters with
-> MCP↔HTTP symmetry (`gepetto-access` ↔ S1 `file_service`) so no AI reaches for foreign tools.
-> **Triangle-Pflicht before implementation** (Interface-First; affects all AI consumers). Maturity
-> IDEA → Concept; branch + AP rhythm set at concept start. Detail card: `BacklogMaster.md` → BL-069.
-> Last merge: **BL-080 — Dependency Refresh** (`--no-ff`; pip-audit 38→0, suite 2298; fastmcp dropped,
-> `mcp` SDK + `httpx2` declared; stack fastapi 0.138 / starlette 1.3.1 / cryptography 49 / pytest 9.1.1).
-> BL-081 (pip-tools/uv) registered + parked. Prior closes: BL-054 (DB Resilience v1.0) · BL-064 →
-> BL-075 → BL-026.
+> **BRANCH-STATUS (2026-06-30).** Active WP: **BL-069 — Tooling Adapter Contract & Drift Guard**
+> (RESEARCH → Build · CROSS · M–L). Branch `feature/bl-069` open. Concept approved (Triangle r2 +
+> AP-0 IST) and pivoted to a neutral **WireResult contract** (`outcome`/`issue`/`signals`; adapters
+> transport, not interpret) — root cause is wire-loss at the adapter render boundary, not missing
+> taxonomy. Router untouched; neutral renderer in `M2/flow` is the fix; bounds via stdlib-only
+> `BoundSource`, sequenced last. **Progress:** AP-1 (inventory parity + manifest guard, +6) and AP-2
+> (WireResult/Issue/Signal DTOs, +18) committed; AP-3 (lossless read/poll mapping) in flight, with the
+> issue-invariant loosened (`error` requires an issue, `denied` may be groundless — see BL-083).
+> Execution model: Claude authors concept + Codex work orders + review; Codex implements; Mirko
+> commits. Split follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial
+> reason completeness). Last merge: **BL-080 — Dependency Refresh** (`--no-ff`; pip-audit 38→0; fastmcp
+> dropped, `mcp` SDK declared; fastapi 0.138 / starlette 1.3.1 / cryptography 49 / pytest 9.1.1).
+> Prior closes: BL-054 (DB Resilience v1.0) · BL-064 → BL-075 → BL-026.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -414,7 +418,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2298 Tests grün** auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (Stand BL-080 Dependency-Refresh Close, 2026-06-29 — Count unverändert ggü. BL-054; gemergt auf `master`). Phase 4.3 Smoke-Lehre erneut bestätigt: **Tests grün != Live-System grün** — die volle Unit-Suite blieb über den Worker-Verhaltens-Fix grün, der Schema↔DTO-Vertragsbruch wurde nur vom Live-Smoke sichtbar; der 422-Recovery-Pfad ist verdrahtet, aber emergent live-unbewiesen. UI-Schicht und externe Konfig-Files sind Pytest-blind — strukturelle Coverage-Lücke bleibt als bekannte Schuld bestehen.
+**Test Baseline:** **2322 Tests grün** (Stand BL-069 AP-2, Branch `feature/bl-069`, 2026-06-30) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Ausgehend von 2298 (BL-080 Close): AP-1 +6 (parity guard), AP-2 +18 (WireResult DTOs). Phase 4.3 Smoke-Lehre weiter gültig: **Tests grün != Live-System grün** — UI-Schicht und externe Konfig-Files sind Pytest-blind, strukturelle Coverage-Lücke bleibt bekannte Schuld. Hinweis: der Full-Suite-Lauf scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Lauf via Admin-PowerShell.
 
 ### Last Completed (recent 3)
 
