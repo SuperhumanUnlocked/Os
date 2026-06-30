@@ -68,7 +68,8 @@ class TestMCPReadMulti:
         assert errors[0]['path'] == 'nonexistent.txt'
         assert errors[0]['failure_class'] == 'file_not_found'
         assert errors[0]['reason'] == 'file_not_found'
-        assert errors[0]['resolved_path'].endswith('nonexistent.txt')
+        # AP-7: resolved_path is audit-only, suppressed on the default body.
+        assert 'resolved_path' not in errors[0]
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
         """lines parameter caps returned content per file."""

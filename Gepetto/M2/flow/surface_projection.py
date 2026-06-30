@@ -31,8 +31,53 @@ from typing import Any
 from Gepetto.M2.flow.wire_result import WireResult
 
 
-def project_status_body(wire: WireResult) -> dict[str, Any]:
-    """Project to the MCP/HTTP read-write status-keyed body idiom."""
+# AP-7 audit suppression. The audit/functional line in the `diagnostics` dict
+# is exactly the worker's governance denylist (the 6 governance fields) plus
+# race_after_access_check. These are operator/debug surface and are dropped
+# from the default requester body. Every OTHER diagnostics key is functional
+# (e.g. edit_details — per-edit dry-run correction feedback the model needs)
+# and ALWAYS survives. `meta` is a separate, always-functional field and is
+# never gated here.
+_AUDIT_DIAGNOSTIC_KEYS = frozenset({
+    "resolved_path",
+    "client_workspace_root",
+    "requested_path_kind",
+    "approval_mode",
+    "approval_outcome",
+    "client_id",
+    "race_after_access_check",
+})
+
+
+def filter_diagnostics(
+    diagnostics: dict[str, Any] | None,
+    include_audit: bool,
+) -> dict[str, Any]:
+    """Return the diagnostics keys to flatten onto a requester body (AP-7).
+
+    include_audit=True keeps everything. include_audit=False drops the audit
+    keys (_AUDIT_DIAGNOSTIC_KEYS) but preserves functional keys (e.g.
+    edit_details). The single source of the audit/functional split, shared by
+    the read/poll projection and the write-path renderers.
+    """
+    if not diagnostics:
+        return {}
+    if include_audit:
+        return dict(diagnostics)
+    return {
+        k: v for k, v in diagnostics.items() if k not in _AUDIT_DIAGNOSTIC_KEYS
+    }
+
+
+def project_status_body(
+    wire: WireResult,
+    include_audit: bool = False,
+) -> dict[str, Any]:
+    """Project to the MCP/HTTP read-write status-keyed body idiom.
+
+    `diagnostics` audit keys are dropped on the default body (AP-7); functional
+    diagnostics keys and `meta` (poll/pending contract) always stay.
+    """
     body: dict[str, Any] = {"status": wire.outcome}
     if wire.data is not None:
         body.update(wire.data)
@@ -41,13 +86,19 @@ def project_status_body(wire: WireResult) -> dict[str, Any]:
         body["signals"] = [signal.to_wire() for signal in wire.signals]
     if wire.meta:
         body["meta"] = dict(wire.meta)
-    if wire.diagnostics is not None:
-        body.update(wire.diagnostics)
+    body.update(filter_diagnostics(wire.diagnostics, include_audit))
     return body
 
 
-def project_poll_body(wire: WireResult) -> dict[str, Any]:
-    """Project to the HTTP poll outcome-keyed body idiom."""
+def project_poll_body(
+    wire: WireResult,
+    include_audit: bool = False,
+) -> dict[str, Any]:
+    """Project to the HTTP poll outcome-keyed body idiom.
+
+    `diagnostics` gating mirrors project_status_body (AP-7): audit keys dropped
+    by default, functional keys kept. `meta` (functional) is never gated.
+    """
     body: dict[str, Any] = {"outcome": wire.outcome}
     _project_issue_or_reason(wire, body)
     if wire.signals:
@@ -56,8 +107,7 @@ def project_poll_body(wire: WireResult) -> dict[str, Any]:
         body["meta"] = dict(wire.meta)
     if wire.data is not None:
         body["data"] = wire.data
-    if wire.diagnostics is not None:
-        body.update(wire.diagnostics)
+    body.update(filter_diagnostics(wire.diagnostics, include_audit))
     return body
 
 

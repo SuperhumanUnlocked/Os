@@ -67,7 +67,8 @@ def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     assert body["status"] == "denied"
 
 
-def test_routed_read_multi_entry_preserves_full_success_data_and_diagnostics() -> None:
+def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics() -> None:
+    # AP-7: the default requester body keeps data, omits audit diagnostics.
     routed = RoutedReadResult(
         outcome="success",
         data={
@@ -86,11 +87,12 @@ def test_routed_read_multi_entry_preserves_full_success_data_and_diagnostics() -
     assert body["path"] == "x.txt"
     assert body["content"] == "abc"
     assert body["extra_data"] == "kept"
-    assert body["client_id"] == "internal_2"
-    assert body["resolved_path"] == "/abs/x"
+    assert "client_id" not in body
+    assert "resolved_path" not in body
 
 
-def test_routed_read_multi_entry_preserves_denied_failure_class_and_diagnostics() -> None:
+def test_routed_read_multi_entry_preserves_denied_failure_class_omits_diagnostics() -> None:
+    # AP-7: failure_class/reason are top-level (kept); diagnostics omitted.
     routed = RoutedReadResult(
         outcome="denied",
         failure_class="file_not_found",
@@ -104,11 +106,12 @@ def test_routed_read_multi_entry_preserves_denied_failure_class_and_diagnostics(
     assert body["path"] == "missing.txt"
     assert body["failure_class"] == "file_not_found"
     assert body["reason"] == "file_not_found"
-    assert body["race_after_access_check"] is True
-    assert body["resolved_path"] == "/abs/missing"
+    assert "race_after_access_check" not in body
+    assert "resolved_path" not in body
 
 
-def test_routed_read_multi_entry_preserves_error_data_failure_class_and_diagnostics() -> None:
+def test_routed_read_multi_entry_preserves_error_data_failure_class_omits_diagnostics() -> None:
+    # AP-7: data + failure_class + reason kept; diagnostics omitted.
     routed = RoutedReadResult(
         outcome="error",
         data={"partial": True},
@@ -124,4 +127,4 @@ def test_routed_read_multi_entry_preserves_error_data_failure_class_and_diagnost
     assert body["partial"] is True
     assert body["failure_class"] == "operation_failed"
     assert body["reason"] == "read_failed"
-    assert body["client_id"] == "external_1"
+    assert "client_id" not in body

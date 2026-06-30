@@ -461,7 +461,8 @@ class TestRoutedPollToHttp:
             _poll_stub("error", failure_class="operation_failed"))
         assert status == 500
 
-    def test_error_carries_reason_data_meta_and_diagnostics(self):
+    def test_error_carries_reason_data_meta_omits_diagnostics(self):
+        # AP-7: poll body keeps reason/data/functional-meta; diagnostics omitted.
         status, body = routed_poll_to_http(
             _poll_stub(
                 "error",
@@ -479,7 +480,7 @@ class TestRoutedPollToHttp:
         assert body["reason"] == "executor_failed"
         assert body["data"] == {"attempt": 2}
         assert body["meta"] == {"request_id": "req-1"}
-        assert body["client_id"] == "external_1"
+        assert "client_id" not in body
 
 
 class TestOpsSessionsSelfPoll:

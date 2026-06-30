@@ -34,17 +34,16 @@ class TestMCPDelete:
 
         result = mcp_adapter.handle_delete("to_delete.txt")
 
-        # Wire status + approval axis (AccessDecision-sourced).
+        # Wire status (functional). AP-7: the approval axis (approval_mode/
+        # approval_outcome) and resolved_path are audit diagnostics, suppressed
+        # on the default body.
         assert result['status'] == 'pending_confirmation'
-        assert result['approval_mode'] == 'workflow'
-        assert result['approval_outcome'] == 'pending'
+        assert 'approval_mode' not in result
+        assert 'approval_outcome' not in result
+        assert 'resolved_path' not in result
 
         assert 'meta' in result
         assert result['meta']['request_id'].startswith('req_')
-
-        # Diagnostics (resolved_path canonical path; consumer already
-        # knows its own input path).
-        assert 'resolved_path' in result
 
         meta = result['meta']
         assert meta['request_kind'] == 'write_operation'

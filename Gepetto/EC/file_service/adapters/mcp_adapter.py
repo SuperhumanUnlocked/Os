@@ -72,7 +72,7 @@ from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
 )
-from Gepetto.M2.flow.surface_projection import project_status_body
+from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
 
@@ -105,6 +105,12 @@ def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
         "status": "error",
         "message": f"{name} length must be between {low} and {high}; got {value}",
     }
+
+
+def _env_truthy(value: Optional[str]) -> bool:
+    """True for the common truthy ENV spellings. Used to read the net-new
+    GEPETTO_MCP_DEBUG server-ENV (AP-7) — never an inbound tool parameter."""
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _annotations_for(hint: str) -> ToolAnnotations:
@@ -151,7 +157,14 @@ class MCPAdapter:
         default; tests pass an ephemeral governance.db (make_test_governance_db).
         """
         self.client_id = client_id
-        
+
+        # AP-7 audit suppression: the default MCP requester body omits
+        # `diagnostics`. A net-new server-ENV (GEPETTO_MCP_DEBUG) brings them
+        # back, read once at init like ACCESS_CLIENT_ID — never an inbound tool
+        # parameter (no per-call token tax; the cloud AI's interface stays
+        # clean). `meta` is functional and is never gated.
+        self._include_audit = _env_truthy(os.getenv("GEPETTO_MCP_DEBUG"))
+
         # Load configuration
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
@@ -183,6 +196,13 @@ class MCPAdapter:
     
     # All governance via OperationRouter.route_read / route_write; the adapter
     # holds AccessService only for bootstrap.
+
+    def _project_status(self, wire) -> dict:
+        """project_status_body with this adapter's audit flag (AP-7). The read
+        and poll-into-status paths route through here so diagnostics suppression
+        is uniform; the write/pending branches gate routed.diagnostics on the
+        same self._include_audit flag inline."""
+        return project_status_body(wire, include_audit=self._include_audit)
 
     # Fast-Path Polling + Consumer-Poll. Polling lives in two places:
     #   1. Server-side fast-path (this section): short in-call loop bounded by
@@ -281,14 +301,14 @@ class MCPAdapter:
         diagnostics flattened on top.
         """
         if isinstance(routed, RoutedReadResult):
-            return project_status_body(read_to_wire(routed))
+            return self._project_status(read_to_wire(routed))
         response: dict = {"status": "denied"}
         failure_class = getattr(routed, "failure_class", None)
         if failure_class is not None:
             response["failure_class"] = failure_class
         if routed.reason is not None:
             response["reason"] = routed.reason
-        response.update(routed.diagnostics or {})
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         return response
 
     def _build_success_response(
@@ -310,11 +330,11 @@ class MCPAdapter:
         params has no path attribute (e.g. ReadMultiParams or none).
         """
         if isinstance(routed, RoutedReadResult):
-            response: dict = project_status_body(read_to_wire(routed))
+            response: dict = self._project_status(read_to_wire(routed))
         else:
             response = {"status": "success"}
             response.update(routed.data or {})
-            response.update(routed.diagnostics or {})
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         if (
             params is not None
             and "path" not in response
@@ -330,14 +350,14 @@ class MCPAdapter:
         for debugging (e.g. s1_unavailable end-to-end).
         """
         if isinstance(routed, RoutedReadResult):
-            return project_status_body(read_to_wire(routed))
+            return self._project_status(read_to_wire(routed))
         response: dict = {"status": "error"}
         if routed.failure_class is not None:
             response["failure_class"] = routed.failure_class
         response["reason"] = (
             routed.reason or routed.failure_class or "operation_failed"
         )
-        response.update(routed.diagnostics or {})
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         return response
 
     def _routed_write_to_mcp_response(self, routed) -> dict:
@@ -391,7 +411,7 @@ class MCPAdapter:
             # operator decision: routed.diagnostics carries the 202
             # snapshot ('pending'); an executed write means approved.
             response = dict(poll.data or {})
-            response.update(routed.diagnostics or {})
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
             response["approval_outcome"] = "approved"
             return response
         if poll.outcome == "rejected":
@@ -399,20 +419,23 @@ class MCPAdapter:
             # the 202 snapshot in routed.diagnostics ('pending'). 'rejected'
             # is ConfirmationHub-only (see AccessDecision docstring) -- the
             # adapter sets it here once the poll resolves to rejected.
-            return {
+            response = {
                 "status": "rejected",
                 "reason": poll.reason,
-                **(routed.diagnostics or {}),
-                "approval_outcome": "rejected",
             }
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            # approval_outcome reflects the TERMINAL operator decision, set
+            # after the (audit-only) diagnostics merge so it always wins over
+            # the 202-snapshot 'pending'.
+            response["approval_outcome"] = "rejected"
+            return response
         if poll.outcome == "expired":
-            return {
-                "status": "expired",
-                **(routed.diagnostics or {}),
-            }
+            response = {"status": "expired"}
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            return response
         if poll.outcome == "error":
-            response = project_status_body(poll_to_wire(poll))
-            response.update(routed.diagnostics or {})
+            response = self._project_status(poll_to_wire(poll))
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
             return response
 
         # Still pending after fast-path timeout — consumer takes over.
@@ -442,12 +465,13 @@ class MCPAdapter:
             "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
             "poll_tool": "access_poll",
         })
-        return {
+        response: dict = {
             "status": "pending_confirmation",
             **(routed.data or {}),
-            **(routed.diagnostics or {}),
-            "meta": meta,
         }
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+        response["meta"] = meta
+        return response
 
     def _handle_session_required(
         self,
@@ -492,11 +516,11 @@ class MCPAdapter:
             routed = self.router.route_read(self.client_id, action, params)
             return self._routed_read_to_mcp_response(routed, action, params)
         if poll.outcome == "denied":
-            response = project_status_body(poll_to_wire(poll))
+            response = self._project_status(poll_to_wire(poll))
             self._merge_original_read_context(response, original)
             return response
         if poll.outcome == "error":
-            response = project_status_body(poll_to_wire(poll))
+            response = self._project_status(poll_to_wire(poll))
             self._merge_original_read_context(response, original)
             return response
 
@@ -522,7 +546,7 @@ class MCPAdapter:
         from the underlying session-request store) is preserved.
         """
         if original is not None:
-            body = project_status_body(read_to_wire(original))
+            body = self._project_status(read_to_wire(original))
             meta: dict = dict(body.get("meta") or {})
         else:
             body = {"status": "session_required"}
@@ -542,7 +566,10 @@ class MCPAdapter:
         response: dict,
         original: RoutedReadResult,
     ) -> None:
-        response.update(original.diagnostics or {})
+        # AP-7: audit diagnostics from the original read are dropped on the
+        # default body (functional keys survive); meta.original_reason
+        # (functional context) always stays.
+        response.update(filter_diagnostics(original.diagnostics, self._include_audit))
         if original.reason is not None and response.get("reason") != original.reason:
             meta = dict(response.get("meta") or {})
             meta["original_reason"] = original.reason
@@ -576,7 +603,7 @@ class MCPAdapter:
                                     (ownership_violation is the typical case)
         """
         poll = self.router.route_poll(self.client_id, request_id)
-        response = project_status_body(poll_to_wire(poll))
+        response = self._project_status(poll_to_wire(poll))
 
         if poll.outcome == "session_required":
             meta = dict(response.get("meta") or {})

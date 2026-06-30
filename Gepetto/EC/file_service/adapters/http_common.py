@@ -29,7 +29,11 @@ imports between adapter and endpoint modules.
 from fastapi import Request
 from typing import TYPE_CHECKING, Optional
 
-from Gepetto.M2.flow.surface_projection import project_poll_body, project_status_body
+from Gepetto.M2.flow.surface_projection import (
+    filter_diagnostics,
+    project_poll_body,
+    project_status_body,
+)
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
 if TYPE_CHECKING:
@@ -146,16 +150,15 @@ _ROUTED_ERROR_STATUS = {
 }
 
 
-def _routed_error_to_http(routed) -> tuple[int, dict]:
+def _routed_error_to_http(routed, include_audit: bool = False) -> tuple[int, dict]:
     """Map a Routed*Result with outcome='error' to (status_code, body).
 
-    Shared by routed_read_to_http and routed_write_to_http — the
-    failure-class vocabulary is identical on both sides. Status from
+    Used by routed_write_to_http (write-error path). Status from
     _ROUTED_ERROR_STATUS (default 500). The body surfaces failure_class +
-    reason for debugging; diagnostics are flattened on top.
+    reason; diagnostics are audit surface (AP-7) — flattened only when
+    include_audit is True (HTTP requester body omits them by default).
     edit_validation_failed carries per-edit details in
-    diagnostics['edit_details'] (set by the router), so no special-case
-    extraction is needed here.
+    diagnostics['edit_details'] (set by the router), surfaced only under audit.
     """
     failure_class = routed.failure_class
     status_code = _ROUTED_ERROR_STATUS.get(failure_class, 500)
@@ -164,7 +167,7 @@ def _routed_error_to_http(routed) -> tuple[int, dict]:
         body["reason"] = routed.reason
     if failure_class is not None:
         body["failure_class"] = failure_class
-    body.update(routed.diagnostics or {})
+    body.update(filter_diagnostics(routed.diagnostics, include_audit))
     return status_code, body
 
 
@@ -200,14 +203,21 @@ def routed_read_multi_entry_to_http(routed: 'RoutedReadResult', path: str) -> di
     return body
 
 
-def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
+def routed_write_to_http(
+    routed: 'RoutedWriteResult',
+    include_audit: bool = False,
+) -> tuple[int, dict]:
     """Render a RoutedWriteResult to (status_code, body).
 
-    Symmetric to routed_read_to_http:
-      - success              → 200, data + diagnostics flattened
-      - pending_confirmation → 202, request_id + pending meta + diagnostics.
-                               HTTP does not run the MCP fast-path poll loop
-                               (transport UX); the client polls /ops/pending.
+    Symmetric to routed_read_to_http. `data`, `request_id` and the functional
+    `meta` (request_id/expires_in_minutes/target_pre_hash) are always present;
+    `diagnostics` is audit surface (AP-7) flattened only when include_audit is
+    True. The HTTP requester body omits diagnostics by default (no HTTP debug
+    surface).
+      - success              → 200, data (+ diagnostics under audit)
+      - pending_confirmation → 202, request_id + pending meta (+ diagnostics
+                               under audit). HTTP does not run the MCP fast-path
+                               poll loop; the client polls /ops/pending.
       - denied               → 403, reason verbatim
       - error                → shared failure-class mapper
     """
@@ -215,7 +225,7 @@ def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
     if outcome == "success":
         body: dict = {"status": "success"}
         body.update(routed.data or {})
-        body.update(routed.diagnostics or {})
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
         return 200, body
     if outcome == "pending_confirmation":
         body = {"status": "pending_confirmation"}
@@ -224,16 +234,16 @@ def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
         body.update(routed.data or {})
         if routed.meta:
             body["meta"] = dict(routed.meta)
-        body.update(routed.diagnostics or {})
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
         return 202, body
     if outcome == "denied":
         body = {"status": "denied"}
         if routed.reason is not None:
             body["reason"] = routed.reason
-        body.update(routed.diagnostics or {})
+        body.update(filter_diagnostics(routed.diagnostics, include_audit))
         return 403, body
     # outcome == "error"
-    return _routed_error_to_http(routed)
+    return _routed_error_to_http(routed, include_audit)
 
 
 # Poll error-outcome -> HTTP status for the worker poll surface. Default 500.
