@@ -1333,10 +1333,12 @@ class TestOpsActionEndpoints:
 # ============================================
 
 
-# The 6 audit diagnostic keys suppressed from the default requester body (AP-7).
-_AUDIT_DIAGNOSTIC_KEYS = (
-    "resolved_path", "client_workspace_root", "requested_path_kind",
-    "approval_mode", "approval_outcome", "client_id",
+# Audit diagnostic keys suppressed from the default requester body (AP-7),
+# sourced from the EC/contracts SSoT (AP-11): now 7 = the 6 S1 wrapper fields +
+# race_after_access_check. race is absent on the success/pending bodies asserted
+# below, so asserting it absent is vacuously true (behaviour-neutral).
+from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
+    AUDIT_DIAGNOSTIC_KEYS as _AUDIT_DIAGNOSTIC_KEYS,
 )
 
 

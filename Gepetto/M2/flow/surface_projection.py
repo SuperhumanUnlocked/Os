@@ -28,25 +28,18 @@ from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.contracts.governance_diagnostics import AUDIT_DIAGNOSTIC_KEYS
 from Gepetto.M2.flow.wire_result import WireResult
 
 
-# AP-7 audit suppression. The audit/functional line in the `diagnostics` dict
-# is exactly the worker's governance denylist (the 6 governance fields) plus
-# race_after_access_check. These are operator/debug surface and are dropped
-# from the default requester body. Every OTHER diagnostics key is functional
-# (e.g. edit_details — per-edit dry-run correction feedback the model needs)
-# and ALWAYS survives. `meta` is a separate, always-functional field and is
-# never gated here.
-_AUDIT_DIAGNOSTIC_KEYS = frozenset({
-    "resolved_path",
-    "client_workspace_root",
-    "requested_path_kind",
-    "approval_mode",
-    "approval_outcome",
-    "client_id",
-    "race_after_access_check",
-})
+# AP-7 audit suppression. The audit/functional split is AUDIT_DIAGNOSTIC_KEYS
+# (the 6 S1 governance wrapper fields + race_after_access_check), sourced from
+# the EC/contracts SSoT (BL-069 AP-11) — the same set the worker strips, plus
+# the race marker. These are operator/debug surface, dropped from the default
+# requester body. Every OTHER diagnostics key is functional (e.g. edit_details
+# — per-edit dry-run correction feedback the model needs) and ALWAYS survives.
+# `meta` is a separate, always-functional field and is never gated here.
+_AUDIT_DIAGNOSTIC_KEYS = AUDIT_DIAGNOSTIC_KEYS
 
 
 def filter_diagnostics(
