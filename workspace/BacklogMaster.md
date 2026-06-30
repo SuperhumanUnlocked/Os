@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-082  
+**Last assigned BL-ID:** BL-083  
 
 
 
@@ -135,6 +135,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-082 | Tooling command completeness — native ops vs. AI need (access_stat, whole-file multi, search total-count) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-06-30 |
+| BL-083 | Reject/denial reason completeness — internal error semantics reach the consumer (groundless denied + unmapped access reasons) | EC+M2 | S1 | FEAT | CROSS | S | IDEA | 2026-06-30 |
 
 ### Cluster G — Research & Spikes
 
@@ -630,3 +631,22 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** need-audit scope + exact command list open; depends on the BL-069 contract.
 - **Not in scope:** contract / renderer / bounds (BL-069); transport alternatives beyond HTTP/MCP (BL-028).
 - **Cross-link:** **BL-028** (alternative tool access — related, different aspect: transport, not command completeness); **BL-069** (contract foundation).
+
+---
+
+### BL-083 — Reject/denial reason completeness (internal error semantics reach the consumer)
+
+**Type:** `FEAT` | **Module:** `EC+M2` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-06-30
+
+- **Genesis:** Surfaced during **BL-069** AP-0/AP-3, 2026-06-30. BL-069's job is *lossless transport* — adapters must carry whatever semantics the router produces, unchanged. But the AP-0 sweep + AP-3 mapping found cases where the semantics are *missing at the source*, not lost in transit. That is a different disease: not adapter drift (BL-069), not a missing command (BL-082), but an internal reject/error that reaches the AI consumer **without a reason**. A refusal without a reason is near-useless to an AI at the tool interface. This BL is the home for filling those reasons at the source.
+- **Known gaps (IST-confirmed in the BL-069 sweep):**
+  - **Groundless `denied` poll path** (`operation_router.py:916`): a read-session poll whose store status is `denied` returns `RoutedPollResult(outcome="denied")` with neither `failure_class` nor `reason`. The operator rejected the session; the consumer learns only "denied", not why. Should carry a reason (e.g. `access.session_denied`).
+  - **Unmapped access reasons** in `tool_failure_contract`: several reasons produced by `access_service` have no `failure_class` mapping in the contract table — `unknown_client`, `unoccupied_slot`, `no_workspace_assigned`, `not_a_file`, `path_not_found`, `session_request_recently_denied`, `no_active_session_pending_approval`. Symmetric across both adapters (so invisible to BL-069's drift grid), but each is a reason that arrives coarser than it could.
+- **Goal:** Every reject/denial reaching the consumer carries a consumer-useful reason. Fill the reason at the source (router / access-gate / contract table), then let the BL-069 WireResult contract project it. No invented labels — only where a real distinction exists at the source but is dropped or never set.
+- **Acceptance:** (a) the groundless `denied` path carries a reason; (b) the unmapped access reasons get contract entries (or are consciously retired); (c) tests assert each reject path produces a non-empty issue/reason where one is semantically warranted; (d) the BL-069 parity/manifest test stays green.
+- **Dependencies:** **BL-069** (soft) — its WireResult contract + issue taxonomy are the natural projection surface; building the reasons before the contract exists means projecting into a moving target. Best done after BL-069's renderer/taxonomy APs, or co-sequenced.
+- **Affected (preliminary):** `Gepetto/M2/flow/operation_router.py` (denied poll path), `Gepetto/EC/file_service/access_service.py` (reason production), `Gepetto/EC/contracts/tool_failure_contract.py` (mapping table), relevant `flow`/`file_service` tests.
+- **Why IDEA:** exact reason vocabulary + retire-vs-fill decisions per reason are concept-level; depends on the BL-069 taxonomy.
+- **Not in scope:** lossless transport / renderer / parity (BL-069); command completeness (BL-082); identity/topology reasons that belong to the access model (BL-062).
+- **Cross-link:** **BL-069** (the contract this projects through); **BL-062** (some access reasons — unknown_client, unoccupied_slot — may be reshaped by the identity/topology rebuild; coordinate vocabulary).
+
