@@ -13,7 +13,7 @@
 # Status: "Active"
 # Summary: >
 #   Lossless mapping from routed read/poll DTOs into neutral WireResult
-#   DTOs. Not wired to adapters in this AP.
+#   DTOs. Consumed by the HTTP and MCP adapters (http_common, mcp_adapter).
 # DocID: "bl069-wire-renderers-001"
 # Visibility: "Visible"
 # Calls:

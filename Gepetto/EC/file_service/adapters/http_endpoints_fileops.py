@@ -13,12 +13,12 @@
 # Summary: >
 #   FileOps HTTP endpoints (/access_*) for Access Service.
 #   Read operations (access_list, access_read_preview, access_read_tail, access_read_range)
-#   and write operations (access_write, access_append - always pending).
+#   and write operations (access_write, access_append - auto-approve or pending).
 # Version: "1.0.0"
 # DocID: "e5f6a789012345678901abcdef123456"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
+#   - "pip:fastapi@0.138.2"
 # ---
 
 """HTTP router for the /access_* FileOps endpoints — reads plus writes.

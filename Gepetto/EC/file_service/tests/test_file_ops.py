@@ -22,7 +22,7 @@
 #   - "Gepetto.EC.FileService.FileOps"
 #   - "Gepetto.EC.FileService.PathResolver"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest@9.1.1"
 # ---
 
 """
