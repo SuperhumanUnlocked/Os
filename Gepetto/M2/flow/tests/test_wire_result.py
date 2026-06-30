@@ -41,8 +41,9 @@ OUTCOMES = (
     "rejected",
     "expired",
 )
-ISSUE_OUTCOMES = {"error", "denied"}
-NON_ISSUE_OUTCOMES = tuple(outcome for outcome in OUTCOMES if outcome not in ISSUE_OUTCOMES)
+ISSUE_REQUIRED_OUTCOMES = {"error"}
+ISSUE_ALLOWED_OUTCOMES = {"error", "denied"}
+NON_ISSUE_OUTCOMES = tuple(outcome for outcome in OUTCOMES if outcome not in ISSUE_ALLOWED_OUTCOMES)
 
 
 def _issue() -> Issue:
@@ -55,7 +56,7 @@ def _issue() -> Issue:
 
 def test_each_outcome_obeys_issue_invariant() -> None:
     for outcome in OUTCOMES:
-        if outcome in ISSUE_OUTCOMES:
+        if outcome in ISSUE_REQUIRED_OUTCOMES:
             result = WireResult(outcome=outcome, issue=_issue())
         else:
             result = WireResult(outcome=outcome)
@@ -63,10 +64,14 @@ def test_each_outcome_obeys_issue_invariant() -> None:
         assert result.outcome == outcome
 
 
-@pytest.mark.parametrize("outcome", sorted(ISSUE_OUTCOMES))
-def test_issue_required_for_error_and_denied(outcome: str) -> None:
+def test_issue_required_for_error() -> None:
     with pytest.raises(ValueError, match="issue is required"):
-        WireResult(outcome=outcome)
+        WireResult(outcome="error")
+
+
+def test_denied_issue_is_optional() -> None:
+    assert WireResult(outcome="denied").issue is None
+    assert WireResult(outcome="denied", issue=_issue()).issue == _issue()
 
 
 @pytest.mark.parametrize("outcome", NON_ISSUE_OUTCOMES)

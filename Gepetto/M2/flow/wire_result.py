@@ -40,7 +40,7 @@ WireOutcome = Literal[
     "expired",
 ]
 
-ISSUE_OUTCOMES = frozenset({"error", "denied"})
+ISSUE_REQUIRED_OUTCOMES = frozenset({"error"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,9 +83,12 @@ class WireResult:
     meta: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
-        if self.outcome in ISSUE_OUTCOMES:
+        if self.outcome in ISSUE_REQUIRED_OUTCOMES:
             if self.issue is None:
-                raise ValueError("issue is required for error and denied outcomes")
+                raise ValueError("issue is required for error outcomes")
+        elif self.outcome == "denied":
+            # denied may be groundless at the source (see BL-083); issue is not forced here.
+            pass
         elif self.issue is not None:
             raise ValueError("issue is only allowed for error and denied outcomes")
 
