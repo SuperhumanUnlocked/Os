@@ -28,7 +28,10 @@
 
 from __future__ import annotations
 
-from Gepetto.EC.file_service.adapters.http_common import routed_read_to_http
+from Gepetto.EC.file_service.adapters.http_common import (
+    routed_read_multi_entry_to_http,
+    routed_read_to_http,
+)
 from Gepetto.M2.flow.routed_results import RoutedReadResult
 
 
@@ -62,3 +65,63 @@ def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
     assert "failure_class" not in body
     assert body["reason"] == "unknown_action"
     assert body["status"] == "denied"
+
+
+def test_routed_read_multi_entry_preserves_full_success_data_and_diagnostics() -> None:
+    routed = RoutedReadResult(
+        outcome="success",
+        data={
+            "content": "abc",
+            "lines_returned": 1,
+            "total_lines": 3,
+            "truncated": False,
+            "extra_data": "kept",
+        },
+        diagnostics={"client_id": "internal_2", "resolved_path": "/abs/x"},
+    )
+
+    body = routed_read_multi_entry_to_http(routed, "x.txt")
+
+    assert body["status"] == "success"
+    assert body["path"] == "x.txt"
+    assert body["content"] == "abc"
+    assert body["extra_data"] == "kept"
+    assert body["client_id"] == "internal_2"
+    assert body["resolved_path"] == "/abs/x"
+
+
+def test_routed_read_multi_entry_preserves_denied_failure_class_and_diagnostics() -> None:
+    routed = RoutedReadResult(
+        outcome="denied",
+        failure_class="file_not_found",
+        reason="file_not_found",
+        diagnostics={"race_after_access_check": True, "resolved_path": "/abs/missing"},
+    )
+
+    body = routed_read_multi_entry_to_http(routed, "missing.txt")
+
+    assert body["status"] == "denied"
+    assert body["path"] == "missing.txt"
+    assert body["failure_class"] == "file_not_found"
+    assert body["reason"] == "file_not_found"
+    assert body["race_after_access_check"] is True
+    assert body["resolved_path"] == "/abs/missing"
+
+
+def test_routed_read_multi_entry_preserves_error_data_failure_class_and_diagnostics() -> None:
+    routed = RoutedReadResult(
+        outcome="error",
+        data={"partial": True},
+        failure_class="operation_failed",
+        reason="read_failed",
+        diagnostics={"client_id": "external_1"},
+    )
+
+    body = routed_read_multi_entry_to_http(routed, "x.txt")
+
+    assert body["status"] == "error"
+    assert body["path"] == "x.txt"
+    assert body["partial"] is True
+    assert body["failure_class"] == "operation_failed"
+    assert body["reason"] == "read_failed"
+    assert body["client_id"] == "external_1"

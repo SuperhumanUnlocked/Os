@@ -193,6 +193,13 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
     return status_code, body
 
 
+def routed_read_multi_entry_to_http(routed: 'RoutedReadResult', path: str) -> dict:
+    """Render one read_multi per-path entry via the single-read projection."""
+    body = project_status_body(read_to_wire(routed))
+    body.setdefault("path", path)
+    return body
+
+
 def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
     """Render a RoutedWriteResult to (status_code, body).
 

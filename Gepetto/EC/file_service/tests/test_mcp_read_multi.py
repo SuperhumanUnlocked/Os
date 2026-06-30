@@ -66,6 +66,9 @@ class TestMCPReadMulti:
         assert success[0]['path'] == 'test.txt'
         assert len(errors) == 1
         assert errors[0]['path'] == 'nonexistent.txt'
+        assert errors[0]['failure_class'] == 'file_not_found'
+        assert errors[0]['reason'] == 'file_not_found'
+        assert errors[0]['resolved_path'].endswith('nonexistent.txt')
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
         """lines parameter caps returned content per file."""
@@ -107,3 +110,5 @@ class TestMCPReadMulti:
         escape_result = [r for r in result['results'] if r['path'] == '../../etc/passwd']
         assert len(escape_result) == 1
         assert escape_result[0]['status'] == 'denied'
+        assert escape_result[0]['failure_class'] == 'workspace_boundary_violation'
+        assert escape_result[0]['reason'].startswith('workspace_boundary_violation:')

@@ -35,6 +35,7 @@ from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
     routed_read_to_http,
+    routed_read_multi_entry_to_http,
     routed_write_to_http,
 )
 from .http_deps import get_operation_router
@@ -379,27 +380,7 @@ async def access_read_multi(
         routed = router.route_read(
             client_id, "read_preview", ReadPreviewParams(path=p, lines=req.lines)
         )
-        if routed.outcome == "success":
-            d = routed.data or {}
-            results.append({
-                "path": p,
-                "status": "success",
-                "content": d.get("content"),
-                "lines_returned": d.get("lines_returned"),
-                "total_lines": d.get("total_lines"),
-                "truncated": d.get("truncated"),
-            })
-        elif routed.outcome == "session_required":
-            results.append({"path": p, "status": "session_required", "reason": routed.reason})
-        elif routed.outcome == "denied":
-            results.append({"path": p, "status": "denied", "reason": routed.reason})
-        else:  # error
-            results.append({
-                "path": p,
-                "status": "error",
-                "reason": routed.reason,
-                "failure_class": routed.failure_class,
-            })
+        results.append(routed_read_multi_entry_to_http(routed, p))
 
     total_success = sum(1 for r in results if r["status"] == "success")
 

@@ -322,6 +322,9 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert len(data["results"]) == 1
         assert data["results"][0]["status"] == "success"
+        assert data["results"][0]["content"].startswith("Line 1")
+        assert data["results"][0]["resolved_path"].endswith("test.txt")
+        assert data["results"][0]["approval_mode"] == "auto"
         assert data["total_success"] == 1
 
     def test_access_read_multi_partial_failure(self):
@@ -339,6 +342,12 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["total_requested"] == 2
         assert data["total_success"] == 1
+        failed = [r for r in data["results"] if r["status"] != "success"][0]
+        assert failed["path"] == "nonexistent.txt"
+        assert failed["status"] == "denied"
+        assert failed["failure_class"] == "file_not_found"
+        assert failed["reason"] == "file_not_found"
+        assert failed["resolved_path"].endswith("nonexistent.txt")
 
     def test_access_tree_wrong_client_rejected(self):
         """Test that access_tree rejects unknown client."""
