@@ -58,7 +58,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **4b. Coding Invariants Check** | Mental check of Triangle-approved concept against `Coding_Invariants.md`. Gaps trigger concept adjustments in the relevant AP; FAILs that aren't fixed become operator-accepted trade-offs noted in the AP. Quality optimization, not a pre-filter. No separate gate table in the concept — the concept itself reflects the result. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
 | **4c. Governance Process Check** | Mental check of Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Gaps trigger concept adjustments in the relevant AP. Symmetric to 4b. No separate gate table in the concept. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
 | **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
-| **6. Execute** | Implementation in work packages (APs). Per AP: code → commit → next AP. | Claude (code) + Mirko (commits) | Commits on feature branch |
+| **6. Execute** | Per AP: Architect work-order → Executor implements + tests → Architect review → Mirko commit. | Executor (Codex/Claude Code) + Claude (review) + Mirko (commits) | Commits on feature branch |
 | **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
 | **8. Close** | Update docs (master.md), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
 
@@ -87,19 +87,36 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ### Roles
 
-| Role | Strength |
+| Role | Function |
 |------|----------|
-| **Claude** | Implementation, code, tests, IST analysis |
-| **ChatGPT** | Strategic design, architecture review, challenge assumptions |
-| **Gemini** | Optional additional perspective |
-| **Mirko** | Final authority, production testing, all Git commits |
+| **Claude (Chat)** | Architect/Reviewer: IST, concept, AP cuts, work-orders, Triangle authoring, review of Executor output (implementation-correctness only). Direct edits ≤30 LOC / single function / clear pattern; larger → Executor. |
+| **Executor (Codex \| Claude Code)** | Implementation (*how*) + test execution + repo-scoped data analysis. IST-first. Swappable per task. |
+| **ChatGPT** | Triangle: ARCH/CROSS concept review, challenge assumptions. |
+| **Gemini** | Triangle: additional perspective. |
+| **Mirko** | Final authority; all git commits; Architect↔Executor copy-channel; production testing. |
+
+### Architect / Executor Protocol
+
+- **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). Mirko commits.
+- **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify`. Executor never commits.
+- **Review-placement invariant:** reviewing instance ≠ implementing instance. Claude Code implements → review sits in Chat (or Codex post-review); never self-review in the same session. Mechanical refactors may skip the second eye; behaviour-risk / ARCH-CROSS may not.
+- **Full-suite gate:** Admin-PowerShell (WinError-5 temp-cleanup); Mirko's elevated run is the per-AP commit gate, executor-independent.
+- **Executor deltas:**
+
+| | Codex | Claude Code |
+|---|---|---|
+| IST | on instruction | native (Plan Mode) |
+| Commits | cannot | **can → forbid; emit commands only** |
+| Invariants | embed/paste | auto via `CLAUDE.md`→`AGENTS.md` |
+| Result | pasted back to Chat | lives in its session → bring summary + test totals to Architect |
 
 ### Research Policy
 
 | What | Who | Rule |
 |------|-----|------|
 | Web research (best practices, specs, alternatives) | Perplexity, Gemini | Claude drafts a research brief, Mirko sends it |
-| Implementation (code, tests, IST analysis) | Claude | Claude's token budget is reserved for operational work |
+| IST / reasoning / concept / Triangle authoring | Claude (Chat) | Architect token budget |
+| Implementation + heavy repo/data analysis | Executor (Codex/Claude Code) | IST-first; Architect reviews |
 | Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation |
 
 ### Git Workflow
