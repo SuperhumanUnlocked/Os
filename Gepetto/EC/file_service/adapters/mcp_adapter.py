@@ -759,6 +759,81 @@ class MCPAdapter:
         return self._routed_write_to_mcp_response(routed)
 
 
+def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
+    """Register Gepetto access tools on an existing FastMCP server."""
+
+    @mcp.tool(**_catalog_meta("access_list"))
+    def access_list(path: str) -> dict:
+        return adapter.handle_list(path)
+
+    @mcp.tool(**_catalog_meta("access_read"))
+    def access_read(path: str) -> dict:
+        return adapter.handle_read(path)
+
+    @mcp.tool(**_catalog_meta("access_read_preview"))
+    def access_read_preview(path: str, lines: int = 80) -> dict:
+        return adapter.handle_read_preview(path, lines)
+
+    @mcp.tool(**_catalog_meta("access_read_tail"))
+    def access_read_tail(path: str, lines: int = 80) -> dict:
+        return adapter.handle_read_tail(path, lines)
+
+    @mcp.tool(**_catalog_meta("access_read_range"))
+    def access_read_range(path: str, start: int, end: int) -> dict:
+        return adapter.handle_read_range(path, start, end)
+
+    @mcp.tool(**_catalog_meta("access_search_content"))
+    def access_search_content(
+        query: str,
+        path: str = ".",
+        file_pattern: str = "*",
+        max_results: int = 20,
+        context_lines: int = 2,
+    ) -> dict:
+        return adapter.handle_search_content(
+            query, path, file_pattern, max_results, context_lines
+        )
+
+    @mcp.tool(**_catalog_meta("access_read_multi"))
+    def access_read_multi(
+        paths: list[str],
+        lines: int = 80,
+    ) -> dict:
+        return adapter.handle_read_multi(paths, lines)
+
+    @mcp.tool(**_catalog_meta("access_tree"))
+    def access_tree(
+        path: str = ".",
+        max_depth: int = 3,
+        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
+    ) -> dict:
+        return adapter.handle_tree(path, max_depth, exclude_patterns)
+
+    @mcp.tool(**_catalog_meta("access_write"))
+    def access_write(path: str, content: str) -> dict:
+        return adapter.handle_write(path, content)
+
+    @mcp.tool(**_catalog_meta("access_append"))
+    def access_append(path: str, content: str) -> dict:
+        return adapter.handle_append(path, content)
+
+    @mcp.tool(**_catalog_meta("access_edit"))
+    def access_edit(
+        path: str,
+        edits: list[dict],
+        dry_run: bool = False,
+    ) -> dict:
+        return adapter.handle_edit(path, edits, dry_run)
+
+    @mcp.tool(**_catalog_meta("access_delete"))
+    def access_delete(path: str) -> dict:
+        return adapter.handle_delete(path)
+
+    @mcp.tool(**_catalog_meta("access_poll"))
+    def access_poll(request_id: str) -> dict:
+        return adapter.handle_poll(request_id)
+
+
 def main():
     """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
     # Check for client ID
@@ -784,84 +859,8 @@ def main():
     
     # Create FastMCP server
     mcp = FastMCP("Gepetto Access Service")
-    
-    # Read Tools.
-    
-    @mcp.tool(**_catalog_meta("access_list"))
-    def access_list(path: str) -> dict:
-        return adapter.handle_list(path)
-    
-    @mcp.tool(**_catalog_meta("access_read"))
-    def access_read(path: str) -> dict:
-        return adapter.handle_read(path)
-    
-    @mcp.tool(**_catalog_meta("access_read_preview"))
-    def access_read_preview(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_preview(path, lines)
-    
-    @mcp.tool(**_catalog_meta("access_read_tail"))
-    def access_read_tail(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_tail(path, lines)
-    
-    @mcp.tool(**_catalog_meta("access_read_range"))
-    def access_read_range(path: str, start: int, end: int) -> dict:
-        return adapter.handle_read_range(path, start, end)
-    
-    @mcp.tool(**_catalog_meta("access_search_content"))
-    def access_search_content(
-        query: str,
-        path: str = ".",
-        file_pattern: str = "*",
-        max_results: int = 20,
-        context_lines: int = 2,
-    ) -> dict:
-        return adapter.handle_search_content(
-            query, path, file_pattern, max_results, context_lines
-        )
-    
-    @mcp.tool(**_catalog_meta("access_read_multi"))
-    def access_read_multi(
-        paths: list[str],
-        lines: int = 80,
-    ) -> dict:
-        return adapter.handle_read_multi(paths, lines)
-    
-    @mcp.tool(**_catalog_meta("access_tree"))
-    def access_tree(
-        path: str = ".",
-        max_depth: int = 3,
-        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
-    ) -> dict:
-        return adapter.handle_tree(path, max_depth, exclude_patterns)
-    
-    # Write Tools.
-    
-    @mcp.tool(**_catalog_meta("access_write"))
-    def access_write(path: str, content: str) -> dict:
-        return adapter.handle_write(path, content)
-    
-    @mcp.tool(**_catalog_meta("access_append"))
-    def access_append(path: str, content: str) -> dict:
-        return adapter.handle_append(path, content)
-    
-    @mcp.tool(**_catalog_meta("access_edit"))
-    def access_edit(
-        path: str,
-        edits: list[dict],
-        dry_run: bool = False,
-    ) -> dict:
-        return adapter.handle_edit(path, edits, dry_run)
-    
-    @mcp.tool(**_catalog_meta("access_delete"))
-    def access_delete(path: str) -> dict:
-        return adapter.handle_delete(path)
-    
-    # Poll Tool.
-    
-    @mcp.tool(**_catalog_meta("access_poll"))
-    def access_poll(request_id: str) -> dict:
-        return adapter.handle_poll(request_id)
-    
+    register_tools(mcp, adapter)
+
     # Run server
     mcp.run()
 
