@@ -78,6 +78,15 @@ EXPECTED_OPS_HTTP_ROUTES = {
     ("POST", "/ops/pending/{request_id}/reject"),
 }
 
+# AP-9 (B1): the requester-own-poll capability (`pending_poll_own`, the MCP
+# `access_poll` tool) is realized on HTTP by these two Ops GET bindings. They
+# live inside EXPECTED_OPS_HTTP_ROUTES (they ARE ops routes) but are carved out
+# of the operator-only remainder.
+REQUESTER_POLL_HTTP_BINDINGS = {
+    ("GET", "/ops/sessions/self/poll"),
+    ("GET", "/ops/pending/{request_id}"),
+}
+
 META_TOOLS = {"access_poll"}
 TOOL_ACTIONS = {
     "access_edit": {"edit", "edit_dry_run"},
@@ -181,6 +190,33 @@ def test_ops_http_surface_is_explicit_and_catalog_disjoint() -> None:
 
     assert ops_routes == EXPECTED_OPS_HTTP_ROUTES
     assert ops_paths.isdisjoint(catalog_paths)
+
+
+def test_requester_poll_capability_named_and_bound() -> None:
+    # AP-9 (B1): access_poll carries the documented contract-name +
+    # HTTP transport bindings for the requester-own-poll capability.
+    poll = CATALOG["access_poll"]
+    assert poll["contract_name"] == "pending_poll_own"
+    assert set(poll["http_bindings"]) == REQUESTER_POLL_HTTP_BINDINGS
+
+    # http_endpoint stays None — the bindings are NOT a 1:1 fileops route
+    # (the fileops-route parity test depends on this).
+    assert poll["http_endpoint"] is None
+    assert poll["http_method"] is None
+
+    # The two bindings are realized by the live ops routers.
+    live_ops_routes = (
+        _route_inventory(ops_clients_router)
+        | _route_inventory(ops_sessions_router)
+        | _route_inventory(ops_pending_router)
+    )
+    assert REQUESTER_POLL_HTTP_BINDINGS <= live_ops_routes
+
+    # Carve-out: the bindings are part of the ops surface yet disjoint from the
+    # operator-only remainder of EXPECTED_OPS_HTTP_ROUTES.
+    assert REQUESTER_POLL_HTTP_BINDINGS <= EXPECTED_OPS_HTTP_ROUTES
+    operator_only = EXPECTED_OPS_HTTP_ROUTES - REQUESTER_POLL_HTTP_BINDINGS
+    assert REQUESTER_POLL_HTTP_BINDINGS.isdisjoint(operator_only)
 
 
 def test_operation_manifest_catalog_and_registry_cover_same_actions() -> None:

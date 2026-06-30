@@ -244,6 +244,18 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "channels": (MCP,),
         "http_endpoint": None,
         "http_method": None,
+        # AP-9 (B1): access_poll is the single MCP tool for the requester-own-
+        # poll capability `pending_poll_own`. It has no 1:1 fileops route, so
+        # http_endpoint stays None (the fileops-route parity test depends on
+        # that); HTTP realizes the SAME capability via the two Ops GET bindings
+        # below. These name the capability + record its HTTP transport as
+        # catalog SSoT data the parity manifest consumes — not a route, wire,
+        # or exposure change.
+        "contract_name": "pending_poll_own",
+        "http_bindings": (
+            ("GET", "/ops/sessions/self/poll"),
+            ("GET", "/ops/pending/{request_id}"),
+        ),
         "governance_fields": ["client_id"],
         "worker_description": None,
         "parameters": {
