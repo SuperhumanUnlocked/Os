@@ -1,0 +1,96 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Wire Result Renderers - Routed Read/Poll Mapping"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Flow.WireRenderers"
+# FilePath: "Gepetto/M2/flow/wire_renderers.py"
+# Layer: "Orchestration"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Stabilizing"
+# Status: "Active"
+# Summary: >
+#   Lossless mapping from routed read/poll DTOs into neutral WireResult
+#   DTOs. Not wired to adapters in this AP.
+# DocID: "bl069-wire-renderers-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Flow.RoutedResults"
+#   - "Gepetto.M2.Flow.WireResult"
+# DependsOn: []
+# ---
+
+"""Routed read/poll to neutral WireResult mapping."""
+
+from __future__ import annotations
+
+from typing import Any, get_args
+
+from Gepetto.M2.flow.routed_results import RoutedPollResult, RoutedReadResult
+from Gepetto.M2.flow.wire_result import Issue, WireOutcome, WireResult
+
+
+_WIRE_OUTCOMES = frozenset(get_args(WireOutcome))
+
+
+def read_to_wire(result: RoutedReadResult) -> WireResult:
+    """Map a routed read result to the neutral wire DTO."""
+    return _routed_to_wire(result)
+
+
+def poll_to_wire(result: RoutedPollResult) -> WireResult:
+    """Map a routed poll result to the neutral wire DTO."""
+    return _routed_to_wire(result)
+
+
+def _routed_to_wire(result: RoutedReadResult | RoutedPollResult) -> WireResult:
+    if result.outcome not in _WIRE_OUTCOMES:
+        raise ValueError(f"Unsupported routed outcome: {result.outcome}")
+
+    issue = _issue_for(result)
+    meta = _meta_for(result, issue)
+
+    return WireResult(
+        outcome=result.outcome,
+        data=result.data,
+        issue=issue,
+        signals=(),
+        diagnostics=result.diagnostics,
+        meta=meta,
+    )
+
+
+def _issue_for(result: RoutedReadResult | RoutedPollResult) -> Issue | None:
+    if result.outcome not in {"error", "denied"}:
+        return None
+
+    issue_value = result.failure_class or result.reason
+    if issue_value is None:
+        if result.outcome == "error":
+            raise ValueError("error result requires failure_class or reason")
+        return None
+
+    # AP-6 maps this to the canonical family-prefixed code.
+    code = result.failure_class or result.reason
+    category = result.failure_class or result.reason
+    message = result.reason or str(result.failure_class).replace("_", " ")
+    return Issue(
+        code=str(code),
+        category=str(category),
+        message=message,
+    )
+
+
+def _meta_for(
+    result: RoutedReadResult | RoutedPollResult,
+    issue: Issue | None,
+) -> dict[str, Any]:
+    meta = dict(result.meta)
+    if result.reason is not None and issue is None:
+        if "reason" in meta and meta["reason"] != result.reason:
+            meta["routed_reason"] = result.reason
+        else:
+            meta["reason"] = result.reason
+    return meta
