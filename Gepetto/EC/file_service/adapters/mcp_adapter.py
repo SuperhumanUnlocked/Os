@@ -45,6 +45,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
+from .. import bounds as BOUNDS
 from ..access_service import AccessService
 from ..file_ops import EditOperation
 
@@ -88,6 +89,22 @@ _DESTRUCTIVE_ANNOTATION = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True,
     idempotentHint=False, openWorldHint=False,
 )
+
+
+def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+    low, high = bounds
+    return {
+        "status": "error",
+        "message": f"{name} must be between {low} and {high}; got {value}",
+    }
+
+
+def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+    low, high = bounds
+    return {
+        "status": "error",
+        "message": f"{name} length must be between {low} and {high}; got {value}",
+    }
 
 
 def _annotations_for(hint: str) -> ToolAnnotations:
@@ -598,12 +615,18 @@ class MCPAdapter:
 
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
+        low, high = BOUNDS.LINES
+        if lines < low or lines > high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         params = ReadPreviewParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_preview", params)
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
+        low, high = BOUNDS.LINES
+        if lines < low or lines > high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         params = ReadTailParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_tail", params)
         return self._routed_read_to_mcp_response(routed, "read_tail", params)
@@ -618,6 +641,12 @@ class MCPAdapter:
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
+        mr_low, mr_high = BOUNDS.MAX_RESULTS
+        if max_results < mr_low or max_results > mr_high:
+            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
+        cl_low, cl_high = BOUNDS.CONTEXT_LINES
+        if context_lines < cl_low or context_lines > cl_high:
+            return _bound_error("context_lines", context_lines, BOUNDS.CONTEXT_LINES)
         params = SearchContentParams(
             path=path,
             query=query,
@@ -638,6 +667,12 @@ class MCPAdapter:
         only owns multi-path aggregation semantics (partial-failure,
         total counts).
         """
+        pl_low, pl_high = BOUNDS.PATHS_LEN
+        if len(paths) < pl_low or len(paths) > pl_high:
+            return _len_bound_error("paths", len(paths), BOUNDS.PATHS_LEN)
+        ln_low, ln_high = BOUNDS.LINES
+        if lines < ln_low or lines > ln_high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         results = []
         for p in paths:
             params = ReadPreviewParams(path=p, lines=lines)
@@ -661,6 +696,9 @@ class MCPAdapter:
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
+        md_low, md_high = BOUNDS.MAX_DEPTH
+        if max_depth < md_low or max_depth > md_high:
+            return _bound_error("max_depth", max_depth, BOUNDS.MAX_DEPTH)
         # Preserve the caller's intent: None means "use file_ops default
         # excludes" (__pycache__, .git, etc.), empty list means "no
         # excludes". TreeParams.exclude_patterns carries the same

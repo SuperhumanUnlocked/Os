@@ -81,15 +81,16 @@ class TestMCPReadMulti:
         assert r['lines_returned'] == 1
 
     def test_read_multi_empty_list(self, mcp_adapter):
-        """Empty paths list returns success with empty results."""
+        """Empty paths list is rejected by the per-call paths bound (PATHS_LEN
+        lower bound is 1), symmetric with the HTTP ReadMultiRequest min_length.
+        Rejection happens at the adapter boundary, before any routing.
+        """
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi([])
 
-        assert result['status'] == 'success'
-        assert result['total_requested'] == 0
-        assert result['total_success'] == 0
-        assert result['results'] == []
+        assert result['status'] == 'error'
+        assert 'paths' in result['message']
 
     @patch('time.sleep')
     def test_read_multi_session_required(self, mock_sleep, mcp_adapter):

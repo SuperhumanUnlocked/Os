@@ -39,6 +39,7 @@ from .http_common import (
     routed_write_to_http,
 )
 from .http_deps import get_operation_router
+from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
 from Gepetto.M2.flow.operation_params import (
     ListParams,
@@ -73,7 +74,7 @@ class ListRequest(BaseModel):
 class ReadRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
-    lines: int = 80
+    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
 
 class ReadRangeRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
@@ -111,7 +112,9 @@ class DeleteRequest(BaseModel):
 class TreeRequest(BaseModel):
     client_id: Optional[str] = None
     path: str = "."
-    max_depth: int = Field(default=3, ge=0, le=10)
+    max_depth: int = Field(
+        default=3, ge=BOUNDS.MAX_DEPTH[0], le=BOUNDS.MAX_DEPTH[1]
+    )
     exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"]
 
 
@@ -120,14 +123,20 @@ class SearchContentRequest(BaseModel):
     query: str = Field(..., min_length=1)
     path: str = "."
     file_pattern: str = "*"
-    max_results: int = Field(default=20, ge=1, le=100)
-    context_lines: int = Field(default=2, ge=0, le=10)
+    max_results: int = Field(
+        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+    )
+    context_lines: int = Field(
+        default=2, ge=BOUNDS.CONTEXT_LINES[0], le=BOUNDS.CONTEXT_LINES[1]
+    )
 
 
 class ReadMultiRequest(BaseModel):
     client_id: Optional[str] = None
-    paths: list[str] = Field(..., min_length=1, max_length=50)
-    lines: int = Field(default=80, ge=1, le=500)
+    paths: list[str] = Field(
+        ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
+    )
+    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
 
 
 # ============================================
