@@ -21,10 +21,24 @@
 
 These values are source constants for HTTP/MCP adapter input rejection.
 They are not governed read-volume limits and do not enforce file output size.
+
+DEFAULT_BYTE_CEILING is the one exception: a file_ops read-output safety cap
+(not an adapter input bound). It closes the OOM window left by the historical
+``ClientLimits.max_bytes == 0`` "unlimited" semantic — file_ops substitutes
+this ceiling wherever max_bytes is 0. Env-overridable via
+GEPETTO_READ_BYTE_CEILING; file_ops reads it as a module attribute at call
+time, so the env override (and test monkeypatch) take effect.
 """
+
+import os
 
 MAX_DEPTH: tuple[int, int] = (0, 10)
 MAX_RESULTS: tuple[int, int] = (1, 100)
 CONTEXT_LINES: tuple[int, int] = (0, 10)
 PATHS_LEN: tuple[int, int] = (1, 50)
 LINES: tuple[int, int] = (1, 500)
+
+# Default hard byte ceiling for file reads: 32 MiB.
+DEFAULT_BYTE_CEILING: int = int(
+    os.environ.get("GEPETTO_READ_BYTE_CEILING", 32 * 1024 * 1024)
+)
