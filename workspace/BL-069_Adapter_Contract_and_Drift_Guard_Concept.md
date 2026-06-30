@@ -105,8 +105,8 @@ The drift lives at the render boundary, not in the router (which already supplie
 ### 3.3 Limit frame — BoundSource, visible overridable defaults
 - **No adapter-local hardcoded limits.** All bounds from a named **BoundSource** — a **stdlib-only leaf `EC/file_service/bounds.py`** (AP-0/T4: separate from `file_ops`; source ≠ enforcement; no cycle). The contract names which bounds apply; the seam supplies the value.
 - **Defaults allowed iff** visible, documented, test-covered, override-ready (config/env now; control-DB later). No control DB, no per-model logic, no DB migration here (σ-Pivot; BL-062 boundary).
-- **Interim safety default (Option 2):** a visible, overridable safety default (byte ceiling) for clients lacking a value → closes the OOM window. **MCP/Claude carries an explicit `unlimited` entry with rationale** — unbounded as visible data, never a silent `0`.
-- **Boundary validation stays at the adapter** but **contract-sourced**: per-field Pydantic constraints evaluate at import time, so contract-sourced bounds need runtime validators (`model_validator(mode="before")`/`BeforeValidator`), not field constants.
+- **Safety default (uniform high ceiling):** the BoundSource supplies a single, visible, config/env-overridable **high byte ceiling**; `file_ops` substitutes it wherever `max_bytes` is `0` (the old `0=unlimited`) → closes the OOM window. High enough to never truncate a legitimate read, low enough to prevent runaway. **No per-client `unlimited` marker** — a uniform ceiling needs no per-client branching (raise the ceiling via config if ever required); the systematic stays intact.
+- **Boundary validation stays at the adapter** but **contract-sourced**: sanity bounds are sourced from `bounds.py` as import-time constants (no runtime-override consumer; AP-8a). Runtime/override-ready validators are reserved for where an operator genuinely sets a value (the governed ceiling, config/env).
 - **Truncation/skips surface as `signals`** (§2), symmetric across adapters — the transparency the future context manager consumes.
 
 ### 3.4 Audit suppression — stable container, three modes
@@ -175,14 +175,15 @@ NEW `M2/flow/wire_renderers.py` + WireResult/Issue/Signal DTOs; NEW `EC/file_ser
 | AP-3 | Raw `Routed*`/`OperationResult` → WireResult mapping for read/poll — close the T5 wire-losses (no router behaviour change). | full suite |
 | AP-4 | HTTP + MCP hull → `WireResult` → **SurfaceProjection**: fix the three losses — HTTP poll-error `reason`/`data`/`meta`/`diagnostics` drop, MCP read-error `reason→message` rename, MCP session-handoff dropping the original read `reason`/`diagnostics`. Behaviour-neutral otherwise: status codes **and** diagnostics presence unchanged. | full suite |
 | AP-5 | `read_multi` per-path via the same single-read projection (A2). | full suite |
-| AP-8 | BoundSource (`bounds.py`) + contract-sourced runtime validators; boundary validation retained; `file_ops` backstop; Option-2 safety default + explicit MCP `unlimited` — closes the `max_bytes=0` OOM window. (Truncation/skips-as-signals → AP-6 block, not here.) | full suite |
+| AP-8a | Per-call sanity bounds → `bounds.py` (stdlib-only leaf); HTTP sources its constraints from it (import-time constants), MCP applies the same bounds symmetrically (A3). No governed-volume change. | full suite |
+| AP-8b | OOM safety: `bounds.py` high byte ceiling; `file_ops` substitutes it for `max_bytes==0` (replaces `0=unlimited`), config/env-overridable, uniform — no per-client marker. (Truncation/skips-as-signals → AP-6, not here.) | full suite |
 | AP-7 | Audit-suppression three modes on `WireResult` + **diagnostics/meta relocation to operator/debug only**; server-ENV debug. (Relocation lives here with the switch — no AP-4 regression window.) | full suite |
 | AP-9 | Requester-poll contract-name (`pending_poll_own`); no new route (A1). | full suite |
 | AP-10 | Header/comment drift cleanup (factual `DependsOn`/summary only — Comment Rule). | full suite |
 | AP-6 | issue-family taxonomy + mapping table **and** signals-surfacing (truncation/skips/observations). **RE-GATE at entry:** the external `status` body carries no `issue.code`-family field nor a `signals` array; surfacing either externally needs a consumer (worker `decode_tool_failure` migration / a field nobody reads today) — same σ-question as the rejected flip. Likely a follow-up BL, not forced into BL-069; decide at entry. | full suite |
 | AP-last | Docs (master.md §6, fact sheets); live smoke — read/poll/session error cases, default vs debug suppression, bound enforcement, `pending_poll_own`; persist parity map; register follow-ups. | full suite + live smoke |
 
-**Execution order = row order** (AP-IDs are content labels, no longer ascending after the Option-A resequence): AP-4 → AP-5 (losses, back-to-back) → AP-8 (OOM safety) → AP-7 (suppression + diagnostics relocation) → AP-9/AP-10 (low-risk cleanup) → AP-6 (taxonomy/signals — re-gate, likely defer) → AP-last. Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Code work delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
+**Execution order = row order** (AP-IDs are content labels, no longer ascending after the Option-A resequence): AP-4 → AP-5 (losses, back-to-back) → AP-8a/AP-8b (sanity bounds + OOM ceiling) → AP-7 (suppression + diagnostics relocation) → AP-9/AP-10 (low-risk cleanup) → AP-6 (taxonomy/signals — re-gate, likely defer) → AP-last. Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Code work delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
 
 ---
 
