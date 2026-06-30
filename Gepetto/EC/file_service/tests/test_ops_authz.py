@@ -461,6 +461,26 @@ class TestRoutedPollToHttp:
             _poll_stub("error", failure_class="operation_failed"))
         assert status == 500
 
+    def test_error_carries_reason_data_meta_and_diagnostics(self):
+        status, body = routed_poll_to_http(
+            _poll_stub(
+                "error",
+                failure_class="operation_failed",
+                reason="executor_failed",
+                data={"attempt": 2},
+                meta={"request_id": "req-1"},
+                diagnostics={"client_id": "external_1"},
+            )
+        )
+
+        assert status == 500
+        assert body["outcome"] == "error"
+        assert body["failure_class"] == "operation_failed"
+        assert body["reason"] == "executor_failed"
+        assert body["data"] == {"attempt": 2}
+        assert body["meta"] == {"request_id": "req-1"}
+        assert body["client_id"] == "external_1"
+
 
 class TestOpsSessionsSelfPoll:
     """GET /ops/sessions/self/poll -- the worker-self exception to the otherwise

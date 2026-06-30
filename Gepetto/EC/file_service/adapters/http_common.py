@@ -29,9 +29,16 @@ imports between adapter and endpoint modules.
 from fastapi import Request
 from typing import TYPE_CHECKING, Optional
 
+from Gepetto.M2.flow.surface_projection import project_poll_body, project_status_body
+from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
+
 if TYPE_CHECKING:
     from Gepetto.M2.flow.operation_result import OperationResult
-    from Gepetto.M2.flow.routed_results import RoutedReadResult, RoutedWriteResult
+    from Gepetto.M2.flow.routed_results import (
+        RoutedPollResult,
+        RoutedReadResult,
+        RoutedWriteResult,
+    )
 
 
 def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[Optional[str], Optional[dict]]:
@@ -173,29 +180,17 @@ def routed_read_to_http(routed: 'RoutedReadResult') -> tuple[int, dict]:
       - error              → shared failure-class mapper
     """
     outcome = routed.outcome
+    wire = read_to_wire(routed)
+    body = project_status_body(wire)
     if outcome == "success":
-        body: dict = {"status": "success"}
-        body.update(routed.data or {})
-        body.update(routed.diagnostics or {})
         return 200, body
     if outcome == "denied":
-        body = {"status": "denied"}
-        if routed.failure_class is not None:
-            body["failure_class"] = routed.failure_class
-        if routed.reason is not None:
-            body["reason"] = routed.reason
-        body.update(routed.diagnostics or {})
         return 403, body
     if outcome == "session_required":
-        body = {"status": "session_required"}
-        if routed.reason is not None:
-            body["reason"] = routed.reason
-        if routed.meta:
-            body["meta"] = dict(routed.meta)
-        body.update(routed.diagnostics or {})
         return 202, body
     # outcome == "error"
-    return _routed_error_to_http(routed)
+    status_code = _ROUTED_ERROR_STATUS.get(routed.failure_class, 500)
+    return status_code, body
 
 
 def routed_write_to_http(routed: 'RoutedWriteResult') -> tuple[int, dict]:
@@ -254,20 +249,11 @@ def routed_poll_to_http(routed: 'RoutedPollResult') -> tuple[int, dict]:
     (Anti-IDOR), s1_unavailable -> 503 (transient), anything else -> 500.
     """
     outcome = routed.outcome
+    wire = poll_to_wire(routed)
+    body = project_poll_body(wire)
     if outcome == "error":
         status_code = _POLL_ERROR_STATUS.get(routed.failure_class, 500)
-        err_body: dict = {"outcome": "error"}
-        if routed.failure_class is not None:
-            err_body["failure_class"] = routed.failure_class
-        return status_code, err_body
-    body: dict = {"outcome": outcome}
-    if routed.reason is not None:
-        body["reason"] = routed.reason
-    if routed.meta:
-        body["meta"] = dict(routed.meta)
-    if routed.data is not None:
-        body["data"] = routed.data
-    body.update(routed.diagnostics or {})
+        return status_code, body
     return 200, body
 
 

@@ -71,6 +71,8 @@ from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
 )
+from Gepetto.M2.flow.surface_projection import project_status_body
+from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
 
 # MCP tool metadata projects from the tool catalog -- the single source
@@ -250,7 +252,7 @@ class MCPAdapter:
         if routed.outcome == "denied":
             return self._build_denied_response(routed)
         if routed.outcome == "session_required":
-            return self._handle_session_required(action, params)
+            return self._handle_session_required(action, params, routed)
         # outcome == "error"
         return self._build_error_response(routed)
 
@@ -261,10 +263,9 @@ class MCPAdapter:
         session-poll terminal-denied branch: status, optional reason, then
         diagnostics flattened on top.
         """
+        if isinstance(routed, RoutedReadResult):
+            return project_status_body(read_to_wire(routed))
         response: dict = {"status": "denied"}
-        # getattr, not routed.failure_class: this renderer is shared across read,
-        # write, and poll-denied; only read carries failure_class, and a future
-        # divergent frozen Result type must not AttributeError here.
         failure_class = getattr(routed, "failure_class", None)
         if failure_class is not None:
             response["failure_class"] = failure_class
@@ -291,15 +292,18 @@ class MCPAdapter:
         a no-op there. Skipped when data already provides path or
         params has no path attribute (e.g. ReadMultiParams or none).
         """
-        response: dict = {"status": "success"}
-        response.update(routed.data or {})
+        if isinstance(routed, RoutedReadResult):
+            response: dict = project_status_body(read_to_wire(routed))
+        else:
+            response = {"status": "success"}
+            response.update(routed.data or {})
+            response.update(routed.diagnostics or {})
         if (
             params is not None
             and "path" not in response
             and hasattr(params, "path")
         ):
             response["path"] = params.path
-        response.update(routed.diagnostics or {})
         return response
 
     def _build_error_response(self, routed) -> dict:
@@ -308,11 +312,14 @@ class MCPAdapter:
         Shared by read + write paths. failure_class is surfaced on the wire
         for debugging (e.g. s1_unavailable end-to-end).
         """
-        response: dict = {
-            "status": "error",
-            "message": routed.reason or routed.failure_class or "operation_failed",
-            "failure_class": routed.failure_class,
-        }
+        if isinstance(routed, RoutedReadResult):
+            return project_status_body(read_to_wire(routed))
+        response: dict = {"status": "error"}
+        if routed.failure_class is not None:
+            response["failure_class"] = routed.failure_class
+        response["reason"] = (
+            routed.reason or routed.failure_class or "operation_failed"
+        )
         response.update(routed.diagnostics or {})
         return response
 
@@ -387,12 +394,9 @@ class MCPAdapter:
                 **(routed.diagnostics or {}),
             }
         if poll.outcome == "error":
-            return {
-                "status": "error",
-                "failure_class": poll.failure_class,
-                "message": poll.reason or poll.failure_class or "operation_failed",
-                **(routed.diagnostics or {}),
-            }
+            response = project_status_body(poll_to_wire(poll))
+            response.update(routed.diagnostics or {})
+            return response
 
         # Still pending after fast-path timeout — consumer takes over.
         return self._build_pending_response(routed)
@@ -432,6 +436,7 @@ class MCPAdapter:
         self,
         action: str,
         params: ReadParams,
+        original: RoutedReadResult,
     ) -> dict:
         """Drive the read-side fast-path polling for session_required.
 
@@ -470,24 +475,22 @@ class MCPAdapter:
             routed = self.router.route_read(self.client_id, action, params)
             return self._routed_read_to_mcp_response(routed, action, params)
         if poll.outcome == "denied":
-            return {
-                "status": "denied",
-                "reason": poll.reason,
-            }
+            response = project_status_body(poll_to_wire(poll))
+            self._merge_original_read_context(response, original)
+            return response
         if poll.outcome == "error":
-            return {
-                "status": "error",
-                "failure_class": poll.failure_class,
-                "message": poll.reason or poll.failure_class or "operation_failed",
-            }
+            response = project_status_body(poll_to_wire(poll))
+            self._merge_original_read_context(response, original)
+            return response
 
         # Still pending after fast-path timeout — consumer takes over.
-        return self._build_session_required_response(poll, request_id)
+        return self._build_session_required_response(poll, request_id, original)
 
     def _build_session_required_response(
         self,
         poll: RoutedPollResult,
         request_id: str,
+        original: RoutedReadResult | None = None,
     ) -> dict:
         """Compose a read-side session_required response for consumer-poll.
 
@@ -501,17 +504,32 @@ class MCPAdapter:
         Any meta payload from route_poll (e.g. requested_at, reason
         from the underlying session-request store) is preserved.
         """
-        meta: dict = dict(poll.meta or {})
+        if original is not None:
+            body = project_status_body(read_to_wire(original))
+            meta: dict = dict(body.get("meta") or {})
+        else:
+            body = {"status": "session_required"}
+            meta = {}
+        meta.update(poll.meta or {})
         meta.update({
             "request_id": request_id,
             "request_kind": "read_session",
             "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
             "poll_tool": "access_poll",
         })
-        return {
-            "status": "session_required",
-            "meta": meta,
-        }
+        body["meta"] = meta
+        return body
+
+    def _merge_original_read_context(
+        self,
+        response: dict,
+        original: RoutedReadResult,
+    ) -> None:
+        response.update(original.diagnostics or {})
+        if original.reason is not None and response.get("reason") != original.reason:
+            meta = dict(response.get("meta") or {})
+            meta["original_reason"] = original.reason
+            response["meta"] = meta
 
     # Consumer Poll Entry — access_poll tool implementation.
 
@@ -541,59 +559,28 @@ class MCPAdapter:
                                     (ownership_violation is the typical case)
         """
         poll = self.router.route_poll(self.client_id, request_id)
+        response = project_status_body(poll_to_wire(poll))
 
-        if poll.outcome == "approved":
-            return {
-                "status": "approved",
-                "meta": dict(poll.meta or {}),
-            }
         if poll.outcome == "session_required":
-            return {
-                "status": "session_required",
-                "meta": {
-                    **(poll.meta or {}),
-                    "request_id": request_id,
-                    "request_kind": "read_session",
-                    "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
-                    "poll_tool": "access_poll",
-                },
-            }
-        if poll.outcome == "pending_confirmation":
-            return {
-                "status": "pending_confirmation",
-                "meta": {
-                    **(poll.meta or {}),
-                    "request_id": request_id,
-                    "request_kind": "write_operation",
-                    "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
-                    "poll_tool": "access_poll",
-                },
-            }
-        if poll.outcome == "denied":
-            return {
-                "status": "denied",
-                "reason": poll.reason,
-            }
-        if poll.outcome == "rejected":
-            return {
-                "status": "rejected",
-                "reason": poll.reason,
-            }
-        if poll.outcome == "expired":
-            return {
-                "status": "expired",
-            }
-        if poll.outcome == "success":
-            return {
-                "status": "success",
-                **(poll.data or {}),
-            }
-        # outcome == "error" (ownership_violation, hub_unavailable, ...)
-        return {
-            "status": "error",
-            "failure_class": poll.failure_class,
-            "message": poll.reason or poll.failure_class or "operation_failed",
-        }
+            meta = dict(response.get("meta") or {})
+            meta.update({
+                "request_id": request_id,
+                "request_kind": "read_session",
+                "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+                "poll_tool": "access_poll",
+            })
+            response["meta"] = meta
+        elif poll.outcome == "pending_confirmation":
+            meta = dict(response.get("meta") or {})
+            meta.update({
+                "request_id": request_id,
+                "request_kind": "write_operation",
+                "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+                "poll_tool": "access_poll",
+            })
+            response["meta"] = meta
+
+        return response
     
     # Read Operations.
     

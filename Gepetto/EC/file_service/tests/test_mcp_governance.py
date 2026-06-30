@@ -224,7 +224,7 @@ class TestMCPPolling:
           - rejected             : status + reason
           - expired              : status
           - success              : status + flattened OperationResult data
-          - error                : status + failure_class + message
+          - error                : status + failure_class + reason
         """
         mcp_adapter.router = MagicMock()
 
@@ -297,7 +297,7 @@ class TestMCPPolling:
         assert result['outcome'] == 'executed'
         assert result['request_id'] == 'req_done'
 
-        # error → status + failure_class + message fallback
+        # error → status + failure_class + reason fallback
         mcp_adapter.router.route_poll.return_value = RoutedPollResult(
             outcome="error",
             failure_class="ownership_violation",
@@ -305,8 +305,56 @@ class TestMCPPolling:
         result = mcp_adapter.handle_poll("req_foreign")
         assert result['status'] == 'error'
         assert result['failure_class'] == 'ownership_violation'
-        # message falls back to failure_class when no reason is set.
-        assert result['message'] == 'ownership_violation'
+        # reason falls back to failure_class when no reason is set.
+        assert result['reason'] == 'ownership violation'
+        assert 'message' not in result
+
+    def test_handle_poll_error_carries_reason_without_message(self, mcp_adapter):
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="error",
+            failure_class="operation_failed",
+            reason="executor_failed",
+            diagnostics={"client_id": "external_1"},
+            meta={"request_id": "req-1"},
+        )
+
+        result = mcp_adapter.handle_poll("req-1")
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == "operation_failed"
+        assert result["reason"] == "executor_failed"
+        assert result["client_id"] == "external_1"
+        assert result["meta"] == {"request_id": "req-1"}
+        assert "message" not in result
+
+    def test_session_required_handoff_preserves_original_read_context(
+        self, mcp_adapter,
+    ):
+        mcp_adapter._fast_path_poll = Mock(return_value=RoutedPollResult(
+            outcome="session_required",
+            meta={"requested_at": "t0"},
+        ))
+        original = RoutedReadResult(
+            outcome="session_required",
+            reason="no_active_session_pending_approval",
+            diagnostics={"client_id": "external_1", "approval_mode": "session"},
+            meta={"request_created": True},
+        )
+
+        result = mcp_adapter._handle_session_required(
+            "list", MagicMock(), original,
+        )
+
+        assert result["status"] == "session_required"
+        assert result["reason"] == "no_active_session_pending_approval"
+        assert result["client_id"] == "external_1"
+        assert result["approval_mode"] == "session"
+        assert result["meta"]["request_created"] is True
+        assert result["meta"]["requested_at"] == "t0"
+        assert result["meta"]["request_id"] == "session:external_1"
+        assert result["meta"]["request_kind"] == "read_session"
+        assert result["meta"]["poll_tool"] == "access_poll"
 
     @patch('time.sleep')
     def test_fast_path_resolves_within_window_returns_success(
@@ -792,8 +840,9 @@ class TestMCPWireMapping:
 
         assert response["status"] == "error"
         assert response["failure_class"] == "s1_unavailable"
-        # Message falls back to failure_class when no reason is set.
-        assert response["message"] == "s1_unavailable"
+        # reason replaces the old MCP-only message rename.
+        assert response["reason"] == "s1 unavailable"
+        assert "message" not in response
         assert response["resolved_path"] == "/abs/x"
 
     def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
@@ -887,7 +936,8 @@ class TestMCPWireMapping:
 
         assert response["status"] == "error"
         assert response["failure_class"] == "s1_unavailable"
-        assert response["message"] == "s1_unavailable"
+        assert response["reason"] == "s1_unavailable"
+        assert "message" not in response
         assert response["resolved_path"] == "/abs/x"
 
 
@@ -929,9 +979,9 @@ class TestF3AccessServiceFailureSmoke:
 
         assert result["status"] == "error"
         assert result["failure_class"] == "s1_unavailable"
-        # Message falls back to failure_class when the router supplies
-        # no reason (matches _build_error_response behaviour).
-        assert result["message"] == "s1_unavailable"
+        # reason replaces the old MCP-only message rename.
+        assert result["reason"] == "s1 unavailable"
+        assert "message" not in result
         # check_access was hit exactly once; file_ops was not hit at all.
         assert mcp_adapter.access_service.check_access.call_count == 1
         mcp_adapter.file_ops.read_preview.assert_not_called()
@@ -983,7 +1033,8 @@ class TestF3AccessServiceFailureSmoke:
 
         assert result["status"] == "error"
         assert result["failure_class"] == "s1_unavailable"
-        assert result["message"] == "s1_unavailable"
+        assert result["reason"] == "s1_unavailable"
+        assert "message" not in result
         assert mcp_adapter.access_service.check_access.call_count == 1
         mcp_adapter.file_ops.write_file.assert_not_called()
         mcp_adapter.file_ops.append_file.assert_not_called()

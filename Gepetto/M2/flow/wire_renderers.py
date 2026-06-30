@@ -66,6 +66,9 @@ def _issue_for(result: RoutedReadResult | RoutedPollResult) -> Issue | None:
     if result.outcome not in {"error", "denied"}:
         return None
 
+    if result.outcome == "denied" and result.failure_class is None:
+        return None
+
     issue_value = result.failure_class or result.reason
     if issue_value is None:
         if result.outcome == "error":
@@ -87,7 +90,7 @@ def _meta_for(
     result: RoutedReadResult | RoutedPollResult,
     issue: Issue | None,
 ) -> dict[str, Any]:
-    meta = dict(result.meta)
+    meta = dict(result.meta or {})
     if result.reason is not None and issue is None:
         if "reason" in meta and meta["reason"] != result.reason:
             meta["routed_reason"] = result.reason

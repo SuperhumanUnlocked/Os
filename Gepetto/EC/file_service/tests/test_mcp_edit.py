@@ -273,7 +273,8 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert 'too large' in result['message'].lower()
+        assert 'too large' in result['reason'].lower()
+        assert 'message' not in result
 
     def test_edit_binary_file(self, mcp_adapter, temp_workspace):
         """Binary file (null bytes present) rejected with 'binary' error."""
@@ -288,7 +289,8 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert 'binary' in result['message'].lower()
+        assert 'binary' in result['reason'].lower()
+        assert 'message' not in result
 
 
 class TestEditGovernance:

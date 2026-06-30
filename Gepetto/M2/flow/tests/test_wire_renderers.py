@@ -37,7 +37,6 @@ READ_ISSUE_CASES = (
     ("denied", "file_not_found", "file_not_found"),
     ("denied", "not_a_directory", "not_a_directory"),
     ("denied", "is_directory", "is_directory"),
-    ("denied", None, "unknown_action"),
     ("error", "action_param_mismatch", None),
     ("error", "unsupported_action", "read_multi_deferred"),
     ("error", "s1_unavailable", None),
@@ -88,6 +87,17 @@ def test_read_issue_mapping_is_lossless(
     assert wire.issue.code == (failure_class or reason)
     assert wire.issue.message == _expected_message(failure_class, reason)
 
+
+
+
+def test_read_denied_reason_without_failure_class_stays_issue_less() -> None:
+    routed = RoutedReadResult(outcome="denied", reason="unknown_action")
+
+    wire = read_to_wire(routed)
+
+    assert wire.outcome == "denied"
+    assert wire.issue is None
+    assert wire.meta == {"reason": "unknown_action"}
 
 def test_read_success_mapping_preserves_data_diagnostics_and_meta() -> None:
     routed = RoutedReadResult(
