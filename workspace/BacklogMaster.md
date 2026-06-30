@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.64.0  
-**Date:** 2026-06-28  
+**Version:** v0.65.0  
+**Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-081  
+**Last assigned BL-ID:** BL-082  
 
 
 
@@ -134,6 +134,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
 | BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
+| BL-082 | Tooling command completeness — native ops vs. AI need (access_stat, whole-file multi, search total-count) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-06-30 |
 
 ### Cluster G — Research & Spikes
 
@@ -608,3 +609,24 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-link:** **BL-036** (Multi-Device) — deterministic cross-device installs would be a natural trigger; the **BL-069** "Not in scope" note (pytest-/dev-tooling hygiene) is the adjacent homeless-hygiene theme.
 - **Triangle-Pflicht:** light — INFRA/dev-tooling, no runtime contract. Concept-level only if a tool is actually adopted (then: migration path + lockfile governance).
 - **Why IDEA:** no trigger yet; pure forward-looking maturity decision, parked with its evidence base intact.
+
+
+---
+
+### BL-082 — Tooling command completeness (native ops vs. AI need)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-06-30
+
+- **Genesis:** Split out of **BL-069** during Concept v0.2 review, 2026-06-30. BL-069's audit lens is *symmetry* (adapter A ≠ adapter B = drift). A gap that **both** adapters share — e.g. no `access_stat` on MCP *and* HTTP — is symmetric, so it passes through the drift grid invisibly. That class — command completeness against AI need — is not a BL-069 disease; this BL is its home. BL-069 builds the contract; BL-082 fills the inventory through it.
+- **Goal:** Complete the tooling surface so no AI reaches for `fs-local`/`bash` because a *native* command is missing or ergonomically inferior. New commands land symmetrically by construction via the BL-069 contract (catalog entry → both adapters project; parity test stays green).
+- **Known gaps (from the original BL-069 card, IST-confirmed in the BL-069 sweep):**
+  - `access_stat` / `access_file_info` — existence + size + mtime in one call, without read-misuse (today: `access_read_preview lines=1` as a workaround).
+  - Whole-file multi-read — `access_read_multi` with a full-text option (today the per-file line cap forces workarounds on bootstrap reads of long files). **Cross-link BL-069:** the per-call bound for this is the BL-069 bound-source; coordinate so this does not reintroduce an adapter-local constant.
+  - `access_search_content` total-match-count on `truncated: true` (today the AI cannot tell whether a finer filter is needed or the returned matches suffice).
+  - Further gaps from a short *need audit* (which `fs-local`/`bash` reflexes survive after BL-069), non-exhaustive.
+- **Acceptance:** (a) a short need-audit produces the prioritized command list (by AI-use-case frequency); (b) each new command: catalog entry + both adapter projections + parity test green + tests; (c) no new adapter-local bounds — the BL-069 bound-source is the home.
+- **Dependencies:** **BL-069 closed** (hard) — its contract, neutral renderer, parity test and bound-source make each new command in-parity by construction. Building before BL-069 would reproduce the drift disease per command.
+- **Affected (preliminary):** `Gepetto/EC/contracts/tool_catalog.py` (new entries), `Gepetto/EC/file_service/file_ops.py` (new ops, e.g. stat), both adapters (projection), DTOs, `file_service/tests`.
+- **Why IDEA:** need-audit scope + exact command list open; depends on the BL-069 contract.
+- **Not in scope:** contract / renderer / bounds (BL-069); transport alternatives beyond HTTP/MCP (BL-028).
+- **Cross-link:** **BL-028** (alternative tool access — related, different aspect: transport, not command completeness); **BL-069** (contract foundation).
