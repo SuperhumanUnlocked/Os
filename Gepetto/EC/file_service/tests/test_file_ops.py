@@ -47,19 +47,23 @@ from pathlib import Path
 
 # Import with flexible package/script handling
 try:
+    from .. import bounds
     from ..file_ops import (
         FileOperations,
         ClientLimits,
         truncate_to_bytes_safe,
+        effective_byte_cap,
     )
     from ..path_resolver import resolve as _resolve_path, ResolvedPath
 except ImportError:
     import sys
     sys.path.insert(0, str(Path(__file__).parent.parent))
+    import bounds
     from file_ops import (
         FileOperations,
         ClientLimits,
         truncate_to_bytes_safe,
+        effective_byte_cap,
     )
     from path_resolver import resolve as _resolve_path, ResolvedPath
 
@@ -301,6 +305,81 @@ class TestFileOperations:
         assert result.truncated is True
         assert result.truncation_marker is not None
         assert "more lines" in result.truncation_marker
+
+
+class TestEffectiveByteCap:
+    """effective_byte_cap substitutes the safety ceiling for max_bytes==0."""
+
+    def test_zero_resolves_to_ceiling(self):
+        """max_bytes==0 (formerly 'unlimited') -> bounds.DEFAULT_BYTE_CEILING."""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        assert effective_byte_cap(limits) == bounds.DEFAULT_BYTE_CEILING
+
+    def test_positive_is_honoured(self):
+        """A positive max_bytes is returned unchanged."""
+        limits = ClientLimits(max_lines=0, max_bytes=4096, allow_full_file=False)
+        assert effective_byte_cap(limits) == 4096
+
+    def test_ceiling_read_at_call_time(self, monkeypatch):
+        """The ceiling is read as a module attribute at call time, so an
+        env/test override takes effect without re-import."""
+        monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 12345)
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        assert effective_byte_cap(limits) == 12345
+
+    def test_default_is_32_mib(self):
+        """Default ceiling is 32 MiB when GEPETTO_READ_BYTE_CEILING is unset."""
+        assert bounds.DEFAULT_BYTE_CEILING == 32 * 1024 * 1024
+
+
+class TestByteCeilingEnforcement:
+    """max_bytes==0 now caps at bounds.DEFAULT_BYTE_CEILING at the read sites
+    (no unbounded read). Exercised with a small monkeypatched ceiling so no
+    32 MiB fixture is needed; covers a whole-file read and a line-read.
+    """
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # 35 bytes, comfortably over the 20-byte test ceiling below.
+        self.test_file = self.workspace / "test.txt"
+        self.test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n")
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_read_file_zero_bytes_capped_at_ceiling(self, monkeypatch):
+        """Whole-file read with max_bytes==0 truncates at the ceiling (the
+        primary OOM site), instead of returning the file unbounded."""
+        monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 20)
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
+
+        assert result.truncated is True
+        assert len(result.content.encode('utf-8')) <= 20
+
+    def test_read_preview_zero_bytes_capped_at_ceiling(self, monkeypatch):
+        """A line-read site (read_preview) also caps at the ceiling when
+        max_bytes==0. lines=10 exceeds the 5-line file, so the only
+        truncation source is the byte ceiling."""
+        monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 20)
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_preview(
+            _rp(self.workspace, "test.txt"), lines=10, limits=limits
+        )
+
+        assert result.truncated is True
+        assert len(result.content.encode('utf-8')) <= 20
+
+    def test_read_file_zero_bytes_under_ceiling_not_truncated(self):
+        """With the real 32 MiB ceiling, a small file read with max_bytes==0
+        is NOT byte-truncated (existing behaviour preserved)."""
+        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
+
+        assert result.truncated is False
+        assert "Line 5" in result.content
 
 
 class TestCalculateFileHash:
