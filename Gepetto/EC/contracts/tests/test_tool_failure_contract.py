@@ -36,6 +36,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     canonical_remediation,
     canonical_terminal_scope,
     failure_class_for_denied_reason,
+    issue_code_and_class,
     reason_key,
 )
 
@@ -76,7 +77,63 @@ def test_failure_class_for_unmapped_reason_is_none() -> None:
     assert failure_class_for_denied_reason(None) is None
 
 
+def test_failure_class_for_ap2_new_reasons() -> None:
+    """AP-2: the three newly-mapped denied reasons resolve to their new
+    FailureClass members instead of None. Note the reason token
+    'session_request_recently_denied' maps to the shorter class value
+    'session_recently_denied' (reason token != class value, as with
+    workspace_root_invalid -> client_root_unverifiable)."""
+    assert failure_class_for_denied_reason("not_a_file") == (
+        FailureClass.NOT_A_FILE.value
+    )
+    assert failure_class_for_denied_reason("path_not_found") == (
+        FailureClass.PATH_NOT_FOUND.value
+    )
+    assert failure_class_for_denied_reason("session_request_recently_denied") == (
+        FailureClass.SESSION_RECENTLY_DENIED.value
+    )
+
+
 # --- Canonical remediation projection (BL-026) ---
+
+
+# --- Issue-code taxonomy (BL-083 AP-4 Block B) ---
+
+
+def test_issue_code_and_class_pins_rulings() -> None:
+    """The dot-namespaced issue.code + coarse issue.class per the AP-4 rulings."""
+    assert issue_code_and_class("operator_rejected") == ("approval.rejected", "approval")
+    assert issue_code_and_class("session_recently_denied") == ("session.recently_denied", "session")
+    assert issue_code_and_class("file_not_found") == ("file.not_found", "not_found")
+    assert issue_code_and_class("not_a_file") == ("path.not_file", "target")
+    assert issue_code_and_class("path_not_found") == ("path.not_found", "not_found")
+    assert issue_code_and_class("approval_timeout") == ("approval.timeout", "approval")
+    # Router-local edit-write classes (outside the enum) -- explicit, not fallback.
+    assert issue_code_and_class("edit_invalid") == ("file.edit_invalid", "write")
+    assert issue_code_and_class("edit_validation_failed") == ("file.edit_validation_failed", "write")
+    # ConfirmationHub domain/integrity leak values -- explicit write-family.
+    assert issue_code_and_class("domain") == ("file.write_failed", "write")
+    assert issue_code_and_class("integrity") == ("file.write_integrity", "write")
+
+
+def test_issue_code_and_class_fallback_is_system_namespaced() -> None:
+    """Unmapped router values (and anything else) fall open to a stable
+    ('system.<token>', 'system') -- never empty. operation_failed and the
+    unmapped _FC_ router constants land here by design (AP-4 rulings)."""
+    assert issue_code_and_class("operation_failed") == ("system.operation_failed", "system")
+    assert issue_code_and_class("action_param_mismatch") == ("system.action_param_mismatch", "system")
+    assert issue_code_and_class("access_decision_error") == ("system.access_decision_error", "system")
+    assert issue_code_and_class("unexpected_pending_on_read") == ("system.unexpected_pending_on_read", "system")
+    assert issue_code_and_class("totally_unknown_xyz") == ("system.totally_unknown_xyz", "system")
+
+
+def test_issue_code_and_class_total_over_enum() -> None:
+    """Every FailureClass member resolves to a non-empty dot-namespaced code and
+    a non-empty class -- the projection is total (explicit map or fallback)."""
+    for fc in FailureClass:
+        code, klass = issue_code_and_class(fc.value)
+        assert code and "." in code, f"bad code for {fc.value}: {code!r}"
+        assert klass, f"empty class for {fc.value}"
 
 
 def test_canonical_remediation_total_over_taxonomy() -> None:

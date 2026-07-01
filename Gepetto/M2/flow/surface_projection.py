@@ -109,7 +109,13 @@ def _project_issue_or_reason(
     body: dict[str, Any],
 ) -> None:
     if wire.issue is not None:
-        body["failure_class"] = wire.issue.category
+        # Legacy failure_class stays the RAW value (BL-083 AP-4 Block B): it now
+        # lives on WireResult.failure_class, decoupled from issue.category, which
+        # carries the coarse issue.class. This keeps the flattened wire's
+        # failure_class byte-for-byte unchanged while the Issue DTO gains the
+        # dot-namespaced code + coarse class.
+        if wire.failure_class is not None:
+            body["failure_class"] = wire.failure_class
         body["reason"] = wire.issue.message
     elif wire.meta and "reason" in wire.meta:
         body["reason"] = wire.meta["reason"]

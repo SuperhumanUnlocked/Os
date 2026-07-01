@@ -325,3 +325,68 @@ def test_decode_422_with_explicit_failure_class_is_not_overridden():
     # NOT blanket-reclassified to invalid_tool_args (BL-064 precedence guard).
     decoded = decode_tool_failure(422, {"failure_class": "file_not_found"}, None)
     assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
+
+
+# ============================================================================
+# AP-5: classification / failure_class structural separation
+# ============================================================================
+
+
+def test_classification_prefers_wire_issue_code_when_present():
+    """The fallback chain's most-precise branch: a (consumer-gated) structured
+    issue.code on the wire becomes the classification, while failure_class (the
+    budget key) stays the raw class. This is the divergence that lets a future
+    dot-namespaced issue.code enrich display without moving the budget key."""
+    body = {
+        "failure_class": "file_not_found",
+        "issue": {"code": "file.not_found", "class": "not_found"},
+    }
+    decoded = decode_tool_failure(403, body, None)
+    assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value  # budget key
+    assert decoded.classification == "file.not_found"                  # display
+
+
+def test_classification_falls_back_to_failure_class_without_issue_code():
+    """No issue.code on the wire (today's flattened body) -> classification ==
+    failure_class. The two fields coincide until issue.code surfacing is on."""
+    decoded = decode_tool_failure(403, {"failure_class": "file_not_found"}, None)
+    assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
+    assert decoded.classification == FailureClass.FILE_NOT_FOUND.value
+
+
+def test_classification_denied_reason_path_equals_resolved_class():
+    """Denied branch mapped via reason prefix: classification == the resolved
+    failure_class (no issue.code present)."""
+    decoded = decode_tool_failure(403, {"status": "denied", "reason": "file_not_found"})
+    assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
+    assert decoded.classification == FailureClass.FILE_NOT_FOUND.value
+
+
+def test_classification_422_is_invalid_tool_args():
+    """422 path: no wire issue.code/reason, so classification == the resolved
+    invalid_tool_args (never the bare UNKNOWN sentinel)."""
+    decoded = decode_tool_failure(422, {"detail": [{"loc": ["body", "x"], "msg": "required"}]}, None)
+    assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
+    assert decoded.classification == FailureClass.INVALID_TOOL_ARGS.value
+
+
+def test_classification_bodyless_decoded_from_class_equals_class():
+    decoded = decoded_from_class(FailureClass.S1_UNAVAILABLE.value)
+    assert decoded.failure_class == FailureClass.S1_UNAVAILABLE.value
+    assert decoded.classification == FailureClass.S1_UNAVAILABLE.value
+
+
+@pytest.mark.parametrize("reason,expected_class", [
+    # AP-2 classes that carry a worker_policy.yaml loop budget: decode must keep
+    # yielding the exact budget key so loop_control charges the right counter.
+    ("session_request_recently_denied", "session_recently_denied"),
+    ("not_a_file", "not_a_file"),
+    ("path_not_found", "path_not_found"),
+])
+def test_ap2_budget_entries_failure_class_unmoved_by_classification(reason, expected_class):
+    """Regression: adding classification must not move the raw failure_class that
+    loop_control budget-keys on. The AP-2 cooldown/target classes still decode to
+    their exact budget key; classification rides alongside, never replaces it."""
+    decoded = decode_tool_failure(403, {"status": "denied", "reason": reason})
+    assert decoded.failure_class == expected_class   # the budget key (loop_control)
+    assert decoded.classification == expected_class  # display == class (no issue.code yet)

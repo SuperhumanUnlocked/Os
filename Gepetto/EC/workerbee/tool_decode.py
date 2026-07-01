@@ -113,11 +113,21 @@ class DecodedFailure:
     terminal_scope are the static §3.5 projections of failure_class;
     remediation is the canonical model-facing projection (BL-026). detail is an
     optional path-contextual event description (e.g. the 422 failing fields)
-    that the renderer surfaces in the envelope message -- never the action."""
+    that the renderer surfaces in the envelope message -- never the action.
+
+    BL-083 AP-5 structural separation of two fields that used to be one:
+      - failure_class: the raw, budget-keying field. Unchanged. BL-075 loop
+        budgets key strictly on this; a varied surface form cannot escape a
+        class-keyed cap.
+      - classification: the display/LLM-facing label. Fallback chain, most-
+        precise first: the (consumer-gated) dot-namespaced issue.code on the
+        wire, else failure_class, else reason, else UNKNOWN. Never a budget key
+        -- so a future issue.code enriches display without moving the cap."""
     failure_class: str
     outcome: str
     terminal_scope: str
     remediation: str | None
+    classification: str
     detail: str | None = None
 
 
@@ -168,6 +178,25 @@ def _message_from_422_detail(body: object) -> str:
     return "Tool arguments failed validation."
 
 
+def _classification_for_wire(body: object, failure_class: str) -> str:
+    """Display/LLM-facing classification (AP-5). Fallback chain, most-precise
+    first: the (consumer-gated) structured issue.code on the wire, else the
+    resolved failure_class, else the raw reason, else UNKNOWN. Deliberately
+    separate from `.failure_class` (the budget-keying field): today it equals
+    failure_class (issue.code is not yet surfaced on the flattened wire), and it
+    will diverge to the dot-namespaced issue.code once that surfacing is enabled
+    -- never moving the BL-075 budget key."""
+    if isinstance(body, dict):
+        issue = body.get("issue")
+        if isinstance(issue, dict) and issue.get("code"):
+            return str(issue["code"])
+    if failure_class:
+        return failure_class
+    if isinstance(body, dict) and body.get("reason"):
+        return str(body["reason"])
+    return FailureClass.UNKNOWN.value
+
+
 def decode_tool_failure(
     status_code: int,
     body: dict,
@@ -204,6 +233,7 @@ def decode_tool_failure(
             outcome=canonical_outcome(fc),
             terminal_scope=canonical_terminal_scope(fc),
             remediation=canonical_remediation(fc),
+            classification=_classification_for_wire(body, fc),
             detail=_message_from_422_detail(body),
         )
     else:
@@ -215,6 +245,7 @@ def decode_tool_failure(
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
         remediation=canonical_remediation(failure_class),
+        classification=_classification_for_wire(body, failure_class),
     )
 
 
@@ -232,6 +263,9 @@ def decoded_from_class(failure_class: str) -> DecodedFailure:
         outcome=canonical_outcome(fc),
         terminal_scope=canonical_terminal_scope(fc),
         remediation=canonical_remediation(fc),
+        # Body-less path: no wire issue.code/reason, so classification == the
+        # named failure_class.
+        classification=_classification_for_wire(None, fc),
     )
 
 

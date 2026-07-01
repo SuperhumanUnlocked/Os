@@ -42,7 +42,9 @@ OUTCOMES = (
     "expired",
 )
 ISSUE_REQUIRED_OUTCOMES = {"error"}
-ISSUE_ALLOWED_OUTCOMES = {"error", "denied"}
+# AP-4 Part A: "rejected" joins the issue-allowed set (Hub operator refusal
+# surfaces a structured Issue). Issue optional, not forced -- like "denied".
+ISSUE_ALLOWED_OUTCOMES = {"error", "denied", "rejected"}
 NON_ISSUE_OUTCOMES = tuple(outcome for outcome in OUTCOMES if outcome not in ISSUE_ALLOWED_OUTCOMES)
 
 

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import pytest
 
+from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.M2.flow.routed_results import RoutedPollResult, RoutedReadResult
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
@@ -83,10 +84,13 @@ def test_read_issue_mapping_is_lossless(
     assert wire.meta == routed.meta
     assert wire.signals == ()
     assert wire.issue is not None
-    assert wire.issue.category == (failure_class or reason)
-    assert wire.issue.code == (failure_class or reason)
+    # Block B: issue.code is dot-namespaced, issue.class is the coarse taxonomy
+    # value; the raw failure_class is preserved on WireResult.failure_class.
+    expected_code, expected_class = issue_code_and_class(failure_class or reason)
+    assert wire.issue.code == expected_code
+    assert wire.issue.category == expected_class
     assert wire.issue.message == _expected_message(failure_class, reason)
-
+    assert wire.failure_class == (failure_class or reason)
 
 
 
@@ -158,8 +162,10 @@ def test_poll_error_mapping_is_lossless(
     assert wire.meta == routed.meta
     assert wire.signals == ()
     assert wire.issue is not None
-    assert wire.issue.category == (failure_class or reason)
-    assert wire.issue.code == (failure_class or reason)
+    expected_code, expected_class = issue_code_and_class(failure_class or reason)
+    assert wire.issue.code == expected_code
+    assert wire.issue.category == expected_class
+    assert wire.failure_class == (failure_class or reason)
     assert wire.issue.message == _expected_message(failure_class, reason)
 
 
@@ -197,10 +203,6 @@ def test_poll_groundless_denied_maps_without_issue() -> None:
             {},
         ),
         (
-            RoutedPollResult(outcome="rejected", reason="operator rejected"),
-            {"reason": "operator rejected"},
-        ),
-        (
             RoutedPollResult(outcome="expired"),
             {},
         ),
@@ -217,6 +219,52 @@ def test_poll_terminal_non_issue_outcomes_preserve_meta_and_reason(
     assert wire.data is None
     assert wire.diagnostics == routed.diagnostics
     assert wire.meta == expected_meta
+
+
+def test_poll_rejected_produces_issue_from_reason() -> None:
+    """AP-4 Part A+B: a Hub-rejected poll flows through _issue_for's widened gate
+    -> a structured Issue built from the reason (Hub operator refusal carries no
+    failure_class). Block B: the reason "operator_rejected" projects to the
+    dot-namespaced code approval.rejected + coarse class approval; the raw
+    failure_class ("operator_rejected", from failure_class-or-reason) is
+    preserved on WireResult.failure_class. Reason carried structurally, not in
+    the meta.reason fallback."""
+    routed = RoutedPollResult(outcome="rejected", reason="operator_rejected")
+
+    wire = poll_to_wire(routed)
+
+    assert wire.outcome == "rejected"
+    assert wire.issue is not None
+    assert wire.issue.code == "approval.rejected"
+    assert wire.issue.category == "approval"
+    assert wire.issue.message == "operator_rejected"
+    assert wire.failure_class == "operator_rejected"
+    assert wire.meta == {}
+
+
+def test_read_session_pending_approval_emits_signal() -> None:
+    """AP-4 Part C: the fresh session-pending-approval reason routes to the
+    Signals axis (first Signal producer) -- a continuation signal, not a
+    failure. outcome stays session_required, no issue."""
+    routed = RoutedReadResult(
+        outcome="session_required",
+        reason="no_active_session_pending_approval",
+        meta={"request_created": True},
+    )
+
+    wire = read_to_wire(routed)
+
+    assert wire.outcome == "session_required"
+    assert wire.issue is None
+    assert len(wire.signals) == 1
+    signal = wire.signals[0]
+    assert signal.code == "session.pending_approval"
+    assert signal.continuation == (
+        "Poll access_poll with this request_id until approved or denied."
+    )
+    assert signal.message
+    # Its to_wire shape carries code + message + continuation.
+    assert set(signal.to_wire()) == {"code", "message", "continuation"}
 
 
 def test_poll_success_preserves_data() -> None:

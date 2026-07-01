@@ -172,6 +172,22 @@ def test_route_poll_session_denied_returns_denied() -> None:
     assert result.outcome == "denied"
 
 
+def test_route_poll_session_denied_carries_reason_and_failure_class() -> None:
+    """AP-1: a denied read-session poll is no longer groundless -- it carries a
+    non-empty reason and the operator_rejected failure_class (the operator's
+    final refusal), so the consumer learns WHY, not just "denied"."""
+    router, _, _ = _make_router(
+        session_status_info={"status": "denied"},
+    )
+
+    result = router.route_poll("c1", "session:c1")
+
+    assert result.outcome == "denied"
+    assert result.reason == "session_request_denied"
+    assert result.reason  # non-empty (the groundless-denied gap fix)
+    assert result.failure_class == "operator_rejected"
+
+
 def test_route_poll_session_unknown_returns_ownership_violation() -> None:
     """Session anchor with no row in the store -> ownership_violation.
 

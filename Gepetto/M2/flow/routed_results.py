@@ -96,6 +96,11 @@ _FC_OWNERSHIP_VIOLATION = "ownership_violation"
 """Emitted by route_poll for both foreign-owner and unknown-request_id
 cases. Anti-IDOR: not-found and foreign-owner must be indistinguishable
 from outside."""
+_FC_OPERATOR_REJECTED = "operator_rejected"
+"""Existing canonical reject-family class (FailureClass.OPERATOR_REJECTED).
+Reused by route_poll for a read-session the operator refused
+(deny_session_request -> store.deny): a final human decision. No new enum
+member -- a local alias for the existing class value."""
 
 
 # Reason vocabulary (module-private; stable strings, not raw str(exc)).
@@ -105,6 +110,7 @@ _R_PATH_VALIDATION_ERROR = "path_validation_error"
 _R_FILE_NOT_FOUND = "file_not_found"
 _R_NOT_A_DIRECTORY = "not_a_directory"
 _R_IS_DIRECTORY = "is_directory"
+_R_SESSION_REQUEST_DENIED = "session_request_denied"
 
 
 # Result classes (transport-neutral).
