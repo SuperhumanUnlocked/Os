@@ -83,6 +83,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
 - **Scope Escalation:** During execution, Claude may fix syntax and mechanical errors independently. Conceptual changes → consult Mirko first.
+- **Closeout AP:** last AP before docs/merge; grab-bag for orphan bugs surfaced during the WP that no BL owns and are too small for their own BL. Deliberate exception to 'AP-scope follows the disease' — bundles *unrelated* finds by admin economy, not one disease; label it grab-bag, never a disease-AP. **Ceiling (critical):** a find exceeding one AP or needing design work → own BL, not closeout — else the slot magnets scope-creep and re-imports the overhead it avoids. Stray-find cascade: (1) existing BL owns → andock there; (2) in-flight AP touches the same file/disease → fix inline; (3) big enough → own BL; (4) else → closeout. Sequence: original APs → closeout → docs/merge; pairs with branch-end Live-Smoke (surfaces orphans → closeout fixes → re-smoke → merge).
 - **Git:** Claude provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` standard — but test execution is explicitly covered in AP-N.
 
 ### Roles

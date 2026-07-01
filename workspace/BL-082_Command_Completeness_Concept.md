@@ -223,9 +223,10 @@ No governance-row / `access_service.py` change (AP-0 IST ruled out the governanc
 | AP-0 | Branch + live IST — **done** (bug = projection-only; see §2.2) |
 | AP-1 | Worker whole-read parity (`access_read.channels → (WORKER, MCP)` + `worker_description`) |
 | AP-2 | `access_stat` (canonicalize-then-validate) |
-| AP-3 | `access_find` (narrow, iterative, sorted, jailed, bounded) |
+| AP-3 | `access_find` (narrow, iterative, sorted, jailed, bounded) — bundle **Fund-3**: tighten `access_read` `worker_description` (drop the "ignores line limits" phrasing that invited a spurious `lines` arg) |
 | AP-4 | Whole-file multi-read (fail-fast batch, relational shape) |
 | AP-5 | `search_content` count enrichment (N+1) |
+| AP-6 Closeout | Orphan-fix grab-bag (master.md §2 Closeout AP). **Fund-2:** whole-file `access_read` truncation emits the range-only continuation hint ("read a smaller line range") — nonsensical for a rangeless op; make the hint op-aware (success-path affordance, near BL-077 result-envelope, not BL-083 denial-reason). |
 | AP-last | Docs (master.md §6, factsheet) + `--no-ff` merge |
 
 Full Golden-Path suite green is the commit gate for **every** AP.
