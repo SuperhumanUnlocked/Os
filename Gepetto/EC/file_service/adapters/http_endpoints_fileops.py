@@ -453,9 +453,9 @@ async def access_read_multi(
         return JSONResponse(status_code=403, content=error)
 
     if req.full:
-        # Whole-file mode: fail-fast batch pre-flight (allow_full_file gate +
-        # BATCH_BYTE_CEILING) before reading any byte. Atomic whole-call
-        # rejection is distinct from BL-069 per-file relational failures.
+        # Whole-file mode: fail-fast batch pre-flight (BATCH_BYTE_CEILING)
+        # before reading any byte. Atomic whole-call rejection is distinct from
+        # BL-069 per-file relational failures.
         pre = router.preflight_whole_read_multi(client_id, req.paths)
         rejection = batch_preflight_body(pre)
         if rejection is not None:

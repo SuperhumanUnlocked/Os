@@ -13,9 +13,9 @@
 # Status: "Active"
 # Summary: >
 #   BL-082 AP-4: fail-fast batch pre-flight for whole-file access_read_multi.
-#   Covers OperationRouter.preflight_whole_read_multi (allow_full_file gate,
-#   per-file cap, aggregate vs BATCH_BYTE_CEILING, missing-file sizing) and the
-#   shared batch_preflight_body rejection-shape helper.
+#   Covers OperationRouter.preflight_whole_read_multi (per-file cap, aggregate
+#   vs BATCH_BYTE_CEILING, missing-file sizing) and the shared
+#   batch_preflight_body rejection-shape helper.
 # DocID: "bl082-ap4-batch-preflight-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -68,27 +68,10 @@ def _wire_stat(router, sizes):
 # --- OperationRouter.preflight_whole_read_multi -----------------------------
 
 
-def test_gate_blocks_when_allow_full_file_false():
-    """allow_full_file=False -> allowed False, and NO stat work is done."""
-    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=False))
-    router.route_read = MagicMock()  # must not be called
-    pre = router.preflight_whole_read_multi("c1", ["a.txt", "b.txt"])
-    assert pre["allowed"] is False
-    assert router.route_read.call_count == 0
-
-
-def test_gate_blocks_when_client_unknown():
-    """Unknown client (get_client_limits -> None) -> allowed False."""
-    router = _router(None)
-    pre = router.preflight_whole_read_multi("ghost", ["a.txt"])
-    assert pre["allowed"] is False
-
-
 def test_within_ceiling_fits_and_sums_sizes():
     router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True))
     _wire_stat(router, {"a.txt": 100, "b.txt": 200})
     pre = router.preflight_whole_read_multi("c1", ["a.txt", "b.txt"])
-    assert pre["allowed"] is True
     assert pre["fits"] is True
     assert pre["requested_bytes_total"] == 300
     assert pre["files"] == [
@@ -125,12 +108,23 @@ def test_missing_file_counts_zero():
     assert pre["requested_bytes_total"] == 0
 
 
+def test_no_allow_full_file_gate():
+    """AP-6: the allow_full_file permission gate was retired. A client with
+    allow_full_file=False still proceeds (byte-ceiling only); the verdict
+    carries no 'allowed' key."""
+    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=False))
+    _wire_stat(router, {"a.txt": 100})
+    pre = router.preflight_whole_read_multi("c1", ["a.txt"])
+    assert "allowed" not in pre
+    assert pre["fits"] is True
+    assert pre["requested_bytes_total"] == 100
+
+
 # --- batch_preflight_body (shared rejection-shape helper) --------------------
 
 
-def _verdict(allowed=True, fits=True):
+def _verdict(fits=True):
     return {
-        "allowed": allowed,
         "fits": fits,
         "files": [{"path": "a.txt", "size_bytes": 10, "counted_bytes": 10}],
         "requested_bytes_total": 10,
@@ -139,17 +133,11 @@ def _verdict(allowed=True, fits=True):
 
 
 def test_body_none_when_batch_proceeds():
-    assert batch_preflight_body(_verdict(allowed=True, fits=True)) is None
-
-
-def test_body_denied_when_gate_not_held():
-    body = batch_preflight_body(_verdict(allowed=False))
-    assert body["status"] == "denied"
-    assert body["reason"] == "full_read_not_permitted"
+    assert batch_preflight_body(_verdict(fits=True)) is None
 
 
 def test_body_error_when_ceiling_exceeded():
-    body = batch_preflight_body(_verdict(allowed=True, fits=False))
+    body = batch_preflight_body(_verdict(fits=False))
     assert body["status"] == "error"
     assert body["reason"] == "batch_byte_ceiling_exceeded"
     # Per-file sizes + totals so the caller can re-request a subset.

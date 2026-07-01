@@ -700,8 +700,8 @@ class MCPAdapter:
         Aggregator: iterates over the requested paths and dispatches each
         single read via the router. Preview mode (default) routes each as a
         read_preview; whole-file mode (full=True) applies a fail-fast batch
-        pre-flight (allow_full_file gate + BATCH_BYTE_CEILING) and then routes
-        each as a whole-file read. The per-path governance check, dispatch,
+        pre-flight (BATCH_BYTE_CEILING) and then routes each as a whole-file
+        read. The per-path governance check, dispatch,
         exception mapping, and wire-encoding all live in the router + wire
         mapper; this method only owns multi-path aggregation semantics
         (partial-failure, total counts).

@@ -328,15 +328,19 @@ class OperationRouter:
 
         Reads NO file content. Uses AP-2 stat (cheap O(1) metadata) to size each
         requested file, sums ``min(size, effective_per_file_cap)`` and compares
-        to the system rail ``bounds.BATCH_BYTE_CEILING``. Also surfaces the
-        per-client ``allow_full_file`` gate. The adapter turns the verdict into
-        an atomic whole-call rejection (routed_results.batch_preflight_body) or,
-        when it fits, proceeds to read each path whole.
+        to the system rail ``bounds.BATCH_BYTE_CEILING``. The adapter turns the
+        verdict into an atomic whole-call rejection
+        (routed_results.batch_preflight_body) when it does not fit, or proceeds
+        to read each path whole.
 
-        Verdict keys: allowed (allow_full_file), fits (aggregate <= ceiling),
-        files [{path, size_bytes, counted_bytes}], requested_bytes_total,
-        batch_byte_ceiling. A missing/denied/non-file path contributes 0 bytes
-        (it surfaces per-file in the read pass, not as a batch rejection).
+        Verdict keys: fits (aggregate <= ceiling), files [{path, size_bytes,
+        counted_bytes}], requested_bytes_total, batch_byte_ceiling. A
+        missing/denied/non-file path contributes 0 bytes (it surfaces per-file
+        in the read pass, not as a batch rejection).
+
+        Gates on the byte ceiling ONLY -- matching single access_read, which
+        never gated on ``allow_full_file`` (that flag is inert everywhere; the
+        enforce-vs-retire decision is andocked to BL-062, AP-6).
         """
         ceiling = bounds.BATCH_BYTE_CEILING
         try:
@@ -344,18 +348,12 @@ class OperationRouter:
         except Exception:
             limits = None
 
-        # allow_full_file gate: short-circuit before any stat (no work if the
-        # capability is not held; the adapter emits denied without per-file sizes).
-        if limits is None or not limits.allow_full_file:
-            return {
-                "allowed": False,
-                "fits": True,
-                "files": [],
-                "requested_bytes_total": 0,
-                "batch_byte_ceiling": ceiling,
-            }
-
-        cap = effective_byte_cap(limits)
+        # Unknown client -> per-file reads deny individually downstream; the
+        # pre-flight just sizes against a default cap.
+        cap = (
+            effective_byte_cap(limits) if limits is not None
+            else bounds.DEFAULT_BYTE_CEILING
+        )
         files: list[dict[str, Any]] = []
         total = 0
         for p in paths:
@@ -374,7 +372,6 @@ class OperationRouter:
             )
 
         return {
-            "allowed": True,
             "fits": total <= ceiling,
             "files": files,
             "requested_bytes_total": total,

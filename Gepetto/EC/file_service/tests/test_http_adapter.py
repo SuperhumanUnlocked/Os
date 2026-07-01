@@ -56,7 +56,6 @@ except ImportError:
 # Test governance.db factory
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
-from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
 class TestHTTPAdapter:
@@ -302,16 +301,8 @@ class TestHTTPAdapter:
         )
         assert response.status_code == 422
 
-    def _grant_full_read(self, slot: str = "internal_2"):
-        """Whole-file reads are gated on allow_full_file; grant it to the test
-        client (the seed default leaves it off)."""
-        GovernanceTooling(self.governance_db).set_limits(
-            slot=slot, allow_full_file=True, actor="test",
-        )
-
     def test_read_multi_full_returns_whole_files(self):
         """full=true reads complete files (relational per-file shape)."""
-        self._grant_full_read()
         (self.workspace / "a.txt").write_text("AAA\nBBB\nCCC\n")
         (self.workspace / "b.txt").write_text("hello world\n")
         response = self.client.post(
@@ -331,7 +322,6 @@ class TestHTTPAdapter:
     def test_read_multi_full_batch_ceiling_rejected(self, monkeypatch):
         """Aggregate over BATCH_BYTE_CEILING -> atomic whole-call rejection with
         per-file sizes; no file content is read (no 'results')."""
-        self._grant_full_read()
         (self.workspace / "a.txt").write_text("some content here\n")
         monkeypatch.setattr(
             "Gepetto.EC.file_service.bounds.BATCH_BYTE_CEILING", 2
@@ -352,7 +342,6 @@ class TestHTTPAdapter:
     def test_read_multi_full_missing_file_is_relational_not_batch(self):
         """A single missing file stays a per-file failure (relational shape),
         NOT a whole-call batch rejection; the present file still reads whole."""
-        self._grant_full_read()
         response = self.client.post(
             "/access_read_multi",
             json={"client_id": "internal_2",

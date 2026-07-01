@@ -198,8 +198,8 @@ def test_public_api_minimal() -> None:
     route_read / route_write / route_poll are the operation-axis + poll entries.
     preflight_whole_read_multi (BL-082 AP-4) is the whole-file multi-read
     fail-fast pre-flight, called by both adapters before a whole-file batch so
-    the allow_full_file gate + BATCH_BYTE_CEILING decision has a single source
-    of truth (symmetric to why route_poll lives here, not in the adapters).
+    the BATCH_BYTE_CEILING decision has a single source of truth (symmetric to
+    why route_poll lives here, not in the adapters).
     """
     public = {
         name for name, value in opr.OperationRouter.__dict__.items()

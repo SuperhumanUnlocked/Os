@@ -23,7 +23,6 @@
 from unittest.mock import patch
 
 from Gepetto.EC.file_service import bounds
-from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import create_session
 
@@ -121,22 +120,10 @@ class TestMCPReadMulti:
 
 class TestMCPReadMultiFull:
     """Whole-file mode (full=True): fail-fast batch pre-flight + per-file whole
-    reads. Gate = allow_full_file (seed default OFF)."""
-
-    def _grant_full(self, temp_workspace, slot="external_1"):
-        GovernanceTooling(temp_workspace['governance_db']).set_limits(
-            slot=slot, allow_full_file=True, actor="test",
-        )
-
-    def test_full_gate_denied_without_permission(self, mcp_adapter):
-        """allow_full_file off -> whole call denied before any read/session."""
-        result = mcp_adapter.handle_read_multi(["test.txt"], full=True)
-        assert result['status'] == 'denied'
-        assert result['reason'] == 'full_read_not_permitted'
-        assert 'results' not in result  # nothing read
+    reads. Gates on the batch byte ceiling only (the allow_full_file permission
+    gate was retired in AP-6)."""
 
     def test_full_reads_whole_files(self, mcp_adapter, temp_workspace):
-        self._grant_full(temp_workspace)
         (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\nGamma\n")
         create_session(mcp_adapter)
 
@@ -149,7 +136,6 @@ class TestMCPReadMultiFull:
         assert "Gamma" in by_path["second.txt"]['content']  # whole file
 
     def test_full_batch_ceiling_rejected(self, mcp_adapter, temp_workspace, monkeypatch):
-        self._grant_full(temp_workspace)
         create_session(mcp_adapter)
         monkeypatch.setattr(bounds, "BATCH_BYTE_CEILING", 2)
 

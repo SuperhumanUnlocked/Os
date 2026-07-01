@@ -381,6 +381,12 @@ _SINGLE_READ_TOOLS = frozenset({
     "access_read", "access_read_preview", "access_read_range", "access_read_tail",
 })
 
+# Whole-file reads take no line-range parameter, so a char-cut continuation
+# hint must NOT tell the model to "read a smaller line range" (AP-6 Fund-2): on
+# access_read that wording sent a weak worker into a retry loop trying to add a
+# range arg the tool does not accept. These reads get a rangeless hint instead.
+_RANGELESS_READ_TOOLS = frozenset({"access_read"})
+
 
 def _is_single_read_result(payload: object) -> bool:
     """True for a single-file read body: content + line metadata at top level.
@@ -418,11 +424,21 @@ def _success_envelope_from_200(
         # S1's per-mode continuation marker is accurate only if the worker did
         # not further char-cut the shown content; otherwise it would promise
         # lines the model never saw, so report the worker's own cut instead.
+        # Op-aware (AP-6 Fund-2): range-capable reads advise a smaller line
+        # range; whole-file access_read (no range param) redirects to a
+        # bounded read tool instead.
         if char_cut:
-            hint = (
-                "Shown content was further truncated to fit the result limit; "
-                "read a smaller line range to see the rest."
-            )
+            if tool_name in _RANGELESS_READ_TOOLS:
+                hint = (
+                    "Output was capped at the result limit; use "
+                    "access_read_range or access_read_preview to read a "
+                    "bounded section."
+                )
+            else:
+                hint = (
+                    "Shown content was further truncated to fit the result limit; "
+                    "read a smaller line range to see the rest."
+                )
         else:
             hint = payload.get("truncation_marker")
         return make_success_envelope(
