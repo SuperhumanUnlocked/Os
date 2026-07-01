@@ -91,6 +91,7 @@ from Gepetto.M2.flow.routed_results import (
     _FC_HUB_UNAVAILABLE,
     _FC_LIMITS_UNAVAILABLE,
     _FC_OPERATION_FAILED,
+    _FC_OPERATOR_REJECTED,
     _FC_OWNERSHIP_VIOLATION,
     _FC_S1_UNAVAILABLE,
     _FC_UNEXPECTED_PENDING_ON_READ,
@@ -101,6 +102,7 @@ from Gepetto.M2.flow.routed_results import (
     _R_NOT_A_DIRECTORY,
     _R_PATH_VALIDATION_ERROR,
     _R_READ_MULTI_DEFERRED,
+    _R_SESSION_REQUEST_DENIED,
     _R_UNKNOWN_ACTION,
 )
 
@@ -924,8 +926,10 @@ class OperationRouter:
         Owner-check is the cid embedded in the anchor versus the caller's
         client_id. AccessService.check_session_request_status() returns a
         plain dict with a ``status`` key (one of pending / approved /
-        denied / rejected / expired) or ``None`` if no row was ever
-        created for the client.
+        denied) or ``None`` if no row was ever created for the client.
+        The session_requests store never writes rejected / expired for a
+        read-session (SQLiteSessionRequestStore: deny -> denied, approve ->
+        approved, upsert -> pending; expiry deletes the row -> None).
 
         Anti-IDOR: unknown-cid (no row) and foreign-cid (anchor cid !=
         caller) both collapse to ownership_violation. Owner-check first,
@@ -989,16 +993,19 @@ class OperationRouter:
                 meta=meta,
             )
         if status == "denied":
+            # The operator refused the read-session request
+            # (deny_session_request -> store.deny): a final human decision.
+            # Carry reason + failure_class so the consumer learns WHY, not
+            # just "denied" (the groundless-denied gap). The store keeps no
+            # operator-supplied reason column (executed_requests logs only
+            # result='denied'), so the reason token is static. outcome stays
+            # "denied" (the store's own vocabulary); pairing it with the
+            # reject-family failure_class mirrors _FC_OWNERSHIP_VIOLATION on
+            # the error branch above (outcome and canonical class decoupled).
             return RoutedPollResult(
                 outcome="denied",
-            )
-        if status == "rejected":
-            return RoutedPollResult(
-                outcome="rejected",
-            )
-        if status == "expired":
-            return RoutedPollResult(
-                outcome="expired",
+                reason=_R_SESSION_REQUEST_DENIED,
+                failure_class=_FC_OPERATOR_REJECTED,
             )
 
         # Unknown status — defensive (the store contract is closed but
