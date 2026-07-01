@@ -104,6 +104,36 @@ class TestMCPSearchContent:
         assert result['match_count'] == 3
         assert result['truncated'] is True
 
+    def test_search_enrichment_truncated_projects(self, mcp_adapter, temp_workspace):
+        """AP-5: on truncation the enrichment fields project through the adapter:
+        has_more True, total_matches null (cost-aware), match_count unchanged."""
+        content = "\n".join([f"match line {i}" for i in range(50)])
+        (temp_workspace['workspace'] / "many.txt").write_text(content)
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("match", max_results=3)
+
+        assert result['match_count'] == 3
+        assert result['has_more'] is True
+        assert result['total_matches'] is None
+        assert result['total_matches_known'] is False
+
+    def test_search_enrichment_exhausted_projects(self, mcp_adapter, temp_workspace):
+        """AP-5: when the search exhausts within the cap, total_matches is known
+        for free and has_more is False."""
+        (temp_workspace['workspace'] / "few.txt").write_text(
+            "alpha\nbeta alpha\ngamma\n"
+        )
+
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_search_content("alpha", max_results=20)
+
+        assert result['has_more'] is False
+        assert result['total_matches'] == result['match_count']
+        assert result['total_matches_known'] is True
+
     def test_search_subdirectory(self, mcp_adapter, temp_workspace):
         sub = temp_workspace['workspace'] / "subdir"
         (sub / "deep.txt").write_text("deep content\n")

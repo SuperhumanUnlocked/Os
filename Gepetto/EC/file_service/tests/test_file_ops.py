@@ -559,6 +559,67 @@ class TestFind:
             shutil.rmtree(outside, ignore_errors=True)
 
 
+class TestSearchContentEnrichment:
+    """access_search_content count enrichment (BL-082 AP-5): has_more via N+1,
+    cost-aware total_matches (free-only), match_count unchanged. The file has 5
+    matching lines followed by 5 non-matching lines so the N+1 precision (vs the
+    old blind 'stopped scanning' flag) is exercised."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # 5 needles, then 5 non-matching lines.
+        body = "".join(["needle\n"] * 5 + ["other\n"] * 5)
+        (self.workspace / "hits.txt").write_text(body)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _search(self, max_results):
+        return self.file_ops.search_content(
+            _rp(self.workspace, "."), "needle", max_results=max_results,
+        )
+
+    def test_has_more_true_on_truncation(self):
+        r = self._search(max_results=3)
+        assert r["match_count"] == 3           # unchanged contract
+        assert len(r["matches"]) == 3
+        assert r["has_more"] is True
+        assert r["truncated"] is True
+        # Cost-aware: exact total not paid on truncation.
+        assert r["total_matches"] is None
+        assert r["total_matches_known"] is False
+
+    def test_exhausted_total_known_for_free(self):
+        r = self._search(max_results=10)
+        assert r["match_count"] == 5
+        assert r["has_more"] is False
+        assert r["truncated"] is False
+        assert r["total_matches"] == 5
+        assert r["total_matches_known"] is True
+
+    def test_exactly_max_results_is_not_truncated(self):
+        """N+1 precision: exactly max_results matches (with trailing
+        non-matching lines) -> has_more False. The old cap-stop flag would have
+        blindly reported truncated True here."""
+        r = self._search(max_results=5)
+        assert r["match_count"] == 5
+        assert r["has_more"] is False
+        assert r["truncated"] is False
+        assert r["total_matches"] == 5
+        assert r["total_matches_known"] is True
+
+    def test_no_match_is_known_zero(self):
+        r = self.file_ops.search_content(
+            _rp(self.workspace, "."), "NOPE_xyz", max_results=20,
+        )
+        assert r["match_count"] == 0
+        assert r["has_more"] is False
+        assert r["total_matches"] == 0
+        assert r["total_matches_known"] is True
+
+
 class TestCalculateFileHash:
     """Test FileOperations.calculate_file_hash."""
 

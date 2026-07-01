@@ -522,41 +522,53 @@ class FileOperations:
     ) -> dict:
         """Recursive case-insensitive text search (grep-like) under the resolved
         directory. Skips binary, oversized, and VCS/build dirs; match paths are
-        relativized against resolved.client_root. Returns matches + counts +
-        truncated flag.
+        relativized against resolved.client_root.
+
+        Count enrichment (BL-082 AP-5, additive): the internal search is capped
+        at ``max_results + 1`` (N+1). ``has_more`` is True iff that probe match
+        materialized (>=1 match beyond the returned set). ``total_matches`` is
+        the exact total ONLY when the search exhausted the set within the cap
+        (free); on true truncation it is ``None`` (``total_matches_known`` False)
+        -- never a forced full-repo walk. ``match_count`` is unchanged.
         """
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
-        
+
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
-        
+
         query_lower = query.lower()
         matches = []
         files_searched = 0
         files_skipped = 0
-        truncated = False
-        
+        # N+1: search one past the cap so has_more is an exact signal, not a
+        # blind "we stopped scanning" flag. The (max_results+1)-th match, if it
+        # exists, is dropped from the returned set and flips has_more True.
+        internal_limit = max_results + 1
+        stop = False
+
         # Walk directory tree
         for dirpath, dirnames, filenames in os.walk(abs_path):
+            if stop:
+                break
             # Skip common non-content directories
             dirnames[:] = [
                 d for d in dirnames
                 if d not in ("__pycache__", ".git", "node_modules", "venv")
             ]
-            
+
             for filename in sorted(filenames):
-                if truncated:
+                if stop:
                     break
-                
+
                 # Apply file pattern filter
                 file_path = Path(dirpath) / filename
                 if file_pattern != "*" and not file_path.match(file_pattern):
                     continue
-                
+
                 # Skip large files
                 try:
                     if file_path.stat().st_size > max_file_size_bytes:
@@ -565,14 +577,14 @@ class FileOperations:
                 except OSError:
                     files_skipped += 1
                     continue
-                
+
                 # Skip binary files
                 if self._is_binary(file_path):
                     files_skipped += 1
                     continue
-                
+
                 files_searched += 1
-                
+
                 # Search file content
                 try:
                     with file_path.open('r', encoding='utf-8', errors='replace') as f:
@@ -580,21 +592,17 @@ class FileOperations:
                 except (OSError, PermissionError):
                     files_skipped += 1
                     continue
-                
+
                 for line_idx, line in enumerate(lines):
-                    if len(matches) >= max_results:
-                        truncated = True
-                        break
-                    
                     if query_lower in line.lower():
                         # Gather context
                         ctx_start = max(0, line_idx - context_lines)
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
-                        
+
                         file_rel = str(
                             file_path.relative_to(resolved.client_root)
                         ).replace("\\", "/")
-                        
+
                         matches.append({
                             "path": file_rel,
                             "line_number": line_idx + 1,  # 1-based
@@ -608,10 +616,25 @@ class FileOperations:
                                 for l in lines[line_idx + 1:ctx_end]
                             ],
                         })
-            
-            if truncated:
-                break
-        
+                        # Stop the instant we hold one past the cap (N+1).
+                        if len(matches) >= internal_limit:
+                            stop = True
+                            break
+
+        # has_more: did the (max_results+1)-th match materialize?
+        has_more = len(matches) > max_results
+        if has_more:
+            # Drop the probe match. The exact total would cost a full scan past
+            # the cap, so it stays unknown (cost-aware).
+            matches = matches[:max_results]
+            total_matches = None
+            total_matches_known = False
+        else:
+            # Search exhausted the set within the cap -> the total is known for
+            # free (exactly what we collected).
+            total_matches = len(matches)
+            total_matches_known = True
+
         return {
             "path": rel_path,
             "query": query,
@@ -619,7 +642,12 @@ class FileOperations:
             "match_count": len(matches),
             "files_searched": files_searched,
             "files_skipped": files_skipped,
-            "truncated": truncated,
+            # truncated stays == has_more: search_content's only truncation
+            # cause is the result cap (whole-tree walk otherwise).
+            "truncated": has_more,
+            "has_more": has_more,
+            "total_matches": total_matches,
+            "total_matches_known": total_matches_known,
         }
     
     def directory_tree(
