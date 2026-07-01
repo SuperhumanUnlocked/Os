@@ -2,7 +2,7 @@
 
 **Type:** RESEARCH → Build · **Scope:** CROSS · **Size:** M–L
 **Date:** 2026-06-30 · **Maintainer:** Mirko Kubin
-**Status:** Approved (Triangle r2) + AP-0 IST integrated (WireResult pivot). Execute phase (`feature/bl-069`).
+**Status:** Closed — merged to `master` (2026-06-30). AP-6 struck (consumer-gated, §8). Concept of record.
 
 ---
 
@@ -147,7 +147,7 @@ NEW `M2/flow/wire_renderers.py` + WireResult/Issue/Signal DTOs; NEW `EC/file_ser
 
 ## 6. Dependencies & Boundaries
 **Hard:** BL-026 (`tool_catalog`), BL-070 (`/access_read`, `action_registry`, `http_common`), BL-075 (`reason_code`/`failure_class`). **Soft:** BL-080 (header `DependsOn`).
-**Not in scope:** command-completeness gaps (**BL-082**); `failure_class` mapping completeness in `tool_failure_contract` (symmetric gap — **candidate follow-up**, register if pursued); `issue.remediation`/`retryable` (no producer; candidate follow-up); per-model limit DB / Assessment (downstream); store-crossing read-cap coordination (**BL-062-IV**); context-budget guard (**BL-077**); identity/trust/topology (**BL-062** I–III); `/execute` contract (**BL-064**); auto-registration / generators (deferred).
+**Not in scope:** command-completeness gaps (**BL-082**); `failure_class` mapping completeness in `tool_failure_contract` (symmetric gap — **candidate follow-up**, register if pursued); `issue.remediation`/`retryable` (no producer; candidate follow-up); per-model limit DB / Assessment (downstream); store-crossing read-cap coordination (**BL-062-IV**); context-budget guard (**BL-077**); identity/trust/topology (**BL-062** I–III); `/execute` contract (**BL-064**); auto-registration / generators (deferred); **issue-code family taxonomy + external `issue.code`/`signals` surfacing** (AP-6, struck — the DTOs carry the shape, producers consumer-gated: issue-code + `decode_tool_failure` migration → **BL-083**, signals structuring → **BL-077**).
 
 ---
 
@@ -177,19 +177,19 @@ NEW `M2/flow/wire_renderers.py` + WireResult/Issue/Signal DTOs; NEW `EC/file_ser
 | AP-4 | HTTP + MCP hull → `WireResult` → **SurfaceProjection**: fix the three losses — HTTP poll-error `reason`/`data`/`meta`/`diagnostics` drop, MCP read-error `reason→message` rename, MCP session-handoff dropping the original read `reason`/`diagnostics`. Behaviour-neutral otherwise: status codes **and** diagnostics presence unchanged. | full suite |
 | AP-5 | `read_multi` per-path via the same single-read projection (A2). | full suite |
 | AP-8a | Per-call sanity bounds → `bounds.py` (stdlib-only leaf); HTTP sources its constraints from it (import-time constants), MCP applies the same bounds symmetrically (A3). No governed-volume change. | full suite |
-| AP-8b | OOM safety: `bounds.py` high byte ceiling; `file_ops` substitutes it for `max_bytes==0` (replaces `0=unlimited`), config/env-overridable, uniform — no per-client marker. (Truncation/skips-as-signals → AP-6, not here.) | full suite |
+| AP-8b | OOM safety: `bounds.py` high byte ceiling; `file_ops` substitutes it for `max_bytes==0` (replaces `0=unlimited`), config/env-overridable, uniform — no per-client marker. (Truncation/skips-as-signals → consumer-gated follow-up at BL-077, not here.) | full suite |
 | AP-7 | Audit suppression: default omits `diagnostics` only (`meta` stays — functional poll/pending contract); `debug` includes diagnostics via an `include_audit` flag on the SurfaceProjection; MCP debug via server-ENV (`GEPETTO_MCP_DEBUG`). Deviant mode dropped (no consumer). Worker already strips S1 diagnostics → relocation safe. | full suite |
 | AP-11 | Audit-field SSoT: lift the audit-key set (the 6 governance fields + `race_after_access_check`) into one neutral leaf (tool_catalog pattern), referenced by the AP-7 projection gate and cross-guarded against the worker denylist — removes the AP-7-created duplication. `edit_details` is functional, stays in `diagnostics`, **excluded** from the audit set (documented; router untouched, no relocation). Absorbs the AP-7 follow-up candidates; no new BL. | full suite |
 | AP-9 | Requester-poll contract-name (`pending_poll_own`); no new route (A1). | full suite |
 | AP-10 | Header/comment drift cleanup (factual `DependsOn`/summary only — Comment Rule). | full suite |
-| AP-6 | issue-family taxonomy + mapping table **and** signals-surfacing (truncation/skips/observations). **RE-GATE at entry:** the external `status` body carries no `issue.code`-family field nor a `signals` array; surfacing either externally needs a consumer (worker `decode_tool_failure` migration / a field nobody reads today) — same σ-question as the rejected flip. Likely a follow-up BL, not forced into BL-069; decide at entry. | full suite |
+| AP-6 | **Struck (consumer-gated, out of scope) — re-gate 2026-06-30.** Verified zero present producer: `signals=()` is hardcoded in the renderer (`Signal(` only in tests); `issue.code` is a placeholder duplicate of `class`, never surfaced externally. No loss-fix, no new info — the real wire-losses are closed by AP-3/4/5. issue-code-family taxonomy + external surfacing → **BL-083** (with the `decode_tool_failure` migration as its σ-consumer); signals production/structuring → **BL-077** (its context-manager consumer). | — |
 | AP-last | Docs (master.md §6, fact sheets); live smoke — read/poll/session error cases, default vs debug suppression, bound enforcement, `pending_poll_own`; persist parity map; register follow-ups. | full suite + live smoke |
 
-**Execution order = row order** (AP-IDs are content labels, no longer ascending after the Option-A resequence): AP-4 → AP-5 (losses, back-to-back) → AP-8a/AP-8b (sanity bounds + OOM ceiling) → AP-7 (suppression) → AP-11 (audit-field SSoT) → AP-9/AP-10 (low-risk cleanup) → AP-6 (taxonomy/signals — re-gate, likely defer) → AP-last. Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Code work delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
+**Execution order = row order** (AP-IDs are content labels, no longer ascending after the Option-A resequence): AP-4 → AP-5 (losses, back-to-back) → AP-8a/AP-8b (sanity bounds + OOM ceiling) → AP-7 (suppression) → AP-11 (audit-field SSoT) → AP-9/AP-10 (low-risk cleanup) → AP-last. AP-6 struck (consumer-gated; see the AP-6 row + §6). Each AP fits 1–2 responses; full-suite green (master.md §3) is the commit gate for every AP. Code work delegated to Codex via per-AP work orders; Claude reviews scoped to implementation correctness.
 
 ---
 
 ## 9. Open Items / Handoff
 - AP-0 resolved: role-class = exposure (no new field); renderer home = M2/flow; BoundSource = `EC/file_service/bounds.py`; scope-gate not triggered; reason_code reality → WireResult three-level model.
 - Issue invariant (post-persist, AP-3): `error` → issue REQUIRED; `denied` → issue OPTIONAL; all other outcomes → issue FORBIDDEN. Code matches; §2/§4 reflect it.
-- Follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial reason completeness, incl. `failure_class`-mapping gaps). Still candidate: `issue.remediation`/`retryable` (no producer).
+- Follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial reason completeness incl. `failure_class`-mapping gaps + AP-6 issue-code taxonomy & `decode_tool_failure` migration), **BL-077** (AP-6 signals structuring). Still candidate: `issue.remediation`/`retryable` (no producer).

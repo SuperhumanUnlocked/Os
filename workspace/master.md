@@ -159,9 +159,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Active & Planned
 
-*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054) und Dependency-Refresh (BL-080) abgeschlossen. **Aktiv: BL-069 — Tooling Adapter Contract & Drift Guard** (Execute-Phase, Branch `feature/bl-069`).*
+*Aktiv-Sequenz — Envelope/Response-Contract-Linie (BL-064 → BL-075 → BL-026), Database-Resilience-Linie (BL-054), Dependency-Refresh (BL-080) und **BL-069 — Tooling Adapter Contract & Drift Guard** abgeschlossen. **Kein aktives WP** — nächstes per Strategic Sequence (`BacklogMaster.md`): Kandidaten BL-056, BL-062 (Identity/Trust/Client-Topology). Mirko wählt.*
 
-**Active WP:** **BL-069 — Tooling Adapter Contract & Drift Guard** (RESEARCH → Build · CROSS · M–L). Concept approved (Triangle r2 + AP-0 IST), pivoted from "symmetry audit" to a neutral **WireResult contract** (`outcome`/`issue`/`signals`; adapters transport, not interpret) — the real disease is wire-loss at the adapter render boundary, not missing taxonomy. Router stays untouched; a neutral renderer (`M2/flow`) is the fix; bounds via a stdlib-only `BoundSource` leaf, sequenced last. Concept: `workspace/BL-069_Adapter_Contract_and_Drift_Guard_Concept.md`. Detail-Card: `BacklogMaster.md` → BL-069. **Split follow-ups:** **BL-082** (command completeness), **BL-083** (reject/denial reason completeness). Downstream danach: BL-056, BL-062 (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041. **BL-079** hängt an BL-062; **BL-081** (Dependency-Tooling) geparkt.
+**Active WP:** *(none — BL-069 closed 2026-06-30, `--no-ff` merged).* Next per Strategic Sequence (`BacklogMaster.md`): candidates **BL-056**, **BL-062** (Identity/Trust/Client-Topology), Multi-Device BL-036 / Profile BL-050+052, Correlation BL-063, Vision BL-014/029/041. **BL-079** hängt an BL-062; **BL-081** (Dependency-Tooling) geparkt. BL-069 follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial reason + issue-code taxonomy & `decode_tool_failure` migration), **BL-077** (signals structuring), **BL-062** (`GovernanceWrapper` DTO).
 
 Referenz: `BacklogMaster.md` (Cluster + Detail Cards). Die Strategic Sequence selbst lebt nur in master.md.
 
@@ -409,19 +409,19 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ## 6. Current Ops
 
-> **BRANCH-STATUS (2026-06-30).** Active WP: **BL-069 — Tooling Adapter Contract & Drift Guard**
-> (RESEARCH → Build · CROSS · M–L). Branch `feature/bl-069` open. Concept approved (Triangle r2 +
-> AP-0 IST) and pivoted to a neutral **WireResult contract** (`outcome`/`issue`/`signals`; adapters
-> transport, not interpret) — root cause is wire-loss at the adapter render boundary, not missing
-> taxonomy. Router untouched; neutral renderer in `M2/flow` is the fix; bounds via stdlib-only
-> `BoundSource`, sequenced last. **Progress:** AP-1 (inventory parity + manifest guard, +6) and AP-2
-> (WireResult/Issue/Signal DTOs, +18) committed; AP-3 (lossless read/poll mapping) in flight, with the
-> issue-invariant loosened (`error` requires an issue, `denied` may be groundless — see BL-083).
-> Execution model: Claude authors concept + Codex work orders + review; Codex implements; Mirko
-> commits. Split follow-ups registered: **BL-082** (command completeness), **BL-083** (reject/denial
-> reason completeness). Last merge: **BL-080 — Dependency Refresh** (`--no-ff`; pip-audit 38→0; fastmcp
-> dropped, `mcp` SDK declared; fastapi 0.138 / starlette 1.3.1 / cryptography 49 / pytest 9.1.1).
-> Prior closes: BL-054 (DB Resilience v1.0) · BL-064 → BL-075 → BL-026.
+> **BRANCH-STATUS (2026-06-30).** No active WP. **Last merge: BL-069 — Tooling Adapter Contract &
+> Drift Guard** (`--no-ff`). Two thin adapters over one router; Option A: neutral **WireResult** as the
+> internal lossless contract, deterministic lossless **SurfaceProjection** to the existing external body
+> shapes (status-keyed read/write, outcome-keyed poll); router untouched. Closed the render-boundary
+> wire-losses (MCP `reason→message`, HTTP poll `reason`/`data`/`meta`/`diagnostics` drops, `read_multi`
+> `failure_class` loss); added inventory + operation-manifest parity guards to the Golden Path; stdlib
+> `bounds.py` (sanity bounds + OOM byte-ceiling for `max_bytes==0`); audit suppression (`diagnostics`
+> default-omit, `meta` stays, MCP debug via `GEPETTO_MCP_DEBUG`); audit-field SSoT
+> (`governance_diagnostics.py`, `WRAPPER ⊆ AUDIT`, truth-anchor vs the real producer); contract-name
+> `pending_poll_own` for requester-own-poll. AP-6 (issue-code taxonomy + signals surfacing) struck —
+> consumer-gated → BL-083 / BL-077. Follow-ups: BL-082/083/077, `GovernanceWrapper` DTO → BL-062.
+> Concept of record: `workspace/Finished/BL-069_Adapter_Contract_and_Drift_Guard_Concept.md`.
+> Prior closes: BL-080 (Dependency Refresh) · BL-054 (DB Resilience v1.0) · BL-064 → BL-075 → BL-026.
 
 **Document Hierarchy (Pflicht-Read pro WP):**
 
@@ -435,15 +435,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2322 Tests grün** (Stand BL-069 AP-2, Branch `feature/bl-069`, 2026-06-30) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Ausgehend von 2298 (BL-080 Close): AP-1 +6 (parity guard), AP-2 +18 (WireResult DTOs). Phase 4.3 Smoke-Lehre weiter gültig: **Tests grün != Live-System grün** — UI-Schicht und externe Konfig-Files sind Pytest-blind, strukturelle Coverage-Lücke bleibt bekannte Schuld. Hinweis: der Full-Suite-Lauf scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Lauf via Admin-PowerShell.
+**Test Baseline:** **2423 Tests grün** (Stand BL-069 Close, `master` nach `--no-ff`-Merge, 2026-06-30) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Ausgehend von 2298 (BL-080 Close) über die BL-069-APs. Phase 4.3 Smoke-Lehre weiter gültig: **Tests grün != Live-System grün** — UI-Schicht und externe Konfig-Files sind Pytest-blind, strukturelle Coverage-Lücke bleibt bekannte Schuld. Hinweis: der Full-Suite-Lauf scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Lauf via Admin-PowerShell.
 
 ### Last Completed (recent 3)
 
 | Phase | Date | Summary |
 |-------|------|---------|
+| BL-069 | 2026-06-30 | Tooling Adapter Contract & Drift Guard (`--no-ff`). Zwei dünne Adapter über einen Router; Option A: neutraler **WireResult** als interner lossless Contract, deterministische lossless **SurfaceProjection** auf die bestehenden externen Body-Shapes (status-keyed read/write, outcome-keyed poll), Router unangetastet. Gefixt: Render-Boundary-Wire-Losses (MCP `reason→message`-Rename, HTTP-Poll-Drops `reason`/`data`/`meta`/`diagnostics`, `read_multi` `failure_class`-Verlust). Neu: Inventory- + Operation-Manifest-Parity-Guards (permanent Golden Path); stdlib-`bounds.py` (Sanity-Bounds + OOM-Byte-Ceiling für `max_bytes==0`, config/env-overridable, uniform); Audit-Suppression (`diagnostics`-Default-Omit, `meta` bleibt funktional, MCP-Debug via `GEPETTO_MCP_DEBUG`); Audit-Feld-SSoT (`governance_diagnostics.py`, `WRAPPER ⊆ AUDIT`, Truth-Anchor gg. realen Producer `_diagnostics_from_decision`); Contract-Name `pending_poll_own` für Requester-Eigen-Poll (A1, keine neue Route). AP-6 (issue-code-Taxonomie + signals-Surfacing) gestrichen — consumer-gated, null Producer heute → BL-083 / BL-077. Follow-ups: BL-082 (command completeness), BL-083 (reason + issue-code), BL-077 (signals), `GovernanceWrapper` DTO → BL-062. Execution: Claude Concept + Work-Orders + Review, Claude Code/Codex Impl, Mirko Commits. Suite 2298→**2423**, `--no-ff` gemerged. |
 | BL-080 | 2026-06-29 | Dependency Refresh & Environment Snapshot Baseline (pulled forward, not pre-backlogged). **pip-audit 38→0** Vulns. Keystone: standalone `fastmcp` war ungenutzt (kein top-level import, `Required-by:` leer) und alleinige Wurzel eines schweren, verwundbaren Subtrees (authlib, redis, lupa, diskcache, pydocket, …) → gedroppt; `mcp`-SDK direkt deklariert (Declaration-Gap geschlossen). Tranchen: T1 fastmcp-Drop + clean venv-Rebuild (Survivors auf newest-within-range unter critical-majors-Ceiling) · T1b FastAPI 0.138 `include_router` flacht nicht mehr in `app.routes` ab → 2 Ops-Mount-Tests auf funktionale TestClient-Checks umgestellt (Mounting produktiv intakt) · T2 cryptography→49 · T3 starlette 0.52→1.3.1 (6 ASGI-CVEs) · T3b `httpx2` als Test-Dep deklariert (starlette-1.x-TestClient) · T4 pytest→9.1.1. Lose Ranges in `requirements.txt` + exakter `requirements.lock.txt` (per-Tranche-Snapshot). Deferred D4: pip-tools/uv-Evaluierung post-WP. Suite durchgängig 2298, Live-Smoke (Tool-Calling + Chat) grün, `--no-ff` gemerged. |
 | BL-054 | 2026-06-29 | Database Resilience & Reconstructability v1.0 (absorbs former BL-055 as L1 seed). L0 DB-identity stamp · L1 curated baseline + structural export gate (`seed_validation.py`) · `VACUUM INTO` snapshot primitive + tag-aware retention (never evicts `manual`/`pre_migration`) · L2 `classify` detection (missing/empty, header-corruption forensics, schema-drift, identity) · L3 `recover` CLI (snapshot→seed precedence, exact-version restore = Option A, circuit breaker, panic marker, `--dry-run`/`--reset-breaker`) · MK `resilience_policy.yaml` severity gradient + hardcoded fallback floor · A2 registry write-surface guard (AST drift-sensor) + seed-refresh contract · A3 manual `snapshot --db` producer · B2 preflight boot automat (Phase-0 launcher step) · B3 curation-event auto-snapshot producer (`produce_validated_snapshot`, classify-gated, leading-skip coalesce, best-effort + visible). B4 (restore-then-migrate) deferred post-v1 (Triangle: governance-staleness risk). Owner-semantic detectors split to BL-079 (depends BL-062). `--no-ff` gemerged. |
-| BL-026 | 2026-06-26 | System Communication Consolidation (worker/chat/MCP). Neutraler `tool_catalog`-Leaf als SSoT für Tool-Semantik + Per-Channel-Text — Worker-Schema **und** MCP-Adapter (Beschreibungen + `ToolAnnotations`) projizieren daraus (AP-A1/B1). Pfad-Policy relative-canonical + operator-absolute-passthrough; Failure-Remediation als kanonische Contract-Projektion (AP-A4); Read-Affordance via Envelope-Line-Metadata + generierter Hint (AP-A5). AP-C1: degradierte `/resolve-preview`-`errors[].message` read-only im Chat-Panel als Warnung surfaced (status≠ok-Pfad statt verworfen). Phase-Cleanup: Think-Block-Fallback (dangling `</think>`), Footer-Token-Readout statt termination-Badge, Tool-Call-Denial-Reason in UI; statische Approval-Klausel aus write/append/delete-MCP-Beschreibungen entfernt (Governance ist dynamisch/UI-governed). AP-A6 aufgelöst: worker_loop-Split → BL-077, Read-Cap-Koordination → BL-062 Sub-Goal IV (kein Code). Live-Smoke: Read-Approval-Workflow, A5/A4, Item-1/2/3-Surfaces, B1-Beschreibung bestätigt; C1 code-verifiziert (degradierter Pfad live nicht auslösbar — Chat-Sperre bei gestopptem Agent). Suite 2093→**2114**, `--no-ff` gemerged. |
 
 ### Blockers
 

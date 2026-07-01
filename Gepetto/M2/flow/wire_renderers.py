@@ -75,7 +75,9 @@ def _issue_for(result: RoutedReadResult | RoutedPollResult) -> Issue | None:
             raise ValueError("error result requires failure_class or reason")
         return None
 
-    # AP-6 maps this to the canonical family-prefixed code.
+    # issue.code mirrors class today (raw failure_class, no family-prefix). A
+    # real family-prefixed taxonomy + external surfacing is consumer-gated
+    # (needs the decode_tool_failure migration; tracked at BL-083).
     code = result.failure_class or result.reason
     category = result.failure_class or result.reason
     message = result.reason or str(result.failure_class).replace("_", " ")
