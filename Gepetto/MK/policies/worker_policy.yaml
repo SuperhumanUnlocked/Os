@@ -103,6 +103,9 @@ worker_policy:
         - access_tree
         - access_search_content
         - access_read_multi
+        - access_read
+        - access_stat
+        - access_find
         - access_write
         - access_append
         - access_edit

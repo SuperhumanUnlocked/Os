@@ -270,6 +270,34 @@ def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
     return out
 
 
+def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Atomic batch-rejection body for a whole-file access_read_multi (AP-4).
+
+    Consumes the verdict from OperationRouter.preflight_whole_read_multi and
+    returns the whole-call rejection body, or None if the batch may proceed
+    (the adapter then reads each file). The one rejection shape -- kept separate
+    from BL-069's per-file relational failures:
+
+    * aggregate over the system rail -> status='error',
+      reason='batch_byte_ceiling_exceeded', body carries per-file sizes +
+      requested_bytes_total + batch_byte_ceiling so the caller can re-request a
+      subset. No byte was read.
+
+    Whole-read gates on the byte ceiling ONLY (the allow_full_file permission
+    gate was retired in AP-6, matching single access_read). Shared by both
+    adapters so the fail-fast decision has a single dialect.
+    """
+    if not pre["fits"]:
+        return {
+            "status": "error",
+            "reason": "batch_byte_ceiling_exceeded",
+            "requested_bytes_total": pre["requested_bytes_total"],
+            "batch_byte_ceiling": pre["batch_byte_ceiling"],
+            "files": pre["files"],
+        }
+    return None
+
+
 def _normalize_read_result(raw: Any) -> dict[str, Any]:
     """Normalize a file_ops return value to a plain dict.
 

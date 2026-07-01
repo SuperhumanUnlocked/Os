@@ -382,6 +382,244 @@ class TestByteCeilingEnforcement:
         assert "Line 5" in result.content
 
 
+class TestStat:
+    """access_stat (BL-082 AP-2): O(1) path metadata, no content read, no
+    directory walk. Boundary (outside-root -> denied) is enforced upstream in
+    the router; here we cover the file_ops contract: existence/type/size/mtime
+    and the missing-inside-root -> exists=False result (never raises)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        self.body = "Line 1\nLine 2\nLine 3\n"
+        (self.workspace / "test.txt").write_text(self.body)
+        (self.workspace / "subdir").mkdir()
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_stat_file(self):
+        result = self.file_ops.stat(_rp(self.workspace, "test.txt"))
+        assert result["exists"] is True
+        assert result["type"] == "file"
+        # True on-disk byte size (Windows may translate \n -> \r\n on write, so
+        # compare against the OS size, not the in-memory string length).
+        assert result["size_bytes"] == (self.workspace / "test.txt").stat().st_size
+        assert result["size_bytes"] > 0
+        assert result["path"] == "test.txt"
+
+    def test_stat_file_modified_at_is_iso8601_utc(self):
+        result = self.file_ops.stat(_rp(self.workspace, "test.txt"))
+        # ISO-8601 with explicit UTC offset; round-trips via fromisoformat.
+        from datetime import datetime
+        parsed = datetime.fromisoformat(result["modified_at"])
+        assert parsed.utcoffset() is not None
+
+    def test_stat_directory_has_null_size(self):
+        """Directory: no recursive sum -> size_bytes is None (stays O(1))."""
+        result = self.file_ops.stat(_rp(self.workspace, "subdir"))
+        assert result["exists"] is True
+        assert result["type"] == "directory"
+        assert result["size_bytes"] is None
+        assert result["modified_at"] is not None
+
+    def test_stat_missing_inside_root_is_exists_false(self):
+        """A path inside the root that does not exist -> exists=False, never
+        FileNotFoundError (that boundary is denied, this one is not)."""
+        result = self.file_ops.stat(_rp(self.workspace, "nope.txt"))
+        assert result["exists"] is False
+        assert result["type"] is None
+        assert result["size_bytes"] is None
+        assert result["modified_at"] is None
+        assert result["path"] == "nope.txt"
+
+
+class TestFind:
+    """access_find (BL-082 AP-3): name/glob search — iterative os.scandir,
+    deterministic (per-dir alphabetical), jailed (symlinks not followed), and
+    bounded (scan_ceiling / max_depth / max_results). Boundary escape at the
+    root -> denied upstream; here we exercise the file_ops walk contract."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # root/ a.py b.txt  sub/{c.py,d.md}  sub2/{e.py}
+        (self.workspace / "a.py").write_text("x")
+        (self.workspace / "b.txt").write_text("x")
+        (self.workspace / "sub").mkdir()
+        (self.workspace / "sub" / "c.py").write_text("x")
+        (self.workspace / "sub" / "d.md").write_text("x")
+        (self.workspace / "sub2").mkdir()
+        (self.workspace / "sub2" / "e.py").write_text("x")
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_glob_matches_recursively(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["matches"] == ["a.py", "sub/c.py", "sub2/e.py"]
+        assert r["match_count"] == 3
+        assert r["truncated"] is False
+        assert r["truncated_reason"] is None
+
+    def test_deterministic_order_across_runs(self):
+        r1 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                                type_filter="any", max_results=100)
+        r2 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                                type_filter="any", max_results=100)
+        assert r1["matches"] == r2["matches"]
+        # sorted per-directory: root entries before their descendants.
+        assert r1["matches"] == [
+            "a.py", "b.txt", "sub", "sub/c.py", "sub/d.md", "sub2", "sub2/e.py",
+        ]
+
+    def test_type_directory_filter(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                               type_filter="directory", max_results=100)
+        assert r["matches"] == ["sub", "sub2"]
+
+    def test_type_file_filter(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="file", max_results=100)
+        assert r["matches"] == ["a.py", "sub/c.py", "sub2/e.py"]
+
+    def test_max_results_ceiling(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=2)
+        assert len(r["matches"]) == 2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_results"
+
+    def test_scan_ceiling_hard_break(self, monkeypatch):
+        """The scan ceiling fires INSIDE the walk (per entry), hard-breaking
+        before the whole tree is read."""
+        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 2)
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["scanned_entries"] == 2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "scan_ceiling"
+
+    def test_max_depth_root_only(self, monkeypatch):
+        """max_depth=0 => root entries only; the un-entered real subdirs mark
+        the result depth-truncated."""
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["matches"] == ["a.py"]  # sub/sub2 not descended
+        assert r["scanned_entries"] == 4  # a.py, b.txt, sub, sub2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_depth"
+
+    def test_truncated_reason_priority_depth_over_results(self, monkeypatch):
+        """When both max_depth and max_results trip in one walk, the single
+        truncated_reason is max_depth (priority max_depth > max_results)."""
+        # Tree where a subdir ('0deep') sorts BEFORE the matching file ('m.py'),
+        # so the depth flag is set before the results cap stops the walk.
+        base = self.workspace / "prio"
+        base.mkdir()
+        (base / "0deep").mkdir()
+        (base / "0deep" / "x.py").write_text("x")
+        (base / "m.py").write_text("x")
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = self.file_ops.find(_rp(self.workspace, "prio"), pattern="*.py",
+                               type_filter="any", max_results=1)
+        # 0deep -> hit_depth (un-entered subdir at max depth); m.py -> match #1
+        # hits max_results and stops. Both flags set; max_depth wins.
+        assert r["matches"] == ["prio/m.py"]
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_depth"
+
+    def test_missing_root_raises_file_not_found(self):
+        """A missing (but in-jail) root raises -> router maps to denied/race."""
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.find(_rp(self.workspace, "nope_dir"),
+                               pattern="*", type_filter="any", max_results=10)
+
+    def test_symlink_dir_not_followed_stays_in_jail(self):
+        """A symlink to a directory OUTSIDE the root is never descended into,
+        so no outside path can appear in matches (confinement)."""
+        outside = Path(tempfile.mkdtemp())
+        try:
+            (outside / "secret.py").write_text("x")
+            link = self.workspace / "escape"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                pytest.skip("symlink creation not permitted on this host")
+            r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                                   type_filter="any", max_results=100)
+            # secret.py lives beyond the symlink; it must not be reachable.
+            assert all("secret" not in m for m in r["matches"])
+            assert "escape" not in r["matches"]  # symlink != real dir/file
+        finally:
+            shutil.rmtree(outside, ignore_errors=True)
+
+
+class TestSearchContentEnrichment:
+    """access_search_content count enrichment (BL-082 AP-5): has_more via N+1,
+    cost-aware total_matches (free-only), match_count unchanged. The file has 5
+    matching lines followed by 5 non-matching lines so the N+1 precision (vs the
+    old blind 'stopped scanning' flag) is exercised."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # 5 needles, then 5 non-matching lines.
+        body = "".join(["needle\n"] * 5 + ["other\n"] * 5)
+        (self.workspace / "hits.txt").write_text(body)
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _search(self, max_results):
+        return self.file_ops.search_content(
+            _rp(self.workspace, "."), "needle", max_results=max_results,
+        )
+
+    def test_has_more_true_on_truncation(self):
+        r = self._search(max_results=3)
+        assert r["match_count"] == 3           # unchanged contract
+        assert len(r["matches"]) == 3
+        assert r["has_more"] is True
+        assert r["truncated"] is True
+        # Cost-aware: exact total not paid on truncation.
+        assert r["total_matches"] is None
+        assert r["total_matches_known"] is False
+
+    def test_exhausted_total_known_for_free(self):
+        r = self._search(max_results=10)
+        assert r["match_count"] == 5
+        assert r["has_more"] is False
+        assert r["truncated"] is False
+        assert r["total_matches"] == 5
+        assert r["total_matches_known"] is True
+
+    def test_exactly_max_results_is_not_truncated(self):
+        """N+1 precision: exactly max_results matches (with trailing
+        non-matching lines) -> has_more False. The old cap-stop flag would have
+        blindly reported truncated True here."""
+        r = self._search(max_results=5)
+        assert r["match_count"] == 5
+        assert r["has_more"] is False
+        assert r["truncated"] is False
+        assert r["total_matches"] == 5
+        assert r["total_matches_known"] is True
+
+    def test_no_match_is_known_zero(self):
+        r = self.file_ops.search_content(
+            _rp(self.workspace, "."), "NOPE_xyz", max_results=20,
+        )
+        assert r["match_count"] == 0
+        assert r["has_more"] is False
+        assert r["total_matches"] == 0
+        assert r["total_matches_known"] is True
+
+
 class TestCalculateFileHash:
     """Test FileOperations.calculate_file_hash."""
 

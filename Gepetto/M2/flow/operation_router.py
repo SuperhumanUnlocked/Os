@@ -42,11 +42,13 @@ from __future__ import annotations
 
 from typing import Any, Optional, Protocol, cast
 
+from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.file_ops import (
     EditValidationError,
     FileOperations,
     PathValidationError,
+    effective_byte_cap,
 )
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
@@ -66,9 +68,11 @@ from Gepetto.M2.flow.operation_params import (
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
+    FindParams,
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
     WriteParams,
@@ -315,6 +319,65 @@ class OperationRouter:
             diagnostics=diagnostics,
         )
 
+    def preflight_whole_read_multi(
+        self,
+        client_id: str,
+        paths: list[str],
+    ) -> dict[str, Any]:
+        """Fail-fast pre-flight for a whole-file access_read_multi (BL-082 AP-4).
+
+        Reads NO file content. Uses AP-2 stat (cheap O(1) metadata) to size each
+        requested file, sums ``min(size, effective_per_file_cap)`` and compares
+        to the system rail ``bounds.BATCH_BYTE_CEILING``. The adapter turns the
+        verdict into an atomic whole-call rejection
+        (routed_results.batch_preflight_body) when it does not fit, or proceeds
+        to read each path whole.
+
+        Verdict keys: fits (aggregate <= ceiling), files [{path, size_bytes,
+        counted_bytes}], requested_bytes_total, batch_byte_ceiling. A
+        missing/denied/non-file path contributes 0 bytes (it surfaces per-file
+        in the read pass, not as a batch rejection).
+
+        Gates on the byte ceiling ONLY -- matching single access_read, which
+        never gated on ``allow_full_file`` (that flag is inert everywhere; the
+        enforce-vs-retire decision is andocked to BL-062, AP-6).
+        """
+        ceiling = bounds.BATCH_BYTE_CEILING
+        try:
+            limits = self._access_service.get_client_limits(client_id)
+        except Exception:
+            limits = None
+
+        # Unknown client -> per-file reads deny individually downstream; the
+        # pre-flight just sizes against a default cap.
+        cap = (
+            effective_byte_cap(limits) if limits is not None
+            else bounds.DEFAULT_BYTE_CEILING
+        )
+        files: list[dict[str, Any]] = []
+        total = 0
+        for p in paths:
+            routed = self.route_read(client_id, "stat", StatParams(path=p))
+            size = None
+            if (
+                routed.outcome == "success"
+                and routed.data
+                and routed.data.get("type") == "file"
+            ):
+                size = routed.data.get("size_bytes")
+            counted = min(size, cap) if isinstance(size, int) else 0
+            total += counted
+            files.append(
+                {"path": p, "size_bytes": size, "counted_bytes": counted}
+            )
+
+        return {
+            "fits": total <= ceiling,
+            "files": files,
+            "requested_bytes_total": total,
+            "batch_byte_ceiling": ceiling,
+        }
+
     def _dispatch_read(
         self,
         params: ReadParams,
@@ -335,6 +398,18 @@ class OperationRouter:
                 return self._file_ops.list_directory(resolved, limits)
             case ReadFileParams():
                 return self._file_ops.read_file(resolved, limits)
+            case StatParams():
+                # Metadata only: no content read, no volume budget -> no limits.
+                # resolved is already realpath-canonicalized + jail-validated
+                # (step 6b); stat touches only that canonical path.
+                return self._file_ops.stat(resolved)
+            case FindParams():
+                # Name/glob walk: jailed by resolved + follow_symlinks=False;
+                # scan/depth ceilings live in file_ops (bounds.py). No content
+                # read -> no ClientLimits.
+                return self._file_ops.find(
+                    resolved, params.pattern, params.type, params.max_results
+                )
             case ReadPreviewParams():
                 return self._file_ops.read_preview(resolved, params.lines, limits)
             case ReadTailParams():

@@ -27,7 +27,7 @@ Writes route through the confirmation path (auto-approve or pending).
 
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 # Local adapter imports
@@ -41,6 +41,7 @@ from .http_common import (
 from .http_deps import get_operation_router
 from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
+from Gepetto.M2.flow.routed_results import batch_preflight_body
 from Gepetto.M2.flow.operation_params import (
     ListParams,
     ReadFileParams,
@@ -48,6 +49,8 @@ from Gepetto.M2.flow.operation_params import (
     ReadTailParams,
     ReadRangeParams,
     SearchContentParams,
+    StatParams,
+    FindParams,
     TreeParams,
     WriteContentParams,
     DeleteParams,
@@ -85,6 +88,19 @@ class ReadRangeRequest(BaseModel):
 class ReadFileRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
+
+class StatRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+
+class FindRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str = "."
+    pattern: str = "*"
+    type: Literal["any", "file", "directory"] = "any"
+    max_results: int = Field(
+        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+    )
 
 class WriteRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
@@ -137,6 +153,7 @@ class ReadMultiRequest(BaseModel):
         ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
     )
     lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
+    full: bool = False  # whole-file mode (AP-4); ignores `lines`
 
 
 # ============================================
@@ -302,6 +319,57 @@ async def fs_read(
     return JSONResponse(status_code=status_code, content=body)
 
 
+@router.post("/access_stat")
+async def fs_stat(
+    req: StatRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Path metadata (existence/type/size/mtime) without reading content."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_read(client_id, "stat", StatParams(path=req.path))
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_find")
+async def fs_find(
+    req: FindRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Name/glob file search (iterative, jailed, bounded)."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_read(
+        client_id,
+        "find",
+        FindParams(
+            path=req.path,
+            pattern=req.pattern,
+            type=req.type,
+            max_results=req.max_results,
+        ),
+    )
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
 @router.post("/access_tree")
 async def access_tree(
     req: TreeRequest,
@@ -384,11 +452,25 @@ async def access_read_multi(
     if error:
         return JSONResponse(status_code=403, content=error)
 
+    if req.full:
+        # Whole-file mode: fail-fast batch pre-flight (BATCH_BYTE_CEILING)
+        # before reading any byte. Atomic whole-call rejection is distinct from
+        # BL-069 per-file relational failures.
+        pre = router.preflight_whole_read_multi(client_id, req.paths)
+        rejection = batch_preflight_body(pre)
+        if rejection is not None:
+            # denied (gate) -> 403; batch ceiling -> 413 (payload too large).
+            code = 403 if rejection["status"] == "denied" else 413
+            return JSONResponse(status_code=code, content=rejection)
+        action, params_fn = "read", lambda p: ReadFileParams(path=p)
+    else:
+        action, params_fn = "read_preview", lambda p: ReadPreviewParams(
+            path=p, lines=req.lines
+        )
+
     results = []
     for p in req.paths:
-        routed = router.route_read(
-            client_id, "read_preview", ReadPreviewParams(path=p, lines=req.lines)
-        )
+        routed = router.route_read(client_id, action, params_fn(p))
         results.append(routed_read_multi_entry_to_http(routed, p))
 
     total_success = sum(1 for r in results if r["status"] == "success")

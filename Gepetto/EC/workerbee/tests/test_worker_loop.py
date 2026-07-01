@@ -1640,6 +1640,23 @@ class TestReadAffordance:
             "access_read_tail", "tc-r4", 12000)
         assert env.continuation_hint == marker
 
+    def test_char_cut_whole_file_read_gets_rangeless_hint(self):
+        # AP-6 Fund-2: access_read (whole-file) has no line-range param, so the
+        # char-cut hint must NOT tell the model to read a smaller line range
+        # (that looped a weak worker); it redirects to a bounded read tool.
+        env = _success_envelope_from_200(
+            self._read_body("x" * 1000, 1, 1, False, "[... truncated to byte limit]"),
+            "access_read", "tc-r-ap6", 600)
+        assert env.content_char_truncated is True
+        assert "smaller line range" not in env.continuation_hint
+        assert "access_read_range" in env.continuation_hint
+        # Range-capable read keeps the line-range wording (unchanged path).
+        env_range = _success_envelope_from_200(
+            self._read_body("x" * 1000, 80, 410, True,
+                            "[... 330 more lines, use access_read_range for continuation]"),
+            "access_read_range", "tc-r-ap6b", 600)
+        assert "smaller line range" in env_range.continuation_hint
+
     def test_non_read_tool_with_read_shape_not_treated_as_read(self):
         # Right shape, wrong tool name -> the name guard sends it to the
         # whole-body path; it is not read as a file.

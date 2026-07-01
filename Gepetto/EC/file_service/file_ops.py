@@ -45,6 +45,8 @@ adapters for consistent behavior.
 """
 
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Optional, List
 import difflib
@@ -245,6 +247,54 @@ class FileOperations:
             truncated=truncated_by_bytes,
             truncation_marker=truncation_marker
         )
+
+    def stat(self, resolved: ResolvedPath) -> dict:
+        """Path metadata without reading content: O(1), no directory walk.
+
+        ``resolved.absolute`` is already realpath-canonicalized and
+        jail-validated upstream (path_resolver.resolve + route_read step 6b);
+        this method stats only that canonical path. A path *inside* the root
+        that does not exist returns ``exists=False`` (never raises) — the
+        "missing inside root" contract; "outside root" is a governed ``denied``
+        resolved before dispatch, so it never reaches here.
+
+        ``size_bytes`` is ``None`` for a directory (no recursive sum keeps this
+        O(1)); ``type='other'`` flags a socket/FIFO/device so the AI knows not
+        to attempt a read that could block the worker.
+        """
+        abs_path = resolved.absolute
+
+        if not abs_path.exists():
+            return {
+                "path": resolved.relative,
+                "exists": False,
+                "type": None,
+                "size_bytes": None,
+                "modified_at": None,
+            }
+
+        st = abs_path.stat()
+        if abs_path.is_dir():
+            file_type: Optional[str] = "directory"
+            size_bytes: Optional[int] = None
+        elif abs_path.is_file():
+            file_type = "file"
+            size_bytes = st.st_size
+        else:
+            file_type = "other"
+            size_bytes = None
+
+        modified_at = datetime.fromtimestamp(
+            st.st_mtime, tz=timezone.utc
+        ).isoformat()
+
+        return {
+            "path": resolved.relative,
+            "exists": True,
+            "type": file_type,
+            "size_bytes": size_bytes,
+            "modified_at": modified_at,
+        }
 
     def read_preview(
         self,
@@ -472,41 +522,53 @@ class FileOperations:
     ) -> dict:
         """Recursive case-insensitive text search (grep-like) under the resolved
         directory. Skips binary, oversized, and VCS/build dirs; match paths are
-        relativized against resolved.client_root. Returns matches + counts +
-        truncated flag.
+        relativized against resolved.client_root.
+
+        Count enrichment (BL-082 AP-5, additive): the internal search is capped
+        at ``max_results + 1`` (N+1). ``has_more`` is True iff that probe match
+        materialized (>=1 match beyond the returned set). ``total_matches`` is
+        the exact total ONLY when the search exhausted the set within the cap
+        (free); on true truncation it is ``None`` (``total_matches_known`` False)
+        -- never a forced full-repo walk. ``match_count`` is unchanged.
         """
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
-        
+
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
-        
+
         query_lower = query.lower()
         matches = []
         files_searched = 0
         files_skipped = 0
-        truncated = False
-        
+        # N+1: search one past the cap so has_more is an exact signal, not a
+        # blind "we stopped scanning" flag. The (max_results+1)-th match, if it
+        # exists, is dropped from the returned set and flips has_more True.
+        internal_limit = max_results + 1
+        stop = False
+
         # Walk directory tree
         for dirpath, dirnames, filenames in os.walk(abs_path):
+            if stop:
+                break
             # Skip common non-content directories
             dirnames[:] = [
                 d for d in dirnames
                 if d not in ("__pycache__", ".git", "node_modules", "venv")
             ]
-            
+
             for filename in sorted(filenames):
-                if truncated:
+                if stop:
                     break
-                
+
                 # Apply file pattern filter
                 file_path = Path(dirpath) / filename
                 if file_pattern != "*" and not file_path.match(file_pattern):
                     continue
-                
+
                 # Skip large files
                 try:
                     if file_path.stat().st_size > max_file_size_bytes:
@@ -515,14 +577,14 @@ class FileOperations:
                 except OSError:
                     files_skipped += 1
                     continue
-                
+
                 # Skip binary files
                 if self._is_binary(file_path):
                     files_skipped += 1
                     continue
-                
+
                 files_searched += 1
-                
+
                 # Search file content
                 try:
                     with file_path.open('r', encoding='utf-8', errors='replace') as f:
@@ -530,21 +592,17 @@ class FileOperations:
                 except (OSError, PermissionError):
                     files_skipped += 1
                     continue
-                
+
                 for line_idx, line in enumerate(lines):
-                    if len(matches) >= max_results:
-                        truncated = True
-                        break
-                    
                     if query_lower in line.lower():
                         # Gather context
                         ctx_start = max(0, line_idx - context_lines)
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
-                        
+
                         file_rel = str(
                             file_path.relative_to(resolved.client_root)
                         ).replace("\\", "/")
-                        
+
                         matches.append({
                             "path": file_rel,
                             "line_number": line_idx + 1,  # 1-based
@@ -558,10 +616,25 @@ class FileOperations:
                                 for l in lines[line_idx + 1:ctx_end]
                             ],
                         })
-            
-            if truncated:
-                break
-        
+                        # Stop the instant we hold one past the cap (N+1).
+                        if len(matches) >= internal_limit:
+                            stop = True
+                            break
+
+        # has_more: did the (max_results+1)-th match materialize?
+        has_more = len(matches) > max_results
+        if has_more:
+            # Drop the probe match. The exact total would cost a full scan past
+            # the cap, so it stays unknown (cost-aware).
+            matches = matches[:max_results]
+            total_matches = None
+            total_matches_known = False
+        else:
+            # Search exhausted the set within the cap -> the total is known for
+            # free (exactly what we collected).
+            total_matches = len(matches)
+            total_matches_known = True
+
         return {
             "path": rel_path,
             "query": query,
@@ -569,7 +642,12 @@ class FileOperations:
             "match_count": len(matches),
             "files_searched": files_searched,
             "files_skipped": files_skipped,
-            "truncated": truncated,
+            # truncated stays == has_more: search_content's only truncation
+            # cause is the result cap (whole-tree walk otherwise).
+            "truncated": has_more,
+            "has_more": has_more,
+            "total_matches": total_matches,
+            "total_matches_known": total_matches_known,
         }
     
     def directory_tree(
@@ -658,6 +736,137 @@ class FileOperations:
             "max_entries": max_entries,
         }
     
+    def find(
+        self,
+        resolved: ResolvedPath,
+        pattern: str = "*",
+        type_filter: str = "any",
+        max_results: int = 20,
+    ) -> dict:
+        """Name/glob file search under ``resolved`` -- iterative, jailed, bounded.
+
+        Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
+        (those read the whole tree before any limit can fire). The walk is an
+        iterative ``os.scandir`` DFS that enforces every ceiling *inside* the
+        loop:
+
+        * ``scanned_entries`` is incremented per directory entry and the walk
+          hard-breaks at ``bounds.MAX_SCANNED_ENTRIES`` (read at call time so an
+          env override / test monkeypatch applies) -> the I/O-explosion guard.
+        * Entries within each directory are sorted by name before iteration, so
+          a truncated result is identical across machines (OS scandir order is
+          not stable).
+        * Recursion is depth-bounded by ``bounds.MAX_DEPTH`` (root entries at
+          depth 0; a child dir is entered only while ``depth < max_depth``).
+        * Symlinked directories are never followed (``follow_symlinks=False``),
+          so the walk can never escape the client jail; the root itself is
+          boundary-resolved upstream (escape -> denied, never reaches here).
+
+        ``truncated_reason`` is a single value by priority
+        ``max_depth`` > ``scan_ceiling`` > ``max_results`` (§4.4): the reason
+        reflecting the most structural limit on completeness.
+        """
+        abs_path = resolved.absolute
+        rel_path = resolved.relative
+
+        if not abs_path.exists():
+            raise FileNotFoundError(f"Path not found: {rel_path}")
+        if not abs_path.is_dir():
+            raise NotADirectoryError(f"Not a directory: {rel_path}")
+
+        # Ceilings read at call time (module attributes -> env/monkeypatch honoured).
+        max_scanned = bounds.MAX_SCANNED_ENTRIES
+        max_depth = bounds.MAX_DEPTH[1]
+
+        client_root = resolved.client_root
+        exclude = {"__pycache__", ".git", "node_modules", "venv"}
+        matches: List[str] = []
+        state = {
+            "scanned": 0,
+            "hit_depth": False,
+            "hit_scan": False,
+            "hit_results": False,
+            "stop": False,
+        }
+
+        def _type_matches(is_dir: bool, is_file: bool) -> bool:
+            if type_filter == "file":
+                return is_file
+            if type_filter == "directory":
+                return is_dir
+            return is_dir or is_file  # "any"
+
+        def walk(dir_path: str, depth: int) -> None:
+            if state["stop"]:
+                return
+            try:
+                with os.scandir(dir_path) as it:
+                    entries = list(it)
+            except (PermissionError, OSError):
+                return
+            # Determinism: alphabetical within each directory before iterate.
+            entries.sort(key=lambda e: e.name)
+
+            for entry in entries:
+                if state["stop"]:
+                    return
+                # Scan ceiling enforced INSIDE the walk (per entry), hard break.
+                if state["scanned"] >= max_scanned:
+                    state["hit_scan"] = True
+                    state["stop"] = True
+                    return
+                state["scanned"] += 1
+
+                # Real type only; a symlink is neither (never followed).
+                is_dir = entry.is_dir(follow_symlinks=False)
+                is_file = entry.is_file(follow_symlinks=False)
+
+                # VCS/build dirs: neither matched nor traversed (parity with
+                # search_content / directory_tree; also bounds the walk).
+                if is_dir and entry.name in exclude:
+                    continue
+
+                if _type_matches(is_dir, is_file) and fnmatchcase(entry.name, pattern):
+                    rel = os.path.relpath(entry.path, client_root).replace("\\", "/")
+                    matches.append(rel)
+                    if len(matches) >= max_results:
+                        state["hit_results"] = True
+                        state["stop"] = True
+                        return
+
+                if is_dir:
+                    if depth < max_depth:
+                        walk(entry.path, depth + 1)
+                        if state["stop"]:
+                            return
+                    else:
+                        # A real subdirectory we refused to descend into: the
+                        # result is structurally incomplete below max_depth.
+                        state["hit_depth"] = True
+
+        walk(str(abs_path), 0)
+
+        # Single truncated_reason by priority: max_depth > scan_ceiling > max_results.
+        if state["hit_depth"]:
+            truncated_reason: Optional[str] = "max_depth"
+        elif state["hit_scan"]:
+            truncated_reason = "scan_ceiling"
+        elif state["hit_results"]:
+            truncated_reason = "max_results"
+        else:
+            truncated_reason = None
+
+        return {
+            "path": rel_path,
+            "pattern": pattern,
+            "type": type_filter,
+            "matches": matches,
+            "match_count": len(matches),
+            "truncated": truncated_reason is not None,
+            "truncated_reason": truncated_reason,
+            "scanned_entries": state["scanned"],
+        }
+
     def append_file(self, resolved: ResolvedPath, content: str) -> dict:
         """Append content to an existing file (FileNotFoundError if absent)."""
         abs_path = resolved.absolute

@@ -202,6 +202,169 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
     
+    def test_stat_file_returns_metadata(self):
+        """/access_stat on a file: exists + type=file + size + mtime."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "test.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is True
+        assert data["type"] == "file"
+        assert isinstance(data["size_bytes"], int)
+        assert data["modified_at"] is not None
+
+    def test_stat_directory_has_null_size(self):
+        """/access_stat on a directory: type=directory, size_bytes null."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "subdir"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is True
+        assert data["type"] == "directory"
+        assert data["size_bytes"] is None
+
+    def test_stat_missing_inside_root_is_exists_false(self):
+        """Missing path INSIDE the root -> 200 success, exists=false (not denied,
+        not 404 — stat is not a boundary prober)."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "does_not_exist.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is False
+        assert data["type"] is None
+        assert data["size_bytes"] is None
+
+    def test_stat_outside_root_is_denied(self):
+        """A path escaping the client root -> governed denied (403), never
+        exists=false — otherwise stat leaks whether outside files exist."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "../../etc/passwd"},
+        )
+        assert response.status_code == 403, response.json()
+        data = response.json()
+        assert data["status"] == "denied"
+        assert "exists" not in data
+
+    def test_find_by_pattern_returns_matches(self):
+        """/access_find with a glob returns matching relative paths."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "*.txt", "type": "any"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert "test.txt" in data["matches"]
+        assert data["truncated"] is False
+        assert "scanned_entries" in data
+
+    def test_find_type_directory(self):
+        """type=directory returns only directory entries."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "subdir", "type": "directory"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["matches"] == ["subdir"]
+
+    def test_find_outside_root_is_denied(self):
+        """A search root escaping the client jail -> governed denied (403)."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": "../..",
+                  "pattern": "*", "type": "any"},
+        )
+        assert response.status_code == 403, response.json()
+        assert response.json()["status"] == "denied"
+
+    def test_find_invalid_type_is_422(self):
+        """An out-of-enum type is rejected by the DTO with 422 (parity with the
+        MCP structured-error rejection)."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "*", "type": "bogus"},
+        )
+        assert response.status_code == 422
+
+    def test_read_multi_full_returns_whole_files(self):
+        """full=true reads complete files (relational per-file shape)."""
+        (self.workspace / "a.txt").write_text("AAA\nBBB\nCCC\n")
+        (self.workspace / "b.txt").write_text("hello world\n")
+        response = self.client.post(
+            "/access_read_multi",
+            json={"client_id": "internal_2", "paths": ["a.txt", "b.txt"],
+                  "full": True},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["total_requested"] == 2
+        assert data["total_success"] == 2
+        contents = {r["path"]: r.get("content", "") for r in data["results"]}
+        assert "CCC" in contents["a.txt"]           # whole file, not first-N
+        assert "hello world" in contents["b.txt"]
+
+    def test_read_multi_full_batch_ceiling_rejected(self, monkeypatch):
+        """Aggregate over BATCH_BYTE_CEILING -> atomic whole-call rejection with
+        per-file sizes; no file content is read (no 'results')."""
+        (self.workspace / "a.txt").write_text("some content here\n")
+        monkeypatch.setattr(
+            "Gepetto.EC.file_service.bounds.BATCH_BYTE_CEILING", 2
+        )
+        response = self.client.post(
+            "/access_read_multi",
+            json={"client_id": "internal_2", "paths": ["a.txt"], "full": True},
+        )
+        assert response.status_code == 413, response.json()
+        data = response.json()
+        assert data["status"] == "error"
+        assert data["reason"] == "batch_byte_ceiling_exceeded"
+        assert data["batch_byte_ceiling"] == 2
+        assert data["requested_bytes_total"] >= 1
+        assert data["files"][0]["path"] == "a.txt"
+        assert "results" not in data  # nothing was read
+
+    def test_read_multi_full_missing_file_is_relational_not_batch(self):
+        """A single missing file stays a per-file failure (relational shape),
+        NOT a whole-call batch rejection; the present file still reads whole."""
+        response = self.client.post(
+            "/access_read_multi",
+            json={"client_id": "internal_2",
+                  "paths": ["test.txt", "does_not_exist.txt"], "full": True},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["total_requested"] == 2
+        assert data["total_success"] == 1  # test.txt ok, missing one failed
+        by_path = {r["path"]: r for r in data["results"]}
+        assert by_path["test.txt"]["status"] == "success"
+        assert by_path["does_not_exist.txt"]["status"] != "success"
+
+    def test_read_multi_preview_mode_unchanged(self):
+        """Default (full absent/false) still returns first-N-lines per file."""
+        response = self.client.post(
+            "/access_read_multi",
+            json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 2},
+        )
+        assert response.status_code == 200, response.json()
+        assert response.json()["status"] == "success"
+
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""
         target_path = "http_write_test.txt"

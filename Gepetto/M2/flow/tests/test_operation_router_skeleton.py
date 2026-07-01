@@ -193,17 +193,20 @@ def test_router_construction_with_four_deps() -> None:
 
 
 def test_public_api_minimal() -> None:
-    """Public API is exactly {route_read, route_write, route_poll}.
+    """Public API is the three route_* entries plus the AP-4 batch pre-flight.
 
-    route_poll is the third public router method,
-    symmetric to the two operation-axes. Status-dispatching for pending
-    operations lives in the router (not in the adapters) so MCP and HTTP
-    consumers share a single source of truth via RoutedPollResult.
+    route_read / route_write / route_poll are the operation-axis + poll entries.
+    preflight_whole_read_multi (BL-082 AP-4) is the whole-file multi-read
+    fail-fast pre-flight, called by both adapters before a whole-file batch so
+    the BATCH_BYTE_CEILING decision has a single source of truth (symmetric to
+    why route_poll lives here, not in the adapters).
     """
     public = {
         name for name, value in opr.OperationRouter.__dict__.items()
         if callable(value) and not name.startswith("_")
     }
-    assert public == {"route_read", "route_write", "route_poll"}, (
+    assert public == {
+        "route_read", "route_write", "route_poll", "preflight_whole_read_multi",
+    }, (
         f"public API drift: {public}"
     )

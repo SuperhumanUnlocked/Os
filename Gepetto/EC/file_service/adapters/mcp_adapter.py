@@ -57,6 +57,7 @@ from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    FindParams,
     ListParams,
     ReadFileParams,
     ReadParams,
@@ -64,6 +65,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
 )
@@ -71,6 +73,7 @@ from Gepetto.M2.flow.operation_router import OperationRouter
 from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
+    batch_preflight_body,
 )
 from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
@@ -640,6 +643,12 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read", params)
         return self._routed_read_to_mcp_response(routed, "read", params)
 
+    def handle_stat(self, path: str) -> dict:
+        """Handle access_stat tool call."""
+        params = StatParams(path=path)
+        routed = self.router.route_read(self.client_id, "stat", params)
+        return self._routed_read_to_mcp_response(routed, "stat", params)
+
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         low, high = BOUNDS.LINES
@@ -684,19 +693,24 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "search_content", params)
         return self._routed_read_to_mcp_response(routed, "search_content", params)
 
-    def handle_read_multi(self, paths: list[str], lines: int = 80) -> dict:
+    def handle_read_multi(self, paths: list[str], lines: int = 80,
+                          full: bool = False) -> dict:
         """Handle access_read_multi tool call.
 
         Aggregator: iterates over the requested paths and dispatches each
-        single read via the router as a read_preview operation. The
-        per-path governance check, dispatch, exception mapping, and
-        wire-encoding all live in the router + wire mapper; this method
-        only owns multi-path aggregation semantics (partial-failure,
-        total counts).
+        single read via the router. Preview mode (default) routes each as a
+        read_preview; whole-file mode (full=True) applies a fail-fast batch
+        pre-flight (BATCH_BYTE_CEILING) and then routes each as a whole-file
+        read. The per-path governance check, dispatch,
+        exception mapping, and wire-encoding all live in the router + wire
+        mapper; this method only owns multi-path aggregation semantics
+        (partial-failure, total counts).
         """
         pl_low, pl_high = BOUNDS.PATHS_LEN
         if len(paths) < pl_low or len(paths) > pl_high:
             return _len_bound_error("paths", len(paths), BOUNDS.PATHS_LEN)
+        if full:
+            return self._handle_read_multi_full(paths)
         ln_low, ln_high = BOUNDS.LINES
         if lines < ln_low or lines > ln_high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -719,6 +733,48 @@ class MCPAdapter:
             "total_requested": len(paths),
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
+
+    def _handle_read_multi_full(self, paths: list[str]) -> dict:
+        """Whole-file multi-read: fail-fast batch pre-flight, then read each
+        file whole. A batch-ceiling / allow_full_file rejection is atomic (the
+        whole call); a single missing/denied file stays a per-file failure in
+        the relational shape (distinct from the batch rejection)."""
+        pre = self.router.preflight_whole_read_multi(self.client_id, paths)
+        rejection = batch_preflight_body(pre)
+        if rejection is not None:
+            return rejection
+
+        results = []
+        for p in paths:
+            params = ReadFileParams(path=p)
+            routed = self.router.route_read(self.client_id, "read", params)
+            per_path = self._routed_read_to_mcp_response(routed, "read", params)
+            per_path.setdefault("path", p)
+            results.append(per_path)
+
+        return {
+            "status": "success",
+            "results": results,
+            "total_requested": len(paths),
+            "total_success": sum(1 for r in results if r["status"] == "success"),
+        }
+
+    def handle_find(self, path: str = ".", pattern: str = "*",
+                    type: str = "any", max_results: int = 20) -> dict:
+        """Handle access_find tool call (name/glob search)."""
+        mr_low, mr_high = BOUNDS.MAX_RESULTS
+        if max_results < mr_low or max_results > mr_high:
+            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
+        if type not in ("any", "file", "directory"):
+            return {
+                "status": "error",
+                "message": "type must be one of: any, file, directory",
+            }
+        params = FindParams(
+            path=path, pattern=pattern, type=type, max_results=max_results,
+        )
+        routed = self.router.route_read(self.client_id, "find", params)
+        return self._routed_read_to_mcp_response(routed, "find", params)
 
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
@@ -822,6 +878,10 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     def access_read(path: str) -> dict:
         return adapter.handle_read(path)
 
+    @mcp.tool(**_catalog_meta("access_stat"))
+    def access_stat(path: str) -> dict:
+        return adapter.handle_stat(path)
+
     @mcp.tool(**_catalog_meta("access_read_preview"))
     def access_read_preview(path: str, lines: int = 80) -> dict:
         return adapter.handle_read_preview(path, lines)
@@ -850,8 +910,18 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     def access_read_multi(
         paths: list[str],
         lines: int = 80,
+        full: bool = False,
     ) -> dict:
-        return adapter.handle_read_multi(paths, lines)
+        return adapter.handle_read_multi(paths, lines, full)
+
+    @mcp.tool(**_catalog_meta("access_find"))
+    def access_find(
+        path: str = ".",
+        pattern: str = "*",
+        type: str = "any",
+        max_results: int = 20,
+    ) -> dict:
+        return adapter.handle_find(path, pattern, type, max_results)
 
     @mcp.tool(**_catalog_meta("access_tree"))
     def access_tree(

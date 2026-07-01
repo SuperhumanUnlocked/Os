@@ -22,6 +22,8 @@
 
 from unittest.mock import patch
 
+from Gepetto.EC.file_service import bounds
+
 from .conftest import create_session
 
 
@@ -114,3 +116,32 @@ class TestMCPReadMulti:
         assert escape_result[0]['status'] == 'denied'
         assert escape_result[0]['failure_class'] == 'workspace_boundary_violation'
         assert escape_result[0]['reason'].startswith('workspace_boundary_violation:')
+
+
+class TestMCPReadMultiFull:
+    """Whole-file mode (full=True): fail-fast batch pre-flight + per-file whole
+    reads. Gates on the batch byte ceiling only (the allow_full_file permission
+    gate was retired in AP-6)."""
+
+    def test_full_reads_whole_files(self, mcp_adapter, temp_workspace):
+        (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\nGamma\n")
+        create_session(mcp_adapter)
+
+        result = mcp_adapter.handle_read_multi(
+            ["test.txt", "second.txt"], full=True,
+        )
+        assert result['status'] == 'success'
+        assert result['total_success'] == 2
+        by_path = {r['path']: r for r in result['results']}
+        assert "Gamma" in by_path["second.txt"]['content']  # whole file
+
+    def test_full_batch_ceiling_rejected(self, mcp_adapter, temp_workspace, monkeypatch):
+        create_session(mcp_adapter)
+        monkeypatch.setattr(bounds, "BATCH_BYTE_CEILING", 2)
+
+        result = mcp_adapter.handle_read_multi(["test.txt"], full=True)
+        assert result['status'] == 'error'
+        assert result['reason'] == 'batch_byte_ceiling_exceeded'
+        assert result['batch_byte_ceiling'] == 2
+        assert result['files'][0]['path'] == 'test.txt'
+        assert 'results' not in result  # nothing read

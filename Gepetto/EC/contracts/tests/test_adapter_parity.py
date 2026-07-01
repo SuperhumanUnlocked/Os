@@ -93,6 +93,10 @@ TOOL_ACTIONS = {
 }
 ADAPTER_CONTROL_PARAMS = {
     "access_edit": {"dry_run"},
+    # AP-4: `full` is a whole-file-mode switch handled entirely in the adapter
+    # (route "read" vs "read_preview" per path); it is not a ReadMultiParams
+    # field, mirroring `dry_run` on access_edit.
+    "access_read_multi": {"full"},
 }
 ACTION_ONLY_PARAMS = {
     "access_search_content": {"context_lines"},

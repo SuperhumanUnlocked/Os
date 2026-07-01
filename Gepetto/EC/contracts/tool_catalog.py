@@ -26,9 +26,9 @@
 
 """Tool catalog -- one semantics, two channel projections.
 
-The worker channel (local LLMs via the S1 HTTP tools) exposes 11 tools; the
-MCP channel (cloud AI) exposes 13 -- additionally a whole-file read and the
-internal poll tool. Channel membership and the channel-native description text
+The worker channel (local LLMs via the S1 HTTP tools) exposes 14 tools; the
+MCP channel (cloud AI) exposes 15 -- additionally the internal poll tool.
+Channel membership and the channel-native description text
 both live here so the two adapters can no longer drift on tool text. The
 adapters read this module; models never see it.
 
@@ -74,11 +74,11 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_hint": "read_only",
     },
     "access_read": {
-        "channels": (MCP,),
+        "channels": (WORKER, MCP),
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": None,
+        "worker_description": "Read the complete contents of a file. Output is capped at the client's byte budget. Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
         },
@@ -164,13 +164,43 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_multi",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files.",
+        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files. Set full=true to read complete files instead of the first N lines (the whole batch is rejected if its total size is too large).",
         "parameters": {
             "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)"},
             "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)"},
+            "full": {"type": "boolean", "description": "Read complete files instead of the first N lines (default: false)"},
         },
         "required": ["paths"],
-        "mcp_docstring": "Read first N lines of multiple files. Returns partial results on per-file errors.",
+        "mcp_docstring": "Read multiple files at once (first N lines, or complete files when full=true). Returns partial results on per-file errors.",
+        "mcp_hint": "read_only",
+    },
+    "access_find": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_find",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Find files/directories by name using a glob pattern (e.g. '*.py'). Name match only, not content. Searches recursively under a relative root; returns matching paths. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Directory to search under, i.e. the search root (default: '.')"},
+            "pattern": {"type": "string", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')"},
+            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')"},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)"},
+        },
+        "required": [],
+        "mcp_docstring": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.",
+        "mcp_hint": "read_only",
+    },
+    "access_stat": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_stat",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Get metadata for a path without reading it: existence, type (file/directory/other), size in bytes (null for directories), and last-modified time. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Relative path to stat"},
+        },
+        "required": ["path"],
+        "mcp_docstring": "Return metadata (existence, type, size, mtime) for a path without reading it. Path is relative.",
         "mcp_hint": "read_only",
     },
     "access_write": {
