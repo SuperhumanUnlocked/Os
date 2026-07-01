@@ -52,3 +52,13 @@ MAX_SCANNED_ENTRIES: int = int(
 DEFAULT_BYTE_CEILING: int = int(
     os.environ.get("GEPETTO_READ_BYTE_CEILING", 32 * 1024 * 1024)
 )
+
+# Aggregate byte ceiling for a whole-file access_read_multi batch: 64 MiB.
+# Client-agnostic SYSTEM rail (BL-082 AP-4): the fail-fast pre-flight sums
+# min(file_size, effective_per_file_cap) across the requested paths and rejects
+# the whole call before reading any byte when the sum exceeds this. The
+# per-client aggregate stays implicit (per-client max_bytes x PATHS_LEN) -- no
+# governance field. Read as a module attribute at call time (env/monkeypatch).
+BATCH_BYTE_CEILING: int = int(
+    os.environ.get("GEPETTO_BATCH_BYTE_CEILING", 64 * 1024 * 1024)
+)

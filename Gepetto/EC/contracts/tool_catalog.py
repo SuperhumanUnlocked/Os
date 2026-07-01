@@ -164,13 +164,14 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_multi",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files.",
+        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files. Set full=true to read complete files instead of the first N lines (requires whole-file permission; the whole batch is rejected if its total size is too large).",
         "parameters": {
             "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)"},
             "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)"},
+            "full": {"type": "boolean", "description": "Read complete files instead of the first N lines (default: false)"},
         },
         "required": ["paths"],
-        "mcp_docstring": "Read first N lines of multiple files. Returns partial results on per-file errors.",
+        "mcp_docstring": "Read multiple files at once (first N lines, or complete files when full=true). Returns partial results on per-file errors.",
         "mcp_hint": "read_only",
     },
     "access_find": {

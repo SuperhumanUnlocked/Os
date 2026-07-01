@@ -41,6 +41,7 @@ from .http_common import (
 from .http_deps import get_operation_router
 from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
+from Gepetto.M2.flow.routed_results import batch_preflight_body
 from Gepetto.M2.flow.operation_params import (
     ListParams,
     ReadFileParams,
@@ -152,6 +153,7 @@ class ReadMultiRequest(BaseModel):
         ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
     )
     lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
+    full: bool = False  # whole-file mode (AP-4); ignores `lines`
 
 
 # ============================================
@@ -450,11 +452,25 @@ async def access_read_multi(
     if error:
         return JSONResponse(status_code=403, content=error)
 
+    if req.full:
+        # Whole-file mode: fail-fast batch pre-flight (allow_full_file gate +
+        # BATCH_BYTE_CEILING) before reading any byte. Atomic whole-call
+        # rejection is distinct from BL-069 per-file relational failures.
+        pre = router.preflight_whole_read_multi(client_id, req.paths)
+        rejection = batch_preflight_body(pre)
+        if rejection is not None:
+            # denied (gate) -> 403; batch ceiling -> 413 (payload too large).
+            code = 403 if rejection["status"] == "denied" else 413
+            return JSONResponse(status_code=code, content=rejection)
+        action, params_fn = "read", lambda p: ReadFileParams(path=p)
+    else:
+        action, params_fn = "read_preview", lambda p: ReadPreviewParams(
+            path=p, lines=req.lines
+        )
+
     results = []
     for p in req.paths:
-        routed = router.route_read(
-            client_id, "read_preview", ReadPreviewParams(path=p, lines=req.lines)
-        )
+        routed = router.route_read(client_id, action, params_fn(p))
         results.append(routed_read_multi_entry_to_http(routed, p))
 
     total_success = sum(1 for r in results if r["status"] == "success")
