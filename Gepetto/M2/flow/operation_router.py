@@ -66,6 +66,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
+    FindParams,
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
@@ -341,6 +342,13 @@ class OperationRouter:
                 # resolved is already realpath-canonicalized + jail-validated
                 # (step 6b); stat touches only that canonical path.
                 return self._file_ops.stat(resolved)
+            case FindParams():
+                # Name/glob walk: jailed by resolved + follow_symlinks=False;
+                # scan/depth ceilings live in file_ops (bounds.py). No content
+                # read -> no ClientLimits.
+                return self._file_ops.find(
+                    resolved, params.pattern, params.type, params.max_results
+                )
             case ReadPreviewParams():
                 return self._file_ops.read_preview(resolved, params.lines, limits)
             case ReadTailParams():

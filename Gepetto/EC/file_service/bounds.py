@@ -38,6 +38,16 @@ CONTEXT_LINES: tuple[int, int] = (0, 10)
 PATHS_LEN: tuple[int, int] = (1, 50)
 LINES: tuple[int, int] = (1, 500)
 
+# Hard ceiling on directory entries scanned during a single access_find walk.
+# Internal scan-explosion guard (BL-082 AP-3), NOT a request parameter: the
+# iterative os.scandir walk hard-breaks once this many entries have been
+# scanned, so a pathological tree cannot turn find into an unbounded I/O walk.
+# file_ops reads it as a module attribute at call time, so an env override (and
+# test monkeypatch) take effect.
+MAX_SCANNED_ENTRIES: int = int(
+    os.environ.get("GEPETTO_FIND_MAX_SCANNED_ENTRIES", 1000)
+)
+
 # Default hard byte ceiling for file reads: 32 MiB.
 DEFAULT_BYTE_CEILING: int = int(
     os.environ.get("GEPETTO_READ_BYTE_CEILING", 32 * 1024 * 1024)

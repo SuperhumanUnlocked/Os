@@ -37,16 +37,16 @@ from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
 
 EXPECTED_READ_ACTIONS = {
-    "read", "stat", "list", "read_preview", "read_tail", "read_range",
+    "read", "stat", "find", "list", "read_preview", "read_tail", "read_range",
     "search_content", "read_multi", "tree", "edit_dry_run",
 }
 EXPECTED_WRITE_ACTIONS = {"write", "append", "edit", "delete"}
 
 
 def test_registry_key_set() -> None:
-    """REGISTRY contains exactly the 14 routable actions."""
+    """REGISTRY contains exactly the 15 routable actions."""
     assert set(REGISTRY.keys()) == EXPECTED_READ_ACTIONS | EXPECTED_WRITE_ACTIONS
-    assert len(REGISTRY) == 14
+    assert len(REGISTRY) == 15
 
 
 def test_spec_name_matches_key() -> None:
@@ -56,12 +56,12 @@ def test_spec_name_matches_key() -> None:
 
 
 def test_read_write_partition() -> None:
-    """Category partition is exactly 10 read / 4 write."""
+    """Category partition is exactly 11 read / 4 write."""
     read = {k for k, s in REGISTRY.items() if s.category is ActionCategory.READ}
     write = {k for k, s in REGISTRY.items() if s.category is ActionCategory.WRITE}
     assert read == EXPECTED_READ_ACTIONS
     assert write == EXPECTED_WRITE_ACTIONS
-    assert len(read) == 10
+    assert len(read) == 11
     assert len(write) == 4
 
 
@@ -94,7 +94,7 @@ def test_mcp_tools_are_registry_subset() -> None:
     """The MCP file tools are a strict subset of the registry actions.
 
     Sourced from the tool catalog (BL-026 AP-B1) -- the adapter no longer
-    holds an annotation dict. The 13 file tools (mcp tools minus the poll
+    holds an annotation dict. The 14 file tools (mcp tools minus the poll
     meta-tool) map to registry actions by short name. edit_dry_run is the
     dry_run flag on access_edit, not its own MCP tool, so it lives in the
     registry only.
@@ -107,6 +107,6 @@ def test_mcp_tools_are_registry_subset() -> None:
         if name != "access_poll"
     }
     assert mcp_file_tools <= set(REGISTRY.keys())
-    assert len(mcp_file_tools) == 13
+    assert len(mcp_file_tools) == 14
     assert "edit_dry_run" in REGISTRY
     assert "edit_dry_run" not in mcp_file_tools

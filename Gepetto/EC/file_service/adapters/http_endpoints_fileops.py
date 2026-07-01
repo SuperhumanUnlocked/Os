@@ -27,7 +27,7 @@ Writes route through the confirmation path (auto-approve or pending).
 
 from fastapi import APIRouter, Request, Depends
 from fastapi.responses import JSONResponse
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 # Local adapter imports
@@ -49,6 +49,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadRangeParams,
     SearchContentParams,
     StatParams,
+    FindParams,
     TreeParams,
     WriteContentParams,
     DeleteParams,
@@ -90,6 +91,15 @@ class ReadFileRequest(BaseModel):
 class StatRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
+
+class FindRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str = "."
+    pattern: str = "*"
+    type: Literal["any", "file", "directory"] = "any"
+    max_results: int = Field(
+        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+    )
 
 class WriteRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
@@ -324,6 +334,36 @@ async def fs_stat(
         return JSONResponse(status_code=403, content=error)
 
     result = router.route_read(client_id, "stat", StatParams(path=req.path))
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_find")
+async def fs_find(
+    req: FindRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Name/glob file search (iterative, jailed, bounded)."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_read(
+        client_id,
+        "find",
+        FindParams(
+            path=req.path,
+            pattern=req.pattern,
+            type=req.type,
+            max_results=req.max_results,
+        ),
+    )
     status_code, body = routed_read_to_http(result)
     return JSONResponse(status_code=status_code, content=body)
 

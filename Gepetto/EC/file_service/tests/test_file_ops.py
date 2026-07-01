@@ -435,6 +435,130 @@ class TestStat:
         assert result["path"] == "nope.txt"
 
 
+class TestFind:
+    """access_find (BL-082 AP-3): name/glob search — iterative os.scandir,
+    deterministic (per-dir alphabetical), jailed (symlinks not followed), and
+    bounded (scan_ceiling / max_depth / max_results). Boundary escape at the
+    root -> denied upstream; here we exercise the file_ops walk contract."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # root/ a.py b.txt  sub/{c.py,d.md}  sub2/{e.py}
+        (self.workspace / "a.py").write_text("x")
+        (self.workspace / "b.txt").write_text("x")
+        (self.workspace / "sub").mkdir()
+        (self.workspace / "sub" / "c.py").write_text("x")
+        (self.workspace / "sub" / "d.md").write_text("x")
+        (self.workspace / "sub2").mkdir()
+        (self.workspace / "sub2" / "e.py").write_text("x")
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_glob_matches_recursively(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["matches"] == ["a.py", "sub/c.py", "sub2/e.py"]
+        assert r["match_count"] == 3
+        assert r["truncated"] is False
+        assert r["truncated_reason"] is None
+
+    def test_deterministic_order_across_runs(self):
+        r1 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                                type_filter="any", max_results=100)
+        r2 = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                                type_filter="any", max_results=100)
+        assert r1["matches"] == r2["matches"]
+        # sorted per-directory: root entries before their descendants.
+        assert r1["matches"] == [
+            "a.py", "b.txt", "sub", "sub/c.py", "sub/d.md", "sub2", "sub2/e.py",
+        ]
+
+    def test_type_directory_filter(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*",
+                               type_filter="directory", max_results=100)
+        assert r["matches"] == ["sub", "sub2"]
+
+    def test_type_file_filter(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="file", max_results=100)
+        assert r["matches"] == ["a.py", "sub/c.py", "sub2/e.py"]
+
+    def test_max_results_ceiling(self):
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=2)
+        assert len(r["matches"]) == 2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_results"
+
+    def test_scan_ceiling_hard_break(self, monkeypatch):
+        """The scan ceiling fires INSIDE the walk (per entry), hard-breaking
+        before the whole tree is read."""
+        monkeypatch.setattr(bounds, "MAX_SCANNED_ENTRIES", 2)
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["scanned_entries"] == 2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "scan_ceiling"
+
+    def test_max_depth_root_only(self, monkeypatch):
+        """max_depth=0 => root entries only; the un-entered real subdirs mark
+        the result depth-truncated."""
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                               type_filter="any", max_results=100)
+        assert r["matches"] == ["a.py"]  # sub/sub2 not descended
+        assert r["scanned_entries"] == 4  # a.py, b.txt, sub, sub2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_depth"
+
+    def test_truncated_reason_priority_depth_over_results(self, monkeypatch):
+        """When both max_depth and max_results trip in one walk, the single
+        truncated_reason is max_depth (priority max_depth > max_results)."""
+        # Tree where a subdir ('0deep') sorts BEFORE the matching file ('m.py'),
+        # so the depth flag is set before the results cap stops the walk.
+        base = self.workspace / "prio"
+        base.mkdir()
+        (base / "0deep").mkdir()
+        (base / "0deep" / "x.py").write_text("x")
+        (base / "m.py").write_text("x")
+        monkeypatch.setattr(bounds, "MAX_DEPTH", (0, 0))
+        r = self.file_ops.find(_rp(self.workspace, "prio"), pattern="*.py",
+                               type_filter="any", max_results=1)
+        # 0deep -> hit_depth (un-entered subdir at max depth); m.py -> match #1
+        # hits max_results and stops. Both flags set; max_depth wins.
+        assert r["matches"] == ["prio/m.py"]
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_depth"
+
+    def test_missing_root_raises_file_not_found(self):
+        """A missing (but in-jail) root raises -> router maps to denied/race."""
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.find(_rp(self.workspace, "nope_dir"),
+                               pattern="*", type_filter="any", max_results=10)
+
+    def test_symlink_dir_not_followed_stays_in_jail(self):
+        """A symlink to a directory OUTSIDE the root is never descended into,
+        so no outside path can appear in matches (confinement)."""
+        outside = Path(tempfile.mkdtemp())
+        try:
+            (outside / "secret.py").write_text("x")
+            link = self.workspace / "escape"
+            try:
+                link.symlink_to(outside, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                pytest.skip("symlink creation not permitted on this host")
+            r = self.file_ops.find(_rp(self.workspace, "."), pattern="*.py",
+                                   type_filter="any", max_results=100)
+            # secret.py lives beyond the symlink; it must not be reachable.
+            assert all("secret" not in m for m in r["matches"])
+            assert "escape" not in r["matches"]  # symlink != real dir/file
+        finally:
+            shutil.rmtree(outside, ignore_errors=True)
+
+
 class TestCalculateFileHash:
     """Test FileOperations.calculate_file_hash."""
 

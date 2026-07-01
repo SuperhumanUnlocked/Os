@@ -255,6 +255,52 @@ class TestHTTPAdapter:
         assert data["status"] == "denied"
         assert "exists" not in data
 
+    def test_find_by_pattern_returns_matches(self):
+        """/access_find with a glob returns matching relative paths."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "*.txt", "type": "any"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert "test.txt" in data["matches"]
+        assert data["truncated"] is False
+        assert "scanned_entries" in data
+
+    def test_find_type_directory(self):
+        """type=directory returns only directory entries."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "subdir", "type": "directory"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["matches"] == ["subdir"]
+
+    def test_find_outside_root_is_denied(self):
+        """A search root escaping the client jail -> governed denied (403)."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": "../..",
+                  "pattern": "*", "type": "any"},
+        )
+        assert response.status_code == 403, response.json()
+        assert response.json()["status"] == "denied"
+
+    def test_find_invalid_type_is_422(self):
+        """An out-of-enum type is rejected by the DTO with 422 (parity with the
+        MCP structured-error rejection)."""
+        response = self.client.post(
+            "/access_find",
+            json={"client_id": "internal_2", "path": ".",
+                  "pattern": "*", "type": "bogus"},
+        )
+        assert response.status_code == 422
+
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""
         target_path = "http_write_test.txt"

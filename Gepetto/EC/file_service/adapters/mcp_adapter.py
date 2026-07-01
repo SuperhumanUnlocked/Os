@@ -57,6 +57,7 @@ from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    FindParams,
     ListParams,
     ReadFileParams,
     ReadParams,
@@ -727,6 +728,23 @@ class MCPAdapter:
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
 
+    def handle_find(self, path: str = ".", pattern: str = "*",
+                    type: str = "any", max_results: int = 20) -> dict:
+        """Handle access_find tool call (name/glob search)."""
+        mr_low, mr_high = BOUNDS.MAX_RESULTS
+        if max_results < mr_low or max_results > mr_high:
+            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
+        if type not in ("any", "file", "directory"):
+            return {
+                "status": "error",
+                "message": "type must be one of: any, file, directory",
+            }
+        params = FindParams(
+            path=path, pattern=pattern, type=type, max_results=max_results,
+        )
+        routed = self.router.route_read(self.client_id, "find", params)
+        return self._routed_read_to_mcp_response(routed, "find", params)
+
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
@@ -863,6 +881,15 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
         lines: int = 80,
     ) -> dict:
         return adapter.handle_read_multi(paths, lines)
+
+    @mcp.tool(**_catalog_meta("access_find"))
+    def access_find(
+        path: str = ".",
+        pattern: str = "*",
+        type: str = "any",
+        max_results: int = 20,
+    ) -> dict:
+        return adapter.handle_find(path, pattern, type, max_results)
 
     @mcp.tool(**_catalog_meta("access_tree"))
     def access_tree(

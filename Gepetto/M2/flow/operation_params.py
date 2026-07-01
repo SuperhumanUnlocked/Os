@@ -105,6 +105,17 @@ class ReadMultiParams(ReadParams):
 
 
 @dataclass(frozen=True, slots=True)
+class FindParams(ReadParams):
+    """Name/glob file search (BL-082 AP-3). ``path`` is the search root
+    (relative). Name/glob only -- no content match. Iterative, jailed, bounded;
+    the scan/depth ceilings live in file_ops (bounds.py), not here."""
+    path: str = "."
+    pattern: str = "*"
+    type: str = "any"
+    max_results: int = 20
+
+
+@dataclass(frozen=True, slots=True)
 class TreeParams(ReadParams):
     path: str
     max_depth: int = 5

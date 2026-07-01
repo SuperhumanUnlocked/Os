@@ -26,8 +26,8 @@
 
 """Tool catalog -- one semantics, two channel projections.
 
-The worker channel (local LLMs via the S1 HTTP tools) exposes 13 tools; the
-MCP channel (cloud AI) exposes 14 -- additionally the internal poll tool.
+The worker channel (local LLMs via the S1 HTTP tools) exposes 14 tools; the
+MCP channel (cloud AI) exposes 15 -- additionally the internal poll tool.
 Channel membership and the channel-native description text
 both live here so the two adapters can no longer drift on tool text. The
 adapters read this module; models never see it.
@@ -78,7 +78,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read an entire file (all lines). Ignores line limits; output is capped at the client's byte budget (whole file if within budget). Paths relative to workspace root.",
+        "worker_description": "Read the complete contents of a file. Output is capped at the client's byte budget. Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
         },
@@ -171,6 +171,22 @@ _CATALOG: dict[str, dict[str, Any]] = {
         },
         "required": ["paths"],
         "mcp_docstring": "Read first N lines of multiple files. Returns partial results on per-file errors.",
+        "mcp_hint": "read_only",
+    },
+    "access_find": {
+        "channels": (WORKER, MCP),
+        "http_endpoint": "/access_find",
+        "http_method": "POST",
+        "governance_fields": ["client_id"],
+        "worker_description": "Find files/directories by name using a glob pattern (e.g. '*.py'). Name match only, not content. Searches recursively under a relative root; returns matching paths. Paths relative to workspace root.",
+        "parameters": {
+            "path": {"type": "string", "description": "Directory to search under, i.e. the search root (default: '.')"},
+            "pattern": {"type": "string", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')"},
+            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')"},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)"},
+        },
+        "required": [],
+        "mcp_docstring": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.",
         "mcp_hint": "read_only",
     },
     "access_stat": {
