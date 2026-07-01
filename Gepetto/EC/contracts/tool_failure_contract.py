@@ -80,11 +80,25 @@ class FailureClass(str, Enum):
     WORKSPACE_BOUNDARY_VIOLATION = "workspace_boundary_violation"
     # Not-found, in-root -- outcome=error
     FILE_NOT_FOUND = "file_not_found"
+    # Directory-target sibling of FILE_NOT_FOUND: list/tree/search_content
+    # against a path that does not exist (access_service path_not_found).
+    PATH_NOT_FOUND = "path_not_found"
     # Error family -- outcome=error, terminal_scope=call
     PATH_VALIDATION_ERROR = "path_validation_error"
     INVALID_PATH = "invalid_path"
     NOT_A_DIRECTORY = "not_a_directory"
     IS_DIRECTORY = "is_directory"
+    # File-target sibling of NOT_A_DIRECTORY: a read/edit/append/delete whose
+    # resolved path is a directory, not a file (access_service not_a_file).
+    NOT_A_FILE = "not_a_file"
+    # Read-session cooldown: a NEW session request refused because a PRIOR
+    # denial is still inside its grace window (access_service
+    # session_request_recently_denied, via session_request_store.get_latest_
+    # denial). Distinct from OPERATOR_REJECTED (an operator actively rejecting a
+    # live poll) -- this is the automatic cooldown backstop, not a fresh human
+    # decision. Mirrors NOT_A_DIRECTORY: produced with status="denied" at the
+    # gate, but canonically an error/call class here.
+    SESSION_RECENTLY_DENIED = "session_recently_denied"
     UNSUPPORTED_ACTION = "unsupported_action"
     UNKNOWN_TOOL = "unknown_tool"
     INVALID_JSON = "invalid_json"
@@ -278,6 +292,9 @@ BASE_DENIED_REASON_FAILURE_CLASS_MAP: dict[str, str] = {
     "path_validation_error": FailureClass.PATH_VALIDATION_ERROR.value,
     "is_directory": FailureClass.IS_DIRECTORY.value,
     "not_a_directory": FailureClass.NOT_A_DIRECTORY.value,
+    "not_a_file": FailureClass.NOT_A_FILE.value,
+    "path_not_found": FailureClass.PATH_NOT_FOUND.value,
+    "session_request_recently_denied": FailureClass.SESSION_RECENTLY_DENIED.value,
 }
 
 
@@ -292,8 +309,11 @@ def reason_key(reason: str | None) -> str:
 def failure_class_for_denied_reason(reason: str | None) -> str | None:
     """Map a denied-branch reason to its canonical failure_class string, or
     None when the reason is unmapped or missing. None tells the producer to
-    omit the wire field -- identity/Gate-0a reasons stay unclassified here
-    (BL-062 owns them). Deliberate contrast to the decode-layer fallback, which
-    maps an unmapped reason to UNKNOWN because the worker must always resolve a
-    class."""
+    omit the wire field. Two distinct families deliberately stay unmapped here:
+    identity/Gate-0a reasons (e.g. unknown_client), which BL-062 owns; and
+    no_active_session_pending_approval, which is an in-progress workflow state
+    (a fresh session request awaiting approval), not a failure -- it routes to
+    the Signals axis, never to a failure_class. Deliberate contrast to the
+    decode-layer fallback, which maps an unmapped reason to UNKNOWN because the
+    worker must always resolve a class."""
     return BASE_DENIED_REASON_FAILURE_CLASS_MAP.get(reason_key(reason))

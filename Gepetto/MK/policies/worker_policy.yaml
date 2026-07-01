@@ -55,11 +55,18 @@ worker_policy:
     failure_class_actions:
       # boundary -- same_failure_class (the BL-060 core, never reset by success)
       workspace_boundary_violation: {retry: {allowed: false, kind: none}, budget: {kind: same_failure_class, n: 2}}
+      # read-session cooldown denial (grace window after a prior denial) -- a retry
+      # cannot succeed until the window elapses, so no retry; class-keyed cap (never
+      # reset by success) stops the model spinning by varying the request. Mirrors
+      # workspace_boundary_violation, the existing governance-denial/no-retry shape.
+      session_recently_denied: {retry: {allowed: false, kind: none}, budget: {kind: same_failure_class, n: 2}}
       # not-found + call-error family -- same_call_signature
       file_not_found:        {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      path_not_found:        {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       path_validation_error: {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       invalid_path:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       not_a_directory:       {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
+      not_a_file:            {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       is_directory:          {retry: {allowed: true, kind: immediate, max_attempts: 3}, budget: {kind: same_call_signature, n: 3}}
       unsupported_action:    {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
       unknown_tool:          {retry: {allowed: false, kind: none}, budget: {kind: same_call_signature, n: 3}}
