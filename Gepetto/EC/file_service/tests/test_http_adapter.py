@@ -19,8 +19,8 @@
 # Calls:
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
-#   - "pip:fastapi@0.104.1"
+#   - "pip:pytest@9.1.1"
+#   - "pip:fastapi@0.138.2"
 # ---
 
 """
@@ -322,6 +322,10 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert len(data["results"]) == 1
         assert data["results"][0]["status"] == "success"
+        assert data["results"][0]["content"].startswith("Line 1")
+        # AP-7: per-file entries omit audit diagnostics on the default body.
+        assert "resolved_path" not in data["results"][0]
+        assert "approval_mode" not in data["results"][0]
         assert data["total_success"] == 1
 
     def test_access_read_multi_partial_failure(self):
@@ -339,6 +343,13 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
         assert data["total_requested"] == 2
         assert data["total_success"] == 1
+        failed = [r for r in data["results"] if r["status"] != "success"][0]
+        assert failed["path"] == "nonexistent.txt"
+        assert failed["status"] == "denied"
+        assert failed["failure_class"] == "file_not_found"
+        assert failed["reason"] == "file_not_found"
+        # AP-7: resolved_path is audit-only, omitted from the default body.
+        assert "resolved_path" not in failed
 
     def test_access_tree_wrong_client_rejected(self):
         """Test that access_tree rejects unknown client."""
@@ -1322,25 +1333,25 @@ class TestOpsActionEndpoints:
 # ============================================
 
 
-class TestHttpResponseDiagnostics(TestHTTPAdapter):
-    """Verify HTTP responses carry the 5 diagnostic fields end-to-end.
+# Audit diagnostic keys suppressed from the default requester body (AP-7),
+# sourced from the EC/contracts SSoT (AP-11): now 7 = the 6 S1 wrapper fields +
+# race_after_access_check. race is absent on the success/pending bodies asserted
+# below, so asserting it absent is vacuously true (behaviour-neutral).
+from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
+    AUDIT_DIAGNOSTIC_KEYS as _AUDIT_DIAGNOSTIC_KEYS,
+)
 
-    Inherits the full setup_method/teardown_method/config from
-    TestHTTPAdapter so we get the same internal_2 (local_remote,
-    read_auto_approve=True, write_auto_approve=False) test fixture.
+
+class TestHttpDefaultOmitsDiagnostics(TestHTTPAdapter):
+    """AP-7: the default HTTP requester body OMITS the audit diagnostic fields
+    (HTTP has no debug surface). The functional `meta` poll/pending contract
+    STAYS. Inherits TestHTTPAdapter's internal_2 fixture (read_auto_approve=True,
+    write_auto_approve=False).
     """
 
-    def test_http_response_includes_diagnostics_and_mode_outcome(self):
-        """A successful read (200) AND a non-success response (denied/
-        pending_confirmation) both carry the 5 diagnostic fields.
-
-        Internal_2 is configured with read_auto_approve=True, so:
-          - read_preview on existing file -> 200, mode=auto, outcome=approved
-          - write on new file -> 202 pending_confirmation,
-            mode=workflow, outcome=pending
-        """
-        # 1. Successful read (HTTP 200, success-path through
-        #    http_endpoints_fileops.py manual JSONResponse).
+    def test_read_success_omits_diagnostics(self):
+        """A successful read (200) carries its data but none of the 6 audit
+        diagnostic keys."""
         response = self.client.post(
             "/access_read_preview",
             json={"client_id": "internal_2", "path": "test.txt", "lines": 10},
@@ -1348,23 +1359,14 @@ class TestHttpResponseDiagnostics(TestHTTPAdapter):
         assert response.status_code == 200, response.json()
         data = response.json()
         assert data["status"] == "success"
-        # client_id is mandatory on the AccessDecision and is now
-        # surfaced symmetrically with decision_to_http (which already
-        # emits it on non-success paths).
-        assert data["client_id"] == "internal_2"
-        # All 5 diagnostic fields present.
-        assert "resolved_path" in data
-        assert "test.txt" in data["resolved_path"]
-        assert "client_workspace_root" in data
-        assert data["client_workspace_root"] == str(self.workspace)
-        assert "requested_path_kind" in data
-        assert data["requested_path_kind"] == "relative"
-        assert data["approval_mode"] == "auto"
-        assert data["approval_outcome"] == "approved"
+        assert "content" in data  # functional payload retained
+        for key in _AUDIT_DIAGNOSTIC_KEYS:
+            assert key not in data, f"{key} must be suppressed on default body"
 
-        # 2. Pending write (HTTP 202, non-success-path through
-        #    decision_to_http). Verifies that the same 5 fields are
-        #    forwarded by the central mapper.
+    def test_pending_write_omits_diagnostics_but_keeps_functional_meta(self):
+        """A pending write (202) omits the 6 audit keys but RETAINS the
+        functional contract: top-level request_id + meta.expires_in_minutes
+        (the meta-stays invariant)."""
         response = self.client.post(
             "/access_write",
             json={
@@ -1376,17 +1378,13 @@ class TestHttpResponseDiagnostics(TestHTTPAdapter):
         assert response.status_code == 202, response.json()
         data = response.json()
         assert data["status"] == "pending_confirmation"
-        # client_id has been forwarded by decision_to_http since the
-        # adapter was first written; assert it explicitly to lock in the
-        # symmetric contract with the success path.
-        assert data["client_id"] == "internal_2"
-        assert "resolved_path" in data
-        assert "new_file.md" in data["resolved_path"]
-        assert "client_workspace_root" in data
-        assert "requested_path_kind" in data
-        assert data["requested_path_kind"] == "relative"
-        assert data["approval_mode"] == "workflow"
-        assert data["approval_outcome"] == "pending"
+        # Functional fields stay.
+        assert "request_id" in data
+        assert "meta" in data
+        assert "expires_in_minutes" in data["meta"]
+        # Audit diagnostics gone.
+        for key in _AUDIT_DIAGNOSTIC_KEYS:
+            assert key not in data, f"{key} must be suppressed on default body"
 
 
 if __name__ == "__main__":

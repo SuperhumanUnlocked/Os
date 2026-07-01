@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-082  
+**Last assigned BL-ID:** BL-083  
 
 
 
@@ -130,11 +130,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
-| BL-069 | Gepetto MCP Tooling Adapter Audit & Optimization (gepetto-access + HTTP-Adapter) | INFRA | — | RESEARCH | CROSS | M | IDEA | 2026-05-24 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
 | BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-082 | Tooling command completeness — native ops vs. AI need (access_stat, whole-file multi, search total-count) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-06-30 |
+| BL-083 | Reject/denial reason completeness — internal error semantics reach the consumer (groundless denied + unmapped access reasons) | EC+M2 | S1 | FEAT | CROSS | S | IDEA | 2026-06-30 |
 
 ### Cluster G — Research & Spikes
 
@@ -383,6 +383,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Andock BL-05V (2026-06-19):** BL-05V (`GovernanceTooling`-Surface-Trennung) aufgelöst — die Multi-Schreiber-Trigger (a)/(c) sind im Operator-only-Schreibmodell strukturell ausgeschlossen (nur der Operator schreibt Governance-Config, sequenziell, über eine Schreibfläche; kein selbst-schreibendes Device/Agent). Verbleibende Erwägung hier verankert: Sub-Goal II führt Client-Lifecycle-Schreiboperationen (anlegen/deaktivieren/löschen) in `Gepetto/MK/governance/tooling.py` ein. `GovernanceTooling` trägt heute 6 Schreibmethoden; die mechanische Aufteilungs-Schwelle (>10 Methoden oder >600 Zeilen, strenger als die 1000-Zeilen-Regel wegen zentraler MK-Sicherheits-Surface) ist der einzige verbleibende Trigger. Falls die neuen Lifecycle-Methoden die Surface über die Schwelle treiben, die Repository-Surface-Trennung (`ClientGovernanceStore` für Trust + Workspace-Boundary, ggf. `MigrationTooling`) im selben Concept mitentscheiden statt als Folge-BL. Import-Guard (S2 fern von der MK-Schreibfläche) bleibt unabhängig davon primärer Schutz.
 - **Andock (2026-06-25) — Live-IST aus dem Limit-/Config-Gesamtthema (BL-026-Kontext):** Der in IST-Finding #3 vermutete „least-privilege bootstrap" ist live bestätigt: `client list` gegen die Default-Live-DB (`Gepetto/MK/governance/data/governance.db`; access_service löst genau diesen Pfad auf, **kein ENV-Override**, „sole authorization surface") liefert **null Client-Rows** (exit 0). `internal_2` (Worker-Slot) ist nicht provisioniert → `get_client`→None → Worker für File-Ops **nicht autorisiert**. Verifiziert: der Worker-Launch befüllt nur die *registry.db* (`runtime_instances`, Context-Budget #1), **nicht** die governance.db-`clients` → Slot-Provisionierung ist ein separater Operator-/Bootstrap-Schritt (Sub-Goal II), kein Launch-Seiteneffekt. **Near-term-Kopplung:** der BL-026-Close-Smoke braucht `internal_2` scharfgeschaltet, sonst scheitert der Read-Leg an der Autorisierung statt am Code. **Drei-Limit-Abgrenzung (je eigener Store/Owner, damit nicht erneut verwechselt):** #1 Context-Budget `worker_context_limit` (registry.db/`runtime_instances`, EC/S0, UI-Launch-Dropdown 2/4/8/16K, gedeckelt durch `context_ui_max`) → Konsument **BL-077** (Pre-Call-Guard), **bleibt dort**, Cross-Link, **nicht** BL-062; #2 Tool-Result-Cap (MK-YAML) + #3 Read-Byte-Cap (governance.db-`clients`) → Sub-Goal IV hier. CLI kann Slots nur `set-*`/`clear` (editieren), nicht anlegen — Anlegen braucht Code-Change (7-Slot-Universum hartcodiert in `Gepetto.MK.governance.slots`), exakt Sub-Goal II. **Korrektur (2026-06-26, Operator-IST):** Der laufende Worker (`internal_2` = DGX Spark) ist live autorisiert und macht File-Ops ohne Probleme — die oben gemessene leere `clients`-Tabelle war die vom Access-/CLI-Checkout aufgelöste governance.db, **nicht** die Autorisierungs-Surface des laufenden Worker-Stacks. D.h. der BL-026-Close-Smoke-Read-Leg ist **nicht** blockiert. Warum CLI/Access-DB und Live-Worker-DB divergieren (separate Instanz/Pfad), gehört zur Client-Topologie hier (Sub-Goal II).
 - **Cross-Link BL-079 (2026-06-28):** Owner-semantic consistency validation (cross_db_fk registry→MK, required-singletons, data_drift, owner-invariants) is split out of BL-054 into **BL-079**, which **depends on this BL**: those checks validate against the client topology (Sub-Goal II) and the bootstrap-operator identity contract (Sub-Goal I/III) defined here. BL-079 must follow BL-062's concept; building it earlier would validate against a moving topology.
+- **Andock (2026-06-30) — `GovernanceWrapper`-DTO (aus BL-069 AP-11):** AP-11 hat die Governance-Diagnostic-Feldmengen als stringly-typed Frozensets in einem stdlib-Leaf SSoT-isiert (`EC/contracts/governance_diagnostics.py`: `S1_GOVERNANCE_WRAPPER_FIELDS` ⊆ `AUDIT_DIAGNOSTIC_KEYS`); Drift-Schutz trägt aktuell ein Truth-Anchor-Test gegen den realen Producer (`routed_results._diagnostics_from_decision`). Strukturell ideal wäre ein **typisiertes `GovernanceWrapper`-DTO**, dessen Felder die Menge *sind* — Drift unmöglich per Konstruktion statt per Test. Der Umbau sitzt im AccessDecision-/S1-Injection-Pfad (`access_service.py`, `routed_results._diagnostics_from_decision`), hinter BL-069s „S1 untouched"-Fence, daher dort bewusst deferred. Inhaltlich trägt das DTO genau die Identitäts-/Trust-Surface dieses BLs (`client_id`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome`). σ-Consumer = der Identitäts-/Diagnostic-Surface-Rework hier; als Solo-BL drohte Infra ohne aktiven Consumer. Bei Concept: DTO mitentscheiden, das AP-11-Leaf + den Truth-Anchor-Test entsprechend ablösen.
 - **Concrete IST Findings (BL-070 IST, 2026-05-28) — Belege für die drei Sub-Goals:**
   1. **(Sub-Goal III) Schema-Hygiene Authz-Flags:** `clients.{ollama,worker,governance,registry}_authorized` sind `INTEGER NOT NULL DEFAULT 0` **ohne** `CHECK (... IN (0,1))`-Constraint — asymmetrisch zu `visible_in_ui`, `allow_full_file`, `read_auto_approve`, `write_auto_approve` (alle mit Constraint). Authz-Flags akzeptieren beliebige Integer. Wird im BL-062-Concept als Schema-Migration adressiert.
   2. **(Sub-Goal III) `ollama_authorized` empirisch tot:** Codebase-weite Suche bestätigt **0 Konsumenten**: vollständig in Schema/Model (`models.py:48`)/Store (`store.py:132`)/CLI (`cli.py:153,189`)/Flag-Liste (`tooling.py:80`)/Tests instrumentiert, aber kein einziger Service-Code-Pfad prüft `client.ollama_authorized`. Im Seed ist es zudem bei keinem Slot gesetzt. Concept-Entscheidung ist binär: entweder mit operativer Bedeutung füllen (Inference-Gate konkret spezifizieren und implementieren) oder Feld entfernen (Migration removes column, Model/Store/CLI/Tests vereinfachen sich). Default-Empfehlung: entfernen, falls niemand sich an den Use-Case erinnert; Vorrats-Felder erzeugen Cognitive Load ohne Gegenwert.
@@ -464,76 +465,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-069 — Gepetto MCP Tooling Adapter Audit & Optimization
-
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-02
-
-- **Input from BL-070 AP-A/AP-B (2026-06-02):** `http_common.py` ist durch die AP-A-Renderer (`routed_read_to_http`/`routed_write_to_http`/`_routed_error_to_http`) und die AP-B-Worker-Schleuse (`extract_and_validate_worker_self_read`) gewachsen. **LOC-Watch:** bei >500 Zeilen Split-Kandidat (BL-070 Concept §3 A.4). Zusätzlich für das Symmetrie-Audit (Sub-question 3): die neue `/access_read`-Route (Whole-File) und der Worker-Self-Read auf `GET /ops/pending/{id}` müssen gegen die MCP-Surface geprüft werden.
-
-- **Trigger:** Aufgekommen 2026-05-24 während BL-05Y AP-2b Implementation. Operator-Beobachtung: Claude greift wiederholt zu `fs-local`-Tools, obwohl Memory #6 `gepetto-access` als Default vorschreibt. Drift-Analyse zeigte, dass die Ursache nicht reine Disziplin-Schwäche ist, sondern dass einzelne `fs-local`-Tools im praktischen AI-Gebrauch tatsächlich ergonomischer/effizienter sind als ihre `gepetto-access`-Entsprechungen, und in einigen Fällen `gepetto-access` Equivalente fehlen. Ziel: gepetto-access (MCP-Adapter) UND die HTTP-Adapter-Pendants auf Vollständigkeit, Effizienz und Token-Freundlichkeit auditieren.
-
-- **Topic:** Vollständiges Audit der Gepetto-eigenen Tooling-Adapter mit dem Ziel, dass keine AI mehr zu fremden Tools greifen muss, weil eigene überlegen sind. Adapter-Symmetrie: MCP (`gepetto-access`) und HTTP (S1 file_service) sollen funktional und ergonomisch gleichwertig sein.
-
-- **Motivation:** Zielgruppe ist ausschließlich AI. Jede Drift-Triggernde Ergonomie-Lücke ist ein produktivitätsrelevanter Bug. Tokens sind die Hauptknappheit; jede Round-Trip-Reduktion und jeder Response-Format-Gewinn rechnet sich über die Lebenszeit der Adapter unmittelbar.
-
-- **Sub-questions to clarify before commitment:**
-  1. **Befehlsvollständigkeit:** Welche sinnvollen File-Operations fehlen heute? Erster Befund (BL-05Y AP-2b): `access_stat` / `access_file_info` (Existenz + Metadata in einem Call ohne Read-Misuse), `access_read_multi` mit `full=true` oder Volltext-Default (heute Default-80-Zeilen-Limit zwingt zu Workarounds bei Bootstrap-Reads), möglicherweise weitere bei systematischer Sichtung.
-  2. **Response-Format-Effizienz:** Wie verbrauchen heutige Responses Tokens? Beispiele: `access_search_content` mit `truncated: true` ohne Total-Match-Count zwingt zu Spekulation; redundante Metadaten in jedem Tool-Response (z.B. `client_id`, `client_workspace_root`, `approval_outcome` in jeder Antwort — wann nötig, wann Lärm?); ist `git-style diff`-Output bei `access_edit` immer optimal oder bei Bulk-Edits kompakter aggregierbar?
-  3. **Symmetrie MCP ↔ HTTP:** Welche Funktionen hat heute der eine Adapter, die der andere nicht hat? HTTP-Endpoints in `Gepetto/EC/file_service/adapters/http_endpoints_*` müssen mit der MCP-Surface in `Gepetto/EC/file_service/adapters/mcp_adapter.py` symmetrisch sein, damit AI-Konsumenten beider Wege (z.B. Worker Bee via HTTP vs. Claude via MCP) gleichwertige Möglichkeiten haben. Drift hier ist Coding-Invariant #1 (Interface First) Verletzung.
-  4. **Reflex-Trigger-Identifikation:** Konkrete Listen, welche `fs-local`/`bash`-Tool-Aufrufe Claude in der Praxis statt `gepetto-access` macht und warum (Default-Lese-Limits, fehlende Tools, ungewohnte Parameter-Namen, Diff-Output etc.). Memory #6 erfasst nur das Verhalten — das Audit findet die strukturellen Ursachen.
-  5. **HTTP-Adapter-API-Ergonomie:** HTTP-Caller (Worker Bee, UI, künftige Adapter) sind ebenfalls AI-Konsumenten. Gleiche Effizienz-/Token-Disziplin gilt: Response-Shapes, Error-Surfaces, Read/Write-Symmetrie. BL-064 (Discriminated-Union-Schema für `/execute`-class Endpoints) ist verwandt aber Domain-spezifisch; BL-069 ist tooling-spezifisch.
-
-- **Initial Examples (from BL-05Y AP-2b observation, non-exhaustive):**
-
-  **Befehls-Lücken (MCP-Side, `gepetto-access`):**
-  - `access_stat` / `access_file_info` fehlt — Existenz+Größe+mtime in einem Call. Heute Workaround: `access_read_preview lines=1` (semantisches Misuse).
-  - `access_read_multi` Default-80-Zeilen-Limit zu eng für Bootstrap-Read von langen Dokumenten (master.md, Konzepte, Code-Files). Vorschlag: `full=true` Parameter oder per-Path `lines`-Override, oder lines=None = Volltext.
-  - `access_list` Output-Format vs. `fs-local:list_directory` `[FILE]`/`[DIR]`-Prefixe: zu vergleichen, ob Klarheit gleichwertig.
-
-  **Response-Token-Effizienz:**
-  - `access_search_content` `truncated: true` + `match_count: 20` ohne Total-Match-Count — AI weiß nicht, ob feinerer Filter nötig oder ob 20 ausreichend sind.
-  - Audit-Metadaten (`client_id`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome`) in *jedem* Tool-Response — bei `auto`-Approval und stabilem Workspace-Root sind diese 4-5 Felder pure Token-Last. Idee: Audit-Felder nur bei Abweichungen vom Erwartungswert (z.B. `approval_outcome != "approved"`) oder nur in expliziten Debug-Modi.
-
-  **HTTP-Adapter-Pendant (`Gepetto/EC/file_service/adapters/http_endpoints_*`):**
-  - Symmetrie zu MCP prüfen: welche `access_*`-Operations sind über HTTP verfügbar, welche nicht?
-  - Response-Shapes: heute z.T. `{"status": "success", "data": {...}}`-Pattern, z.T. direkte DTOs — Konsistenz-Audit.
-  - Error-Shapes: dito (siehe BL-064 für /execute, hier für tooling-Endpoints).
-
-- **Expected Output:** Audit-Bericht (~3-5 Seiten) mit:
-  - (a) Liste fehlender Befehle (MCP + HTTP), priorisiert nach AI-Use-Case-Häufigkeit
-  - (b) Liste ergonomischer Schwächen mit Reflex-Trigger-Identifikation (welche fs-local/bash-Reflexe sie auslösen)
-  - (c) Response-Format-Optimierungsvorschläge mit Token-Schätzung
-  - (d) Symmetrie-Lücken MCP↔HTTP mit Konvergenz-Empfehlungen
-  - (e) Vorschlag für Folge-BLs (Implementation), gruppiert nach Aufwand/Impact
-
-  Aus dem Bericht entstehen 0..N Implementation-BLs.
-
-- **Triangle-Review-Pflicht:** Ja, vor Implementation. Tooling-Adapter sind Coding-Invariant #1 (Interface First) Territorium; Änderungen am Interface betreffen ALLE AI-Konsumenten (Claude, ChatGPT, Gemini, Worker Bees, künftige Agents). Audit-Methodik und Priorisierungs-Kriterien sind Concept-Level.
-
-- **Affected Components (preliminary):**
-  - MCP-Side: `Gepetto/EC/file_service/adapters/mcp_adapter.py` (gepetto-access tool definitions), `Gepetto/MK/policies/worker_governance.yaml` (falls Policy-relevant)
-  - HTTP-Side: `Gepetto/EC/file_service/adapters/http_endpoints_fileops.py`, `http_endpoints_ops_pending.py`, weitere `http_endpoints_*.py` falls existent
-  - DTOs: `Gepetto/EC/file_service/dtos/`
-  - Tests: alle adapter-tests in `Gepetto/EC/file_service/tests/`
-
-- **Estimated Aufwand:** M für den Audit selbst (1-2 Sessions mit systematischer Tool-Surface-Sichtung + Response-Analyse). Implementation-Folge-BLs separat geschnitten, einzeln vermutlich S-M.
-
-- **Dependencies:** Keine harten. Logisch sinnvoll nach BL-05Y-Closure (HTTP-Adapter werden in AP-3 bis AP-6 ohnehin angefasst — Audit kann auf den Post-BL-05Y-Stand aufbauen). Synergie mit **BL-058** (MCP/HTTP Adapter S1-Routing-Erzwingung — adressiert Sicherheits-Aspekt der gleichen Adapter-Surfaces), **BL-064** (/execute Response Contract — adressiert Response-Shape-Disziplin für eine spezifische Endpoint-Klasse).
-- **Andock BL-026 (2026-06-08):** BL-026 AP1–AP3 (Inventory der System-/Tool-Texte über MCP/Chat/Worker-Kanäle) sichtet dieselben Tool-Response-Shapes wie das BL-069-Audit (Sub-questions 1+2: Befehlsvollständigkeit, Response-Token-Effizienz, `retryable`, redundante Audit-Metadaten). Reihenfolge: BL-069 vor BL-026 AP4 ODER Merge des Audits in BL-026 AP1–AP3 — sonst doppelte Sichtung derselben Surface. Concept-Phase BL-026 entscheidet Merge vs. Vorlauf.
-
-- **Why IDEA:** Audit-Scope, Befehlsvollständigkeits-Kriterien und Token-Optimierungs-Schwelle sind Concept-Level-Fragen. Pre-Audit-Triangle-Review nötig, weil Tooling-Interfaces ALLE AI-Konsumenten betreffen.
-
-- **Not in scope:**
-  - S1-Routing-Erzwingung-Sicherheitsaspekt (BL-058)
-  - /execute-class Response Contracts (BL-064 — Domain-Endpoint-spezifisch, nicht Tooling)
-  - Pytest-Infrastructure-Refactors (separates Hygiene-Thema, kein aktives BL)
-  - Profile-Generator und Container-Tooling (BL-050)
-  - Implementation der gefundenen Optimierungen — das sind Folge-BLs
-
-- **Andock BL-075 (2026-06-21):** Der `/ops/pending/{id}`-Poll-Response (S1-Tooling-Endpoint) flacht die feine `(failure_class, reason_code)`-Achse des `write_executor` auf coarse `failure_class="domain"` — `reason_code` ist heute router-only und erreicht den Worker-Poll nicht (`mark_failed` schreibt es nicht; `reason_code` grep nur in `write_executor.py` + Tests). Folge: BL-075 typisiert Write-Domain-Fehler am Worker nur grob (`write_failed`-Bridge, error/call/same_call_signature N=2), statt die feinen bestehenden kanonischen Member (`path_validation_error`/`file_not_found`) wiederzuverwenden. Response-Shape-Fix: `reason_code` auf den Pending-Record/Poll-Body surfacen. Verwandt mit BL-075-AP-7 (S1-Contract-Cleanup-IST) und Konsument BL-026 (feinere Taxonomie → per-`failure_class`-Budgets).
-
----
-
 ### BL-073 — Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel)
 
 **Type:** `REF` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-08
@@ -579,6 +510,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Akzeptanz:** nahe Limit `max_tokens` reduziert; unter `MIN_OUTPUT` sauberer `CONTEXT_LIMIT` ohne Call; Tool-Schema-Overhead in `estimated_input`; 16k-Profil löst früher aus; Diagnostics nennen est. Tokens + effektive `max_tokens` + Grund.
 - **Dependency / READY-Gate:** F1-Symptom (blinder 400) tritt **nur unter langem Flailing** auf — und das Flailing ist der BL-026-Pfad-Widerspruch. **READY erst nach BL-026-Closure** (F1-Smoke ohne behobenen Flail = kein sauberes Repro). Zudem macht BL-026s Segment-/Source-Modell F1s Tool-Schema-Zählung billiger (Tool-Schema = ein Segment mit Count). → **nach/auf BL-026.**
 - **Affected Files (preliminary):** `Gepetto/EC/workerbee/worker_loop.py`. **Watchpoint:** 1243 Zeilen (>1000-Refactor-Schwelle). **Andock BL-026 A6 (2026-06-26):** BL-026 (A4/A5) editierte diese Datei, hat den Split aber bewusst **hierher geparkt** — σ-Pivot (kein Konsument in BL-026), „scope follows the disease“ (Größe ≠ BL-026s Tool-Comms-Krankheit), und BL-077 baut die Datei mit F1/F2 ohnehin um (Split jetzt = Churn direkt davor). BL-077 entscheidet Split-vs-Extract im Zuge des F1/F2-Umbaus.
+- **Andock (BL-069 close, 2026-06-30) — signals-Strukturierung (ex BL-069 AP-6):** Die WireResult-`signals`-Achse (`{code, message, continuation?}`) existiert als DTO + Projection-Durchreiche, hat aber **null Producer** (`_routed_to_wire` hardcoded `signals=()`; `Signal(` nur in Tests). Beobachtungen wie `truncated`, `files_skipped`, tree `stat=None`, edit `multiple_matches`/`not_found` werden heute **inline** im Body transportiert — präsente Consumer sehen sie. BL-069 AP-6 (diese Inline-Felder in den strukturierten `signals`-Array umheben) wurde gestrichen: σ-Consumer der *strukturierten* Form ist der Context-Manager (genau diese F1/F2-Richtung — programmatisch „war das truncated? mehr holen?" ohne Op-Spezialfeldnamen). Wenn F1/F2 gebaut wird: signals-Producer in `file_ops`/Renderer als Mitnahme, die Projection-Durchreiche ist schon da. Kein neuer Informationsgehalt, reine Umstrukturierung für den hiesigen Consumer.
 - **Triangle:** leicht (F1/F2-Design bereits resolved im archivierten Konzept §6); offen nur Symptom-Konditionalität + Integration in den Post-BL-026-Stand.
 - **Why INSUFFICIENT:** Mechanik + Design klar; READY-Gate hängt an BL-026-Closure (Repro) + Tool-Schema-Zähl-Integration ins konsolidierte Modell.
 
@@ -630,3 +562,23 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** need-audit scope + exact command list open; depends on the BL-069 contract.
 - **Not in scope:** contract / renderer / bounds (BL-069); transport alternatives beyond HTTP/MCP (BL-028).
 - **Cross-link:** **BL-028** (alternative tool access — related, different aspect: transport, not command completeness); **BL-069** (contract foundation).
+
+---
+
+### BL-083 — Reject/denial reason completeness (internal error semantics reach the consumer)
+
+**Type:** `FEAT` | **Module:** `EC+M2` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-06-30
+
+- **Genesis:** Surfaced during **BL-069** AP-0/AP-3, 2026-06-30. BL-069's job is *lossless transport* — adapters must carry whatever semantics the router produces, unchanged. But the AP-0 sweep + AP-3 mapping found cases where the semantics are *missing at the source*, not lost in transit. That is a different disease: not adapter drift (BL-069), not a missing command (BL-082), but an internal reject/error that reaches the AI consumer **without a reason**. A refusal without a reason is near-useless to an AI at the tool interface. This BL is the home for filling those reasons at the source.
+- **Known gaps (IST-confirmed in the BL-069 sweep):**
+  - **Groundless `denied` poll path** (`operation_router.py:916`): a read-session poll whose store status is `denied` returns `RoutedPollResult(outcome="denied")` with neither `failure_class` nor `reason`. The operator rejected the session; the consumer learns only "denied", not why. Should carry a reason (e.g. `access.session_denied`).
+  - **Unmapped access reasons** in `tool_failure_contract`: several reasons produced by `access_service` have no `failure_class` mapping in the contract table — `unknown_client`, `unoccupied_slot`, `no_workspace_assigned`, `not_a_file`, `path_not_found`, `session_request_recently_denied`, `no_active_session_pending_approval`. Symmetric across both adapters (so invisible to BL-069's drift grid), but each is a reason that arrives coarser than it could.
+- **Andock (BL-069 close, 2026-06-30) — issue-code-Familie + `decode_tool_failure`-Migration (ex BL-069 AP-6):** Der WireResult-`Issue` trägt `code`/`class`/`message`, aber `issue.code` ist heute ein **Platzhalter-Duplikat von `class`** (rohes `failure_class`, kein family-prefix) und wird **nicht extern surfaced** (die SurfaceProjection emittiert `failure_class`+`reason`, nie `code`). BL-069 AP-6 (family-prefixed Taxonomie `file.not_found` etc. + externes Surfacing) wurde gestrichen — σ-Consumer fehlte. Der reale Consumer ist eine **`decode_tool_failure`-Migration** im Worker (von `failure_class` auf `issue.code`/`class`). Taxonomie + Migration als **eine** Einheit hier bauen (Taxonomie ohne Migration = Infra auf Vorrat); dieselbe Änderung löst den `code=class`-Platzhalter in `wire_renderers._issue_for` ab. Dieselbe Krankheit wie dieses BL (Failure-Info erreicht den Consumer am Source → projiziert durch den BL-069-Contract).
+- **Goal:** Every reject/denial reaching the consumer carries a consumer-useful reason. Fill the reason at the source (router / access-gate / contract table), then let the BL-069 WireResult contract project it. No invented labels — only where a real distinction exists at the source but is dropped or never set.
+- **Acceptance:** (a) the groundless `denied` path carries a reason; (b) the unmapped access reasons get contract entries (or are consciously retired); (c) tests assert each reject path produces a non-empty issue/reason where one is semantically warranted; (d) the BL-069 parity/manifest test stays green.
+- **Dependencies:** **BL-069** (soft) — its WireResult contract + issue taxonomy are the natural projection surface; building the reasons before the contract exists means projecting into a moving target. Best done after BL-069's renderer/taxonomy APs, or co-sequenced.
+- **Affected (preliminary):** `Gepetto/M2/flow/operation_router.py` (denied poll path), `Gepetto/EC/file_service/access_service.py` (reason production), `Gepetto/EC/contracts/tool_failure_contract.py` (mapping table), relevant `flow`/`file_service` tests.
+- **Why IDEA:** exact reason vocabulary + retire-vs-fill decisions per reason are concept-level; depends on the BL-069 taxonomy.
+- **Not in scope:** lossless transport / renderer / parity (BL-069); command completeness (BL-082); identity/topology reasons that belong to the access model (BL-062).
+- **Cross-link:** **BL-069** (the contract this projects through); **BL-062** (some access reasons — unknown_client, unoccupied_slot — may be reshaped by the identity/topology rebuild; coordinate vocabulary).
+

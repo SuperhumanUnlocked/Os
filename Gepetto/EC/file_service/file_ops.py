@@ -51,6 +51,7 @@ import difflib
 import hashlib
 import os
 
+from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.path_resolver import ResolvedPath
 
 
@@ -58,7 +59,7 @@ from Gepetto.EC.file_service.path_resolver import ResolvedPath
 class ClientLimits:
     """Client limits from MK governance — SSOT for file-op constraints."""
     max_lines: int        # 0 = unlimited
-    max_bytes: int        # 0 = unlimited
+    max_bytes: int        # 0 -> default safety ceiling (bounds.DEFAULT_BYTE_CEILING)
     allow_full_file: bool
 
 
@@ -120,8 +121,25 @@ def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
     
     # Decode, ignoring partial UTF-8 sequences at the end
     decoded = truncated_bytes.decode('utf-8', errors='ignore')
-    
+
     return decoded, True
+
+
+def effective_byte_cap(limits: ClientLimits) -> int:
+    """Resolve the hard byte cap for a read.
+
+    ClientLimits.max_bytes == 0 historically meant "unlimited" — the OOM
+    window. It now resolves to bounds.DEFAULT_BYTE_CEILING (a high, config/env
+    overridable safety ceiling), so no read is ever unbounded. A positive
+    max_bytes is honoured as-is. bounds.DEFAULT_BYTE_CEILING is read as a
+    module attribute at call time, so the env override (and test monkeypatch)
+    take effect.
+    """
+    return (
+        limits.max_bytes
+        if limits.max_bytes > 0
+        else bounds.DEFAULT_BYTE_CEILING
+    )
 
 
 class FileOperations:
@@ -210,9 +228,10 @@ class FileOperations:
         # Apply byte limit (the only governance cap for whole-file reads;
         # max_lines is intentionally ignored).
         truncated_by_bytes = False
-        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+        effective = effective_byte_cap(limits)
+        if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, limits.max_bytes
+                content, effective
             )
 
         truncation_marker = None
@@ -261,9 +280,10 @@ class FileOperations:
         
         # Apply byte limit
         truncated_by_bytes = False
-        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+        effective = effective_byte_cap(limits)
+        if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, limits.max_bytes
+                content, effective
             )
         
         # Determine if truncated
@@ -320,9 +340,10 @@ class FileOperations:
         
         # Apply byte limit
         truncated_by_bytes = False
-        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+        effective = effective_byte_cap(limits)
+        if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, limits.max_bytes
+                content, effective
             )
         
         # Determine if truncated
@@ -389,9 +410,10 @@ class FileOperations:
         
         # Apply byte limit
         truncated_by_bytes = False
-        if limits.max_bytes > 0 and len(content.encode('utf-8')) > limits.max_bytes:
+        effective = effective_byte_cap(limits)
+        if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
-                content, limits.max_bytes
+                content, effective
             )
         
         # Determine if truncated

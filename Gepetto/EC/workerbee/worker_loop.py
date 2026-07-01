@@ -60,6 +60,7 @@ import httpx
 from .execution_profiles import ExecutionProfile
 from .preflight import check_bootstrap_budget, run_preflight
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+from Gepetto.EC.contracts.governance_diagnostics import S1_GOVERNANCE_WRAPPER_FIELDS
 from .result_envelope import (
     GovernanceBundle,
     Termination,
@@ -326,17 +327,11 @@ def _typed_error_result(
 
 # Governance diagnostics injected by S1 (AP-10.5b) onto every response. They
 # serve operators/adapters and must not enter the LLM context — the worker
-# strips this known wrapper, the inverse of the S1 injection. Worker-owned
-# denylist by design (no import from access_service): if S1 adds a new
-# diagnostic field, the guard test fails and this list is updated deliberately.
-_GOVERNANCE_DIAGNOSTIC_FIELDS = (
-    "resolved_path",
-    "client_workspace_root",
-    "requested_path_kind",
-    "approval_mode",
-    "approval_outcome",
-    "client_id",
-)
+# strips this known wrapper, the inverse of the S1 injection. The field set is
+# the shared EC/contracts SSoT (BL-069 AP-11): the worker depends on the
+# contract leaf, not the access_service. Adding a field is a deliberate edit to
+# the leaf; the leaf guard test pins membership.
+_GOVERNANCE_DIAGNOSTIC_FIELDS = S1_GOVERNANCE_WRAPPER_FIELDS
 
 
 def _strip_governance_fields(data: str | None) -> str | None:

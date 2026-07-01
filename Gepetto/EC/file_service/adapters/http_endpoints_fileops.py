@@ -13,12 +13,12 @@
 # Summary: >
 #   FileOps HTTP endpoints (/access_*) for Access Service.
 #   Read operations (access_list, access_read_preview, access_read_tail, access_read_range)
-#   and write operations (access_write, access_append - always pending).
+#   and write operations (access_write, access_append - auto-approve or pending).
 # Version: "1.0.0"
 # DocID: "e5f6a789012345678901abcdef123456"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
+#   - "pip:fastapi@0.138.2"
 # ---
 
 """HTTP router for the /access_* FileOps endpoints — reads plus writes.
@@ -35,9 +35,11 @@ from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
     routed_read_to_http,
+    routed_read_multi_entry_to_http,
     routed_write_to_http,
 )
 from .http_deps import get_operation_router
+from .. import bounds as BOUNDS
 from ..file_ops import EditOperation
 from Gepetto.M2.flow.operation_params import (
     ListParams,
@@ -72,7 +74,7 @@ class ListRequest(BaseModel):
 class ReadRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
-    lines: int = 80
+    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
 
 class ReadRangeRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
@@ -110,7 +112,9 @@ class DeleteRequest(BaseModel):
 class TreeRequest(BaseModel):
     client_id: Optional[str] = None
     path: str = "."
-    max_depth: int = Field(default=3, ge=0, le=10)
+    max_depth: int = Field(
+        default=3, ge=BOUNDS.MAX_DEPTH[0], le=BOUNDS.MAX_DEPTH[1]
+    )
     exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"]
 
 
@@ -119,14 +123,20 @@ class SearchContentRequest(BaseModel):
     query: str = Field(..., min_length=1)
     path: str = "."
     file_pattern: str = "*"
-    max_results: int = Field(default=20, ge=1, le=100)
-    context_lines: int = Field(default=2, ge=0, le=10)
+    max_results: int = Field(
+        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+    )
+    context_lines: int = Field(
+        default=2, ge=BOUNDS.CONTEXT_LINES[0], le=BOUNDS.CONTEXT_LINES[1]
+    )
 
 
 class ReadMultiRequest(BaseModel):
     client_id: Optional[str] = None
-    paths: list[str] = Field(..., min_length=1, max_length=50)
-    lines: int = Field(default=80, ge=1, le=500)
+    paths: list[str] = Field(
+        ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
+    )
+    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
 
 
 # ============================================
@@ -379,27 +389,7 @@ async def access_read_multi(
         routed = router.route_read(
             client_id, "read_preview", ReadPreviewParams(path=p, lines=req.lines)
         )
-        if routed.outcome == "success":
-            d = routed.data or {}
-            results.append({
-                "path": p,
-                "status": "success",
-                "content": d.get("content"),
-                "lines_returned": d.get("lines_returned"),
-                "total_lines": d.get("total_lines"),
-                "truncated": d.get("truncated"),
-            })
-        elif routed.outcome == "session_required":
-            results.append({"path": p, "status": "session_required", "reason": routed.reason})
-        elif routed.outcome == "denied":
-            results.append({"path": p, "status": "denied", "reason": routed.reason})
-        else:  # error
-            results.append({
-                "path": p,
-                "status": "error",
-                "reason": routed.reason,
-                "failure_class": routed.failure_class,
-            })
+        results.append(routed_read_multi_entry_to_http(routed, p))
 
     total_success = sum(1 for r in results if r["status"] == "success")
 

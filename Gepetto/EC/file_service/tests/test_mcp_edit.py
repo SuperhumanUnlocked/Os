@@ -18,7 +18,7 @@
 # DocID: "c9d0e1f2a3b4567890123456789012c3"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest@9.1.1"
 # ---
 
 from unittest.mock import patch
@@ -273,7 +273,8 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert 'too large' in result['message'].lower()
+        assert 'too large' in result['reason'].lower()
+        assert 'message' not in result
 
     def test_edit_binary_file(self, mcp_adapter, temp_workspace):
         """Binary file (null bytes present) rejected with 'binary' error."""
@@ -288,7 +289,8 @@ class TestEditValidation:
         )
 
         assert result['status'] == 'error'
-        assert 'binary' in result['message'].lower()
+        assert 'binary' in result['reason'].lower()
+        assert 'message' not in result
 
 
 class TestEditGovernance:

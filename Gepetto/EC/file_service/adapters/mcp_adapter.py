@@ -23,7 +23,7 @@
 #   - "Gepetto.M2.Flow.OperationRouter"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
-#   - "pip:fastmcp@2.14.0"
+#   - "pip:mcp@1.28.1"
 # ---
 
 """MCP server adapter for external LLM clients (Claude/ChatGPT Desktop).
@@ -45,6 +45,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 # Same-domain imports: EC/file_service
+from .. import bounds as BOUNDS
 from ..access_service import AccessService
 from ..file_ops import EditOperation
 
@@ -71,6 +72,8 @@ from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
 )
+from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
+from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
 
 # MCP tool metadata projects from the tool catalog -- the single source
@@ -86,6 +89,28 @@ _DESTRUCTIVE_ANNOTATION = ToolAnnotations(
     readOnlyHint=False, destructiveHint=True,
     idempotentHint=False, openWorldHint=False,
 )
+
+
+def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+    low, high = bounds
+    return {
+        "status": "error",
+        "message": f"{name} must be between {low} and {high}; got {value}",
+    }
+
+
+def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+    low, high = bounds
+    return {
+        "status": "error",
+        "message": f"{name} length must be between {low} and {high}; got {value}",
+    }
+
+
+def _env_truthy(value: Optional[str]) -> bool:
+    """True for the common truthy ENV spellings. Used to read the net-new
+    GEPETTO_MCP_DEBUG server-ENV (AP-7) — never an inbound tool parameter."""
+    return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _annotations_for(hint: str) -> ToolAnnotations:
@@ -132,7 +157,14 @@ class MCPAdapter:
         default; tests pass an ephemeral governance.db (make_test_governance_db).
         """
         self.client_id = client_id
-        
+
+        # AP-7 audit suppression: the default MCP requester body omits
+        # `diagnostics`. A net-new server-ENV (GEPETTO_MCP_DEBUG) brings them
+        # back, read once at init like ACCESS_CLIENT_ID — never an inbound tool
+        # parameter (no per-call token tax; the cloud AI's interface stays
+        # clean). `meta` is functional and is never gated.
+        self._include_audit = _env_truthy(os.getenv("GEPETTO_MCP_DEBUG"))
+
         # Load configuration
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
@@ -164,6 +196,13 @@ class MCPAdapter:
     
     # All governance via OperationRouter.route_read / route_write; the adapter
     # holds AccessService only for bootstrap.
+
+    def _project_status(self, wire) -> dict:
+        """project_status_body with this adapter's audit flag (AP-7). The read
+        and poll-into-status paths route through here so diagnostics suppression
+        is uniform; the write/pending branches gate routed.diagnostics on the
+        same self._include_audit flag inline."""
+        return project_status_body(wire, include_audit=self._include_audit)
 
     # Fast-Path Polling + Consumer-Poll. Polling lives in two places:
     #   1. Server-side fast-path (this section): short in-call loop bounded by
@@ -250,7 +289,7 @@ class MCPAdapter:
         if routed.outcome == "denied":
             return self._build_denied_response(routed)
         if routed.outcome == "session_required":
-            return self._handle_session_required(action, params)
+            return self._handle_session_required(action, params, routed)
         # outcome == "error"
         return self._build_error_response(routed)
 
@@ -261,16 +300,15 @@ class MCPAdapter:
         session-poll terminal-denied branch: status, optional reason, then
         diagnostics flattened on top.
         """
+        if isinstance(routed, RoutedReadResult):
+            return self._project_status(read_to_wire(routed))
         response: dict = {"status": "denied"}
-        # getattr, not routed.failure_class: this renderer is shared across read,
-        # write, and poll-denied; only read carries failure_class, and a future
-        # divergent frozen Result type must not AttributeError here.
         failure_class = getattr(routed, "failure_class", None)
         if failure_class is not None:
             response["failure_class"] = failure_class
         if routed.reason is not None:
             response["reason"] = routed.reason
-        response.update(routed.diagnostics or {})
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         return response
 
     def _build_success_response(
@@ -291,15 +329,18 @@ class MCPAdapter:
         a no-op there. Skipped when data already provides path or
         params has no path attribute (e.g. ReadMultiParams or none).
         """
-        response: dict = {"status": "success"}
-        response.update(routed.data or {})
+        if isinstance(routed, RoutedReadResult):
+            response: dict = self._project_status(read_to_wire(routed))
+        else:
+            response = {"status": "success"}
+            response.update(routed.data or {})
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         if (
             params is not None
             and "path" not in response
             and hasattr(params, "path")
         ):
             response["path"] = params.path
-        response.update(routed.diagnostics or {})
         return response
 
     def _build_error_response(self, routed) -> dict:
@@ -308,12 +349,15 @@ class MCPAdapter:
         Shared by read + write paths. failure_class is surfaced on the wire
         for debugging (e.g. s1_unavailable end-to-end).
         """
-        response: dict = {
-            "status": "error",
-            "message": routed.reason or routed.failure_class or "operation_failed",
-            "failure_class": routed.failure_class,
-        }
-        response.update(routed.diagnostics or {})
+        if isinstance(routed, RoutedReadResult):
+            return self._project_status(read_to_wire(routed))
+        response: dict = {"status": "error"}
+        if routed.failure_class is not None:
+            response["failure_class"] = routed.failure_class
+        response["reason"] = (
+            routed.reason or routed.failure_class or "operation_failed"
+        )
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
         return response
 
     def _routed_write_to_mcp_response(self, routed) -> dict:
@@ -367,7 +411,7 @@ class MCPAdapter:
             # operator decision: routed.diagnostics carries the 202
             # snapshot ('pending'); an executed write means approved.
             response = dict(poll.data or {})
-            response.update(routed.diagnostics or {})
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
             response["approval_outcome"] = "approved"
             return response
         if poll.outcome == "rejected":
@@ -375,24 +419,24 @@ class MCPAdapter:
             # the 202 snapshot in routed.diagnostics ('pending'). 'rejected'
             # is ConfirmationHub-only (see AccessDecision docstring) -- the
             # adapter sets it here once the poll resolves to rejected.
-            return {
+            response = {
                 "status": "rejected",
                 "reason": poll.reason,
-                **(routed.diagnostics or {}),
-                "approval_outcome": "rejected",
             }
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            # approval_outcome reflects the TERMINAL operator decision, set
+            # after the (audit-only) diagnostics merge so it always wins over
+            # the 202-snapshot 'pending'.
+            response["approval_outcome"] = "rejected"
+            return response
         if poll.outcome == "expired":
-            return {
-                "status": "expired",
-                **(routed.diagnostics or {}),
-            }
+            response = {"status": "expired"}
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            return response
         if poll.outcome == "error":
-            return {
-                "status": "error",
-                "failure_class": poll.failure_class,
-                "message": poll.reason or poll.failure_class or "operation_failed",
-                **(routed.diagnostics or {}),
-            }
+            response = self._project_status(poll_to_wire(poll))
+            response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+            return response
 
         # Still pending after fast-path timeout — consumer takes over.
         return self._build_pending_response(routed)
@@ -421,17 +465,19 @@ class MCPAdapter:
             "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
             "poll_tool": "access_poll",
         })
-        return {
+        response: dict = {
             "status": "pending_confirmation",
             **(routed.data or {}),
-            **(routed.diagnostics or {}),
-            "meta": meta,
         }
+        response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
+        response["meta"] = meta
+        return response
 
     def _handle_session_required(
         self,
         action: str,
         params: ReadParams,
+        original: RoutedReadResult,
     ) -> dict:
         """Drive the read-side fast-path polling for session_required.
 
@@ -470,24 +516,22 @@ class MCPAdapter:
             routed = self.router.route_read(self.client_id, action, params)
             return self._routed_read_to_mcp_response(routed, action, params)
         if poll.outcome == "denied":
-            return {
-                "status": "denied",
-                "reason": poll.reason,
-            }
+            response = self._project_status(poll_to_wire(poll))
+            self._merge_original_read_context(response, original)
+            return response
         if poll.outcome == "error":
-            return {
-                "status": "error",
-                "failure_class": poll.failure_class,
-                "message": poll.reason or poll.failure_class or "operation_failed",
-            }
+            response = self._project_status(poll_to_wire(poll))
+            self._merge_original_read_context(response, original)
+            return response
 
         # Still pending after fast-path timeout — consumer takes over.
-        return self._build_session_required_response(poll, request_id)
+        return self._build_session_required_response(poll, request_id, original)
 
     def _build_session_required_response(
         self,
         poll: RoutedPollResult,
         request_id: str,
+        original: RoutedReadResult | None = None,
     ) -> dict:
         """Compose a read-side session_required response for consumer-poll.
 
@@ -501,17 +545,35 @@ class MCPAdapter:
         Any meta payload from route_poll (e.g. requested_at, reason
         from the underlying session-request store) is preserved.
         """
-        meta: dict = dict(poll.meta or {})
+        if original is not None:
+            body = self._project_status(read_to_wire(original))
+            meta: dict = dict(body.get("meta") or {})
+        else:
+            body = {"status": "session_required"}
+            meta = {}
+        meta.update(poll.meta or {})
         meta.update({
             "request_id": request_id,
             "request_kind": "read_session",
             "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
             "poll_tool": "access_poll",
         })
-        return {
-            "status": "session_required",
-            "meta": meta,
-        }
+        body["meta"] = meta
+        return body
+
+    def _merge_original_read_context(
+        self,
+        response: dict,
+        original: RoutedReadResult,
+    ) -> None:
+        # AP-7: audit diagnostics from the original read are dropped on the
+        # default body (functional keys survive); meta.original_reason
+        # (functional context) always stays.
+        response.update(filter_diagnostics(original.diagnostics, self._include_audit))
+        if original.reason is not None and response.get("reason") != original.reason:
+            meta = dict(response.get("meta") or {})
+            meta["original_reason"] = original.reason
+            response["meta"] = meta
 
     # Consumer Poll Entry — access_poll tool implementation.
 
@@ -541,59 +603,28 @@ class MCPAdapter:
                                     (ownership_violation is the typical case)
         """
         poll = self.router.route_poll(self.client_id, request_id)
+        response = self._project_status(poll_to_wire(poll))
 
-        if poll.outcome == "approved":
-            return {
-                "status": "approved",
-                "meta": dict(poll.meta or {}),
-            }
         if poll.outcome == "session_required":
-            return {
-                "status": "session_required",
-                "meta": {
-                    **(poll.meta or {}),
-                    "request_id": request_id,
-                    "request_kind": "read_session",
-                    "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
-                    "poll_tool": "access_poll",
-                },
-            }
-        if poll.outcome == "pending_confirmation":
-            return {
-                "status": "pending_confirmation",
-                "meta": {
-                    **(poll.meta or {}),
-                    "request_id": request_id,
-                    "request_kind": "write_operation",
-                    "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
-                    "poll_tool": "access_poll",
-                },
-            }
-        if poll.outcome == "denied":
-            return {
-                "status": "denied",
-                "reason": poll.reason,
-            }
-        if poll.outcome == "rejected":
-            return {
-                "status": "rejected",
-                "reason": poll.reason,
-            }
-        if poll.outcome == "expired":
-            return {
-                "status": "expired",
-            }
-        if poll.outcome == "success":
-            return {
-                "status": "success",
-                **(poll.data or {}),
-            }
-        # outcome == "error" (ownership_violation, hub_unavailable, ...)
-        return {
-            "status": "error",
-            "failure_class": poll.failure_class,
-            "message": poll.reason or poll.failure_class or "operation_failed",
-        }
+            meta = dict(response.get("meta") or {})
+            meta.update({
+                "request_id": request_id,
+                "request_kind": "read_session",
+                "retry_after_seconds": self.RETRY_AFTER_READ_SECONDS,
+                "poll_tool": "access_poll",
+            })
+            response["meta"] = meta
+        elif poll.outcome == "pending_confirmation":
+            meta = dict(response.get("meta") or {})
+            meta.update({
+                "request_id": request_id,
+                "request_kind": "write_operation",
+                "retry_after_seconds": self.RETRY_AFTER_WRITE_SECONDS,
+                "poll_tool": "access_poll",
+            })
+            response["meta"] = meta
+
+        return response
     
     # Read Operations.
     
@@ -611,12 +642,18 @@ class MCPAdapter:
 
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
+        low, high = BOUNDS.LINES
+        if lines < low or lines > high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         params = ReadPreviewParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_preview", params)
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_tail tool call."""
+        low, high = BOUNDS.LINES
+        if lines < low or lines > high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         params = ReadTailParams(path=path, lines=lines)
         routed = self.router.route_read(self.client_id, "read_tail", params)
         return self._routed_read_to_mcp_response(routed, "read_tail", params)
@@ -631,6 +668,12 @@ class MCPAdapter:
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
         """Handle access_search_content tool call"""
+        mr_low, mr_high = BOUNDS.MAX_RESULTS
+        if max_results < mr_low or max_results > mr_high:
+            return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
+        cl_low, cl_high = BOUNDS.CONTEXT_LINES
+        if context_lines < cl_low or context_lines > cl_high:
+            return _bound_error("context_lines", context_lines, BOUNDS.CONTEXT_LINES)
         params = SearchContentParams(
             path=path,
             query=query,
@@ -651,6 +694,12 @@ class MCPAdapter:
         only owns multi-path aggregation semantics (partial-failure,
         total counts).
         """
+        pl_low, pl_high = BOUNDS.PATHS_LEN
+        if len(paths) < pl_low or len(paths) > pl_high:
+            return _len_bound_error("paths", len(paths), BOUNDS.PATHS_LEN)
+        ln_low, ln_high = BOUNDS.LINES
+        if lines < ln_low or lines > ln_high:
+            return _bound_error("lines", lines, BOUNDS.LINES)
         results = []
         for p in paths:
             params = ReadPreviewParams(path=p, lines=lines)
@@ -674,6 +723,9 @@ class MCPAdapter:
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
         """Handle access_tree tool call"""
+        md_low, md_high = BOUNDS.MAX_DEPTH
+        if max_depth < md_low or max_depth > md_high:
+            return _bound_error("max_depth", max_depth, BOUNDS.MAX_DEPTH)
         # Preserve the caller's intent: None means "use file_ops default
         # excludes" (__pycache__, .git, etc.), empty list means "no
         # excludes". TreeParams.exclude_patterns carries the same
@@ -759,6 +811,81 @@ class MCPAdapter:
         return self._routed_write_to_mcp_response(routed)
 
 
+def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
+    """Register Gepetto access tools on an existing FastMCP server."""
+
+    @mcp.tool(**_catalog_meta("access_list"))
+    def access_list(path: str) -> dict:
+        return adapter.handle_list(path)
+
+    @mcp.tool(**_catalog_meta("access_read"))
+    def access_read(path: str) -> dict:
+        return adapter.handle_read(path)
+
+    @mcp.tool(**_catalog_meta("access_read_preview"))
+    def access_read_preview(path: str, lines: int = 80) -> dict:
+        return adapter.handle_read_preview(path, lines)
+
+    @mcp.tool(**_catalog_meta("access_read_tail"))
+    def access_read_tail(path: str, lines: int = 80) -> dict:
+        return adapter.handle_read_tail(path, lines)
+
+    @mcp.tool(**_catalog_meta("access_read_range"))
+    def access_read_range(path: str, start: int, end: int) -> dict:
+        return adapter.handle_read_range(path, start, end)
+
+    @mcp.tool(**_catalog_meta("access_search_content"))
+    def access_search_content(
+        query: str,
+        path: str = ".",
+        file_pattern: str = "*",
+        max_results: int = 20,
+        context_lines: int = 2,
+    ) -> dict:
+        return adapter.handle_search_content(
+            query, path, file_pattern, max_results, context_lines
+        )
+
+    @mcp.tool(**_catalog_meta("access_read_multi"))
+    def access_read_multi(
+        paths: list[str],
+        lines: int = 80,
+    ) -> dict:
+        return adapter.handle_read_multi(paths, lines)
+
+    @mcp.tool(**_catalog_meta("access_tree"))
+    def access_tree(
+        path: str = ".",
+        max_depth: int = 3,
+        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
+    ) -> dict:
+        return adapter.handle_tree(path, max_depth, exclude_patterns)
+
+    @mcp.tool(**_catalog_meta("access_write"))
+    def access_write(path: str, content: str) -> dict:
+        return adapter.handle_write(path, content)
+
+    @mcp.tool(**_catalog_meta("access_append"))
+    def access_append(path: str, content: str) -> dict:
+        return adapter.handle_append(path, content)
+
+    @mcp.tool(**_catalog_meta("access_edit"))
+    def access_edit(
+        path: str,
+        edits: list[dict],
+        dry_run: bool = False,
+    ) -> dict:
+        return adapter.handle_edit(path, edits, dry_run)
+
+    @mcp.tool(**_catalog_meta("access_delete"))
+    def access_delete(path: str) -> dict:
+        return adapter.handle_delete(path)
+
+    @mcp.tool(**_catalog_meta("access_poll"))
+    def access_poll(request_id: str) -> dict:
+        return adapter.handle_poll(request_id)
+
+
 def main():
     """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
     # Check for client ID
@@ -784,84 +911,8 @@ def main():
     
     # Create FastMCP server
     mcp = FastMCP("Gepetto Access Service")
-    
-    # Read Tools.
-    
-    @mcp.tool(**_catalog_meta("access_list"))
-    def access_list(path: str) -> dict:
-        return adapter.handle_list(path)
-    
-    @mcp.tool(**_catalog_meta("access_read"))
-    def access_read(path: str) -> dict:
-        return adapter.handle_read(path)
-    
-    @mcp.tool(**_catalog_meta("access_read_preview"))
-    def access_read_preview(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_preview(path, lines)
-    
-    @mcp.tool(**_catalog_meta("access_read_tail"))
-    def access_read_tail(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_tail(path, lines)
-    
-    @mcp.tool(**_catalog_meta("access_read_range"))
-    def access_read_range(path: str, start: int, end: int) -> dict:
-        return adapter.handle_read_range(path, start, end)
-    
-    @mcp.tool(**_catalog_meta("access_search_content"))
-    def access_search_content(
-        query: str,
-        path: str = ".",
-        file_pattern: str = "*",
-        max_results: int = 20,
-        context_lines: int = 2,
-    ) -> dict:
-        return adapter.handle_search_content(
-            query, path, file_pattern, max_results, context_lines
-        )
-    
-    @mcp.tool(**_catalog_meta("access_read_multi"))
-    def access_read_multi(
-        paths: list[str],
-        lines: int = 80,
-    ) -> dict:
-        return adapter.handle_read_multi(paths, lines)
-    
-    @mcp.tool(**_catalog_meta("access_tree"))
-    def access_tree(
-        path: str = ".",
-        max_depth: int = 3,
-        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
-    ) -> dict:
-        return adapter.handle_tree(path, max_depth, exclude_patterns)
-    
-    # Write Tools.
-    
-    @mcp.tool(**_catalog_meta("access_write"))
-    def access_write(path: str, content: str) -> dict:
-        return adapter.handle_write(path, content)
-    
-    @mcp.tool(**_catalog_meta("access_append"))
-    def access_append(path: str, content: str) -> dict:
-        return adapter.handle_append(path, content)
-    
-    @mcp.tool(**_catalog_meta("access_edit"))
-    def access_edit(
-        path: str,
-        edits: list[dict],
-        dry_run: bool = False,
-    ) -> dict:
-        return adapter.handle_edit(path, edits, dry_run)
-    
-    @mcp.tool(**_catalog_meta("access_delete"))
-    def access_delete(path: str) -> dict:
-        return adapter.handle_delete(path)
-    
-    # Poll Tool.
-    
-    @mcp.tool(**_catalog_meta("access_poll"))
-    def access_poll(request_id: str) -> dict:
-        return adapter.handle_poll(request_id)
-    
+    register_tools(mcp, adapter)
+
     # Run server
     mcp.run()
 

@@ -894,8 +894,10 @@ class AccessService:
     def get_client_limits(self, client_id: str):
         """ClientLimits from MKStore, or None for unknown/unoccupied slots.
 
-        Preserves `0 = unlimited`: the governance schema stores max_lines /
-        max_bytes as NOT NULL DEFAULT 0, and ClientLimits reads 0 as unlimited.
+        The governance schema stores max_lines / max_bytes as NOT NULL
+        DEFAULT 0. max_lines keeps `0 = unlimited`. max_bytes 0 is no longer
+        unbounded: file_ops substitutes bounds.DEFAULT_BYTE_CEILING for it at
+        the read-enforcement sites (the value passed here is unchanged).
         """
         client = self.mk_store.get_client(client_id)
         if client is None or client.display_name is None:
@@ -903,8 +905,9 @@ class AccessService:
         
         # Defensive: dataclass types ``max_lines`` / ``max_bytes`` as
         # Optional[int] although the schema is NOT NULL DEFAULT 0. The
-        # ``is not None`` check preserves ``0 = unlimited`` semantics
-        # while tolerating a future Nullable column change.
+        # ``is not None`` check normalises a (future) NULL to 0, preserving
+        # the downstream 0-handling (max_lines unlimited; max_bytes capped at
+        # the file_ops safety ceiling).
         return ClientLimits(
             max_lines=client.max_lines if client.max_lines is not None else 0,
             max_bytes=client.max_bytes if client.max_bytes is not None else 0,

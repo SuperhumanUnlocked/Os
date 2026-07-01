@@ -17,7 +17,7 @@
 # DocID: "d0e1f2a3b4c5678901234567890123d4"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest@9.1.1"
 # ---
 
 from unittest.mock import patch
@@ -66,6 +66,10 @@ class TestMCPReadMulti:
         assert success[0]['path'] == 'test.txt'
         assert len(errors) == 1
         assert errors[0]['path'] == 'nonexistent.txt'
+        assert errors[0]['failure_class'] == 'file_not_found'
+        assert errors[0]['reason'] == 'file_not_found'
+        # AP-7: resolved_path is audit-only, suppressed on the default body.
+        assert 'resolved_path' not in errors[0]
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
         """lines parameter caps returned content per file."""
@@ -78,15 +82,16 @@ class TestMCPReadMulti:
         assert r['lines_returned'] == 1
 
     def test_read_multi_empty_list(self, mcp_adapter):
-        """Empty paths list returns success with empty results."""
+        """Empty paths list is rejected by the per-call paths bound (PATHS_LEN
+        lower bound is 1), symmetric with the HTTP ReadMultiRequest min_length.
+        Rejection happens at the adapter boundary, before any routing.
+        """
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi([])
 
-        assert result['status'] == 'success'
-        assert result['total_requested'] == 0
-        assert result['total_success'] == 0
-        assert result['results'] == []
+        assert result['status'] == 'error'
+        assert 'paths' in result['message']
 
     @patch('time.sleep')
     def test_read_multi_session_required(self, mock_sleep, mcp_adapter):
@@ -107,3 +112,5 @@ class TestMCPReadMulti:
         escape_result = [r for r in result['results'] if r['path'] == '../../etc/passwd']
         assert len(escape_result) == 1
         assert escape_result[0]['status'] == 'denied'
+        assert escape_result[0]['failure_class'] == 'workspace_boundary_violation'
+        assert escape_result[0]['reason'].startswith('workspace_boundary_violation:')
