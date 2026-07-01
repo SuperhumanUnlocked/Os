@@ -202,6 +202,59 @@ class TestHTTPAdapter:
         assert "content" in data
         assert "Line 1" in data["content"]
     
+    def test_stat_file_returns_metadata(self):
+        """/access_stat on a file: exists + type=file + size + mtime."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "test.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is True
+        assert data["type"] == "file"
+        assert isinstance(data["size_bytes"], int)
+        assert data["modified_at"] is not None
+
+    def test_stat_directory_has_null_size(self):
+        """/access_stat on a directory: type=directory, size_bytes null."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "subdir"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is True
+        assert data["type"] == "directory"
+        assert data["size_bytes"] is None
+
+    def test_stat_missing_inside_root_is_exists_false(self):
+        """Missing path INSIDE the root -> 200 success, exists=false (not denied,
+        not 404 — stat is not a boundary prober)."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "does_not_exist.txt"},
+        )
+        assert response.status_code == 200, response.json()
+        data = response.json()
+        assert data["status"] == "success"
+        assert data["exists"] is False
+        assert data["type"] is None
+        assert data["size_bytes"] is None
+
+    def test_stat_outside_root_is_denied(self):
+        """A path escaping the client root -> governed denied (403), never
+        exists=false — otherwise stat leaks whether outside files exist."""
+        response = self.client.post(
+            "/access_stat",
+            json={"client_id": "internal_2", "path": "../../etc/passwd"},
+        )
+        assert response.status_code == 403, response.json()
+        data = response.json()
+        assert data["status"] == "denied"
+        assert "exists" not in data
+
     def test_write_returns_pending_not_executed(self):
         """Test that write operation returns 202 pending, never executes directly"""
         target_path = "http_write_test.txt"

@@ -12,8 +12,8 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Drift guards for the Tool Catalog (BL-026): channel membership (worker 12,
-#   mcp 13, worker subset of mcp, mcp-only = poll), worker-schema shape,
+#   Drift guards for the Tool Catalog (BL-026): channel membership (worker 13,
+#   mcp 14, worker subset of mcp, mcp-only = poll), worker-schema shape,
 #   the worker tool-schema is a projection of the catalog, and MCP docstrings
 #   are ASCII, and non-exempt MCP docstrings stay <=2 sentences with no
 #   Args/Returns blocks (AP-B1: enforced now the adapter renders from the
@@ -44,10 +44,10 @@ from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 
 class TestChannelMembership:
     def test_worker_count(self):
-        assert len(worker_tool_names()) == 12
+        assert len(worker_tool_names()) == 13
 
     def test_mcp_count(self):
-        assert len(mcp_tool_names()) == 13
+        assert len(mcp_tool_names()) == 14
 
     def test_worker_is_subset_of_mcp(self):
         assert set(worker_tool_names()) <= set(mcp_tool_names())

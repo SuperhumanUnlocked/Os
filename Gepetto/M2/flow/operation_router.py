@@ -69,6 +69,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
     WriteParams,
@@ -335,6 +336,11 @@ class OperationRouter:
                 return self._file_ops.list_directory(resolved, limits)
             case ReadFileParams():
                 return self._file_ops.read_file(resolved, limits)
+            case StatParams():
+                # Metadata only: no content read, no volume budget -> no limits.
+                # resolved is already realpath-canonicalized + jail-validated
+                # (step 6b); stat touches only that canonical path.
+                return self._file_ops.stat(resolved)
             case ReadPreviewParams():
                 return self._file_ops.read_preview(resolved, params.lines, limits)
             case ReadTailParams():

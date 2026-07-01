@@ -43,6 +43,7 @@ from Gepetto.M2.flow.operation_params import (
     OperationParams,
     ReadFileParams,
     ReadMultiParams,
+    StatParams,
     ReadPreviewParams,
     ReadRangeParams,
     ReadTailParams,
@@ -70,13 +71,14 @@ class ActionSpec:
     params_type: type[OperationParams]
 
 
-# The 13 routable actions. write+append share WriteContentParams; the
+# The 14 routable actions. write+append share WriteContentParams; the
 # action string dispatches the file_ops method. edit_dry_run is READ
 # (state-less in-memory replace) but maps file-ops-side to edit_file.
 REGISTRY: dict[str, ActionSpec] = {
     spec.name: spec
     for spec in (
         ActionSpec("read", ActionCategory.READ, ReadFileParams),
+        ActionSpec("stat", ActionCategory.READ, StatParams),
         ActionSpec("list", ActionCategory.READ, ListParams),
         ActionSpec("read_preview", ActionCategory.READ, ReadPreviewParams),
         ActionSpec("read_tail", ActionCategory.READ, ReadTailParams),

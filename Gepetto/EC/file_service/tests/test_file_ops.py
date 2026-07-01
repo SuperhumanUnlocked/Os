@@ -382,6 +382,59 @@ class TestByteCeilingEnforcement:
         assert "Line 5" in result.content
 
 
+class TestStat:
+    """access_stat (BL-082 AP-2): O(1) path metadata, no content read, no
+    directory walk. Boundary (outside-root -> denied) is enforced upstream in
+    the router; here we cover the file_ops contract: existence/type/size/mtime
+    and the missing-inside-root -> exists=False result (never raises)."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        self.body = "Line 1\nLine 2\nLine 3\n"
+        (self.workspace / "test.txt").write_text(self.body)
+        (self.workspace / "subdir").mkdir()
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def test_stat_file(self):
+        result = self.file_ops.stat(_rp(self.workspace, "test.txt"))
+        assert result["exists"] is True
+        assert result["type"] == "file"
+        # True on-disk byte size (Windows may translate \n -> \r\n on write, so
+        # compare against the OS size, not the in-memory string length).
+        assert result["size_bytes"] == (self.workspace / "test.txt").stat().st_size
+        assert result["size_bytes"] > 0
+        assert result["path"] == "test.txt"
+
+    def test_stat_file_modified_at_is_iso8601_utc(self):
+        result = self.file_ops.stat(_rp(self.workspace, "test.txt"))
+        # ISO-8601 with explicit UTC offset; round-trips via fromisoformat.
+        from datetime import datetime
+        parsed = datetime.fromisoformat(result["modified_at"])
+        assert parsed.utcoffset() is not None
+
+    def test_stat_directory_has_null_size(self):
+        """Directory: no recursive sum -> size_bytes is None (stays O(1))."""
+        result = self.file_ops.stat(_rp(self.workspace, "subdir"))
+        assert result["exists"] is True
+        assert result["type"] == "directory"
+        assert result["size_bytes"] is None
+        assert result["modified_at"] is not None
+
+    def test_stat_missing_inside_root_is_exists_false(self):
+        """A path inside the root that does not exist -> exists=False, never
+        FileNotFoundError (that boundary is denied, this one is not)."""
+        result = self.file_ops.stat(_rp(self.workspace, "nope.txt"))
+        assert result["exists"] is False
+        assert result["type"] is None
+        assert result["size_bytes"] is None
+        assert result["modified_at"] is None
+        assert result["path"] == "nope.txt"
+
+
 class TestCalculateFileHash:
     """Test FileOperations.calculate_file_hash."""
 

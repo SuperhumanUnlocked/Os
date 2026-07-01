@@ -50,6 +50,7 @@ from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     ReadRangeRequest,
     ReadRequest,
     SearchContentRequest,
+    StatRequest,
     TreeRequest,
     WriteRequest,
 )
@@ -225,9 +226,9 @@ class TestHTTPEndpointLookup:
 class TestEnhancedDescriptions:
     """Verify enriched tool descriptions."""
 
-    def test_all_12_tools_have_descriptions(self):
-        """All 12 canonical tools have non-empty descriptions."""
-        assert len(CANONICAL_TOOLS) == 12
+    def test_all_13_tools_have_descriptions(self):
+        """All 13 canonical tools have non-empty descriptions."""
+        assert len(CANONICAL_TOOLS) == 13
         for name, defn in CANONICAL_TOOLS.items():
             assert len(defn["description"]) > 20, f"{name} description too short"
 
@@ -302,7 +303,7 @@ class TestWriteToolNames:
     def test_read_tools_not_in_write_names(self):
         """Read-only tools must not appear in WRITE_TOOL_NAMES."""
         read_tools = set(CANONICAL_TOOLS.keys()) - WRITE_TOOL_NAMES
-        assert len(read_tools) == 8  # 12 total - 4 write = 8 read
+        assert len(read_tools) == 9  # 13 total - 4 write = 9 read
         for name in read_tools:
             assert name not in WRITE_TOOL_NAMES
 
@@ -382,11 +383,11 @@ class TestAccessDeleteTool:
         names = [t["function"]["name"] for t in tools]
         assert "access_delete" in names
 
-    def test_total_tool_count_is_12(self):
-        """With edit, delete, and whole-file read (BL-082 AP-1), total = 12."""
-        assert len(CANONICAL_TOOLS) == 12
+    def test_total_tool_count_is_13(self):
+        """AP-1 added whole-file read; AP-2 added access_stat -> total = 13."""
+        assert len(CANONICAL_TOOLS) == 13
         tools = format_openai_tools()
-        assert len(tools) == 12
+        assert len(tools) == 13
 
 
 class TestAccessReadTool:
@@ -441,6 +442,7 @@ class TestAccessReadTool:
 _ENDPOINT_DTO = {
     "/access_list": ListRequest,
     "/access_read": ReadFileRequest,
+    "/access_stat": StatRequest,
     "/access_read_preview": ReadRequest,
     "/access_read_tail": ReadRequest,
     "/access_read_range": ReadRangeRequest,

@@ -45,6 +45,7 @@ adapters for consistent behavior.
 """
 
 from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, List
 import difflib
@@ -245,6 +246,54 @@ class FileOperations:
             truncated=truncated_by_bytes,
             truncation_marker=truncation_marker
         )
+
+    def stat(self, resolved: ResolvedPath) -> dict:
+        """Path metadata without reading content: O(1), no directory walk.
+
+        ``resolved.absolute`` is already realpath-canonicalized and
+        jail-validated upstream (path_resolver.resolve + route_read step 6b);
+        this method stats only that canonical path. A path *inside* the root
+        that does not exist returns ``exists=False`` (never raises) — the
+        "missing inside root" contract; "outside root" is a governed ``denied``
+        resolved before dispatch, so it never reaches here.
+
+        ``size_bytes`` is ``None`` for a directory (no recursive sum keeps this
+        O(1)); ``type='other'`` flags a socket/FIFO/device so the AI knows not
+        to attempt a read that could block the worker.
+        """
+        abs_path = resolved.absolute
+
+        if not abs_path.exists():
+            return {
+                "path": resolved.relative,
+                "exists": False,
+                "type": None,
+                "size_bytes": None,
+                "modified_at": None,
+            }
+
+        st = abs_path.stat()
+        if abs_path.is_dir():
+            file_type: Optional[str] = "directory"
+            size_bytes: Optional[int] = None
+        elif abs_path.is_file():
+            file_type = "file"
+            size_bytes = st.st_size
+        else:
+            file_type = "other"
+            size_bytes = None
+
+        modified_at = datetime.fromtimestamp(
+            st.st_mtime, tz=timezone.utc
+        ).isoformat()
+
+        return {
+            "path": resolved.relative,
+            "exists": True,
+            "type": file_type,
+            "size_bytes": size_bytes,
+            "modified_at": modified_at,
+        }
 
     def read_preview(
         self,

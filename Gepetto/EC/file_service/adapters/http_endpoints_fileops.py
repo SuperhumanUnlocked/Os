@@ -48,6 +48,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadTailParams,
     ReadRangeParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
     DeleteParams,
@@ -83,6 +84,10 @@ class ReadRangeRequest(BaseModel):
     end: int
 
 class ReadFileRequest(BaseModel):
+    client_id: Optional[str] = None  # Optional, header primary
+    path: str
+
+class StatRequest(BaseModel):
     client_id: Optional[str] = None  # Optional, header primary
     path: str
 
@@ -298,6 +303,27 @@ async def fs_read(
         return JSONResponse(status_code=403, content=error)
 
     result = router.route_read(client_id, "read", ReadFileParams(path=req.path))
+    status_code, body = routed_read_to_http(result)
+    return JSONResponse(status_code=status_code, content=body)
+
+
+@router.post("/access_stat")
+async def fs_stat(
+    req: StatRequest,
+    request: Request,
+    router = Depends(get_operation_router)
+):
+    """Path metadata (existence/type/size/mtime) without reading content."""
+    client_id, error = extract_client_id(request, req.client_id)
+    if error:
+        status_code = 403 if error["status"] == "denied" else 400
+        return JSONResponse(status_code=status_code, content=error)
+
+    error = validate_client_id_for_ip(request, client_id)
+    if error:
+        return JSONResponse(status_code=403, content=error)
+
+    result = router.route_read(client_id, "stat", StatParams(path=req.path))
     status_code, body = routed_read_to_http(result)
     return JSONResponse(status_code=status_code, content=body)
 

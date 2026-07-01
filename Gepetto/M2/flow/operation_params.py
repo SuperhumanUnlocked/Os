@@ -64,6 +64,13 @@ class ReadFileParams(ReadParams):
 
 
 @dataclass(frozen=True, slots=True)
+class StatParams(ReadParams):
+    """Path metadata (existence/type/size/mtime). No content read, no volume
+    budget — the O(1) stat carries no ClientLimits."""
+    path: str
+
+
+@dataclass(frozen=True, slots=True)
 class ReadPreviewParams(ReadParams):
     path: str
     lines: int = 80

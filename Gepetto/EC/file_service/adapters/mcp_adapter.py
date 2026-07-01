@@ -64,6 +64,7 @@ from Gepetto.M2.flow.operation_params import (
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
 )
@@ -640,6 +641,12 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read", params)
         return self._routed_read_to_mcp_response(routed, "read", params)
 
+    def handle_stat(self, path: str) -> dict:
+        """Handle access_stat tool call."""
+        params = StatParams(path=path)
+        routed = self.router.route_read(self.client_id, "stat", params)
+        return self._routed_read_to_mcp_response(routed, "stat", params)
+
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
         """Handle access_read_preview tool call."""
         low, high = BOUNDS.LINES
@@ -821,6 +828,10 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     @mcp.tool(**_catalog_meta("access_read"))
     def access_read(path: str) -> dict:
         return adapter.handle_read(path)
+
+    @mcp.tool(**_catalog_meta("access_stat"))
+    def access_stat(path: str) -> dict:
+        return adapter.handle_stat(path)
 
     @mcp.tool(**_catalog_meta("access_read_preview"))
     def access_read_preview(path: str, lines: int = 80) -> dict:
