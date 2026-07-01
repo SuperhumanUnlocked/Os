@@ -81,6 +81,11 @@ class WireResult:
     signals: tuple[Signal, ...] = ()
     diagnostics: dict[str, Any] | None = None
     meta: dict[str, Any] | None = None
+    # Raw legacy/compat failure_class (BL-083 AP-4 Block B). Carried separately
+    # so issue.class can hold the coarse taxonomy value while the flattened
+    # adapter body (surface_projection) keeps emitting the unchanged raw
+    # failure_class. Not part of the structured to_wire() -- consumer-gated.
+    failure_class: str | None = None
 
     def __post_init__(self) -> None:
         if self.outcome in ISSUE_REQUIRED_OUTCOMES:

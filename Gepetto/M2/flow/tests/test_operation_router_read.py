@@ -38,6 +38,7 @@ from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
 from Gepetto.EC.file_service.path_resolver import ResolvedPath
 # `opr` below is operation_params (param dataclasses; canonical home).
 # OperationRouter comes from operation_router via op_router.
+from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
 from Gepetto.M2.flow.wire_renderers import read_to_wire
@@ -547,8 +548,12 @@ def test_route_read_denied_ap2_reasons_produce_structured_issue(
     assert wire.issue is not None, (
         "denied + failure_class must yield a structured Issue, not a bare reason"
     )
-    assert wire.issue.category == expected_fc
-    assert wire.issue.code == expected_fc
+    # AP-4 Block B: issue.code is dot-namespaced, issue.class is coarse; the raw
+    # failure_class is preserved on WireResult.failure_class (unchanged wire).
+    expected_code, expected_class = issue_code_and_class(expected_fc)
+    assert wire.issue.code == expected_code
+    assert wire.issue.category == expected_class
+    assert wire.failure_class == expected_fc
     assert wire.issue.message  # non-empty model-facing text
     # Proof it is carried structurally, NOT relegated to the meta.reason
     # fallback (_meta_for only falls back when issue is None).

@@ -317,3 +317,75 @@ def failure_class_for_denied_reason(reason: str | None) -> str | None:
     decode-layer fallback, which maps an unmapped reason to UNKNOWN because the
     worker must always resolve a class."""
     return BASE_DENIED_REASON_FAILURE_CLASS_MAP.get(reason_key(reason))
+
+
+# ============================================================================
+# Issue-Code Taxonomy (BL-083 AP-4 Block B)
+# ============================================================================
+
+# Wire failure token -> (issue.code, issue.class). Additive projection: the raw
+# failure_class/reason on the wire are UNCHANGED (the M2 wire renderer keeps
+# them via WireResult.failure_class); this only enriches the neutral Issue DTO's
+# `code` (precise, dot-namespaced) and `class` (coarse, for consumer control
+# flow) fields. Keyed by the wire string -- a FailureClass value, a denied
+# reason token (e.g. "operator_rejected", which is also OPERATOR_REJECTED's
+# value; both resolve here by construction), a router-local class outside the
+# enum (edit_*), or the ConfirmationHub domain/integrity recovery-hint literal
+# that leaks onto the EC wire via _route_poll_hub 'failed'. Anything unmapped
+# falls back to ("system.<token>", "system") -- fail-open to a stable namespaced
+# code, never empty (mirrors canonical_remediation's UNKNOWN fallback).
+_ISSUE_TAXONOMY: dict[str, tuple[str, str]] = {
+    # Reject / governance family.
+    FailureClass.OPERATOR_REJECTED.value: ("approval.rejected", "approval"),
+    FailureClass.CLIENT_ROOT_CHANGED.value: ("access.client_root_changed", "access"),
+    FailureClass.CLIENT_ROOT_UNVERIFIABLE.value: ("access.client_root_unverifiable", "access"),
+    FailureClass.REJECTED_WORKSPACE_CHANGE.value: ("access.workspace_changed", "access"),
+    FailureClass.OWNERSHIP_VIOLATION.value: ("access.ownership_violation", "access"),
+    FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value: ("path.outside_workspace", "access"),
+    # Not-found.
+    FailureClass.FILE_NOT_FOUND.value: ("file.not_found", "not_found"),
+    FailureClass.PATH_NOT_FOUND.value: ("path.not_found", "not_found"),
+    # Path / target-type / input errors.
+    FailureClass.PATH_VALIDATION_ERROR.value: ("path.validation_error", "input"),
+    FailureClass.INVALID_PATH.value: ("path.invalid", "input"),
+    FailureClass.NOT_A_DIRECTORY.value: ("path.not_directory", "target"),
+    FailureClass.IS_DIRECTORY.value: ("path.is_directory", "target"),
+    FailureClass.NOT_A_FILE.value: ("path.not_file", "target"),
+    FailureClass.SESSION_RECENTLY_DENIED.value: ("session.recently_denied", "session"),
+    FailureClass.UNSUPPORTED_ACTION.value: ("system.unsupported_action", "input"),
+    FailureClass.UNKNOWN_TOOL.value: ("system.unknown_tool", "input"),
+    FailureClass.INVALID_JSON.value: ("system.invalid_json", "input"),
+    FailureClass.INVALID_TOOL_ARGS.value: ("system.invalid_tool_args", "input"),
+    # Write / edit family.
+    FailureClass.WRITE_FAILED.value: ("file.write_failed", "write"),
+    FailureClass.WRITE_INTEGRITY_ERROR.value: ("file.write_integrity", "write"),
+    # Transient.
+    FailureClass.S1_UNAVAILABLE.value: ("system.s1_unavailable", "transient"),
+    FailureClass.HUB_UNAVAILABLE.value: ("system.hub_unavailable", "transient"),
+    FailureClass.LIMITS_UNAVAILABLE.value: ("system.limits_unavailable", "transient"),
+    FailureClass.HASH_UNAVAILABLE.value: ("system.hash_unavailable", "transient"),
+    FailureClass.TOOL_TIMEOUT.value: ("system.tool_timeout", "transient"),
+    # Approval-timeout + sentinel.
+    FailureClass.APPROVAL_TIMEOUT.value: ("approval.timeout", "approval"),
+    FailureClass.UNKNOWN.value: ("system.unknown", "system"),
+    # --- Router-local edit-write classes (M2 operation_router _FC_ constants
+    # outside the enum): explicit, not the generic fallback. ---
+    "edit_invalid": ("file.edit_invalid", "write"),
+    "edit_validation_failed": ("file.edit_validation_failed", "write"),
+    # --- ConfirmationHub 2-value recovery-hint literal (operation_result.py)
+    # that leaks onto the EC wire via _route_poll_hub 'failed' (Part D finding):
+    # mapped explicitly to the write family, NOT the generic fallback. ---
+    "domain": ("file.write_failed", "write"),
+    "integrity": ("file.write_integrity", "write"),
+}
+
+
+def issue_code_and_class(token: str) -> tuple[str, str]:
+    """Project a wire failure token (a FailureClass value, a denied reason
+    token, a router-local edit_* class, or the ConfirmationHub domain/integrity
+    leak value) to its (issue.code, issue.class). Additive -- does NOT touch the
+    raw failure_class/reason on the wire. Unmapped tokens fall back to a stable
+    namespaced ("system.<token>", "system"), never empty (fail-open, mirroring
+    canonical_remediation's UNKNOWN fallback). Covers the router non-enum edit_*
+    classes and the Hub domain/integrity leak explicitly (BL-083 AP-4)."""
+    return _ISSUE_TAXONOMY.get(token, (f"system.{token}", "system"))
