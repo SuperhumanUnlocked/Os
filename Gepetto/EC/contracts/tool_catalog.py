@@ -26,9 +26,9 @@
 
 """Tool catalog -- one semantics, two channel projections.
 
-The worker channel (local LLMs via the S1 HTTP tools) exposes 11 tools; the
-MCP channel (cloud AI) exposes 13 -- additionally a whole-file read and the
-internal poll tool. Channel membership and the channel-native description text
+The worker channel (local LLMs via the S1 HTTP tools) exposes 12 tools; the
+MCP channel (cloud AI) exposes 13 -- additionally the internal poll tool.
+Channel membership and the channel-native description text
 both live here so the two adapters can no longer drift on tool text. The
 adapters read this module; models never see it.
 
@@ -74,11 +74,11 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_hint": "read_only",
     },
     "access_read": {
-        "channels": (MCP,),
+        "channels": (WORKER, MCP),
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": None,
+        "worker_description": "Read an entire file (all lines). Ignores line limits; output is capped at the client's byte budget (whole file if within budget). Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
         },

@@ -45,6 +45,7 @@ from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     DeleteRequest,
     EditRequest,
     ListRequest,
+    ReadFileRequest,
     ReadMultiRequest,
     ReadRangeRequest,
     ReadRequest,
@@ -224,9 +225,9 @@ class TestHTTPEndpointLookup:
 class TestEnhancedDescriptions:
     """Verify enriched tool descriptions."""
 
-    def test_all_11_tools_have_descriptions(self):
-        """All 11 canonical tools have non-empty descriptions."""
-        assert len(CANONICAL_TOOLS) == 11
+    def test_all_12_tools_have_descriptions(self):
+        """All 12 canonical tools have non-empty descriptions."""
+        assert len(CANONICAL_TOOLS) == 12
         for name, defn in CANONICAL_TOOLS.items():
             assert len(defn["description"]) > 20, f"{name} description too short"
 
@@ -301,7 +302,7 @@ class TestWriteToolNames:
     def test_read_tools_not_in_write_names(self):
         """Read-only tools must not appear in WRITE_TOOL_NAMES."""
         read_tools = set(CANONICAL_TOOLS.keys()) - WRITE_TOOL_NAMES
-        assert len(read_tools) == 7  # 11 total - 4 write = 7 read
+        assert len(read_tools) == 8  # 12 total - 4 write = 8 read
         for name in read_tools:
             assert name not in WRITE_TOOL_NAMES
 
@@ -381,11 +382,45 @@ class TestAccessDeleteTool:
         names = [t["function"]["name"] for t in tools]
         assert "access_delete" in names
 
-    def test_total_tool_count_is_11(self):
-        """With edit and delete, total canonical tools = 11."""
-        assert len(CANONICAL_TOOLS) == 11
+    def test_total_tool_count_is_12(self):
+        """With edit, delete, and whole-file read (BL-082 AP-1), total = 12."""
+        assert len(CANONICAL_TOOLS) == 12
         tools = format_openai_tools()
-        assert len(tools) == 11
+        assert len(tools) == 12
+
+
+class TestAccessReadTool:
+    """BL-082 AP-1: whole-file read (access_read) is now projected onto the
+    worker channel, so the worker LLM can select it. The byte-cap governance
+    (max_bytes==0 -> DEFAULT_BYTE_CEILING) is proven transport-neutrally in
+    file_service/tests/test_file_ops.py (read_file byte-ceiling tests); here we
+    pin only that the worker channel exposes the tool and its endpoint."""
+
+    def test_present_in_canonical_tools(self):
+        """access_read is worker-selectable (in CANONICAL_TOOLS)."""
+        assert "access_read" in CANONICAL_TOOLS
+
+    def test_has_non_empty_description(self):
+        """The worker_description was populated (was None pre-AP-1)."""
+        defn = CANONICAL_TOOLS["access_read"]
+        assert isinstance(defn["description"], str) and len(defn["description"]) > 20
+
+    def test_only_path_param_required(self):
+        """access_read takes a single required path parameter."""
+        defn = CANONICAL_TOOLS["access_read"]
+        assert defn["required"] == ["path"]
+        assert list(defn["parameters"].keys()) == ["path"]
+
+    def test_endpoint(self):
+        endpoint, method = get_http_endpoint("access_read")
+        assert endpoint == "/access_read"
+        assert method == "POST"
+
+    def test_openai_format_includes_read(self):
+        """access_read appears in OpenAI formatted output."""
+        tools = format_openai_tools()
+        names = [t["function"]["name"] for t in tools]
+        assert "access_read" in names
 
 
 # ============================================================================
@@ -405,6 +440,7 @@ class TestAccessDeleteTool:
 
 _ENDPOINT_DTO = {
     "/access_list": ListRequest,
+    "/access_read": ReadFileRequest,
     "/access_read_preview": ReadRequest,
     "/access_read_tail": ReadRequest,
     "/access_read_range": ReadRangeRequest,
