@@ -358,6 +358,44 @@ class TestMCPPolling:
         assert result["meta"]["request_kind"] == "read_session"
         assert result["meta"]["poll_tool"] == "access_poll"
 
+    def test_session_required_handoff_emits_pending_approval_signal(
+        self, mcp_adapter,
+    ):
+        """BL-083 AP-6: the fresh session-pending-approval read handoff surfaces
+        the session.pending_approval Signal in the MCP response body. The still-
+        pending path routes through read_to_wire(original) -> project_status_body,
+        which serializes wire.signals; original.reason ==
+        no_active_session_pending_approval triggers the AP-4 Part C producer, so
+        the Signal reaches the consumer, not just the renderer."""
+        mcp_adapter._fast_path_poll = Mock(return_value=RoutedPollResult(
+            outcome="session_required",
+            meta={"requested_at": "t0"},
+        ))
+        original = RoutedReadResult(
+            outcome="session_required",
+            reason="no_active_session_pending_approval",
+            meta={"request_created": True},
+        )
+
+        result = mcp_adapter._handle_session_required(
+            "list", MagicMock(), original,
+        )
+
+        assert result["status"] == "session_required"
+        assert result["signals"] == [
+            {
+                "code": "session.pending_approval",
+                "message": (
+                    "A session request was created and is awaiting operator "
+                    "approval."
+                ),
+                "continuation": (
+                    "Poll access_poll with this request_id until approved or "
+                    "denied."
+                ),
+            },
+        ]
+
     @patch('time.sleep')
     def test_fast_path_resolves_within_window_returns_success(
         self, mock_sleep, mcp_adapter, temp_workspace,
