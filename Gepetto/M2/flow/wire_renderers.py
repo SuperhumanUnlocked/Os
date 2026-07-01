@@ -63,7 +63,12 @@ def _routed_to_wire(result: RoutedReadResult | RoutedPollResult) -> WireResult:
 
 
 def _issue_for(result: RoutedReadResult | RoutedPollResult) -> Issue | None:
-    if result.outcome not in {"error", "denied"}:
+    # AP-4 Part A: "rejected" joins the gate so a Hub operator refusal
+    # (_route_poll_hub rejected) surfaces a structured Issue instead of a bare
+    # reason in meta. Hub-rejected carries no failure_class, so the L-below
+    # sub-gate (which suppresses only groundless *denied*) must not fire for it
+    # -- and it doesn't: it keys on outcome == "denied" alone.
+    if result.outcome not in {"error", "denied", "rejected"}:
         return None
 
     if result.outcome == "denied" and result.failure_class is None:

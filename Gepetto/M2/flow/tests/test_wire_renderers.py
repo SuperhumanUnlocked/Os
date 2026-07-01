@@ -197,10 +197,6 @@ def test_poll_groundless_denied_maps_without_issue() -> None:
             {},
         ),
         (
-            RoutedPollResult(outcome="rejected", reason="operator rejected"),
-            {"reason": "operator rejected"},
-        ),
-        (
             RoutedPollResult(outcome="expired"),
             {},
         ),
@@ -217,6 +213,24 @@ def test_poll_terminal_non_issue_outcomes_preserve_meta_and_reason(
     assert wire.data is None
     assert wire.diagnostics == routed.diagnostics
     assert wire.meta == expected_meta
+
+
+def test_poll_rejected_produces_issue_from_reason() -> None:
+    """AP-4 Part A: a Hub-rejected poll now flows through _issue_for's widened
+    gate -> a structured Issue built from the reason (Hub operator refusal
+    carries no failure_class, so code/class mirror the reason today; the
+    dot-namespaced issue.code is Part B). The reason is carried structurally in
+    the Issue, no longer relegated to the meta.reason fallback."""
+    routed = RoutedPollResult(outcome="rejected", reason="operator_rejected")
+
+    wire = poll_to_wire(routed)
+
+    assert wire.outcome == "rejected"
+    assert wire.issue is not None
+    assert wire.issue.code == "operator_rejected"
+    assert wire.issue.category == "operator_rejected"
+    assert wire.issue.message == "operator_rejected"
+    assert wire.meta == {}
 
 
 def test_poll_success_preserves_data() -> None:

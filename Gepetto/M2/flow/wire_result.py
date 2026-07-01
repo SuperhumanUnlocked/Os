@@ -86,11 +86,15 @@ class WireResult:
         if self.outcome in ISSUE_REQUIRED_OUTCOMES:
             if self.issue is None:
                 raise ValueError("issue is required for error outcomes")
-        elif self.outcome == "denied":
-            # denied may be groundless at the source (see BL-083); issue is not forced here.
+        elif self.outcome in ("denied", "rejected"):
+            # denied may be groundless at the source (see BL-083); rejected (Hub
+            # operator refusal, BL-083 AP-4) carries a reason-derived issue.
+            # Issue is allowed but not forced for either.
             pass
         elif self.issue is not None:
-            raise ValueError("issue is only allowed for error and denied outcomes")
+            raise ValueError(
+                "issue is only allowed for error, denied, and rejected outcomes"
+            )
 
         if self.issue is not None and not isinstance(self.issue, Issue):
             raise ValueError("issue must be an Issue instance")
