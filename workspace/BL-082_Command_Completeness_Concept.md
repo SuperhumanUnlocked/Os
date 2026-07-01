@@ -226,7 +226,7 @@ No governance-row / `access_service.py` change (AP-0 IST ruled out the governanc
 | AP-3 | `access_find` (narrow, iterative, sorted, jailed, bounded) — bundle **Fund-3**: tighten `access_read` `worker_description` (drop the "ignores line limits" phrasing that invited a spurious `lines` arg) |
 | AP-4 | Whole-file multi-read (fail-fast batch, relational shape) |
 | AP-5 | `search_content` count enrichment (N+1) |
-| AP-6 Closeout | Orphan-fix grab-bag (master.md §2 Closeout AP). **Fund-2:** whole-file `access_read` truncation emits the range-only continuation hint ("read a smaller line range") — nonsensical for a rangeless op; make the hint op-aware (success-path affordance, near BL-077 result-envelope, not BL-083 denial-reason). |
+| AP-6 Closeout | Orphan-fix grab-bag (master.md §2 Closeout AP). **Fund-2:** whole-file `access_read` truncation emits the range-only continuation hint ("read a smaller line range") — nonsensical for a rangeless op; make the hint op-aware (success-path affordance, near BL-077 result-envelope, not BL-083 denial-reason). **Option-B (AP-4 asymmetry):** remove the `allow_full_file` gate from batch whole-read → both whole-read paths gate on the byte-ceiling only (matches the ungated single-read reality); the enforce-uniformly-vs-retire decision for `allow_full_file` is andocked to BL-062 Sub-Goal III (inert flag, twin of `ollama_authorized`). |
 | AP-last | Docs (master.md §6, factsheet) + `--no-ff` merge |
 
 Full Golden-Path suite green is the commit gate for **every** AP.
