@@ -40,6 +40,7 @@ from Gepetto.EC.file_service.path_resolver import ResolvedPath
 # OperationRouter comes from operation_router via op_router.
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
+from Gepetto.M2.flow.wire_renderers import read_to_wire
 
 
 def _make_decision(status: str, **overrides: Any) -> AccessDecision:
@@ -514,6 +515,44 @@ def test_route_read_denied_decision_identity_reason_failure_class_none() -> None
     assert result.outcome == "denied"
     assert result.reason == "unknown_client"
     assert result.failure_class is None
+
+
+@pytest.mark.parametrize("action,params,reason,expected_fc", [
+    ("read", opr.ReadFileParams(path="/x"), "not_a_file", "not_a_file"),
+    ("list", opr.ListParams(path="/x"), "path_not_found", "path_not_found"),
+    (
+        "read_preview",
+        opr.ReadPreviewParams(path="/x"),
+        "session_request_recently_denied",
+        "session_recently_denied",
+    ),
+])
+def test_route_read_denied_ap2_reasons_produce_structured_issue(
+    action, params, reason, expected_fc,
+) -> None:
+    """AP-2 end-to-end: a denied AccessDecision carrying one of the three
+    newly-mapped reasons projects (route_read -> read_to_wire, the adapter
+    path) to a WireResult with a POPULATED structured Issue -- not merely a
+    bare reason in meta. outcome='denied' passes _issue_for's outcome gate
+    ({'error','denied'}) directly, so this holds independent of AP-4's pending
+    gate-widening for rejected/expired."""
+    decision = _make_decision("denied", reason=reason, action=action)
+    router, _, _ = _make_router(decision=decision)
+
+    routed = router.route_read("c1", action, params)
+    assert routed.outcome == "denied"
+    assert routed.failure_class == expected_fc
+
+    wire = read_to_wire(routed)
+    assert wire.issue is not None, (
+        "denied + failure_class must yield a structured Issue, not a bare reason"
+    )
+    assert wire.issue.category == expected_fc
+    assert wire.issue.code == expected_fc
+    assert wire.issue.message  # non-empty model-facing text
+    # Proof it is carried structurally, NOT relegated to the meta.reason
+    # fallback (_meta_for only falls back when issue is None).
+    assert wire.meta.get("reason") is None
 
 
 def test_route_read_not_a_directory_denied() -> None:

@@ -76,6 +76,23 @@ def test_failure_class_for_unmapped_reason_is_none() -> None:
     assert failure_class_for_denied_reason(None) is None
 
 
+def test_failure_class_for_ap2_new_reasons() -> None:
+    """AP-2: the three newly-mapped denied reasons resolve to their new
+    FailureClass members instead of None. Note the reason token
+    'session_request_recently_denied' maps to the shorter class value
+    'session_recently_denied' (reason token != class value, as with
+    workspace_root_invalid -> client_root_unverifiable)."""
+    assert failure_class_for_denied_reason("not_a_file") == (
+        FailureClass.NOT_A_FILE.value
+    )
+    assert failure_class_for_denied_reason("path_not_found") == (
+        FailureClass.PATH_NOT_FOUND.value
+    )
+    assert failure_class_for_denied_reason("session_request_recently_denied") == (
+        FailureClass.SESSION_RECENTLY_DENIED.value
+    )
+
+
 # --- Canonical remediation projection (BL-026) ---
 
 
