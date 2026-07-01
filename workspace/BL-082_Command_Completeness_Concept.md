@@ -117,7 +117,7 @@ access_stat(path) -> {
 ### 4.4 `access_find` (narrow, iterative, deterministic, jailed)
 
 ```
-access_find(root=".", pattern="*.py", type="any|file|directory", max_results=…)
+access_find(path=".", pattern="*.py", type="any|file|directory", max_results=…)
   -> { matches: [rel_path…], match_count, truncated, truncated_reason, scanned_entries }
 ```
 
@@ -127,6 +127,7 @@ access_find(root=".", pattern="*.py", type="any|file|directory", max_results=…
 - **Determinism:** entries within each directory are alphabetically sorted before yield/escalate, so a truncated result is stable across OSes.
 - **Depth semantics:** `max_depth=0` = root entries only; `max_depth=1` = root + direct children.
 - **Bounds (`bounds.py`):** `max_results` (`MAX_RESULTS` = 100), `max_scanned_entries` (new, default 1000), `max_depth` (**existing**, default 10). Ceiling hit → `truncated: true` + single `truncated_reason` by documented priority: `max_depth` > `scan_ceiling` > `max_results`.
+- **Shipped signature (AP-3, code-wins):** the public param is `path` (= the search root, default `.`), not `root` — router-generic path extraction + consistency with every other `access_*` tool. `max_depth` stays an internal `bounds.py` ceiling, not a public param (frozen signature = `path`, `pattern`, `type`, `max_results`).
 
 ### 4.5 `search_content` count enrichment (additive, cost-aware)
 
@@ -184,8 +185,9 @@ Removed from BL-082. Named **Governed Two-Path File Operations** (generalizes be
 | Adapters (MCP + HTTP) | Thin projection of new entries/fields (catalog-driven). |
 | `bounds.py` | New `BATCH_BYTE_CEILING`, `MAX_SCANNED_ENTRIES`. Reuse `MAX_DEPTH`, `MAX_RESULTS`, `LINES`, `PATHS_LEN`, `DEFAULT_BYTE_CEILING`. No client-class constants. |
 | `file_service/tests` (+ `contracts/tests`) | New op tests, parity, partial-failure, TOCTOU/symlink, batch fail-fast, N+1 count, scan-ceiling, determinism, workspace_root confinement. |
+| `Gepetto/MK/policies/worker_policy.yaml` | **Per-client grant** — new worker-facing tools (`access_read`, `access_stat`, `access_find`) added to `tool_permissions.internal_2.allowed_tools`. **Required, separate surface:** the catalog defines a tool + projects it to both channels, but M² offers the worker only its whitelist (`worker_loop.py` `format_openai_tools(tool_names=allowed)`). Missed across AP-1/2/3; caught at branch-end live-smoke (worker recited the 11 pre-BL-082 tools). |
 
-No governance-row / `access_service.py` change (AP-0 IST ruled out the governance branch).
+No `access_service.py` / AccessDecision change (AP-0 IST ruled out the governance-DB branch). The only governance-surface touch is the per-client tool-permission grant above (`worker_policy.yaml`).
 
 ---
 

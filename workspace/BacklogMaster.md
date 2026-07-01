@@ -546,26 +546,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-082 — Tooling command completeness (native ops vs. AI need)
-
-**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-06-30
-
-- **Genesis:** Split out of **BL-069** during Concept v0.2 review, 2026-06-30. BL-069's audit lens is *symmetry* (adapter A ≠ adapter B = drift). A gap that **both** adapters share — e.g. no `access_stat` on MCP *and* HTTP — is symmetric, so it passes through the drift grid invisibly. That class — command completeness against AI need — is not a BL-069 disease; this BL is its home. BL-069 builds the contract; BL-082 fills the inventory through it.
-- **Goal:** Complete the tooling surface so no AI reaches for `fs-local`/`bash` because a *native* command is missing or ergonomically inferior. New commands land symmetrically by construction via the BL-069 contract (catalog entry → both adapters project; parity test stays green).
-- **Known gaps (from the original BL-069 card, IST-confirmed in the BL-069 sweep):**
-  - `access_stat` / `access_file_info` — existence + size + mtime in one call, without read-misuse (today: `access_read_preview lines=1` as a workaround).
-  - Whole-file multi-read — `access_read_multi` with a full-text option (today the per-file line cap forces workarounds on bootstrap reads of long files). **Cross-link BL-069:** the per-call bound for this is the BL-069 bound-source; coordinate so this does not reintroduce an adapter-local constant.
-  - `access_search_content` total-match-count on `truncated: true` (today the AI cannot tell whether a finer filter is needed or the returned matches suffice).
-  - Further gaps from a short *need audit* (which `fs-local`/`bash` reflexes survive after BL-069), non-exhaustive.
-- **Acceptance:** (a) a short need-audit produces the prioritized command list (by AI-use-case frequency); (b) each new command: catalog entry + both adapter projections + parity test green + tests; (c) no new adapter-local bounds — the BL-069 bound-source is the home.
-- **Dependencies:** **BL-069 closed** (hard) — its contract, neutral renderer, parity test and bound-source make each new command in-parity by construction. Building before BL-069 would reproduce the drift disease per command.
-- **Affected (preliminary):** `Gepetto/EC/contracts/tool_catalog.py` (new entries), `Gepetto/EC/file_service/file_ops.py` (new ops, e.g. stat), both adapters (projection), DTOs, `file_service/tests`.
-- **Why IDEA:** need-audit scope + exact command list open; depends on the BL-069 contract.
-- **Not in scope:** contract / renderer / bounds (BL-069); transport alternatives beyond HTTP/MCP (BL-028).
-- **Cross-link:** **BL-028** (alternative tool access — related, different aspect: transport, not command completeness); **BL-069** (contract foundation).
-
----
-
 ### BL-083 — Reject/denial reason completeness (internal error semantics reach the consumer)
 
 **Type:** `FEAT` | **Module:** `EC+M2` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-06-30
@@ -584,3 +564,42 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Not in scope:** lossless transport / renderer / parity (BL-069); command completeness (BL-082); identity/topology reasons that belong to the access model (BL-062).
 - **Cross-link:** **BL-069** (the contract this projects through); **BL-062** (some access reasons — unknown_client, unoccupied_slot — may be reshaped by the identity/topology rebuild; coordinate vocabulary).
 
+---
+
+### BL-084 — Governed two-path file operations (move/rename)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-01
+
+- **Genesis:** Split out of **BL-082** during concept scoping, 2026-07-01. Every existing `access_*` op governs a **single** path — one boundary-resolution, one AccessDecision, one target. `access_move` (and rename/copy) is the first op with **two** governed endpoints: a source *and* a destination, each needing independent jail-check + governance, plus combined semantics (read-equiv on source, write-equiv on destination, atomicity, cross-root refusal). A novel governance shape, not command completeness — deliberately deferred out of BL-082 so a two-endpoint model is not smuggled into the single-path router under a "completeness" label.
+- **Goal:** A native `access_move` (rename within a workspace; the copy variant too if the need-audit warrants) that governs source + destination as a **single atomic decision**: both jailed to the same `workspace_root`, source read-equiv + destination write-equiv, cross-root move refused (`denied`), no partial state on failure. Lands in-parity by construction via the BL-069 contract.
+- **Known gaps / open questions (concept-level):**
+  - Two-endpoint governance: one combined AccessDecision vs. two sequential decisions; where source+destination jail-check composes (router vs. `file_ops`).
+  - Atomicity + failure semantics: `os.rename` is atomic within a filesystem but fails across mounts — refuse cross-device, or fall back to copy+delete with an explicit non-atomicity signal.
+  - Overwrite policy: refuse-if-exists vs. explicit `overwrite=true`; interaction with the destination's write-equiv governance.
+  - Copy vs. move scope: whether `access_copy` rides the same two-path shape or is a separate op.
+- **Acceptance:** (a) source + destination both boundary-resolved and governed; (b) cross-`workspace_root` move → `denied`; (c) no partial state on failure; (d) catalog entry + both adapter projections + worker grant + parity test green + tests (incl. two-endpoint jail + atomicity); (e) no new adapter-local bounds.
+- **Dependencies:** **BL-069 closed** (hard — contract/renderer/parity) + **BL-082 closed** (the single-path op inventory this extends). Soft coordination with **BL-062** (access model) if destination governance touches identity/topology semantics.
+- **Affected (preliminary):** `Gepetto/EC/contracts/tool_catalog.py` (new entry) + `Gepetto/MK/policies/worker_policy.yaml` (worker grant — catalog entry alone does not reach the worker), `Gepetto/EC/file_service/file_ops.py` (two-path move), `Gepetto/M2/flow/operation_router.py` (two-endpoint governance composition), both adapters (projection), DTOs, `file_service/tests`.
+- **Why IDEA:** the two-endpoint governance model + atomicity/overwrite policy are genuinely concept-level (novel shape); needs a Triangle-reviewed concept before implementation.
+- **Not in scope:** contract / renderer / bounds (BL-069); single-path command completeness (BL-082); transport alternatives (BL-028).
+- **Cross-link:** **BL-082** (parent — the completeness BL that deferred this); **BL-069** (contract foundation); **BL-062** (access model, if destination governance reshapes).
+
+---
+
+### BL-084 — Governed two-path file operations (move/rename)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-01
+
+- **Genesis:** Split out of **BL-082** during concept scoping, 2026-07-01. Every existing `access_*` op governs a **single** path — one boundary-resolution, one AccessDecision, one target. `access_move` (and rename/copy) is the first op with **two** governed endpoints: a source *and* a destination, each needing independent jail-check + governance, plus combined semantics (read-equiv on source, write-equiv on destination, atomicity, cross-root refusal). A novel governance shape, not command completeness — deliberately deferred out of BL-082 so a two-endpoint model is not smuggled into the single-path router under a "completeness" label.
+- **Goal:** A native `access_move` (rename within a workspace; the copy variant too if the need-audit warrants) that governs source + destination as a **single atomic decision**: both jailed to the same `workspace_root`, source read-equiv + destination write-equiv, cross-root move refused (`denied`), no partial state on failure. Lands in-parity by construction via the BL-069 contract.
+- **Known gaps / open questions (concept-level):**
+  - Two-endpoint governance: one combined AccessDecision vs. two sequential decisions; where source+destination jail-check composes (router vs. `file_ops`).
+  - Atomicity + failure semantics: `os.rename` is atomic within a filesystem but fails across mounts — refuse cross-device, or fall back to copy+delete with an explicit non-atomicity signal.
+  - Overwrite policy: refuse-if-exists vs. explicit `overwrite=true`; interaction with the destination's write-equiv governance.
+  - Copy vs. move scope: whether `access_copy` rides the same two-path shape or is a separate op.
+- **Acceptance:** (a) source + destination both boundary-resolved and governed; (b) cross-`workspace_root` move → `denied`; (c) no partial state on failure; (d) catalog entry + both adapter projections + worker grant + parity test green + tests (incl. two-endpoint jail + atomicity); (e) no new adapter-local bounds.
+- **Dependencies:** **BL-069 closed** (hard — contract/renderer/parity) + **BL-082 closed** (the single-path op inventory this extends). Soft coordination with **BL-062** (access model) if destination governance touches identity/topology semantics.
+- **Affected (preliminary):** `Gepetto/EC/contracts/tool_catalog.py` (new entry) + `Gepetto/MK/policies/worker_policy.yaml` (worker grant — catalog entry alone does not reach the worker), `Gepetto/EC/file_service/file_ops.py` (two-path move), `Gepetto/M2/flow/operation_router.py` (two-endpoint governance composition), both adapters (projection), DTOs, `file_service/tests`.
+- **Why IDEA:** the two-endpoint governance model + atomicity/overwrite policy are genuinely concept-level (novel shape); needs a Triangle-reviewed concept before implementation.
+- **Not in scope:** contract / renderer / bounds (BL-069); single-path command completeness (BL-082); transport alternatives (BL-028).
+- **Cross-link:** **BL-082** (parent — the completeness BL that deferred this); **BL-069** (contract foundation); **BL-062** (access model, if destination governance reshapes).
