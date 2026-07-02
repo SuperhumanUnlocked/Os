@@ -93,6 +93,10 @@ IdentityFailure: UNKNOWN_CLIENT · INACTIVE_CLIENT · KIND_MISMATCH · MISSING_B
 | Bootstrap `internal_0` protected/loopback/singleton | live-confirmed sole gov+reg; self-lockout guard |
 | DTO in scope (AP-5) | same files as AP-4; avoids a second pass |
 | Review = ChatGPT + Gemini | prior rounds approved the direction; v0.7 incorporates the final required edits |
+| CIDR strictness: `strict=True` | allowlist must not silent-widen; host-bit CIDR (`192.168.50.197/24`) rejected with a clear message; bare IP via `ip_address`, clean network via `ip_network(strict=True)`; no store normalization (AP-1 review) |
+| `LifecycleStatus {active,inactive}` shared enum | `clients.status` + `client_bindings.status` share one value set; code enum + DB CHECK = two layers, not duplication; `BindingSpec.status = ACTIVE` replaces the AP-1 `active: bool` (AP-2) |
+| Malformed `binding_value` → clear store rejection | store rejects via `is_valid_binding_value` before the invariant; not folded into `MISSING_BINDING` (AP-3) |
+| Single validation source across both write faces | AP-2 capture/rebuild MUST call the same `is_valid_binding_value` before writing to `client_bindings` / seed / baseline / manifest — the migration path is not a back door around AP-3's store validation ("store guards, seed poisons" — same grant-gap class) |
 
 ---
 
