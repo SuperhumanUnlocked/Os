@@ -289,9 +289,10 @@ def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
       requested_bytes_total + batch_byte_ceiling so the caller can re-request a
       subset. No byte was read.
 
-    Whole-read gates on the byte ceiling ONLY (the allow_full_file permission
-    gate was retired in AP-6, matching single access_read). Shared by both
-    adapters so the fail-fast decision has a single dialect.
+    Whole-read gates on the byte ceiling ONLY (the former allow_full_file
+    permission gate was retired earlier; its column + ClientLimits field were
+    dropped in BL-062 AP-2). Shared by both adapters so the fail-fast decision
+    has a single dialect.
     """
     if not pre["fits"]:
         return {

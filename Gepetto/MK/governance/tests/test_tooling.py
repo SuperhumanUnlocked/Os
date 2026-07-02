@@ -307,27 +307,24 @@ class TestSetWorkspaceRoot:
 
 class TestSetLimits:
 
-    def test_happy_path_all_three(self, tooling, read_row):
+    def test_happy_path_both(self, tooling, read_row):
         tooling.set_limits(
             "external_1",
             max_lines=500,
             max_bytes=100_000,
-            allow_full_file=True,
             actor="operator",
         )
         row = read_row("external_1")
         assert row["max_lines"] == 500
         assert row["max_bytes"] == 100_000
-        assert row["allow_full_file"] == 1
         assert row["updated_by"] == "operator"
 
     def test_happy_path_partial(self, tooling, read_row):
         tooling.set_limits("external_1", max_lines=42, actor="op")
         row = read_row("external_1")
         assert row["max_lines"] == 42
-        # max_bytes and allow_full_file must stay at seed defaults (0 / 0)
+        # max_bytes must stay at seed default (0)
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
 
     def test_all_none_rejected(self, tooling):
         with pytest.raises(ValueError, match="at least one of"):
@@ -345,12 +342,11 @@ class TestSetLimits:
 
     def test_zero_values_accepted(self, tooling, read_row):
         tooling.set_limits(
-            "external_1", max_lines=0, max_bytes=0, allow_full_file=False, actor="op"
+            "external_1", max_lines=0, max_bytes=0, actor="op"
         )
         row = read_row("external_1")
         assert row["max_lines"] == 0
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
 
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="unknown slot"):
@@ -416,7 +412,6 @@ class TestClearSlot:
             "external_1",
             max_lines=500,
             max_bytes=100_000,
-            allow_full_file=True,
             actor="op",
         )
         tooling.set_workspace_root(
@@ -431,7 +426,6 @@ class TestClearSlot:
         assert row["write_auto_approve"] == 0
         assert row["max_lines"] == 0
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
         assert row["description"] is None
         assert row["workspace_root"] is None
         # Provenance
@@ -447,7 +441,7 @@ class TestClearSlot:
         # Structural columns unchanged
         assert after["client_type"] == before["client_type"]
         assert after["visible_in_ui"] == before["visible_in_ui"]
-        assert after["ollama_authorized"] == before["ollama_authorized"]
+        assert after["client_kind"] == before["client_kind"]
         assert after["worker_authorized"] == before["worker_authorized"]
         assert after["governance_authorized"] == before["governance_authorized"]
         assert after["registry_authorized"] == before["registry_authorized"]

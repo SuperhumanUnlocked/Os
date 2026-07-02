@@ -59,6 +59,15 @@ class ClientKind(str, Enum):
     EXTERNAL = "external"
 
 
+class LifecycleStatus(str, Enum):
+    """Active/inactive lifecycle state, shared by ``clients.status`` and
+    ``client_bindings.status`` (concept 3.2 soft-delete model). Mirrors the
+    matching column CHECK values."""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
 class BindingKind(str, Enum):
     """Active binding modes — the ONLY accepted values anywhere in the
     contract, matching the ``client_bindings.binding_kind`` CHECK.
@@ -198,14 +207,14 @@ class IdentityResolution:
 class BindingSpec:
     """A proposed binding for the atomic-create invariant.
 
-    ``active`` mirrors the future ``client_bindings.status`` (active|inactive)
-    as a bool; only active bindings satisfy the "at least one valid active
-    binding" requirement.
+    ``status`` mirrors ``client_bindings.status`` (active|inactive); only
+    ``ACTIVE`` bindings satisfy the "at least one valid active binding"
+    requirement.
     """
 
     binding_kind: BindingKind
     binding_value: str
-    active: bool = True
+    status: LifecycleStatus = LifecycleStatus.ACTIVE
 
 
 # ==========================================================================
@@ -339,7 +348,7 @@ def check_atomic_create_invariant(
     if prefix is not None:
         return prefix
 
-    active = [b for b in bindings if b.active]
+    active = [b for b in bindings if b.status is LifecycleStatus.ACTIVE]
     if not active:
         return IdentityFailure.MISSING_BINDING
 

@@ -80,7 +80,6 @@ logger = logging.getLogger(__name__)
 # cannot be parameterised by sqlite3, so membership check followed by
 # safe interpolation is the only defensible path.
 _AUTHZ_FLAGS: frozenset[str] = frozenset({
-    "ollama_authorized",
     "worker_authorized",
     "governance_authorized",
     "registry_authorized",
@@ -266,7 +265,6 @@ class GovernanceTooling:
         *,
         max_lines: Optional[int] = None,
         max_bytes: Optional[int] = None,
-        allow_full_file: Optional[bool] = None,
         actor: str,
     ) -> None:
         """Update output limits.
@@ -277,14 +275,10 @@ class GovernanceTooling:
         remains valid; its interpretation lives in the policy engine.
         """
         self._require_nonempty_actor(actor)
-        if (
-            max_lines is None
-            and max_bytes is None
-            and allow_full_file is None
-        ):
+        if max_lines is None and max_bytes is None:
             raise ValueError(
                 "set_limits requires at least one of "
-                "max_lines/max_bytes/allow_full_file to be set"
+                "max_lines/max_bytes to be set"
             )
         if max_lines is not None and max_lines < 0:
             raise ValueError(f"max_lines must be >= 0, got {max_lines}")
@@ -300,9 +294,6 @@ class GovernanceTooling:
         if max_bytes is not None:
             assignments.append("max_bytes = ?")
             params.append(max_bytes)
-        if allow_full_file is not None:
-            assignments.append("allow_full_file = ?")
-            params.append(1 if allow_full_file else 0)
         assignments.append("updated_at = datetime('now')")
         assignments.append("updated_by = ?")
         params.append(actor)
@@ -358,7 +349,6 @@ class GovernanceTooling:
           ``write_auto_approve``   → 0
           ``max_lines``            → 0
           ``max_bytes``            → 0
-          ``allow_full_file``      → 0
           ``description``          → NULL
           ``workspace_root``       → NULL
 
@@ -392,7 +382,6 @@ class GovernanceTooling:
             "write_auto_approve = 0, "
             "max_lines = 0, "
             "max_bytes = 0, "
-            "allow_full_file = 0, "
             "description = NULL, "
             "workspace_root = NULL, "
             "updated_at = datetime('now'), "

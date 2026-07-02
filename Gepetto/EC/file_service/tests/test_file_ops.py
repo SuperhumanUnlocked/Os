@@ -153,7 +153,7 @@ class TestFileOperations:
     
     def test_list_directory_root(self):
         """List root directory"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "."), limits)
         
         assert result["path"] == "."
@@ -163,7 +163,7 @@ class TestFileOperations:
     
     def test_list_directory_subdirectory(self):
         """List subdirectory"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "subdir"), limits)
         
         assert result["path"] == "subdir"
@@ -172,14 +172,14 @@ class TestFileOperations:
     
     def test_list_nonexistent_directory(self):
         """List nonexistent directory should raise error"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.list_directory(_rp(self.workspace, "nonexistent"), limits)
     
     def test_read_preview_no_limit(self):
         """Read preview without limits"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=3, limits=limits)
         
         assert result.lines_returned == 3
@@ -191,7 +191,7 @@ class TestFileOperations:
     
     def test_read_preview_with_line_limit(self):
         """Read preview with max_lines limit"""
-        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_lines=2
@@ -203,7 +203,7 @@ class TestFileOperations:
     
     def test_read_preview_with_byte_limit(self):
         """Read preview with max_bytes limit"""
-        limits = ClientLimits(max_lines=100, max_bytes=20, allow_full_file=False)
+        limits = ClientLimits(max_lines=100, max_bytes=20)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_bytes=20
@@ -212,7 +212,7 @@ class TestFileOperations:
     
     def test_read_file_no_limit(self):
         """read_file returns the whole file without limits"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.lines_returned == 5
@@ -223,7 +223,7 @@ class TestFileOperations:
 
     def test_read_file_ignores_max_lines(self):
         """read_file returns all lines even when max_lines is set"""
-        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.lines_returned == 5
@@ -232,7 +232,7 @@ class TestFileOperations:
 
     def test_read_file_with_byte_limit(self):
         """read_file enforces max_bytes as the hard cap"""
-        limits = ClientLimits(max_lines=0, max_bytes=20, allow_full_file=False)
+        limits = ClientLimits(max_lines=0, max_bytes=20)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert len(result.content.encode('utf-8')) <= 20
@@ -240,7 +240,7 @@ class TestFileOperations:
 
     def test_read_tail_no_limit(self):
         """Read tail without limits"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=2, limits=limits)
         
         assert result.lines_returned == 2
@@ -252,7 +252,7 @@ class TestFileOperations:
     
     def test_read_tail_with_line_limit(self):
         """Read tail with max_lines limit"""
-        limits = ClientLimits(max_lines=1, max_bytes=0, allow_full_file=False)
+        limits = ClientLimits(max_lines=1, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
         
         # Should enforce max_lines=1
@@ -262,7 +262,7 @@ class TestFileOperations:
     
     def test_read_range_valid(self):
         """Read valid line range"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=2, end=4, limits=limits)
         
         assert result.lines_returned == 3  # Lines 2, 3, 4
@@ -273,7 +273,7 @@ class TestFileOperations:
     
     def test_read_range_with_limit(self):
         """Read range with max_lines limit"""
-        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=1, end=10, limits=limits)
         
         # Should enforce max_lines=2
@@ -282,7 +282,7 @@ class TestFileOperations:
     
     def test_read_range_invalid(self):
         """Invalid line range should raise error"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(ValueError):
             self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=0, end=5, limits=limits)
@@ -292,14 +292,14 @@ class TestFileOperations:
     
     def test_read_nonexistent_file(self):
         """Reading nonexistent file should raise error"""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.read_preview(_rp(self.workspace, "nonexistent.txt"), lines=10, limits=limits)
     
     def test_truncation_marker(self):
         """Truncation marker should be generated correctly"""
-        limits = ClientLimits(max_lines=2, max_bytes=0, allow_full_file=False)
+        limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "large.txt"), lines=10, limits=limits)
         
         assert result.truncated is True
@@ -312,19 +312,19 @@ class TestEffectiveByteCap:
 
     def test_zero_resolves_to_ceiling(self):
         """max_bytes==0 (formerly 'unlimited') -> bounds.DEFAULT_BYTE_CEILING."""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == bounds.DEFAULT_BYTE_CEILING
 
     def test_positive_is_honoured(self):
         """A positive max_bytes is returned unchanged."""
-        limits = ClientLimits(max_lines=0, max_bytes=4096, allow_full_file=False)
+        limits = ClientLimits(max_lines=0, max_bytes=4096)
         assert effective_byte_cap(limits) == 4096
 
     def test_ceiling_read_at_call_time(self, monkeypatch):
         """The ceiling is read as a module attribute at call time, so an
         env/test override takes effect without re-import."""
         monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 12345)
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         assert effective_byte_cap(limits) == 12345
 
     def test_default_is_32_mib(self):
@@ -353,7 +353,7 @@ class TestByteCeilingEnforcement:
         """Whole-file read with max_bytes==0 truncates at the ceiling (the
         primary OOM site), instead of returning the file unbounded."""
         monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 20)
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.truncated is True
@@ -364,7 +364,7 @@ class TestByteCeilingEnforcement:
         max_bytes==0. lines=10 exceeds the 5-line file, so the only
         truncation source is the byte ceiling."""
         monkeypatch.setattr(bounds, "DEFAULT_BYTE_CEILING", 20)
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_preview(
             _rp(self.workspace, "test.txt"), lines=10, limits=limits
         )
@@ -375,7 +375,7 @@ class TestByteCeilingEnforcement:
     def test_read_file_zero_bytes_under_ceiling_not_truncated(self):
         """With the real 32 MiB ceiling, a small file read with max_bytes==0
         is NOT byte-truncated (existing behaviour preserved)."""
-        limits = ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True)
+        limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
         assert result.truncated is False

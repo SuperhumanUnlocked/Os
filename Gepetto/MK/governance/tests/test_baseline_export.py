@@ -42,10 +42,10 @@ POLICY = load_resilience_policy().policy
 PUBLIC = frozenset({"seedable-public"})
 
 PUBLIC_COLS = {
-    "client_id", "display_name", "client_type", "visible_in_ui", "max_lines",
-    "max_bytes", "allow_full_file", "read_auto_approve", "write_auto_approve",
-    "ollama_authorized", "worker_authorized", "governance_authorized",
-    "registry_authorized", "description",
+    "client_id", "display_name", "client_type", "client_kind", "visible_in_ui",
+    "max_lines", "max_bytes", "read_auto_approve", "write_auto_approve",
+    "worker_authorized", "governance_authorized", "registry_authorized",
+    "status", "description",
 }
 
 

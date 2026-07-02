@@ -62,7 +62,6 @@ class ClientLimits:
     """Client limits from MK governance — SSOT for file-op constraints."""
     max_lines: int        # 0 = unlimited
     max_bytes: int        # 0 -> default safety ceiling (bounds.DEFAULT_BYTE_CEILING)
-    allow_full_file: bool
 
 
 @dataclass

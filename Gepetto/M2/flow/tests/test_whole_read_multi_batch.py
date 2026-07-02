@@ -69,7 +69,7 @@ def _wire_stat(router, sizes):
 
 
 def test_within_ceiling_fits_and_sums_sizes():
-    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True))
+    router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"a.txt": 100, "b.txt": 200})
     pre = router.preflight_whole_read_multi("c1", ["a.txt", "b.txt"])
     assert pre["fits"] is True
@@ -82,7 +82,7 @@ def test_within_ceiling_fits_and_sums_sizes():
 
 def test_over_ceiling_does_not_fit(monkeypatch):
     monkeypatch.setattr(bounds, "BATCH_BYTE_CEILING", 5)
-    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True))
+    router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"a.txt": 10})
     pre = router.preflight_whole_read_multi("c1", ["a.txt"])
     assert pre["fits"] is False
@@ -92,7 +92,7 @@ def test_over_ceiling_does_not_fit(monkeypatch):
 
 def test_per_file_cap_bounds_the_count():
     """counted_bytes is min(file_size, effective_per_file_cap)."""
-    router = _router(ClientLimits(max_lines=0, max_bytes=10, allow_full_file=True))
+    router = _router(ClientLimits(max_lines=0, max_bytes=10))
     _wire_stat(router, {"big.txt": 1000})
     pre = router.preflight_whole_read_multi("c1", ["big.txt"])
     assert pre["files"][0]["counted_bytes"] == 10  # capped, not 1000
@@ -100,7 +100,7 @@ def test_per_file_cap_bounds_the_count():
 
 
 def test_missing_file_counts_zero():
-    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=True))
+    router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"gone.txt": None})
     pre = router.preflight_whole_read_multi("c1", ["gone.txt"])
     assert pre["files"][0]["size_bytes"] is None
@@ -109,10 +109,10 @@ def test_missing_file_counts_zero():
 
 
 def test_no_allow_full_file_gate():
-    """AP-6: the allow_full_file permission gate was retired. A client with
-    allow_full_file=False still proceeds (byte-ceiling only); the verdict
-    carries no 'allowed' key."""
-    router = _router(ClientLimits(max_lines=0, max_bytes=0, allow_full_file=False))
+    """Whole-read has no permission gate, only the byte ceiling. The former
+    allow_full_file flag (inert) was fully removed in BL-062 AP-2; a plain
+    ClientLimits still proceeds and the verdict carries no 'allowed' key."""
+    router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"a.txt": 100})
     pre = router.preflight_whole_read_multi("c1", ["a.txt"])
     assert "allowed" not in pre

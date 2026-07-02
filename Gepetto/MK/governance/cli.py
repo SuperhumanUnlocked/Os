@@ -103,7 +103,6 @@ _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
 # layer enforces the canonical column-name whitelist; this mapping
 # translates CLI ergonomics to the DB schema.
 _AUTHZ_SHORT: dict[str, str] = {
-    "ollama": "ollama_authorized",
     "worker": "worker_authorized",
     "governance": "governance_authorized",
     "registry": "registry_authorized",
@@ -151,8 +150,6 @@ def _format_authz_short(client: Client) -> str:
         flags.append("gov")
     if client.registry_authorized:
         flags.append("reg")
-    if client.ollama_authorized:
-        flags.append("ollama")
     return ",".join(flags) if flags else "-"
 
 
@@ -181,13 +178,13 @@ def _format_show_block(client: Client) -> str:
         f"client_id:              {client.client_id}",
         f"display_name:           {_format_none(client.display_name)}",
         f"client_type:            {client.client_type}",
+        f"client_kind:            {client.client_kind}",
+        f"status:                 {client.status}",
         f"visible_in_ui:          {_format_bool(client.visible_in_ui)}",
         f"max_lines:              {_format_none(client.max_lines)}",
         f"max_bytes:              {_format_none(client.max_bytes)}",
-        f"allow_full_file:        {_format_bool(client.allow_full_file)}",
         f"read_auto_approve:      {_format_bool(client.read_auto_approve)}",
         f"write_auto_approve:     {_format_bool(client.write_auto_approve)}",
-        f"ollama_authorized:      {_format_bool(client.ollama_authorized)}",
         f"worker_authorized:      {_format_bool(client.worker_authorized)}",
         f"governance_authorized:  {_format_bool(client.governance_authorized)}",
         f"registry_authorized:    {_format_bool(client.registry_authorized)}",
@@ -265,7 +262,7 @@ def cmd_client_set_approval(
 def cmd_client_set_limits(
     args: argparse.Namespace, tooling: GovernanceTooling
 ) -> int:
-    """Update ``max_lines`` / ``max_bytes`` / ``allow_full_file``.
+    """Update ``max_lines`` / ``max_bytes``.
 
     The tooling layer validates all-``None`` and negative values —
     the CLI does not pre-check.
@@ -274,7 +271,6 @@ def cmd_client_set_limits(
         args.slot,
         max_lines=args.max_lines,
         max_bytes=args.max_bytes,
-        allow_full_file=_parse_on_off(args.allow_full_file),
         actor=args.actor,
     )
     return 0
@@ -461,8 +457,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "set-limits",
         help="Update output limits.",
         description=(
-            "Update max_lines / max_bytes / allow_full_file. At least one "
-            "of the three must be given. Negative values are rejected."
+            "Update max_lines / max_bytes. At least one of the two must "
+            "be given. Negative values are rejected."
         ),
     )
     p_set_limits.add_argument("slot", help="Slot ID.")
@@ -479,12 +475,6 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="N",
         help="Update max_bytes.",
-    )
-    p_set_limits.add_argument(
-        "--allow-full-file",
-        choices=["on", "off"],
-        default=None,
-        help="Update allow_full_file.",
     )
     _add_actor_arg(p_set_limits)
 

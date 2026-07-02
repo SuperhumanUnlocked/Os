@@ -177,7 +177,7 @@ class TestGetClient:
         assert client is not None
         assert isinstance(client.governance_authorized, bool)
         assert isinstance(client.visible_in_ui, bool)
-        assert isinstance(client.allow_full_file, bool)
+        assert isinstance(client.read_auto_approve, bool)
         # Identity checks — not just truthy
         assert client.governance_authorized is True
         assert client.visible_in_ui is False

@@ -42,7 +42,7 @@ from typing import Optional
 
 from Gepetto.persistence._db import connect_read
 
-from .models import Client
+from .models import Client, ClientBinding
 
 
 class MKStore:
@@ -104,6 +104,28 @@ class MKStore:
             rows = conn.execute(sql).fetchall()
         return [_row_to_client(row) for row in rows]
 
+    def list_bindings(
+        self, client_id: str, *, active_only: bool = False
+    ) -> list[ClientBinding]:
+        """Return the ``client_bindings`` rows for ``client_id``.
+
+        Sorted by ``(binding_kind, binding_value)`` for deterministic
+        iteration. ``active_only`` filters to ``status = 'active'``.
+        Returns an empty list for an unknown client or one with no
+        bindings (no validation at this layer).
+        """
+        sql = (
+            "SELECT client_id, binding_kind, binding_value, status "
+            "FROM client_bindings WHERE client_id = ?"
+        )
+        if active_only:
+            sql += " AND status = 'active'"
+        sql += " ORDER BY binding_kind, binding_value"
+        with closing(connect_read(self._db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(sql, (client_id,)).fetchall()
+        return [_row_to_binding(row) for row in rows]
+
 
 # ==========================================================================
 # Row projection
@@ -123,16 +145,26 @@ def _row_to_client(row: sqlite3.Row) -> Client:
         client_id=row["client_id"],
         display_name=row["display_name"],
         client_type=row["client_type"],
+        client_kind=row["client_kind"],
         visible_in_ui=bool(row["visible_in_ui"]),
         max_lines=row["max_lines"],
         max_bytes=row["max_bytes"],
-        allow_full_file=bool(row["allow_full_file"]),
         read_auto_approve=bool(row["read_auto_approve"]),
         write_auto_approve=bool(row["write_auto_approve"]),
-        ollama_authorized=bool(row["ollama_authorized"]),
         worker_authorized=bool(row["worker_authorized"]),
         governance_authorized=bool(row["governance_authorized"]),
         registry_authorized=bool(row["registry_authorized"]),
+        status=row["status"],
         description=row["description"],
         workspace_root=row["workspace_root"],
+    )
+
+
+def _row_to_binding(row: sqlite3.Row) -> ClientBinding:
+    """Project a ``client_bindings`` row to a frozen ``ClientBinding``."""
+    return ClientBinding(
+        client_id=row["client_id"],
+        binding_kind=row["binding_kind"],
+        binding_value=row["binding_value"],
+        status=row["status"],
     )

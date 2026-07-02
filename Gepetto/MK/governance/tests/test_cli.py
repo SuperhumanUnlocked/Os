@@ -316,20 +316,18 @@ class TestClientSetApproval:
 
 class TestClientSetLimits:
 
-    def test_all_three_fields(self, invoke, store):
+    def test_both_fields(self, invoke, store):
         rc, _, _ = invoke(
             [
                 "client", "set-limits", "external_1",
                 "--max-lines", "500",
                 "--max-bytes", "100000",
-                "--allow-full-file", "on",
             ]
         )
         assert rc == 0
         c = store.get_client("external_1")
         assert c.max_lines == 500
         assert c.max_bytes == 100000
-        assert c.allow_full_file is True
 
     def test_partial_update(self, invoke, store):
         rc, _, _ = invoke(
@@ -361,7 +359,6 @@ class TestClientSetAuthz:
     @pytest.mark.parametrize(
         "short,column",
         [
-            ("ollama", "ollama_authorized"),
             ("worker", "worker_authorized"),
             ("governance", "governance_authorized"),
             ("registry", "registry_authorized"),

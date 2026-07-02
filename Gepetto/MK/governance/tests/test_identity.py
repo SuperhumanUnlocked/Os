@@ -39,6 +39,7 @@ from Gepetto.MK.governance.identity import (
     ClientKind,
     IdentityFailure,
     IdentityResolution,
+    LifecycleStatus,
     Outcome,
     ResolvedFrom,
     check_atomic_create_invariant,
@@ -92,6 +93,10 @@ def test_resolved_from_members():
 
 def test_outcome_members():
     assert {o.value for o in Outcome} == {"resolved", "failed"}
+
+
+def test_lifecycle_status_members():
+    assert {s.value for s in LifecycleStatus} == {"active", "inactive"}
 
 
 # ==========================================================================
@@ -351,7 +356,13 @@ def test_atomic_create_reject_only_inactive_binding():
         check_atomic_create_invariant(
             "internal_2",
             ClientKind.INTERNAL,
-            [BindingSpec(BindingKind.IP_ALLOWLIST, "127.0.0.1", active=False)],
+            [
+                BindingSpec(
+                    BindingKind.IP_ALLOWLIST,
+                    "127.0.0.1",
+                    status=LifecycleStatus.INACTIVE,
+                )
+            ],
         )
         is IdentityFailure.MISSING_BINDING
     )

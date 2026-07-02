@@ -172,15 +172,16 @@ class TestGovernanceMigration:
         Schema-Erweiterung wächst dieses Set entsprechend mit.
         """
         expected = {
-            "client_id", "display_name", "client_type",
+            "client_id", "display_name", "client_type", "client_kind",
             "visible_in_ui",
-            "max_lines", "max_bytes", "allow_full_file",
+            "max_lines", "max_bytes",
             "read_auto_approve", "write_auto_approve",
-            "ollama_authorized", "worker_authorized",
+            "worker_authorized",
             "governance_authorized", "registry_authorized",
+            "status",
             "description", "created_at", "updated_at", "updated_by",
             "workspace_root",  # BL-051 AP-1, Migration 003
-        }
+        }  # BL-062 Migration 006: +client_kind +status; -allow_full_file -ollama_authorized
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(clients)")}
         assert cols == expected
@@ -209,9 +210,101 @@ class TestGovernanceMigration:
             with pytest.raises(sqlite3.IntegrityError):
                 conn.execute(
                     "INSERT INTO clients "
-                    "(client_id, client_type, visible_in_ui, "
+                    "(client_id, client_type, client_kind, visible_in_ui, "
                     "created_at, updated_at) "
-                    "VALUES ('x', 'external', 2, 'now', 'now')"
+                    "VALUES ('external_9', 'external', 'external', 2, "
+                    "'now', 'now')"
+                )
+
+
+# ==========================================================================
+# TestBl062Schema — Migration 006 (client_kind, status, client_bindings)
+# ==========================================================================
+
+
+class TestBl062Schema:
+    """Migration 006: client_kind row-CHECK, status CHECK, client_bindings."""
+
+    def _insert_client(self, conn, client_id, client_kind):
+        conn.execute(
+            "INSERT INTO clients "
+            "(client_id, client_type, client_kind, created_at, updated_at) "
+            "VALUES (?, ?, ?, 'now', 'now')",
+            (client_id, client_kind, client_kind),
+        )
+
+    def test_client_kind_check_accepts_matching_prefix(self, migrated_db):
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            self._insert_client(conn, "internal_9", "internal")
+            self._insert_client(conn, "external_9", "external")
+
+    def test_client_kind_check_rejects_prefix_mismatch(self, migrated_db):
+        """Row-CHECK pins client_kind to the client_id prefix."""
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            with pytest.raises(sqlite3.IntegrityError):
+                self._insert_client(conn, "external_9", "internal")
+
+    def test_client_kind_check_rejects_bogus_kind(self, migrated_db):
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            with pytest.raises(sqlite3.IntegrityError):
+                self._insert_client(conn, "internal_9", "bogus")
+
+    def test_status_check_rejects_bogus_value(self, migrated_db):
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO clients "
+                    "(client_id, client_type, client_kind, status, "
+                    "created_at, updated_at) "
+                    "VALUES ('internal_9', 'internal', 'internal', 'bogus', "
+                    "'now', 'now')"
+                )
+
+    def test_client_bindings_table_exists(self, migrated_db):
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            row = conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name='client_bindings'"
+            ).fetchone()
+            assert row is not None
+
+    def test_binding_kind_check_allows_active_modes(self, migrated_db):
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            self._insert_client(conn, "internal_9", "internal")
+            for kind, value in (
+                ("ip_allowlist", "127.0.0.1"),
+                ("process_anchor", "anchor1"),
+            ):
+                conn.execute(
+                    "INSERT INTO client_bindings "
+                    "(client_id, binding_kind, binding_value) "
+                    "VALUES ('internal_9', ?, ?)",
+                    (kind, value),
+                )
+
+    @pytest.mark.parametrize("reserved", ["signed_token", "hmac", "bogus"])
+    def test_binding_kind_check_rejects_reserved(self, migrated_db, reserved):
+        """Reserved crypto kinds are NOT permitted by the CHECK (comment-only
+        seam)."""
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            self._insert_client(conn, "internal_9", "internal")
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO client_bindings "
+                    "(client_id, binding_kind, binding_value) "
+                    "VALUES ('internal_9', ?, 'x')",
+                    (reserved,),
+                )
+
+    def test_client_bindings_fk_enforced(self, migrated_db):
+        """FK to clients rejects a binding for an unknown client (FK ON)."""
+        with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO client_bindings "
+                    "(client_id, binding_kind, binding_value) "
+                    "VALUES ('nonexistent_9', 'ip_allowlist', '127.0.0.1')"
                 )
 
 
@@ -305,10 +398,10 @@ class TestGovernanceSeed:
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             rows = conn.execute(
                 "SELECT client_id, governance_authorized, registry_authorized, "
-                "worker_authorized, ollama_authorized "
+                "worker_authorized "
                 "FROM clients"
             ).fetchall()
-        flag_sums = {cid: g + r + w + o for cid, g, r, w, o in rows}
+        flag_sums = {cid: g + r + w for cid, g, r, w in rows}
         assert flag_sums["internal_0"] == 3  # gov + registry + worker
         assert flag_sums["internal_2"] == 1  # worker only
         for cid in (
