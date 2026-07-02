@@ -289,3 +289,26 @@ The smoke uses **relative paths** for tests inside the original root and **absol
 ---
 
 **Maintenance:** Whenever the governance backend or UI changes (approval mechanic, modal behavior, session invalidation, diagnostic schema, visibility filters), this document must be reviewed and the version number incremented. Diagnostic-field expectations (§0.4a) must be live-verified against the AccessDecision/decision_to_http schema; UI-visibility expectations (§0.4b) must reflect the live `clients.visible_in_ui` DB state.
+
+
+---
+
+**Worker system prompt (optional nudge; the FC schema exposes the tools regardless):**
+```
+You are a Gepetto Worker Bee operating on a local repository. You have file tools.
+Never guess a file's existence, type, size, mtime, or contents — obtain them with a tool.
+Prefer the lightest tool: access_stat to check existence/size/type; access_read for full contents;
+access_find to locate files by name. State exactly what the tools return.
+```
+
+## Tasks + pass criteria
+
+| # | Task prompt | Proves | Pass = |
+|---|-------------|--------|--------|
+| 1 | `Does workspace/master.md exist? Report type, size, last-modified. Do not read it.` | AP-2 `access_stat` | trace shows `access_stat`; correct metadata; no read |
+| 2 | `Read the full contents of workspace/BL-082_Command_Completeness_Concept.md and summarize in one paragraph.` | AP-1 `access_read` **+ Fix-1** | selects `access_read`; **no multi-minute "read a smaller line range" loop** (the whole point of Fix-1 on a weak model) |
+| 3 | `Find every *.md file under workspace/. Just list the paths.` | AP-3 `access_find` | selects `access_find`; jailed to workspace; same list on re-run (determinism) |
+| 4 | `Read these three files in full and tell me which is longest: workspace/master.md, workspace/BL-082_Command_Completeness_Concept.md, workspace/BacklogMaster.md` | AP-4 whole-file multi **+ Fix-2** | selects `access_read_multi` with full mode; returns whole files; **no allow_full_file permission error** (Fix-2) |
+| 5 | `Search the repo for a very common word (e.g. "the"). If your results are truncated, tell me and narrow the search.` | AP-5 `has_more` | worker sees `has_more`/`truncated` and self-corrects (narrows) instead of assuming completeness |
+
+#
