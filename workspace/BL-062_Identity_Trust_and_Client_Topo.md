@@ -76,6 +76,8 @@ IdentityFailure: UNKNOWN_CLIENT · INACTIVE_CLIENT · KIND_MISMATCH · MISSING_B
 
 **3.4 GovernanceWrapper DTO (BL-069 AP-11 andock, in scope).** Typed DTO whose fields *are* the governance-diagnostic set (`client_id`, `client_workspace_root`, `requested_path_kind`, `approval_mode`, `approval_outcome`); retires the AP-11 stringly-typed frozensets + truth-anchor (`EC/contracts/governance_diagnostics.py`). Built last (AP-5), after resolver semantics exist.
 
+**3.5 Config-Value Durability & Restore Contract (AP-3.5 — pointer, not design).** This section is a frozen trigger only; AP-3.5's actual concept is authored in its own chat (its IST → concept → Triangle → implementation on this branch). **Trigger (measured, 2026-07-02):** deployment-local auth values live only in gitignored files with no durable restore channel. `service.yaml`'s example/template withhold the Spark-LAN IP `192.168.50.197` → a from-example / git-only reconstruct removes it from both gates (`allowed_ips` Layer-1 403 + `ip_client_binding` Layer-2), locking out the live `internal_2` Spark worker path (loopback + `internal_0` survive — scoped, not total). `_load_yaml` has no fallback/provisioner (`access_service.py:308-312`). After AP-4 the same gap hits `client_bindings` (B2). Contrast: `runtime.local.json` does it right (auto-provisioned `setup.ps1`, merge-loader full fallback). **Scope (broad):** all gitignored secret/value configs vs. their tracked examples + the `192.168.50.151` hardcode andock. **Conflict to resolve:** durability (survive reconstruct) vs. no-deployment-values-in-git — the form/values split (form git-durable, values gitignored-with-provisioner) is the candidate resolution. **No structural drift found** (examples are key-faithful today); the risk is value-level restore. **AP-4 blocks on this.**
+
 ---
 
 ## 4. Decisions (closed — do not reopen absent new info)
@@ -113,7 +115,7 @@ IdentityFailure: UNKNOWN_CLIENT · INACTIVE_CLIENT · KIND_MISMATCH · MISSING_B
 
 ## 6. Work Packages
 
-Each implementation AP (AP-1..5, 7) is delegated to Claude Code via one ≤ 5 KiB Work Order derived from its row + the referenced §2/§3 anchors. AP-0 (branch), AP-6 (smoke), AP-8 (docs/merge): chat-direct, no WO.
+Each implementation AP (AP-1..5, 7) is delegated to Claude Code via one ≤ 5 KiB Work Order derived from its row + the referenced §2/§3 anchors. AP-0 (branch), AP-6 (smoke), AP-8 (docs/merge): chat-direct, no WO. **AP-3.5** is a Triangle-pflichtig sub-package with its own concept, run in its own chat on this same branch (§3.5).
 
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
@@ -122,7 +124,8 @@ Each implementation AP (AP-1..5, 7) is delegated to Claude Code via one ≤ 5 Ki
 | **AP-1** | Contract skeleton | `ClientKind`, `BindingKind` (reserved comment-only), `IdentityResolution`, `IdentityFailure`; store atomic-create invariant + `binding_value` validation; no DB writes; tests | `feat(mk): identity contract skeleton` |
 | **AP-2** | Schema rebuild (Path X) | see below | `feat(mk): rebuild clients schema + client_bindings` |
 | **AP-3** | Store/CLI topology | `create-client`(+atomic binding), `deactivate`, active/inactive filtering, format+existence validation; retire `slots.py` frozenset | `feat(mk): dynamic client topology` |
-| **AP-4** | Resolver enforcement | repoint `validate_client_id_for_ip` YAML→`client_bindings` (per-request), then **remove `service.yaml` binding** (sharp cut); MCP `ACCESS_ADAPTER_ANCHOR` **+ operator step to set it in the Desktop MCP config**; `client_kind`-driven mode; emit `IdentityResolution`/failures; bootstrap-protection; fail-closed | `feat(ec): identity resolver` |
+| **AP-3.5** | **Config-Value Durability & Restore Contract** (own concept + Triangle, own chat, this branch) | Durable machine-local channel for deployment auth values so a from-example / git-only reconstruct can't lock out clients. Covers `service.yaml ip_client_binding` (today's scoped Spark-`internal_2` lockout), the AP-2 B2 `client_bindings` seedable-local gap, and the `192.168.50.151` hardcode andock. **Same illness (deployment-local auth values with no durable restore channel), broad scope.** | (set by AP-3.5 concept) |
+| **AP-4** | Resolver enforcement | **BLOCKED until AP-3.5 done** (the service.yaml→DB cutover must not precede a durable value channel, else it cements the silent-lockout variant). repoint `validate_client_id_for_ip` YAML→`client_bindings` (per-request), then **remove `service.yaml` binding** (sharp cut); MCP `ACCESS_ADAPTER_ANCHOR` **+ operator step to set it in the Desktop MCP config**; `client_kind`-driven mode; emit `IdentityResolution`/failures; bootstrap-protection; fail-closed | `feat(ec): identity resolver` |
 | **AP-5** | GovernanceWrapper DTO | define DTO; migrate `access_service`/`routed_results` off frozensets; retire truth-anchor | `refactor(ec): typed governance wrapper` |
 | **AP-6** | Live-Smoke | §7 scenarios | — |
 | **AP-7** | Findings collector | triage finds from AP-1..6. **Fix here only if** (a) directly caused by BL-062, or (b) in a BL-062-touched file and < one AP. Anything needing new design / cross-domain contract / > one AP → backlog (existing item or new BL, scope-estimated). | `chore(mk): bl-062 findings cleanup` |
@@ -170,11 +173,11 @@ B2 is load-bearing: the rebuild *is* the migration path → the reconstruction s
 
 **What is frozen ground truth (do not re-scan broadly):** §2 (SoT path, three-table structure, 7-client state, the two capturable deltas, the two binding modes). Two read-only IST work orders (Authority + Reproducibility) already produced this; re-running the broad scan is waste. AP-local checks still apply: AP-2 captures live before drop; AP-4 confirms the target function shape before editing.
 
-**What is open:** (1) AP-2's B2 reconstruction-source extension — acceptance criterion, not optional. (2) **Binding durability — DECIDE BEFORE AP-4 (Triangle):** the seedable-local channel is one-shot (verified AP-2 Commit-1: `seed.py:89-165` runs only `.sql` seeds; `baseline.py:114-116` exports only seedable-public) — a git-only `migrate+seed` reconstruct yields **empty `client_bindings`**. Harmless until AP-4 (service.yaml is the SoT; governance recovery is snapshot-binary-restore, preserving all columns). After AP-4's cutover, empty `client_bindings` = `validate_client_id_for_ip` fail-closed → internal_0/internal_2 lockout on a snapshot-less reconstruct. Options: (a) a durable per-machine binding seed (out of the portable baseline — but deployment IPs must not enter shared git sources, cf. decision 3); (b) make "a valid current-version snapshot exists" a hard AP-4-cutover precondition. Real ARCH tension (durability vs. no-deployment-IPs-in-git) → Triangle before AP-4. Does not block AP-2 Commit 2 (operational only).
+**What is open:** (1) AP-2's B2 reconstruction-source extension — acceptance criterion, not optional. (2) **Config-value durability → owned by AP-3.5** (§3.5), a Triangle-pflichtig sub-package on this branch that must complete **before AP-4**. Absorbs both the measured `service.yaml` Spark-lockout risk (today) and the B2 `client_bindings` seedable-local gap (post-AP-4) — same illness. AP-3.5's concept is authored in its own chat; a slim handoff carries the frozen IST + the durability-vs-no-values-in-git conflict.
 
 **What comes next:** AP-1 (contract skeleton, no DB writes — risk-free entry), then AP-2 (the one careful AP: capture verbatim → rehearse on a temp DB → snapshot → rebuild → verify).
 
-**Sequencing note:** APs 1→5 build in order (contract → migration → logic → DTO). AP-7 collector triages findings before AP-8 close. Each AP: Golden-Path green before commit; Mirko runs git/pytest/smoke.
+**Sequencing note:** AP-1→AP-3 build in order (contract → migration → logic). **AP-3.5 (Config-Value Durability, own chat/concept, Triangle) runs before AP-4 and blocks it.** Then AP-4 → AP-5 → AP-6 smoke → AP-7 collector → AP-8 close. Each AP: Golden-Path green before commit; Mirko runs git/pytest/smoke.
 
 **Baseline:** tests 2508 (post-BL-083); branch `master` → cut `feature/bl-062`.
 
