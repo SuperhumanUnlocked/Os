@@ -4,6 +4,7 @@
 
 ## Premises (read first)
 - **AI-for-AI.** This concept + handoff are written by AI for AI (implementer = Claude Code). Token-efficient, but **extremely precise**: no prose for human auditors, no hedging, every claim actionable or verifiable.
+- **Delegation model.** The Desktop chat is PM / architect / reviewer and does **not** implement APs itself (except trivial edits). Every implementation AP is delegated to **Claude Code** via a **Work Order** (≤ 5 KiB, references this concept by §-anchor; form per `DevelopmentconceptMaster.md` §10). AP-0 and pure git/doc steps: chat does them directly, no WO.
 - **Cold-start contract.** A fresh chat with **zero memory** of prior analysis/reviews implements this BL from this document alone: do **not** redo broad/conceptual IST or re-litigate §2/§4. **AP-local verification remains required** before edits when it directly guards implementation correctness (e.g. AP-2 live capture, AP-4 target-function shape) — implement against live code, never against concept text. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
 - **Gepetto may be fully down for the entire BL.** No liveness requirement; an AP may break an operational path and a later AP repair it → **no bridge/dual-source/graceful-cutover code**. The commit gate is unaffected: Golden-Path suite green per AP (coherent change, not half a bridge).
 - **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have.
@@ -106,6 +107,8 @@ IdentityFailure: UNKNOWN_CLIENT · INACTIVE_CLIENT · KIND_MISMATCH · MISSING_B
 ---
 
 ## 6. Work Packages
+
+Each implementation AP (AP-1..5, 7) is delegated to Claude Code via one ≤ 5 KiB Work Order derived from its row + the referenced §2/§3 anchors. AP-0 (branch), AP-6 (smoke), AP-8 (docs/merge): chat-direct, no WO.
 
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|

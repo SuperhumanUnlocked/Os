@@ -99,7 +99,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 ### Architect / Executor Protocol
 
 - **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). Mirko commits.
-- **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify`. Executor never commits.
+- **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify`. Executor never commits. **Hard size cap ≤ 5 KiB** (Claude Code terminal limit) — over budget → split the AP, never shrink precision.
 - **Review-placement invariant:** reviewing instance ≠ implementing instance. Claude Code implements → review sits in Chat (or Codex post-review); never self-review in the same session. Mechanical refactors may skip the second eye; behaviour-risk / ARCH-CROSS may not.
 - **Full-suite gate:** Admin-PowerShell (WinError-5 temp-cleanup); Mirko's elevated run is the per-AP commit gate, executor-independent.
 - **Executor deltas:**
