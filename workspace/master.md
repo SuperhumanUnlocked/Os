@@ -53,7 +53,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **1. Bootstrap** | New chat reads master.md (always first), then phase documents | Claude | Context established |
 | **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
 | **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
-| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!). | Claude | Concept artifact v0.1 |
+| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!), structured per `DevelopmentconceptMaster.md`. | Claude | Concept artifact v0.1 |
 | **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
 | **4b. Coding Invariants Check** | Mental check of Triangle-approved concept against `Coding_Invariants.md`. Gaps trigger concept adjustments in the relevant AP; FAILs that aren't fixed become operator-accepted trade-offs noted in the AP. Quality optimization, not a pre-filter. No separate gate table in the concept — the concept itself reflects the result. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
 | **4c. Governance Process Check** | Mental check of Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Gaps trigger concept adjustments in the relevant AP. Symmetric to 4b. No separate gate table in the concept. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
@@ -389,9 +389,13 @@ Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/s
 
 ### Concept Master (Summary)
 
-Sections: Context → IST Analysis → Design → Review Questions → Affected Files → Dependencies → Risks → Fallback → Implementation Order → Testing Checklist → Handoff Info.
+Sections: Premises → Context → IST (frozen ground truth) → Design → Decisions → Affected Files → Work Packages → Testing → Deferred → Handoff.
 
-**Rule:** Each implementation step = one commit. Conventional Commits format.
+**Premises (mandatory):** AI-for-AI (token-efficient, extremely precise — no prose for human auditors); cold-start contract (a zero-memory chat implements from the doc alone — IST frozen in the doc, decisions closed in the doc); scope renegotiable (no rigid not-in-scope list). **No Risks/Fallback sections** — generic risk is understood; concrete safeguards live in the relevant AP.
+
+**Work Packages:** AP-0 = branch; **penultimate AP = Findings Collector** (triage finds during implementation — small fixes here, large → existing backlog item or new BL); last AP = docs + merge. Each AP = one commit (Conventional Commits), Golden-Path green before commit.
+
+**Handoff = cold-start contract:** what's decided (don't reopen) · what's frozen (don't re-scan) · what's open · what's next · baseline · reference files.
 
 ### Fact Sheet Rules (Summary)
 
