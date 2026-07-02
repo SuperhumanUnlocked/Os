@@ -102,7 +102,8 @@ IdentityFailure: UNKNOWN_CLIENT · INACTIVE_CLIENT · KIND_MISMATCH · MISSING_B
 
 ## 5. Affected Files
 - `MK/governance/migrations/00X_*.sql` (new DDL) + **extend reconstruction sources**: `seeds/*`, `governance_baseline.json` export, `classification_manifest.yaml` (B2, load-bearing).
-- `MK/governance/slots.py` (format rule), `models.py`/`store.py` (schema, `IdentityResolution`, enums, atomic `create_client`, `binding_value` validation, **no cache**), `cli.py` (`create-client`+binding, `deactivate`; drop `ollama_authorized`).
+- `MK/governance/slots.py` (format rule, AP-3), `models.py`/`store.py` (schema mirror, `IdentityResolution`, enums, atomic `create_client`, `binding_value` validation, **no cache**), `cli.py` (`create-client`+binding, `deactivate` — AP-3).
+- **Dead-field removal (AP-2, same commit as the DROP per DoD — verified blast radius):** `ollama_authorized` + `allow_full_file` readers/writers/mappers in `MK/governance/models.py` `store.py` `tooling.py` `cli.py`, **and** EC `file_service/access_service.py` + `file_ops.py` (`ClientLimits.allow_full_file`) + the `EC/router` Client DTO factory + their tests. (Corrects the earlier grouping that parked the `cli.py` `ollama_authorized` drop in AP-3.)
 - `EC/file_service/adapters/http_common.py` + `EC/file_service/config/service.yaml` (IP-binding YAML→DB, AP-4), `mcp_adapter.py` (`ACCESS_ADAPTER_ANCHOR`).
 - `EC/contracts/governance_diagnostics.py` + `EC/file_service/access_service.py` + `routed_results.py` (DTO, AP-5).
 - AP-2 capture script (Python). Security doc (AP-7).
@@ -169,7 +170,7 @@ B2 is load-bearing: the rebuild *is* the migration path → the reconstruction s
 
 **What is frozen ground truth (do not re-scan broadly):** §2 (SoT path, three-table structure, 7-client state, the two capturable deltas, the two binding modes). Two read-only IST work orders (Authority + Reproducibility) already produced this; re-running the broad scan is waste. AP-local checks still apply: AP-2 captures live before drop; AP-4 confirms the target function shape before editing.
 
-**What is open:** nothing blocking. AP-2's B2 reconstruction-source extension is the one easy-to-forget correctness item — it is an acceptance criterion, not optional.
+**What is open:** (1) AP-2's B2 reconstruction-source extension — acceptance criterion, not optional. (2) **Binding durability — DECIDE BEFORE AP-4 (Triangle):** the seedable-local channel is one-shot (verified AP-2 Commit-1: `seed.py:89-165` runs only `.sql` seeds; `baseline.py:114-116` exports only seedable-public) — a git-only `migrate+seed` reconstruct yields **empty `client_bindings`**. Harmless until AP-4 (service.yaml is the SoT; governance recovery is snapshot-binary-restore, preserving all columns). After AP-4's cutover, empty `client_bindings` = `validate_client_id_for_ip` fail-closed → internal_0/internal_2 lockout on a snapshot-less reconstruct. Options: (a) a durable per-machine binding seed (out of the portable baseline — but deployment IPs must not enter shared git sources, cf. decision 3); (b) make "a valid current-version snapshot exists" a hard AP-4-cutover precondition. Real ARCH tension (durability vs. no-deployment-IPs-in-git) → Triangle before AP-4. Does not block AP-2 Commit 2 (operational only).
 
 **What comes next:** AP-1 (contract skeleton, no DB writes — risk-free entry), then AP-2 (the one careful AP: capture verbatim → rehearse on a temp DB → snapshot → rebuild → verify).
 
