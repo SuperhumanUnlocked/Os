@@ -6,7 +6,7 @@
 
 ## Premises (read first)
 - **AI-for-AI.** This concept + handoff are written by AI for AI (implementer = Claude Code). Token-efficient, but **extremely precise**: no prose for human auditors, no hedging, every claim actionable or verifiable.
-- **Cold-start contract.** A fresh chat with **zero memory** of the prior analysis/reviews must implement this BL from this document alone — no re-running IST, no re-litigating decisions. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
+- **Cold-start contract.** A fresh chat with **zero memory** of prior analysis/reviews implements this BL from this document alone: do **not** redo broad/conceptual IST or re-litigate §2/§4. **AP-local verification remains required** before edits when it directly guards implementation correctness (e.g. a migration's live capture, a target-function shape) — implement against live code, never against concept text. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
 - **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The commit gate still holds: Golden-Path suite green per AP (coherent change, not half a bridge). If no: state the liveness constraint.}
 - **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have. (Avoid a rigid "not in scope" list; it gets read too strictly.)
 - {**Dependency direction** — only if an inversion/ordering applies: what is decided *here* vs. consumed elsewhere, and the resulting build order.}
@@ -55,7 +55,7 @@
 ---
 
 ## 6. Work Packages
-Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = feature branch. **Penultimate AP = Findings Collector** — triage the sloppiness / architectural issues found during implementation: small fixes done here; large ones integrated into an existing backlog item or opened as a new BL (scope-estimated). **Last AP** = docs + merge. APs must be small enough for 1-2 AI responses (avoid output truncation). An AP is complete only when implemented, committed, and its checks pass. Commit messages: single-line Conventional Commits `type(scope): desc`.
+Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = feature branch. **Penultimate AP = Findings Collector** — triage the sloppiness / architectural issues found during implementation. **Fix here only if** (a) directly caused by this BL, or (b) in a file this BL already touched and smaller than one AP. Anything needing new design, a new cross-domain contract, or more than one AP → backlog (existing item or new BL, scope-estimated). (Matches the master.md closeout ceiling: small orphans yes, new disease no.) **Last AP** = docs + merge. APs must be small enough for 1-2 AI responses (avoid output truncation). An AP is complete only when implemented, committed, and its checks pass. Commit messages: single-line Conventional Commits `type(scope): desc`.
 
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
