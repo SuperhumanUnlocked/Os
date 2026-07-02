@@ -83,6 +83,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -164,6 +165,7 @@ def _format_list_line(client: Client) -> str:
     display = client.display_name if client.display_name else "(empty)"
     return (
         f"{client.client_id} | {client.client_type} "
+        f"| status={client.status} "
         f"| visible={_format_bool(client.visible_in_ui)} "
         f"| read={_format_bool(client.read_auto_approve)} "
         f"write={_format_bool(client.write_auto_approve)} "
@@ -199,10 +201,52 @@ def _format_show_block(client: Client) -> str:
 
 
 def cmd_client_list(args: argparse.Namespace, store: MKStore) -> int:
-    """List all seven slots (or only visible ones with ``--visible-only``)."""
-    clients = store.list_clients(visible_only=args.visible_only)
+    """List clients, optionally filtered by ``--visible-only`` / ``--status``."""
+    clients = store.list_clients(
+        visible_only=args.visible_only, status=args.status
+    )
     for client in clients:
         print(_format_list_line(client))
+    return 0
+
+
+def _parse_bindings(raw: Optional[list[str]]) -> list[BindingSpec]:
+    """Parse repeatable ``--bind kind:value`` args into ``BindingSpec``.
+
+    Splits on the FIRST ``:`` only, so IPv6 values (``ip_allowlist:::1``)
+    survive. ``kind`` must be an active ``BindingKind`` -- reserved crypto
+    kinds raise ``ValueError`` here.
+    """
+    specs: list[BindingSpec] = []
+    for item in raw or []:
+        kind_str, sep, value = item.partition(":")
+        if not sep or not value:
+            raise ValueError(
+                f"malformed --bind {item!r}; expected 'kind:value'"
+            )
+        specs.append(BindingSpec(BindingKind(kind_str), value))
+    return specs
+
+
+def cmd_client_create(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Create a client + its bindings atomically (validation in the store)."""
+    tooling.create_client(
+        args.client_id,
+        ClientKind(args.kind),
+        _parse_bindings(args.bind),
+        display_name=args.display_name,
+        actor=args.actor,
+    )
+    return 0
+
+
+def cmd_client_deactivate(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Soft-delete a client (status -> inactive; internal_0 protected)."""
+    tooling.deactivate_client(args.client_id, actor=args.actor)
     return 0
 
 
@@ -386,17 +430,57 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- client list ------------------------------------------------------
     p_list = client_subs.add_parser(
         "list",
-        help="List all slots (or only visible ones with --visible-only).",
+        help="List clients (filter with --visible-only / --status).",
         description=(
-            "List client slots. Default: all seven. --visible-only "
-            "filters to visible_in_ui = 1."
+            "List clients. Default: all. --visible-only filters to "
+            "visible_in_ui = 1; --status filters by lifecycle status."
         ),
     )
     p_list.add_argument(
         "--visible-only",
         action="store_true",
-        help="Show only slots with visible_in_ui = 1.",
+        help="Show only clients with visible_in_ui = 1.",
     )
+    p_list.add_argument(
+        "--status",
+        choices=["active", "inactive"],
+        default=None,
+        help="Filter by lifecycle status.",
+    )
+
+    # --- client create-client ---------------------------------------------
+    p_create = client_subs.add_parser(
+        "create-client",
+        help="Create a new client + bindings (atomic).",
+        description=(
+            "Create a client row and its client_bindings in one transaction. "
+            "At least one valid --bind is required. binding_kind must be "
+            "ip_allowlist or process_anchor (reserved kinds are refused)."
+        ),
+    )
+    p_create.add_argument("client_id", help="e.g. internal_4 / external_4.")
+    p_create.add_argument(
+        "--kind", required=True, choices=["internal", "external"],
+        help="client_kind (must match the client_id prefix).",
+    )
+    p_create.add_argument(
+        "--bind", action="append", metavar="KIND:VALUE",
+        help="Binding, repeatable for 1:N. e.g. ip_allowlist:127.0.0.1",
+    )
+    p_create.add_argument("--display-name", default=None, help="Optional display name.")
+    _add_actor_arg(p_create)
+
+    # --- client deactivate ------------------------------------------------
+    p_deactivate = client_subs.add_parser(
+        "deactivate",
+        help="Soft-delete a client (status -> inactive).",
+        description=(
+            "Flip status to inactive; the row is never removed. internal_0 "
+            "is protected (self-lockout guard)."
+        ),
+    )
+    p_deactivate.add_argument("client_id", help="Client ID to deactivate.")
+    _add_actor_arg(p_deactivate)
 
     # --- client show ------------------------------------------------------
     p_show = client_subs.add_parser(
@@ -491,7 +575,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_set_authz.add_argument(
         "flag",
         choices=sorted(_AUTHZ_SHORT.keys()),
-        help="Authz flag short name (ollama, worker, governance, registry).",
+        help="Authz flag short name (worker, governance, registry).",
     )
     p_set_authz.add_argument(
         "value",
@@ -593,6 +677,10 @@ def main(
                 db_path,
                 snapshot_hook=make_auto_snapshot_hook("governance", db_path),
             )
+            if args.command == "create-client":
+                return cmd_client_create(args, t)
+            if args.command == "deactivate":
+                return cmd_client_deactivate(args, t)
             if args.command == "set-name":
                 return cmd_client_set_name(args, t)
             if args.command == "set-approval":

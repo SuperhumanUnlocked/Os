@@ -271,9 +271,11 @@ def validate_prefix_matches_kind(
 def is_valid_binding_value(binding_kind: BindingKind, binding_value: str) -> bool:
     """True iff ``binding_value`` is well-formed for ``binding_kind``.
 
-    ip_allowlist  — parses as a bare IP or a CIDR network via stdlib
-                    ``ipaddress`` (v4 or v6). Bare IP is required for the live
-                    ``internal_2`` = ``192.168.50.197`` case.
+    ip_allowlist  — a bare IP (v4/v6) OR a *clean* CIDR network via stdlib
+                    ``ipaddress`` with ``strict=True``: host bits must be zero,
+                    so ``192.168.50.0/24`` is accepted but ``192.168.50.197/24``
+                    is rejected (BL-062 AP-3, §4). Bare IP still required for the
+                    live ``internal_2`` = ``192.168.50.197`` case.
     process_anchor— non-empty, printable non-space ASCII identifier.
     """
     if binding_kind is BindingKind.IP_ALLOWLIST:
@@ -285,9 +287,11 @@ def is_valid_binding_value(binding_kind: BindingKind, binding_value: str) -> boo
 
 
 def _is_ip_or_cidr(value: str) -> bool:
+    """Bare IP via ``ip_address``; CIDR via ``ip_network(strict=True)`` so a
+    network with host bits set (e.g. ``192.168.50.197/24``) is rejected."""
     try:
         if "/" in value:
-            ipaddress.ip_network(value, strict=False)
+            ipaddress.ip_network(value, strict=True)
         else:
             ipaddress.ip_address(value)
         return True

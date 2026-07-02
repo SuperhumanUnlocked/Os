@@ -39,7 +39,6 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.MK.governance.slots import ALL_SLOTS
 from Gepetto.persistence.cli import (
     DbSpec,
     _DEFAULT_DB_REGISTRY,
@@ -321,11 +320,16 @@ class TestGovernanceSeed:
             count = conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
         assert count == 7
 
-    def test_seed_slot_ids_match_ALL_SLOTS(self, seeded_db):
-        """The 7 seeded rows are exactly ``slots.ALL_SLOTS``."""
+    def test_seed_slot_ids_match_bootstrap_seven(self, seeded_db):
+        """The 7 seeded rows are exactly the bootstrap slot set (formerly
+        ``slots.ALL_SLOTS``, retired in BL-062 AP-3)."""
+        expected = {
+            "external_1", "external_2", "external_3",
+            "internal_0", "internal_1", "internal_2", "internal_3",
+        }
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             ids = {r[0] for r in conn.execute("SELECT client_id FROM clients")}
-        assert ids == ALL_SLOTS
+        assert ids == expected
 
     def test_seed_internal_0_is_bootstrap_admin(self, seeded_db):
         """internal_0 carries gov_auth=1, registry_auth=1, worker_auth=1."""

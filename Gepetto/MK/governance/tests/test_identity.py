@@ -247,10 +247,21 @@ def test_ip_allowlist_value_valid(value):
 
 @pytest.mark.parametrize(
     "value",
-    ["not-an-ip", "", "999.1.1.1", "192.168.50.197/999", "hello", "256.256.256.256"],
+    [
+        "not-an-ip", "", "999.1.1.1", "192.168.50.197/999", "hello",
+        "256.256.256.256",
+        # BL-062 AP-3: strict=True rejects CIDRs with host bits set.
+        "192.168.50.197/24", "10.0.0.5/8", "2001:db8::1/32",
+    ],
 )
 def test_ip_allowlist_value_invalid(value):
     assert is_valid_binding_value(BindingKind.IP_ALLOWLIST, value) is False
+
+
+def test_ip_allowlist_clean_cidr_still_valid():
+    # strict=True still accepts networks whose host bits are zero.
+    for value in ("192.168.50.0/24", "10.0.0.0/8", "2001:db8::/32"):
+        assert is_valid_binding_value(BindingKind.IP_ALLOWLIST, value) is True
 
 
 @pytest.mark.parametrize(

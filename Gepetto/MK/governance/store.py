@@ -76,9 +76,10 @@ class MKStore:
         """Return the ``Client`` row for ``client_id`` or ``None`` if absent.
 
         Single SELECT, parameterised query (SQL-injection safe). No
-        slot-ID validation at this layer — an unknown string simply
+        client-ID validation at this layer — an unknown string simply
         returns ``None``. Callers that require validation should use
-        ``Gepetto.MK.governance.slots.is_valid_slot`` explicitly.
+        ``Gepetto.MK.governance.identity.validate_client_id_format`` plus an
+        existence check explicitly.
         """
         with closing(connect_read(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
@@ -88,20 +89,30 @@ class MKStore:
             ).fetchone()
         return _row_to_client(row) if row is not None else None
 
-    def list_clients(self, *, visible_only: bool = False) -> list[Client]:
-        """Return all 7 slots, optionally filtered to ``visible_in_ui = 1``.
+    def list_clients(
+        self, *, visible_only: bool = False, status: Optional[str] = None
+    ) -> list[Client]:
+        """Return clients, optionally filtered to ``visible_in_ui = 1`` and/or
+        a lifecycle ``status`` (``'active'`` / ``'inactive'``, BL-062).
 
         Always sorted by ``client_id`` ASC for deterministic iteration.
         Returns a ``list`` (not a generator) so callers may index or
         iterate repeatedly without re-querying.
         """
-        sql = "SELECT * FROM clients"
+        conditions: list[str] = []
+        params: list[object] = []
         if visible_only:
-            sql += " WHERE visible_in_ui = 1"
+            conditions.append("visible_in_ui = 1")
+        if status is not None:
+            conditions.append("status = ?")
+            params.append(status)
+        sql = "SELECT * FROM clients"
+        if conditions:
+            sql += " WHERE " + " AND ".join(conditions)
         sql += " ORDER BY client_id"
         with closing(connect_read(self._db_path)) as conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute(sql).fetchall()
+            rows = conn.execute(sql, tuple(params)).fetchall()
         return [_row_to_client(row) for row in rows]
 
     def list_bindings(

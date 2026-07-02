@@ -53,9 +53,9 @@ External consumers:
 | `internal_2` | internal | yes | worker | (occupant-assigned) |
 | `internal_3` | internal | no | — | reserved |
 
-Slot membership is Python-enforced via `Gepetto.MK.governance.slots.is_valid_slot()`. SQLite cannot ALTER CHECK constraints without table rebuild, so the slot set is a code-level invariant rather than a DB CHECK.
+Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.validate_client_id_format` (`^(internal|external)_[a-z0-9_]+$`, pinned to `client_kind` by a row-level CHECK, migration 006) **plus DB existence** — the former fixed 7-slot whitelist (`slots.is_valid_slot`/`ALL_SLOTS`) is retired. New clients are added via `GovernanceTooling.create_client` (atomic: `clients` row + `client_bindings`); removal is soft-delete only (`deactivate_client` → `status='inactive'`, never row deletion). The 7 rows above are the **bootstrap seed set**, not a hard universe.
 
-`internal_0` is the Bootstrap-Admin slot — it is rejected by `clear_slot` to prevent leaving privileged identity in a half-empty state.
+`internal_0` is the Bootstrap-Admin slot — it is rejected by `clear_slot` and `deactivate_client` (`BOOTSTRAP_PROTECTED`) to prevent a self-lockout of the sole governance+registry singleton.
 
 ---
 
@@ -101,7 +101,7 @@ Single-SELECT per lookup. No caching. Returned dataclasses are immutable snapsho
 
 ## Write Surface (`GovernanceTooling`)
 
-Sole writer for `governance.db`. Every mutation goes through one of these six setters or `clear_slot`:
+Sole writer for `governance.db` (single-writer invariant, KR-15). Every mutation goes through the per-field setters, `clear_slot`, or the BL-062 topology writers `create_client` (atomic row + bindings) / `deactivate_client` (soft-delete):
 
 ```python
 from Gepetto.MK.governance.tooling import GovernanceTooling
