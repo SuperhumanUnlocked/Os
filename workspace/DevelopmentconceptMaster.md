@@ -1,182 +1,96 @@
-# {Phase} — {Title}: Concept
+# {BL-ID} — {Title} — Concept
 
-**Version:** v0.1 (initial draft)  
-**Date:** {YYYY-MM-DD}  
-**Author:** {who wrote the concept}  
-**Review 1:** {Reviewer} — {status: pending / ✅ reviewed}  
-**Review 2:** {Reviewer} — {status: pending / ✅ reviewed}  
-**Implementation:** {who implements}  
-**Testing:** {who tests + where}
+**Version:** v0.1 · **Date:** {YYYY-MM-DD}
+
+> Template for BL development concepts. Concepts are Lifecycle Step-3 chat artifacts (NOT committed to repo until close). Fill the placeholders; delete guidance in `{braces}`. Keep sections in this order — the next chat relies on it.
+
+## Premises (read first)
+- **AI-for-AI.** This concept + handoff are written by AI for AI (implementer = Claude Code). Token-efficient, but **extremely precise**: no prose for human auditors, no hedging, every claim actionable or verifiable.
+- **Cold-start contract.** A fresh chat with **zero memory** of the prior analysis/reviews must implement this BL from this document alone — no re-running IST, no re-litigating decisions. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
+- **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The commit gate still holds: Golden-Path suite green per AP (coherent change, not half a bridge). If no: state the liveness constraint.}
+- **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have. (Avoid a rigid "not in scope" list; it gets read too strictly.)
+- {**Dependency direction** — only if an inversion/ordering applies: what is decided *here* vs. consumed elsewhere, and the resulting build order.}
+
+**Glossary:** S1 = file service (EC). M² = flow/governance router. MK = governance DB/policy. SoT = source of truth. Reviewers = ChatGPT + Gemini. {+ BL-specific terms}
 
 ---
 
 ## 1. Context
+{One paragraph: what triggered this BL, the gap between IST and desired state, what it unblocks. If multi-part, list the sub-goals.}
 
-{Brief summary: What happened before this phase? What triggered this work? Reference predecessor phase if applicable.}
-
-**In Scope:** {What this concept covers}
-
-**Not in Scope:** {Explicit exclusions to prevent scope creep}
+**In scope:** {what this concept covers.} (No rigid "not in scope" block — see the renegotiable-scope premise; genuinely deferred items live in §8.)
 
 ---
 
-## 2. Current State (IST Analysis)
+## 2. IST — frozen ground truth (live-verified {YYYY-MM-DD}; do not re-scan)
+{The live facts the implementation depends on, each with `file:line` or resolved-path evidence. This is the cold-start fact block: complete enough that the next chat never re-runs the IST. Include exact current-state data the implementation must preserve (schema, live rows, config sources, resolved paths). Read-only IST work orders that produced this are named, but their findings are reproduced here — the next chat cannot read those transcripts.}
 
-### 2.1 What Works
-
-{Describe working functionality relevant to this change. Be specific — file names, code paths, behaviors.}
-
-### 2.2 What's Missing / Broken
-
-{The gap between current state and desired state. This is the "why" for the implementation.}
-
-### 2.3 Already Completed (Prerequisites)
-
-{List what was done in previous phases that this concept builds on. Checkmarks for clarity.}
-
-- ✅ {prerequisite 1}
-- ✅ {prerequisite 2}
+- **2.1 {area}** — {behavior + `file:line`}
+- **2.2 {area}** — {gap / defect + evidence}
+- **2.3 {live-state data}** — {schema/rows/config the migration or logic must carry without loss}
 
 ---
 
 ## 3. Design
-
-### 3.1 Approach
-
-{High-level description of the solution. Why this approach over alternatives?}
-
-### 3.2 Key Decisions
-
-{Document important design choices. For each: what was decided, why, what was the alternative.}
-
-### 3.3 Algorithm / Logic (optional)
-
-{Only if the concept involves non-trivial logic: pseudocode, flowcharts, parameter mappings, state machines. Skip this section for simple config changes or one-liner updates.}
+{Approach + key decisions with rationale (what was decided, why, alternative rejected). Any structural backbone/invariants that prevent drift. Contracts/pseudocode only where non-trivial. Behavior/contract level, not identifier-by-identifier.}
 
 ---
 
-## 4. Review Questions
+## 4. Decisions
+{One row per decision + one-line rationale. During review: mark open items `(needs review)` for the reviewers. Once ratified, they carry rationale = closed. The next chat treats this table as "do not reopen absent new info". Explicitly flag the 2-3 decisions most likely to be reopened in error, with why they are deliberate.}
 
-{Open questions for the 6-Eyes review chain. Number them for easy reference in review feedback.}
-
-| # | Topic | Question | Author Recommendation |
-|---|-------|----------|-----------------------|
-| 1 | {area} | {question} | **{recommended option}** — {rationale} |
-| 2 | {area} | {question} | **{recommended option}** — {rationale} |
+| Decision | Rationale |
+|---|---|
+| {decision} | {why; alternative rejected} |
 
 ---
 
-## 5. Affected Files (Inventory)
+## 5. Affected Files
+{Grouped by package. Path + change + repo + est. lines. Include any watch-thresholds that fire during this BL (e.g. surface-split limits) so they are not deferred.}
 
-{Group by topic/package if the concept covers multiple themes.}
-
-### 5.1 {Topic/Package A}
-
-| File | Repo | Change | Est. Lines |
-|------|------|--------|------------|
-| `{path/to/file}` | {Gepetto/spark} | {what changes} | ~{n} |
-
-### 5.2 {Topic/Package B}
-
-| File | Repo | Change | Est. Lines |
-|------|------|--------|------------|
-| `{path/to/file}` | {Gepetto/spark} | {what changes} | ~{n} |
+| File | Repo | Change | ~Lines |
+|------|------|--------|--------|
+| `{path}` | {Gepetto/spark} | {what} | ~{n} |
 
 ---
 
-## 6. Dependencies
+## 6. Work Packages
+Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = feature branch. **Penultimate AP = Findings Collector** — triage the sloppiness / architectural issues found during implementation: small fixes done here; large ones integrated into an existing backlog item or opened as a new BL (scope-estimated). **Last AP** = docs + merge. APs must be small enough for 1-2 AI responses (avoid output truncation). An AP is complete only when implemented, committed, and its checks pass. Commit messages: single-line Conventional Commits `type(scope): desc`.
 
-{Which topics/packages depend on each other? Which are independent? Use a tree or list.}
+| AP | Title | Content | Commit |
+|----|-------|---------|--------|
+| **AP-0** | Branch | `feature/{bl-id}` from `master` | — |
+| **AP-1** | {title} | {what} | `{type}({scope}): {desc}` |
+| ... | | | |
+| **AP-{n-2}** | Live-Smoke | {manual/simulated verification} | — |
+| **AP-{n-1}** | Findings collector | triage findings; small fixes here; large → backlog | `chore({scope}): {bl-id} findings cleanup` |
+| **AP-{n}** | Docs + Merge | master.md + BacklogMaster, `--no-ff` merge, tag | `docs: {bl-id} complete` |
 
-```
-Topic A
-   └── independent of B
-   └── requires: {prerequisite}
-
-Topic B
-   └── independent of A
-   └── requires: {prerequisite}
-```
-
----
-
-## 7. Risks & Mitigations
-
-{Max 5 entries. Only concept-specific risks — no generic items like "regression possible". Anything that always applies belongs in system knowledge, not here.}
-
-| Risk | Impact | Mitigation |
-|------|--------|------------|
-| {what could go wrong} | {consequence} | {how we handle it} |
+{For any AP with a non-trivial procedure (e.g. a DB migration), add a fenced detail block below the table — the exact ordered steps, capture/rehearse/verify, and the one load-bearing acceptance criterion.}
 
 ---
 
-## 8. Fallback Scenarios
-
-{What if the implementation fails or testing reveals problems? Define rollback paths.}
-
-| Scenario | Action |
-|----------|--------|
-| {failure mode A} | {rollback/alternative} |
-| {failure mode B} | {rollback/alternative} |
+## 7. Testing
+**Golden-Path suite** (commit gate per AP): {full suite command; note stale-basetemp cleanup if applicable.}
+**Automated / simulated tests:** {new tests + the failure enums / paths they assert.}
+**Manual verification:** {what to run and from which host — e.g. drive Spark ops from ProArt (the control host); optional direct Spark calls to inspect router responses when an edge needs confirming.}
 
 ---
 
-## 9. Work Packages
-
-Each AP is a self-contained unit of work. A chat can be interrupted after any completed AP.
-AP-0 is always the feature branch. AP-last is always docs + merge.
-APs must be granular enough to be implemented in 1–2 AI responses to avoid token output truncation.
-An AP is complete only when code is implemented, committed, and passes its defined checks.
-
-| AP | Title | Content | Depends on | Commit |
-|----|-------|---------|-----------|--------|
-| **AP-0** | Feature Branch | `feature/wp-{id}` from `master` | — | — |
-| **AP-1** | {title} | {what} | AP-0 | `{type}({scope}): {desc}` |
-| **AP-2** | {title} | {what} | AP-1 | `{type}({scope}): {desc}` |
-| ... | | | | |
-| **AP-N** | E2E Smoke Test | Manual on target environment | AP-1..N-1 | — |
-| **AP-N+1** | Docs + Merge | master.md + Strategic Plan, merge, tag | AP-N | `docs: WP {id} complete` |
+## 8. Deferred (renegotiable, not hard exclusions)
+{Items intentionally outside the current cut + the concrete trigger that would reopen each.}
 
 ---
 
-## 10. Testing Checklist
+## 9. Handoff (cold-start contract — the next chat resumes from here)
+- **Status:** {approved by whom / open review items}. Blockers for the next AP: {none / list}.
+- **What is decided (do not reopen):** §4. Flag the 2-3 decisions most likely to be reopened in error + why each is deliberate.
+- **What is frozen ground truth (do not re-scan):** §2. Name the read-only IST work orders already run.
+- **What is open:** {blocking vs. non-blocking; the easy-to-forget acceptance criteria}.
+- **What comes next:** {next AP + the one careful AP, if any}.
+- **Sequencing:** {AP build order; per-AP Golden-Path gate; Mirko runs git / pytest / smoke}.
+- **Baseline:** tests {count} ({after which BL}); branch `{branch}` → cut `feature/{bl-id}`.
+- **Reference files:** this concept; `workspace/master.md` §{x}; `workspace/BacklogMaster.md` {card}; downstream cards {list}.
 
-### Manual Testing (Spark)
-
-{Use `--rm -it` for interactive testing, `-d` without `--rm` for production scripts (agent post-mortem).}
-
-| # | Test | Expected Result | Actual | Status |
-|---|------|-----------------|--------|--------|
-| 1 | {what to test} | {expected} | | ⬜ |
-| 2 | {what to test} | {expected} | | ⬜ |
-
-### Verification Commands
-
-```bash
-# {describe what this checks}
-{command}
-```
-
----
-
-## 11. Handoff
-
-The handoff is the contract between the current chat and the next chat.
-It MUST contain:
-
-1. **What was built** — Key results, architectural decisions, changed files
-2. **What is open** — Cleanup, tech debt, open questions
-3. **What comes next** — Next WP, prerequisites, scope, open analysis questions
-4. **Relevant files** — Grouped by topic (concept docs + code files)
-5. **Test baseline** — Current test count, branch, tag
-
-### Breakout Sessions
-
-If an AP is blocked by a side question that requires its own analysis cycle
-(IST → Concept → Review → Execute), open a breakout session:
-
-- Naming: Parent WP + `x` suffix (3.3ax, 3.3bx, 3.4x)
-- Separate chat, own concept document
-- Results flow back via handoff to the parent WP chat
-- Breakout uses parent feature branch (no separate branch)
-- A breakout is closed only when its result is integrated back into the parent WP and confirmed by handoff
+### Breakout sessions
+If an AP is blocked by a side question that needs its own cycle (IST → Concept → Review → Execute): open a breakout — naming = parent + `x` suffix (e.g. `{bl-id}x`); separate chat + own concept doc; results flow back via handoff; uses the parent feature branch (no separate branch); closed only when its result is integrated back into the parent and confirmed by handoff.
