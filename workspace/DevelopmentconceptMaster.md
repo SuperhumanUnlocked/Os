@@ -7,6 +7,7 @@
 ## Premises (read first)
 - **AI-for-AI.** This concept + handoff are written by AI for AI (implementer = Claude Code). Token-efficient, but **extremely precise**: no prose for human auditors, no hedging, every claim actionable or verifiable.
 - **Delegation model.** The Desktop chat is PM / architect / reviewer; it does **not** implement APs itself (except trivial edits — ≤30 LOC / one function / a clear pattern, per master.md §Roles). Every implementation AP is delegated to **Claude Code** (Executor — faster and more precise at code) via a **Work Order** (§10). The chat authors the WO, reviews the returned diff, and gates the commit.
+- **Artifact lifecycle.** The concept lives as an **editable chat `.md` artifact** and is **persisted to `workspace/` only after final Triangle approval + all open questions closed** (its §9 Handoff section persists with it). **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only — never written to the repo** (they exist to be copied). The persisted concept's §9 is the sole exception; a free-standing handoff document is not persisted.
 - **Cold-start contract.** A fresh chat with **zero memory** of prior analysis/reviews implements this BL from this document alone: do **not** redo broad/conceptual IST or re-litigate §2/§4. **AP-local verification remains required** before edits when it directly guards implementation correctness (e.g. a migration's live capture, a target-function shape) — implement against live code, never against concept text. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
 - **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The commit gate still holds: Golden-Path suite green per AP (coherent change, not half a bridge). If no: state the liveness constraint.}
 - **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have. (Avoid a rigid "not in scope" list; it gets read too strictly.)
@@ -99,7 +100,7 @@ If an AP is blocked by a side question that needs its own cycle (IST → Concept
 ---
 
 ## 10. Work Orders (chat → Claude Code)
-One WO per implementation AP (AP-0 branch and pure git/doc steps: the chat does them directly, no WO). The WO is authored by the chat, run by Claude Code, its diff reviewed by the chat.
+One WO per implementation AP (AP-0 branch and pure git/doc steps: the chat does them directly, no WO). The WO is authored by the chat, run by Claude Code, its diff reviewed by the chat. **A WO lives only as a chat `.md` artifact (to be copied) — never written to the repo.**
 
 - **Hard limit: ≤ 5 KiB** (Claude Code terminal cap). Over budget → split the AP, don't shrink precision.
 - **Reference, don't restate.** Point to the concept by §-anchor (§2 IST, §3 design, the AP row) — never re-explain concept semantics in the WO.
