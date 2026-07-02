@@ -736,7 +736,7 @@ class MCPAdapter:
 
     def _handle_read_multi_full(self, paths: list[str]) -> dict:
         """Whole-file multi-read: fail-fast batch pre-flight, then read each
-        file whole. A batch-ceiling / allow_full_file rejection is atomic (the
+        file whole. A batch-ceiling rejection is atomic (the
         whole call); a single missing/denied file stays a per-file failure in
         the relational shape (distinct from the batch rejection)."""
         pre = self.router.preflight_whole_read_multi(self.client_id, paths)
