@@ -59,6 +59,8 @@
 ## 6. Work Packages
 Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = feature branch. **Penultimate AP = Findings Collector** — triage the sloppiness / architectural issues found during implementation. **Fix here only if** (a) directly caused by this BL, or (b) in a file this BL already touched and smaller than one AP. Anything needing new design, a new cross-domain contract, or more than one AP → backlog (existing item or new BL, scope-estimated). (Matches the master.md closeout ceiling: small orphans yes, new disease no.) **Last AP** = docs + merge. APs must be small enough for 1-2 AI responses (avoid output truncation). An AP is complete only when implemented, committed, and its checks pass. Commit messages: single-line Conventional Commits `type(scope): desc`.
 
+**Definition of done (per AP → BL):** **no dead code** — code a change replaces is deleted in the *same* commit, never deferred to the collector; **comments AI-optimized** per master.md §Comment Rule — keep only what the code can't show (a *why*, a non-obvious consequence, a cross-module flow, a warning) or fast orientation; cut restatement, provenance/history, risk-theater; a comment must earn its token + drift cost. The BL ends with neither dead code nor decorative comments in the code it touched. (Codebase-wide comment sweeps are a separate project — `Comment_Cleanup.md` — not per-BL work.)
+
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
 | **AP-0** | Branch | `feature/{bl-id}` from `master` | — |
