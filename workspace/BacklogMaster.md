@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-084  
+**Last assigned BL-ID:** BL-087  
 
 
 
@@ -135,6 +135,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
+| BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
+| BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
 
 ### Cluster G — Research & Spikes
 
@@ -591,3 +593,30 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** the technical form (`.exe` vs. hardened script vs. shim) is a genuine design choice for Triangle; the operator has stated the *goal* (`Gepetto.exe`, starts everywhere) but not fixed the *means*.
 - **Not in scope:** multi-device-aware start / device identity / per-device orchestration (→ BL-036 Stufe 3); dependency lock workflow (BL-081).
 - **Cross-link:** **BL-036** (Stufe 3 hard-depends on this bootstrapper); **BL-062 AP-3.5d** (the launcher bug that triggered this BL); **BL-081** (dependency lock — adjacent infra hygiene).
+
+---
+
+### BL-086 — Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
+
+- **Genesis / trigger (2026-07-03):** Surfaced during BL-062 AP-5. The `GovernanceWrapper` DTO typed the field *list* (SSoT via `field_names()`), but the field *values* — `approval_mode`, `approval_outcome`, `requested_path_kind` — stayed `Optional[str]` because no enums exist for them today and enumizing balloons across ~10 bare-string construction sites in `access_service.py` (`approval_mode="none"`, `approval_outcome="denied"`, …) plus downstream string comparisons. Deliberately deferred out of AP-5 (the typed field-list was the core gain); this is the remaining half.
+- **Goal:** enumize the three governance value-sets so the DTO is typed end-to-end (values, not just field names) — the §0 "no stringly-typed" discipline applied to the last governance-vocabulary holdout.
+- **Scope:** define enums for the three value-sets (membership from a quick IST of the live strings); migrate `access_service.py` construction sites + downstream comparisons; DTO consumes the enums.
+- **Dependencies:** builds on BL-062's `GovernanceWrapper` DTO (done). No hard deps.
+- **Affected (preliminary):** `EC/contracts/governance_diagnostics.py` (DTO field types), `EC/file_service/access_service.py` (`AccessDecision` construction), downstream comparison sites.
+- **Why IDEA:** mechanical but multi-site + downstream comparisons (>1 AP, so not a BL-062 AP-7 closeout item); exact enum membership needs a short IST of the live string values.
+
+---
+
+### BL-087 — ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store)
+
+**Type:** `NEW` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
+
+- **Genesis / trigger (2026-07-03):** Operator-planned next major step after BL-062. Adding ChatGPT Desktop as a second external client (Queen) requires **separating the MCP adapter from the tools** and opening a **Tool Capability Store**, so the current `claude_desktop` adapter stays Claude-specific and tools are shared across clients.
+- **Goal:** integrate ChatGPT Desktop over an MCP/HTTP tunnel as a governed external client, on the identity/topology foundation BL-062 established.
+- **Andock (BL-062 AP-4, load-bearing):** AP-4 currently makes **external-over-HTTP → denied** (externals reach S1 via MCP-stdio today, IP-less/spawn-anchored). A real network-external over a tunnel re-activates the **HTTP path** — Layer-1 `ip_allowlist` pre-filter + Layer-2 `validate_client_id_for_ip` + the `process_anchor` check. This BL must re-open that denial and define the HTTP-external auth path (IP **and** anchor). `client_kind=external` + the `process_anchor` model from BL-062 are the foundation; do not re-solve identity here — consume it.
+- **Scope:** adapter/tool split; Tool Capability Store; the HTTP-tunnel transport; the external-over-HTTP auth path (re-open the AP-4 denial).
+- **Dependencies:** builds on **BL-062** (identity/topology, `process_anchor`, the two-gate resolver). Soft-touches the durable value channel (BL-062 AP-3.5) for the new external's binding.
+- **Affected (preliminary):** `EC/file_service/adapters/` (adapter/tool split), a new capability-store module, `http_common.py`/`http_adapter.py` (re-open external HTTP auth), governance provisioning for the new external client.
+- **Why IDEA:** strategic + multi-part; the architecture (adapter/tool split + capability store + tunnel transport) is an open design for Triangle.
