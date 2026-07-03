@@ -549,8 +549,17 @@ class GovernancePanel {
         const readChecked = client.read_auto_approve ? 'checked' : '';
         const writeChecked = client.write_auto_approve ? 'checked' : '';
         const displayName = client.display_name || client.client_id;
-        const wsRoot = client.workspace_root || '(not set)';
-        
+        // Warn on an empty/null/whitespace workspace_root (BL-062 AP-3.5e / §7):
+        // the DB is the SoT; the UI must make a lost/unset root VISIBLE, never
+        // silently wrong. Keys on workspace_root emptiness ONLY — NOT is_bound,
+        // which derives from display_name (a different concept, IST F2.3).
+        const wsRootEmpty = !client.workspace_root ||
+                            !String(client.workspace_root).trim();
+        const wsRoot = wsRootEmpty ? '(not set)' : client.workspace_root;
+        const wsRootWarning = wsRootEmpty
+          ? '<span class="el-badge el-badge-degraded" title="No workspace_root set - this client has no filesystem boundary; file access is denied until one is configured.">&#9888; No root</span>'
+          : '';
+
         html += `
           <tr>
             <td>
@@ -575,6 +584,7 @@ class GovernancePanel {
             </td>
             <td class="workspace-root-cell">
               <code class="workspace-root-value">${this.escapeHtml(wsRoot)}</code>
+              ${wsRootWarning}
               <button class="btn-change-root"
                       data-client-id="${this.escapeHtml(client.client_id)}"
                       data-current-root="${this.escapeHtml(client.workspace_root || '')}">Change…</button>
