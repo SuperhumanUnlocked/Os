@@ -67,7 +67,7 @@ sys.path.insert(0, r'$Root')
 from config.loader import load_config, spark_defaulted_warning
 cfg = load_config()
 warn = spark_defaulted_warning()
-print(json.dumps({"config": cfg, "spark_defaulted_warning": warn}))
+print(json.dumps({'config': cfg, 'spark_defaulted_warning': warn}))
 "@ 2>&1
 
 if ($LASTEXITCODE -ne 0) {
