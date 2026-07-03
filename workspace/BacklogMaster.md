@@ -134,6 +134,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
+| BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 
 ### Cluster G — Research & Spikes
 
@@ -227,6 +228,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Konkreter Sub-AP-Schnitt entsteht aus Triangle-Review-Ergebnissen
   - ProArt-Hardware-Spezifika sind heute nicht eindeutig dokumentiert (ARM64-Agent-Build, Profile-Template-Format für GB10)
 - **Dependencies:**
+  - **BL-085 (Gepetto Bootstrapper) fully merged — HARD (2026-07-03):** BL-036's multi-device start (Stufe 3: device identity, per-device service sets, health-check on start, clean shutdown) builds ON TOP of BL-085's engine-independent single-device bootstrapper (Stufe 2). BL-085 is executed as the **precursor** so the robust-start problem is solved once, single-device, before multi-device layers on it — this deliberately removes the start-robustness complexity from BL-036's scope. A multi-device start that isn't even engine-robust single-device would be building on sand. Do NOT re-solve start robustness inside BL-036; consume BL-085's bootstrapper and extend it with device-awareness.
   - **BL-051 fully merged** (Pflicht): AP-10.5c Frontend muss Multi-Client-strukturiert ready sein, AP-11/AP-12 Cleanup muss durch sein. Ohne BL-051-Closure wird Backend-Refactor in BL-036 von altem Code-Ballast belastet.
   - **BL-062 liefert den Identitäts-/Topologie-Vertrag (Dependency-Inversion 2026-07-01):** BL-036 erbt die in BL-062 (Sub-Goal I/II) entschiedenen Multi-Device-Premissen (Identitäts-Granularität, Maschinen-Bindung, Provisioning-Pfad) statt sie selbst zu designen. Damit schrumpft BL-036 vom ARCH-Problem auf einen Deployment/Runtime-Refactor; BL-036s Zweit-Device-Smoke validiert dann den BL-062-Vertrag. Nicht Pflicht-Vorbedingung, aber BL-062-first ist die saubere Reihenfolge.
   - **BL-058 NICHT Pflicht aber synergetisch:** F3-MCP-Adapter-S1-Routing-Erzwingung wird in BL-058 adressiert. Wenn BL-058 vor BL-036 läuft, ist die Sicherheits-Architektur sauber. Wenn BL-036 zuerst, muss F3 separat verifiziert werden.
@@ -566,3 +568,26 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** the two-endpoint governance model + atomicity/overwrite policy are genuinely concept-level (novel shape); needs a Triangle-reviewed concept before implementation.
 - **Not in scope:** contract / renderer / bounds (BL-069); single-path command completeness (BL-082); transport alternatives (BL-028).
 - **Cross-link:** **BL-082** (parent — the completeness BL that deferred this); **BL-069** (contract foundation); **BL-062** (access model, if destination governance reshapes).
+
+---
+
+### BL-085 — Gepetto Bootstrapper (robust engine-independent start)
+
+**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
+
+- **Genesis / trigger (2026-07-03):** During BL-062 AP-3.5d, a new inline-Python block in `Start_Gepetto_Workbench.ps1` broke the operator's desktop launcher — it ran under PowerShell 7 (terminal) but crashed under Windows PowerShell 5.1 (`v1.0\powershell.exe`, the shortcut's engine): the here-string's double-quoted Python dict keys were stripped when passed to `python -c`, yielding `NameError: name 'config' is not defined`. Fixed by single-quoting the keys. The bug is a symptom, not the disease: today's start is a **fragility chain** — `.ps1` + inline-Python here-strings + engine-dependent quoting + `-ExecutionPolicy Bypass` + a hand-maintained desktop shortcut — with no test that exercises the *productive* engine (pytest is blind to `.ps1`; reviews tested PS7, the shortcut runs 5.1). "green under the terminal engine, broken under the productive engine" is the `.ps1` analogue of the "catalog-alone = green tests, broken live" lesson.
+- **Goal:** A robust, engine-independent entry point for starting Gepetto — one launch that behaves identically regardless of PowerShell version, execution policy, shell quoting, or a manually-edited shortcut. The operator-stated end state is a **`Gepetto.exe`** (double-click, starts everywhere cleanly), but the exact technical form is open (see below).
+- **Scope (Stufe 2 — the precursor; Stufe 3 lives in BL-036):** replace the PowerShell start-chain fragility with a single deterministic bootstrapper that finds the venv, loads+merges config, exports the needed ENV, and starts the services. Single-device only. Multi-device-aware start (device identity, per-device service sets, health-check, clean shutdown) is **Stufe 3 → BL-036**, which hard-depends on this BL.
+- **Open form / discussion points (IDEA — illustrative, for Triangle with ChatGPT + Gemini; not decisions):**
+  - **`.exe` via PyInstaller** around a Python start module — self-contained, no PowerShell dependency, but adds a build/packaging step and a binary to ship + AV-false-positive risk.
+  - **Hardened `.ps1` + tested shortcut template** (Stufe 1 fallback) — smallest change, keeps everything PowerShell, but stays engine-sensitive and shortcut-dependent; arguably insufficient for the operator's "starts everywhere" goal.
+  - **Python launcher script invoked via a thin stable shim** (e.g. a `.cmd` that resolves `pwsh`/`python` by name, not absolute path) — survives updates, no build step, but still a script not a binary.
+  - **Cross-engine test harness:** whatever the form, a check that exercises the *productive* launch path (not just the dev terminal) — the missing safety net that let this bug through.
+  - **Config/ENV surface:** the bootstrapper subsumes the `load_config` + `spark_defaulted_warning` + ENV-export logic currently inline in the `.ps1`; where that logic lives (shared Python entrypoint consumed by both launcher and services?) is a design question.
+  - **Idempotent / already-running detection**, port-in-use handling, and browser-open behavior — currently scattered in the `.ps1`.
+- **Acceptance (preliminary):** (a) a single documented launch that starts Gepetto identically under PS 5.1, PS 7, and (if `.exe`) with no PowerShell at all; (b) no reliance on a hand-edited absolute-path shortcut; (c) a test/check that exercises the productive launch path; (d) the fragility sources above are eliminated, not merely worked around.
+- **Dependencies:** none hard. Soft: `config/loader.py` (the merge logic it wraps). **BL-036 hard-depends on this** (Stufe 3 builds on Stufe 2).
+- **Affected (preliminary):** `Gepetto/Start_Gepetto_Workbench.ps1`, `Gepetto/setup.ps1`, `Gepetto/config/loader.py` (if the entry logic moves to a shared Python module), packaging config (if `.exe`), `master.md` §3 (start/Golden-Path docs).
+- **Why IDEA:** the technical form (`.exe` vs. hardened script vs. shim) is a genuine design choice for Triangle; the operator has stated the *goal* (`Gepetto.exe`, starts everywhere) but not fixed the *means*.
+- **Not in scope:** multi-device-aware start / device identity / per-device orchestration (→ BL-036 Stufe 3); dependency lock workflow (BL-081).
+- **Cross-link:** **BL-036** (Stufe 3 hard-depends on this bootstrapper); **BL-062 AP-3.5d** (the launcher bug that triggered this BL); **BL-081** (dependency lock — adjacent infra hygiene).
