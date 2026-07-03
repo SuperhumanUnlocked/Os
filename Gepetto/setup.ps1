@@ -683,8 +683,11 @@ if (Test-Path $LocalTopology) {
 } elseif (Test-Path $TemplateTopology) {
     Copy-Item $TemplateTopology $LocalTopology
     Write-Host "  [OK] client_topology.local.json created from template." -ForegroundColor Green
-    Write-Host "       Edit to declare this machine's active clients and bindings." -ForegroundColor Gray
-    Write-Log "client_topology.local.json created from template"
+    Write-Host "  [WARN] LOCAL_TOPOLOGY_TEMPLATE_ONLY: bootstrap-only (internal_0 loopback)." -ForegroundColor Yellow
+    Write-Host "         Edit to declare this machine's active clients + bindings, then run:" -ForegroundColor Gray
+    Write-Host "         python -m Gepetto.MK.governance apply-topology" -ForegroundColor Gray
+    Write-Log "client_topology.local.json created from template (LOCAL_TOPOLOGY_TEMPLATE_ONLY)"
+    $script:Warns += "client_topology.local.json is template-only (LOCAL_TOPOLOGY_TEMPLATE_ONLY)"
 } else {
     Write-Host "  [WARN] Template not found: $TemplateTopology" -ForegroundColor Yellow
     Write-Log "WARN: client_topology.local.template.json not found"

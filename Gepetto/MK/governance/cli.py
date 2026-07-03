@@ -38,6 +38,8 @@ Subcommands:
 
   inspect-schema      [--table NAME]
 
+  apply-topology      [--check] [--topology-path P] [--manifest-path P] [--actor NAME]
+
 Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
 
 Design decisions mirrored from ``persistence/cli.py`` (unless noted):
@@ -83,10 +85,19 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.MK.governance.authz_manifest import DEFAULT_MANIFEST_PATH
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.MK.governance.topology_apply import (
+    TEMPLATE_ONLY_MARKER,
+    load_and_apply_topology,
+)
+from Gepetto.MK.governance.topology_local import (
+    DEFAULT_TOPOLOGY_PATH,
+    load_client_topology,
+)
 from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 # Resolution: cli.py sits at <repo>/Gepetto/MK/governance/cli.py.
@@ -388,6 +399,68 @@ def cmd_inspect_schema(
     return 0
 
 
+def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
+    """Provision governance.db from ``client_topology.local.json`` (stages 2+3).
+
+    BL-062 AP-3.5c. Default: apply topology (create/replace bindings +
+    workspace_root) then the authz manifest (sole grant step), surfacing
+    created/replaced clients, authz warnings, the ``LOCAL_TOPOLOGY_TEMPLATE_ONLY``
+    marker when the live file is absent, and an operator warning if
+    ``internal_2`` is missing before the registry-import step.
+
+    ``--check`` is read-only: it shows the marker + declared roster and applies
+    nothing (a passive governance-CLI status surface for the marker).
+    """
+    topology_path = (
+        Path(args.topology_path) if args.topology_path else DEFAULT_TOPOLOGY_PATH
+    )
+    manifest_path = (
+        Path(args.manifest_path) if args.manifest_path else DEFAULT_MANIFEST_PATH
+    )
+
+    if args.check:
+        topo = load_client_topology(topology_path)
+        print(f"topology source: {topo.source_path}")
+        if topo.template_only:
+            print(
+                f"[{TEMPLATE_ONLY_MARKER}] live topology file absent; showing "
+                f"bootstrap-only template. Provision {topology_path} to declare "
+                f"this machine's active roster."
+            )
+        clients = ", ".join(c.client_id for c in topo.clients) or "(none)"
+        print(f"declared clients: {clients}")
+        return 0
+
+    report = load_and_apply_topology(
+        db_path=db_path,
+        topology_path=topology_path,
+        manifest_path=manifest_path,
+        actor=args.actor,
+        snapshot_hook=make_auto_snapshot_hook("governance", db_path),
+    )
+    print(f"topology source: {report.source_path}")
+    if report.template_only:
+        print(
+            f"[{TEMPLATE_ONLY_MARKER}] live topology file absent; applied "
+            f"bootstrap-only template. Provision {topology_path} to declare "
+            f"this machine's active roster."
+        )
+    print(f"created:  {', '.join(report.created) or '(none)'}")
+    print(f"replaced: {', '.join(report.replaced) or '(none)'}")
+    print(
+        f"workspace_root set: "
+        f"{', '.join(report.workspace_roots_set) or '(none)'}"
+    )
+    for w in report.authz_warnings:
+        print(f"authz warning: {w}")
+    if not report.internal_2_present:
+        print(
+            "[WARN] internal_2 absent after apply -- the registry baseline "
+            "import (recovery step 4) will FK-fail until it is provisioned."
+        )
+    return 0
+
+
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -619,6 +692,46 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Table to inspect (default: clients).",
     )
 
+    # ----------------------------------------------------------------------
+    # Top-level: apply-topology (BL-062 AP-3.5c) — no sub-subcommands
+    # ----------------------------------------------------------------------
+    p_apply = group_subs.add_parser(
+        "apply-topology",
+        help=(
+            "Provision governance.db from client_topology.local.json "
+            "(stages 2+3 of the recovery chain)."
+        ),
+        description=(
+            "Apply the machine-local topology (create missing clients, replace "
+            "existing bindings, set workspace_root) then the authz manifest "
+            "(the sole grant step). Missing live file falls back to the "
+            "bootstrap-only template and prints LOCAL_TOPOLOGY_TEMPLATE_ONLY. "
+            "Does NOT run seed (stage 1) or the registry import (stage 4). "
+            "Use --check for a read-only marker/roster view."
+        ),
+    )
+    p_apply.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only: show the template-only marker + declared roster; "
+             "apply nothing.",
+    )
+    p_apply.add_argument(
+        "--topology-path",
+        default=None,
+        metavar="PATH",
+        help="Path to client_topology.local.json (default: "
+             "<module>/config/client_topology.local.json).",
+    )
+    p_apply.add_argument(
+        "--manifest-path",
+        default=None,
+        metavar="PATH",
+        help="Path to authz_manifest.json (default: "
+             "<module>/authz_manifest.json).",
+    )
+    _add_actor_arg(p_apply)
+
     return parser
 
 
@@ -664,6 +777,12 @@ def main(
             # db_path so the test/DI surface stays consistent with
             # other commands.
             return cmd_inspect_schema(args, db_path)
+
+        if args.group == "apply-topology":
+            # apply-topology builds its own store/tooling from db_path
+            # (via load_and_apply_topology) — like inspect-schema it does
+            # not use the injected DI handles.
+            return cmd_apply_topology(args, db_path)
 
         # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:

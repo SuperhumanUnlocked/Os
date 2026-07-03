@@ -263,6 +263,23 @@ From `D:\Lab`; prefix `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence`
 
 **Two nets:** snapshots = latest live state (local, gitignored, lost with the disk); baselines = curated, git-tracked, survive disk loss (only as current as the last `export-baseline`). **Per-DB:** `registry` snapshot+seed; `governance` snapshot-only; `access` identity-only (transient state → re-create empty via `migrate up`).
 
+**No snapshot? Reconstruct from git-tracked sources** via **Golden Path: Database Reconstruction** below — the canonical `migrate → seed → apply-topology → registry-import` chain (BL-062 AP-3.5).
+
+### Golden Path: Database Reconstruction (governance, from scratch)
+
+Rebuild `governance.db` from git-durable sources when no snapshot exists (fresh clone, disk loss). Run from `D:\Lab` with `$env:PYTHONPATH = "D:\Lab"`. The order is **FK-critical**: the registry import (step 4) binds to `internal_2`, which the topology apply (step 3) provisions.
+
+| # | Step | Command |
+|---|------|---------|
+| 1 | Migrate schema | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence migrate up --db governance` |
+| 2 | Seed bootstrap (`internal_0`) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence seed --db governance` |
+| 3 | Apply topology (`internal_2` + bindings + `workspace_root` + authz) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance apply-topology` |
+| 4 | Registry baseline import (FK to `internal_2` now satisfied) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry` |
+
+- **Step 3** reads `Gepetto/MK/governance/config/client_topology.local.json` (machine-local, gitignored). If absent it falls back to the bootstrap-only template and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY` — provision that file to restore the full active roster. `apply-topology` owns stages 2+3 only; it never runs steps 1 or 4. `apply-topology --check` shows the marker + declared roster read-only.
+- **Step 4** the operator command is `recover --db registry`; the baseline import itself lives at `Gepetto/persistence/cli.py:731` (`_registry_seed_restore` → `EC.registry.cli.restore_baseline_into`, importing `EC/registry/seeds/registry_baseline.json`). Registry has its own `migrate up --db registry` if the DB is not yet at schema.
+- **`internal_2` requiredness (intended warning-then-fatal):** the authz manifest treats `internal_2` as **optional** — a missing `internal_2` is a **warning** at step 3 (`[WARN] internal_2 absent`). The registry import **hard-requires** it — a missing `internal_2` is a **fatal** FK failure at step 4. Run step 3 to completion and heed its warning before step 4; this is fail-loud, not a contradiction.
+
 ### Golden Path: Run Tests
 
 ```powershell
