@@ -169,6 +169,16 @@ bug (`001:37` gives `internal_2 governance=1`) is **an R2.3 violation, not cosme
 manifest neutralizes it on any from-scratch reseed. Live DB confirmed clean
 (`worker=1, gov=0, reg=0`), so this is a durability guarantee, not an active live fix.
 
+**`internal_0` worker flag (AP-3.5c IST, verified vs. live code):** the shipped manifest sets
+`internal_0 worker:false`, but the live `internal_0` currently carries `worker_authorized=1`.
+The first live `apply-topology` run strips it to `0` (gov/reg preserved) — the intended R2.3
+correction (operator/bootstrap slot ≠ worker), idempotent thereafter. Verified NOT load-bearing:
+the `worker_authorized` gate is capability-based with no hardcoded id (`http_common.py:367`);
+the worker-self routes (`/ops/pending/{id}`, `/ops/sessions/self/poll`) are served by the
+worker bee = `internal_2`, not `internal_0`; the UI never calls `self/poll` and reads pending
+via the governance path (which `internal_0` holds). Safe to apply live; a UI smoke after the
+first run is the belt-and-suspenders check for an authz change on the operator slot.
+
 **Lifecycle (R1.4.4):** Productive — consumed by the apply step.
 
 ---
@@ -234,7 +244,7 @@ retired in the same commit its replacement lands.
 
 New post-seed provisioning step, structurally like the `runtime.local.json` merge but for
 governance. Reads `client_topology.local.json`, and per declared client:
-- client missing → `create_client(id, kind, bindings)`;
+- client missing → `create_client(id, kind, bindings)` + `set_workspace_root` when the file's value is non-null (AP-3.5c correctness: a from-scratch-created client with `workspace_root=NULL` is rejected by S1, defeating the reconstruct; null = leave runtime SoT untouched, E7);
 - client exists → `replace_active_client_bindings` + `set_workspace_root`;
 - then apply the authz manifest via `set_authz_flag`; never raw INSERT.
 
@@ -306,7 +316,7 @@ Fresh clone with no `client_topology.local.json`:
 **The warning must be multi-surface (not a one-shot setup echo):**
 - `setup.ps1` emits a clear warning when template-fallback fires.
 - the apply step emits a clear warning.
-- `governance status` / CLI shows a `LOCAL_TOPOLOGY_TEMPLATE_ONLY` marker.
+- `apply-topology --check` (read-only) shows a `LOCAL_TOPOLOGY_TEMPLATE_ONLY` marker; the mutating run shows it too. (AP-3.5c: there is no standalone `governance status` verb — `status` lives on the persistence CLI, a fenced domain — so the passive `--check` flag realizes the third surface without a cross-domain edit.)
 - *(Deferred, `NEEDS-EPOPTIS-CONTRACT`:* a health/status degraded flag — crosses into the S1
   health surface, different component. Andock note, not built here.)*
 
