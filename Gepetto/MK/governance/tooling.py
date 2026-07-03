@@ -64,6 +64,7 @@ threads.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 from contextlib import closing
 from pathlib import Path
@@ -72,6 +73,7 @@ from typing import Callable, Optional, Sequence
 from Gepetto.persistence._db import connect_read, connect_write
 
 from .identity import (
+    BindingKind,
     BindingSpec,
     ClientKind,
     IdentityFailure,
@@ -104,6 +106,23 @@ _AUTHZ_FLAGS: frozenset[str] = frozenset({
     "governance_authorized",
     "registry_authorized",
 })
+
+
+def _is_loopback_binding_value(binding_value: str) -> bool:
+    """True iff ``binding_value`` is a loopback IP or a loopback network.
+
+    Guards the ``internal_0`` bootstrap slot: its loopback binding (127.0.0.1
+    / ::1) is the operator's own path into governance and must survive any
+    binding replacement (self-lockout guard, mirrors ``deactivate_client``'s
+    ``internal_0`` protection). CIDR values are matched non-strictly so a host
+    address written as ``127.0.0.1/32`` is still recognised as loopback.
+    """
+    try:
+        if "/" in binding_value:
+            return ipaddress.ip_network(binding_value, strict=False).is_loopback
+        return ipaddress.ip_address(binding_value).is_loopback
+    except ValueError:
+        return False
 
 
 class GovernanceTooling:
@@ -515,6 +534,106 @@ class GovernanceTooling:
             operation="deactivate_client",
         )
 
+    def replace_active_client_bindings(
+        self,
+        client_id: str,
+        bindings: Sequence[BindingSpec],
+        *,
+        actor: str,
+    ) -> None:
+        """Replace an existing client's bindings with ``bindings`` (delete+insert).
+
+        The durable binding-writer that AP-2's capture stub deferred. One
+        transaction deletes every existing ``client_bindings`` row for the
+        client and inserts exactly the passed set, all ``status='active'`` --
+        NOT a status-flip. Re-applying the same set is a clean no-op (idempotent).
+
+        Guard order (each rejection raises ``TopologyError``):
+
+          1. ``_require_existing_client`` -- format + existence. This writer
+             NEVER creates a client; ``create_client`` stays the only creator.
+          2. empty-set guard: refuse ``replace(active_client, [])`` -- an active
+             client must not be left with zero bindings (it would be unreachable).
+          3. every ``binding_value`` valid per the AP-1 contract
+             (``is_valid_binding_value``; CIDR ``strict=True`` inside).
+          4. ``internal_0`` loopback guard: refuse if the call would drop an
+             existing active loopback binding of the bootstrap slot.
+
+        NOTE (BL-062 AP-3.5 resolution -- flagged for Mirko): this writer does
+        NOT enforce a ``client_kind`` <-> ``binding_kind`` consistency check.
+        The frozen concept (§4) and migration 006 place that constraint with
+        the resolver (AP-4), not the schema or this writer, precisely so the
+        transitional live topology -- external clients (``external_1`` /
+        ``external_2``) still bound by ``ip_allowlist`` (``::1``) until AP-4
+        migrates them to ``process_anchor`` -- is carried losslessly. Enforcing
+        kind-consistency here would reject those rows and break the AP-2 rebuild
+        path routed through this writer (``capture_delta.apply_delta``).
+
+        The whole delete+insert runs under an explicit ``BEGIN`` with FK
+        enforcement ON; any failure rolls back (all-or-nothing). The
+        post-success curation snapshot fires only after ``COMMIT``.
+        """
+        self._require_nonempty_actor(actor)
+
+        # 1. Existence (not create-capable). Raises TopologyError on
+        #    malformed id or unknown client.
+        self._require_existing_client(client_id)
+
+        # 2. An active client must keep at least one binding.
+        if not bindings and self._client_status(client_id) == "active":
+            raise TopologyError(
+                f"refusing to leave active client {client_id!r} with zero "
+                f"bindings"
+            )
+
+        # 3. Value validity -- the writer now owns this (apply_delta no longer
+        #    pre-validates). Malformed value -> explicit rejection.
+        for b in bindings:
+            if not is_valid_binding_value(b.binding_kind, b.binding_value):
+                raise TopologyError(
+                    f"invalid binding_value {b.binding_value!r} for "
+                    f"{b.binding_kind.value}"
+                )
+
+        # 4. internal_0 loopback is unremovable (self-lockout guard). Every
+        #    existing active loopback binding must reappear in the new set.
+        if client_id == "internal_0":
+            new_pairs = {
+                (b.binding_kind.value, b.binding_value) for b in bindings
+            }
+            for kind, value in self._active_bindings(client_id):
+                if (
+                    kind == BindingKind.IP_ALLOWLIST.value
+                    and _is_loopback_binding_value(value)
+                    and (kind, value) not in new_pairs
+                ):
+                    raise TopologyError(
+                        f"refusing to drop internal_0 loopback binding "
+                        f"{value!r} (self-lockout guard)",
+                        failure=IdentityFailure.BOOTSTRAP_PROTECTED,
+                    )
+
+        with closing(connect_write(self._db_path)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                conn.execute("BEGIN")
+                conn.execute(
+                    "DELETE FROM client_bindings WHERE client_id = ?",
+                    (client_id,),
+                )
+                for b in bindings:
+                    conn.execute(
+                        "INSERT INTO client_bindings "
+                        "(client_id, binding_kind, binding_value, status) "
+                        "VALUES (?, ?, ?, 'active')",
+                        (client_id, b.binding_kind.value, b.binding_value),
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        self._fire_snapshot_hook("replace_active_client_bindings")
+
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
@@ -541,6 +660,25 @@ class GovernanceTooling:
                 "SELECT 1 FROM clients WHERE client_id = ?", (client_id,)
             ).fetchone()
         return row is not None
+
+    def _client_status(self, client_id: str) -> Optional[str]:
+        """Return the ``status`` of a client row, or ``None`` if it is absent."""
+        with closing(connect_read(self._db_path)) as conn:
+            row = conn.execute(
+                "SELECT status FROM clients WHERE client_id = ?", (client_id,)
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def _active_bindings(self, client_id: str) -> list[tuple[str, str]]:
+        """Return ``(binding_kind, binding_value)`` for the client's active
+        bindings. Read-only; used by the ``internal_0`` loopback guard."""
+        with closing(connect_read(self._db_path)) as conn:
+            rows = conn.execute(
+                "SELECT binding_kind, binding_value FROM client_bindings "
+                "WHERE client_id = ? AND status = 'active'",
+                (client_id,),
+            ).fetchall()
+        return [(r[0], r[1]) for r in rows]
 
     def _require_existing_client(self, client_id: str) -> None:
         """Gate for setters that mutate an existing client: valid format AND

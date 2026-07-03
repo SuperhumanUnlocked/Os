@@ -41,8 +41,9 @@ migration path is not a back door around store validation (concept 4).
 
 Reads are read-only against the live DB (``mode=ro&immutable=1``). The apply
 side writes ``workspace_root`` through the validated ``GovernanceTooling``
-setter and ``client_bindings`` through parameterised INSERTs (there is no
-tooling binding-writer until AP-3), re-validating each value at apply time.
+setter and ``client_bindings`` through ``GovernanceTooling.replace_active_
+client_bindings`` (BL-062 AP-3.5), which owns binding_value validation and the
+all-or-nothing delete+insert transaction.
 
 Run ``python -m Gepetto.MK.governance.bl062_ap2.capture_delta`` to print the
 captured delta as JSON (read-only; nothing is written).
@@ -58,9 +59,12 @@ from pathlib import Path
 
 import yaml
 
-from Gepetto.MK.governance.identity import BindingKind, is_valid_binding_value
+from Gepetto.MK.governance.identity import (
+    BindingKind,
+    BindingSpec,
+    is_valid_binding_value,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.persistence._db import connect_write
 
 # bl062_ap2/ -> governance/ ; parents[4] -> D:\Lab
 _GOV_DIR = Path(__file__).resolve().parents[1]
@@ -164,9 +168,12 @@ def apply_delta(db_path: Path, delta: dict, *, actor: str = _CAPTURE_ACTOR) -> N
     """Apply a captured delta into a v6 governance.db.
 
     ``workspace_root`` is written through the validated ``GovernanceTooling``
-    setter; ``client_bindings`` through parameterised INSERTs (no tooling
-    binding-writer until AP-3), FK enforced. Every binding_value is
-    re-validated through the AP-1 contract before insert.
+    setter; ``client_bindings`` through ``replace_active_client_bindings``
+    (BL-062 AP-3.5), which owns binding_value validation and the all-or-nothing
+    delete+insert transaction. The delta targets already-existing clients, so
+    the writer's existing-client gate is satisfied. Bindings are grouped per
+    client so each client's full set lands in one replace call (delete+insert),
+    matching the captured set exactly.
     """
     db_path = Path(db_path)
 
@@ -174,25 +181,20 @@ def apply_delta(db_path: Path, delta: dict, *, actor: str = _CAPTURE_ACTOR) -> N
     for cid, root in delta["workspace_root"].items():
         tooling.set_workspace_root(cid, root, actor=actor)
 
-    with closing(connect_write(db_path)) as conn:
-        conn.execute("PRAGMA foreign_keys=ON")
-        for b in delta["client_bindings"]:
-            kind = _BINDING_KIND.get(b["binding_kind"])
-            if kind is None or not is_valid_binding_value(
-                kind, b["binding_value"]
-            ):
-                raise ValueError(f"refusing to apply invalid binding: {b}")
-            conn.execute(
-                "INSERT INTO client_bindings "
-                "(client_id, binding_kind, binding_value, status) "
-                "VALUES (?, ?, ?, ?)",
-                (
-                    b["client_id"],
-                    b["binding_kind"],
-                    b["binding_value"],
-                    b["status"],
-                ),
-            )
+    # Group captured bindings by client; map the binding_kind string to the
+    # enum (unknown kind = a corrupt delta, not a value-validity problem, so it
+    # is rejected here). Value validity is the writer's job -- not re-checked.
+    by_client: dict[str, list[BindingSpec]] = {}
+    for b in delta["client_bindings"]:
+        kind = _BINDING_KIND.get(b["binding_kind"])
+        if kind is None:
+            raise ValueError(f"refusing to apply unknown binding_kind: {b}")
+        by_client.setdefault(b["client_id"], []).append(
+            BindingSpec(kind, b["binding_value"])
+        )
+
+    for cid, specs in by_client.items():
+        tooling.replace_active_client_bindings(cid, specs, actor=actor)
 
 
 # ==========================================================================
