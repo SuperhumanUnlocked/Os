@@ -36,7 +36,7 @@ from unittest.mock import MagicMock, patch
 
 from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
-from Gepetto.EC.contracts.governance_diagnostics import S1_GOVERNANCE_WRAPPER_FIELDS
+from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from Gepetto.EC.workerbee.result_envelope import (
     GovernanceBundle,
     Limits,
@@ -1450,10 +1450,12 @@ class TestGovernanceFieldStripping:
     }
 
     def test_denylist_is_exactly_the_governance_wrapper(self):
-        # AP-11: the worker strips exactly the EC/contracts SSoT wrapper set.
+        # BL-062 AP-5: the worker strips exactly the GovernanceWrapper SSoT.
         # Membership is pinned at the leaf (test_governance_diagnostics); here
         # we assert the worker sources that SSoT, not a divergent local copy.
-        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(S1_GOVERNANCE_WRAPPER_FIELDS)
+        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(
+            GovernanceWrapper.field_names()
+        )
 
     def test_strips_governance_fields_keeps_tool_payload(self):
         body = {**self._GOV, "entries": ["a.txt", "b.txt"]}
