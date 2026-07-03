@@ -322,6 +322,17 @@ def validate_kind_binding_consistency(
     return IdentityFailure.KIND_MISMATCH
 
 
+def expected_binding_kind(client_kind: ClientKind) -> BindingKind:
+    """The binding mode a client of this kind MUST present
+    (internal -> ip_allowlist, external -> process_anchor).
+
+    The single forward map behind kind-consistency; the AP-4 resolver uses it
+    to pick which binding kind to match a presented anchor against. The writer
+    and migration stay kind-agnostic (BL-062 §4) -- consistency is enforced
+    only here, at the resolver read face."""
+    return _KIND_TO_BINDING[client_kind]
+
+
 # ==========================================================================
 # Atomic-create invariant (pure logic; the store write lands in AP-3)
 # ==========================================================================

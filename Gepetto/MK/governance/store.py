@@ -137,6 +137,23 @@ class MKStore:
             rows = conn.execute(sql, (client_id,)).fetchall()
         return [_row_to_binding(row) for row in rows]
 
+    def list_all_active_bindings(self) -> list[ClientBinding]:
+        """Return every ``status='active'`` binding across ALL clients.
+
+        The read behind the AP-4 Layer-1 coarse IP pre-filter (does this IP
+        belong to any bound client at all?). Per-request, no cache (BL-062 §4:
+        an S1-side cache would go stale on a CLI mutation in another process).
+        Sorted for deterministic iteration; empty list when nothing is bound.
+        """
+        with closing(connect_read(self._db_path)) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT client_id, binding_kind, binding_value, status "
+                "FROM client_bindings WHERE status = 'active' "
+                "ORDER BY client_id, binding_kind, binding_value"
+            ).fetchall()
+        return [_row_to_binding(row) for row in rows]
+
 
 # ==========================================================================
 # Row projection
