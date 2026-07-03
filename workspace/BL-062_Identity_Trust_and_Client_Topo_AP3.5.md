@@ -351,13 +351,34 @@ a runtime UI-edit path that bindings do not.)
 
 ## 8. G3 — the `192.168.50.151` andock (operator: kept in AP-3.5, decoupled)
 
-Distinct, smaller illness — already has a values channel (`runtime.local.json` +
-`GEPETTO_SPARK_HOST`/`_ENDPOINT` ENV), fails **degraded** (Spark unreachable → no worker
-LLM), not **closed**. This is a **Coding-Inv #9 fix** (no hardcoded machine IP / endpoint in
-tracked config; replaceable items live in config/ENV). Fix is purely mechanical: scrub the
-committed IP → placeholder / lean on the existing ENV channel. **No new runtime-config
-architecture**, no coupling to the bindings channel. Hard fence: if anyone reaches for "while
-we're touching deployment-local values…" — stop. Own small sub-AP, blocks nothing.
+Distinct, smaller illness. The value has an existing **override channel** (`runtime.local.json`
++ `GEPETTO_SPARK_HOST`/`_ENDPOINT` ENV) — but that channel is local + gitignored; it is an
+override channel, **NOT a git-durable value store** (correction: v0.1–v0.3 loosely called this
+"already has a values channel", which conflated override with durability — Mirko flagged the gap).
+
+**Durability boundary (honest, parallels E7 `workspace_root`):** the real Spark IP is
+**operator-local durable only while `runtime.local.json` (or an operator backup) survives**.
+After a snapshot-less reconstruct with no local file, Gepetto starts **degraded without Spark**.
+This is accepted — unlike bindings, the failure is **degraded + visible**, not **auth-closed +
+silent**. That difference (visible-degraded vs. silent-lockout) is exactly why the Spark IP does
+NOT get the durable governance channel and bindings do. Full runtime-endpoint durability, if ever
+needed, belongs to BL-036 / a deployment-config BL — not this auth-restore AP.
+
+**Decision (A+, not C):** keep the no-machine-values-in-git rule (already written in `master.md`:
+no machine-specific IPs/hostnames in git-committed config; safe default `127.0.0.1` degraded).
+The committed config must NOT carry the real Spark LAN IP — only a safe degraded default /
+placeholder; the real value lives in `runtime.local.json` / ENV. C (leave the IP in committed
+`runtime.json` because "it's not a secret") is rejected: it's not about secrecy but
+**deployment portability** — a fresh clone would inherit this machine's LAN address — and it
+would violate the existing `master.md` rule.
+
+This is a **Coding-Inv #9 fix** (no hardcoded machine IP/endpoint in tracked config).
+AP-3.5d is purely mechanical: scrub the committed IP → safe placeholder; the real value comes
+from `runtime.local.json`/ENV. **No new runtime-config architecture**, no coupling to the
+bindings channel (hard fence). **But the fallback must not be silent:** when the endpoint
+resolves from the committed default/placeholder rather than local/ENV, setup/start emits a clear
+warning (a runtime-status degraded-config marker is a deferred `NEEDS-EPOPTIS-CONTRACT` item, not
+built here). Own small sub-AP, blocks nothing.
 
 ---
 

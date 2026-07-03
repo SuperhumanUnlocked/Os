@@ -335,6 +335,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Verify all currently-deployed profiles produce green smoke.
   - Discover and document any DB-structure weaknesses that only surface under real refresh load (this is the operator-stated value-driver for the reactivation: stress-test of the BL-046 backend in actual use).
   - Catch-up on any FP4→NVFP4 stale references in tests/docstrings exposed by the refresh.
+  - **Hardcoded Spark IP in `Epoptis/assessment/config.py:35`** (`"host": "192.168.50.151"`) — a real machine-IP hardcode surfaced by BL-062 AP-3.5d (which scrubbed the runtime-config sites but left this one, owned here). Already flagged in `WP_4.1.1_Assessment_Center.md:27` for a full rewrite ("Komplett neu: Device-Config-Profil"). Resolve as part of the reactivation rewrite, not a mechanical scrub — the Assessment Center config gets rebuilt, so the IP should move to the same runtime.local.json/ENV channel AP-3.5d established, not just get placeholdered.
 - **Why IDEA:**
   - Detailed scope deliberately deferred until execution time (per stub-style policy agreed 2026-04-29).
   - Generator behavior (BL-050) not yet known — actual scope will adapt to what the Generator produces or fails to produce.
