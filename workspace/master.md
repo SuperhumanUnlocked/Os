@@ -280,6 +280,17 @@ Rebuild `governance.db` from git-durable sources when no snapshot exists (fresh 
 - **Step 4** the operator command is `recover --db registry`; the baseline import itself lives at `Gepetto/persistence/cli.py:731` (`_registry_seed_restore` → `EC.registry.cli.restore_baseline_into`, importing `EC/registry/seeds/registry_baseline.json`). Registry has its own `migrate up --db registry` if the DB is not yet at schema.
 - **`internal_2` requiredness (intended warning-then-fatal):** the authz manifest treats `internal_2` as **optional** — a missing `internal_2` is a **warning** at step 3 (`[WARN] internal_2 absent`). The registry import **hard-requires** it — a missing `internal_2` is a **fatal** FK failure at step 4. Run step 3 to completion and heed its warning before step 4; this is fail-loud, not a contradiction.
 
+### Golden Path: External (MCP) client provisioning (BL-062 AP-4)
+
+After AP-4 the auth gate resolves identity from `governance.db` `client_bindings`, not `service.yaml`: **internal** clients by `ip_allowlist` (request IP), **external** (MCP/Desktop-AI) clients by `process_anchor` matched against a per-client env var. An external client is **denied until provisioned** (fail-closed, sharp cut — no `service.yaml` fallback). For each external client (`external_1` = Claude, `external_2` = ChatGPT):
+
+1. Pick an opaque anchor value (e.g. a UUID or `claude-desktop-01`). It is an **instance binding, not an auth secret** (local config).
+2. Set it in the Desktop MCP server config env block alongside `ACCESS_CLIENT_ID`:
+   `"env": { "ACCESS_CLIENT_ID": "external_1", "ACCESS_ADAPTER_ANCHOR": "<anchor>" }`
+3. Bind the same value in `governance.db`: in `client_topology.local.json` give the client a `{ "binding_kind": "process_anchor", "binding_value": "<anchor>", "status": "active" }` binding (replacing any transitional `ip_allowlist ::1` row), then `python -m Gepetto.MK.governance apply-topology`.
+
+The anchor in the Desktop config and the `process_anchor` binding must match exactly, or resolution fails (`BINDING_MISMATCH`). Internal clients need no anchor (they present a request IP over HTTP).
+
 ### Golden Path: Run Tests
 
 ```powershell
