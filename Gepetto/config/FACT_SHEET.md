@@ -67,7 +67,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 | `services.caddy.{host,port}` | Caddy endpoint | `127.0.0.1:8080` |
 | `spark.host` | Spark IP | `127.0.0.1` (safe default) |
 | `spark.agent_port` | Agent port | `8000` |
-| `spark.endpoint` | Full Agent URL | `http://192.168.50.151:8000` |
+| `spark.endpoint` | Full Agent URL | `http://127.0.0.1:8000` (safe default; real Spark IP via runtime.local.json / `GEPETTO_SPARK_ENDPOINT`) |
 | `spark.timeout_ms` | Spark client timeout | `5000` |
 | `spark.health_defaults` | Backoff schedule + timeout | 900s timeout |
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
