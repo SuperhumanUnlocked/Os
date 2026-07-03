@@ -105,8 +105,7 @@ and how they bind.
   `internal_0` + `internal_2` (Spark) + `external_1` (Claude/MCP); planned
   `internal_1` (ProArt) + `external_2` (ChatGPT) drop in with no channel change —
   roster-agnostic by construction.
-- Load semantics (mirror `config/loader.py`): missing file = non-fatal → template fallback.
-  UTF-8, `json.load`.
+- Load semantics: missing live file = non-fatal → template fallback. **Fallback shape (AP-3.5b, refined vs. `config/loader.py`):** loader.py has a *required base* (`runtime.json`, raises if missing) + *optional override*; topology has no required base of that kind — the **tracked template plays the base/floor role**. So: live file absent → non-fatal template fallback with `template_only=True` + `source_path` (the signal AP-3.5c reads for the `LOCAL_TOPOLOGY_TEMPLATE_ONLY` marker — the loader is the only place that knows the fallback fired); template itself missing → raise (broken repo, not a normal clone); present-but-corrupt (either file) → raise, distinct from absence. UTF-8, `json.load`.
 - **Field scope (Decision B):** only per-machine data lives here — `bindings`,
   `workspace_root`, and client existence (`id`/`kind`). Universal fields (authz, kind
   policy, `visible_in_ui`) do NOT live here; they come from seed/schema/manifest. Keeps the
@@ -195,7 +194,7 @@ clients. `create_client` remains the ONLY path for client creation. The topology
 - `_require_existing_client` — no implicit client creation.
 - `is_valid_binding_value(strict=True)` on every value — no host-bit CIDR via restore
   (live gate confirmed at `capture_delta.py:181-183`).
-- `client_kind` ↔ `binding_kind` consistency (internal≠process_anchor etc., per contract).
+- **NO `client_kind` ↔ `binding_kind` consistency check** — kind↔binding is a **resolver concern (AP-4)** per the frozen §4 decision + migration 006 (which deliberately has no such CHECK). AP-2's delta legitimately carries external clients bound by `ip_allowlist` (`external_1`/`external_2` → `::1`) until AP-4 migrates them to `process_anchor`. The writer validates the *value* (via `is_valid_binding_value`), not the role–binding *combination*. Enforcing kind-consistency here would reject those externals and break the AP-2 rebuild path — and the full-suite would stay green (no test calls `apply_delta`), i.e. green tests / broken live. Consistency is enforced at the resolver in AP-4, not on this write face.
 - **All-or-nothing transaction (this is the in-flight safety net)** — the mutation runs
   inside a transaction with ROLLBACK on any failure; a half-replaced binding set is
   impossible. This — not a pre-snapshot — protects the risky change.
@@ -477,6 +476,15 @@ command on the governance CLI, NOT setup.ps1 automation. (§6)
 recovery path exists today (scattered, uncross-linked; `REBUILD_RUNBOOK.md` is an orphan and
 in-place-only). AP-3.5c authors the canonical `migrate→seed→apply-topology→registry` sequence
 in `master.md §3`. Without it, `apply-topology` is a stub nobody can find. (§6, §10 AP-3.5c)
+
+**Implementation-time correction (AP-3.5a, IST-caught):** v0.4 §5 originally listed a
+`client_kind`↔`binding_kind` consistency check as a writer hard rule (inherited from ChatGPT's
+writer table). This contradicts the frozen §4 decision + migration 006: kind↔binding is a
+resolver concern (AP-4), and AP-2's delta legitimately carries `external_1`/`external_2` as
+`ip_allowlist` until AP-4. The writer would have rejected those and broken the AP-2 rebuild
+— while the full-suite stayed green (no test calls `apply_delta`). Corrected in §5: the writer
+is kind-agnostic; consistency is enforced at the resolver in AP-4. Flag missed by all reviews
+(all focused on durability, not the kind↔binding boundary); surfaced by Claude Code at build.
 
 ---
 
