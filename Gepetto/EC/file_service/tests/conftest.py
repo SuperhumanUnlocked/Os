@@ -29,8 +29,15 @@ from unittest.mock import patch
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    apply_access_migrations,
+    seed_anchor_binding,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+
+# AP-4: the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
+# matched against its seeded process_anchor binding.
+_EXTERNAL_1_ANCHOR = "test-anchor-external-1"
 
 
 @pytest.fixture
@@ -108,7 +115,13 @@ def mcp_adapter(temp_workspace):
     """MCPAdapter on slot external_1 (Claude, no auto-approve)."""
     env_patch = {
         'ACCESS_CLIENT_ID': 'external_1',
+        'ACCESS_ADAPTER_ANCHOR': _EXTERNAL_1_ANCHOR,
     }
+    # AP-4: an external client resolves via a process_anchor binding matching
+    # ACCESS_ADAPTER_ANCHOR (sourced from client_bindings, not service.yaml).
+    seed_anchor_binding(
+        temp_workspace['governance_db'], 'external_1', _EXTERNAL_1_ANCHOR,
+    )
     with patch.dict('os.environ', env_patch):
         with patch('Gepetto.EC.file_service.adapters.mcp_adapter.Path') as mock_path:
             mock_path.return_value.parent.parent = temp_workspace['workspace']

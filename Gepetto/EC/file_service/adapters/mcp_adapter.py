@@ -48,6 +48,8 @@ from mcp.types import ToolAnnotations
 from .. import bounds as BOUNDS
 from ..access_service import AccessService
 from ..file_ops import EditOperation
+from ..identity_resolver import resolve_identity
+from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 # Tool catalog leaf (BL-026): single source for MCP tool text + hints.
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
@@ -153,11 +155,16 @@ class MCPAdapter:
         self,
         client_id: str,
         mk_db_path: Optional[Path] = None,
+        access_adapter_anchor: Optional[str] = None,
     ):
         """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
 
         mk_db_path: if None, AccessService resolves the repo-relative
         default; tests pass an ephemeral governance.db (make_test_governance_db).
+
+        access_adapter_anchor: the process_anchor an EXTERNAL client presents
+        (from ACCESS_ADAPTER_ANCHOR); if None it is read from the env at init.
+        Internal clients ignore it (BL-062 AP-4, see below).
         """
         self.client_id = client_id
 
@@ -177,8 +184,32 @@ class MCPAdapter:
         self.client = self.access_service.mk_store.get_client(client_id)
         if self.client is None or self.client.display_name is None:
             raise ValueError(f"Unknown or unoccupied client_id: {client_id}")
-        
+
         self.client_type = self.client.client_type
+
+        # BL-062 AP-4: an EXTERNAL MCP client must present a process_anchor
+        # matching an active client_bindings row (ACCESS_ADAPTER_ANCHOR, read
+        # once at init like ACCESS_CLIENT_ID). Instance binding, not auth proof
+        # (concept 3.3). Internal clients over stdio present no IP, so the
+        # anchor gate is external-only -- they keep spawn-trust (get_client +
+        # occupancy above). Fail-closed: an external with no/wrong anchor raises.
+        if self.client.client_kind == "external":
+            anchor = (
+                access_adapter_anchor
+                if access_adapter_anchor is not None
+                else os.getenv("ACCESS_ADAPTER_ANCHOR", "")
+            )
+            resolution = resolve_identity(
+                self.access_service.mk_store,
+                client_id=client_id,
+                presented_value=anchor,
+                resolved_from=ResolvedFrom.PROCESS_ENV,
+            )
+            if resolution.outcome is not Outcome.RESOLVED:
+                raise ValueError(
+                    f"identity resolution failed for {client_id!r}: "
+                    f"{resolution.failure.value}"
+                )
         
         # Get client limits via central method.
         self.client_limits = self.access_service.get_client_limits(client_id)
