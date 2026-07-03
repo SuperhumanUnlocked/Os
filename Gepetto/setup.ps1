@@ -672,6 +672,25 @@ if (Test-Path $LocalConfig) {
     $script:Warns += "runtime.local.template.json not found"
 }
 
+# BL-062 AP-3.5: machine-local governance topology (copy-if-absent, never overwrite).
+$GovConfigDir = Join-Path (Join-Path (Join-Path $BundleRoot "MK") "governance") "config"
+$LocalTopology = Join-Path $GovConfigDir "client_topology.local.json"
+$TemplateTopology = Join-Path $GovConfigDir "client_topology.local.template.json"
+
+if (Test-Path $LocalTopology) {
+    Write-Host "  [OK] client_topology.local.json exists (not overwritten)." -ForegroundColor Green
+    Write-Log "client_topology.local.json exists, skipped"
+} elseif (Test-Path $TemplateTopology) {
+    Copy-Item $TemplateTopology $LocalTopology
+    Write-Host "  [OK] client_topology.local.json created from template." -ForegroundColor Green
+    Write-Host "       Edit to declare this machine's active clients and bindings." -ForegroundColor Gray
+    Write-Log "client_topology.local.json created from template"
+} else {
+    Write-Host "  [WARN] Template not found: $TemplateTopology" -ForegroundColor Yellow
+    Write-Log "WARN: client_topology.local.template.json not found"
+    $script:Warns += "client_topology.local.template.json not found"
+}
+
 # --- [11/11] Runtime Directories + Caddy + Ports --------------------------
 
 Write-Host "[11/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
