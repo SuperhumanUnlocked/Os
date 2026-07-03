@@ -64,9 +64,10 @@ $LoaderScript = Join-Path (Join-Path $Root "config") "loader.py"
 $ConfigJson = & $VenvPython -c @"
 import json, sys
 sys.path.insert(0, r'$Root')
-from config.loader import load_config
+from config.loader import load_config, spark_defaulted_warning
 cfg = load_config()
-print(json.dumps(cfg))
+warn = spark_defaulted_warning()
+print(json.dumps({'config': cfg, 'spark_defaulted_warning': warn}))
 "@ 2>&1
 
 if ($LASTEXITCODE -ne 0) {
@@ -76,11 +77,19 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 try {
-    $Config = $ConfigJson | ConvertFrom-Json
+    $Parsed = $ConfigJson | ConvertFrom-Json
+    $Config = $Parsed.config
+    $SparkDefaultedWarning = $Parsed.spark_defaulted_warning
 } catch {
     Write-Host "[FATAL] Failed to parse config JSON:" -ForegroundColor Red
     Write-Host $ConfigJson -ForegroundColor Red
     exit 1
+}
+
+# BL-062 AP-3.5d-warn: tell the operator when Spark runs on the scrubbed
+# 127.0.0.1 default (no runtime.local.json / ENV override) -- degraded, not silent.
+if ($SparkDefaultedWarning) {
+    Write-Host "  [WARN] $SparkDefaultedWarning" -ForegroundColor Yellow
 }
 
 # ============================================================================
@@ -153,6 +162,9 @@ Write-StartupLog "WorkerBee:     ${WBHost}:${WBPort}"
 Write-StartupLog "UI Root:       $($Config.paths.ui_root)"
 Write-StartupLog "Spark:         $($Config.spark.endpoint)"
 Write-StartupLog "Spark Host:    $($SparkUri.Host)"
+if ($SparkDefaultedWarning) {
+    Write-StartupLog "WARN: $SparkDefaultedWarning"
+}
 Write-StartupLog "Python:        $VenvPython"
 
 # Mode detection

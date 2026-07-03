@@ -316,20 +316,18 @@ class TestClientSetApproval:
 
 class TestClientSetLimits:
 
-    def test_all_three_fields(self, invoke, store):
+    def test_both_fields(self, invoke, store):
         rc, _, _ = invoke(
             [
                 "client", "set-limits", "external_1",
                 "--max-lines", "500",
                 "--max-bytes", "100000",
-                "--allow-full-file", "on",
             ]
         )
         assert rc == 0
         c = store.get_client("external_1")
         assert c.max_lines == 500
         assert c.max_bytes == 100000
-        assert c.allow_full_file is True
 
     def test_partial_update(self, invoke, store):
         rc, _, _ = invoke(
@@ -361,7 +359,6 @@ class TestClientSetAuthz:
     @pytest.mark.parametrize(
         "short,column",
         [
-            ("ollama", "ollama_authorized"),
             ("worker", "worker_authorized"),
             ("governance", "governance_authorized"),
             ("registry", "registry_authorized"),
@@ -421,7 +418,12 @@ class TestClientClear:
     def test_clear_unknown_slot_is_rejected(self, invoke):
         rc, _, err = invoke(["client", "clear", "not_a_slot"])
         assert rc == 1
-        assert "unknown slot" in err
+        assert "invalid client_id format" in err
+
+    def test_clear_valid_format_nonexistent_is_unknown_client(self, invoke):
+        rc, _, err = invoke(["client", "clear", "internal_9"])
+        assert rc == 1
+        assert "unknown client" in err
 
 
 # ==========================================================================
@@ -530,3 +532,67 @@ class TestInspectSchema:
         captured = capsys.readouterr()
         assert rc == 1
         assert "not found" in captured.err
+
+
+# ==========================================================================
+# TestCreateDeactivateCli (BL-062 AP-3)
+# ==========================================================================
+
+
+class TestCreateClientCli:
+
+    def test_create_client_happy(self, invoke, store):
+        rc, _, _ = invoke([
+            "client", "create-client", "internal_4", "--kind", "internal",
+            "--bind", "ip_allowlist:127.0.0.1", "--display-name", "New",
+        ])
+        assert rc == 0
+        c = store.get_client("internal_4")
+        assert c is not None and c.client_kind == "internal" and c.status == "active"
+
+    def test_create_client_ipv6_binding(self, invoke, store):
+        # --bind splits on the first ':' only, so '::1' survives.
+        rc, _, _ = invoke([
+            "client", "create-client", "internal_4", "--kind", "internal",
+            "--bind", "ip_allowlist:::1",
+        ])
+        assert rc == 0
+        assert store.list_bindings("internal_4")[0].binding_value == "::1"
+
+    def test_create_client_no_binding_rejected(self, invoke):
+        rc, _, err = invoke([
+            "client", "create-client", "internal_4", "--kind", "internal",
+        ])
+        assert rc == 1
+        assert "MISSING_BINDING" in err
+
+    def test_create_client_reserved_kind_rejected(self, invoke):
+        rc, _, err = invoke([
+            "client", "create-client", "internal_4", "--kind", "internal",
+            "--bind", "signed_token:x",
+        ])
+        assert rc == 1  # BindingKind('signed_token') raises -> caught
+
+
+class TestDeactivateCli:
+
+    def test_deactivate_happy(self, invoke, store):
+        rc, _, _ = invoke(["client", "deactivate", "internal_2"])
+        assert rc == 0
+        assert store.get_client("internal_2").status == "inactive"
+
+    def test_deactivate_internal_0_protected(self, invoke, store):
+        rc, _, err = invoke(["client", "deactivate", "internal_0"])
+        assert rc == 1
+        assert "internal_0" in err
+        assert store.get_client("internal_0").status == "active"
+
+
+class TestListStatusFilterCli:
+
+    def test_list_status_filter(self, invoke, tooling):
+        tooling.deactivate_client("internal_2", actor="op")
+        rc, out, _ = invoke(["client", "list", "--status", "inactive"])
+        assert rc == 0
+        assert "internal_2" in out
+        assert "internal_1" not in out

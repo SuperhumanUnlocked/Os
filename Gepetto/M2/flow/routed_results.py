@@ -41,6 +41,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal, Optional
 
+from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from Gepetto.EC.file_service.access_service import AccessDecision
 
 
@@ -252,28 +253,17 @@ class RoutedPollResult:
 
 
 def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
-    """Build adapter-consumable diagnostics dict from an AccessDecision.
+    """Build the adapter-consumable diagnostics dict from an AccessDecision.
 
-    AccessDecision has no diagnostics_dict() helper (verified against
-    access_service.py). This router-local builder is the fallback --
-    AccessDecision itself stays untouched.
-
-    This builder is the sole producer of the diagnostic surface: the HTTP
-    renderers (http_common.routed_*_to_http) flatten routed.diagnostics
-    verbatim, so the router code-path and the HTTP path expose identical
-    diagnostic fields. client_id is emitted only when present (not None).
+    Constructs the typed ``GovernanceWrapper`` (BL-062 AP-5) from the decision
+    and serialises it — the wrapper's field list is the SSoT, replacing the
+    retired stringly-typed frozenset. This builder is the sole producer of the
+    diagnostic surface: the HTTP renderers (http_common.routed_*_to_http)
+    flatten routed.diagnostics verbatim, so the router code-path and the HTTP
+    path expose identical diagnostic fields. client_id is emitted only when
+    present (not None) — preserved by ``GovernanceWrapper.to_diagnostics``.
     """
-    out: dict[str, Any] = {
-        "resolved_path": decision.resolved_path,
-        "client_workspace_root": decision.client_workspace_root,
-        "requested_path_kind": decision.requested_path_kind,
-        "approval_mode": decision.approval_mode,
-        "approval_outcome": decision.approval_outcome,
-    }
-    client_id = getattr(decision, "client_id", None)
-    if client_id is not None:
-        out["client_id"] = client_id
-    return out
+    return GovernanceWrapper.from_decision(decision).to_diagnostics()
 
 
 def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
@@ -289,9 +279,10 @@ def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
       requested_bytes_total + batch_byte_ceiling so the caller can re-request a
       subset. No byte was read.
 
-    Whole-read gates on the byte ceiling ONLY (the allow_full_file permission
-    gate was retired in AP-6, matching single access_read). Shared by both
-    adapters so the fail-fast decision has a single dialect.
+    Whole-read gates on the byte ceiling ONLY (the former allow_full_file
+    permission gate was retired earlier; its column + ClientLimits field were
+    dropped in BL-062 AP-2). Shared by both adapters so the fail-fast decision
+    has a single dialect.
     """
     if not pre["fits"]:
         return {

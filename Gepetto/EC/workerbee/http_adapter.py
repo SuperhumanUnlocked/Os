@@ -89,7 +89,7 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 
 DEFAULT_S1_URL = "http://127.0.0.1:8100"
-DEFAULT_VLLM_URL = "http://192.168.50.151:8001/v1"
+DEFAULT_VLLM_URL = "http://127.0.0.1:8001/v1"
 DEFAULT_PORT = 8300
 DEFAULT_HOST = "127.0.0.1"
 

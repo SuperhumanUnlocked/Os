@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Governance Diagnostic Field Sets - Tests"
+# Title: "GovernanceWrapper DTO - Tests"
 # DocType: "Test"
 # CodeType: "Tests"
 # System: "Gepetto"
@@ -12,10 +12,11 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Pins the governance diagnostic field-set SSoT: exact membership of the
-#   wrapper and audit sets, the WRAPPER ⊆ AUDIT invariant, edit_details
-#   excluded-by-design, and a truth-anchor that the real S1 injection builder
-#   emits exactly the wrapper keys.
+#   Pins the typed GovernanceWrapper SSoT (BL-062 AP-5): exact field_names()
+#   membership, AUDIT_DIAGNOSTIC_KEYS derived (wrapper + race), the strict-subset
+#   invariant, edit_details excluded-by-design, to_diagnostics/from_decision
+#   round-trip, the two consumers source the DTO, and resolved_path stays
+#   stripped from both the worker LLM body and the default HTTP/requester body.
 # DocID: "bl069-governance-diagnostics-tests-001"
 # Visibility: "Visible"
 # Calls:
@@ -24,18 +25,18 @@
 #   - "pip:pytest"
 # ---
 
-"""SSoT tests for the governance diagnostic field sets (BL-069 AP-11)."""
+"""SSoT tests for the typed GovernanceWrapper diagnostic DTO (BL-062 AP-5)."""
 
 from __future__ import annotations
 
 from Gepetto.EC.contracts.governance_diagnostics import (
     AUDIT_DIAGNOSTIC_KEYS,
-    S1_GOVERNANCE_WRAPPER_FIELDS,
+    GovernanceWrapper,
 )
 
-# The six S1 governance wrapper fields, written out once here as the explicit
-# membership pin (the SSoT module derives AUDIT from this set, so a literal
-# guard here is the deliberate "edit me on purpose" tripwire).
+# The six governance wrapper fields, written out once here as the explicit
+# membership pin (the DTO derives AUDIT from its field list, so a literal guard
+# here is the deliberate "edit me on purpose" tripwire).
 _EXPECTED_WRAPPER = {
     "resolved_path",
     "client_workspace_root",
@@ -50,49 +51,120 @@ class TestFieldSetMembership:
     """Exact membership + the subset invariant."""
 
     def test_wrapper_is_exactly_the_six(self):
-        assert set(S1_GOVERNANCE_WRAPPER_FIELDS) == _EXPECTED_WRAPPER
+        assert set(GovernanceWrapper.field_names()) == _EXPECTED_WRAPPER
 
     def test_audit_is_wrapper_plus_race(self):
-        assert set(AUDIT_DIAGNOSTIC_KEYS) == _EXPECTED_WRAPPER | {"race_after_access_check"}
+        assert set(AUDIT_DIAGNOSTIC_KEYS) == (
+            _EXPECTED_WRAPPER | {"race_after_access_check"}
+        )
 
     def test_wrapper_subset_of_audit(self):
         # The load-bearing relationship: worker(6) ⊊ projection(7).
-        assert S1_GOVERNANCE_WRAPPER_FIELDS <= AUDIT_DIAGNOSTIC_KEYS
-        assert S1_GOVERNANCE_WRAPPER_FIELDS < AUDIT_DIAGNOSTIC_KEYS  # strict
+        assert GovernanceWrapper.field_names() <= AUDIT_DIAGNOSTIC_KEYS
+        assert GovernanceWrapper.field_names() < AUDIT_DIAGNOSTIC_KEYS  # strict
 
     def test_race_is_audit_only_not_wrapper(self):
         assert "race_after_access_check" in AUDIT_DIAGNOSTIC_KEYS
-        assert "race_after_access_check" not in S1_GOVERNANCE_WRAPPER_FIELDS
+        assert "race_after_access_check" not in GovernanceWrapper.field_names()
 
     def test_edit_details_excluded_by_design(self):
         # Functional, not audit — must survive default suppression.
         assert "edit_details" not in AUDIT_DIAGNOSTIC_KEYS
-        assert "edit_details" not in S1_GOVERNANCE_WRAPPER_FIELDS
+        assert "edit_details" not in GovernanceWrapper.field_names()
 
 
-class TestSSoTConsumersUseTheLeaf:
-    """The two production consumers source the leaf sets, not local copies."""
+class TestDtoSerialisation:
+    """from_decision / to_diagnostics round-trip and client_id conditional."""
+
+    def _decision(self, **overrides):
+        from Gepetto.EC.file_service.access_service import AccessDecision
+        base = dict(
+            status="allow", client_id="internal_2", client_type="internal",
+            action="read_preview", path="x.txt",
+            resolved_path="/abs/root/x.txt", client_workspace_root="/abs/root",
+            requested_path_kind="relative", approval_mode="auto",
+            approval_outcome="approved",
+        )
+        base.update(overrides)
+        return AccessDecision(**base)
+
+    def test_to_diagnostics_carries_all_six_when_present(self):
+        w = GovernanceWrapper.from_decision(self._decision())
+        d = w.to_diagnostics()
+        assert set(d) == _EXPECTED_WRAPPER
+        assert d["resolved_path"] == "/abs/root/x.txt"
+        assert d["approval_outcome"] == "approved"
+
+    def test_client_id_omitted_when_absent(self):
+        # A decision with client_id=None -> the key is not surfaced (no null key).
+        w = GovernanceWrapper.from_decision(self._decision(client_id=None))
+        d = w.to_diagnostics()
+        assert "client_id" not in d
+        # The five base fields are still present (even if None).
+        assert set(d) == _EXPECTED_WRAPPER - {"client_id"}
+
+    def test_base_fields_present_even_when_none(self):
+        w = GovernanceWrapper()  # all None
+        d = w.to_diagnostics()
+        assert set(d) == _EXPECTED_WRAPPER - {"client_id"}
+        assert all(d[k] is None for k in d)
+
+
+class TestSSoTConsumersUseTheDto:
+    """The two production consumers source the DTO field list, not local copies."""
 
     def test_worker_strip_set_is_the_wrapper(self):
         from Gepetto.EC.workerbee.worker_loop import _GOVERNANCE_DIAGNOSTIC_FIELDS
-        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(S1_GOVERNANCE_WRAPPER_FIELDS)
+        assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(
+            GovernanceWrapper.field_names()
+        )
 
     def test_projection_audit_set_is_the_audit_keys(self):
         from Gepetto.M2.flow.surface_projection import _AUDIT_DIAGNOSTIC_KEYS
         assert set(_AUDIT_DIAGNOSTIC_KEYS) == set(AUDIT_DIAGNOSTIC_KEYS)
 
 
-class TestTruthAnchorInjection:
-    """Truth-anchor: the REAL S1 injection emits exactly the wrapper keys.
+class TestResolvedPathNotLeaked:
+    """resolved_path must stay stripped from BOTH the worker LLM body and the
+    default HTTP/requester body (information-exposure regression guard — the
+    live wrapper is 6 fields incl. resolved_path, per BL-062 AP-5)."""
 
-    Harness note (BL-069 AP-11): the WO referenced the body-level harnesses
-    (test_mcp_governance / test_http_adapter diag), but post-AP-7 those bodies
-    either SUPPRESS the wrapper keys (default) or mix them with payload + meta
-    (debug) — neither can isolate exactly the wrapper key set without circular
-    filtering. Instead this anchors on `_diagnostics_from_decision`, which the
-    router documents as "the sole producer of the diagnostic surface": it
-    returns ONLY the governance dict, so its key set IS the injected wrapper,
-    cleanly isolated and non-circular. Driven by a real AccessDecision.
+    def test_resolved_path_in_worker_strip_set(self):
+        from Gepetto.EC.workerbee.worker_loop import _GOVERNANCE_DIAGNOSTIC_FIELDS
+        assert "resolved_path" in _GOVERNANCE_DIAGNOSTIC_FIELDS
+
+    def test_worker_strips_resolved_path_from_body(self):
+        import json
+        from Gepetto.EC.workerbee.worker_loop import _strip_governance_fields
+        body = json.dumps({
+            "content": "file text", "resolved_path": "/abs/secret/x.txt",
+            "approval_mode": "auto",
+        })
+        out = json.loads(_strip_governance_fields(body))
+        assert "resolved_path" not in out
+        assert out["content"] == "file text"  # functional payload survives
+
+    def test_default_http_body_drops_resolved_path(self):
+        from Gepetto.M2.flow.surface_projection import filter_diagnostics
+        diagnostics = {
+            "resolved_path": "/abs/secret/x.txt",
+            "edit_details": {"ok": True},  # functional -> survives
+        }
+        default_body = filter_diagnostics(diagnostics, include_audit=False)
+        assert "resolved_path" not in default_body
+        assert "edit_details" in default_body
+        # Under debug, audit keys (incl. resolved_path) come back.
+        debug_body = filter_diagnostics(diagnostics, include_audit=True)
+        assert "resolved_path" in debug_body
+
+
+class TestTruthAnchorInjection:
+    """The REAL S1 injection builder emits exactly the wrapper keys.
+
+    Anchors on `_diagnostics_from_decision`, the router's "sole producer of the
+    diagnostic surface" (now built via GovernanceWrapper): it returns ONLY the
+    governance dict, so its key set IS the injected wrapper, cleanly isolated
+    and non-circular. Driven by a real AccessDecision.
     """
 
     def test_injection_builder_emits_exactly_the_wrapper(self):
@@ -114,4 +186,4 @@ class TestTruthAnchorInjection:
 
         injected = _diagnostics_from_decision(decision)
 
-        assert set(injected) == set(S1_GOVERNANCE_WRAPPER_FIELDS)
+        assert set(injected) == set(GovernanceWrapper.field_names())

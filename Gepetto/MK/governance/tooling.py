@@ -64,27 +64,65 @@ threads.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 from contextlib import closing
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
-from Gepetto.persistence._db import connect_write
+from Gepetto.persistence._db import connect_read, connect_write
 
-from .slots import is_valid_slot
+from .identity import (
+    BindingKind,
+    BindingSpec,
+    ClientKind,
+    IdentityFailure,
+    check_atomic_create_invariant,
+    is_valid_binding_value,
+    validate_client_id_format,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class TopologyError(ValueError):
+    """Raised by the topology writers (create/deactivate/existence gate).
+
+    Carries the ``IdentityFailure`` that classifies the rejection when one
+    applies (``None`` for a malformed binding_value or a duplicate create --
+    rejections that have no identity-resolution failure code).
+    """
+
+    def __init__(self, message: str, *, failure: Optional[IdentityFailure] = None):
+        super().__init__(message)
+        self.failure = failure
 
 
 # Whitelist of columns writable via ``set_authz_flag``. SQL identifiers
 # cannot be parameterised by sqlite3, so membership check followed by
 # safe interpolation is the only defensible path.
 _AUTHZ_FLAGS: frozenset[str] = frozenset({
-    "ollama_authorized",
     "worker_authorized",
     "governance_authorized",
     "registry_authorized",
 })
+
+
+def _is_loopback_binding_value(binding_value: str) -> bool:
+    """True iff ``binding_value`` is a loopback IP or a loopback network.
+
+    Guards the ``internal_0`` bootstrap slot: its loopback binding (127.0.0.1
+    / ::1) is the operator's own path into governance and must survive any
+    binding replacement (self-lockout guard, mirrors ``deactivate_client``'s
+    ``internal_0`` protection). CIDR values are matched non-strictly so a host
+    address written as ``127.0.0.1/32`` is still recognised as loopback.
+    """
+    try:
+        if "/" in binding_value:
+            return ipaddress.ip_network(binding_value, strict=False).is_loopback
+        return ipaddress.ip_address(binding_value).is_loopback
+    except ValueError:
+        return False
 
 
 class GovernanceTooling:
@@ -159,7 +197,7 @@ class GovernanceTooling:
                 "display_name must be a non-empty, non-whitespace string; "
                 "use None to clear"
             )
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
         self._execute_update(
             "UPDATE clients SET display_name = ?, "
             "updated_at = datetime('now'), updated_by = ? "
@@ -209,7 +247,7 @@ class GovernanceTooling:
                 "workspace_root must be a non-empty, non-whitespace "
                 "string; use None to clear"
             )
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
         self._execute_update(
             "UPDATE clients SET workspace_root = ?, "
             "updated_at = datetime('now'), updated_by = ? "
@@ -239,7 +277,7 @@ class GovernanceTooling:
             raise ValueError(
                 "set_approval requires at least one of read/write to be set"
             )
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
 
         assignments: list[str] = []
         params: list[object] = []
@@ -266,7 +304,6 @@ class GovernanceTooling:
         *,
         max_lines: Optional[int] = None,
         max_bytes: Optional[int] = None,
-        allow_full_file: Optional[bool] = None,
         actor: str,
     ) -> None:
         """Update output limits.
@@ -277,20 +314,16 @@ class GovernanceTooling:
         remains valid; its interpretation lives in the policy engine.
         """
         self._require_nonempty_actor(actor)
-        if (
-            max_lines is None
-            and max_bytes is None
-            and allow_full_file is None
-        ):
+        if max_lines is None and max_bytes is None:
             raise ValueError(
                 "set_limits requires at least one of "
-                "max_lines/max_bytes/allow_full_file to be set"
+                "max_lines/max_bytes to be set"
             )
         if max_lines is not None and max_lines < 0:
             raise ValueError(f"max_lines must be >= 0, got {max_lines}")
         if max_bytes is not None and max_bytes < 0:
             raise ValueError(f"max_bytes must be >= 0, got {max_bytes}")
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
 
         assignments: list[str] = []
         params: list[object] = []
@@ -300,9 +333,6 @@ class GovernanceTooling:
         if max_bytes is not None:
             assignments.append("max_bytes = ?")
             params.append(max_bytes)
-        if allow_full_file is not None:
-            assignments.append("allow_full_file = ?")
-            params.append(1 if allow_full_file else 0)
         assignments.append("updated_at = datetime('now')")
         assignments.append("updated_by = ?")
         params.append(actor)
@@ -335,7 +365,7 @@ class GovernanceTooling:
                 f"unknown authz flag {flag!r}; "
                 f"must be one of {sorted(_AUTHZ_FLAGS)}"
             )
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
         # flag is whitelisted → safe to interpolate into the SQL text.
         sql = (
             f"UPDATE clients SET {flag} = ?, "
@@ -358,7 +388,6 @@ class GovernanceTooling:
           ``write_auto_approve``   → 0
           ``max_lines``            → 0
           ``max_bytes``            → 0
-          ``allow_full_file``      → 0
           ``description``          → NULL
           ``workspace_root``       → NULL
 
@@ -384,7 +413,7 @@ class GovernanceTooling:
                 "internal_0 is the Bootstrap-Admin slot and cannot be cleared; "
                 "use individual setters for targeted changes"
             )
-        self._require_valid_slot(slot)
+        self._require_existing_client(slot)
         self._execute_update(
             "UPDATE clients SET "
             "display_name = NULL, "
@@ -392,7 +421,6 @@ class GovernanceTooling:
             "write_auto_approve = 0, "
             "max_lines = 0, "
             "max_bytes = 0, "
-            "allow_full_file = 0, "
             "description = NULL, "
             "workspace_root = NULL, "
             "updated_at = datetime('now'), "
@@ -401,6 +429,210 @@ class GovernanceTooling:
             (actor, slot),
             slot=slot,
         )
+
+    # ------------------------------------------------------------------
+    # Topology (BL-062 AP-3) — dynamic create / soft-delete
+    # ------------------------------------------------------------------
+
+    def create_client(
+        self,
+        client_id: str,
+        client_kind: ClientKind,
+        bindings: Sequence[BindingSpec],
+        *,
+        display_name: Optional[str] = None,
+        actor: str,
+    ) -> None:
+        """Atomically create a client + its ``client_bindings`` rows.
+
+        One transaction: the ``clients`` row and every binding land together
+        or nothing does. Rejection order (each raises ``TopologyError``):
+
+          1. malformed ``binding_value`` -> its OWN explicit error (NOT folded
+             into MISSING_BINDING), validated via the AP-1 contract (§4).
+          2. structural invariant (format / prefix<->kind / kind<->binding /
+             at least one active valid binding) -> ``check_atomic_create_invariant``,
+             ``TopologyError.failure`` carries the ``IdentityFailure``.
+          3. duplicate: ``client_id`` already exists.
+
+        This is the proper binding-writer that AP-2's capture stub deferred.
+        """
+        self._require_nonempty_actor(actor)
+
+        # 1. Malformed binding_value -> explicit error, before the invariant.
+        for b in bindings:
+            if not is_valid_binding_value(b.binding_kind, b.binding_value):
+                raise TopologyError(
+                    f"invalid binding_value {b.binding_value!r} for "
+                    f"{b.binding_kind.value}"
+                )
+
+        # 2. Structural invariant (invariant-in-store, not the CLI; §3.2).
+        failure = check_atomic_create_invariant(client_id, client_kind, bindings)
+        if failure is not None:
+            raise TopologyError(
+                f"create_client rejected: {failure.value}", failure=failure
+            )
+
+        # 3. Uniqueness.
+        if self._client_exists(client_id):
+            raise TopologyError(f"client {client_id!r} already exists")
+
+        kind = client_kind.value
+        with closing(connect_write(self._db_path)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                conn.execute("BEGIN")
+                conn.execute(
+                    "INSERT INTO clients "
+                    "(client_id, display_name, client_type, client_kind, "
+                    "status, created_at, updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, 'active', datetime('now'), "
+                    "datetime('now'), ?)",
+                    (client_id, display_name, kind, kind, actor),
+                )
+                for b in bindings:
+                    conn.execute(
+                        "INSERT INTO client_bindings "
+                        "(client_id, binding_kind, binding_value, status) "
+                        "VALUES (?, ?, ?, ?)",
+                        (
+                            client_id,
+                            b.binding_kind.value,
+                            b.binding_value,
+                            b.status.value,
+                        ),
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        self._fire_snapshot_hook("create_client")
+
+    def deactivate_client(self, client_id: str, *, actor: str) -> None:
+        """Soft-delete: flip ``status`` to ``inactive``. Never removes the row
+        (§3.2 soft-delete only; ``registry.runtime_instances`` FK).
+
+        ``internal_0`` (Bootstrap-Admin) is protected -- deactivating the sole
+        governance+registry singleton is a self-lockout, rejected with
+        ``BOOTSTRAP_PROTECTED`` (§3.3).
+        """
+        self._require_nonempty_actor(actor)
+        if client_id == "internal_0":
+            raise TopologyError(
+                "internal_0 is the protected Bootstrap-Admin and cannot be "
+                "deactivated (self-lockout guard)",
+                failure=IdentityFailure.BOOTSTRAP_PROTECTED,
+            )
+        self._require_existing_client(client_id)
+        self._execute_update(
+            "UPDATE clients SET status = 'inactive', "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (actor, client_id),
+            slot=client_id,
+            operation="deactivate_client",
+        )
+
+    def replace_active_client_bindings(
+        self,
+        client_id: str,
+        bindings: Sequence[BindingSpec],
+        *,
+        actor: str,
+    ) -> None:
+        """Replace an existing client's bindings with ``bindings`` (delete+insert).
+
+        The durable binding-writer that AP-2's capture stub deferred. One
+        transaction deletes every existing ``client_bindings`` row for the
+        client and inserts exactly the passed set, all ``status='active'`` --
+        NOT a status-flip. Re-applying the same set is a clean no-op (idempotent).
+
+        Guard order (each rejection raises ``TopologyError``):
+
+          1. ``_require_existing_client`` -- format + existence. This writer
+             NEVER creates a client; ``create_client`` stays the only creator.
+          2. empty-set guard: refuse ``replace(active_client, [])`` -- an active
+             client must not be left with zero bindings (it would be unreachable).
+          3. every ``binding_value`` valid per the AP-1 contract
+             (``is_valid_binding_value``; CIDR ``strict=True`` inside).
+          4. ``internal_0`` loopback guard: refuse if the call would drop an
+             existing active loopback binding of the bootstrap slot.
+
+        NOTE (BL-062 AP-3.5 resolution -- flagged for Mirko): this writer does
+        NOT enforce a ``client_kind`` <-> ``binding_kind`` consistency check.
+        The frozen concept (§4) and migration 006 place that constraint with
+        the resolver (AP-4), not the schema or this writer, precisely so the
+        transitional live topology -- external clients (``external_1`` /
+        ``external_2``) still bound by ``ip_allowlist`` (``::1``) until AP-4
+        migrates them to ``process_anchor`` -- is carried losslessly. Enforcing
+        kind-consistency here would reject those rows and break the AP-2 rebuild
+        path routed through this writer (``capture_delta.apply_delta``).
+
+        The whole delete+insert runs under an explicit ``BEGIN`` with FK
+        enforcement ON; any failure rolls back (all-or-nothing). The
+        post-success curation snapshot fires only after ``COMMIT``.
+        """
+        self._require_nonempty_actor(actor)
+
+        # 1. Existence (not create-capable). Raises TopologyError on
+        #    malformed id or unknown client.
+        self._require_existing_client(client_id)
+
+        # 2. An active client must keep at least one binding.
+        if not bindings and self._client_status(client_id) == "active":
+            raise TopologyError(
+                f"refusing to leave active client {client_id!r} with zero "
+                f"bindings"
+            )
+
+        # 3. Value validity -- the writer now owns this (apply_delta no longer
+        #    pre-validates). Malformed value -> explicit rejection.
+        for b in bindings:
+            if not is_valid_binding_value(b.binding_kind, b.binding_value):
+                raise TopologyError(
+                    f"invalid binding_value {b.binding_value!r} for "
+                    f"{b.binding_kind.value}"
+                )
+
+        # 4. internal_0 loopback is unremovable (self-lockout guard). Every
+        #    existing active loopback binding must reappear in the new set.
+        if client_id == "internal_0":
+            new_pairs = {
+                (b.binding_kind.value, b.binding_value) for b in bindings
+            }
+            for kind, value in self._active_bindings(client_id):
+                if (
+                    kind == BindingKind.IP_ALLOWLIST.value
+                    and _is_loopback_binding_value(value)
+                    and (kind, value) not in new_pairs
+                ):
+                    raise TopologyError(
+                        f"refusing to drop internal_0 loopback binding "
+                        f"{value!r} (self-lockout guard)",
+                        failure=IdentityFailure.BOOTSTRAP_PROTECTED,
+                    )
+
+        with closing(connect_write(self._db_path)) as conn:
+            conn.execute("PRAGMA foreign_keys=ON")
+            try:
+                conn.execute("BEGIN")
+                conn.execute(
+                    "DELETE FROM client_bindings WHERE client_id = ?",
+                    (client_id,),
+                )
+                for b in bindings:
+                    conn.execute(
+                        "INSERT INTO client_bindings "
+                        "(client_id, binding_kind, binding_value, status) "
+                        "VALUES (?, ?, ?, 'active')",
+                        (client_id, b.binding_kind.value, b.binding_value),
+                    )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        self._fire_snapshot_hook("replace_active_client_bindings")
 
     # ------------------------------------------------------------------
     # Internals
@@ -421,13 +653,46 @@ class GovernanceTooling:
                 "actor must be a non-empty, non-whitespace string"
             )
 
-    @staticmethod
-    def _require_valid_slot(slot: str) -> None:
-        """Reject unknown slot strings early, before any SQL is built."""
-        if not is_valid_slot(slot):
-            raise ValueError(
-                f"unknown slot {slot!r}; "
-                f"must be a member of the 7-slot universe"
+    def _client_exists(self, client_id: str) -> bool:
+        """True iff a ``clients`` row with this ``client_id`` exists."""
+        with closing(connect_read(self._db_path)) as conn:
+            row = conn.execute(
+                "SELECT 1 FROM clients WHERE client_id = ?", (client_id,)
+            ).fetchone()
+        return row is not None
+
+    def _client_status(self, client_id: str) -> Optional[str]:
+        """Return the ``status`` of a client row, or ``None`` if it is absent."""
+        with closing(connect_read(self._db_path)) as conn:
+            row = conn.execute(
+                "SELECT status FROM clients WHERE client_id = ?", (client_id,)
+            ).fetchone()
+        return row[0] if row is not None else None
+
+    def _active_bindings(self, client_id: str) -> list[tuple[str, str]]:
+        """Return ``(binding_kind, binding_value)`` for the client's active
+        bindings. Read-only; used by the ``internal_0`` loopback guard."""
+        with closing(connect_read(self._db_path)) as conn:
+            rows = conn.execute(
+                "SELECT binding_kind, binding_value FROM client_bindings "
+                "WHERE client_id = ? AND status = 'active'",
+                (client_id,),
+            ).fetchall()
+        return [(r[0], r[1]) for r in rows]
+
+    def _require_existing_client(self, client_id: str) -> None:
+        """Gate for setters that mutate an existing client: valid format AND
+        the row must exist. Replaces the retired ``slots.is_valid_slot``
+        7-slot whitelist with format + DB existence (BL-062 AP-3, §3.2)."""
+        fmt = validate_client_id_format(client_id)
+        if fmt is not None:
+            raise TopologyError(
+                f"invalid client_id format {client_id!r}", failure=fmt
+            )
+        if not self._client_exists(client_id):
+            raise TopologyError(
+                f"unknown client {client_id!r}",
+                failure=IdentityFailure.UNKNOWN_CLIENT,
             )
 
     def _execute_update(

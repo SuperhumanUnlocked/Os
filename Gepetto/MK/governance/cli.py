@@ -38,6 +38,8 @@ Subcommands:
 
   inspect-schema      [--table NAME]
 
+  apply-topology      [--check] [--topology-path P] [--manifest-path P] [--actor NAME]
+
 Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
 
 Design decisions mirrored from ``persistence/cli.py`` (unless noted):
@@ -83,9 +85,19 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from Gepetto.MK.governance.authz_manifest import DEFAULT_MANIFEST_PATH
+from Gepetto.MK.governance.identity import BindingKind, BindingSpec, ClientKind
 from Gepetto.MK.governance.models import Client
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
+from Gepetto.MK.governance.topology_apply import (
+    TEMPLATE_ONLY_MARKER,
+    load_and_apply_topology,
+)
+from Gepetto.MK.governance.topology_local import (
+    DEFAULT_TOPOLOGY_PATH,
+    load_client_topology,
+)
 from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 # Resolution: cli.py sits at <repo>/Gepetto/MK/governance/cli.py.
@@ -103,7 +115,6 @@ _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
 # layer enforces the canonical column-name whitelist; this mapping
 # translates CLI ergonomics to the DB schema.
 _AUTHZ_SHORT: dict[str, str] = {
-    "ollama": "ollama_authorized",
     "worker": "worker_authorized",
     "governance": "governance_authorized",
     "registry": "registry_authorized",
@@ -151,8 +162,6 @@ def _format_authz_short(client: Client) -> str:
         flags.append("gov")
     if client.registry_authorized:
         flags.append("reg")
-    if client.ollama_authorized:
-        flags.append("ollama")
     return ",".join(flags) if flags else "-"
 
 
@@ -167,6 +176,7 @@ def _format_list_line(client: Client) -> str:
     display = client.display_name if client.display_name else "(empty)"
     return (
         f"{client.client_id} | {client.client_type} "
+        f"| status={client.status} "
         f"| visible={_format_bool(client.visible_in_ui)} "
         f"| read={_format_bool(client.read_auto_approve)} "
         f"write={_format_bool(client.write_auto_approve)} "
@@ -181,13 +191,13 @@ def _format_show_block(client: Client) -> str:
         f"client_id:              {client.client_id}",
         f"display_name:           {_format_none(client.display_name)}",
         f"client_type:            {client.client_type}",
+        f"client_kind:            {client.client_kind}",
+        f"status:                 {client.status}",
         f"visible_in_ui:          {_format_bool(client.visible_in_ui)}",
         f"max_lines:              {_format_none(client.max_lines)}",
         f"max_bytes:              {_format_none(client.max_bytes)}",
-        f"allow_full_file:        {_format_bool(client.allow_full_file)}",
         f"read_auto_approve:      {_format_bool(client.read_auto_approve)}",
         f"write_auto_approve:     {_format_bool(client.write_auto_approve)}",
-        f"ollama_authorized:      {_format_bool(client.ollama_authorized)}",
         f"worker_authorized:      {_format_bool(client.worker_authorized)}",
         f"governance_authorized:  {_format_bool(client.governance_authorized)}",
         f"registry_authorized:    {_format_bool(client.registry_authorized)}",
@@ -202,10 +212,52 @@ def _format_show_block(client: Client) -> str:
 
 
 def cmd_client_list(args: argparse.Namespace, store: MKStore) -> int:
-    """List all seven slots (or only visible ones with ``--visible-only``)."""
-    clients = store.list_clients(visible_only=args.visible_only)
+    """List clients, optionally filtered by ``--visible-only`` / ``--status``."""
+    clients = store.list_clients(
+        visible_only=args.visible_only, status=args.status
+    )
     for client in clients:
         print(_format_list_line(client))
+    return 0
+
+
+def _parse_bindings(raw: Optional[list[str]]) -> list[BindingSpec]:
+    """Parse repeatable ``--bind kind:value`` args into ``BindingSpec``.
+
+    Splits on the FIRST ``:`` only, so IPv6 values (``ip_allowlist:::1``)
+    survive. ``kind`` must be an active ``BindingKind`` -- reserved crypto
+    kinds raise ``ValueError`` here.
+    """
+    specs: list[BindingSpec] = []
+    for item in raw or []:
+        kind_str, sep, value = item.partition(":")
+        if not sep or not value:
+            raise ValueError(
+                f"malformed --bind {item!r}; expected 'kind:value'"
+            )
+        specs.append(BindingSpec(BindingKind(kind_str), value))
+    return specs
+
+
+def cmd_client_create(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Create a client + its bindings atomically (validation in the store)."""
+    tooling.create_client(
+        args.client_id,
+        ClientKind(args.kind),
+        _parse_bindings(args.bind),
+        display_name=args.display_name,
+        actor=args.actor,
+    )
+    return 0
+
+
+def cmd_client_deactivate(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Soft-delete a client (status -> inactive; internal_0 protected)."""
+    tooling.deactivate_client(args.client_id, actor=args.actor)
     return 0
 
 
@@ -265,7 +317,7 @@ def cmd_client_set_approval(
 def cmd_client_set_limits(
     args: argparse.Namespace, tooling: GovernanceTooling
 ) -> int:
-    """Update ``max_lines`` / ``max_bytes`` / ``allow_full_file``.
+    """Update ``max_lines`` / ``max_bytes``.
 
     The tooling layer validates all-``None`` and negative values —
     the CLI does not pre-check.
@@ -274,7 +326,6 @@ def cmd_client_set_limits(
         args.slot,
         max_lines=args.max_lines,
         max_bytes=args.max_bytes,
-        allow_full_file=_parse_on_off(args.allow_full_file),
         actor=args.actor,
     )
     return 0
@@ -348,6 +399,68 @@ def cmd_inspect_schema(
     return 0
 
 
+def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
+    """Provision governance.db from ``client_topology.local.json`` (stages 2+3).
+
+    BL-062 AP-3.5c. Default: apply topology (create/replace bindings +
+    workspace_root) then the authz manifest (sole grant step), surfacing
+    created/replaced clients, authz warnings, the ``LOCAL_TOPOLOGY_TEMPLATE_ONLY``
+    marker when the live file is absent, and an operator warning if
+    ``internal_2`` is missing before the registry-import step.
+
+    ``--check`` is read-only: it shows the marker + declared roster and applies
+    nothing (a passive governance-CLI status surface for the marker).
+    """
+    topology_path = (
+        Path(args.topology_path) if args.topology_path else DEFAULT_TOPOLOGY_PATH
+    )
+    manifest_path = (
+        Path(args.manifest_path) if args.manifest_path else DEFAULT_MANIFEST_PATH
+    )
+
+    if args.check:
+        topo = load_client_topology(topology_path)
+        print(f"topology source: {topo.source_path}")
+        if topo.template_only:
+            print(
+                f"[{TEMPLATE_ONLY_MARKER}] live topology file absent; showing "
+                f"bootstrap-only template. Provision {topology_path} to declare "
+                f"this machine's active roster."
+            )
+        clients = ", ".join(c.client_id for c in topo.clients) or "(none)"
+        print(f"declared clients: {clients}")
+        return 0
+
+    report = load_and_apply_topology(
+        db_path=db_path,
+        topology_path=topology_path,
+        manifest_path=manifest_path,
+        actor=args.actor,
+        snapshot_hook=make_auto_snapshot_hook("governance", db_path),
+    )
+    print(f"topology source: {report.source_path}")
+    if report.template_only:
+        print(
+            f"[{TEMPLATE_ONLY_MARKER}] live topology file absent; applied "
+            f"bootstrap-only template. Provision {topology_path} to declare "
+            f"this machine's active roster."
+        )
+    print(f"created:  {', '.join(report.created) or '(none)'}")
+    print(f"replaced: {', '.join(report.replaced) or '(none)'}")
+    print(
+        f"workspace_root set: "
+        f"{', '.join(report.workspace_roots_set) or '(none)'}"
+    )
+    for w in report.authz_warnings:
+        print(f"authz warning: {w}")
+    if not report.internal_2_present:
+        print(
+            "[WARN] internal_2 absent after apply -- the registry baseline "
+            "import (recovery step 4) will FK-fail until it is provisioned."
+        )
+    return 0
+
+
 # ==========================================================================
 # Argparse
 # ==========================================================================
@@ -390,17 +503,57 @@ def _build_parser() -> argparse.ArgumentParser:
     # --- client list ------------------------------------------------------
     p_list = client_subs.add_parser(
         "list",
-        help="List all slots (or only visible ones with --visible-only).",
+        help="List clients (filter with --visible-only / --status).",
         description=(
-            "List client slots. Default: all seven. --visible-only "
-            "filters to visible_in_ui = 1."
+            "List clients. Default: all. --visible-only filters to "
+            "visible_in_ui = 1; --status filters by lifecycle status."
         ),
     )
     p_list.add_argument(
         "--visible-only",
         action="store_true",
-        help="Show only slots with visible_in_ui = 1.",
+        help="Show only clients with visible_in_ui = 1.",
     )
+    p_list.add_argument(
+        "--status",
+        choices=["active", "inactive"],
+        default=None,
+        help="Filter by lifecycle status.",
+    )
+
+    # --- client create-client ---------------------------------------------
+    p_create = client_subs.add_parser(
+        "create-client",
+        help="Create a new client + bindings (atomic).",
+        description=(
+            "Create a client row and its client_bindings in one transaction. "
+            "At least one valid --bind is required. binding_kind must be "
+            "ip_allowlist or process_anchor (reserved kinds are refused)."
+        ),
+    )
+    p_create.add_argument("client_id", help="e.g. internal_4 / external_4.")
+    p_create.add_argument(
+        "--kind", required=True, choices=["internal", "external"],
+        help="client_kind (must match the client_id prefix).",
+    )
+    p_create.add_argument(
+        "--bind", action="append", metavar="KIND:VALUE",
+        help="Binding, repeatable for 1:N. e.g. ip_allowlist:127.0.0.1",
+    )
+    p_create.add_argument("--display-name", default=None, help="Optional display name.")
+    _add_actor_arg(p_create)
+
+    # --- client deactivate ------------------------------------------------
+    p_deactivate = client_subs.add_parser(
+        "deactivate",
+        help="Soft-delete a client (status -> inactive).",
+        description=(
+            "Flip status to inactive; the row is never removed. internal_0 "
+            "is protected (self-lockout guard)."
+        ),
+    )
+    p_deactivate.add_argument("client_id", help="Client ID to deactivate.")
+    _add_actor_arg(p_deactivate)
 
     # --- client show ------------------------------------------------------
     p_show = client_subs.add_parser(
@@ -461,8 +614,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "set-limits",
         help="Update output limits.",
         description=(
-            "Update max_lines / max_bytes / allow_full_file. At least one "
-            "of the three must be given. Negative values are rejected."
+            "Update max_lines / max_bytes. At least one of the two must "
+            "be given. Negative values are rejected."
         ),
     )
     p_set_limits.add_argument("slot", help="Slot ID.")
@@ -480,12 +633,6 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="Update max_bytes.",
     )
-    p_set_limits.add_argument(
-        "--allow-full-file",
-        choices=["on", "off"],
-        default=None,
-        help="Update allow_full_file.",
-    )
     _add_actor_arg(p_set_limits)
 
     # --- client set-authz -------------------------------------------------
@@ -501,7 +648,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_set_authz.add_argument(
         "flag",
         choices=sorted(_AUTHZ_SHORT.keys()),
-        help="Authz flag short name (ollama, worker, governance, registry).",
+        help="Authz flag short name (worker, governance, registry).",
     )
     p_set_authz.add_argument(
         "value",
@@ -544,6 +691,46 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="NAME",
         help="Table to inspect (default: clients).",
     )
+
+    # ----------------------------------------------------------------------
+    # Top-level: apply-topology (BL-062 AP-3.5c) — no sub-subcommands
+    # ----------------------------------------------------------------------
+    p_apply = group_subs.add_parser(
+        "apply-topology",
+        help=(
+            "Provision governance.db from client_topology.local.json "
+            "(stages 2+3 of the recovery chain)."
+        ),
+        description=(
+            "Apply the machine-local topology (create missing clients, replace "
+            "existing bindings, set workspace_root) then the authz manifest "
+            "(the sole grant step). Missing live file falls back to the "
+            "bootstrap-only template and prints LOCAL_TOPOLOGY_TEMPLATE_ONLY. "
+            "Does NOT run seed (stage 1) or the registry import (stage 4). "
+            "Use --check for a read-only marker/roster view."
+        ),
+    )
+    p_apply.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only: show the template-only marker + declared roster; "
+             "apply nothing.",
+    )
+    p_apply.add_argument(
+        "--topology-path",
+        default=None,
+        metavar="PATH",
+        help="Path to client_topology.local.json (default: "
+             "<module>/config/client_topology.local.json).",
+    )
+    p_apply.add_argument(
+        "--manifest-path",
+        default=None,
+        metavar="PATH",
+        help="Path to authz_manifest.json (default: "
+             "<module>/authz_manifest.json).",
+    )
+    _add_actor_arg(p_apply)
 
     return parser
 
@@ -591,6 +778,12 @@ def main(
             # other commands.
             return cmd_inspect_schema(args, db_path)
 
+        if args.group == "apply-topology":
+            # apply-topology builds its own store/tooling from db_path
+            # (via load_and_apply_topology) — like inspect-schema it does
+            # not use the injected DI handles.
+            return cmd_apply_topology(args, db_path)
+
         # args.group == "client" (only other registered group).
         if args.command in _READ_COMMANDS:
             s = store if store is not None else MKStore(db_path)
@@ -603,6 +796,10 @@ def main(
                 db_path,
                 snapshot_hook=make_auto_snapshot_hook("governance", db_path),
             )
+            if args.command == "create-client":
+                return cmd_client_create(args, t)
+            if args.command == "deactivate":
+                return cmd_client_deactivate(args, t)
             if args.command == "set-name":
                 return cmd_client_set_name(args, t)
             if args.command == "set-approval":

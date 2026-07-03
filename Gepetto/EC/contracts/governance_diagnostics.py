@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "Governance Diagnostic Field Sets - SSoT"
+# Title: "GovernanceWrapper DTO - Governance Diagnostic Field Set SSoT"
 # DocType: "Code"
 # CodeType: "Contract"
 # System: "Gepetto"
@@ -12,45 +12,117 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Single source for the governance diagnostic field sets shared by the S5
-#   worker strip and the M2 surface projection. Stdlib-only leaf, imported by
-#   both consumers so the audit/functional split never drifts across copies.
+#   Typed GovernanceWrapper DTO whose field list IS the single source of truth
+#   for the governance diagnostics S1 injects onto every response. Replaces the
+#   BL-069 AP-11 stringly-typed frozensets (S1_GOVERNANCE_WRAPPER_FIELDS truth-
+#   anchor retired). The audit key set is derived from the DTO so it can never
+#   drift from the wrapper's fields. Stdlib-only leaf; imported by the S5 worker
+#   strip and the M2 surface projection with no cycle.
 # DocID: "bl069-governance-diagnostics-ssot-001"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""Governance diagnostic field sets — the single source of truth (BL-069 AP-11).
+"""GovernanceWrapper DTO — the governance diagnostic SSoT (BL-062 AP-5).
 
-Two sets, related by a deliberate subset invariant:
+S1 injects a fixed governance wrapper onto every response `diagnostics` dict:
+`resolved_path`, `client_workspace_root`, `requested_path_kind`, `approval_mode`,
+`approval_outcome`, `client_id`. This module makes that set a **typed DTO** whose
+field list is the single source of truth, retiring the BL-069 AP-11
+`S1_GOVERNANCE_WRAPPER_FIELDS` frozenset (the hand-maintained truth-anchor).
 
-- `S1_GOVERNANCE_WRAPPER_FIELDS` — the governance wrapper S1 injects onto every
-  response (resolved_path, client_workspace_root, requested_path_kind,
-  approval_mode, approval_outcome, client_id). The S5 worker strips exactly
-  these from the LLM-facing body (the inverse of the S1 injection).
+Two derived consumers, related by a deliberate subset invariant:
 
-- `AUDIT_DIAGNOSTIC_KEYS` — the wrapper PLUS `race_after_access_check`. These
-  are the keys the M2 surface projection drops from the default requester body
-  (audit surface), restored only under debug.
-
-Invariant: `S1_GOVERNANCE_WRAPPER_FIELDS ⊆ AUDIT_DIAGNOSTIC_KEYS` (holds by
-construction below — AUDIT is the union of WRAPPER and the extra audit key).
+- The **S5 worker** strips exactly `GovernanceWrapper.field_names()` from the
+  LLM-facing body (the inverse of the S1 injection) — these are operator/adapter
+  surface, never LLM context. `resolved_path` is in the set, so the resolved
+  absolute path never leaks into the worker's LLM body.
+- `AUDIT_DIAGNOSTIC_KEYS` — the wrapper fields PLUS `race_after_access_check` —
+  is what the M2 surface projection drops from the default requester body (audit
+  surface, restored under debug). Derived from the DTO, so it is by construction
+  a strict superset of the wrapper and can never drift.
 
 `edit_details` is **excluded by design** from both sets: it is functional
 per-edit dry-run correction feedback the model needs, not audit. Everything in
-the `diagnostics` dict that is NOT in `AUDIT_DIAGNOSTIC_KEYS` is functional and
-always survives. This leaf is the contract; it imports nothing (no service, no
-M2) so both consumers can depend on it without a cycle.
+`diagnostics` NOT in `AUDIT_DIAGNOSTIC_KEYS` is functional and always survives.
+
+Field VALUES are `Optional[str]`: `approval_mode` / `approval_outcome` /
+`requested_path_kind` have no enum today, and enumizing them would balloon across
+`access_service`'s many bare-string construction sites — deferred (BL-062 AP-5
+scope note). The DTO's typed *field list* is the SSoT improvement here; the raw
+`AccessDecision` string values are carried through unchanged.
 """
+from __future__ import annotations
 
-S1_GOVERNANCE_WRAPPER_FIELDS = frozenset({
-    "resolved_path",
-    "client_workspace_root",
-    "requested_path_kind",
-    "approval_mode",
-    "approval_outcome",
-    "client_id",
-})
+from dataclasses import dataclass, fields
+from typing import Any, Optional
 
-AUDIT_DIAGNOSTIC_KEYS = S1_GOVERNANCE_WRAPPER_FIELDS | {"race_after_access_check"}
+# Audit-only marker: dropped from the default requester body but NOT part of the
+# governance wrapper (the worker does not strip it — it is not S1-injected onto
+# the tool body, it is an M2/router audit signal). Kept standalone, outside the
+# DTO, exactly as before.
+_RACE_AUDIT_KEY = "race_after_access_check"
+
+
+@dataclass(frozen=True)
+class GovernanceWrapper:
+    """The 6 governance-diagnostic fields S1 injects onto every response.
+
+    The field list is the SSoT: `field_names()` replaces the retired
+    `S1_GOVERNANCE_WRAPPER_FIELDS` frozenset, and `AUDIT_DIAGNOSTIC_KEYS` is
+    derived from it. Adding/removing a wrapper field is a deliberate edit to this
+    dataclass; the leaf guard test pins the membership.
+    """
+
+    resolved_path: Optional[str] = None
+    client_workspace_root: Optional[str] = None
+    requested_path_kind: Optional[str] = None
+    approval_mode: Optional[str] = None
+    approval_outcome: Optional[str] = None
+    client_id: Optional[str] = None
+
+    @classmethod
+    def field_names(cls) -> frozenset[str]:
+        """The wrapper key set — the SSoT the worker strips and AUDIT derives from."""
+        return frozenset(f.name for f in fields(cls))
+
+    @classmethod
+    def from_decision(cls, decision: Any) -> "GovernanceWrapper":
+        """Build from an ``AccessDecision`` (duck-typed to avoid an EC→file_service
+        contract-layer import). ``client_id`` is optional on the decision."""
+        return cls(
+            resolved_path=decision.resolved_path,
+            client_workspace_root=decision.client_workspace_root,
+            requested_path_kind=decision.requested_path_kind,
+            approval_mode=decision.approval_mode,
+            approval_outcome=decision.approval_outcome,
+            client_id=getattr(decision, "client_id", None),
+        )
+
+    def to_diagnostics(self) -> dict[str, Any]:
+        """Emit the adapter-consumable diagnostics dict.
+
+        The five base fields are always present (even when None, matching the
+        prior builder); ``client_id`` is emitted only when set, so an absent
+        client_id does not surface a null key (behaviour preserved from the
+        retired ``_diagnostics_from_decision``).
+        """
+        out: dict[str, Any] = {
+            "resolved_path": self.resolved_path,
+            "client_workspace_root": self.client_workspace_root,
+            "requested_path_kind": self.requested_path_kind,
+            "approval_mode": self.approval_mode,
+            "approval_outcome": self.approval_outcome,
+        }
+        if self.client_id is not None:
+            out["client_id"] = self.client_id
+        return out
+
+
+# Audit key set = wrapper fields + the standalone race marker. Derived from the
+# DTO (the SSoT) so it is always a strict superset of the wrapper and can never
+# drift from it. This is the set the M2 projection drops from the default body.
+AUDIT_DIAGNOSTIC_KEYS: frozenset[str] = (
+    GovernanceWrapper.field_names() | {_RACE_AUDIT_KEY}
+)

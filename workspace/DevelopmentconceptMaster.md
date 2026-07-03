@@ -6,6 +6,8 @@
 
 ## Premises (read first)
 - **AI-for-AI.** This concept + handoff are written by AI for AI (implementer = Claude Code). Token-efficient, but **extremely precise**: no prose for human auditors, no hedging, every claim actionable or verifiable.
+- **Delegation model.** The Desktop chat is PM / architect / reviewer; it does **not** implement APs itself (except trivial edits — ≤30 LOC / one function / a clear pattern, per master.md §Roles). Every implementation AP is delegated to **Claude Code** (Executor — faster and more precise at code) via a **Work Order** (§10). The chat authors the WO, reviews the returned diff, and gates the commit.
+- **Artifact lifecycle.** The concept lives as an **editable chat `.md` artifact** and is **persisted to `workspace/` only after final Triangle approval + all open questions closed** (its §9 Handoff section persists with it). **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only — never written to the repo** (they exist to be copied). The persisted concept's §9 is the sole exception; a free-standing handoff document is not persisted.
 - **Cold-start contract.** A fresh chat with **zero memory** of prior analysis/reviews implements this BL from this document alone: do **not** redo broad/conceptual IST or re-litigate §2/§4. **AP-local verification remains required** before edits when it directly guards implementation correctness (e.g. a migration's live capture, a target-function shape) — implement against live code, never against concept text. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
 - **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The commit gate still holds: Golden-Path suite green per AP (coherent change, not half a bridge). If no: state the liveness constraint.}
 - **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have. (Avoid a rigid "not in scope" list; it gets read too strictly.)
@@ -57,6 +59,8 @@
 ## 6. Work Packages
 Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = feature branch. **Penultimate AP = Findings Collector** — triage the sloppiness / architectural issues found during implementation. **Fix here only if** (a) directly caused by this BL, or (b) in a file this BL already touched and smaller than one AP. Anything needing new design, a new cross-domain contract, or more than one AP → backlog (existing item or new BL, scope-estimated). (Matches the master.md closeout ceiling: small orphans yes, new disease no.) **Last AP** = docs + merge. APs must be small enough for 1-2 AI responses (avoid output truncation). An AP is complete only when implemented, committed, and its checks pass. Commit messages: single-line Conventional Commits `type(scope): desc`.
 
+**Definition of done (per AP → BL):** **no dead code** — code a change replaces is deleted in the *same* commit, never deferred to the collector; **comments AI-optimized** per master.md §Comment Rule — keep only what the code can't show (a *why*, a non-obvious consequence, a cross-module flow, a warning) or fast orientation; cut restatement, provenance/history, risk-theater; a comment must earn its token + drift cost. The BL ends with neither dead code nor decorative comments in the code it touched. (Codebase-wide comment sweeps are a separate project — `Comment_Cleanup.md` — not per-BL work.)
+
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
 | **AP-0** | Branch | `feature/{bl-id}` from `master` | — |
@@ -94,3 +98,14 @@ Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = fe
 
 ### Breakout sessions
 If an AP is blocked by a side question that needs its own cycle (IST → Concept → Review → Execute): open a breakout — naming = parent + `x` suffix (e.g. `{bl-id}x`); separate chat + own concept doc; results flow back via handoff; uses the parent feature branch (no separate branch); closed only when its result is integrated back into the parent and confirmed by handoff.
+
+---
+
+## 10. Work Orders (chat → Claude Code)
+One WO per implementation AP (AP-0 branch and pure git/doc steps: the chat does them directly, no WO). The WO is authored by the chat, run by Claude Code, its diff reviewed by the chat. **A WO lives only as a chat `.md` artifact (to be copied) — never written to the repo.**
+
+- **Hard limit: ≤ 5 KiB** (Claude Code terminal cap). Over budget → split the AP, don't shrink precision.
+- **Reference, don't restate.** Point to the concept by §-anchor (§2 IST, §3 design, the AP row) — never re-explain concept semantics in the WO.
+- **Contents (only this):** goal (1-2 lines) · IST pointer (`file:line` / §-anchor) · 2-3 load-bearing gotchas · scope fences (what NOT to touch) · acceptance (tests/checks) · ready-to-run git block (Mirko commits; WO never commits).
+- **Two WO kinds:** *read-only IST* (analysis/verification, no writes, findings back to chat) and *implementation* (edits + tests). Mark which.
+- **Fences are mandatory** — name the files/dirs in scope; forbid the rest. Executor is IST-first: it verifies live code before editing, even when the WO points at a concept line.

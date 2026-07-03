@@ -1,5 +1,5 @@
 {
-  "_comment": "Machine-specific config. Copy to claude_desktop_mcp.json and adjust paths. claude_desktop_mcp.json is gitignored.",
+  "_comment": "Machine-specific reference. Copy this gepetto-access block into Claude Desktop's real config (%APPDATA%/Claude/claude_desktop_config.json) and adjust paths. BL-062 AP-4/AP-6: ACCESS_CLIENT_ID must be a valid client_id (external_1, NOT the legacy 'claude_desktop'); ACCESS_ADAPTER_ANCHOR must match the client's process_anchor binding_value in governance.db (set it per-machine, gitignored, never commit a real anchor).",
   "mcpServers": {
     "gepetto-access": {
       "command": "<ABSOLUTE_PATH_TO_GEPETTO>/venv/Scripts/python.exe",
@@ -7,7 +7,8 @@
         "-m", "Gepetto.EC.file_service.adapters.mcp_adapter"
       ],
       "env": {
-        "ACCESS_CLIENT_ID": "claude_desktop",
+        "ACCESS_CLIENT_ID": "external_1",
+        "ACCESS_ADAPTER_ANCHOR": "<SET_PER_MACHINE>",
         "PYTHONPATH": "<ABSOLUTE_PATH_TO_REPO_ROOT>"
       }
     }

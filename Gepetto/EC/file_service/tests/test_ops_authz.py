@@ -63,7 +63,11 @@ from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.EC.file_service.adapters.http_common import routed_poll_to_http
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -74,12 +78,9 @@ from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivatio
 def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
     """Write a minimal service.yaml suitable for /ops/* tests.
 
-    ip_client_binding allows the three slot IDs that tests use as callers
-    (internal_0 = admin, internal_2 = local, external_1 = external) on
-    the loopback IP. ops.enabled = True so all routers mount.
-
-    TestClient sends requests from 'testclient' (sometimes resolved as
-    127.0.0.1 by the IP allowlist middleware). Both must be in allowed_ips.
+    BL-062 AP-4: the resolver sources IP bindings from governance.db, so
+    service.yaml no longer carries allowed_ips / ip_client_binding. Only the
+    non-auth http fields remain; ops.enabled = True so all routers mount.
     """
     cfg = {
         "service": {"name": "Test Access Service", "version": "0.1.0"},
@@ -92,11 +93,6 @@ def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
             "enabled": True,
             "host": "127.0.0.1",
             "port": 8100,
-            "allowed_ips": ["127.0.0.1", "testclient"],
-            "ip_client_binding": {
-                "127.0.0.1": ["internal_0", "internal_2", "external_1"],
-                "testclient": ["internal_0", "internal_2", "external_1"],
-            },
             "ops": {
                 "enabled": True,
             },
@@ -114,7 +110,8 @@ def _make_app(
 
     Each call produces a fresh workspace, fresh config, fresh governance.db
     and a fresh FastAPI app via the canonical create_app factory. Test
-    isolation is per-call.
+    isolation is per-call. The TestClient presents 127.0.0.1 (not the default
+    "testclient" host) so the AP-4 resolver can match an ip_allowlist binding.
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -132,12 +129,22 @@ def _make_app(
         default_workspace_root=workspace,
         activate=list(activations),
     )
+    # AP-4: bind every internal slot to loopback so any internal caller
+    # resolves. External slots stay unbound on the HTTP path -- external-over-
+    # HTTP is a KIND_MISMATCH by design (externals use the MCP process_anchor
+    # path), so they are never HTTP callers here.
+    seed_ip_bindings(governance_db, {
+        "internal_0": ["127.0.0.1"],
+        "internal_1": ["127.0.0.1"],
+        "internal_2": ["127.0.0.1"],
+        "internal_3": ["127.0.0.1"],
+    })
 
     app = create_app(
         config_dir=str(config_dir),
         mk_db_path=str(governance_db),
     )
-    return TestClient(app)
+    return TestClient(app, client=TESTCLIENT_ADDR)
 
 
 # Standard activations reused across tests.
@@ -165,10 +172,11 @@ _WORKER_SELF = SlotActivation(
     slot="internal_2",
     display_name="Spark",
 )
-# external_1 seeds with zero authz flags: occupied but not worker_authorized.
+# internal_1 seeds with zero authz flags: occupied but not worker_authorized.
+# (AP-4: an internal slot -- externals cannot authenticate over HTTP.)
 _OCCUPIED_NON_WORKER = SlotActivation(
-    slot="external_1",
-    display_name="Claude Desktop",
+    slot="internal_1",
+    display_name="Local Non-Worker",
 )
 
 
@@ -284,13 +292,14 @@ class TestOpsAuthzNegativeCases:
     def test_unoccupied_caller_slot_returns_403(self, tmp_path):
         """Caller IS a valid slot ID but display_name IS NULL -> 403.
 
-        external_1 is in the IP binding, but with no SlotActivation it
-        stays at seed defaults: display_name=NULL. Layer 3 must reject.
+        internal_1 is IP-bound (loopback) by the harness, but with no
+        SlotActivation it stays at seed defaults: display_name=NULL. It
+        resolves at Layer 2 (bound), so Layer 3 must reject it.
         """
         client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.get(
             "/ops/clients",
-            headers={"X-Access-Client-Id": "external_1"},
+            headers={"X-Access-Client-Id": "internal_1"},
         )
         assert resp.status_code == 403, resp.text
         assert resp.json()["reason"] == "unoccupied_slot"
@@ -542,10 +551,29 @@ class TestOpsSessionsSelfPoll:
         client = _make_app(tmp_path, [_OCCUPIED_NON_WORKER])
         resp = client.get(
             "/ops/sessions/self/poll",
-            headers={"X-Access-Client-Id": "external_1"},
+            headers={"X-Access-Client-Id": "internal_1"},
         )
         assert resp.status_code == 403, resp.text
         assert resp.json().get("reason") == "not_worker_authorized"
+
+    def test_external_over_http_is_denied_kind_mismatch(self, tmp_path):
+        """AP-4 sharp cut: an external client cannot authenticate over HTTP.
+
+        external_1 is client_kind=external -> the resolver expects a
+        process_anchor binding, but an HTTP caller presents an IP -> the
+        identity resolution fails (KIND_MISMATCH / unbound) at Layer 2, before
+        the governance gate. Externals use the MCP process_anchor path only.
+        """
+        client = _make_app(
+            tmp_path,
+            [SlotActivation(slot="external_1", display_name="Claude Desktop")],
+        )
+        resp = client.get(
+            "/ops/clients",
+            headers={"X-Access-Client-Id": "external_1"},
+        )
+        assert resp.status_code == 403, resp.text
+        assert "not resolved" in resp.json()["reason"]
 
     def test_supplied_client_id_is_ignored(self, tmp_path):
         # The anchor is derived from the authenticated header, never from a wire

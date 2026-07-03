@@ -340,9 +340,9 @@ class OperationRouter:
         missing/denied/non-file path contributes 0 bytes (it surfaces per-file
         in the read pass, not as a batch rejection).
 
-        Gates on the byte ceiling ONLY -- matching single access_read, which
-        never gated on ``allow_full_file`` (that flag is inert everywhere; the
-        enforce-vs-retire decision is andocked to BL-062, AP-6).
+        Gates on the byte ceiling ONLY -- matching single access_read. The
+        former ``allow_full_file`` flag was inert everywhere and has been
+        retired (column + ClientLimits field dropped in BL-062 AP-2).
         """
         ceiling = bounds.BATCH_BYTE_CEILING
         try:

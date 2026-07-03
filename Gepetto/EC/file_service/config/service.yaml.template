@@ -16,11 +16,14 @@
 #
 # USAGE:
 #   1. Copy this file to service.yaml in the same directory
-#   2. Add Spark IP to allowed_ips if remote access is needed
 #
-# SECURITY NOTE:
-#   Default allowed_ips = localhost only. This is intentional.
-#   Add remote IPs (e.g. 192.168.x.x for Spark) only if needed.
+# SECURITY NOTE (BL-062 AP-4):
+#   IP allowlist + IP->client binding are NO LONGER configured here. The auth
+#   gate resolves identity from governance.db client_bindings (the durable SoT):
+#   internal clients by ip_allowlist binding, external (MCP) clients by
+#   process_anchor (ACCESS_ADAPTER_ANCHOR). Provision bindings via
+#   `python -m Gepetto.MK.governance apply-topology`; add a Spark/LAN IP by
+#   binding it to a client there, not in this file.
 
 service:
   name: Gepetto Access Service
@@ -31,25 +34,6 @@ http:
   enabled: true
   host: 0.0.0.0
   port: 8100
-  allowed_ips:
-    - 127.0.0.1
-    - "::1"
-    # Add Spark IP here if needed, e.g.:
-    # - 192.168.x.x
-  ip_client_binding:
-    # Slot IDs: internal_0 = Gepetto_UI/admin, internal_2 = Spark,
-    # external_1 = Claude, external_2 = ChatGPT.
-    "127.0.0.1":
-      - internal_2
-      - internal_0
-    "::1":
-      - internal_0
-      - external_1
-      - external_2
-    # Add Spark IP binding here if needed, e.g.:
-    # "192.168.x.x":
-    #   - internal_2
-
   ops:
     enabled: true
 

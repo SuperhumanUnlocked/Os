@@ -29,6 +29,8 @@ imports between adapter and endpoint modules.
 from fastapi import Request
 from typing import TYPE_CHECKING, Optional
 
+from Gepetto.EC.file_service.identity_resolver import resolve_identity
+from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 from Gepetto.M2.flow.surface_projection import (
     filter_diagnostics,
     project_poll_body,
@@ -76,22 +78,33 @@ def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[
 
 
 def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict]:
-    """Layer 2: client_id must be allowed for this IP (ip_client_binding).
-    Returns an error dict if not, None if valid.
+    """Layer 2: resolve client_id against its client_bindings for the request IP.
+
+    BL-062 AP-4: sourced from governance.db (the durable SoT), NOT service.yaml.
+    Internal clients must present a request IP matching an active ip_allowlist
+    binding (exact or CIDR); resolution also rejects unknown/inactive/kind-
+    mismatched identities. Fail-closed: any non-RESOLVED outcome is a denial.
+    Returns an error dict on denial, None if resolved.
     """
-    config = request.app.state.config
+    mk_store = request.app.state.access_service.mk_store
     client_ip = request.state.client_ip
-    
-    ip_binding = config["http"].get("ip_client_binding", {})
-    allowed_clients = ip_binding.get(client_ip, [])
-    
-    if client_id not in allowed_clients:
-        return {
-            "status": "denied",
-            "reason": f"client_id '{client_id}' not allowed for IP {client_ip}"
-        }
-    
-    return None  # Valid
+
+    resolution = resolve_identity(
+        mk_store,
+        client_id=client_id,
+        presented_value=client_ip,
+        resolved_from=ResolvedFrom.HEADER_IP,
+    )
+    if resolution.outcome is Outcome.RESOLVED:
+        return None  # Valid
+
+    return {
+        "status": "denied",
+        "reason": (
+            f"client_id '{client_id}' not resolved for IP {client_ip} "
+            f"({resolution.failure.value})"
+        ),
+    }
 
 
 def operation_result_http_status(result: 'OperationResult') -> int:

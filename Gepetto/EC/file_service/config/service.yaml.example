@@ -3,11 +3,13 @@
 # SETUP:
 #   1. Copy this file to service.yaml in the same directory:
 #        cp service.yaml.example service.yaml
-#   2. Adjust allowed_ips / ip_client_binding for your environment.
-#   3. service.yaml is gitignored (machine-specific); never commit it.
+#   2. service.yaml is gitignored (machine-specific); never commit it.
 #
-# Per-client workspace roots and /ops/* authorization live in
-# MK/governance.db, not in this file.
+# Identity/auth (BL-062 AP-4): IP allowlist + IP->client binding are NOT set
+# here anymore. The auth gate resolves from governance.db client_bindings
+# (internal = ip_allowlist, external/MCP = process_anchor). Per-client
+# workspace roots and /ops/* authorization also live in MK/governance.db.
+# Provision bindings via `python -m Gepetto.MK.governance apply-topology`.
 
 service:
   name: Gepetto Access Service
@@ -18,25 +20,6 @@ http:
   enabled: true
   host: 0.0.0.0
   port: 8100
-  allowed_ips:
-    - 127.0.0.1
-    - "::1"
-    # Add Spark IP here if needed, e.g.:
-    # - 192.168.x.x
-  ip_client_binding:
-    # Slot IDs: internal_0 = Gepetto_UI/admin, internal_2 = Spark,
-    # external_1 = Claude, external_2 = ChatGPT.
-    "127.0.0.1":
-      - internal_2
-      - internal_0
-    "::1":
-      - internal_0
-      - external_1
-      - external_2
-    # Add Spark IP binding here if needed, e.g.:
-    # "192.168.x.x":
-    #   - internal_2
-
   ops:
     enabled: true
 

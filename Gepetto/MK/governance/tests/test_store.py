@@ -35,11 +35,18 @@ from pathlib import Path
 import pytest
 
 from Gepetto.MK.governance.models import Client
-from Gepetto.MK.governance.slots import ALL_SLOTS
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
+
+# The 7 bootstrap slots seeded by 001_all_slots.sql. Formerly slots.ALL_SLOTS
+# (the 7-slot whitelist), retired in BL-062 AP-3 — kept here as a literal
+# fixture expectation since the seed still creates exactly these rows.
+_SEED_SLOTS = frozenset({
+    "external_1", "external_2", "external_3",
+    "internal_0", "internal_1", "internal_2", "internal_3",
+})
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
@@ -177,7 +184,7 @@ class TestGetClient:
         assert client is not None
         assert isinstance(client.governance_authorized, bool)
         assert isinstance(client.visible_in_ui, bool)
-        assert isinstance(client.allow_full_file, bool)
+        assert isinstance(client.read_auto_approve, bool)
         # Identity checks — not just truthy
         assert client.governance_authorized is True
         assert client.visible_in_ui is False
@@ -194,9 +201,9 @@ class TestListClients:
     def test_returns_seven_slots(self, mkstore):
         assert len(mkstore.list_clients()) == 7
 
-    def test_slot_ids_equal_ALL_SLOTS(self, mkstore):
+    def test_slot_ids_equal_seed_slots(self, mkstore):
         clients = mkstore.list_clients()
-        assert {c.client_id for c in clients} == ALL_SLOTS
+        assert {c.client_id for c in clients} == _SEED_SLOTS
 
     def test_ordered_by_client_id_ascending(self, mkstore):
         ids = [c.client_id for c in mkstore.list_clients()]

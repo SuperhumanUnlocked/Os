@@ -133,8 +133,8 @@ Flags are mutated through `GovernanceTooling` (the sole writer for governance.db
 | `sessions.timeout_minutes` | Session TTL (default: 240 = 4h) |
 | `confirmations.default_timeout_minutes` | Pending write timeout (default: 60) |
 | `http.port` | HTTP API port (default: 8100) |
-| `http.allowed_ips` | IP whitelist for HTTP access |
-| `http.ip_client_binding` | IP→Client-ID mapping |
+
+**Identity/auth (BL-062 AP-4):** `http.allowed_ips` and `http.ip_client_binding` are **removed** — the auth gate resolves identity from `governance.db` `client_bindings` (internal = `ip_allowlist`, external/MCP = `process_anchor` via `ACCESS_ADAPTER_ANCHOR`). Provision via `python -m Gepetto.MK.governance apply-topology`. `service.yaml` no longer carries auth data.
 
 ---
 

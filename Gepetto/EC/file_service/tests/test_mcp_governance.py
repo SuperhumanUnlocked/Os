@@ -28,6 +28,7 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.EC.file_service.test_support import seed_anchor_binding
 from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,
@@ -36,6 +37,51 @@ from Gepetto.M2.flow.routed_results import (
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 from .conftest import approve_session_request, create_session
+
+
+class TestMCPAnchorResolution:
+    """BL-062 AP-4: an external MCP client must present a process_anchor
+    (ACCESS_ADAPTER_ANCHOR) matching an active client_bindings row. Internal
+    clients over stdio present no IP -> the anchor gate is external-only."""
+
+    def _build(self, temp_workspace, client_id, anchor):
+        with patch(
+            'Gepetto.EC.file_service.adapters.mcp_adapter.Path'
+        ) as mock_path:
+            mock_path.return_value.parent.parent = temp_workspace['workspace']
+            return MCPAdapter(
+                client_id,
+                mk_db_path=temp_workspace['governance_db'],
+                access_adapter_anchor=anchor,
+            )
+
+    def test_matching_anchor_resolves(self, temp_workspace):
+        seed_anchor_binding(
+            temp_workspace['governance_db'], 'external_1', 'good-anchor')
+        adapter = self._build(temp_workspace, 'external_1', 'good-anchor')
+        assert adapter.client_id == 'external_1'
+
+    def test_wrong_anchor_denied(self, temp_workspace):
+        seed_anchor_binding(
+            temp_workspace['governance_db'], 'external_1', 'good-anchor')
+        with pytest.raises(ValueError, match="identity resolution failed"):
+            self._build(temp_workspace, 'external_1', 'bad-anchor')
+
+    def test_absent_anchor_denied(self, temp_workspace):
+        seed_anchor_binding(
+            temp_workspace['governance_db'], 'external_1', 'good-anchor')
+        with pytest.raises(ValueError, match="identity resolution failed"):
+            self._build(temp_workspace, 'external_1', '')
+
+    def test_external_without_anchor_binding_denied(self, temp_workspace):
+        # external_1 has NO process_anchor binding -> resolution fails.
+        with pytest.raises(ValueError, match="identity resolution failed"):
+            self._build(temp_workspace, 'external_1', 'anything')
+
+    def test_internal_client_skips_anchor_gate(self, temp_workspace):
+        # internal_2 over MCP: no anchor required (spawn-trust, external-only gate).
+        adapter = self._build(temp_workspace, 'internal_2', None)
+        assert adapter.client_id == 'internal_2'
 
 
 class TestMCPGovernanceInit:

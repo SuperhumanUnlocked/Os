@@ -32,9 +32,13 @@ Dependencies: Python stdlib only (json, os, pathlib).
 
 import copy
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Dict, Optional
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -241,6 +245,110 @@ def load_config(
         config["_bundle_root"] = str(bundle_root)
 
     return config
+
+
+# ---------------------------------------------------------------------------
+# Spark endpoint provisioning check (BL-062 AP-3.5d-warn)
+# ---------------------------------------------------------------------------
+#
+# AP-3.5d scrubbed the committed Spark IP to the 127.0.0.1 safe default; the
+# real value comes from runtime.local.json / ENV. A clone that never provisions
+# Spark would otherwise fail silently (worker LLM path unreachable) at runtime.
+# These helpers detect the "still on the committed default" state so startup
+# can warn the operator. Detection is by PROVENANCE, not value: a deployment
+# that legitimately runs Spark on loopback via an override is NOT flagged --
+# only the case where NO override supplied the endpoint at all.
+
+SPARK_DEFAULTED_WARNING = (
+    "SPARK_ENDPOINT_DEFAULTED: running on 127.0.0.1 default -- no "
+    "runtime.local.json / ENV Spark host supplied; worker LLM path unavailable "
+    "until provisioned. Set spark.endpoint in config/runtime.local.json or "
+    "GEPETTO_SPARK_ENDPOINT / GEPETTO_SPARK_HOST."
+)
+
+_SPARK_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _spark_endpoint_host(endpoint: str) -> str:
+    """Extract the lowercased host from an ``http://host:port`` endpoint.
+
+    Uses ``urlsplit`` so bracketed IPv6 (``http://[::1]:8000``) and ports are
+    handled correctly. Returns ``""`` on an unparseable value.
+    """
+    try:
+        return (urlsplit(endpoint).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
+    """True iff ``spark.endpoint`` resolves from the committed base default
+    (a loopback host) with NO runtime.local.json / ENV override supplying it.
+
+    Distinguishes "defaulted / unprovisioned" from a legitimately loopback-local
+    Spark by checking PROVENANCE, not the value:
+
+      * An ENV override (``GEPETTO_SPARK_ENDPOINT`` or ``GEPETTO_SPARK_HOST``)
+        present -> provisioned -> ``False``.
+      * ``runtime.local.json`` with a ``spark.endpoint`` / ``spark.host`` ->
+        provisioned -> ``False`` (even if it points at loopback -- that is a
+        deliberate local-Spark choice, not the unprovisioned default).
+      * Otherwise the effective endpoint IS the committed base default; return
+        ``True`` only when that base host is loopback (so a future non-loopback
+        committed default would not falsely warn).
+    """
+    if os.environ.get("GEPETTO_SPARK_ENDPOINT") or os.environ.get(
+        "GEPETTO_SPARK_HOST"
+    ):
+        return False
+
+    if bundle_root is None:
+        bundle_root = resolve_bundle_root()
+    bundle_root = Path(bundle_root).resolve()
+
+    local_path = bundle_root / "config" / "runtime.local.json"
+    if local_path.is_file():
+        try:
+            with open(local_path, "r", encoding="utf-8") as f:
+                local = json.load(f)
+            spark = local.get("spark") or {}
+            if spark.get("endpoint") or spark.get("host"):
+                return False
+        except (OSError, ValueError):
+            # Unreadable local file -> treat as no override; fall through.
+            pass
+
+    base_path = bundle_root / "config" / "runtime.json"
+    try:
+        with open(base_path, "r", encoding="utf-8") as f:
+            base = json.load(f)
+    except (OSError, ValueError):
+        return False
+    endpoint = (base.get("spark") or {}).get("endpoint", "")
+    return _spark_endpoint_host(endpoint) in _SPARK_LOOPBACK_HOSTS
+
+
+def spark_defaulted_warning(bundle_root: Optional[Path] = None) -> Optional[str]:
+    """Return ``SPARK_DEFAULTED_WARNING`` if the endpoint is defaulted, else
+    ``None``. Pure (no logging) -- safe to call from a subprocess whose stdout
+    is being parsed (the launcher)."""
+    return (
+        SPARK_DEFAULTED_WARNING
+        if spark_endpoint_is_defaulted(bundle_root)
+        else None
+    )
+
+
+def warn_if_spark_defaulted(bundle_root: Optional[Path] = None) -> Optional[str]:
+    """Log the warning (once, at WARNING) if defaulted; return it or ``None``.
+
+    For in-process callers that want the log surface. The launcher uses the
+    pure ``spark_defaulted_warning`` instead (its stdout is parsed as JSON).
+    """
+    msg = spark_defaulted_warning(bundle_root)
+    if msg:
+        logger.warning(msg)
+    return msg
 
 
 # ---------------------------------------------------------------------------

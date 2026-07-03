@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "roles": {
+    "internal_0": {
+      "required": true,
+      "worker": false,
+      "governance": true,
+      "registry": true
+    },
+    "internal_2": {
+      "required": false,
+      "worker": true,
+      "governance": false,
+      "registry": false
+    }
+  }
+}

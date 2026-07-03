@@ -56,7 +56,11 @@ except ImportError:
     sys.path.insert(0, str(Path(__file__).parent.parent))
     from adapters.http_adapter import create_app
 
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -93,13 +97,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "testclient"
-  ip_client_binding:
-    "testclient":
-      - "internal_0"
-      - "internal_2"
-      - "external_1"
   ops:
     enabled: true
 mcp:
@@ -138,12 +135,18 @@ logging:
         ],
         filename="governance_ops_sessions.db",
     )
+    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # internal callers bind to loopback; external_1 stays MCP-only (unbound).
+    seed_ip_bindings(
+        governance_db,
+        {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
+    )
 
     app = create_app(
         config_dir,
         mk_db_path=governance_db,
     )
-    client = TestClient(app)
+    client = TestClient(app, client=TESTCLIENT_ADDR)
 
     # Seed one ACTIVE session for internal_2.
     svc = app.state.access_service

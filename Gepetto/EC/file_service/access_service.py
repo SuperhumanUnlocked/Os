@@ -911,7 +911,6 @@ class AccessService:
         return ClientLimits(
             max_lines=client.max_lines if client.max_lines is not None else 0,
             max_bytes=client.max_bytes if client.max_bytes is not None else 0,
-            allow_full_file=client.allow_full_file,
         )
 
 

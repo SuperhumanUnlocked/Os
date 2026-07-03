@@ -40,7 +40,18 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.MK.governance.tooling import GovernanceTooling, _AUTHZ_FLAGS
+from Gepetto.MK.governance.identity import (
+    BindingKind,
+    BindingSpec,
+    ClientKind,
+    IdentityFailure,
+)
+from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.tooling import (
+    GovernanceTooling,
+    TopologyError,
+    _AUTHZ_FLAGS,
+)
 from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
@@ -138,7 +149,7 @@ class TestSetDisplayName:
             tooling.set_display_name("external_1", bad_name, actor="op")
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_display_name("not_a_slot", "X", actor="op")
 
 
@@ -173,7 +184,7 @@ class TestSetApproval:
             tooling.set_approval("external_1", actor="op")
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_approval("not_a_slot", read=True, actor="op")
 
     def test_partial_update_preserves_other_field(self, tooling, read_row):
@@ -221,7 +232,7 @@ class TestSetWorkspaceRoot:
             tooling.set_workspace_root("external_1", bad_root, actor="op")
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_workspace_root(
                 "not_a_slot", "D:\\Lab", actor="op"
             )
@@ -307,27 +318,24 @@ class TestSetWorkspaceRoot:
 
 class TestSetLimits:
 
-    def test_happy_path_all_three(self, tooling, read_row):
+    def test_happy_path_both(self, tooling, read_row):
         tooling.set_limits(
             "external_1",
             max_lines=500,
             max_bytes=100_000,
-            allow_full_file=True,
             actor="operator",
         )
         row = read_row("external_1")
         assert row["max_lines"] == 500
         assert row["max_bytes"] == 100_000
-        assert row["allow_full_file"] == 1
         assert row["updated_by"] == "operator"
 
     def test_happy_path_partial(self, tooling, read_row):
         tooling.set_limits("external_1", max_lines=42, actor="op")
         row = read_row("external_1")
         assert row["max_lines"] == 42
-        # max_bytes and allow_full_file must stay at seed defaults (0 / 0)
+        # max_bytes must stay at seed default (0)
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
 
     def test_all_none_rejected(self, tooling):
         with pytest.raises(ValueError, match="at least one of"):
@@ -345,15 +353,14 @@ class TestSetLimits:
 
     def test_zero_values_accepted(self, tooling, read_row):
         tooling.set_limits(
-            "external_1", max_lines=0, max_bytes=0, allow_full_file=False, actor="op"
+            "external_1", max_lines=0, max_bytes=0, actor="op"
         )
         row = read_row("external_1")
         assert row["max_lines"] == 0
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_limits("not_a_slot", max_lines=10, actor="op")
 
 
@@ -393,7 +400,7 @@ class TestSetAuthzFlag:
             tooling.set_authz_flag("external_1", bad_flag, True, actor="op")
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.set_authz_flag(
                 "not_a_slot", "worker_authorized", True, actor="op"
             )
@@ -416,7 +423,6 @@ class TestClearSlot:
             "external_1",
             max_lines=500,
             max_bytes=100_000,
-            allow_full_file=True,
             actor="op",
         )
         tooling.set_workspace_root(
@@ -431,7 +437,6 @@ class TestClearSlot:
         assert row["write_auto_approve"] == 0
         assert row["max_lines"] == 0
         assert row["max_bytes"] == 0
-        assert row["allow_full_file"] == 0
         assert row["description"] is None
         assert row["workspace_root"] is None
         # Provenance
@@ -447,7 +452,7 @@ class TestClearSlot:
         # Structural columns unchanged
         assert after["client_type"] == before["client_type"]
         assert after["visible_in_ui"] == before["visible_in_ui"]
-        assert after["ollama_authorized"] == before["ollama_authorized"]
+        assert after["client_kind"] == before["client_kind"]
         assert after["worker_authorized"] == before["worker_authorized"]
         assert after["governance_authorized"] == before["governance_authorized"]
         assert after["registry_authorized"] == before["registry_authorized"]
@@ -463,7 +468,7 @@ class TestClearSlot:
         assert row["worker_authorized"] == 1
 
     def test_invalid_slot_rejected(self, tooling):
-        with pytest.raises(ValueError, match="unknown slot"):
+        with pytest.raises(ValueError, match="invalid client_id format"):
             tooling.clear_slot("not_a_slot", actor="op")
 
     def test_resets_workspace_root(self, tooling, read_row):
@@ -664,3 +669,180 @@ class TestGovernanceToolingSnapshotHook:
             "external_1", write=True, actor="op"
         )
         assert read_row("external_1")["write_auto_approve"] == 1
+
+
+# ==========================================================================
+# TestCreateClient (BL-062 AP-3)
+# ==========================================================================
+
+
+def _bindings_of(db_path, client_id):
+    with closing(sqlite3.connect(db_path)) as conn:
+        return {
+            (r[0], r[1])
+            for r in conn.execute(
+                "SELECT binding_kind, binding_value FROM client_bindings "
+                "WHERE client_id = ?",
+                (client_id,),
+            )
+        }
+
+
+class TestCreateClient:
+
+    def test_create_internal_accept(self, tooling, read_row, seeded_db_path):
+        tooling.create_client(
+            "internal_4",
+            ClientKind.INTERNAL,
+            [BindingSpec(BindingKind.IP_ALLOWLIST, "127.0.0.1")],
+            display_name="New Local",
+            actor="op",
+        )
+        row = read_row("internal_4")
+        assert row is not None
+        assert row["client_kind"] == "internal"
+        assert row["client_type"] == "internal"
+        assert row["status"] == "active"
+        assert row["display_name"] == "New Local"
+        assert row["updated_by"] == "op"
+        assert _bindings_of(seeded_db_path, "internal_4") == {
+            ("ip_allowlist", "127.0.0.1")
+        }
+
+    def test_create_external_multi_binding(self, tooling, seeded_db_path):
+        tooling.create_client(
+            "external_4",
+            ClientKind.EXTERNAL,
+            [
+                BindingSpec(BindingKind.PROCESS_ANCHOR, "anchor_a"),
+                BindingSpec(BindingKind.PROCESS_ANCHOR, "anchor_b"),
+            ],
+            actor="op",
+        )
+        assert _bindings_of(seeded_db_path, "external_4") == {
+            ("process_anchor", "anchor_a"),
+            ("process_anchor", "anchor_b"),
+        }
+
+    def test_reject_no_bindings(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.create_client("internal_4", ClientKind.INTERNAL, [], actor="op")
+        assert e.value.failure is IdentityFailure.MISSING_BINDING
+
+    def test_reject_kind_mismatch(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.create_client(
+                "internal_4",
+                ClientKind.INTERNAL,
+                [BindingSpec(BindingKind.PROCESS_ANCHOR, "a")],
+                actor="op",
+            )
+        assert e.value.failure is IdentityFailure.KIND_MISMATCH
+
+    def test_reject_bad_format(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.create_client(
+                "bad-id",
+                ClientKind.INTERNAL,
+                [BindingSpec(BindingKind.IP_ALLOWLIST, "127.0.0.1")],
+                actor="op",
+            )
+        assert e.value.failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT
+
+    def test_reject_prefix_kind_mismatch(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.create_client(
+                "internal_4",
+                ClientKind.EXTERNAL,
+                [BindingSpec(BindingKind.PROCESS_ANCHOR, "a")],
+                actor="op",
+            )
+        assert e.value.failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT
+
+    def test_reject_malformed_binding_value_is_own_error(self, tooling):
+        # deliverable 4: malformed value -> its OWN error, NOT MISSING_BINDING.
+        with pytest.raises(TopologyError, match="invalid binding_value") as e:
+            tooling.create_client(
+                "internal_4",
+                ClientKind.INTERNAL,
+                [BindingSpec(BindingKind.IP_ALLOWLIST, "not-an-ip")],
+                actor="op",
+            )
+        assert e.value.failure is None
+
+    def test_reject_host_bit_cidr(self, tooling):
+        # strict=True: a CIDR with host bits set is malformed.
+        with pytest.raises(TopologyError, match="invalid binding_value"):
+            tooling.create_client(
+                "internal_4",
+                ClientKind.INTERNAL,
+                [BindingSpec(BindingKind.IP_ALLOWLIST, "192.168.50.197/24")],
+                actor="op",
+            )
+
+    def test_reject_duplicate(self, tooling):
+        with pytest.raises(TopologyError, match="already exists") as e:
+            tooling.create_client(
+                "internal_2",
+                ClientKind.INTERNAL,
+                [BindingSpec(BindingKind.IP_ALLOWLIST, "127.0.0.1")],
+                actor="op",
+            )
+        assert e.value.failure is None
+
+    def test_rejected_create_writes_nothing(self, tooling, read_row, seeded_db_path):
+        with pytest.raises(TopologyError):
+            tooling.create_client("internal_4", ClientKind.INTERNAL, [], actor="op")
+        assert read_row("internal_4") is None
+        assert _bindings_of(seeded_db_path, "internal_4") == set()
+
+
+# ==========================================================================
+# TestDeactivateClient + existence gate + status filter (BL-062 AP-3)
+# ==========================================================================
+
+
+class TestDeactivateClient:
+
+    def test_deactivate_soft_deletes(self, tooling, read_row):
+        tooling.deactivate_client("internal_2", actor="op")
+        row = read_row("internal_2")
+        assert row is not None  # row preserved
+        assert row["status"] == "inactive"
+        assert row["updated_by"] == "op"
+
+    def test_internal_0_protected(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.deactivate_client("internal_0", actor="op")
+        assert e.value.failure is IdentityFailure.BOOTSTRAP_PROTECTED
+
+    def test_unknown_client_valid_format(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.deactivate_client("internal_9", actor="op")
+        assert e.value.failure is IdentityFailure.UNKNOWN_CLIENT
+
+    def test_bad_format(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.deactivate_client("bad-id", actor="op")
+        assert e.value.failure is IdentityFailure.INVALID_CLIENT_ID_FORMAT
+
+
+class TestExistenceGate:
+    """Setters now gate on format + DB existence (retired 7-slot whitelist)."""
+
+    def test_valid_format_nonexistent_is_unknown_client(self, tooling):
+        with pytest.raises(TopologyError) as e:
+            tooling.set_display_name("internal_9", "X", actor="op")
+        assert e.value.failure is IdentityFailure.UNKNOWN_CLIENT
+
+
+class TestStatusFilter:
+
+    def test_list_clients_active_inactive_filter(self, tooling, seeded_db_path):
+        tooling.deactivate_client("internal_2", actor="op")
+        store = MKStore(seeded_db_path)
+        active = {c.client_id for c in store.list_clients(status="active")}
+        inactive = {c.client_id for c in store.list_clients(status="inactive")}
+        assert "internal_2" in inactive
+        assert "internal_2" not in active
+        assert len(active) == 6 and len(inactive) == 1
