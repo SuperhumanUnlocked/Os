@@ -63,3 +63,50 @@ def apply_access_migrations(db_path) -> None:
         db_path: Path or str where the DB will be prepared.
     """
     MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up()
+
+
+# Loopback IP the FastAPI TestClient must present so the AP-4 resolver (which
+# needs a real IP, not the TestClient default host "testclient") can match an
+# ip_allowlist binding. Pass to TestClient(app, client=TESTCLIENT_ADDR).
+TESTCLIENT_ADDR = ("127.0.0.1", 50000)
+
+
+def seed_ip_bindings(governance_db, mapping) -> None:
+    """Seed ip_allowlist client_bindings for HTTP auth tests (BL-062 AP-4).
+
+    After the service.yaml cut, the resolver reads IP bindings from
+    governance.db, so HTTP tests must bind their internal caller slots here
+    (previously service.yaml ``ip_client_binding`` did this). Writes via the
+    real ``GovernanceTooling.replace_active_client_bindings`` (delete+insert).
+
+    Args:
+        governance_db: Path to the ephemeral governance.db.
+        mapping: ``dict[client_id, list[ip_or_cidr]]`` — each client's active
+                 bindings are replaced with those ip_allowlist values.
+    """
+    from Gepetto.MK.governance.identity import BindingKind, BindingSpec
+    from Gepetto.MK.governance.tooling import GovernanceTooling
+
+    tooling = GovernanceTooling(governance_db)
+    for client_id, ips in mapping.items():
+        tooling.replace_active_client_bindings(
+            client_id,
+            [BindingSpec(BindingKind.IP_ALLOWLIST, ip) for ip in ips],
+            actor="test",
+        )
+
+
+def seed_anchor_binding(governance_db, client_id, anchor) -> None:
+    """Seed a process_anchor binding for an external client (BL-062 AP-4 MCP path).
+
+    Replaces ``client_id``'s active bindings with a single process_anchor whose
+    value is ``anchor`` (what the MCP adapter presents via ACCESS_ADAPTER_ANCHOR).
+    """
+    from Gepetto.MK.governance.identity import BindingKind, BindingSpec
+    from Gepetto.MK.governance.tooling import GovernanceTooling
+
+    GovernanceTooling(governance_db).replace_active_client_bindings(
+        client_id,
+        [BindingSpec(BindingKind.PROCESS_ANCHOR, anchor)],
+        actor="test",
+    )

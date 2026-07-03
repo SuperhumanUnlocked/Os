@@ -42,7 +42,11 @@ from fastapi.testclient import TestClient
 
 from .. import bounds as BOUNDS
 from ..adapters.http_adapter import create_app
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -69,8 +73,6 @@ def http_client():
             "enabled": True,
             "host": "0.0.0.0",
             "port": 8100,
-            "allowed_ips": ["127.0.0.1", "testclient"],
-            "ip_client_binding": {"testclient": ["internal_2"]},
         },
         "logging": {"level": "INFO"},
         "sessions": {"timeout_minutes": 240},
@@ -92,9 +94,11 @@ def http_client():
         ],
         filename="governance.db",
     )
+    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    seed_ip_bindings(governance_db, {"internal_2": ["127.0.0.1"]})
 
     app = create_app(config_dir, mk_db_path=governance_db)
-    client = TestClient(app)
+    client = TestClient(app, client=TESTCLIENT_ADDR)
     try:
         yield client
     finally:

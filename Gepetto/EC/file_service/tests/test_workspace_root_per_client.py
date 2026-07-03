@@ -67,7 +67,11 @@ from Gepetto.EC.file_service.access_service import (
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
 from Gepetto.M2.identity.stores.session_request_store import SessionRequest
 from Gepetto.M2.identity.stores.session_store import SessionData
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -104,11 +108,6 @@ def _write_service_yaml(
             "enabled": True,
             "host": "127.0.0.1",
             "port": 8100,
-            "allowed_ips": ["127.0.0.1", "testclient"],
-            "ip_client_binding": {
-                "127.0.0.1": list(bindings),
-                "testclient": list(bindings),
-            },
             "ops": {"enabled": True},
             "mcp": {"enabled": False},
         },
@@ -156,13 +155,19 @@ def _make_app(
         default_workspace_root=workspace,
         activate=list(activations),
     )
+    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # Bind every internal slot to loopback so any internal caller resolves.
+    seed_ip_bindings(governance_db, {
+        "internal_0": ["127.0.0.1"], "internal_1": ["127.0.0.1"],
+        "internal_2": ["127.0.0.1"], "internal_3": ["127.0.0.1"],
+    })
 
     app = create_app(
         config_dir=str(config_dir),
         mk_db_path=str(governance_db),
     )
     svc: AccessService = app.state.access_service
-    return TestClient(app), svc
+    return TestClient(app, client=TESTCLIENT_ADDR), svc
 
 
 # Reusable activations.

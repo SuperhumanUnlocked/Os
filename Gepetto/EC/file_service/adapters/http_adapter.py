@@ -45,6 +45,7 @@ from pathlib import Path
 
 # Same-domain imports: EC/file_service
 from ..access_service import AccessService
+from ..identity_resolver import ip_allowlisted
 
 # Cross-domain import: M2 routing node
 from Gepetto.M2.flow.operation_router import OperationRouter
@@ -86,11 +87,10 @@ async def lifespan(app: FastAPI):
     
     host = app.state.config["http"]["host"]
     port = app.state.config["http"]["port"]
-    allowed_ips = app.state.config["http"]["allowed_ips"]
-    
+
     print(f"Access Service HTTP Adapter starting...")
     print(f"  Listening: {host}:{port}")
-    print(f"  Allowed IPs: {allowed_ips}")
+    print("  IP allowlist: governance.db client_bindings (BL-062 AP-4)")
     
     _register_ops_routes(app)
     
@@ -124,20 +124,21 @@ app.include_router(ops_clients_router)
 
 @app.middleware("http")
 async def ip_allowlist_middleware(request: Request, call_next):
-    """Layer 1: block non-allowlisted IPs (exact match, no CIDR).
+    """Layer 1: coarse IP pre-filter sourced from client_bindings (BL-062 AP-4).
 
-    Uses request.client.host (direct LAN, no proxy); add X-Forwarded-For
-    handling if a proxy is introduced.
+    Blocks any IP not bound to some active client (exact or CIDR match) before
+    it reaches a handler; Layer 2 (resolve_identity) then checks the claimed
+    client_id precisely. Per-request, no cache (§4). Uses request.client.host
+    (direct LAN, no proxy); add X-Forwarded-For handling if a proxy is added.
     """
     # Health endpoint always allowed (for monitoring)
     if request.url.path == "/health":
         return await call_next(request)
-    
+
     client_ip = request.client.host
-    config = request.app.state.config
-    allowed_ips = config["http"]["allowed_ips"]
-    
-    if client_ip not in allowed_ips:
+    mk_store = request.app.state.access_service.mk_store
+
+    if not ip_allowlisted(mk_store, client_ip):
         return JSONResponse(
             status_code=403,
             content={
@@ -145,7 +146,7 @@ async def ip_allowlist_middleware(request: Request, call_next):
                 "reason": f"IP {client_ip} not in allowlist"
             }
         )
-    
+
     # Store client_ip for later use
     request.state.client_ip = client_ip
     return await call_next(request)
@@ -168,12 +169,19 @@ async def health(
     config: dict = Depends(get_config)
 ):
     """Health check with config sanity info."""
+    # AP-4: the IP allowlist is sourced from governance.db client_bindings,
+    # not service.yaml. Count the active ip_allowlist bindings for sanity.
+    mk_store = request.app.state.access_service.mk_store
+    ip_allowlist_count = sum(
+        1 for b in mk_store.list_all_active_bindings()
+        if b.binding_kind == "ip_allowlist"
+    )
     return {
         "status": "healthy",
         "service": "Gepetto Access Service",
         "version": "1.0.0",
         "http_enabled": config["http"]["enabled"],
-        "ip_allowlist_count": len(config["http"]["allowed_ips"]),
+        "ip_allowlist_count": ip_allowlist_count,
     }
 
 
@@ -238,15 +246,16 @@ def create_app(
         write_executor=_svc.write_executor,
     )
     
-    # Register middleware (same logic as global app)
+    # Register middleware (same logic as global app). Layer 1 sources the
+    # IP allowlist from governance.db client_bindings (BL-062 AP-4), not
+    # service.yaml -- coarse pre-filter, no cache.
     @new_app.middleware("http")
     async def _ip_allowlist(request: Request, call_next):
         if request.url.path == "/health":
             return await call_next(request)
         client_ip = request.client.host
-        config = request.app.state.config
-        allowed_ips = config["http"]["allowed_ips"]
-        if client_ip not in allowed_ips:
+        mk_store = request.app.state.access_service.mk_store
+        if not ip_allowlisted(mk_store, client_ip):
             return JSONResponse(
                 status_code=403,
                 content={"status": "denied", "reason": f"IP {client_ip} not in allowlist"}

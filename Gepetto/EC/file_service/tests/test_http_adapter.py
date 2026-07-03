@@ -54,7 +54,12 @@ except ImportError:
     from adapters.http_adapter import create_app
 
 # Test governance.db factory
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_anchor_binding,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 
 
@@ -113,12 +118,17 @@ class TestHTTPAdapter:
             filename="governance.db",
         )
         
+        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        seed_ip_bindings(
+            self.governance_db,
+            {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
+        )
         # Create app using the REAL adapter factory (with DI for governance DB).
         self.app = create_app(
             self.config_dir,
             mk_db_path=self.governance_db,
         )
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
     
     def teardown_method(self):
         """Cleanup temporary workspace"""
@@ -136,16 +146,6 @@ class TestHTTPAdapter:
                 "enabled": True,
                 "host": "0.0.0.0",
                 "port": 8100,
-                "allowed_ips": [
-                    "127.0.0.1",
-                    "192.168.50.197",
-                    "testclient"  # FastAPI TestClient uses this as IP
-                ],
-                "ip_client_binding": {
-                    "127.0.0.1": ["internal_2", "internal_0"],
-                    "192.168.50.197": ["internal_2", "internal_0"],
-                    "testclient": ["internal_2", "internal_0"]
-                }
             },
             "logging": {
                 "level": "INFO"
@@ -390,16 +390,16 @@ class TestHTTPAdapter:
         assert not (self.workspace / target_path).exists()
     
     def test_wrong_client_id_for_ip_returns_403(self):
-        """Test that client_id not in ip_client_binding is rejected"""
+        """Test that a client_id with no matching binding is rejected (AP-4)."""
         response = self.client.post(
             "/access_read_preview",
-            json={"client_id": "unknown_client", "path": "test.txt", "lines": 10}
+            json={"client_id": "internal_9", "path": "test.txt", "lines": 10}
         )
-        
+
         assert response.status_code == 403
         data = response.json()
         assert data["status"] == "denied"
-        assert "not allowed for IP" in data["reason"]
+        assert "not resolved" in data["reason"]
     
     def test_client_id_mismatch_returns_403(self):
         """Test that mismatched header and body client_id is rejected"""
@@ -559,14 +559,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "127.0.0.1"
-    - "testclient"  # For FastAPI TestClient
-  ip_client_binding:
-    "testclient":  # TestClient uses "testclient" as IP
-      - "internal_0"
-      - "external_1"
-      - "external_2"
   ops:
     enabled: true
 
@@ -618,7 +610,8 @@ logging:
             ],
             filename="governance_ops_enabled.db",
         )
-        
+        seed_ip_bindings(governance_db, {"internal_0": ["127.0.0.1"]})
+
         return config_dir, governance_db
     
     def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
@@ -633,7 +626,7 @@ logging:
         # Included routes no longer appear flat in app.routes (FastAPI 0.138 wraps
         # them), so verify mounting functionally. raise_server_exceptions=False so a
         # handler-level error still yields a response: only 404 means "not mounted".
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(app, raise_server_exceptions=False, client=TESTCLIENT_ADDR)
         assert client.get("/health").status_code != 404
         assert client.get("/ops/pending").status_code != 404, "/ops/pending not mounted when enabled"
     
@@ -655,12 +648,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "127.0.0.1"
-    - "testclient"
-  ip_client_binding:
-    "testclient":
-      - "internal_0"
   ops:
     enabled: false
 
@@ -694,14 +681,15 @@ logging:
             ],
             filename="governance_ops_disabled.db",
         )
-        
+        seed_ip_bindings(governance_db, {"internal_0": ["127.0.0.1"]})
+
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
         )
         
         # Functional check (see enabled test): app serves, but /ops is not mounted.
-        client = TestClient(app, raise_server_exceptions=False)
+        client = TestClient(app, raise_server_exceptions=False, client=TESTCLIENT_ADDR)
         assert client.get("/health").status_code != 404
         assert client.get("/ops/pending").status_code == 404, "/ops/pending should not be mounted when disabled"
 
@@ -732,14 +720,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "127.0.0.1"
-    - "testclient"
-  ip_client_binding:
-    "testclient":
-      - "internal_0"
-      - "internal_2"
-      - "external_1"
   ops:
     enabled: true
 
@@ -780,8 +760,8 @@ logging:
                     write_auto_approve=False,
                 ),
                 SlotActivation(
-                    slot="external_1",
-                    display_name="Claude",
+                    slot="internal_1",
+                    display_name="Local",
                     read_auto_approve=True,
                     write_auto_approve=False,
                 ),
@@ -794,12 +774,19 @@ logging:
             ],
             filename="governance_ops_read.db",
         )
-        
+        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        # internal_1 replaces external_1 as the first pending source (externals
+        # cannot authenticate over HTTP).
+        seed_ip_bindings(governance_db, {
+            "internal_0": ["127.0.0.1"], "internal_1": ["127.0.0.1"],
+            "internal_2": ["127.0.0.1"],
+        })
+
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
         )
-        client = TestClient(app)
+        client = TestClient(app, client=TESTCLIENT_ADDR)
         
         # Create test file for append (append requires existing file)
         (tmp_path / "test2.txt").write_text("Existing content\n")
@@ -808,7 +795,7 @@ logging:
         # Request 1: from external_1 (visible, external, write require_confirmation)
         response1 = client.post(
             "/access_write",
-            headers={"X-Access-Client-Id": "external_1"},
+            headers={"X-Access-Client-Id": "internal_1"},
             json={"path": "test1.txt", "content": "Test content 1"}
         )
         assert response1.status_code == 202
@@ -875,12 +862,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "127.0.0.1"
-    - "testclient"
-  ip_client_binding:
-    "testclient":
-      - "internal_0"
   ops:
     enabled: true
 mcp:
@@ -909,12 +890,13 @@ logging:
             ],
             filename="governance_ops_empty.db",
         )
-        
+        seed_ip_bindings(governance_db, {"internal_0": ["127.0.0.1"]})
+
         app = create_app(
             config_dir,
             mk_db_path=governance_db,
         )
-        client = TestClient(app)
+        client = TestClient(app, client=TESTCLIENT_ADDR)
         
         response = client.get(
             "/ops/pending",
@@ -942,7 +924,7 @@ logging:
         
         req = data["request"]
         assert req["request_id"] == request_ids[0]
-        assert req["client_id"] == "external_1"
+        assert req["client_id"] == "internal_1"
         assert req["action"] == "write"
         assert "path" in req
         assert "created_at" in req
@@ -1062,7 +1044,7 @@ logging:
         app, client, request_ids = app_with_pending
         response = client.get(
             f"/ops/pending/{request_ids[1]}",
-            headers={"X-Access-Client-Id": "external_1"},
+            headers={"X-Access-Client-Id": "internal_1"},
         )
         assert response.status_code == 403
 
@@ -1076,7 +1058,7 @@ logging:
             headers={"X-Access-Client-Id": "internal_0"},
         )
         assert response.status_code == 200
-        assert response.json()["request"]["client_id"] == "external_1"
+        assert response.json()["request"]["client_id"] == "internal_1"
 
     def test_worker_cannot_approve_returns_403(self, app_with_pending):
         """(f) Worker-self-read does not extend to approval: a worker
@@ -1122,12 +1104,6 @@ http:
   enabled: true
   host: "127.0.0.1"
   port: 8100
-  allowed_ips:
-    - "testclient"
-  ip_client_binding:
-    "testclient":
-      - "internal_0"
-      - "internal_2"
   ops:
     enabled: true
 mcp:
@@ -1172,16 +1148,30 @@ logging:
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
+            # internal_1: occupied but NOT governance_authorized -- the AP-4
+            # replacement for the external_2 non-governance approve/reject
+            # caller (externals cannot authenticate over HTTP).
+            SlotActivation(
+                slot="internal_1",
+                display_name="Local Non-Gov",
+                read_auto_approve=True,
+                write_auto_approve=False,
+            ),
         ],
         filename="governance_ops_action.db",
     )
-    
+    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    seed_ip_bindings(governance_db, {
+        "internal_0": ["127.0.0.1"], "internal_1": ["127.0.0.1"],
+        "internal_2": ["127.0.0.1"],
+    })
+
     # Create app
     app = create_app(
         config_dir,
         mk_db_path=governance_db,
     )
-    client = TestClient(app)
+    client = TestClient(app, client=TESTCLIENT_ADDR)
     
     # Create test file for append (append requires existing file)
     (workspace / "pending_append.txt").write_text("Existing content\n")
@@ -1243,13 +1233,11 @@ class TestOpsActionEndpoints:
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
-        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Try to approve with external_2 (not governance_authorized)
+        # internal_1 is occupied but not governance_authorized (AP-4: externals
+        # cannot authenticate over HTTP, so the non-gov caller is an internal).
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
-            headers={"X-Access-Client-Id": "external_2"}
+            headers={"X-Access-Client-Id": "internal_1"}
         )
         
         assert response.status_code == 403
@@ -1403,13 +1391,11 @@ class TestOpsActionEndpoints:
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
-        # Mutate IP binding to allow external_2 (governance_authorized=0 by seed default)
-        app.state.config['http']['ip_client_binding']['testclient'].append('external_2')
-        
-        # Try to reject with external_2 (not governance_authorized)
+        # internal_1 is occupied but not governance_authorized (AP-4: externals
+        # cannot authenticate over HTTP, so the non-gov caller is an internal).
         response = client.post(
             f"/ops/pending/{request_ids[0]}/reject",
-            headers={"X-Access-Client-Id": "external_2"}
+            headers={"X-Access-Client-Id": "internal_1"}
         )
         
         assert response.status_code == 403

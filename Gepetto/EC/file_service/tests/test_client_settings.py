@@ -37,7 +37,11 @@ import pytest
 from pathlib import Path
 
 from Gepetto.EC.file_service.access_service import AccessService
-from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
 from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
@@ -232,11 +236,16 @@ class TestDualPathWriteEndpoints:
         from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from fastapi.testclient import TestClient
 
+        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        seed_ip_bindings(
+            self.governance_db,
+            {"internal_2": ["127.0.0.1"], "internal_3": ["127.0.0.1"]},
+        )
         self.app = create_app(
             self.config_dir,
             mk_db_path=self.governance_db,
         )
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
 
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
@@ -248,11 +257,6 @@ class TestDualPathWriteEndpoints:
                 "enabled": True,
                 "host": "0.0.0.0",
                 "port": 8100,
-                "allowed_ips": ["127.0.0.1", "testclient"],
-                "ip_client_binding": {
-                    "127.0.0.1": ["internal_2", "internal_3"],
-                    "testclient": ["internal_2", "internal_3"],
-                },
                 "ops": {
                     "enabled": True,
                 },
