@@ -129,6 +129,11 @@ Each implementation AP (AP-1..5, 7) is delegated to Claude Code via one ≤ 5 Ki
 | **AP-5** | GovernanceWrapper DTO | define DTO; migrate `access_service`/`routed_results` off frozensets; retire truth-anchor | `refactor(ec): typed governance wrapper` |
 | **AP-6** | Live-Smoke | §7 scenarios | — |
 | **AP-7** | Findings collector | triage finds from AP-1..6. **Fix here only if** (a) directly caused by BL-062, or (b) in a BL-062-touched file and < one AP. Anything needing new design / cross-domain contract / > one AP → backlog (existing item or new BL, scope-estimated). | `chore(mk): bl-062 findings cleanup` |
+
+**AP-7 collected finds (from AP-3.5 implementation):**
+1. **Seed reduction + internal_2 authz row.** Reduce `001_all_slots.sql` from the 7 legacy slots to `internal_0` bootstrap singleton (non-bootstrap clients come from the topology file + manifest; safe per AP-3.5 IST — external_3/internal_1/internal_3 zero refs, external_1/2 config+baseline only, internal_2 via topology). Also fix the dormant `001:37` internal_2 authz inversion (seeds `governance=1`; should be `worker=1, gov=0` per R2.3 — an R2.3 violation, defused by the manifest but the seed row itself is still wrong). See AP-3.5 concept §11.
+2. **`apply_delta` test coverage gap.** The `apply_delta` → `replace_active_client_bindings` route has no unit test that calls `apply_delta` (the AP-3.5a kind-check bug would have stayed pytest-green; only the rehearse path caught it live). Add a unit test on the route so it can't silently break. Directly BL-062-caused, likely < one AP → fix here.
+3. **Empty-string ENV loader inconsistency (pre-existing, config domain).** `config/loader.py` merge treats `GEPETTO_SPARK_ENDPOINT=""` as an override setting the endpoint to `""` (`env_value is not None`), while the AP-3.5d-warn detection treats empty-string ENV as *no* override (truthiness). Harmless to the warning, but the two layers interpret empty-string ENV differently — latent. Pre-existing, not BL-062-caused; if > trivial, andock to a config BL rather than fixing here.
 | **AP-8** | Docs + Merge | master.md + BacklogMaster, `--no-ff` merge, tag | `docs: BL-062 complete` |
 
 **AP-2 detail (Path X — no coordinator/PRAGMA-toggle/expand-contract; all were liveness machinery):**
