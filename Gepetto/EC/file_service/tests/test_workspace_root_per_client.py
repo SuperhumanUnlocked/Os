@@ -72,6 +72,11 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
+)
 from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
@@ -1047,7 +1052,7 @@ class TestAccessDecisionDiagnostics:
         assert decision.resolved_path is not None
         assert "does_not_exist.md" in decision.resolved_path
         assert decision.client_workspace_root == str(workspace)
-        assert decision.requested_path_kind == "relative"
+        assert decision.requested_path_kind is RequestedPathKind.RELATIVE
 
     def test_access_decision_includes_client_workspace_root_on_boundary_violation(self, tmp_path):
         """Read of an absolute path outside the per-client root ->
@@ -1069,7 +1074,7 @@ class TestAccessDecisionDiagnostics:
         assert decision.status == "denied"
         assert decision.reason.startswith("workspace_boundary_violation")
         assert decision.client_workspace_root == str(workspace)
-        assert decision.requested_path_kind == "absolute"
+        assert decision.requested_path_kind is RequestedPathKind.ABSOLUTE
         # resolved_path is set even on boundary violation — it shows
         # WHERE the path resolved to, which is exactly what makes the
         # boundary violation diagnosable.
@@ -1123,7 +1128,7 @@ class TestAccessDecisionDiagnostics:
         assert decision.resolved_path is not None
         assert "hello.md" in decision.resolved_path
         assert decision.client_workspace_root == str(workspace)
-        assert decision.requested_path_kind == "relative"
+        assert decision.requested_path_kind is RequestedPathKind.RELATIVE
 
 
 # ============================================
@@ -1160,8 +1165,8 @@ class TestApprovalModeOutcome:
             path="hello.md",
         )
         assert decision.status == "allow"
-        assert decision.approval_mode == "auto"
-        assert decision.approval_outcome == "approved"
+        assert decision.approval_mode is ApprovalMode.AUTO
+        assert decision.approval_outcome is ApprovalOutcome.APPROVED
 
     def test_decision_mode_outcome_for_session_required(self, tmp_path):
         """External read without auto-approve and without active
@@ -1189,8 +1194,8 @@ class TestApprovalModeOutcome:
             path="hello.md",
         )
         assert decision.status == "session_required"
-        assert decision.approval_mode == "workflow"
-        assert decision.approval_outcome == "pending"
+        assert decision.approval_mode is ApprovalMode.WORKFLOW
+        assert decision.approval_outcome is ApprovalOutcome.PENDING
 
     def test_decision_mode_outcome_for_session_recently_denied(self, tmp_path):
         """Within the F2 grace window after a denied session_request ->
@@ -1230,9 +1235,9 @@ class TestApprovalModeOutcome:
         )
         assert decision.status == "denied"
         assert decision.reason == "session_request_recently_denied"
-        assert decision.approval_mode == "workflow"
+        assert decision.approval_mode is ApprovalMode.WORKFLOW
         # Read-session deny within the grace window: 'denied', not 'rejected'.
-        assert decision.approval_outcome == "denied"
+        assert decision.approval_outcome is ApprovalOutcome.DENIED
 
     def test_decision_mode_outcome_for_auto_write(self, tmp_path):
         """Write with write_auto_approve=True -> auto + approved."""
@@ -1255,8 +1260,8 @@ class TestApprovalModeOutcome:
             path="new_file.md",
         )
         assert decision.status == "allow"
-        assert decision.approval_mode == "auto"
-        assert decision.approval_outcome == "approved"
+        assert decision.approval_mode is ApprovalMode.AUTO
+        assert decision.approval_outcome is ApprovalOutcome.APPROVED
 
     def test_decision_mode_outcome_for_workflow_write(self, tmp_path):
         """Write without auto-approve -> pending_confirmation with
@@ -1275,8 +1280,8 @@ class TestApprovalModeOutcome:
             path="new_file.md",
         )
         assert decision.status == "pending_confirmation"
-        assert decision.approval_mode == "workflow"
-        assert decision.approval_outcome == "pending"
+        assert decision.approval_mode is ApprovalMode.WORKFLOW
+        assert decision.approval_outcome is ApprovalOutcome.PENDING
 
     def test_decision_mode_outcome_for_denied_paths(self, tmp_path):
         """Identity-only and resolver-stage denials carry
@@ -1295,8 +1300,8 @@ class TestApprovalModeOutcome:
             path="hello.md",
         )
         assert d1.reason == "unknown_client"
-        assert d1.approval_mode == "none"
-        assert d1.approval_outcome == "denied"
+        assert d1.approval_mode is ApprovalMode.NONE
+        assert d1.approval_outcome is ApprovalOutcome.DENIED
 
         # 2. File not found (resolver-stage)
         d2 = svc.check_access(
@@ -1305,8 +1310,8 @@ class TestApprovalModeOutcome:
             path="does_not_exist.md",
         )
         assert d2.reason == "file_not_found"
-        assert d2.approval_mode == "none"
-        assert d2.approval_outcome == "denied"
+        assert d2.approval_mode is ApprovalMode.NONE
+        assert d2.approval_outcome is ApprovalOutcome.DENIED
 
         # 3. Boundary violation (resolver-stage)
         outside = workspace.parent / "outside"
@@ -1318,8 +1323,8 @@ class TestApprovalModeOutcome:
             path=str(outside / "file.txt"),
         )
         assert d3.reason.startswith("workspace_boundary_violation")
-        assert d3.approval_mode == "none"
-        assert d3.approval_outcome == "denied"
+        assert d3.approval_mode is ApprovalMode.NONE
+        assert d3.approval_outcome is ApprovalOutcome.DENIED
 
         # 4. Unoccupied slot (identity-only)
         # external_2 stays unoccupied (only external_1 is bound)
@@ -1329,8 +1334,8 @@ class TestApprovalModeOutcome:
             path="hello.md",
         )
         assert d4.reason == "unoccupied_slot"
-        assert d4.approval_mode == "none"
-        assert d4.approval_outcome == "denied"
+        assert d4.approval_mode is ApprovalMode.NONE
+        assert d4.approval_outcome is ApprovalOutcome.DENIED
 
 
 # ============================================

@@ -57,6 +57,13 @@ from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessio
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
+# Cross-domain imports: EC contracts (governance value vocabulary, BL-086 leaf)
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
+)
+
 # Cross-domain imports: MK governance (read-only)
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
@@ -146,13 +153,15 @@ class AccessDecision:
     failures (resolver never ran).
 
     approval_mode / approval_outcome are an orthogonal HOW axis, separate from
-    status (the WHAT) — the same `allow` can be auto / session / workflow:
-        approval_mode:    auto | session | workflow | none
-                          ('none' = denied before any approval logic ran)
-        approval_outcome: approved | denied | pending | rejected
-                          ('rejected' is ConfirmationHub-only — set by the MCP
+    status (the WHAT) — the same `allow` can be auto / session / workflow. Typed
+    as governance_vocab enums (BL-086):
+        approval_mode:    ApprovalMode {AUTO | SESSION | WORKFLOW | NONE}
+                          (NONE = denied before any approval logic ran)
+        approval_outcome: ApprovalOutcome {APPROVED | DENIED | PENDING | REJECTED}
+                          (REJECTED is ConfirmationHub-only — set by the MCP
                           adapter after a poll resolves to a rejected request)
-    Both None where the approval axis is not yet meaningful (identity-only failures).
+    Both None where the approval axis is not yet meaningful (identity-only
+    failures) — None is distinct from ApprovalMode.NONE.
     """
     status: DecisionStatus
     client_id: str
@@ -165,9 +174,9 @@ class AccessDecision:
     meta: Optional[Dict[str, Any]] = None
     resolved_path: Optional[str] = None
     client_workspace_root: Optional[str] = None
-    requested_path_kind: Optional[str] = None
-    approval_mode: Optional[str] = None
-    approval_outcome: Optional[str] = None
+    requested_path_kind: Optional[RequestedPathKind] = None
+    approval_mode: Optional[ApprovalMode] = None
+    approval_outcome: Optional[ApprovalOutcome] = None
 
 
 def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
@@ -565,8 +574,8 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="unknown_action",
-                approval_mode="none",
-                approval_outcome="denied",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
             )
         
         # 0a) CLIENT LOOKUP.
@@ -582,8 +591,8 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="unknown_client",
-                approval_mode="none",
-                approval_outcome="denied",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
             )
         if client.display_name is None:
             # Reserved/unoccupied slot — no identity to evaluate.
@@ -594,8 +603,8 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="unoccupied_slot",
-                approval_mode="none",
-                approval_outcome="denied",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
             )
         if client.workspace_root is None:
             # NULL workspace_root means "no active boundary"; access denied.
@@ -608,8 +617,8 @@ class AccessService:
                 action=action,
                 path=path,
                 reason="no_workspace_assigned",
-                approval_mode="none",
-                approval_outcome="denied",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
             )
         
         client_type = client.client_type
@@ -622,10 +631,11 @@ class AccessService:
         #     flat string projections travel onto the wire-bound AccessDecision.
         try:
             requested_path_kind = (
-                "absolute" if Path(path).is_absolute() else "relative"
+                RequestedPathKind.ABSOLUTE if Path(path).is_absolute()
+                else RequestedPathKind.RELATIVE
             )
         except Exception:
-            requested_path_kind = "relative"
+            requested_path_kind = RequestedPathKind.RELATIVE
 
         resolution = path_resolver.resolve(client.workspace_root, path)
 
@@ -643,8 +653,8 @@ class AccessService:
                 ),
                 client_workspace_root=client.workspace_root,
                 requested_path_kind=requested_path_kind,
-                approval_mode="none",
-                approval_outcome="denied",
+                approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED,
             )
 
         # ResolvedPath: EC-internal local. resolved_path (a Path) feeds the
@@ -661,8 +671,8 @@ class AccessService:
             "resolved_path": str(resolution.absolute),
             "client_workspace_root": client.workspace_root,
             "requested_path_kind": requested_path_kind,
-            "approval_mode": "none",
-            "approval_outcome": "denied",
+            "approval_mode": ApprovalMode.NONE,
+            "approval_outcome": ApprovalOutcome.DENIED,
         }
         
         # 0.5) FILE EXISTENCE + TYPE CHECK (before session gate!)
@@ -750,10 +760,10 @@ class AccessService:
         # read_path_taken records whether the read came in via auto-approve,
         # via an active session, or via a non-read action. For non-read
         # actions control would not reach here — writes return earlier.
-        read_path_taken: Optional[str] = None
+        read_path_taken: Optional[ApprovalMode] = None
         is_read_action = REGISTRY[action].category is ActionCategory.READ
         if is_read_action and client.read_auto_approve:
-            read_path_taken = "auto"
+            read_path_taken = ApprovalMode.AUTO
 
         if is_read_action and not client.read_auto_approve:
             # Session gate (uniform across client_types).
@@ -787,10 +797,10 @@ class AccessService:
                             },
                             **{
                                 **diagnostics,
-                                "approval_mode": "workflow",
-                                # 'denied' (not 'rejected') — 'rejected'
+                                "approval_mode": ApprovalMode.WORKFLOW,
+                                # DENIED (not REJECTED) — REJECTED
                                 # is reserved for ConfirmationHub.
-                                "approval_outcome": "denied",
+                                "approval_outcome": ApprovalOutcome.DENIED,
                             },
                         )
                     # Grace window elapsed — clear the stale denied row
@@ -816,14 +826,14 @@ class AccessService:
                     },
                     **{
                         **diagnostics,
-                        "approval_mode": "workflow",
-                        "approval_outcome": "pending",
+                        "approval_mode": ApprovalMode.WORKFLOW,
+                        "approval_outcome": ApprovalOutcome.PENDING,
                     },
                 )
             # Refresh session activity
             self.session_manager.refresh_session(client_id)
-            # session-hit path — final allow will carry approval_mode='session'.
-            read_path_taken = "session"
+            # session-hit path — final allow will carry approval_mode=SESSION.
+            read_path_taken = ApprovalMode.SESSION
 
         
         # 3) Per-client governance via MKStore (workspace_root +
@@ -843,8 +853,8 @@ class AccessService:
                     reason="write_auto_approved",
                     **{
                         **diagnostics,
-                        "approval_mode": "auto",
-                        "approval_outcome": "approved",
+                        "approval_mode": ApprovalMode.AUTO,
+                        "approval_outcome": ApprovalOutcome.APPROVED,
                     },
                 )
             else:
@@ -857,11 +867,11 @@ class AccessService:
                     reason="writes_require_confirmation",
                     **{
                         **diagnostics,
-                        "approval_mode": "workflow",
-                        "approval_outcome": "pending",
+                        "approval_mode": ApprovalMode.WORKFLOW,
+                        "approval_outcome": ApprovalOutcome.PENDING,
                     },
                 )
-        
+
         # 5) Read operation allowed
         #
         # read_path_taken records whether the read came in via
@@ -877,7 +887,7 @@ class AccessService:
             **{
                 **diagnostics,
                 "approval_mode": read_path_taken,
-                "approval_outcome": "approved",
+                "approval_outcome": ApprovalOutcome.APPROVED,
             },
         )
     
