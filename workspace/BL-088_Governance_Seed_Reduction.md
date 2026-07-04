@@ -1,9 +1,10 @@
 # BL-088 — Governance Seed Reduction to `internal_0` Singleton
 
 **Type:** REF | **Module:** MK | **Scope:** CROSS (test-breadth, not ARCH) | **Size:** M | **Branch:** `feature/bl-088`
-**Status:** Concept v0.2 — Triangle approve-with-rework incorporated
+**Status:** Concept v0.3 — AP-1/AP-2 boundary reconciled to code reality (Executor AP-local IST)
 **Baseline:** 2708 green (`master`, post BL-062 `--no-ff`)
 **v0.1->v0.2:** AP-1 semantics reworked (bootstrap-only base + dummy bindings, no upsert helper); category-A/B split made explicit; D6 raw-fixture rule; guard test + D5 trigger sharpened; AP-2 split rule; "no re-scan" precised.
+**v0.2->v0.3:** fabric default is NOT flipped in AP-1 (it becomes bootstrap-only for free when AP-2 reduces the seed); category-A + binding-state-sensitive tests confirmed on the FABRIC path; category-B fabric-consumer conversion split into AP-1b; unbound-client sourcing flagged as an AP-2 decision (create_client mandates >=1 binding).
 
 ## Premises
 - AI-for-AI, cold-start contract: IST frozen here, decisions closed here — a zero-memory chat implements from this doc alone.
@@ -21,6 +22,7 @@ BL-062 moved roster ownership to `client_topology.local.json` + `authz_manifest.
 - Category split (load-bearing for the AP cut):
   - **A · seed-shape assertions** (~18) — assert on the roster/membership of the seed itself. Dead post-reduction.
   - **B · incidental-precondition** — need *a* non-bootstrap client to exist; identity incidental.
+  - **Correction (v0.3, AP-local IST):** category-A *and* binding-state-sensitive tests ride BOTH paths — several live on the FABRIC path (`test_baseline_export` count==7; `test_ops_authz` / `test_workspace_root_per_client` len==7 sub-assertions; `test_topology_apply` / `test_capture_delta_apply` / `test_identity_resolver` depend on seed rows existing + bindings absent). Hence the fabric default must stay full-seed until AP-2.
 - Survivor count needing on-demand non-bootstrap provisioning: **~17 files** -> broad -> fabric-default model, not per-test slot lists.
 
 **`visible_in_ui`** (probe verdict):
@@ -33,10 +35,14 @@ BL-062 moved roster ownership to `client_topology.local.json` + `authz_manifest.
 ## Design
 **Model C:** seed `internal_0` only (visible=0 pinned); test fabric + raw fixtures provision the standard non-bootstrap set via the **public `create_client` path**, preserving the existing `SlotActivation` API. Fixtures exercise the real client-creation path instead of privileged seed magic.
 
+**Fabric default is NOT flipped in AP-1.** `make_test_governance_db` runs `apply_seeds` against the live seed dir, so it becomes bootstrap-only *automatically* the moment AP-2 reduces `001`. Provisioning-via-helper is opt-in per consumer, never a fabric-default change — forcing the flip in AP-1 only pulls AP-2's deletions forward and breaks green between APs.
+
 **Constraints (BL-062 carry-over — the AP-1 landmines):**
 - **Atomic create:** `create_client` rejects without >=1 active binding. The shared helper injects valid per-kind dummy bindings — internal -> loopback `ip_allowlist`; external -> dummy `process_anchor`. Executor confirms exact binding shape at AP-local IST.
 - **No collision, no upsert:** the fabric/raw fixtures seed a **bootstrap-only base (`internal_0`)** into the scratch DB and provision the roster via `create_client` — they never seed the 7-slot roster, so `create_client` always targets a *missing* client. An `ensure/upsert` helper is **rejected**: it hides seed-dependence instead of proving it.
 - **Single provisioning surface:** one shared helper serves both fixture paths; `SlotActivation` stays the test-facing entry.
+- **Roster-scoped injection, not blanket:** dummy bindings go ONLY on clients a test provisions/activates. Blanket injection breaks bare-DB resolver/topology tests that depend on *absent* bindings (recon-confirmed).
+- **Unbound clients are unreachable via `create_client`** (atomic-create mandates >=1 binding). Tests needing an unbound non-bootstrap client draw that state today from the seed's unbound rows. Post-reduction sourcing (create-then-clear via public API, or a minimal test-local unbound seed) is an **AP-2 decision** — do not improvise.
 
 **Fragility -> guarded invariant:** the active roster's visible=1 survival is coincidental (holds only while column default=1). The guard test (D4) pins the reconstruction distribution -> luck becomes a bounded, tested invariant.
 
@@ -59,10 +65,12 @@ BL-062 moved roster ownership to `client_topology.local.json` + `authz_manifest.
 
 ## Work Packages
 - **AP-0:** branch `feature/bl-088`.
-- **AP-1 — decouple both fixture paths:** introduce a shared provisioning helper — seed **bootstrap-only base (`internal_0`)**, then `create_client` the required non-bootstrap slots with valid per-kind dummy bindings. Convert **category-B** fixture consumers (fabric + raw `seeded_db`) to it. **Do NOT touch category-A seed-shape tests** — they still validate the live 7-slot production seed until AP-2. `SlotActivation` API preserved.
-  - *Validation (makes AP-1 provable):* category-B tests pass against a **bootstrap-only scratch DB** (proves seed-independence); full suite still green because category-A tests still see the un-reduced production seed. Split if the raw-path rewrite balloons past 1-2 responses.
-- **AP-2 — reduce seed:** `001` -> `internal_0` (visible=0 pinned); reduce membership tests to bootstrap-singleton shape (seed produces exactly `internal_0`); delete ~18 dead roster-shape tests; add reconstruction guard test — **one commit** (dead code with replacement).
-  - *Split rule:* if the deletion surface is too broad to review in one commit -> **AP-2a** = seed reduction + membership rewrite + guard; **AP-2b** = provably-redundant dead-test deletions.
+- **AP-1 — helper + seed-independence proof:** introduce the shared provisioning helper — seed **bootstrap-only base (`internal_0`)**, then `create_client` requested non-bootstrap slots with roster-scoped per-kind dummy bindings. Convert only the **genuinely-clean category-B** consumers (no seed-shape assertion, no unbound-state dependence) to prove seed-independence on a bootstrap-only scratch DB. **Fabric default untouched** (stays full-seed); category-A and binding-state-sensitive tests left on the seed. `SlotActivation` API preserved.
+  - *Clean-fixture caveat:* `test_replace_bindings` confirmed pure-B. **Verify `test_tooling` has no category-A sub-assertions** (earlier audit flagged 6+1 count + all-slot loop) before converting it; if present, it waits for AP-2.
+  - *Acceptance:* helper exists; clean category-B tests green on a bootstrap-only DB; `001_all_slots.sql` byte-identical; full suite green.
+- **AP-1b — convert category-B fabric consumers:** move the remaining plain category-B consumers (the ~11 EC/M2 fabric files that need a client to *exist* and set their own state) onto the helper. Fabric default still full-seed -> green throughout. Excludes binding-state-sensitive (resolver/topology) tests — those convert in AP-2 alongside the unbound-sourcing decision. Split if the surface balloons.
+- **AP-2 — reduce seed:** `001` -> `internal_0` (visible=0 pinned) — this makes the fabric default bootstrap-only automatically. Same scope: reduce membership tests to bootstrap-singleton shape (seed produces exactly `internal_0`); delete ~18 dead roster-shape tests (dead code with its replacement); convert the binding-state-sensitive tests (resolver/topology) onto the helper, resolving unbound-client sourcing (create-then-clear via public API, or minimal test-local unbound seed); add reconstruction guard test.
+  - *Split rule:* if the surface is too broad to review in one commit -> **AP-2a** = seed reduction + membership rewrite + guard; **AP-2b** = dead-test deletions + binding-sensitive conversion.
 - **AP-3 (Findings Collector):** orphans surfaced during impl (small fixes here; large -> existing/new BL).
 - **AP-4:** docs (master.md §6 + §3 seed-truth reconcile — docs no longer ahead-of-code; BacklogMaster dissolve BL-088 card + andock D5 note) + `--no-ff` merge.
 
