@@ -137,7 +137,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
-| BL-088 | Governance seed reduction to internal_0 singleton (+ test-fabric on-demand client creation) | MK | — | REF | CROSS | M | IDEA | 2026-07-03 |
 
 ### Cluster G — Research & Spikes
 
@@ -401,6 +400,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA — dependency on BL-062:** these checks validate *against* the client topology and identity contract that **BL-062** defines and is rebuilding (hardcoded 7-slot → dynamic clients; bootstrap-operator identity contract). cross_db_fk needs BL-062's client topology; required-singletons needs BL-062's bootstrap-operator definition. Building them earlier means validating against a moving target. **Must follow BL-062's concept.** data_drift additionally needs its own semantics defined before it is buildable.
 - **Affected (preliminary):** `Gepetto/persistence/seed_validation.py` (+`_check_*`), `Gepetto/persistence/recovery.py` (emission consumer), `Gepetto/persistence/startup_integrity.py` (emission), `Gepetto/EC/registry/tooling.py` (batched cross-DB scan, reusing `_validate_client_fk` logic), MKStore access seam.
 - **Triangle-Pflicht:** YES (CROSS, EC↔MK boundary; semantic emission + boot disposition).
+- **Andock (BL-088 close, 2026-07-04) — live-roster vs. topology-derived-roster drift:** BL-088 reduced the reconstruction seed to `internal_0`, so a *fresh* reconstruct yields the 4-client roster `{internal_0, internal_2, external_1, external_2}` (guard-proven in `test_reconstruction_guard.py`). The **live governance.db was never reconstructed**, so it still carries the pre-BL-088 7-slot roster (3 dormant spares: internal_1/internal_3/external_3), and `governance_baseline.json` still exports 7 rows. Both converge on the 4-roster **at the next live reconstruct** — refresh the baseline (`export-baseline --db governance`) then; no urgency (spares are inactive, harm nothing). This is squarely a **(c) data_drift / (b) required-singletons** case: a `live-roster == topology-derived-roster` check belongs here and would catch such drift automatically instead of by-accident (this instance surfaced via a baseline export during BL-088 close). Side-finding for the check's design: the baseline diverges on `internal_0.worker_authorized` (git=1 seed-aligned vs. live=0 manifest-applied) — decide the baseline's intended state basis (seed-state vs. reconstructed-state) when building the drift contract.
 - **Not in scope:** the structural export gate (done, BL-054/AP-2a); the identity / topology / schema-hygiene rebuild (BL-062); file-resilience detection & repair (BL-054).
 
 ---
@@ -584,18 +584,3 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Affected (preliminary):** `EC/file_service/adapters/` (adapter/tool split), a new capability-store module, `http_common.py`/`http_adapter.py` (re-open external HTTP auth), governance provisioning for the new external client.
 - **Why IDEA:** strategic + multi-part; the architecture (adapter/tool split + capability store + tunnel transport) is an open design for Triangle.
 
----
-
-### BL-088 — Governance seed reduction to internal_0 singleton (+ test-fabric on-demand client creation)
-
-**Type:** `REF` | **Module:** `MK` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
-
-- **Genesis / trigger (2026-07-03):** Deferred out of BL-062 AP-7 (findings collector) — exceeds one AP. AP-3.5 established that the durable roster comes from `client_topology.local.json` + `authz_manifest.json`, so the migration seed only needs the **`internal_0` bootstrap singleton**; the other 6 legacy slots in `001_all_slots.sql` are redundant (AP-3.5 IST: external_3/internal_1/internal_3 zero refs; external_1/2 config+baseline only; internal_2 via topology). The seed is a leftover of the pre-AP-3.5 hardcoded 7-slot world.
-- **Goal:** Reduce the governance migration seed to the `internal_0` bootstrap singleton, so the seed reflects the post-AP-3.5 truth (bootstrap-only; full roster restored from the machine-local topology file + git-durable manifest).
-- **Why > one AP (the real work):** the reduction is trivial; the **test fabric is the cost.** AP-7 grep: **33 files** build on the 7-slot seed via `make_test_governance_db`. Reducing the seed to 1 row means every fixture doing `SlotActivation(slot="external_1"/"internal_2"/…) → set_display_name` hits `_require_existing_client` → "unknown client" (row gone). **Prerequisite:** `testing.py make_test_governance_db` must `create_client` the needed non-bootstrap slots **on demand** instead of relying on seeded rows; then audit ~15 consuming test files + rewrite the explicit "seven rows"/all-7-slots membership tests (`test_persistence_integration`, `test_cli`, `test_store`, `test_baseline_export`, `test_testing`).
-- **Not a correctness fix — an optimization:** reconstructability is **unaffected** by deferring. The current chain (migrate → seed(7) → apply-topology → registry) already works and was live-proven in BL-062 AP-6; the topology file + manifest already restore the full roster. Shrinking the seed removes redundancy, it does not fix a broken path. **No urgency.**
-- **Scope:** (1) `make_test_governance_db` fabric change (on-demand `create_client` for non-bootstrap slots); (2) reduce `Gepetto/MK/governance/migrations/001_all_slots.sql` (or the seed it drives) to `internal_0`; (3) audit + fix the ~15 consuming test files; (4) rewrite the seed-membership tests to assert the new bootstrap-singleton shape.
-- **Dependencies:** **BL-062 merged** (the topology-file + manifest roster mechanism this relies on). No other hard deps.
-- **Affected (preliminary):** `Gepetto/MK/governance/testing.py` (fabric), `Gepetto/MK/governance/migrations/001_all_slots.sql` (or seed), ~15 test files across `Gepetto/MK/governance/tests`, `Gepetto/EC/file_service/tests`, `Gepetto/M2` that consume `make_test_governance_db`.
-- **Why IDEA:** the fabric-change design (how `make_test_governance_db` provisions non-bootstrap slots on demand — explicit slot list per test? auto-detect from assertions?) is the open question; mechanical once decided.
-- **Cross-link:** **BL-062** (parent — the identity/topology rebuild that made the 7-slot seed redundant).
