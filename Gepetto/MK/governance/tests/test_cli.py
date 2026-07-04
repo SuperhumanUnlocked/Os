@@ -39,6 +39,7 @@ import pytest
 
 from Gepetto.MK.governance import cli
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
@@ -103,6 +104,20 @@ def invoke_with_db_path(seeded_db_path, store, tooling, capsys):
         captured = capsys.readouterr()
         return rc, captured.out, captured.err
     return _invoke
+
+
+class _BootstrapCliBase:
+    """BL-088 AP-2a: cat-B mixin — routes the shared ``seeded_db_path`` (and thus
+    ``store`` / ``tooling`` / ``invoke``) through the bootstrap-only helper with
+    ``external_1`` provisioned. These setter/clear tests only need ``external_1``
+    to exist (and ``internal_0`` from the base) — no seed roster shape — so they
+    prove seed-independence now. The cat-A roster tests (``TestClientList`` /
+    ``TestClientShow``) keep the module-level 7-slot fixture until AP-2b.
+    """
+
+    @pytest.fixture
+    def seeded_db_path(self, tmp_path):
+        return provision_test_governance_db(tmp_path, clients=["external_1"])
 
 
 # ==========================================================================
@@ -226,7 +241,7 @@ class TestClientShow:
 # ==========================================================================
 
 
-class TestClientSetName:
+class TestClientSetName(_BootstrapCliBase):
 
     def test_set_name_writes_value(self, invoke, store):
         rc, _, err = invoke(
@@ -268,7 +283,7 @@ class TestClientSetName:
 # ==========================================================================
 
 
-class TestClientSetApproval:
+class TestClientSetApproval(_BootstrapCliBase):
 
     def test_read_and_write_together(self, invoke, store):
         rc, _, _ = invoke(
@@ -314,7 +329,7 @@ class TestClientSetApproval:
 # ==========================================================================
 
 
-class TestClientSetLimits:
+class TestClientSetLimits(_BootstrapCliBase):
 
     def test_both_fields(self, invoke, store):
         rc, _, _ = invoke(
@@ -354,7 +369,7 @@ class TestClientSetLimits:
 # ==========================================================================
 
 
-class TestClientSetAuthz:
+class TestClientSetAuthz(_BootstrapCliBase):
 
     @pytest.mark.parametrize(
         "short,column",
@@ -394,7 +409,7 @@ class TestClientSetAuthz:
 # ==========================================================================
 
 
-class TestClientClear:
+class TestClientClear(_BootstrapCliBase):
 
     def test_clear_resets_occupant_data(self, invoke, store, tooling):
         # Populate external_1 first

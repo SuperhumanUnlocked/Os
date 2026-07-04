@@ -43,13 +43,23 @@ from Gepetto.MK.governance.identity import (
     ResolvedFrom,
 )
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.MK.governance.testing import (
+    provision_test_governance_db,
+    seed_unbound_client_for_resolver_test,
+)
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
 @pytest.fixture
 def env(tmp_path):
-    db = make_test_governance_db(tmp_path)
+    # BL-088 AP-2a: bootstrap-only base (internal_0, unbound) + the roster this
+    # suite drives, each left ACTIVE-but-UNBOUND so the MISSING_BINDING /
+    # empty-union negatives hold and the tests set their own bindings by hand.
+    # (create_client cannot make an unbound client; this is the AP-2a-locked
+    # edge-state fallback, scoped to resolver negatives.)
+    db = provision_test_governance_db(tmp_path)
+    for cid in ("internal_1", "internal_2", "internal_3", "external_1"):
+        seed_unbound_client_for_resolver_test(db, cid)
     return db, GovernanceTooling(db), MKStore(db)
 
 

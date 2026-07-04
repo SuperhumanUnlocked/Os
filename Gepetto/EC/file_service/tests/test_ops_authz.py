@@ -68,7 +68,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 # ============================================
@@ -124,9 +124,14 @@ def _make_app(
 
     _write_service_yaml(config_dir, workspace)
 
-    governance_db = make_test_governance_db(
+    # BL-088 AP-2a: bootstrap-only base (internal_0) + the internal roster this
+    # harness binds below, provisioned via create_client. seed_ip_bindings then
+    # re-binds them (delete+insert supersedes the create dummy). Provisioning is
+    # fixed to internal_1/2/3 so the /ops/clients roster count is deterministic.
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
+        clients=["internal_1", "internal_2", "internal_3"],
         activate=list(activations),
     )
     # AP-4: bind every internal slot to loopback so any internal caller
@@ -166,11 +171,14 @@ _OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
     governance_authorized=False,
 )
 # Worker-self poll identities (BL-075 AP-2).
-# internal_2 is the seeded worker slot (worker_authorized=1, governance=0): it
-# can reach /ops/sessions/self/poll but NOT the governance-gated mgmt routes.
+# internal_2 is the worker slot (worker_authorized=1, governance=0): it can
+# reach /ops/sessions/self/poll but NOT the governance-gated mgmt routes.
+# BL-088 AP-2a: create_client no longer inherits the seed's worker default, so
+# the flag is set explicitly here.
 _WORKER_SELF = SlotActivation(
     slot="internal_2",
     display_name="Spark",
+    worker_authorized=True,
 )
 # internal_1 seeds with zero authz flags: occupied but not worker_authorized.
 # (AP-4: an internal slot -- externals cannot authenticate over HTTP.)
@@ -188,7 +196,7 @@ class TestOpsClientsGetAuthz:
     """GET /ops/clients gate via governance_authorized."""
 
     def test_ops_clients_get_authorized(self, tmp_path):
-        """Authorized caller -> 200 with all 7 slots projected as DTOs."""
+        """Authorized caller -> 200 with the provisioned roster projected as DTOs."""
         client = _make_app(tmp_path, [_AUTHORIZED_ADMIN])
         resp = client.get(
             "/ops/clients",
@@ -197,7 +205,9 @@ class TestOpsClientsGetAuthz:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "success"
-        assert len(body["clients"]) == 7  # All 7 slots, no filter
+        # BL-088 AP-2a: bootstrap-only base + provisioned internal_1/2/3 = 4
+        # (the harness no longer seeds the 7-slot roster; no filter applied).
+        assert len(body["clients"]) == 4
         # GovernanceClientDTO contract: trust + boundary fields only.
         # Runtime fields, *_authorized fields and policy_role are excluded;
         # the computed `is_bound` plus per-client `workspace_root` are added.

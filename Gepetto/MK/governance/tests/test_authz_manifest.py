@@ -44,14 +44,17 @@ from Gepetto.MK.governance.authz_manifest import (
 )
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.MK.governance.testing import provision_test_governance_db
 
 import sqlite3
 
 
 @pytest.fixture
 def db_path(tmp_path):
-    return make_test_governance_db(tmp_path)
+    # BL-088 AP-2a: bootstrap-only base (internal_0, the manifest's required
+    # client) + internal_2 (its optional client) via create_client. The manifest
+    # applier only touches these two; authz is granted by apply, not the seed.
+    return provision_test_governance_db(tmp_path, clients=["internal_2"])
 
 
 @pytest.fixture

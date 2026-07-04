@@ -74,8 +74,12 @@ class TestMCPAnchorResolution:
             self._build(temp_workspace, 'external_1', '')
 
     def test_external_without_anchor_binding_denied(self, temp_workspace):
-        # external_1 has NO process_anchor binding -> resolution fails.
-        with pytest.raises(ValueError, match="identity resolution failed"):
+        # external_1 has NO binding at all -> MISSING_BINDING (not
+        # BINDING_MISMATCH). BL-088 AP-2a: the fixture provisions external_1 via
+        # create_client and strips it back to unbound, so this asserts the
+        # genuine unbound path -- matching the failure class guards against a
+        # silent flip to BINDING_MISMATCH if a stray binding ever leaks in.
+        with pytest.raises(ValueError, match="MISSING_BINDING"):
             self._build(temp_workspace, 'external_1', 'anything')
 
     def test_internal_client_skips_anchor_gate(self, temp_workspace):

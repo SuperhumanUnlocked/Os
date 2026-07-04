@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
-from Gepetto.persistence._db import connect_write
+from Gepetto.persistence._db import connect_read, connect_write
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
@@ -406,6 +406,53 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
             "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, "
             "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
             (actor,),
+        )
+
+
+def seed_unbound_client_for_resolver_test(
+    db_path: Path,
+    client_id: str,
+    *,
+    actor: str = "resolver_edge_state",
+) -> None:
+    """EDGE-STATE test helper: leave ``client_id`` ACTIVE with ZERO bindings.
+
+    This is the active-but-unbound state that the public writers deliberately
+    forbid: ``create_client`` requires >=1 active binding (atomic-create
+    invariant) and ``replace_active_client_bindings([])`` refuses to strip the
+    last binding off an active client. BL-088 AP-2a verified no public path
+    reaches it — so the resolver's ``MISSING_BINDING`` / ``ip_allowlisted``-
+    union negative paths (which the 7-slot seed used to supply as bare,
+    binding-less rows) need this narrow fixture.
+
+    Scope: ONLY unbound/MISSING_BINDING resolver tests
+    (``test_identity_resolver``, ``test_mcp_governance`` external-unbound).
+    It is a NEGATIVE-state fixture, NOT a general provisioning surface — use
+    :func:`provision_test_governance_db` for normal rosters. It reaches the
+    state by a direct ``DELETE`` of ``client_bindings`` (bypassing the
+    zero-binding guard by design); the client is created first (public
+    ``create_client`` + a throwaway binding) if absent so its
+    kind/type/status match a real row. ``internal_0`` (already seeded
+    unbound by the bootstrap base) needs no call.
+    """
+    tooling = GovernanceTooling(db_path)
+    with closing(connect_read(db_path)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM clients WHERE client_id = ?", (client_id,)
+        ).fetchone() is not None
+    if not exists:
+        kind = parse_client_kind(client_id)
+        if kind is None:
+            raise ValueError(
+                f"seed_unbound_client_for_resolver_test: malformed slot id "
+                f"{client_id!r}"
+            )
+        tooling.create_client(
+            client_id, kind, [_dummy_binding_for(client_id, kind)], actor=actor
+        )
+    with closing(connect_write(db_path)) as conn:
+        conn.execute(
+            "DELETE FROM client_bindings WHERE client_id = ?", (client_id,)
         )
 
 

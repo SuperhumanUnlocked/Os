@@ -72,7 +72,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 # ============================================
@@ -150,9 +150,18 @@ def _make_app(
         extra_ip_clients=extra_ip_clients,
     )
 
-    governance_db = make_test_governance_db(
+    # BL-088 AP-2a: bootstrap-only base (internal_0) + internal_1/2/3 via
+    # create_client (fixed roster -> deterministic /ops/clients count);
+    # seed_ip_bindings then re-binds them (delete+insert supersedes the dummy).
+    # BL-088 AP-2a: fixed roster covers every slot this file's tests treat as
+    # existing -- internal_1/2/3 (loopback-bound below) plus external_1/external_2
+    # which several tests exercise as valid-but-unoccupied (unoccupied_slot, not
+    # unknown_client). Provisioned via create_client -> seed-independent.
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
+        clients=["internal_1", "internal_2", "internal_3",
+                 "external_1", "external_2"],
         activate=list(activations),
     )
     # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
@@ -238,7 +247,7 @@ class TestStep0PerClientEnforcement:
         (workspace / "data").mkdir()
         apply_access_migrations(workspace / "data" / "access.db")
         _write_service_yaml(config_dir, workspace)
-        governance_db = make_test_governance_db(
+        governance_db = provision_test_governance_db(
             tmp_path,
             # default_workspace_root intentionally omitted → NULL stays NULL
             activate=[
@@ -804,7 +813,9 @@ class TestEndpointsHttpContract:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "success"
-        assert len(body["clients"]) == 7
+        # BL-088 AP-2a: bootstrap base + provisioned internal_1/2/3 +
+        # external_1/external_2 = 6.
+        assert len(body["clients"]) == 6
         first = body["clients"][0]
         # Present:
         for key in (
