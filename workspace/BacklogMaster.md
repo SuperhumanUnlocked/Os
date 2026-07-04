@@ -137,6 +137,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
+| BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 
 ### Cluster G — Research & Spikes
 
@@ -568,6 +569,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** builds on BL-062's `GovernanceWrapper` DTO (done). No hard deps.
 - **Affected (preliminary):** `EC/contracts/governance_diagnostics.py` (DTO field types), `EC/file_service/access_service.py` (`AccessDecision` construction), downstream comparison sites.
 - **Why IDEA:** mechanical but multi-site + downstream comparisons (>1 AP, so not a BL-062 AP-7 closeout item); exact enum membership needs a short IST of the live string values.
+- **Spawned BL-089 (2026-07-04, BL-086 Triangle):** the `None` vs `ApprovalMode.NONE` absence ambiguity (Gemini #2) is a separate wire-form + semantics change → split to BL-089, which builds on this BL's enums. Not in BL-086 scope.
 
 ---
 
@@ -584,3 +586,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Affected (preliminary):** `EC/file_service/adapters/` (adapter/tool split), a new capability-store module, `http_common.py`/`http_adapter.py` (re-open external HTTP auth), governance provisioning for the new external client.
 - **Why IDEA:** strategic + multi-part; the architecture (adapter/tool split + capability store + tunnel transport) is an open design for Triangle.
 
+---
+
+### BL-089 — Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-04
+
+- **Genesis / trigger (2026-07-04, BL-086 Triangle):** Raised as Gemini #2, sharpened by ChatGPT, during BL-086 concept review. BL-086 keeps the three governance value-fields `Optional[Enum]`: a legitimate `None` (identity-only failure / resolver-not-run) stays distinct from the literal `ApprovalMode.NONE` ("no approval applicable"). But `None` is a *bare absence* — many serialization paths flatten it to `""`, a dropped key, or a default. A far-end consumer (auditor, external client) can then misread an engineering non-evaluation as an explicit, safe governance verdict.
+- **Goal:** replace the ambiguous bare `None` on the governance-diagnostic value-fields with explicit, auditable absence members — so a non-evaluation is a named state, not a flattenable void. The real question is not merely "`None`" but whether the diagnostic should express the *cause* of non-evaluation (not-applicable / not-run / resolver-failed / identity-only failure).
+- **Why NOT part of BL-086:** BL-086 is wire-form-preserving value typing (same strings on the wire). This BL **changes the wire form** — a today-absent/null field becomes a new concrete string external clients have never seen — and is a *semantics* change. Different disease; AP-scope follows the disease. It **builds on** BL-086's enums (they are the foundation to extend). The absence ambiguity pre-exists BL-086 and does not block it.
+- **Scope:** define the absence-state members (membership from a short IST of every place these fields are legitimately `None` and why); retype the DTO fields from `Optional[Enum]` toward a total enum where appropriate; migrate producers to emit the explicit member; update every downstream consumer (audit, M2 surface projection, external wrapper) that currently None-flattens; define the wire contract for the new value(s).
+- **Risk Axis:** K (consistency of meaning across the service boundary), R (auditability — a non-evaluation must stay recoverable as such).
+- **Affected (preliminary):** `EC/contracts/governance_vocab.py` (new members, from BL-086), `EC/contracts/governance_diagnostics.py` (field types), `EC/file_service/access_service.py` + `adapters/mcp_adapter.py` (producers), governance-wrapper projection + any None-flattening consumers, external-client wire contract.
+- **Dependencies:** **BL-086 merged** (the enums it extends). Relates to the observability / diagnostics-quality line (cf. BL-001).
+- **Triangle-Pflicht:** likely YES — wire-form change + semantics + external-client contract. Heavier than BL-086, which was value-only typing.
+- **Why IDEA:** semantics + wire-contract change with an open membership question (which absence causes are worth distinguishing) → needs a short IST + a concept before it is plannable.
