@@ -47,7 +47,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def http_client():
     with open(config_dir / "service.yaml", "w") as f:
         yaml.dump(service_config, f)
 
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         workspace,
         default_workspace_root=workspace,
         activate=[

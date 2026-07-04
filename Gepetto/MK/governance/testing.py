@@ -105,6 +105,13 @@ class SlotActivation:
         governance_authorized: If not ``None``, sets the ``governance_authorized``
                                Boolean via :meth:`GovernanceTooling.set_authz_flag`.
                                Required for /ops/* endpoint test fixtures.
+        worker_authorized:     If not ``None``, sets the ``worker_authorized``
+                               Boolean via :meth:`GovernanceTooling.set_authz_flag`.
+                               A slot created through the bootstrap-only path
+                               (``provision_test_governance_db``) starts with
+                               all authz flags at 0; set this explicitly for
+                               fixtures that used to inherit the seed's
+                               ``worker_authorized`` default (e.g. ``internal_2``).
         workspace_root:        If not ``None``, sets the ``workspace_root``
                                via :meth:`GovernanceTooling.set_workspace_root`.
                                If ``None`` AND the slot is bound
@@ -119,6 +126,7 @@ class SlotActivation:
     read_auto_approve: Optional[bool] = None
     write_auto_approve: Optional[bool] = None
     governance_authorized: Optional[bool] = None
+    worker_authorized: Optional[bool] = None
     workspace_root: Optional[str] = None
 
 
@@ -464,6 +472,13 @@ def _apply_activation(
             activation.slot,
             "governance_authorized",
             activation.governance_authorized,
+            actor=actor,
+        )
+    if activation.worker_authorized is not None:
+        tooling.set_authz_flag(
+            activation.slot,
+            "worker_authorized",
+            activation.worker_authorized,
             actor=actor,
         )
     # workspace_root resolution.
