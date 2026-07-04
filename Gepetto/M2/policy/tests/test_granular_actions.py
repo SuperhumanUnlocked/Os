@@ -42,7 +42,7 @@ import tempfile
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 @pytest.fixture
@@ -84,7 +84,7 @@ logging:
     
     # clients.yaml replaced by ephemeral governance.db.
     # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         temp_workspace,
         default_workspace_root=temp_workspace,
         activate=[

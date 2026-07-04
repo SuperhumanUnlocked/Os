@@ -35,7 +35,7 @@ from pathlib import Path
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import (
     SlotActivation,
-    make_test_governance_db,
+    provision_test_governance_db,
 )
 
 
@@ -65,7 +65,7 @@ class TestDefaultWorkspaceRoot:
         receives the factory's default_workspace_root."""
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -86,7 +86,7 @@ class TestDefaultWorkspaceRoot:
         """
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -105,7 +105,7 @@ class TestDefaultWorkspaceRoot:
         ws.mkdir()
         explicit = tmp_path / "explicit"
         explicit.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -123,7 +123,7 @@ class TestDefaultWorkspaceRoot:
         even bound slots stay NULL — backward-compatible behaviour for
         existing fixtures that have not adopted the new parameter yet.
         """
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             activate=[
                 SlotActivation(
@@ -146,7 +146,7 @@ class TestDefaultWorkspaceRoot:
         """
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -158,3 +158,56 @@ class TestDefaultWorkspaceRoot:
             ],
         )
         assert _read_workspace_root(db, "internal_0") == str(ws)
+
+
+class TestProvisionBootstrapOnly:
+    """BL-088 AP-1 shared helper: bootstrap-only base + create_client roster.
+
+    Proves the helper does NOT apply the 7-slot production seed — a DB built
+    this way contains only internal_0 plus the explicitly requested roster,
+    each provisioned through the public create_client path.
+    """
+
+    def test_no_roster_is_bootstrap_singleton(self, tmp_path):
+        """With no roster, the DB holds exactly internal_0 (bootstrap-only)."""
+        db = provision_test_governance_db(tmp_path)
+        store = MKStore(db)
+        assert {c.client_id for c in store.list_clients()} == {"internal_0"}
+
+    def test_bootstrap_row_matches_seed_shape(self, tmp_path):
+        """internal_0 carries its Bootstrap-Admin fields (mirrors Seed 001)."""
+        db = provision_test_governance_db(tmp_path)
+        boot = MKStore(db).get_client("internal_0")
+        assert boot is not None
+        assert boot.display_name == "Gepetto_UI"
+        assert boot.worker_authorized is True
+        assert boot.governance_authorized is True
+        assert boot.registry_authorized is True
+        assert boot.visible_in_ui is False
+
+    def test_requested_roster_created_with_dummy_bindings(self, tmp_path):
+        """Requested slots exist as active clients with a kind-correct binding;
+        no phantom seed slots appear."""
+        db = provision_test_governance_db(
+            tmp_path, clients=["internal_2", "external_1"]
+        )
+        store = MKStore(db)
+        assert {c.client_id for c in store.list_clients()} == {
+            "internal_0", "internal_2", "external_1",
+        }
+        internal_binding = store.list_bindings("internal_2", active_only=True)
+        external_binding = store.list_bindings("external_1", active_only=True)
+        assert [b.binding_kind for b in internal_binding] == ["ip_allowlist"]
+        assert [b.binding_kind for b in external_binding] == ["process_anchor"]
+
+    def test_activation_provisions_and_sets_fields(self, tmp_path):
+        """A slot named only in activate= is provisioned, then its setters run."""
+        db = provision_test_governance_db(
+            tmp_path,
+            activate=[SlotActivation(slot="external_1", display_name="Claude")],
+        )
+        store = MKStore(db)
+        assert {c.client_id for c in store.list_clients()} == {
+            "internal_0", "external_1",
+        }
+        assert store.get_client("external_1").display_name == "Claude"

@@ -39,6 +39,7 @@ import pytest
 
 from Gepetto.MK.governance import cli
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
@@ -105,6 +106,22 @@ def invoke_with_db_path(seeded_db_path, store, tooling, capsys):
     return _invoke
 
 
+class _BootstrapCliBase:
+    """BL-088 cat-B mixin — routes the shared ``seeded_db_path`` (and thus
+    ``store`` / ``tooling`` / ``invoke``) through the bootstrap-only helper with
+    ``external_1`` + ``internal_2`` provisioned via create_client. These
+    setter / clear / show / deactivate / status-filter tests only need those
+    clients (plus ``internal_0`` from the base) to *exist* — no seed roster
+    shape — so they run seed-independent on a bootstrap-only DB.
+    """
+
+    @pytest.fixture
+    def seeded_db_path(self, tmp_path):
+        return provision_test_governance_db(
+            tmp_path, clients=["external_1", "internal_2"]
+        )
+
+
 # ==========================================================================
 # TestFormattingHelpers
 # ==========================================================================
@@ -136,67 +153,14 @@ class TestFormattingHelpers:
 
 
 # ==========================================================================
-# TestClientList
-# ==========================================================================
-
-
-class TestClientList:
-
-    def test_default_lists_all_seven_slots(self, invoke):
-        rc, out, err = invoke(["client", "list"])
-        assert rc == 0
-        assert err == ""
-        lines = [line for line in out.splitlines() if line.strip()]
-        assert len(lines) == 7
-        # All seven slot IDs appear as first field
-        slot_ids = [line.split(" | ")[0] for line in lines]
-        assert slot_ids == [
-            "external_1", "external_2", "external_3",
-            "internal_0", "internal_1", "internal_2", "internal_3",
-        ]
-
-    def test_visible_only_filters(self, invoke):
-        rc, out, err = invoke(["client", "list", "--visible-only"])
-        assert rc == 0
-        lines = [line for line in out.splitlines() if line.strip()]
-        # Per seed: external_3, internal_0, internal_3 are hidden
-        visible_ids = [line.split(" | ")[0] for line in lines]
-        assert "internal_0" not in visible_ids
-        assert "external_3" not in visible_ids
-        assert "internal_3" not in visible_ids
-        assert "external_1" in visible_ids
-        assert "internal_2" in visible_ids
-
-    def test_list_line_contains_approvals_and_authz(self, invoke):
-        rc, out, _ = invoke(["client", "list"])
-        assert rc == 0
-        # internal_0 has gov+reg+worker per seed, display_name=Gepetto_UI
-        internal_0_line = next(
-            line for line in out.splitlines() if line.startswith("internal_0")
-        )
-        assert "visible=0" in internal_0_line
-        assert "read=0" in internal_0_line
-        assert "write=0" in internal_0_line
-        assert "worker" in internal_0_line
-        assert "gov" in internal_0_line
-        assert "reg" in internal_0_line
-        assert "Gepetto_UI" in internal_0_line
-
-    def test_empty_display_name_renders_as_empty_token(self, invoke):
-        rc, out, _ = invoke(["client", "list"])
-        # external_1 has no display_name per seed (migrate-from-yaml sets it)
-        external_1_line = next(
-            line for line in out.splitlines() if line.startswith("external_1")
-        )
-        assert "(empty)" in external_1_line
-
-
-# ==========================================================================
 # TestClientShow
 # ==========================================================================
+# BL-088: TestClientList (7-slot roster listing) deleted with the seed cut —
+# the roster it enumerated no longer comes from the seed. `client show` stays
+# covered below on a bootstrap-only DB (internal_0 + provisioned external_1).
 
 
-class TestClientShow:
+class TestClientShow(_BootstrapCliBase):
 
     def test_show_prints_all_columns(self, invoke):
         rc, out, err = invoke(["client", "show", "internal_0"])
@@ -226,7 +190,7 @@ class TestClientShow:
 # ==========================================================================
 
 
-class TestClientSetName:
+class TestClientSetName(_BootstrapCliBase):
 
     def test_set_name_writes_value(self, invoke, store):
         rc, _, err = invoke(
@@ -268,7 +232,7 @@ class TestClientSetName:
 # ==========================================================================
 
 
-class TestClientSetApproval:
+class TestClientSetApproval(_BootstrapCliBase):
 
     def test_read_and_write_together(self, invoke, store):
         rc, _, _ = invoke(
@@ -314,7 +278,7 @@ class TestClientSetApproval:
 # ==========================================================================
 
 
-class TestClientSetLimits:
+class TestClientSetLimits(_BootstrapCliBase):
 
     def test_both_fields(self, invoke, store):
         rc, _, _ = invoke(
@@ -354,7 +318,7 @@ class TestClientSetLimits:
 # ==========================================================================
 
 
-class TestClientSetAuthz:
+class TestClientSetAuthz(_BootstrapCliBase):
 
     @pytest.mark.parametrize(
         "short,column",
@@ -394,7 +358,7 @@ class TestClientSetAuthz:
 # ==========================================================================
 
 
-class TestClientClear:
+class TestClientClear(_BootstrapCliBase):
 
     def test_clear_resets_occupant_data(self, invoke, store, tooling):
         # Populate external_1 first
@@ -539,7 +503,7 @@ class TestInspectSchema:
 # ==========================================================================
 
 
-class TestCreateClientCli:
+class TestCreateClientCli(_BootstrapCliBase):
 
     def test_create_client_happy(self, invoke, store):
         rc, _, _ = invoke([
@@ -574,7 +538,7 @@ class TestCreateClientCli:
         assert rc == 1  # BindingKind('signed_token') raises -> caught
 
 
-class TestDeactivateCli:
+class TestDeactivateCli(_BootstrapCliBase):
 
     def test_deactivate_happy(self, invoke, store):
         rc, _, _ = invoke(["client", "deactivate", "internal_2"])
@@ -588,7 +552,7 @@ class TestDeactivateCli:
         assert store.get_client("internal_0").status == "active"
 
 
-class TestListStatusFilterCli:
+class TestListStatusFilterCli(_BootstrapCliBase):
 
     def test_list_status_filter(self, invoke, tooling):
         tooling.deactivate_client("internal_2", actor="op")

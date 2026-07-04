@@ -42,7 +42,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
@@ -79,7 +79,7 @@ def ws(tmp_path):
     (config_dir / "service.yaml").write_text(yaml.dump(svc))
 
     # Build ephemeral governance.db with three slot activations.
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
         activate=[
@@ -214,7 +214,7 @@ class TestDualPathWriteEndpoints:
         self._create_configs()
 
         # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
-        self.governance_db = make_test_governance_db(
+        self.governance_db = provision_test_governance_db(
             self.workspace,
             default_workspace_root=self.workspace,
             activate=[

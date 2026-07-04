@@ -34,7 +34,7 @@ import pytest
 from Gepetto.MK.governance.bl062_ap2.capture_delta import apply_delta
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
@@ -51,7 +51,12 @@ def _values(store, cid):
 
 @pytest.fixture
 def db(tmp_path):
-    return make_test_governance_db(tmp_path)
+    # BL-088 AP-2a: bootstrap-only base + internal_2 / external_1 via
+    # create_client so apply_delta's replace_active_client_bindings route has
+    # existing clients to rebind (delete+insert supersedes the dummy binding).
+    return provision_test_governance_db(
+        tmp_path, clients=["internal_2", "external_1"]
+    )
 
 
 def test_apply_delta_writes_bindings_and_workspace_root(db):

@@ -60,7 +60,7 @@ from Gepetto.EC.file_service.test_support import (
     seed_anchor_binding,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 class TestHTTPAdapter:
@@ -96,7 +96,7 @@ class TestHTTPAdapter:
         #   gepetto_ui  → internal_0 (admin, both auto)
         # Bodies/headers send slot IDs directly (internal_2 / internal_0);
         # legacy display names preserved for traceability.
-        self.governance_db = make_test_governance_db(
+        self.governance_db = provision_test_governance_db(
             self.workspace,
             default_workspace_root=self.workspace,
             activate=[
@@ -586,7 +586,7 @@ logging:
         #                    activation to match ip_client_binding above;
         #                    unused by test_ops_routes_mounted_when_enabled,
         #                    but keeps the fixture reusable.
-        governance_db = make_test_governance_db(
+        governance_db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=tmp_path,
             activate=[
@@ -669,7 +669,7 @@ logging:
         # Ephemeral governance.db.
         # This test only checks route mounting; gepetto_ui (→ internal_0)
         # is activated so AccessService can start cleanly.
-        governance_db = make_test_governance_db(
+        governance_db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=tmp_path,
             activate=[
@@ -744,7 +744,7 @@ logging:
         #   internal_2 (local_remote)   -- second pending source (write require_confirmation)
         #   external_1 (external)       -- first pending source (write require_confirmation)
         #   external_2 (external)       -- hidden client for visibility tests
-        governance_db = make_test_governance_db(
+        governance_db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=tmp_path,
             activate=[
@@ -758,6 +758,9 @@ logging:
                     display_name="Spark",
                     read_auto_approve=True,
                     write_auto_approve=False,
+                    # BL-088: seed used to grant internal_2 worker_authorized;
+                    # set it explicitly now that the roster is create_client'd.
+                    worker_authorized=True,
                 ),
                 SlotActivation(
                     slot="internal_1",
@@ -878,7 +881,7 @@ logging:
         # Ephemeral governance.db.
         # This test verifies /ops/pending returns empty list; gepetto_ui
         # (→ internal_0) is the admin slot issuing the ops call.
-        governance_db = make_test_governance_db(
+        governance_db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=tmp_path,
             activate=[
@@ -1126,7 +1129,7 @@ logging:
     #     -- governance_authorized=1 enables Actor!=Actor self-tests
     #        without colliding with admin's auto-approve zone policy.
     #   external_2 (external) -- hidden client for visibility tests
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
         activate=[

@@ -50,7 +50,7 @@ import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 def _build_min_config(workspace: Path) -> Path:
@@ -122,7 +122,7 @@ def test_access_service_starts_against_freshly_bootstrapped_db(tmp_path):
     data_dir.mkdir()
     apply_access_migrations(data_dir / "access.db")
 
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
         activate=[

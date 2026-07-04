@@ -33,7 +33,11 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_anchor_binding,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import (
+    SlotActivation,
+    provision_test_governance_db,
+    seed_unbound_client_for_resolver_test,
+)
 
 # AP-4: the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
 # matched against its seeded process_anchor binding.
@@ -84,7 +88,7 @@ def temp_workspace(tmp_path):
     # Ephemeral governance.db with slot activations for fixture clients:
     #   external_1 = Claude  (no auto-approve, read+write require confirmation)
     #   internal_2 = Spark   (read auto-approve, write requires confirmation)
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
         activate=[
@@ -102,7 +106,13 @@ def temp_workspace(tmp_path):
             ),
         ],
     )
-    
+    # BL-088 AP-2a: create_client gives external_1 a dummy process_anchor, but
+    # test_mcp_governance::test_external_without_anchor_binding_denied needs it
+    # genuinely UNBOUND (asserts the MISSING_BINDING resolver path). Strip it
+    # back to unbound; the mcp_adapter fixture / anchor tests re-bind via
+    # seed_anchor_binding (delete+insert) where they need a real anchor.
+    seed_unbound_client_for_resolver_test(governance_db, "external_1")
+
     return {
         'workspace': workspace,
         'config_dir': config_dir,

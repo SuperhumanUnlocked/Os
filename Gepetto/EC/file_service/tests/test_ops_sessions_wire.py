@@ -61,7 +61,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import make_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
 
 
 # ============================================
@@ -110,7 +110,7 @@ logging:
 """
     (config_dir / "service.yaml").write_text(config_content)
 
-    governance_db = make_test_governance_db(
+    governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
         activate=[

@@ -36,7 +36,6 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 
@@ -47,18 +46,12 @@ from Gepetto.MK.governance.identity import (
     IdentityFailure,
 )
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import (
     GovernanceTooling,
     TopologyError,
     _AUTHZ_FLAGS,
 )
-from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.seed import apply_seeds
-
-# tests/ -> governance/
-_GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 # ==========================================================================
@@ -68,17 +61,13 @@ _GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 @pytest.fixture
 def seeded_db_path(tmp_path):
-    """Tmp-path DB with migration 001 + seed 001 applied."""
-    db_path = tmp_path / "governance.db"
-    MigrationRunner(db_path, _GOVERNANCE_DIR / "migrations").migrate_up()
-    apply_seeds(
-        db_path,
-        seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=expected_version(_GOVERNANCE_SPEC),
-        force=False,
-        db_name="governance",
+    """Bootstrap-only DB (internal_0) + external_1 / internal_2 provisioned via
+    create_client. BL-088: these tooling tests exercise setter/lifecycle
+    BEHAVIOUR on existing clients, not seed shape, so they route through the
+    seed-independent helper (the 7-slot seed is gone)."""
+    return provision_test_governance_db(
+        tmp_path, clients=["external_1", "internal_2"]
     )
-    return db_path
 
 
 @pytest.fixture
@@ -238,17 +227,14 @@ class TestSetWorkspaceRoot:
             )
 
     def test_post_migration_default_is_null(self, read_row):
-        """Migration 003 is schema-only: every slot starts at NULL.
-
-        Pre-fill happens via ``bootstrap.pre_fill_workspace_root_bl051``
-        (operator-invoked CLI subcommand), not as part of the migration.
+        """Migration 003 is schema-only + create_client sets no workspace_root:
+        every provisioned client starts at NULL. Pre-fill happens via
+        ``bootstrap.pre_fill_workspace_root_bl051`` (operator CLI), not here.
+        (BL-088: the provisioned roster is internal_0 + external_1 + internal_2.)
         """
-        for slot in (
-            "external_1", "external_2", "external_3",
-            "internal_0", "internal_1", "internal_2", "internal_3",
-        ):
+        for slot in ("internal_0", "external_1", "internal_2"):
             assert read_row(slot)["workspace_root"] is None, (
-                f"{slot}.workspace_root expected NULL post-migration, "
+                f"{slot}.workspace_root expected NULL post-provision, "
                 f"got {read_row(slot)['workspace_root']!r}"
             )
 
@@ -306,8 +292,9 @@ class TestSetWorkspaceRoot:
             read_row("internal_2")["workspace_root"]
             == "D:\\Lab\\internal_2_root"
         )
-        # Other slots remain at NULL.
-        for slot in ("external_2", "internal_0"):
+        # Other provisioned slots remain at NULL (BL-088: roster is
+        # internal_0 + external_1 + internal_2).
+        for slot in ("internal_0",):
             assert read_row(slot)["workspace_root"] is None
 
 
@@ -845,4 +832,7 @@ class TestStatusFilter:
         inactive = {c.client_id for c in store.list_clients(status="inactive")}
         assert "internal_2" in inactive
         assert "internal_2" not in active
-        assert len(active) == 6 and len(inactive) == 1
+        # BL-088: provisioned roster = internal_0 + external_1 + internal_2;
+        # deactivating internal_2 leaves 2 active, 1 inactive.
+        assert active == {"internal_0", "external_1"}
+        assert inactive == {"internal_2"}

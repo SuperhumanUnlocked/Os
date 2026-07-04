@@ -37,7 +37,7 @@ import pytest
 
 from Gepetto.MK.governance import cli as gov_cli
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.topology_apply import (
     TEMPLATE_ONLY_MARKER,
     load_and_apply_topology,
@@ -105,7 +105,13 @@ _EXTERNAL_1 = {
 
 @pytest.fixture
 def db_path(tmp_path):
-    return make_test_governance_db(tmp_path)
+    # BL-088 AP-2a: bootstrap-only base + internal_2 / external_1 via
+    # create_client so apply-topology takes the *replace* path on them (not
+    # create); internal_4 stays absent for the create-missing test. Dummy
+    # bindings are wiped by replace_active_client_bindings (delete+insert).
+    return provision_test_governance_db(
+        tmp_path, clients=["internal_2", "external_1"]
+    )
 
 
 # ==========================================================================
