@@ -77,6 +77,7 @@ from Gepetto.M2.flow.routed_results import (
     RoutedReadResult,
     batch_preflight_body,
 )
+from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
 from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
@@ -446,7 +447,10 @@ class MCPAdapter:
             # snapshot ('pending'); an executed write means approved.
             response = dict(poll.data or {})
             response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-            response["approval_outcome"] = "approved"
+            # Terminal wire-writer behind the DTO chokepoint: raw string on the
+            # wire, but sourced from the enum (BL-086 D5) so the literal is not
+            # hardcoded. This is NOT a second projection site.
+            response["approval_outcome"] = ApprovalOutcome.APPROVED.value
             return response
         if poll.outcome == "rejected":
             # approval_outcome reflects the TERMINAL operator decision, not
@@ -460,8 +464,9 @@ class MCPAdapter:
             response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
             # approval_outcome reflects the TERMINAL operator decision, set
             # after the (audit-only) diagnostics merge so it always wins over
-            # the 202-snapshot 'pending'.
-            response["approval_outcome"] = "rejected"
+            # the 202-snapshot 'pending'. Terminal wire-writer sourced from the
+            # enum (BL-086 D5) — raw string on the wire, literal not hardcoded.
+            response["approval_outcome"] = ApprovalOutcome.REJECTED.value
             return response
         if poll.outcome == "expired":
             response = {"status": "expired"}
