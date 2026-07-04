@@ -49,7 +49,8 @@ DTO fields retype `Optional[str]` → `Optional[<Enum>]`. Construction sites emi
 
 **The `.value` boundary invariant (D5 — the load-bearing rule for plain Enum):**
 - **Producer rule:** construction sites pass enum *members*, never `.value`. A stray `approval_outcome=ApprovalOutcome.DENIED.value` re-stringifies the DTO boundary and reverts the whole change.
-- **Projection rule:** enum→string conversion via `.value` happens at **exactly one** place — the governance-wrapper projection / serialization chokepoint. Not scattered.
+- **Projection rule:** DTO→wire conversion uses `.value` at the governed projection chokepoint (`GovernanceWrapper.to_diagnostics`).
+- **Terminal wire-writer exception:** code paths that already operate *behind* the DTO projection and write directly to the external wire (e.g. `mcp_adapter` :449/:464) may reference enum members via `.value`, but must NOT hardcode equivalent string literals. Vocabulary stays enum-owned. This is an ownership rule, not a one-`.value`-site rule.
 - **Test rule:** assert DTO fields are enum instances *before* projection and literal strings *after* projection (both sides of the chokepoint).
 
 ## §4 Decisions
@@ -62,14 +63,14 @@ DTO fields retype `Optional[str]` → `Optional[<Enum>]`. Construction sites emi
 
 **D4 — Enum home = `EC/contracts/governance_vocab.py` (leaf).** Keep value vocabulary separate from wrapper/carry-through logic. `governance_diagnostics.py` imports the vocab; the vocab imports no Gepetto modules (stdlib-only, no reverse import). Preserves leaf-contract shape; future consumers import the values without dragging in diagnostic helpers.
 
-**D5 — the `.value` boundary rule** (see §3): producer passes members, projection is the sole `.value` site, test guards both sides. This is what makes plain Enum strict in practice rather than "bare strings with an extra step."
+**D5 — the `.value` ownership rule** (see §3): producers pass members; the DTO→wire projection chokepoint (`to_diagnostics`) converts via `.value`; terminal wire-writers behind the chokepoint may reference enum `.value` but never hardcode literals; the test guards both sides. Ownership rule, not a one-site rule — this is what makes plain Enum strict in practice rather than "bare strings with an extra step."
 
 ## §5 Affected Files
 
 - NEW: `Gepetto/EC/contracts/governance_vocab.py` — the 3 enums, stdlib-only leaf.
 - EDIT: `Gepetto/EC/contracts/governance_diagnostics.py` — field types → `Optional[Enum]`; imports vocab; carry-through unchanged in shape.
 - EDIT: `Gepetto/EC/file_service/access_service.py` — ~14 construction sites → enum members; declared-vocab docstring references enums.
-- EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` — :449/:464 → enum members.
+- EDIT: `Gepetto/EC/file_service/adapters/mcp_adapter.py` — :449/:464 are terminal wire-writers (post-chokepoint), NOT DTO producers → reference `ApprovalOutcome.APPROVED.value` / `.REJECTED.value` (enum-owned), importing only from `governance_vocab`. Leave the adapter's separate `status`-field literals untouched (different vocabulary, D2).
 - EDIT: governance-wrapper projection / serialization site — the single `.value` chokepoint (locate in AP-1).
 - EDIT: test assertions (inventory in §2) — add enum-identity assertions at the DTO boundary; add the serialization round-trip test (§7). Existing string assertions are retained only where they verify wire shape (wire-guard), not as primary QA.
 

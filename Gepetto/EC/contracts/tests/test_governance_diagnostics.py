@@ -29,9 +29,16 @@
 
 from __future__ import annotations
 
+import json
+
 from Gepetto.EC.contracts.governance_diagnostics import (
     AUDIT_DIAGNOSTIC_KEYS,
     GovernanceWrapper,
+)
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
 )
 
 # The six governance wrapper fields, written out once here as the explicit
@@ -82,8 +89,9 @@ class TestDtoSerialisation:
             status="allow", client_id="internal_2", client_type="internal",
             action="read_preview", path="x.txt",
             resolved_path="/abs/root/x.txt", client_workspace_root="/abs/root",
-            requested_path_kind="relative", approval_mode="auto",
-            approval_outcome="approved",
+            requested_path_kind=RequestedPathKind.RELATIVE,
+            approval_mode=ApprovalMode.AUTO,
+            approval_outcome=ApprovalOutcome.APPROVED,
         )
         base.update(overrides)
         return AccessDecision(**base)
@@ -179,11 +187,75 @@ class TestTruthAnchorInjection:
             path="x.txt",
             resolved_path="/abs/root/x.txt",
             client_workspace_root="/abs/root",
-            requested_path_kind="relative",
-            approval_mode="auto",
-            approval_outcome="approved",
+            requested_path_kind=RequestedPathKind.RELATIVE,
+            approval_mode=ApprovalMode.AUTO,
+            approval_outcome=ApprovalOutcome.APPROVED,
         )
 
         injected = _diagnostics_from_decision(decision)
 
         assert set(injected) == set(GovernanceWrapper.field_names())
+
+
+def _ad(**overrides):
+    """A real AccessDecision for the BL-086 boundary/round-trip tests."""
+    from Gepetto.EC.file_service.access_service import AccessDecision
+    base = dict(
+        status="allow", client_id="internal_2", client_type="internal",
+        action="read_preview", path="x.txt",
+        resolved_path="/abs/root/x.txt", client_workspace_root="/abs/root",
+        requested_path_kind=RequestedPathKind.RELATIVE,
+        approval_mode=ApprovalMode.AUTO,
+        approval_outcome=ApprovalOutcome.APPROVED,
+    )
+    base.update(overrides)
+    return AccessDecision(**base)
+
+
+class TestBl086ValueEnums:
+    """BL-086: the three values are typed enums at the DTO boundary; the single
+    `.value` chokepoint (`to_diagnostics`) re-emits the exact wire literals."""
+
+    def test_dto_fields_are_enum_members_before_projection(self):
+        # Enum-identity at the DTO boundary (D5 before-side).
+        w = GovernanceWrapper.from_decision(_ad())
+        assert w.approval_mode is ApprovalMode.AUTO
+        assert w.approval_outcome is ApprovalOutcome.APPROVED
+        assert w.requested_path_kind is RequestedPathKind.RELATIVE
+
+    def test_projection_emits_wire_literals(self):
+        # D5 after-side: the projection body carries the literal strings.
+        d = GovernanceWrapper.from_decision(_ad()).to_diagnostics()
+        assert d["approval_mode"] == "auto"
+        assert d["approval_outcome"] == "approved"
+        assert d["requested_path_kind"] == "relative"
+
+    def test_serialization_round_trip_over_real_projection(self):
+        # REAL projection path (routed_results._diagnostics_from_decision ->
+        # GovernanceWrapper.to_diagnostics), not a synthetic helper (§7).
+        from Gepetto.M2.flow.routed_results import _diagnostics_from_decision
+        d = _diagnostics_from_decision(
+            _ad(status="denied", approval_mode=ApprovalMode.NONE,
+                approval_outcome=ApprovalOutcome.DENIED)
+        )
+        assert d["approval_outcome"] == "denied"
+        assert d["approval_mode"] == "none"
+        rt = json.loads(json.dumps(d))
+        assert rt["approval_outcome"] == "denied"
+        assert rt["approval_mode"] == "none"
+        assert rt["requested_path_kind"] == "relative"
+
+    def test_plain_enum_isolated_from_bare_string(self):
+        # D1/D2: plain Enum -> a member is NOT equal to the bare string, so the
+        # cross-vocabulary string collisions cannot silently cross axes.
+        assert (ApprovalOutcome.DENIED == "denied") is False
+        assert ApprovalOutcome.DENIED.value == "denied"
+
+    def test_none_is_distinct_from_mode_none(self):
+        # D3: absent field (Python None) != ApprovalMode.NONE (the "none" member).
+        absent = GovernanceWrapper()
+        assert absent.approval_mode is None
+        assert absent.to_diagnostics()["approval_mode"] is None
+        explicit = GovernanceWrapper(approval_mode=ApprovalMode.NONE)
+        assert explicit.approval_mode is ApprovalMode.NONE
+        assert explicit.to_diagnostics()["approval_mode"] == "none"

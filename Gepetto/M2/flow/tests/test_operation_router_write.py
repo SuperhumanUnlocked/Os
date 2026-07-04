@@ -33,6 +33,11 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
+)
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
 from Gepetto.EC.file_service.path_resolver import (
@@ -59,9 +64,9 @@ def _make_decision(status: str, **overrides: Any) -> AccessDecision:
         "meta": None,
         "resolved_path": "/abs/x",
         "client_workspace_root": "/abs",
-        "requested_path_kind": "relative",
-        "approval_mode": "auto",
-        "approval_outcome": "approved",
+        "requested_path_kind": RequestedPathKind.RELATIVE,
+        "approval_mode": ApprovalMode.AUTO,
+        "approval_outcome": ApprovalOutcome.APPROVED,
     }
     defaults.update(overrides)
     return AccessDecision(**defaults)
@@ -547,8 +552,8 @@ def test_route_write_diagnostics_propagated() -> None:
         "allow",
         resolved_path="/abs/foo",
         client_workspace_root="/abs",
-        approval_mode="auto",
-        approval_outcome="approved",
+        approval_mode=ApprovalMode.AUTO,
+        approval_outcome=ApprovalOutcome.APPROVED,
     )
     router, _, _, _ = _make_router(decision=decision)
     result = router.route_write(

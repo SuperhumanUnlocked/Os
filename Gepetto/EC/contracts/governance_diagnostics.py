@@ -47,16 +47,24 @@ Two derived consumers, related by a deliberate subset invariant:
 per-edit dry-run correction feedback the model needs, not audit. Everything in
 `diagnostics` NOT in `AUDIT_DIAGNOSTIC_KEYS` is functional and always survives.
 
-Field VALUES are `Optional[str]`: `approval_mode` / `approval_outcome` /
-`requested_path_kind` have no enum today, and enumizing them would balloon across
-`access_service`'s many bare-string construction sites — deferred (BL-062 AP-5
-scope note). The DTO's typed *field list* is the SSoT improvement here; the raw
-`AccessDecision` string values are carried through unchanged.
+Field VALUES are typed enums (BL-086, completing the BL-062 AP-5 deferral):
+`requested_path_kind` / `approval_mode` / `approval_outcome` are
+`Optional[<Enum>]` from `governance_vocab` (plain Enum, isolated from the
+colliding vocabularies). Producers pass enum members; `to_diagnostics` is the
+sole `.value` chokepoint that re-emits the exact wire literals — the wire form
+is unchanged. `None` (approval axis / resolver never ran) is a legal field
+state, distinct from `ApprovalMode.NONE`.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from typing import Any, Optional
+
+from Gepetto.EC.contracts.governance_vocab import (
+    ApprovalMode,
+    ApprovalOutcome,
+    RequestedPathKind,
+)
 
 # Audit-only marker: dropped from the default requester body but NOT part of the
 # governance wrapper (the worker does not strip it — it is not S1-injected onto
@@ -77,9 +85,9 @@ class GovernanceWrapper:
 
     resolved_path: Optional[str] = None
     client_workspace_root: Optional[str] = None
-    requested_path_kind: Optional[str] = None
-    approval_mode: Optional[str] = None
-    approval_outcome: Optional[str] = None
+    requested_path_kind: Optional[RequestedPathKind] = None
+    approval_mode: Optional[ApprovalMode] = None
+    approval_outcome: Optional[ApprovalOutcome] = None
     client_id: Optional[str] = None
 
     @classmethod
@@ -107,13 +115,28 @@ class GovernanceWrapper:
         prior builder); ``client_id`` is emitted only when set, so an absent
         client_id does not surface a null key (behaviour preserved from the
         retired ``_diagnostics_from_decision``).
+
+        **This is the sole governance-vocabulary `.value` chokepoint (BL-086
+        D5).** The three enum-typed fields are converted to their wire literal
+        here and nowhere else; producers pass enum members, this projection
+        re-emits the exact current strings. ``None`` (approval axis / resolver
+        never ran) stays ``None`` — it is not a member and must not become one.
         """
         out: dict[str, Any] = {
             "resolved_path": self.resolved_path,
             "client_workspace_root": self.client_workspace_root,
-            "requested_path_kind": self.requested_path_kind,
-            "approval_mode": self.approval_mode,
-            "approval_outcome": self.approval_outcome,
+            "requested_path_kind": (
+                self.requested_path_kind.value
+                if self.requested_path_kind is not None else None
+            ),
+            "approval_mode": (
+                self.approval_mode.value
+                if self.approval_mode is not None else None
+            ),
+            "approval_outcome": (
+                self.approval_outcome.value
+                if self.approval_outcome is not None else None
+            ),
         }
         if self.client_id is not None:
             out["client_id"] = self.client_id
