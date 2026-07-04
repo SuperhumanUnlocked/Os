@@ -389,7 +389,7 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
     """Insert ONLY the ``internal_0`` bootstrap row.
 
     The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
-    (Bootstrap-Admin: governance+registry authorized, ``display_name``
+    (Bootstrap-Admin: worker+governance+registry authorized, ``display_name``
     ``'Gepetto_UI'``, ``visible_in_ui=0``). Deliberately NOT ``apply_seeds``:
     the production seed inserts all 7 slots, and BL-088's seed-independence
     proof requires the scratch DB to start bootstrap-only so every subsequent
@@ -404,7 +404,7 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
             "status, description, created_at, updated_at, updated_by"
             ") VALUES ("
             "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, "
-            "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
+            "1, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
             (actor,),
         )
 

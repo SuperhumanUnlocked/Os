@@ -40,13 +40,10 @@ from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
-# The 7 bootstrap slots seeded by 001_all_slots.sql. Formerly slots.ALL_SLOTS
-# (the 7-slot whitelist), retired in BL-062 AP-3 — kept here as a literal
-# fixture expectation since the seed still creates exactly these rows.
-_SEED_SLOTS = frozenset({
-    "external_1", "external_2", "external_3",
-    "internal_0", "internal_1", "internal_2", "internal_3",
-})
+# BL-088: the seed now creates ONLY the internal_0 bootstrap singleton. The
+# former 7-slot roster is reconstructed via create_client on the apply-topology
+# path, not from the seed.
+_SEED_SLOTS = frozenset({"internal_0"})
 
 # tests/ -> governance/
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
@@ -131,8 +128,8 @@ class TestGetClient:
     def test_sql_injection_attempt_returns_none(self, mkstore):
         """Parameterised query — injection string is a literal lookup miss."""
         assert mkstore.get_client("'; DROP TABLE clients; --") is None
-        # Verify clients table still has its rows
-        assert len(mkstore.list_clients()) == 7
+        # Verify clients table still has its row(s)
+        assert len(mkstore.list_clients()) == 1
 
     def test_internal_0_carries_bootstrap_admin_identity(self, mkstore):
         """Post-seed, internal_0 is the Gepetto_UI admin with all authz set."""
@@ -145,38 +142,13 @@ class TestGetClient:
         assert client.registry_authorized is True
         assert client.worker_authorized is True
 
-    def test_internal_2_is_worker_slot(self, mkstore):
-        """internal_2 has worker_authorized=1 only."""
-        client = mkstore.get_client("internal_2")
+    def test_workspace_root_is_null_post_seed(self, mkstore):
+        """BL-051 AP-1: Migration 003 is schema-only, no pre-fill. The seeded
+        internal_0 row starts at NULL workspace_root; MKStore projects it as
+        Python ``None`` (BL-088: only internal_0 is seeded)."""
+        client = mkstore.get_client("internal_0")
         assert client is not None
-        assert client.worker_authorized is True
-        assert client.governance_authorized is False
-        assert client.registry_authorized is False
-
-    def test_external_slot_display_name_is_null_post_seed(self, mkstore):
-        """Non-admin display_names are NULL until A-6 runs migrate-from-yaml."""
-        client = mkstore.get_client("external_1")
-        assert client is not None
-        assert client.display_name is None
-
-    def test_workspace_root_is_null_post_migration(self, mkstore):
-        """BL-051 AP-1: Migration 003 is schema-only, no pre-fill.
-
-        Every slot starts at NULL after migration. Pre-fill happens via
-        ``bootstrap.pre_fill_workspace_root_bl051`` (operator-invoked CLI
-        subcommand), which runs separately. The Read-API surface
-        ``MKStore.get_client`` projects NULL through as Python ``None``.
-        """
-        for slot in (
-            "external_1", "external_2", "external_3",
-            "internal_0", "internal_1", "internal_2", "internal_3",
-        ):
-            client = mkstore.get_client(slot)
-            assert client is not None
-            assert client.workspace_root is None, (
-                f"{slot}.workspace_root expected None, "
-                f"got {client.workspace_root!r}"
-            )
+        assert client.workspace_root is None
 
     def test_boolean_fields_are_python_bools(self, mkstore):
         """SQLite INTEGER 0/1 is cast to Python bool for type fidelity."""
@@ -198,8 +170,8 @@ class TestGetClient:
 class TestListClients:
     """``list_clients`` — bulk read with optional visibility filter."""
 
-    def test_returns_seven_slots(self, mkstore):
-        assert len(mkstore.list_clients()) == 7
+    def test_returns_bootstrap_singleton(self, mkstore):
+        assert len(mkstore.list_clients()) == 1
 
     def test_slot_ids_equal_seed_slots(self, mkstore):
         clients = mkstore.list_clients()
@@ -220,16 +192,15 @@ class TestListClients:
             assert c.visible_in_ui is True
 
     def test_visible_only_matches_spec(self, mkstore):
-        """Visibility: external_1/2 + internal_1/2 visible."""
+        """BL-088: only internal_0 is seeded and it is hidden (visible_in_ui=0),
+        so the visible-only view is empty until the roster is reconstructed."""
         visible = mkstore.list_clients(visible_only=True)
-        assert {c.client_id for c in visible} == {
-            "external_1", "external_2", "internal_1", "internal_2",
-        }
+        assert {c.client_id for c in visible} == set()
 
     def test_visible_only_false_returns_all(self, mkstore):
-        assert len(mkstore.list_clients(visible_only=False)) == 7
+        assert len(mkstore.list_clients(visible_only=False)) == 1
         # Default kwarg = False
-        assert len(mkstore.list_clients()) == 7
+        assert len(mkstore.list_clients()) == 1
 
 
 # ==========================================================================

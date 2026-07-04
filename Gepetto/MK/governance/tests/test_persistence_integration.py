@@ -313,23 +313,19 @@ class TestBl062Schema:
 
 
 class TestGovernanceSeed:
-    """Seed 001 — 7-slot structural bootstrap."""
+    """Seed 001 — internal_0 bootstrap singleton (BL-088). The former 7-slot
+    roster was retired; the active roster is reconstructed via create_client on
+    the apply-topology path, not from this seed."""
 
-    def test_seed_creates_seven_rows(self, seeded_db):
+    def test_seed_creates_only_internal_0(self, seeded_db):
+        """Exactly one row — the internal_0 bootstrap singleton."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            count = conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
-        assert count == 7
-
-    def test_seed_slot_ids_match_bootstrap_seven(self, seeded_db):
-        """The 7 seeded rows are exactly the bootstrap slot set (formerly
-        ``slots.ALL_SLOTS``, retired in BL-062 AP-3)."""
-        expected = {
-            "external_1", "external_2", "external_3",
-            "internal_0", "internal_1", "internal_2", "internal_3",
-        }
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            ids = {r[0] for r in conn.execute("SELECT client_id FROM clients")}
-        assert ids == expected
+            ids = [
+                r[0] for r in conn.execute(
+                    "SELECT client_id FROM clients"
+                )
+            ]
+        assert ids == ["internal_0"]
 
     def test_seed_internal_0_is_bootstrap_admin(self, seeded_db):
         """internal_0 carries gov_auth=1, registry_auth=1, worker_auth=1."""
@@ -349,72 +345,23 @@ class TestGovernanceSeed:
             ).fetchone()[0]
         assert name == "Gepetto_UI"
 
-    def test_seed_internal_2_has_worker_authorized(self, seeded_db):
-        """internal_2 is the worker slot."""
+    def test_seed_internal_0_hidden_from_ui(self, seeded_db):
+        """visible_in_ui=0 is pinned explicitly in the seed, not defaulted."""
+        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
+            v = conn.execute(
+                "SELECT visible_in_ui FROM clients WHERE client_id = 'internal_0'"
+            ).fetchone()[0]
+        assert v == 0
+
+    def test_seed_internal_0_is_internal_type(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             row = conn.execute(
-                "SELECT worker_authorized, governance_authorized, "
-                "registry_authorized "
-                "FROM clients WHERE client_id = 'internal_2'"
+                "SELECT client_type, client_kind FROM clients "
+                "WHERE client_id = 'internal_0'"
             ).fetchone()
-        assert row == (1, 0, 0)
+        assert row == ("internal", "internal")
 
-    def test_seed_other_display_names_are_null(self, seeded_db):
-        """Only internal_0 has display_name in seed; rest populated by A-6."""
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            rows = conn.execute(
-                "SELECT client_id, display_name FROM clients "
-                "WHERE client_id != 'internal_0'"
-            ).fetchall()
-        for cid, dn in rows:
-            assert dn is None, f"{cid}: expected NULL display_name, got {dn!r}"
-
-    def test_seed_visible_in_ui_matches_concept_table(self, seeded_db):
-        """visible_in_ui per-slot table."""
-        expected = {
-            "external_1": 1, "external_2": 1, "external_3": 0,
-            "internal_0": 0, "internal_1": 1, "internal_2": 1,
-            "internal_3": 0,
-        }
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            actual = {
-                cid: v
-                for cid, v in conn.execute(
-                    "SELECT client_id, visible_in_ui FROM clients"
-                )
-            }
-        assert actual == expected
-
-    def test_seed_client_type_matches_slot_prefix(self, seeded_db):
-        """external_* → 'external', internal_* → 'internal'."""
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            rows = conn.execute(
-                "SELECT client_id, client_type FROM clients"
-            ).fetchall()
-        for cid, ctype in rows:
-            expected = "external" if cid.startswith("external_") else "internal"
-            assert ctype == expected, (
-                f"{cid}: expected client_type={expected!r}, got {ctype!r}"
-            )
-
-    def test_seed_authz_flag_distribution(self, seeded_db):
-        """Only internal_0 and internal_2 carry nonzero authz flags (§3.6)."""
-        with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
-            rows = conn.execute(
-                "SELECT client_id, governance_authorized, registry_authorized, "
-                "worker_authorized "
-                "FROM clients"
-            ).fetchall()
-        flag_sums = {cid: g + r + w for cid, g, r, w in rows}
-        assert flag_sums["internal_0"] == 3  # gov + registry + worker
-        assert flag_sums["internal_2"] == 1  # worker only
-        for cid in (
-            "external_1", "external_2", "external_3",
-            "internal_1", "internal_3",
-        ):
-            assert flag_sums[cid] == 0, f"{cid} unexpectedly has authz flags set"
-
-    def test_seed_all_rows_marked_updated_by_seed(self, seeded_db):
+    def test_seed_row_marked_updated_by_seed(self, seeded_db):
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             vals = {
                 r[0] for r in conn.execute("SELECT updated_by FROM clients")

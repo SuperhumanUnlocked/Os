@@ -35,7 +35,6 @@ from pathlib import Path
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import (
     SlotActivation,
-    make_test_governance_db,
     provision_test_governance_db,
 )
 
@@ -66,7 +65,7 @@ class TestDefaultWorkspaceRoot:
         receives the factory's default_workspace_root."""
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -87,7 +86,7 @@ class TestDefaultWorkspaceRoot:
         """
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -106,7 +105,7 @@ class TestDefaultWorkspaceRoot:
         ws.mkdir()
         explicit = tmp_path / "explicit"
         explicit.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -124,7 +123,7 @@ class TestDefaultWorkspaceRoot:
         even bound slots stay NULL — backward-compatible behaviour for
         existing fixtures that have not adopted the new parameter yet.
         """
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             activate=[
                 SlotActivation(
@@ -147,7 +146,7 @@ class TestDefaultWorkspaceRoot:
         """
         ws = tmp_path / "ws"
         ws.mkdir()
-        db = make_test_governance_db(
+        db = provision_test_governance_db(
             tmp_path,
             default_workspace_root=ws,
             activate=[
@@ -181,6 +180,7 @@ class TestProvisionBootstrapOnly:
         boot = MKStore(db).get_client("internal_0")
         assert boot is not None
         assert boot.display_name == "Gepetto_UI"
+        assert boot.worker_authorized is True
         assert boot.governance_authorized is True
         assert boot.registry_authorized is True
         assert boot.visible_in_ui is False
