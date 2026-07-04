@@ -29,33 +29,23 @@
 """Unit tests for ``replace_active_client_bindings``."""
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from Gepetto.MK.governance.identity import BindingKind, BindingSpec
 from Gepetto.MK.governance.store import MKStore
+from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling, TopologyError
-from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.seed import apply_seeds
-
-_GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
 @pytest.fixture
 def seeded_db_path(tmp_path):
-    db_path = tmp_path / "governance.db"
-    MigrationRunner(db_path, _GOVERNANCE_DIR / "migrations").migrate_up()
-    apply_seeds(
-        db_path,
-        seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=expected_version(_GOVERNANCE_SPEC),
-        force=False,
-        db_name="governance",
+    # BL-088 AP-1: bootstrap-only base + create_client, NOT the 7-slot seed.
+    # This suite only needs internal_0 (seeded base) plus internal_2 / external_1
+    # as active clients to drive replace_active_client_bindings against — no seed
+    # shape assumed, so it proves seed-independence.
+    return provision_test_governance_db(
+        tmp_path, clients=["internal_2", "external_1"]
     )
-    return db_path
 
 
 @pytest.fixture

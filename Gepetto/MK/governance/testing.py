@@ -48,13 +48,16 @@ fixtures) pass in a destination ``Path`` — typically ``tmp_path``.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
+from Gepetto.persistence._db import connect_write
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
+from .identity import BindingKind, BindingSpec, ClientKind, parse_client_kind
 from .tooling import GovernanceTooling
 
 
@@ -249,8 +252,166 @@ def make_test_governance_db(
 
 
 # ---------------------------------------------------------------------------
+# Shared bootstrap-only provisioning (BL-088 AP-1)
+# ---------------------------------------------------------------------------
+
+#: The one slot the bootstrap-only base seeds. Everything else is created
+#: on demand via the public ``create_client`` path.
+_BOOTSTRAP_SLOT = "internal_0"
+
+
+def provision_test_governance_db(
+    tmp_path: Path,
+    *,
+    clients: Optional[Iterable[str]] = None,
+    activate: Optional[Iterable[SlotActivation]] = None,
+    default_workspace_root: Optional[Path] = None,
+    filename: str = "governance.db",
+    actor: str = "test_fixture",
+) -> Path:
+    """Build a fresh governance.db from a **bootstrap-only base** (``internal_0``).
+
+    Seed-independent sibling of :func:`make_test_governance_db` (BL-088 AP-1).
+    Instead of applying the 7-slot production seed, it seeds ONLY the
+    ``internal_0`` bootstrap row and then provisions every requested
+    non-bootstrap slot through the public
+    :meth:`GovernanceTooling.create_client` path — so each create targets a
+    *missing* client (no upsert, no collision). A DB built this way proves a
+    consumer does not depend on the 7-slot seed.
+
+    Roster = the union of ``clients`` and the slots named in ``activate``
+    (dedup, order preserved, ``internal_0`` excluded — it is always the
+    seeded base). Each provisioned slot gets one valid, kind-consistent dummy
+    binding so it satisfies the atomic-create invariant:
+    internal -> loopback ``ip_allowlist``; external -> dummy ``process_anchor``.
+    Bindings are therefore **roster-scoped**: only clients this helper
+    provisions carry a dummy binding. After creation, each
+    :class:`SlotActivation` runs through the same setter path as the fabric,
+    preserving the ``SlotActivation`` API (workspace_root heuristic included).
+
+    Args:
+        tmp_path:   Destination directory (typically a pytest ``tmp_path``).
+        clients:    Non-bootstrap slot ids to provision as bare active clients
+                    (rows exist, no occupant fields set). Use this for
+                    fixtures that only need *a* client to exist.
+        activate:   Slot activations. Each activation's slot is provisioned
+                    if not already, then its setters are applied. ``internal_0``
+                    activations apply to the seeded base row.
+        default_workspace_root: Same semantics as
+                    :func:`make_test_governance_db`.
+        filename:   DB filename inside ``tmp_path``.
+        actor:      ``updated_by`` for create + activation writes.
+
+    Returns:
+        Absolute :class:`Path` to the created DB file.
+
+    Raises:
+        NotADirectoryError: ``tmp_path`` is missing or not a directory.
+        RuntimeError:       Migration failed.
+        ValueError:         A requested slot id is malformed, or a
+                            :class:`SlotActivation` carries an invalid value.
+        TopologyError:      ``create_client`` rejected a provisioning create.
+    """
+    if not tmp_path.exists() or not tmp_path.is_dir():
+        raise NotADirectoryError(
+            f"tmp_path must be an existing directory: {tmp_path}"
+        )
+
+    db_path = tmp_path / filename
+
+    # --- 1. Migrate ------------------------------------------------------
+    runner = MigrationRunner(db_path, _MIGRATIONS_DIR)
+    try:
+        runner.migrate_up()
+    except Exception as exc:
+        raise RuntimeError(
+            f"provision_test_governance_db: migrate_up failed on {db_path}"
+        ) from exc
+
+    # --- 2. Bootstrap-only base (internal_0 singleton) -------------------
+    _seed_bootstrap_only(db_path)
+
+    tooling = GovernanceTooling(db_path)
+
+    # --- 3. Provision the requested non-bootstrap roster -----------------
+    activations = list(activate or [])
+    roster: list[str] = []
+    seen: set[str] = set()
+    for slot in list(clients or []) + [a.slot for a in activations]:
+        if slot == _BOOTSTRAP_SLOT or slot in seen:
+            continue
+        seen.add(slot)
+        roster.append(slot)
+
+    for slot in roster:
+        kind = parse_client_kind(slot)
+        if kind is None:
+            raise ValueError(
+                f"provision_test_governance_db: malformed slot id {slot!r}"
+            )
+        tooling.create_client(
+            slot, kind, [_dummy_binding_for(slot, kind)], actor=actor
+        )
+
+    # --- 4. Apply activations (same setter path as the fabric) -----------
+    if activations:
+        default_root_str = (
+            str(default_workspace_root)
+            if default_workspace_root is not None
+            else None
+        )
+        for act in activations:
+            _apply_activation(
+                tooling,
+                act,
+                actor=actor,
+                default_workspace_root=default_root_str,
+                db_path=db_path,
+            )
+
+    return db_path
+
+
+# ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
+    """Insert ONLY the ``internal_0`` bootstrap row.
+
+    The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
+    (Bootstrap-Admin: governance+registry authorized, ``display_name``
+    ``'Gepetto_UI'``, ``visible_in_ui=0``). Deliberately NOT ``apply_seeds``:
+    the production seed inserts all 7 slots, and BL-088's seed-independence
+    proof requires the scratch DB to start bootstrap-only so every subsequent
+    ``create_client`` targets a missing client. Single-statement INSERT relies
+    on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
+    with closing(connect_write(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO clients ("
+            "client_id, display_name, client_type, client_kind, visible_in_ui, "
+            "max_lines, max_bytes, read_auto_approve, write_auto_approve, "
+            "worker_authorized, governance_authorized, registry_authorized, "
+            "status, description, created_at, updated_at, updated_by"
+            ") VALUES ("
+            "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, "
+            "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
+            (actor,),
+        )
+
+
+def _dummy_binding_for(slot: str, kind: ClientKind) -> BindingSpec:
+    """A single valid, kind-consistent binding for a provisioned slot.
+
+    internal -> loopback ``ip_allowlist`` (127.0.0.1); external -> a dummy
+    ``process_anchor`` (per-slot so distinct externals stay distinguishable).
+    Satisfies ``create_client``'s atomic-create invariant. Fixtures that care
+    about the real binding overwrite it via ``replace_active_client_bindings``
+    (delete+insert)."""
+    if kind is ClientKind.INTERNAL:
+        return BindingSpec(BindingKind.IP_ALLOWLIST, "127.0.0.1")
+    return BindingSpec(BindingKind.PROCESS_ANCHOR, f"provision-anchor-{slot}")
 
 
 def _apply_activation(
