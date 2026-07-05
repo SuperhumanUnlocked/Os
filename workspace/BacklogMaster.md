@@ -140,6 +140,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-092 | Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-07-05 |
+| BL-093 | denied_tools: enforce deny-precedence at S5 exposure, or retire the field (governance decision) | EC+MK | S5 | FEAT | CROSS | M | IDEA | 2026-07-05 |
 
 ### Cluster G — Research & Spikes
 
@@ -642,3 +643,21 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** best AFTER BL-090 merged (its AP-1…3d are the freshest structure to judge staleness against). No hard blocker otherwise.
 - **Triangle-Pflicht:** likely YES for the deletion decisions (the redundancy/staleness calls are architectural judgements about future failure modes, not mechanical).
 - **Why IDEA:** needs the IST pass to exist before it is plannable; scope of real ballast unknown until measured.
+
+---
+
+### BL-093 — denied_tools: enforce deny-precedence at S5 exposure, or retire the field
+
+**Type:** `FEAT` | **Module:** `EC+MK` | **Component:** `S5` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
+
+- **Genesis / trigger (2026-07-05, BL-090 AP-5):** Findings-collector trace (independently confirmed by Claude review): `denied_tools` is authored per-client in `MK/policies/worker_policy.yaml`, read into `WorkerPermissions` (`M2/policy/worker_policy.py`), serialized into the governance bundle (`governance_bundle.py:105`), carried to the worker (`http_adapter.py:202`, `result_envelope.py:323`) — but **`worker_loop.py:970` builds worker exposure from `allowed_tools` only and never subtracts `denied_tools`.** It is transported end-to-end and silently ignored at the point of enforcement.
+- **The latent gap (security driver):** `denied_tools` is an **operator-authorable governance control surface** whose name implies deny-precedence. An operator who sets `denied_tools: [access_delete]` while it remains in `allowed_tools` gets **no enforcement** — a tool they believe is denied stays callable. Not currently active (`denied_tools` is `[]` everywhere today), so this is a **latent trap for future operators**, not a live hole — but it is a control that does not control.
+- **Why NOT AP-5 cleanup:** It is neither dead (rules out removal-as-cleanup) nor a functional consumer (no production reader). Whether to **enforce** (wire a deny-subtract at S5 exposure — a governance *behavior* change) vs **retire** (drop the field across MK config schema + `WorkerPermissions` DTO + bundle serialization + worker adapter + `result_envelope` + FACT_SHEET + ~8 tests) is a **governance decision**, not a mechanical fix. AP-5 correctly declined to touch it.
+- **Goal / the decision:** governance sign-off on **enforce vs retire**, then implement the chosen path.
+  - **Enforce:** at S5 exposure compute `exposed = allowed_tools − denied_tools`; guard that a tool in both is denied; test the deny-precedence. (Closes the trap; keeps the affordance.)
+  - **Retire:** remove `denied_tools` everywhere it is transported/authored; document that exposure is allowlist-only. (Removes the misleading affordance.)
+- **Scope (either path is a cluster change):** `MK/policies/worker_policy.yaml` (schema), `M2/policy/worker_policy.py` (`WorkerPermissions`), `governance_bundle.py`, `EC/workerbee/http_adapter.py` + `result_envelope.py` + `worker_loop.py`, `workerbee/FACT_SHEET.md`, ~8 tests.
+- **Risk Axis:** governance-enforcement correctness; operator-trust (a control surface must do what its name says).
+- **Dependencies:** none hard. Independent of BL-090 (which only surfaced it).
+- **Triangle-Pflicht:** YES — enforce-vs-retire is a governance-semantics decision with a security driver.
+- **Why IDEA:** needs the enforce-vs-retire governance decision before it is plannable.
