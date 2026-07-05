@@ -1,6 +1,6 @@
 # BL-090 — Tool Capability Manifest & Adapter Declaration Reduction (Phase 1) — Concept
 
-**Version:** v0.9 · **Date:** 2026-07-04 · **Status:** in implementation — **MCP declaration fully manifest-driven, byte-identical** (AP-1/2/3a/3b/3c committed; baseline 2752). AP-3d Triangle-approved (B). v0.9 = AP-3d approval + axis-B/`additionalProperties` constraints.
+**Version:** v1.0 · **Date:** 2026-07-05 · **Status:** COMPLETE — all APs committed, live-smoke passed (Desktop multi-item edit + `internal_2` Qwen3-32B worker), merged to master. Baseline 2760. Spawned BL-091/092/093; unblocks BL-087.
 
 > Phase 1 of the 2-phase adapter/tool split (Phase 2 = BL-087, ChatGPT Desktop tunnel). Persisted concept; version history lives in git.
 

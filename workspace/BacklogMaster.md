@@ -136,7 +136,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
-| BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
+| BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (remote external client) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-05 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-092 | Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-07-05 |
@@ -576,18 +576,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-087 — ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store)
+### BL-087 — ChatGPT Desktop integration via MCP/HTTP tunnel (remote external client)
 
-**Type:** `NEW` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
+**Type:** `NEW` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05 (rescoped: adapter/tool split + capability store delivered by BL-090)
 
-- **Genesis / trigger (2026-07-03):** Operator-planned next major step after BL-062. Adding ChatGPT Desktop as a second external client (Queen) requires **separating the MCP adapter from the tools** and opening a **Tool Capability Store**, so the current `claude_desktop` adapter stays Claude-specific and tools are shared across clients.
+- **Genesis / trigger (2026-07-03):** Operator-planned next major step after BL-062. Adding ChatGPT Desktop as a second external client required **separating the MCP adapter from the tools** and a **Tool Capability Store** — **both delivered by BL-090** (Tool Capability Manifest; MCP declaration is now fully manifest-driven, so a new client's tool declarations project from the manifest at O(1) rather than O(surfaces)). This BL now consumes that foundation and adds only the transport + auth + provisioning.
 - **Goal:** integrate ChatGPT Desktop over an MCP/HTTP tunnel as a governed external client, on the identity/topology foundation BL-062 established.
 - **Andock (BL-062 AP-4, load-bearing):** AP-4 currently makes **external-over-HTTP → denied** (externals reach S1 via MCP-stdio today, IP-less/spawn-anchored). A real network-external over a tunnel re-activates the **HTTP path** — Layer-1 `ip_allowlist` pre-filter + Layer-2 `validate_client_id_for_ip` + the `process_anchor` check. This BL must re-open that denial and define the HTTP-external auth path (IP **and** anchor). `client_kind=external` + the `process_anchor` model from BL-062 are the foundation; do not re-solve identity here — consume it.
-- **Scope:** adapter/tool split; Tool Capability Store; the HTTP-tunnel transport; the external-over-HTTP auth path (re-open the AP-4 denial).
+- **Scope (post-BL-090):** the HTTP-tunnel transport; the external-over-HTTP auth path (re-open the AP-4 denial); ChatGPT client provisioning (`chatgpt-01` anchor). The adapter/tool split + capability store are **DONE (BL-090)**. Note: ChatGPT Desktop MCP is **remote streamable-HTTP** (Developer Mode, no stdio) — so the HTTP-tunnel framing is the correct transport, unlike Claude Desktop's stdio.
 - **Andock (BL-062 AP-6, live 2026-07-03) — external_2 already migrated:** the cutover moved `external_2` from `ip_allowlist ::1` to `process_anchor` with DB `binding_value = chatgpt-01` (in `client_bindings` and `client_topology.local.json`). external_2 is **dormant** — no adapter presents that anchor yet, so it stays denied until this BL provisions ChatGPT. **This BL must set the ChatGPT adapter's `ACCESS_ADAPTER_ANCHOR` to exactly `chatgpt-01`** (or re-set both the DB binding and the adapter env to a new matched value in one step). Do not leave the DB `chatgpt-01` orphaned.
-- **Dependencies:** builds on **BL-062** (identity/topology, `process_anchor`, the two-gate resolver). Soft-touches the durable value channel (BL-062 AP-3.5) for the new external's binding.
-- **Affected (preliminary):** `EC/file_service/adapters/` (adapter/tool split), a new capability-store module, `http_common.py`/`http_adapter.py` (re-open external HTTP auth), governance provisioning for the new external client.
-- **Why IDEA:** strategic + multi-part; the architecture (adapter/tool split + capability store + tunnel transport) is an open design for Triangle.
+- **Dependencies:** builds on **BL-062** (identity/topology, `process_anchor`, the two-gate resolver) and **BL-090** (adapter/tool split + Tool Capability Manifest — precondition satisfied). Soft-touches the durable value channel (BL-062 AP-3.5) for the new external's binding.
+- **Affected (preliminary):** `http_common.py`/`http_adapter.py` (re-open external HTTP auth + tunnel transport), governance provisioning for the new external client (`chatgpt-01` anchor). The adapter/tool split + capability module already exist (BL-090: `capability_manifest.py`, manifest-driven `mcp_adapter.py`).
+- **Why IDEA:** strategic + multi-part; the remaining architecture (tunnel transport + external-over-HTTP auth path) is an open design for Triangle.
 
 ---
 
