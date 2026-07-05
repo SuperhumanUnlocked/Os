@@ -288,9 +288,26 @@ class TestWriteToolNames:
     """Verify WRITE_TOOL_NAMES constant for write-ops counter (INV-2)."""
 
     def test_contains_all_write_tools(self):
-        """All 4 mutating tools are in WRITE_TOOL_NAMES."""
+        """All 4 mutating tools are in WRITE_TOOL_NAMES.
+
+        BL-090 AP-1 equality guard: WRITE_TOOL_NAMES is now DERIVED from the
+        capability manifest's mcp_hint. This pins the derivation to the
+        pre-BL-090 hardcoded set. A divergence here means the hardcode had
+        drifted from mcp_hint -> STOP and report as a finding, do not "fix".
+        """
         expected = {"access_write", "access_append", "access_edit", "access_delete"}
         assert WRITE_TOOL_NAMES == expected
+
+    def test_derived_from_manifest_mcp_hint(self):
+        """WRITE_TOOL_NAMES equals the manifest's write|destructive tools."""
+        from Gepetto.EC.contracts.capability_manifest import MANIFEST
+
+        derived = frozenset(
+            name
+            for name, cap in MANIFEST.items()
+            if cap.mcp_hint in ("write", "destructive")
+        )
+        assert WRITE_TOOL_NAMES == derived
 
     def test_is_frozenset(self):
         """WRITE_TOOL_NAMES is immutable."""
