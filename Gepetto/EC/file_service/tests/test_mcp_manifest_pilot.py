@@ -52,13 +52,16 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
 # Canonical MCP registration yardstick, captured from the live registration
 # (§3.5). Preserves pydantic specifics verbatim -- absent param descriptions,
 # injected per-property + top-level titles, and default entries. This is the
-# byte-identical baseline AP-3b must reproduce for every tool. Do NOT edit to
-# make a test pass: a diff here is a real declaration change (a finding).
+# byte-identical baseline the manifest-driven seam must reproduce for every
+# tool. Do NOT edit to make a test pass: a diff here is a real declaration
+# change (a finding). One DECLARED change lives here: access_edit.edits.items
+# was enriched in AP-3d (list[dict] additionalProperties flattening -> explicit
+# old_text/new_text object schema); every other tool stays as AP-3c froze it.
 _BASELINE_JSON = r"""
 {
   "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to an existing file.", "inputSchema": {"properties": {"content": {"title": "Content", "type": "string"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "content"], "title": "access_appendArguments", "type": "object"}},
   "access_delete": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Delete a file (directories not supported).", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_deleteArguments", "type": "object"}},
-  "access_edit": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.", "inputSchema": {"properties": {"dry_run": {"default": false, "title": "Dry Run", "type": "boolean"}, "edits": {"items": {"additionalProperties": true, "type": "object"}, "title": "Edits", "type": "array"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "edits"], "title": "access_editArguments", "type": "object"}},
+  "access_edit": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.", "inputSchema": {"properties": {"dry_run": {"default": false, "title": "Dry Run", "type": "boolean"}, "edits": {"items": {"properties": {"new_text": {"type": "string"}, "old_text": {"type": "string"}}, "required": ["old_text", "new_text"], "type": "object"}, "title": "Edits", "type": "array"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "edits"], "title": "access_editArguments", "type": "object"}},
   "access_find": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.", "inputSchema": {"properties": {"max_results": {"default": 20, "title": "Max Results", "type": "integer"}, "path": {"default": ".", "title": "Path", "type": "string"}, "pattern": {"default": "*", "title": "Pattern", "type": "string"}, "type": {"default": "any", "title": "Type", "type": "string"}}, "title": "access_findArguments", "type": "object"}},
   "access_list": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "List directory contents for a relative workspace path.", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_listArguments", "type": "object"}},
   "access_poll": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Poll the status of a pending operation by request_id.\n\nUse this when a previous tool call returned status='pending_confirmation'\nor status='session_required' with a request_id in meta. Returns the\ncurrent state of the operation.\n\nOn approved (read-session): meta.repeat_original_call=True signals\nthat you should repeat the original read tool call with the same\nparameters; the now-active session will deliver the file content.\n\nOn success (write): the executed operation result is in data.\nOn pending: meta.retry_after_seconds suggests when to poll again.\nOn denied/rejected/expired/error: terminal, do not retry.", "inputSchema": {"properties": {"request_id": {"title": "Request Id", "type": "string"}}, "required": ["request_id"], "title": "access_pollArguments", "type": "object"}},
@@ -331,3 +334,85 @@ def test_mcp_only_params_present_and_never_in_worker() -> None:
     # ...and never leak into the worker projection (catalog `parameters`).
     assert "context_lines" not in CANONICAL_TOOLS["access_search_content"]["parameters"]
     assert "exclude_patterns" not in CANONICAL_TOOLS["access_tree"]["parameters"]
+
+
+# ============================================================================
+# AP-3d: declared MCP array-item enrichment (access_edit only)
+# ============================================================================
+
+# The AP-3c live form of access_edit.edits.items (list[dict] flattening).
+_AP3C_EDIT_ITEMS_BEFORE = {"additionalProperties": True, "type": "object"}
+
+
+def test_only_access_edit_changed_vs_ap3c() -> None:
+    # AP-3d changes exactly ONE tool. Every other tool is byte-identical to the
+    # frozen baseline, and access_edit differs ONLY in edits.items.
+    tools = _registered_tools()
+    for name in BASELINE:
+        if name == "access_edit":
+            continue
+        assert json.dumps(_snapshot(tools[name]), sort_keys=True) == json.dumps(
+            BASELINE[name], sort_keys=True
+        ), f"{name}: unexpectedly changed"
+
+    live = tools["access_edit"].parameters["properties"]
+    base = BASELINE["access_edit"]["inputSchema"]["properties"]
+    # Only `edits` differs; path/dry_run identical.
+    for p in ("path", "dry_run"):
+        assert json.dumps(live[p], sort_keys=True) == json.dumps(base[p], sort_keys=True)
+    # edits wrapper (title/type) unchanged; only items enriched.
+    assert live["edits"]["title"] == "Edits" and live["edits"]["type"] == "array"
+
+
+def test_access_edit_items_enriched_not_flattened() -> None:
+    tools = _registered_tools()
+    items = tools["access_edit"].parameters["properties"]["edits"]["items"]
+    # The intended richer form: explicit properties + required, NO additionalProperties.
+    assert items == {
+        "type": "object",
+        "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
+        "required": ["old_text", "new_text"],
+    }
+    assert items != _AP3C_EDIT_ITEMS_BEFORE
+    assert "additionalProperties" not in items
+    # No $ref/$defs anywhere (profile-forbidden reference form).
+    assert "$defs" not in tools["access_edit"].parameters
+    assert "$ref" not in json.dumps(tools["access_edit"].parameters)
+
+
+def test_access_read_multi_paths_unchanged_noop() -> None:
+    # read_multi.paths was already list[str] == catalog rich form: AP-3d no-op.
+    tools = _registered_tools()
+    assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
+        "type": "string"
+    }
+
+
+def test_edit_is_only_list_object_param() -> None:
+    # The list[object] kind (and its item_schema) applies to exactly one param.
+    hits = [
+        (name, mp.name)
+        for name, cap in MANIFEST.items()
+        for mp in cap.mcp_signature
+        if mp.kind == "list[object]"
+    ]
+    assert hits == [("access_edit", "edits")]
+
+
+def test_axis_b_models_accept_the_richer_payload() -> None:
+    # STOP condition: outbound enrichment must agree with the inbound Pydantic
+    # models. A payload shaped per the new MCP schema validates cleanly; if not,
+    # the two axes disagree -> a finding, not paper-over.
+    from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
+        EditRequest,
+        ReadMultiRequest,
+    )
+
+    req = EditRequest(
+        client_id="external_1",
+        path="x.py",
+        edits=[{"old_text": "a", "new_text": "b"}, {"old_text": "c", "new_text": "d"}],
+    )
+    assert req.edits[0].old_text == "a" and req.edits[0].new_text == "b"
+    rm = ReadMultiRequest(client_id="external_1", paths=["a.py", "b.py"])
+    assert rm.paths == ["a.py", "b.py"]

@@ -219,6 +219,28 @@ def test_validate_rejects_required_param_with_default() -> None:
         )
 
 
+def test_validate_rejects_list_object_without_item_schema() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(mcp_signature=(McpParam(name="edits", kind="list[object]", required=True),)))
+
+
+def test_validate_rejects_item_schema_on_non_object_kind() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(
+                mcp_signature=(
+                    McpParam(name="path", kind="str", required=True, item_schema={"x": 1}),
+                )
+            )
+        )
+
+
+def test_edit_mcp_signature_carries_item_schema() -> None:
+    edits = {mp.name: mp for mp in MANIFEST["access_edit"].mcp_signature}["edits"]
+    assert edits.kind == "list[object]"
+    assert edits.item_schema is not None and "properties" in edits.item_schema
+
+
 def test_validate_rejects_malformed_poll_binding() -> None:
     with pytest.raises(ValueError):
         _validate(

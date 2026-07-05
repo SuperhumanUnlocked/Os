@@ -39,7 +39,9 @@ import os
 import time
 import inspect
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
+
+from pydantic import WithJsonSchema
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
@@ -912,18 +914,38 @@ class MCPAdapter:
 # Bundled mcp 1.x derives a tool's inputSchema from its Python function
 # signature (via pydantic func_metadata) -- there is no explicit-inputSchema
 # API. So "manifest-driven" means: regenerate the signature from the manifest
-# (cap.mcp_signature: param names + annotation kind incl. list[str]/list[dict] +
-# sourced defaults), then let FastMCP produce the schema it always would. A
-# synthetic inspect.Signature + __annotations__ is honored by func_metadata (no
-# exec), giving a byte-identical inputSchema. AP-3c: all 15 tools register
-# through this one seam; a frozen canonical baseline pins the byte-identity.
+# (cap.mcp_signature: param names + annotation kind + sourced defaults), then
+# let FastMCP produce the schema it always would. A synthetic inspect.Signature
+# + __annotations__ is honored by func_metadata (no exec), giving a byte-
+# identical inputSchema. AP-3c: all 15 tools register through this one seam; a
+# frozen canonical baseline pins the byte-identity. AP-3d: a `list[object]`
+# param declares its explicit item schema inline via pydantic WithJsonSchema
+# (sourced from the manifest item_schema -- never the Axis-B model), replacing
+# the list[dict] additionalProperties flattening. Advertised schema only;
+# validation stays list[dict], so execution is unchanged.
 _KIND_TO_ANNOTATION: dict[str, object] = {
     "str": str,
     "int": int,
     "bool": bool,
     "list[str]": list[str],
-    "list[dict]": list[dict],
 }
+
+
+def _field_title(name: str) -> str:
+    """Pydantic's default field title for a param name (verified: edits->Edits)."""
+    return name.replace("_", " ").title()
+
+
+def _annotation_for(mp) -> object:
+    """Python annotation for one manifest param (drives pydantic's schema)."""
+    if mp.kind == "list[object]":
+        field_schema = {
+            "type": "array",
+            "title": _field_title(mp.name),
+            "items": mp.item_schema,
+        }
+        return Annotated[list[dict], WithJsonSchema(field_schema)]
+    return _KIND_TO_ANNOTATION[mp.kind]
 
 
 def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
@@ -938,7 +960,7 @@ def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     for mp in cap.mcp_signature:
         if not mp.name.isidentifier():
             raise ValueError(f"{cap.name}: non-identifier param name {mp.name!r}")
-        pytype = _KIND_TO_ANNOTATION[mp.kind]
+        pytype = _annotation_for(mp)
         annotations[mp.name] = pytype
         kw = {"kind": inspect.Parameter.POSITIONAL_OR_KEYWORD, "annotation": pytype}
         if not mp.required:

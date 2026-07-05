@@ -116,10 +116,15 @@ _BOUNDS_KEYS: dict[str, tuple[str, ...]] = {
 # SEPARATE from the canonical rich `parameters.items` (which serves Worker and
 # future clients and stays untouched). `additionalProperties` is pydantic output
 # for AP-3c, never a manifest keyword.
-_MCP_PARAM_KINDS = frozenset({"str", "int", "bool", "list[str]", "list[dict]"})
+# list[object] (AP-3d) = an array of objects with an explicit per-field item
+# schema (access_edit.edits: old_text/new_text). It replaces the AP-3c
+# list[dict] flattening: the MCP schema enumerates the item's properties (no
+# additionalProperties). str/int/bool/list[str] carry no item_schema.
+_MCP_PARAM_KINDS = frozenset({"str", "int", "bool", "list[str]", "list[object]"})
 _TYPE_TO_KIND: dict[str, str] = {"string": "str", "integer": "int", "boolean": "bool"}
-# array element type -> annotation kind (poorer MCP form: list[str] / list[dict]).
-_ITEMS_TYPE_TO_KIND: dict[str, str] = {"string": "list[str]", "object": "list[dict]"}
+# array element type -> annotation kind. object arrays are always rich
+# (explicit properties) -- a propertyless object array raises in _param_kind.
+_ITEMS_TYPE_TO_KIND: dict[str, str] = {"string": "list[str]", "object": "list[object]"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,16 +140,26 @@ class McpParam:
     kind: str
     required: bool
     default: Any = None
+    # AP-3d: the explicit item object schema for a `list[object]` param
+    # (catalog-sourced: {type:object, properties, required}). None otherwise.
+    # The MCP seam emits it inline via pydantic WithJsonSchema.
+    item_schema: dict[str, Any] | None = None
 
 
 def _param_kind(name: str, schema: dict[str, Any]) -> str:
     """Annotation kind for an MCP param, derived from its catalog `type`/`items`."""
     ptype = schema["type"]
     if ptype == "array":
-        items_type = schema.get("items", {}).get("type")
+        items = schema.get("items", {})
+        items_type = items.get("type")
         kind = _ITEMS_TYPE_TO_KIND.get(items_type)
         if kind is None:
             raise ValueError(f"{name}: unsupported array items type {items_type!r}")
+        if kind == "list[object]" and "properties" not in items:
+            raise ValueError(
+                f"{name}: object-array items must carry explicit properties "
+                "(no propertyless list[dict] -- AP-3d)"
+            )
         return kind
     kind = _TYPE_TO_KIND.get(ptype)
     if kind is None:
@@ -170,14 +185,18 @@ def _mcp_signature_for(name: str, spec: dict[str, Any]) -> tuple[McpParam, ...]:
 
 
 def _mcp_param(tool: str, pname: str, schema: dict[str, Any], required: bool) -> McpParam:
+    kind = _param_kind(pname, schema)
+    # AP-3d: a list[object] param carries its explicit item object schema
+    # (catalog-sourced), which the MCP seam emits inline.
+    item_schema = dict(schema["items"]) if kind == "list[object]" else None
     if required:
-        return McpParam(name=pname, kind=_param_kind(pname, schema), required=True)
+        return McpParam(name=pname, kind=kind, required=True, item_schema=item_schema)
     # Optional -> the signature default must be sourced (guard: a sourcing gap
     # is a hard failure, not a silent None).
     if "default" not in schema:
         raise ValueError(f"{tool}.{pname}: optional param missing a sourced default")
     return McpParam(
-        name=pname, kind=_param_kind(pname, schema), required=False, default=schema["default"]
+        name=pname, kind=kind, required=False, default=schema["default"], item_schema=item_schema
     )
 
 
@@ -352,6 +371,14 @@ def _validate(cap: ToolCapability) -> None:
             )
         if mp.required and mp.default is not None:
             raise ValueError(f"{cap.name}.{mp.name}: required param carries a default")
+        # item_schema present iff list[object], and carries explicit properties.
+        if mp.kind == "list[object]":
+            if not (mp.item_schema and "properties" in mp.item_schema):
+                raise ValueError(
+                    f"{cap.name}.{mp.name}: list[object] needs an item_schema with properties"
+                )
+        elif mp.item_schema is not None:
+            raise ValueError(f"{cap.name}.{mp.name}: item_schema only valid for list[object]")
 
     if cap.poll_binding is not None:
         pb = cap.poll_binding
