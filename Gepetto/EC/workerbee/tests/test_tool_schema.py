@@ -30,6 +30,7 @@ Coverage:
   - Governance fields not in LLM output
 """
 
+import hashlib
 import json
 
 import pytest
@@ -269,6 +270,32 @@ class TestEnhancedDescriptions:
 # ============================================================================
 
 
+class TestWorkerProjectionByteIdentical:
+    """BL-090 AP-3b STOP guard: the worker OpenAI projection is byte-identical
+    to the pre-AP-3b baseline. AP-3b added `default` keys to catalog params for
+    MCP signature regeneration; format_openai_tools reads only type/description/
+    items (NOT default), so the worker wire must not change. If a future change
+    ever made the worker read `default`, this fails -> a finding, never a silent
+    worker-schema change."""
+
+    # sha256 of json.dumps(format_openai_tools(), sort_keys=True). AP-3b froze
+    # it (defaults are worker-invisible); AP-5 moved it by exactly the declared
+    # access_read_tail text fix (stale "default 50" -> operative "default 80",
+    # in worker_description + the lines param description). A diff beyond that is
+    # a finding, not a re-baseline.
+    _BASELINE_SHA256 = "b94982a50e0ee3f5abdb2595cb3a95e6cd4f63b4749eee87a1654ecc9a972dc4"
+
+    def test_projection_bytes_unchanged(self):
+        blob = json.dumps(format_openai_tools(), sort_keys=True)
+        assert hashlib.sha256(blob.encode()).hexdigest() == self._BASELINE_SHA256
+
+    def test_no_default_leaks_into_worker_wire(self):
+        # The specific regression channel: a sourced `default` must never appear
+        # in the worker OpenAI output (it belongs to MCP signature reproduction).
+        blob = json.dumps(format_openai_tools())
+        assert '"default"' not in blob
+
+
 class TestAllToolNames:
     """Verify ALL_TOOL_NAMES is consistent with CANONICAL_TOOLS."""
 
@@ -288,9 +315,26 @@ class TestWriteToolNames:
     """Verify WRITE_TOOL_NAMES constant for write-ops counter (INV-2)."""
 
     def test_contains_all_write_tools(self):
-        """All 4 mutating tools are in WRITE_TOOL_NAMES."""
+        """All 4 mutating tools are in WRITE_TOOL_NAMES.
+
+        BL-090 AP-1 equality guard: WRITE_TOOL_NAMES is now DERIVED from the
+        capability manifest's mcp_hint. This pins the derivation to the
+        pre-BL-090 hardcoded set. A divergence here means the hardcode had
+        drifted from mcp_hint -> STOP and report as a finding, do not "fix".
+        """
         expected = {"access_write", "access_append", "access_edit", "access_delete"}
         assert WRITE_TOOL_NAMES == expected
+
+    def test_derived_from_manifest_mcp_hint(self):
+        """WRITE_TOOL_NAMES equals the manifest's write|destructive tools."""
+        from Gepetto.EC.contracts.capability_manifest import MANIFEST
+
+        derived = frozenset(
+            name
+            for name, cap in MANIFEST.items()
+            if cap.mcp_hint in ("write", "destructive")
+        )
+        assert WRITE_TOOL_NAMES == derived
 
     def test_is_frozenset(self):
         """WRITE_TOOL_NAMES is immutable."""

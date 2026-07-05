@@ -12,37 +12,37 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Drift guards for adapter inventories and the current operation manifest:
-#   MCP registration, HTTP FileOps routes, worker/MCP channel projection,
-#   explicit Ops-route separation, and catalog/action-registry consistency.
+#   Drift guards for adapter inventories: MCP registration, HTTP FileOps routes,
+#   worker/MCP channel projection, and explicit Ops-route separation. The joined
+#   operation-manifest drift guards moved to test_capability_manifest.py when the
+#   manifest was promoted to production (BL-090 AP-1).
 # DocID: "bl069-adapter-parity-tests-001"
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.EC.Contracts.ToolCatalog"
 #   - "Gepetto.EC.FileService.MCPAdapter"
 #   - "Gepetto.EC.FileService.HttpEndpointsFileOps"
-#   - "Gepetto.M2.Flow.ActionRegistry"
 # DependsOn:
 #   - "pip:pytest"
 # ---
 
-"""Adapter inventory parity and current operation-manifest drift guards."""
+"""Adapter inventory parity drift guards (MCP registration, HTTP routes, channels)."""
 
 from __future__ import annotations
 
-from dataclasses import fields
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
 from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.tool_catalog import (
     MCP,
     WORKER,
-    catalog_tool_names,
     mcp_tool_names,
     worker_canonical,
 )
+from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     router as fileops_router,
 )
@@ -57,7 +57,6 @@ from Gepetto.EC.file_service.adapters.http_endpoints_ops_sessions import (
 )
 from Gepetto.EC.file_service.adapters.mcp_adapter import register_tools
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
-from Gepetto.M2.flow.action_registry import REGISTRY
 
 CATALOG: dict[str, dict[str, Any]] = tool_catalog._CATALOG
 
@@ -86,23 +85,6 @@ REQUESTER_POLL_HTTP_BINDINGS = {
     ("GET", "/ops/sessions/self/poll"),
     ("GET", "/ops/pending/{request_id}"),
 }
-
-META_TOOLS = {"access_poll"}
-TOOL_ACTIONS = {
-    "access_edit": {"edit", "edit_dry_run"},
-}
-ADAPTER_CONTROL_PARAMS = {
-    "access_edit": {"dry_run"},
-    # AP-4: `full` is a whole-file-mode switch handled entirely in the adapter
-    # (route "read" vs "read_preview" per path); it is not a ReadMultiParams
-    # field, mirroring `dry_run` on access_edit.
-    "access_read_multi": {"full"},
-}
-ACTION_ONLY_PARAMS = {
-    "access_search_content": {"context_lines"},
-    "access_tree": {"exclude_patterns"},
-}
-
 
 class _AdapterStub:
     def __getattr__(self, _name: str):
@@ -133,37 +115,6 @@ def _catalog_http_routes() -> set[tuple[str, str]]:
         for spec in CATALOG.values()
         if spec["http_endpoint"] is not None
     }
-
-
-def _actions_for_tool(name: str) -> set[str]:
-    if name in META_TOOLS:
-        return set()
-    if name in TOOL_ACTIONS:
-        return set(TOOL_ACTIONS[name])
-    return {name.removeprefix("access_")}
-
-
-def _operation_manifest() -> dict[str, dict[str, Any]]:
-    # Extension point: add later AP axes here when the axis is implemented.
-    manifest: dict[str, dict[str, Any]] = {}
-    for name, spec in CATALOG.items():
-        actions = _actions_for_tool(name)
-        manifest[name] = {
-            "channels": set(spec["channels"]),
-            "http_endpoint": spec["http_endpoint"],
-            "http_method": spec["http_method"],
-            "parameters": set(spec["parameters"]),
-            "required": set(spec["required"]),
-            "actions": actions,
-            "categories": {
-                action: REGISTRY[action].category.value for action in actions
-            },
-            "params_type_fields": {
-                action: {field.name for field in fields(REGISTRY[action].params_type)}
-                for action in actions
-            },
-        }
-    return manifest
 
 
 def test_mcp_registered_tools_match_catalog() -> None:
@@ -223,22 +174,48 @@ def test_requester_poll_capability_named_and_bound() -> None:
     assert REQUESTER_POLL_HTTP_BINDINGS.isdisjoint(operator_only)
 
 
-def test_operation_manifest_catalog_and_registry_cover_same_actions() -> None:
-    manifest = _operation_manifest()
-    covered_actions = set().union(*(entry["actions"] for entry in manifest.values()))
+# ============================================================================
+# AP-2: manifest exposure_kind / bounds_keys vs live adapter+route reality.
+# The manifest DECLARES the topology; here it is pinned to what the adapters
+# actually register/route and to real bounds.py constants. A disagreement is a
+# finding, not a fudge.
+# ============================================================================
 
-    assert set(manifest) == set(catalog_tool_names())
-    assert covered_actions == set(REGISTRY)
-    assert manifest["access_poll"]["actions"] == set()
+
+def test_exposure_kind_matches_live_transports() -> None:
+    registered_mcp = _registered_mcp_tools()
+    fileops_paths = {path for _, path in _route_inventory(fileops_router)}
+    live_ops_routes = (
+        _route_inventory(ops_clients_router)
+        | _route_inventory(ops_sessions_router)
+        | _route_inventory(ops_pending_router)
+    )
+
+    for name, cap in MANIFEST.items():
+        spec = CATALOG[name]
+        exp = cap.exposure_kind
+
+        # MCP: exposure `tool` iff the adapter actually registers it.
+        assert (exp["mcp"] == "tool") == (name in registered_mcp), name
+
+        # HTTP: `tool` iff it has a live fileops route; `ops-route` iff its poll
+        # bindings are all realized by the live ops routers.
+        if exp["http"] == "tool":
+            assert spec["http_endpoint"] in fileops_paths, name
+        elif exp["http"] == "ops-route":
+            assert cap.poll_binding is not None, name
+            assert set(cap.poll_binding.http_bindings) <= live_ops_routes, name
+        else:
+            assert spec["http_endpoint"] is None and not spec.get("http_bindings"), name
+
+        # Worker: `tool` iff in the WORKER channel; the poll meta capability is
+        # the only `internal-loop` (hidden worker blocking loops, §2.5).
+        assert (exp["worker"] == "tool") == (WORKER in spec["channels"]), name
+        if exp["worker"] == "internal-loop":
+            assert WORKER not in spec["channels"], name
 
 
-def test_operation_manifest_parameters_match_registry_params() -> None:
-    manifest = _operation_manifest()
-
-    for name, entry in manifest.items():
-        assert entry["required"] <= entry["parameters"], name
-        for action, param_fields in entry["params_type_fields"].items():
-            adapter_params = ADAPTER_CONTROL_PARAMS.get(name, set())
-            action_only_params = ACTION_ONLY_PARAMS.get(name, set())
-            assert entry["parameters"] - param_fields == adapter_params, (name, action)
-            assert param_fields - entry["parameters"] == action_only_params, (name, action)
+def test_bounds_keys_resolve_to_real_bounds_constants() -> None:
+    for name, cap in MANIFEST.items():
+        for key in cap.bounds_keys:
+            assert hasattr(bounds, key), f"{name}: bounds.{key} does not exist"

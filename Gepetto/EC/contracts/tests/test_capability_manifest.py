@@ -1,0 +1,361 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Tool Capability Manifest Tests"
+# DocType: "Test"
+# CodeType: "Tests"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Contracts.Tests.CapabilityManifest"
+# FilePath: "Gepetto/EC/contracts/tests/test_capability_manifest.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Emerging"
+# Status: "Active"
+# Summary: >
+#   Content + cross-layer drift guards for the production ToolCapability
+#   manifest (promoted from the former test-only _operation_manifest in
+#   test_adapter_parity). Asserts: field sourcing, JSON-Schema Phase-1 profile
+#   conformance, builder validation, catalog<->M2 action coverage + param
+#   agreement, and the mcp_hint<->ActionCategory consistency invariant. This
+#   test MAY import M2 (cross-layer checks live in tests, not in the leaf).
+# DocID: "bl090-test-capability-manifest-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.Contracts.CapabilityManifest"
+#   - "Gepetto.EC.Contracts.ToolCatalog"
+#   - "Gepetto.M2.Flow.ActionRegistry"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Manifest content + cross-layer (catalog <-> M2 action_registry) drift guards."""
+
+from __future__ import annotations
+
+from dataclasses import fields
+
+import pytest
+
+from Gepetto.EC.contracts import capability_manifest
+from Gepetto.EC.contracts.capability_manifest import (
+    MANIFEST,
+    TOOLSET_FILE_ACCESS,
+    McpParam,
+    PollBinding,
+    ToolCapability,
+    _validate,
+    write_tool_names,
+)
+from Gepetto.EC.contracts.tool_catalog import catalog_tool_names
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
+
+# Params handled entirely in the adapter, not present as an action params_type
+# field (mirrors the former test-local table in test_adapter_parity).
+ADAPTER_CONTROL_PARAMS = {
+    "access_edit": {"dry_run"},
+    # `full` is a whole-file-mode switch handled in the adapter (route "read" vs
+    # "read_preview" per path); it is not a ReadMultiParams field.
+    "access_read_multi": {"full"},
+}
+# Action params_type fields deliberately not advertised to the model.
+ACTION_ONLY_PARAMS = {
+    "access_search_content": {"context_lines"},
+    "access_tree": {"exclude_patterns"},
+}
+
+
+# ============================================================================
+# Manifest content
+# ============================================================================
+
+
+def test_manifest_covers_every_catalog_tool() -> None:
+    assert set(MANIFEST) == set(catalog_tool_names())
+
+
+def test_all_records_carry_the_file_access_toolset() -> None:
+    for cap in MANIFEST.values():
+        assert cap.toolset == TOOLSET_FILE_ACCESS
+
+
+def test_fields_sourced_from_catalog() -> None:
+    # Spot-check a representative read + write tool against the catalog SSoT.
+    from Gepetto.EC.contracts.tool_catalog import _CATALOG
+
+    for name in ("access_read", "access_write"):
+        cap = MANIFEST[name]
+        spec = _CATALOG[name]
+        assert cap.channels == tuple(spec["channels"])
+        assert cap.http_endpoint == spec["http_endpoint"]
+        assert cap.http_method == spec["http_method"]
+        assert cap.governance_fields == tuple(spec["governance_fields"])
+        assert cap.mcp_docstring == spec["mcp_docstring"]
+        assert cap.mcp_hint == spec["mcp_hint"]
+        assert cap.parameters is spec["parameters"]
+        assert cap.required == tuple(spec["required"])
+
+
+def test_action_derivation() -> None:
+    # The two non-1:1 tools: multi-action edit and the actionless meta poll.
+    assert MANIFEST["access_edit"].actions == ("edit", "edit_dry_run")
+    assert MANIFEST["access_poll"].actions == ()
+    # Every other tool is a single action = its name minus the access_ prefix.
+    for name, cap in MANIFEST.items():
+        if name in ("access_edit", "access_poll"):
+            continue
+        assert cap.actions == (name.removeprefix("access_"),)
+
+
+def test_meta_tool_has_no_http_route() -> None:
+    poll = MANIFEST["access_poll"]
+    assert poll.http_endpoint is None
+    assert poll.http_method is None
+
+
+# ============================================================================
+# JSON-Schema Phase-1 profile conformance (repo-wide)
+# ============================================================================
+
+
+def _walk_keywords(node):
+    """Yield every schema-node keyword key (not property names) recursively."""
+    if not isinstance(node, dict):
+        return
+    yield from node.keys()
+    props = node.get("properties")
+    if isinstance(props, dict):
+        for prop_node in props.values():
+            yield from _walk_keywords(prop_node)
+    items = node.get("items")
+    if items is not None:
+        yield from _walk_keywords(items)
+
+
+def test_all_param_schemas_within_phase1_profile() -> None:
+    for name, cap in MANIFEST.items():
+        for param, schema in cap.parameters.items():
+            used = set(_walk_keywords(schema))
+            forbidden = used - capability_manifest._ALLOWED_SCHEMA_KEYWORDS
+            assert not forbidden, f"{name}.{param} uses forbidden keyword(s): {forbidden}"
+
+
+# ============================================================================
+# Builder validation (malformed record -> ValueError at construction)
+# ============================================================================
+
+
+def _cap(**overrides) -> ToolCapability:
+    base = dict(
+        name="access_read",
+        toolset=TOOLSET_FILE_ACCESS,
+        channels=("worker", "mcp"),
+        http_endpoint="/access_read",
+        http_method="POST",
+        governance_fields=("client_id",),
+        worker_description="Read a file.",
+        mcp_docstring="Read a file.",
+        mcp_hint="read_only",
+        mcp_brevity_exempt=False,
+        parameters={"path": {"type": "string", "description": "p"}},
+        required=("path",),
+        actions=("read",),
+        exposure_kind={"mcp": "tool", "http": "tool", "worker": "tool"},
+        bounds_keys=(),
+        poll_binding=None,
+        mcp_signature=(McpParam(name="path", kind="str", required=True),),
+    )
+    base.update(overrides)
+    return ToolCapability(**base)
+
+
+def test_validate_rejects_forbidden_schema_keyword() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(parameters={"path": {"anyOf": [{"type": "string"}]}}))
+
+
+def test_validate_rejects_blank_action_name() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(actions=("read", "")))
+
+
+def test_validate_rejects_missing_toolset() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(toolset=""))
+
+
+def test_validate_accepts_empty_actions_for_meta_tool() -> None:
+    # An empty actions tuple is legitimate (access_poll); "action-names
+    # non-empty" means each NAME is non-blank, not that the tuple is non-empty.
+    _validate(_cap(actions=()))
+
+
+def test_validate_rejects_incomplete_exposure_kind() -> None:
+    # Missing a transport -> not total.
+    with pytest.raises(ValueError):
+        _validate(_cap(exposure_kind={"mcp": "tool", "http": "tool"}))
+
+
+def test_validate_rejects_unknown_exposure_value() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(exposure_kind={"mcp": "tool", "http": "tool", "worker": "bogus"})
+        )
+
+
+def test_validate_rejects_blank_bounds_key() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(bounds_keys=("LINES", "")))
+
+
+def test_validate_rejects_unknown_mcp_kind() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(mcp_signature=(McpParam(name="path", kind="bytes", required=True),)))
+
+
+def test_validate_rejects_required_param_with_default() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(mcp_signature=(McpParam(name="path", kind="str", required=True, default="x"),))
+        )
+
+
+def test_validate_rejects_list_object_without_item_schema() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(mcp_signature=(McpParam(name="edits", kind="list[object]", required=True),)))
+
+
+def test_validate_rejects_item_schema_on_non_object_kind() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(
+                mcp_signature=(
+                    McpParam(name="path", kind="str", required=True, item_schema={"x": 1}),
+                )
+            )
+        )
+
+
+def test_edit_mcp_signature_carries_item_schema() -> None:
+    edits = {mp.name: mp for mp in MANIFEST["access_edit"].mcp_signature}["edits"]
+    assert edits.kind == "list[object]"
+    assert edits.item_schema is not None and "properties" in edits.item_schema
+
+
+def test_validate_rejects_malformed_poll_binding() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(poll_binding=PollBinding(contract_name="x", http_bindings=(("GET",),)))
+        )
+    with pytest.raises(ValueError):
+        _validate(_cap(poll_binding=PollBinding(contract_name="", http_bindings=(("GET", "/p"),))))
+
+
+# ============================================================================
+# AP-2 topology axes: exposure-kind, bounds_keys, poll_binding (content)
+# ============================================================================
+
+
+def test_exposure_kind_uniform_for_access_tools() -> None:
+    # The 14 access_* tools are first-class tools on every transport.
+    for name, cap in MANIFEST.items():
+        if name == "access_poll":
+            continue
+        assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
+
+
+def test_access_poll_asymmetry_declared_as_data() -> None:
+    # The §2.5 asymmetry: one capability, three physical realizations.
+    poll = MANIFEST["access_poll"]
+    assert poll.exposure_kind == {
+        "mcp": "tool",
+        "http": "ops-route",
+        "worker": "internal-loop",
+    }
+
+
+def test_bounds_keys_match_declared_mapping() -> None:
+    expected = {
+        "access_read_preview": ("LINES",),
+        "access_read_tail": ("LINES",),
+        "access_read_multi": ("PATHS_LEN", "LINES", "BATCH_BYTE_CEILING"),
+        "access_search_content": ("MAX_RESULTS", "CONTEXT_LINES"),
+        "access_find": ("MAX_RESULTS", "MAX_SCANNED_ENTRIES"),
+        "access_tree": ("MAX_DEPTH",),
+    }
+    for name, cap in MANIFEST.items():
+        assert cap.bounds_keys == expected.get(name, ()), name
+
+
+def test_poll_binding_only_on_access_poll_and_sourced_from_catalog() -> None:
+    from Gepetto.EC.contracts.tool_catalog import _CATALOG
+
+    for name, cap in MANIFEST.items():
+        if name == "access_poll":
+            assert cap.poll_binding is not None
+        else:
+            assert cap.poll_binding is None, name
+
+    poll = MANIFEST["access_poll"].poll_binding
+    spec = _CATALOG["access_poll"]
+    assert poll.contract_name == spec["contract_name"]
+    assert poll.http_bindings == tuple((m, p) for m, p in spec["http_bindings"])
+
+
+# ============================================================================
+# Cross-layer: catalog manifest <-> M2 action_registry (moved from
+# test_adapter_parity, repointed at the production manifest).
+#
+# §8c cross-layer-binding trigger: agreement here is a TEST assertion, not a
+# runtime import (the leaf must not import M2). If a runtime "action not found
+# in registry" mismatch ever appears, evaluate a stronger binding than this.
+# ============================================================================
+
+
+def test_manifest_and_registry_cover_same_actions() -> None:
+    covered_actions = set().union(*(set(cap.actions) for cap in MANIFEST.values()))
+    assert covered_actions == set(REGISTRY)
+    assert MANIFEST["access_poll"].actions == ()
+
+
+def test_manifest_parameters_match_registry_params() -> None:
+    for name, cap in MANIFEST.items():
+        parameters = set(cap.parameters)
+        assert set(cap.required) <= parameters, name
+        for action in cap.actions:
+            param_fields = {f.name for f in fields(REGISTRY[action].params_type)}
+            adapter_params = ADAPTER_CONTROL_PARAMS.get(name, set())
+            action_only_params = ACTION_ONLY_PARAMS.get(name, set())
+            assert parameters - param_fields == adapter_params, (name, action)
+            assert param_fields - parameters == action_only_params, (name, action)
+
+
+# ============================================================================
+# mcp_hint <-> ActionCategory consistency (§3.4, load-bearing governance guard)
+# ============================================================================
+
+
+def test_mcp_hint_agrees_with_action_category() -> None:
+    """For every tool: (mcp_hint in {write, destructive}) <=> (any action is WRITE).
+
+    Nails the worker's write classification (mcp_hint -> WRITE_TOOL_NAMES) to the
+    governance read/write classification (ActionCategory, drives auto-vs-workflow
+    approval). NOT 1:1 at the action level -- access_edit has mcp_hint=destructive
+    with actions edit(WRITE)+edit_dry_run(READ). A mismatch is a FINDING (real
+    drift), not a bug in this assertion: STOP and report, do not "fix".
+    """
+    for name, cap in MANIFEST.items():
+        hint_is_mutating = cap.mcp_hint in ("write", "destructive")
+        any_action_writes = any(
+            REGISTRY[action].category is ActionCategory.WRITE for action in cap.actions
+        )
+        assert hint_is_mutating == any_action_writes, (
+            name,
+            cap.mcp_hint,
+            [(a, REGISTRY[a].category.value) for a in cap.actions],
+        )
+
+
+def test_write_tool_names_derivation() -> None:
+    assert write_tool_names() == frozenset(
+        name for name, cap in MANIFEST.items() if cap.mcp_hint in ("write", "destructive")
+    )

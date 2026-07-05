@@ -46,6 +46,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.contracts.capability_manifest import write_tool_names
 from Gepetto.EC.contracts.tool_catalog import worker_canonical
 
 
@@ -63,10 +64,11 @@ CANONICAL_TOOLS: dict[str, dict[str, Any]] = worker_canonical()
 # All known tool names (for validation)
 ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 
-# Write/mutating tool names (for write-ops counter, INV-2)
-WRITE_TOOL_NAMES: frozenset[str] = frozenset(
-    {"access_write", "access_append", "access_edit", "access_delete"}
-)
+# Write/mutating tool names (for write-ops counter, INV-2). Derived from the
+# capability manifest's mcp_hint (write | destructive) -- no longer hardcoded.
+# The derived set is pinned to the pre-BL-090 hardcode by an equality guard in
+# the worker tests; a divergence there is real drift (a finding), not a bug.
+WRITE_TOOL_NAMES: frozenset[str] = write_tool_names()
 
 
 # ============================================================================
