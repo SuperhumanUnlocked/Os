@@ -40,6 +40,7 @@ from Gepetto.EC.contracts import capability_manifest
 from Gepetto.EC.contracts.capability_manifest import (
     MANIFEST,
     TOOLSET_FILE_ACCESS,
+    McpParam,
     PollBinding,
     ToolCapability,
     _validate,
@@ -161,6 +162,7 @@ def _cap(**overrides) -> ToolCapability:
         exposure_kind={"mcp": "tool", "http": "tool", "worker": "tool"},
         bounds_keys=(),
         poll_binding=None,
+        mcp_signature=(McpParam(name="path", kind="str", required=True),),
     )
     base.update(overrides)
     return ToolCapability(**base)
@@ -203,6 +205,18 @@ def test_validate_rejects_unknown_exposure_value() -> None:
 def test_validate_rejects_blank_bounds_key() -> None:
     with pytest.raises(ValueError):
         _validate(_cap(bounds_keys=("LINES", "")))
+
+
+def test_validate_rejects_unknown_mcp_kind() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(mcp_signature=(McpParam(name="path", kind="bytes", required=True),)))
+
+
+def test_validate_rejects_required_param_with_default() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(mcp_signature=(McpParam(name="path", kind="str", required=True, default="x"),))
+        )
 
 
 def test_validate_rejects_malformed_poll_binding() -> None:

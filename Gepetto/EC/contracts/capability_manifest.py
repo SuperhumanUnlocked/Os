@@ -110,6 +110,77 @@ _BOUNDS_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
+# --- AP-3b MCP signature source: the data to regenerate each tool's current
+# MCP function signature byte-identically (bundled mcp 1.x derives inputSchema
+# from the signature). `kind` is the annotation KIND for MCP reproduction --
+# SEPARATE from the canonical rich `parameters.items` (which serves Worker and
+# future clients and stays untouched). `additionalProperties` is pydantic output
+# for AP-3c, never a manifest keyword.
+_MCP_PARAM_KINDS = frozenset({"str", "int", "bool", "list[str]", "list[dict]"})
+_TYPE_TO_KIND: dict[str, str] = {"string": "str", "integer": "int", "boolean": "bool"}
+# array element type -> annotation kind (poorer MCP form: list[str] / list[dict]).
+_ITEMS_TYPE_TO_KIND: dict[str, str] = {"string": "list[str]", "object": "list[dict]"}
+
+
+@dataclass(frozen=True, slots=True)
+class McpParam:
+    """One MCP-signature parameter: name, annotation kind, required/default.
+
+    `default` is meaningful only when `required` is False (a required param
+    carries no default). Ordered position within ToolCapability.mcp_signature is
+    the signature parameter order.
+    """
+
+    name: str
+    kind: str
+    required: bool
+    default: Any = None
+
+
+def _param_kind(name: str, schema: dict[str, Any]) -> str:
+    """Annotation kind for an MCP param, derived from its catalog `type`/`items`."""
+    ptype = schema["type"]
+    if ptype == "array":
+        items_type = schema.get("items", {}).get("type")
+        kind = _ITEMS_TYPE_TO_KIND.get(items_type)
+        if kind is None:
+            raise ValueError(f"{name}: unsupported array items type {items_type!r}")
+        return kind
+    kind = _TYPE_TO_KIND.get(ptype)
+    if kind is None:
+        raise ValueError(f"{name}: unsupported param type {ptype!r}")
+    return kind
+
+
+def _mcp_signature_for(name: str, spec: dict[str, Any]) -> tuple[McpParam, ...]:
+    """Ordered MCP signature: catalog `parameters` then `mcp_extra_params`.
+
+    Reproduces the current hand-written MCP def: the worker param core (with
+    defaults) followed by MCP-channel-only params. Required params take no
+    default; optional params carry their sourced default value.
+    """
+    required = set(spec["required"])
+    params: list[McpParam] = []
+    for pname, schema in spec["parameters"].items():
+        params.append(_mcp_param(name, pname, schema, pname in required))
+    for pname, schema in spec.get("mcp_extra_params", {}).items():
+        # MCP-only params are always optional (they carry signature defaults).
+        params.append(_mcp_param(name, pname, schema, required=False))
+    return tuple(params)
+
+
+def _mcp_param(tool: str, pname: str, schema: dict[str, Any], required: bool) -> McpParam:
+    if required:
+        return McpParam(name=pname, kind=_param_kind(pname, schema), required=True)
+    # Optional -> the signature default must be sourced (guard: a sourcing gap
+    # is a hard failure, not a silent None).
+    if "default" not in schema:
+        raise ValueError(f"{tool}.{pname}: optional param missing a sourced default")
+    return McpParam(
+        name=pname, kind=_param_kind(pname, schema), required=False, default=schema["default"]
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class PollBinding:
     """HTTP transport binding for a poll capability (access_poll).
@@ -157,6 +228,10 @@ class ToolCapability:
     exposure_kind: dict[str, str]
     bounds_keys: tuple[str, ...]
     poll_binding: PollBinding | None
+    # AP-3b: ordered MCP-signature source (params + kind + defaults) sufficient
+    # to regenerate the current MCP function signature byte-identically. The
+    # AP-3c registration seam consumes this; the worker projection does not.
+    mcp_signature: tuple[McpParam, ...]
 
 
 def _actions_for_tool(name: str) -> tuple[str, ...]:
@@ -270,6 +345,14 @@ def _validate(cap: ToolCapability) -> None:
         if not key or not key.strip():
             raise ValueError(f"{cap.name}: blank bounds key in {cap.bounds_keys!r}")
 
+    for mp in cap.mcp_signature:
+        if mp.kind not in _MCP_PARAM_KINDS:
+            raise ValueError(
+                f"{cap.name}.{mp.name}: mcp kind {mp.kind!r} not in {sorted(_MCP_PARAM_KINDS)}"
+            )
+        if mp.required and mp.default is not None:
+            raise ValueError(f"{cap.name}.{mp.name}: required param carries a default")
+
     if cap.poll_binding is not None:
         pb = cap.poll_binding
         if not pb.contract_name or not pb.contract_name.strip():
@@ -305,6 +388,7 @@ def build_manifest() -> dict[str, ToolCapability]:
             exposure_kind=_exposure_for(name, spec),
             bounds_keys=_BOUNDS_KEYS.get(name, ()),
             poll_binding=_poll_binding_for(spec),
+            mcp_signature=_mcp_signature_for(name, spec),
         )
         _validate(cap)
         manifest[name] = cap

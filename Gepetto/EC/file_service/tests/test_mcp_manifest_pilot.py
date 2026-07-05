@@ -39,8 +39,12 @@ import json
 import pytest
 from mcp.server.fastmcp import FastMCP
 
+from Gepetto.EC.contracts.capability_manifest import MANIFEST
+from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
+    _catalog_meta,
     _manifest_tool_fn,
+    _mcp_signature_tool_fn,
     register_tools,
 )
 
@@ -179,7 +183,76 @@ def test_manifest_tool_fn_regenerates_access_read_signature() -> None:
 
 def test_manifest_tool_fn_refuses_optional_params_ap3b_guard() -> None:
     # access_read_preview has an optional `lines` param whose default value is
-    # NOT manifest data -> the builder must refuse it (AP-3b prerequisite),
-    # never silently emit a signature without the real default.
+    # NOT manifest data -> the builder must refuse it (AP-3a-era prerequisite),
+    # never silently emit a signature without the real default. (AP-3b's
+    # complete builder _mcp_signature_tool_fn now sources that default.)
     with pytest.raises(NotImplementedError):
         _manifest_tool_fn("access_read_preview", lambda **kw: {})
+
+
+# ============================================================================
+# AP-3b: signature source completion -- regenerate all 15 from mcp_signature
+# ============================================================================
+
+
+def _regenerated_tools():
+    """Register all 15 tools from cap.mcp_signature via the AP-3c seam."""
+    mcp = FastMCP("Gepetto Access Service")
+    for name, cap in MANIFEST.items():
+        mcp.tool(**_catalog_meta(name))(_mcp_signature_tool_fn(cap, lambda **kw: {}))
+    return {t.name: t for t in mcp._tool_manager.list_tools()}
+
+
+def test_guard2_regeneration_byte_identical_all_15() -> None:
+    # GUARD #2: a signature rebuilt from mcp_signature regenerates a canonical
+    # snapshot byte-identical to the frozen AP-3a baseline, for ALL 15 tools.
+    # Any failure => a field is missing from the manifest source.
+    tools = _regenerated_tools()
+    assert set(tools) == set(BASELINE)
+    for name in sorted(BASELINE):
+        live = json.dumps(_snapshot(tools[name]), sort_keys=True)
+        expected = json.dumps(BASELINE[name], sort_keys=True)
+        assert live == expected, f"{name}: regenerated schema != baseline"
+
+
+def test_guard1_sourced_defaults_equal_live_signature_defaults() -> None:
+    # GUARD #1: every optional param's sourced default == the current signature
+    # default (from the frozen baseline). Mismatch => the signature drifted from
+    # the source: a finding, not a fix.
+    for name, cap in MANIFEST.items():
+        base_props = BASELINE[name]["inputSchema"]["properties"]
+        for mp in cap.mcp_signature:
+            if mp.required:
+                continue
+            assert "default" in base_props[mp.name], f"{name}.{mp.name}: no baseline default"
+            assert mp.default == base_props[mp.name]["default"], (name, mp.name)
+
+
+def test_mcp_signature_param_order_matches_live_schema() -> None:
+    # Parameter ORDER: manifest mcp_signature order == live MCP schema property
+    # order (pydantic emits properties in signature order).
+    live = _registered_tools()
+    for name, cap in MANIFEST.items():
+        live_order = list(live[name].parameters.get("properties", {}).keys())
+        assert [mp.name for mp in cap.mcp_signature] == live_order, name
+
+
+def test_all_optional_tools_omit_required_key() -> None:
+    # access_find / access_tree are all-optional -> pydantic omits `required`.
+    tools = _regenerated_tools()
+    for name in ("access_find", "access_tree"):
+        assert all(not mp.required for mp in MANIFEST[name].mcp_signature)
+        assert "required" not in tools[name].parameters
+
+
+def test_mcp_only_params_present_and_never_in_worker() -> None:
+    # The two MCP-only params are in mcp_signature with correct kind/default...
+    sc = {mp.name: mp for mp in MANIFEST["access_search_content"].mcp_signature}
+    assert sc["context_lines"].kind == "int" and sc["context_lines"].default == 2
+    tr = {mp.name: mp for mp in MANIFEST["access_tree"].mcp_signature}
+    assert tr["exclude_patterns"].kind == "list[str]"
+    assert tr["exclude_patterns"].default == ["__pycache__", ".git", "node_modules", "venv"]
+
+    # ...and never leak into the worker projection (catalog `parameters`).
+    assert "context_lines" not in CANONICAL_TOOLS["access_search_content"]["parameters"]
+    assert "exclude_patterns" not in CANONICAL_TOOLS["access_tree"]["parameters"]

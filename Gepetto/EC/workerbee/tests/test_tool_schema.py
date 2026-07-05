@@ -30,6 +30,7 @@ Coverage:
   - Governance fields not in LLM output
 """
 
+import hashlib
 import json
 
 import pytest
@@ -267,6 +268,29 @@ class TestEnhancedDescriptions:
 # ============================================================================
 # ALL_TOOL_NAMES consistency
 # ============================================================================
+
+
+class TestWorkerProjectionByteIdentical:
+    """BL-090 AP-3b STOP guard: the worker OpenAI projection is byte-identical
+    to the pre-AP-3b baseline. AP-3b added `default` keys to catalog params for
+    MCP signature regeneration; format_openai_tools reads only type/description/
+    items (NOT default), so the worker wire must not change. If a future change
+    ever made the worker read `default`, this fails -> a finding, never a silent
+    worker-schema change."""
+
+    # sha256 of json.dumps(format_openai_tools(), sort_keys=True), captured on
+    # master before AP-3b sourced defaults into the catalog.
+    _BASELINE_SHA256 = "ccd395a03c0e2905be60aca654936ea755e6044fbfafc6672f36f0c6b36907c7"
+
+    def test_projection_bytes_unchanged(self):
+        blob = json.dumps(format_openai_tools(), sort_keys=True)
+        assert hashlib.sha256(blob.encode()).hexdigest() == self._BASELINE_SHA256
+
+    def test_no_default_leaks_into_worker_wire(self):
+        # The specific regression channel: a sourced `default` must never appear
+        # in the worker OpenAI output (it belongs to MCP signature reproduction).
+        blob = json.dumps(format_openai_tools())
+        assert '"default"' not in blob
 
 
 class TestAllToolNames:

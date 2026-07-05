@@ -967,6 +967,52 @@ def _manifest_tool_fn(name: str, dispatch) -> "callable":
     return _tool
 
 
+# BL-090 AP-3b: the complete manifest-driven builder -- the AP-3c registration
+# seam. Builds a tool fn whose synthetic signature is regenerated from
+# cap.mcp_signature (annotation kind incl. list[str]/list[dict] + sourced
+# defaults). It is NOT wired to the 13 hand-written tools this AP (AP-3c does
+# that); it is exercised now by the regeneration-parity guard test, which proves
+# the manifest carries every field needed to reproduce each MCP signature
+# byte-identically. access_read stays on _manifest_tool_fn (AP-3a).
+_KIND_TO_ANNOTATION: dict[str, object] = {
+    "str": str,
+    "int": int,
+    "bool": bool,
+    "list[str]": list[str],
+    "list[dict]": list[dict],
+}
+
+
+def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
+    """Build a FastMCP tool fn with a signature regenerated from cap.mcp_signature.
+
+    `dispatch` is a trusted keyword-arg callable. Only manifest-owned identifiers
+    enter the signature (each validated); defaults are bound as trusted Python
+    objects, never interpolated into source (no exec).
+    """
+    sig_params: list[inspect.Parameter] = []
+    annotations: dict[str, object] = {}
+    for mp in cap.mcp_signature:
+        if not mp.name.isidentifier():
+            raise ValueError(f"{cap.name}: non-identifier param name {mp.name!r}")
+        pytype = _KIND_TO_ANNOTATION[mp.kind]
+        annotations[mp.name] = pytype
+        kw = {"kind": inspect.Parameter.POSITIONAL_OR_KEYWORD, "annotation": pytype}
+        if not mp.required:
+            kw["default"] = mp.default
+        sig_params.append(inspect.Parameter(mp.name, **kw))
+    annotations["return"] = dict
+
+    def _tool(**kwargs) -> dict:
+        return dispatch(**kwargs)
+
+    _tool.__name__ = cap.name
+    _tool.__qualname__ = cap.name
+    _tool.__signature__ = inspect.Signature(sig_params, return_annotation=dict)
+    _tool.__annotations__ = annotations
+    return _tool
+
+
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     """Register Gepetto access tools on an existing FastMCP server."""
 
