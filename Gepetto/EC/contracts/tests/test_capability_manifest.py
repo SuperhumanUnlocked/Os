@@ -40,6 +40,7 @@ from Gepetto.EC.contracts import capability_manifest
 from Gepetto.EC.contracts.capability_manifest import (
     MANIFEST,
     TOOLSET_FILE_ACCESS,
+    PollBinding,
     ToolCapability,
     _validate,
     write_tool_names,
@@ -157,6 +158,9 @@ def _cap(**overrides) -> ToolCapability:
         parameters={"path": {"type": "string", "description": "p"}},
         required=("path",),
         actions=("read",),
+        exposure_kind={"mcp": "tool", "http": "tool", "worker": "tool"},
+        bounds_keys=(),
+        poll_binding=None,
     )
     base.update(overrides)
     return ToolCapability(**base)
@@ -181,6 +185,84 @@ def test_validate_accepts_empty_actions_for_meta_tool() -> None:
     # An empty actions tuple is legitimate (access_poll); "action-names
     # non-empty" means each NAME is non-blank, not that the tuple is non-empty.
     _validate(_cap(actions=()))
+
+
+def test_validate_rejects_incomplete_exposure_kind() -> None:
+    # Missing a transport -> not total.
+    with pytest.raises(ValueError):
+        _validate(_cap(exposure_kind={"mcp": "tool", "http": "tool"}))
+
+
+def test_validate_rejects_unknown_exposure_value() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(exposure_kind={"mcp": "tool", "http": "tool", "worker": "bogus"})
+        )
+
+
+def test_validate_rejects_blank_bounds_key() -> None:
+    with pytest.raises(ValueError):
+        _validate(_cap(bounds_keys=("LINES", "")))
+
+
+def test_validate_rejects_malformed_poll_binding() -> None:
+    with pytest.raises(ValueError):
+        _validate(
+            _cap(poll_binding=PollBinding(contract_name="x", http_bindings=(("GET",),)))
+        )
+    with pytest.raises(ValueError):
+        _validate(_cap(poll_binding=PollBinding(contract_name="", http_bindings=(("GET", "/p"),))))
+
+
+# ============================================================================
+# AP-2 topology axes: exposure-kind, bounds_keys, poll_binding (content)
+# ============================================================================
+
+
+def test_exposure_kind_uniform_for_access_tools() -> None:
+    # The 14 access_* tools are first-class tools on every transport.
+    for name, cap in MANIFEST.items():
+        if name == "access_poll":
+            continue
+        assert cap.exposure_kind == {"mcp": "tool", "http": "tool", "worker": "tool"}, name
+
+
+def test_access_poll_asymmetry_declared_as_data() -> None:
+    # The §2.5 asymmetry: one capability, three physical realizations.
+    poll = MANIFEST["access_poll"]
+    assert poll.exposure_kind == {
+        "mcp": "tool",
+        "http": "ops-route",
+        "worker": "internal-loop",
+    }
+
+
+def test_bounds_keys_match_declared_mapping() -> None:
+    expected = {
+        "access_read_preview": ("LINES",),
+        "access_read_tail": ("LINES",),
+        "access_read_multi": ("PATHS_LEN", "LINES", "BATCH_BYTE_CEILING"),
+        "access_search_content": ("MAX_RESULTS", "CONTEXT_LINES"),
+        "access_find": ("MAX_RESULTS", "MAX_SCANNED_ENTRIES"),
+        "access_tree": ("MAX_DEPTH",),
+    }
+    for name, cap in MANIFEST.items():
+        assert cap.bounds_keys == expected.get(name, ()), name
+
+
+def test_poll_binding_only_on_access_poll_and_sourced_from_catalog() -> None:
+    from Gepetto.EC.contracts.tool_catalog import _CATALOG
+
+    for name, cap in MANIFEST.items():
+        if name == "access_poll":
+            assert cap.poll_binding is not None
+        else:
+            assert cap.poll_binding is None, name
+
+    poll = MANIFEST["access_poll"].poll_binding
+    spec = _CATALOG["access_poll"]
+    assert poll.contract_name == spec["contract_name"]
+    assert poll.http_bindings == tuple((m, p) for m, p in spec["http_bindings"])
 
 
 # ============================================================================

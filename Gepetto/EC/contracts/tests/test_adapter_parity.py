@@ -35,12 +35,14 @@ from typing import Any
 from mcp.server.fastmcp import FastMCP
 
 from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.tool_catalog import (
     MCP,
     WORKER,
     mcp_tool_names,
     worker_canonical,
 )
+from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     router as fileops_router,
 )
@@ -170,3 +172,50 @@ def test_requester_poll_capability_named_and_bound() -> None:
     assert REQUESTER_POLL_HTTP_BINDINGS <= EXPECTED_OPS_HTTP_ROUTES
     operator_only = EXPECTED_OPS_HTTP_ROUTES - REQUESTER_POLL_HTTP_BINDINGS
     assert REQUESTER_POLL_HTTP_BINDINGS.isdisjoint(operator_only)
+
+
+# ============================================================================
+# AP-2: manifest exposure_kind / bounds_keys vs live adapter+route reality.
+# The manifest DECLARES the topology; here it is pinned to what the adapters
+# actually register/route and to real bounds.py constants. A disagreement is a
+# finding, not a fudge.
+# ============================================================================
+
+
+def test_exposure_kind_matches_live_transports() -> None:
+    registered_mcp = _registered_mcp_tools()
+    fileops_paths = {path for _, path in _route_inventory(fileops_router)}
+    live_ops_routes = (
+        _route_inventory(ops_clients_router)
+        | _route_inventory(ops_sessions_router)
+        | _route_inventory(ops_pending_router)
+    )
+
+    for name, cap in MANIFEST.items():
+        spec = CATALOG[name]
+        exp = cap.exposure_kind
+
+        # MCP: exposure `tool` iff the adapter actually registers it.
+        assert (exp["mcp"] == "tool") == (name in registered_mcp), name
+
+        # HTTP: `tool` iff it has a live fileops route; `ops-route` iff its poll
+        # bindings are all realized by the live ops routers.
+        if exp["http"] == "tool":
+            assert spec["http_endpoint"] in fileops_paths, name
+        elif exp["http"] == "ops-route":
+            assert cap.poll_binding is not None, name
+            assert set(cap.poll_binding.http_bindings) <= live_ops_routes, name
+        else:
+            assert spec["http_endpoint"] is None and not spec.get("http_bindings"), name
+
+        # Worker: `tool` iff in the WORKER channel; the poll meta capability is
+        # the only `internal-loop` (hidden worker blocking loops, §2.5).
+        assert (exp["worker"] == "tool") == (WORKER in spec["channels"]), name
+        if exp["worker"] == "internal-loop":
+            assert WORKER not in spec["channels"], name
+
+
+def test_bounds_keys_resolve_to_real_bounds_constants() -> None:
+    for name, cap in MANIFEST.items():
+        for key in cap.bounds_keys:
+            assert hasattr(bounds, key), f"{name}: bounds.{key} does not exist"

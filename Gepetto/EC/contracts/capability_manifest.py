@@ -74,6 +74,54 @@ _MULTI_ACTION_TOOLS: dict[str, tuple[str, ...]] = {
 # tuple is non-empty).
 _META_TOOLS: frozenset[str] = frozenset({"access_poll"})
 
+# --- AP-2 topology axes (§3.2, §2.5): declarative DATA, no execution change ---
+
+# How a capability surfaces on a given transport. `tool` = first-class,
+# model-selectable tool (an HTTP fileops route is the HTTP realization of a
+# tool); `ops-route` = realized via operator/Ops GET bindings, not a fileops
+# route (access_poll on HTTP); `internal-loop` = realized worker-side as a
+# hidden blocking loop, never LLM-exposed (access_poll on worker); `not-exposed`
+# = absent on that transport.
+EXPOSURE_TOOL = "tool"
+EXPOSURE_OPS_ROUTE = "ops-route"
+EXPOSURE_INTERNAL_LOOP = "internal-loop"
+EXPOSURE_NOT_EXPOSED = "not-exposed"
+_EXPOSURE_VALUES = frozenset(
+    {EXPOSURE_TOOL, EXPOSURE_OPS_ROUTE, EXPOSURE_INTERNAL_LOOP, EXPOSURE_NOT_EXPOSED}
+)
+# exposure_kind is TOTAL across exactly these transports.
+_EXPOSURE_TRANSPORTS: tuple[str, ...] = ("mcp", "http", "worker")
+
+# Per-call adapter INPUT bounds each capability enforces, by bounds.py constant
+# name. REFERENCE ONLY -- enforcement is not relocated (§4). DEFAULT_BYTE_CEILING
+# is intentionally absent: bounds.py flags it as a file_ops OUTPUT safety cap,
+# not a per-call adapter input bound. Tools absent here are unbounded (()).
+# Every key is verified to resolve to a real bounds.py attribute in the tests
+# (the leaf must not import file_service).
+# §8c bounds-relocation trigger: if MCP/HTTP bounds enforcement ever drifts,
+# relocate enforcement to the capability keyed by these references.
+_BOUNDS_KEYS: dict[str, tuple[str, ...]] = {
+    "access_read_preview": ("LINES",),
+    "access_read_tail": ("LINES",),
+    "access_read_multi": ("PATHS_LEN", "LINES", "BATCH_BYTE_CEILING"),
+    "access_search_content": ("MAX_RESULTS", "CONTEXT_LINES"),
+    "access_find": ("MAX_RESULTS", "MAX_SCANNED_ENTRIES"),
+    "access_tree": ("MAX_DEPTH",),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class PollBinding:
+    """HTTP transport binding for a poll capability (access_poll).
+
+    Sourced verbatim from the catalog's contract_name/http_bindings. Describes
+    where the poll capability is realized on HTTP (Ops GET routes) -- it does
+    not route or execute anything.
+    """
+
+    contract_name: str
+    http_bindings: tuple[tuple[str, str], ...]
+
 
 @dataclass(frozen=True, slots=True)
 class ToolCapability:
@@ -105,6 +153,10 @@ class ToolCapability:
     parameters: dict[str, Any]
     required: tuple[str, ...]
     actions: tuple[str, ...]
+    # AP-2 topology axes (declarative data; no execution change).
+    exposure_kind: dict[str, str]
+    bounds_keys: tuple[str, ...]
+    poll_binding: PollBinding | None
 
 
 def _actions_for_tool(name: str) -> tuple[str, ...]:
@@ -114,6 +166,50 @@ def _actions_for_tool(name: str) -> tuple[str, ...]:
     if name in _MULTI_ACTION_TOOLS:
         return _MULTI_ACTION_TOOLS[name]
     return (name.removeprefix("access_"),)
+
+
+def _exposure_for(name: str, spec: dict[str, Any]) -> dict[str, str]:
+    """Derive per-transport exposure-kind from catalog data (§2.5, §3.2).
+
+    Data-driven, not hand-invented per tool:
+      - mcp: `tool` if the MCP channel exposes it, else not-exposed.
+      - http: `tool` if it has a fileops route (http_endpoint); else `ops-route`
+        if it carries Ops http_bindings (access_poll); else not-exposed.
+      - worker: `tool` if the WORKER channel exposes it; else `internal-loop`
+        for the poll meta capability (hidden worker blocking loops); else
+        not-exposed.
+    Verified live: exactly the 14 access_* carry http_endpoint; only access_poll
+    falls through to http_bindings. exposure vs adapter/route reality is asserted
+    in the tests.
+    """
+    channels = spec["channels"]
+    mcp = EXPOSURE_TOOL if tool_catalog.MCP in channels else EXPOSURE_NOT_EXPOSED
+
+    if spec["http_endpoint"] is not None:
+        http = EXPOSURE_TOOL
+    elif spec.get("http_bindings"):
+        http = EXPOSURE_OPS_ROUTE
+    else:
+        http = EXPOSURE_NOT_EXPOSED
+
+    if tool_catalog.WORKER in channels:
+        worker = EXPOSURE_TOOL
+    elif name in _META_TOOLS:
+        worker = EXPOSURE_INTERNAL_LOOP
+    else:
+        worker = EXPOSURE_NOT_EXPOSED
+
+    return {"mcp": mcp, "http": http, "worker": worker}
+
+
+def _poll_binding_for(spec: dict[str, Any]) -> PollBinding | None:
+    """PollBinding from catalog contract_name/http_bindings (access_poll only)."""
+    if not spec.get("http_bindings"):
+        return None
+    return PollBinding(
+        contract_name=spec["contract_name"],
+        http_bindings=tuple((m, p) for m, p in spec["http_bindings"]),
+    )
 
 
 def _assert_schema_profile(node: Any, ctx: str) -> None:
@@ -143,8 +239,11 @@ def _assert_schema_profile(node: Any, ctx: str) -> None:
 def _validate(cap: ToolCapability) -> None:
     """Build-time record validation. Malformed -> ValueError (fails at import).
 
-    Phase 1: JSON-Schema profile conformance + non-blank action names + toolset
-    present. Exposure/bounds validation is deferred to AP-2.
+    Validates FORM only: JSON-Schema profile conformance, non-blank action
+    names, toolset present, exposure-kind totality + enum, non-blank
+    bounds_keys, well-formed poll_binding. Cross-layer facts -- bounds_keys
+    resolve to real bounds.py attributes, exposure matches adapter/route
+    reality -- are asserted in the tests (the leaf must not import file_service).
     """
     if not cap.toolset:
         raise ValueError(f"{cap.name}: toolset missing")
@@ -153,6 +252,36 @@ def _validate(cap: ToolCapability) -> None:
             raise ValueError(f"{cap.name}: blank action name in {cap.actions!r}")
     for param_name, schema in cap.parameters.items():
         _assert_schema_profile(schema, f"{cap.name}.{param_name}")
+
+    # exposure_kind: TOTAL across exactly {mcp, http, worker}, each value in enum.
+    if set(cap.exposure_kind) != set(_EXPOSURE_TRANSPORTS):
+        raise ValueError(
+            f"{cap.name}: exposure_kind transports {sorted(cap.exposure_kind)} "
+            f"!= required {sorted(_EXPOSURE_TRANSPORTS)}"
+        )
+    for transport, value in cap.exposure_kind.items():
+        if value not in _EXPOSURE_VALUES:
+            raise ValueError(
+                f"{cap.name}: exposure_kind[{transport!r}] = {value!r} "
+                f"not in {sorted(_EXPOSURE_VALUES)}"
+            )
+
+    for key in cap.bounds_keys:
+        if not key or not key.strip():
+            raise ValueError(f"{cap.name}: blank bounds key in {cap.bounds_keys!r}")
+
+    if cap.poll_binding is not None:
+        pb = cap.poll_binding
+        if not pb.contract_name or not pb.contract_name.strip():
+            raise ValueError(f"{cap.name}: poll_binding.contract_name blank")
+        if not pb.http_bindings:
+            raise ValueError(f"{cap.name}: poll_binding has no http_bindings")
+        for binding in pb.http_bindings:
+            if len(binding) != 2 or not all(binding):
+                raise ValueError(
+                    f"{cap.name}: malformed poll http_binding {binding!r} "
+                    "(expected non-empty (method, path))"
+                )
 
 
 def build_manifest() -> dict[str, ToolCapability]:
@@ -173,6 +302,9 @@ def build_manifest() -> dict[str, ToolCapability]:
             parameters=spec["parameters"],
             required=tuple(spec["required"]),
             actions=_actions_for_tool(name),
+            exposure_kind=_exposure_for(name, spec),
+            bounds_keys=_BOUNDS_KEYS.get(name, ()),
+            poll_binding=_poll_binding_for(spec),
         )
         _validate(cap)
         manifest[name] = cap
