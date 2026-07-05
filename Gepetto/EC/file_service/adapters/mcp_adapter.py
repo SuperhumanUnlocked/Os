@@ -37,6 +37,7 @@ limits (max_lines / max_bytes) apply throughout.
 import sys
 import os
 import time
+import inspect
 from pathlib import Path
 from typing import Optional
 
@@ -53,6 +54,9 @@ from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 # Tool catalog leaf (BL-026): single source for MCP tool text + hints.
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
+# Capability manifest (BL-090): Axis-A declaration source. AP-3a pilot drives
+# one tool's MCP param signature from here instead of a hand-written signature.
+from Gepetto.EC.contracts.capability_manifest import MANIFEST
 
 # Cross-domain imports: M2 components
 from Gepetto.M2.flow.operation_params import (
@@ -903,6 +907,66 @@ class MCPAdapter:
         return self._routed_write_to_mcp_response(routed)
 
 
+# BL-090 AP-3a: manifest-driven MCP tool registration (mechanism A).
+#
+# Bundled mcp 1.x derives a tool's inputSchema from its Python function
+# signature (via pydantic func_metadata) -- there is no explicit-inputSchema
+# API. So "manifest-driven" means: regenerate the signature (param names, type
+# annotations) from the capability manifest, then let FastMCP produce the schema
+# it always would. A synthetic inspect.Signature + __annotations__ is honored by
+# func_metadata (no exec needed), giving a byte-identical inputSchema.
+#
+# Pilot scope: required scalar params only (access_read). Optional-param DEFAULT
+# VALUES are not manifest data yet -> the helper refuses non-required params so
+# the AP-3b prerequisite (source defaults + full signature contract) cannot be
+# silently bypassed.
+_MANIFEST_TYPE_TO_PY: dict[str, type] = {
+    "string": str,
+    "integer": int,
+    "boolean": bool,
+    "array": list,
+}
+
+
+def _manifest_tool_fn(name: str, dispatch) -> "callable":
+    """Build a FastMCP tool fn with a manifest-regenerated signature.
+
+    `dispatch` is a trusted keyword-arg callable (the adapter handler). Only
+    manifest-owned parameter-name identifiers enter the signature; each is
+    validated as a strict Python identifier. Default values are never sourced
+    here (pilot: required params only).
+    """
+    cap = MANIFEST[name]
+    required = set(cap.required)
+    sig_params: list[inspect.Parameter] = []
+    annotations: dict[str, type] = {}
+    for pname, schema in cap.parameters.items():
+        if not pname.isidentifier():
+            raise ValueError(f"{name}: non-identifier param name {pname!r}")
+        if pname not in required:
+            raise NotImplementedError(
+                f"{name}.{pname}: optional params need a manifest default value "
+                "(AP-3b prerequisite); AP-3a pilot handles required params only"
+            )
+        pytype = _MANIFEST_TYPE_TO_PY[schema["type"]]
+        annotations[pname] = pytype
+        sig_params.append(
+            inspect.Parameter(
+                pname, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=pytype
+            )
+        )
+    annotations["return"] = dict
+
+    def _tool(**kwargs) -> dict:
+        return dispatch(**kwargs)
+
+    _tool.__name__ = name
+    _tool.__qualname__ = name
+    _tool.__signature__ = inspect.Signature(sig_params, return_annotation=dict)
+    _tool.__annotations__ = annotations
+    return _tool
+
+
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     """Register Gepetto access tools on an existing FastMCP server."""
 
@@ -910,9 +974,12 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     def access_list(path: str) -> dict:
         return adapter.handle_list(path)
 
-    @mcp.tool(**_catalog_meta("access_read"))
-    def access_read(path: str) -> dict:
-        return adapter.handle_read(path)
+    # AP-3a pilot: access_read registers manifest-driven (signature regenerated
+    # from MANIFEST); byte-identical to the former hand-written `def access_read
+    # (path: str)`. The other 14 stay hand-written until AP-3b.
+    mcp.tool(**_catalog_meta("access_read"))(
+        _manifest_tool_fn("access_read", lambda **kw: adapter.handle_read(**kw))
+    )
 
     @mcp.tool(**_catalog_meta("access_stat"))
     def access_stat(path: str) -> dict:
