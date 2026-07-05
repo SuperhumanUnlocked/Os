@@ -139,6 +139,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
+| BL-092 | Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-07-05 |
 
 ### Cluster G — Research & Spikes
 
@@ -619,3 +620,25 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Activation trigger (σ-gate):** a git / SQL / browser ToolSet lands **or** measured tool-schema token cost exceeds a budget. Not built on spec — built when tool volume or a measured number forces it.
 - **Triangle-Pflicht:** likely YES — CROSS (worker + adapters + host protocol), new runtime mechanism, per-host asymmetry (Gepetto-host per-turn injection vs MCP-host lazy-load capability).
 - **Why IDEA:** needs the token-measurement IST + an MCP-host lazy-load capability check + a concept before it is plannable.
+
+---
+
+### BL-092 — Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code
+
+**Type:** `RESEARCH` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
+
+- **Genesis / trigger (2026-07-05, during BL-090):** Operator observation — the test base is far larger than Gepetto's production code, and virtually no tests retire across BLs even when methods are wholesale replaced (e.g. BL-090 AP-3c swapped 15 hand-written MCP registrations for one map, tests stayed green). Part of this is HEALTHY (behavior-preserving refactors keep contract tests alive by design; a monotonically growing test base is the expected result of good contract testing, not an alarm). But part may be genuine ballast. This BL separates the two.
+- **Goal:** an IST/finding pass over the tool-declaration + adapter test clusters and their production modules, classifying candidates for removal — **finding-only, no deletion without per-candidate operator approval.**
+- **Why FINDING-ONLY (hard rule):** test reduction is more dangerous than code reduction. A test earns its place not by failing today but by *would-fail-if-behavior-X-broke* — a claim about future failure modes, not current code. A redundancy verdict is a bet about future regressions; delete the wrong one and we build a regression gap to shorten a file. So this BL produces a classified finding; the operator decides per candidate. No "green, therefore deleted."
+- **Scope (analysis targets):**
+  - Tests: `EC/contracts/tests/test_adapter_parity.py`, `test_capability_manifest.py`, `EC/workerbee/tests/test_tool_schema.py`, `EC/file_service/tests/` (MCP adapter + HTTP fileops tests).
+  - Dead code: `EC/contracts/capability_manifest.py`, `EC/contracts/tool_catalog.py`, `EC/file_service/adapters/mcp_adapter.py`, `EC/file_service/http_endpoints_fileops.py`.
+- **Classification per finding (with rationale AND "what breaks on deletion"):**
+  - (a) **redundant** — covers exactly the same path as another named test;
+  - (b) **stale** — asserts an assumption today's codebase no longer holds (most likely category: tests from BL-062/069/075 written against an adapter structure that AP-1…3d just replaced — green because they adapted, but may guard a path that no longer exists);
+  - (c) **trivial/tautological** — green by construction, asserts nothing;
+  - (d) **dead code** — unreachable / uncalled production symbol.
+- **Discipline:** repo-wide grep before ANY "unused" verdict (BL-068 lesson: dropped `import time` while `time.sleep()` still in use → 27 failures). Grep with `<module>.` (dot), not `<module>.<method>`.
+- **Dependencies:** best AFTER BL-090 merged (its AP-1…3d are the freshest structure to judge staleness against). No hard blocker otherwise.
+- **Triangle-Pflicht:** likely YES for the deletion decisions (the redundancy/staleness calls are architectural judgements about future failure modes, not mechanical).
+- **Why IDEA:** needs the IST pass to exist before it is plannable; scope of real ballast unknown until measured.
