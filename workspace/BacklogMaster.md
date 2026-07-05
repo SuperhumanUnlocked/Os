@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-088  
+**Last assigned BL-ID:** BL-090  
 
 
 
@@ -138,6 +138,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-087 | ChatGPT Desktop integration via MCP/HTTP tunnel (adapter/tool split + capability store) | EC | S1 | NEW | CROSS | L | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
+| BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 
 ### Cluster G — Research & Spikes
 
@@ -601,3 +602,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** **BL-086 merged** (the enums it extends). Relates to the observability / diagnostics-quality line (cf. BL-001).
 - **Triangle-Pflicht:** likely YES — wire-form change + semantics + external-client contract. Heavier than BL-086, which was value-only typing.
 - **Why IDEA:** semantics + wire-contract change with an open membership question (which absence causes are worth distinguishing) → needs a short IST + a concept before it is plannable.
+
+---
+
+### BL-091 — Progressive Tool Disclosure (summary-first, schema-on-demand)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `S5` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-04
+
+- **Genesis / trigger (2026-07-04, BL-090 concept discussion):** Carved out of BL-090 Phase-1 scoping. Operator question: at ~50 tools, how do weaker local LLMs avoid loading every tool at once? Established: a selection summary is *already* delivered today, but it is welded to the full parameter schemas and paid upfront — the model selects from the descriptions while already carrying all full schemas in context. Selection works; saving does not. The description answers "*which* tool" (needed for all, to choose); the schema answers "*how* to call it" (needed only for the few actually used).
+- **Goal:** a runtime summary-first / schema-on-demand mechanism — a client first receives only the compact per-tool selection text, and full parameter schemas are loaded only for the tool(s) it actually invokes. Protects weak local-LLM context on two axes: token budget (schemas dominate cost, esp. git/SQL) **and** selection accuracy (fewer concurrent full schemas → fewer confused/invented calls).
+- **Why NOT part of BL-090:** BL-090 is a metadata-ownership refactor (definition side, behavior-preserving, byte-identical projections). This BL adds *runtime behavior* — a load/expand protocol, client-side support, per-turn schema injection — and depends on a measurement that does not exist yet. Different disease; AP-scope follows the disease. BL-090 makes disclosure **possible** (canonical summary ingredients: `toolset` membership + `mcp_docstring` compact summary + `mcp_hint` risk + grants); this BL makes it **happen**.
+- **Scope:** (1) **Measure first** — close the IST gap: `estimate_tokens()` counts messages only, not the tool-schema array (`worker_loop.py`), and bootstrap budgeting ignores tool-schema cost (`preflight.py`); no optimization until the number is measured. (2) Define the **summary projection** — derived from BL-090 fields, no persisted structure, no second authority. (3) Define the **disclosure protocol** per host type: local LLMs (Gepetto is host → per-turn schema injection, the first real consumer) vs MCP hosts (a summary/describe surface + whether the host does reliable lazy/dynamic tool loading — a host-capability question). (4) Visibility stays a projection of MK grants — never a second authority source.
+- **Risk Axis:** worker-context integrity (tool-schema token overrun → history truncation / degraded selection); selection correctness on weak models.
+- **Affected (preliminary):** `EC/contracts/capability_manifest.py` (summary projection, from BL-090), `EC/workerbee/tool_schema.py` (per-turn subset/summary injection; `format_openai_tools(tool_names=...)` already supports subsets), `EC/workerbee/worker_loop.py` + `EC/workerbee/preflight.py` (tool-schema token accounting), `EC/file_service/adapters/mcp_adapter.py` (optional MCP summary/describe surface). Governance reads grants, adds no authority.
+- **Dependencies:** **BL-090 merged** (supplies the canonical summary ingredients + `toolset` field). Overlaps **BL-077** (worker pre-call token guard / context resilience) — the token-measurement step is shared; sequence so the measurement lands once.
+- **Activation trigger (σ-gate):** a git / SQL / browser ToolSet lands **or** measured tool-schema token cost exceeds a budget. Not built on spec — built when tool volume or a measured number forces it.
+- **Triangle-Pflicht:** likely YES — CROSS (worker + adapters + host protocol), new runtime mechanism, per-host asymmetry (Gepetto-host per-turn injection vs MCP-host lazy-load capability).
+- **Why IDEA:** needs the token-measurement IST + an MCP-host lazy-load capability check + a concept before it is plannable.
