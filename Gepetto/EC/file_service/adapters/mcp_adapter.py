@@ -907,73 +907,16 @@ class MCPAdapter:
         return self._routed_write_to_mcp_response(routed)
 
 
-# BL-090 AP-3a: manifest-driven MCP tool registration (mechanism A).
+# BL-090 AP-3: manifest-driven MCP tool registration (mechanism A).
 #
 # Bundled mcp 1.x derives a tool's inputSchema from its Python function
 # signature (via pydantic func_metadata) -- there is no explicit-inputSchema
-# API. So "manifest-driven" means: regenerate the signature (param names, type
-# annotations) from the capability manifest, then let FastMCP produce the schema
-# it always would. A synthetic inspect.Signature + __annotations__ is honored by
-# func_metadata (no exec needed), giving a byte-identical inputSchema.
-#
-# Pilot scope: required scalar params only (access_read). Optional-param DEFAULT
-# VALUES are not manifest data yet -> the helper refuses non-required params so
-# the AP-3b prerequisite (source defaults + full signature contract) cannot be
-# silently bypassed.
-_MANIFEST_TYPE_TO_PY: dict[str, type] = {
-    "string": str,
-    "integer": int,
-    "boolean": bool,
-    "array": list,
-}
-
-
-def _manifest_tool_fn(name: str, dispatch) -> "callable":
-    """Build a FastMCP tool fn with a manifest-regenerated signature.
-
-    `dispatch` is a trusted keyword-arg callable (the adapter handler). Only
-    manifest-owned parameter-name identifiers enter the signature; each is
-    validated as a strict Python identifier. Default values are never sourced
-    here (pilot: required params only).
-    """
-    cap = MANIFEST[name]
-    required = set(cap.required)
-    sig_params: list[inspect.Parameter] = []
-    annotations: dict[str, type] = {}
-    for pname, schema in cap.parameters.items():
-        if not pname.isidentifier():
-            raise ValueError(f"{name}: non-identifier param name {pname!r}")
-        if pname not in required:
-            raise NotImplementedError(
-                f"{name}.{pname}: optional params need a manifest default value "
-                "(AP-3b prerequisite); AP-3a pilot handles required params only"
-            )
-        pytype = _MANIFEST_TYPE_TO_PY[schema["type"]]
-        annotations[pname] = pytype
-        sig_params.append(
-            inspect.Parameter(
-                pname, inspect.Parameter.POSITIONAL_OR_KEYWORD, annotation=pytype
-            )
-        )
-    annotations["return"] = dict
-
-    def _tool(**kwargs) -> dict:
-        return dispatch(**kwargs)
-
-    _tool.__name__ = name
-    _tool.__qualname__ = name
-    _tool.__signature__ = inspect.Signature(sig_params, return_annotation=dict)
-    _tool.__annotations__ = annotations
-    return _tool
-
-
-# BL-090 AP-3b: the complete manifest-driven builder -- the AP-3c registration
-# seam. Builds a tool fn whose synthetic signature is regenerated from
-# cap.mcp_signature (annotation kind incl. list[str]/list[dict] + sourced
-# defaults). It is NOT wired to the 13 hand-written tools this AP (AP-3c does
-# that); it is exercised now by the regeneration-parity guard test, which proves
-# the manifest carries every field needed to reproduce each MCP signature
-# byte-identically. access_read stays on _manifest_tool_fn (AP-3a).
+# API. So "manifest-driven" means: regenerate the signature from the manifest
+# (cap.mcp_signature: param names + annotation kind incl. list[str]/list[dict] +
+# sourced defaults), then let FastMCP produce the schema it always would. A
+# synthetic inspect.Signature + __annotations__ is honored by func_metadata (no
+# exec), giving a byte-identical inputSchema. AP-3c: all 15 tools register
+# through this one seam; a frozen canonical baseline pins the byte-identity.
 _KIND_TO_ANNOTATION: dict[str, object] = {
     "str": str,
     "int": int,
@@ -1013,96 +956,52 @@ def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     return _tool
 
 
+# AP-3c: tool name -> MCPAdapter handler method. The single hand-maintained
+# link between a manifest tool and its dispatch body (the handler bodies are
+# unchanged; only registration moved to the manifest-driven seam). Guarded
+# bidirectionally against the manifest in the tests (Grant-Gap discipline):
+# every manifest tool has an entry, and no entry lacks a manifest tool.
+_DISPATCH: dict[str, str] = {
+    "access_list": "handle_list",
+    "access_read": "handle_read",
+    "access_stat": "handle_stat",
+    "access_read_preview": "handle_read_preview",
+    "access_read_tail": "handle_read_tail",
+    "access_read_range": "handle_read_range",
+    "access_search_content": "handle_search_content",
+    "access_read_multi": "handle_read_multi",
+    "access_find": "handle_find",
+    "access_tree": "handle_tree",
+    "access_write": "handle_write",
+    "access_append": "handle_append",
+    "access_edit": "handle_edit",
+    "access_delete": "handle_delete",
+    "access_poll": "handle_poll",
+}
+
+
+def _make_dispatch(handler):
+    """Keyword-arg dispatch to a bound adapter handler.
+
+    Factory (not an inline lambda) so the loop below binds `handler` per
+    iteration rather than late-binding the last one. Handler param names ==
+    mcp_signature param names (verified), so **kwargs dispatch is exact.
+    """
+    return lambda **kwargs: handler(**kwargs)
+
+
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
-    """Register Gepetto access tools on an existing FastMCP server."""
+    """Register Gepetto access tools on an existing FastMCP server.
 
-    @mcp.tool(**_catalog_meta("access_list"))
-    def access_list(path: str) -> dict:
-        return adapter.handle_list(path)
-
-    # AP-3a pilot: access_read registers manifest-driven (signature regenerated
-    # from MANIFEST); byte-identical to the former hand-written `def access_read
-    # (path: str)`. The other 14 stay hand-written until AP-3b.
-    mcp.tool(**_catalog_meta("access_read"))(
-        _manifest_tool_fn("access_read", lambda **kw: adapter.handle_read(**kw))
-    )
-
-    @mcp.tool(**_catalog_meta("access_stat"))
-    def access_stat(path: str) -> dict:
-        return adapter.handle_stat(path)
-
-    @mcp.tool(**_catalog_meta("access_read_preview"))
-    def access_read_preview(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_preview(path, lines)
-
-    @mcp.tool(**_catalog_meta("access_read_tail"))
-    def access_read_tail(path: str, lines: int = 80) -> dict:
-        return adapter.handle_read_tail(path, lines)
-
-    @mcp.tool(**_catalog_meta("access_read_range"))
-    def access_read_range(path: str, start: int, end: int) -> dict:
-        return adapter.handle_read_range(path, start, end)
-
-    @mcp.tool(**_catalog_meta("access_search_content"))
-    def access_search_content(
-        query: str,
-        path: str = ".",
-        file_pattern: str = "*",
-        max_results: int = 20,
-        context_lines: int = 2,
-    ) -> dict:
-        return adapter.handle_search_content(
-            query, path, file_pattern, max_results, context_lines
+    All 15 tools register through the one manifest-driven seam
+    (_mcp_signature_tool_fn): the signature is regenerated from
+    cap.mcp_signature; text/annotations stay catalog-fed via _catalog_meta.
+    """
+    for name, cap in MANIFEST.items():
+        handler = getattr(adapter, _DISPATCH[name])
+        mcp.tool(**_catalog_meta(name))(
+            _mcp_signature_tool_fn(cap, _make_dispatch(handler))
         )
-
-    @mcp.tool(**_catalog_meta("access_read_multi"))
-    def access_read_multi(
-        paths: list[str],
-        lines: int = 80,
-        full: bool = False,
-    ) -> dict:
-        return adapter.handle_read_multi(paths, lines, full)
-
-    @mcp.tool(**_catalog_meta("access_find"))
-    def access_find(
-        path: str = ".",
-        pattern: str = "*",
-        type: str = "any",
-        max_results: int = 20,
-    ) -> dict:
-        return adapter.handle_find(path, pattern, type, max_results)
-
-    @mcp.tool(**_catalog_meta("access_tree"))
-    def access_tree(
-        path: str = ".",
-        max_depth: int = 3,
-        exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"],
-    ) -> dict:
-        return adapter.handle_tree(path, max_depth, exclude_patterns)
-
-    @mcp.tool(**_catalog_meta("access_write"))
-    def access_write(path: str, content: str) -> dict:
-        return adapter.handle_write(path, content)
-
-    @mcp.tool(**_catalog_meta("access_append"))
-    def access_append(path: str, content: str) -> dict:
-        return adapter.handle_append(path, content)
-
-    @mcp.tool(**_catalog_meta("access_edit"))
-    def access_edit(
-        path: str,
-        edits: list[dict],
-        dry_run: bool = False,
-    ) -> dict:
-        return adapter.handle_edit(path, edits, dry_run)
-
-    @mcp.tool(**_catalog_meta("access_delete"))
-    def access_delete(path: str) -> dict:
-        return adapter.handle_delete(path)
-
-    @mcp.tool(**_catalog_meta("access_poll"))
-    def access_poll(request_id: str) -> dict:
-        return adapter.handle_poll(request_id)
 
 
 def main():

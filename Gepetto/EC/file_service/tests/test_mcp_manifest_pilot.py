@@ -35,15 +35,16 @@ from __future__ import annotations
 
 import inspect
 import json
+from unittest.mock import Mock, patch
 
-import pytest
 from mcp.server.fastmcp import FastMCP
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
+    _DISPATCH,
+    MCPAdapter,
     _catalog_meta,
-    _manifest_tool_fn,
     _mcp_signature_tool_fn,
     register_tools,
 )
@@ -76,18 +77,29 @@ BASELINE = json.loads(_BASELINE_JSON)
 
 
 class _SpyAdapter:
-    """Records handle_read calls; returns a configurable canned response.
+    """Records handle_read / handle_write calls; returns a canned response.
 
-    Any other handler returns {} (the pilot only exercises access_read).
+    Proves the seam dispatches keyword args to the right handler and returns its
+    result verbatim. Any other handler returns {}.
     """
 
-    def __init__(self, read_response):
-        self.read_response = read_response
+    def __init__(self, response):
+        self.response = response
         self.read_calls = []
+        self.write_calls = []
+
+    # Kept as an alias for readability in read tests.
+    @property
+    def read_response(self):
+        return self.response
 
     def handle_read(self, path):
         self.read_calls.append(path)
-        return self.read_response
+        return self.response
+
+    def handle_write(self, path, content):
+        self.write_calls.append((path, content))
+        return self.response
 
     def __getattr__(self, _name):
         return lambda *a, **k: {}
@@ -163,15 +175,70 @@ def test_access_read_behavioral_parity_success_and_error() -> None:
     assert spy2.read_calls == ["denied.txt"]
 
 
+def test_write_tool_dispatch_parity() -> None:
+    # A write tool registered through the seam dispatches path+content to
+    # handle_write and returns its result verbatim.
+    pending = {"status": "pending_confirmation", "meta": {"request_id": "req_x"}}
+    spy = _SpyAdapter(pending)
+    mcp = FastMCP("Gepetto Access Service")
+    register_tools(mcp, spy)
+    write = {t.name: t for t in mcp._tool_manager.list_tools()}["access_write"]
+    assert write.fn(path="out.txt", content="body") == pending
+    assert spy.write_calls == [("out.txt", "body")]
+
+
+class TestWriteApproveThroughSeam:
+    """Constraint: the seam reaches the SAME governance workflow-approval cycle
+    as the pre-migration hand-written registration -- not just kwarg passthrough.
+    Uses the real MCPAdapter (mcp_adapter fixture) + register_tools, and drives
+    the pending -> approve/execute cycle through the registered tool's fn."""
+
+    def _registered(self, adapter):
+        mcp = FastMCP("Gepetto Access Service")
+        register_tools(mcp, adapter)
+        return {t.name: t for t in mcp._tool_manager.list_tools()}
+
+    @patch("time.sleep")
+    def test_seam_write_enters_pending_confirmation(self, _sleep, mcp_adapter, temp_workspace):
+        tools = self._registered(mcp_adapter)
+        result = tools["access_write"].fn(path="seam_write.txt", content="New Content")
+        # Same workflow-approval branch as direct handle_write (test_mcp_writes):
+        assert result["status"] == "pending_confirmation"
+        assert result["meta"]["request_id"].startswith("req_")
+        assert result["meta"]["request_kind"] == "write_operation"
+        assert result["meta"]["poll_tool"] == "access_poll"
+
+    @patch("time.sleep")
+    def test_seam_write_approve_executes(self, _sleep, mcp_adapter, temp_workspace):
+        from Gepetto.M2.flow.operation_result import OperationResult
+
+        target = temp_workspace["workspace"] / "seam_approved.txt"
+        target.write_text("before", encoding="utf-8")
+        # Fast-path poll observes a terminal executed state (as test_mcp_delete).
+        mcp_adapter.confirmation_hub.get_request = Mock(
+            return_value=OperationResult(
+                operation="write",
+                outcome="executed",
+                request_id="req_mock_approved",
+                current_status="executed",
+                details={"client_id": "external_1"},
+            )
+        )
+        tools = self._registered(mcp_adapter)
+        result = tools["access_write"].fn(path="seam_approved.txt", content="after")
+        assert result["outcome"] == "executed"
+
+
 # ============================================================================
 # Codegen unit tests (constraint: test the manifest-driven builder itself)
 # ============================================================================
 
 
-def test_manifest_tool_fn_regenerates_access_read_signature() -> None:
+def test_mcp_signature_tool_fn_regenerates_access_read_signature() -> None:
     calls = []
-    fn = _manifest_tool_fn("access_read", lambda **kw: calls.append(kw) or {"ok": True})
-
+    fn = _mcp_signature_tool_fn(
+        MANIFEST["access_read"], lambda **kw: calls.append(kw) or {"ok": True}
+    )
     assert fn.__name__ == "access_read"
     sig = inspect.signature(fn)
     assert list(sig.parameters) == ["path"]
@@ -181,13 +248,21 @@ def test_manifest_tool_fn_regenerates_access_read_signature() -> None:
     assert calls == [{"path": "x"}]
 
 
-def test_manifest_tool_fn_refuses_optional_params_ap3b_guard() -> None:
-    # access_read_preview has an optional `lines` param whose default value is
-    # NOT manifest data -> the builder must refuse it (AP-3a-era prerequisite),
-    # never silently emit a signature without the real default. (AP-3b's
-    # complete builder _mcp_signature_tool_fn now sources that default.)
-    with pytest.raises(NotImplementedError):
-        _manifest_tool_fn("access_read_preview", lambda **kw: {})
+# ============================================================================
+# AP-3c: _DISPATCH bidirectional guard (Grant-Gap discipline)
+# ============================================================================
+
+
+def test_dispatch_map_covers_every_manifest_tool() -> None:
+    # (a) every manifest tool has a _DISPATCH entry resolving to a real handler.
+    for name in MANIFEST:
+        assert name in _DISPATCH, f"{name}: missing from _DISPATCH"
+        assert hasattr(MCPAdapter, _DISPATCH[name]), f"{name}: handler {_DISPATCH[name]} missing"
+
+
+def test_dispatch_map_has_no_orphan_entries() -> None:
+    # (b) no _DISPATCH entry without a corresponding manifest tool.
+    assert set(_DISPATCH) == set(MANIFEST)
 
 
 # ============================================================================
