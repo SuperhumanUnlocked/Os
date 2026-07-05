@@ -278,9 +278,12 @@ class TestWorkerProjectionByteIdentical:
     ever made the worker read `default`, this fails -> a finding, never a silent
     worker-schema change."""
 
-    # sha256 of json.dumps(format_openai_tools(), sort_keys=True), captured on
-    # master before AP-3b sourced defaults into the catalog.
-    _BASELINE_SHA256 = "ccd395a03c0e2905be60aca654936ea755e6044fbfafc6672f36f0c6b36907c7"
+    # sha256 of json.dumps(format_openai_tools(), sort_keys=True). AP-3b froze
+    # it (defaults are worker-invisible); AP-5 moved it by exactly the declared
+    # access_read_tail text fix (stale "default 50" -> operative "default 80",
+    # in worker_description + the lines param description). A diff beyond that is
+    # a finding, not a re-baseline.
+    _BASELINE_SHA256 = "b94982a50e0ee3f5abdb2595cb3a95e6cd4f63b4749eee87a1654ecc9a972dc4"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

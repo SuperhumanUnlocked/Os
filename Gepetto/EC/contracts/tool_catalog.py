@@ -105,10 +105,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_tail",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read last N lines of a file (default 50). Useful for log tails or file endings.",
+        "worker_description": "Read last N lines of a file (default 80). Useful for log tails or file endings.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 50, max: 500)", "default": 80},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80},
         },
         "required": ["path"],
         "mcp_docstring": "Read the last N lines of a file. Useful for logs and recent entries.",
