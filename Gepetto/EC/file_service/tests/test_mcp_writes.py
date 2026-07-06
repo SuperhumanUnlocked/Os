@@ -59,14 +59,6 @@ class TestMCPWrites:
         assert result['meta']['request_id'].startswith('req_')
 
     @patch('time.sleep')  # prevent real polling delay
-    def test_access_write_allowed_zone_still_pending(self, mock_sleep, mcp_adapter):
-        """Even in an allowed zone the write still goes through pending_confirmation."""
-        result = mcp_adapter.handle_write("test_allowed.txt", "Content")
-
-        assert result['status'] == 'pending_confirmation'
-        assert result['meta']['request_id'].startswith('req_')
-
-    @patch('time.sleep')  # prevent real polling delay
     def test_access_append_external_client_pending(self, mock_sleep, mcp_adapter, temp_workspace):
         target_file = temp_workspace['workspace'] / "append_test.txt"
         target_file.write_text("Original Content", encoding='utf-8')

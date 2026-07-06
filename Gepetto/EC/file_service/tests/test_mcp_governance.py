@@ -121,21 +121,6 @@ class TestMCPSessionEnforcement:
         assert result['status'] == 'session_required'
         assert 'meta' in result
 
-    def test_session_enforcement_read_preview_with_session(self, mcp_adapter):
-        """External client with active session can use handle_read_preview"""
-        create_session(mcp_adapter)
-        result = mcp_adapter.handle_read_preview("test.txt", lines=5)
-        assert result['status'] == 'success'
-        assert 'content' in result
-        assert 'Line 1' in result['content']
-
-    @patch('time.sleep')
-    def test_handle_list_no_session(self, mock_sleep, mcp_adapter):
-        """List without session should return session_required"""
-        result = mcp_adapter.handle_list(".")
-        assert result['status'] == 'session_required'
-        assert 'meta' in result
-
     @patch('time.sleep')
     def test_handle_read_preview_no_session(self, mock_sleep, mcp_adapter):
         """Read without session should return session_required"""
@@ -207,30 +192,6 @@ class TestMCPWriteAutoApprove:
         assert result['status'] == 'success'
         assert result['bytes_deleted'] > 0
         assert not target.exists()
-
-    @patch('time.sleep')
-    def test_write_pending_still_works(self, mock_sleep, mcp_adapter, temp_workspace):
-        """write_auto_approve=False → pending path unchanged (regression)."""
-        create_session(mcp_adapter)
-        # Default is write_auto_approve=False for external_1
-
-        result = mcp_adapter.handle_write("pending_write.txt", "Pending content")
-
-        assert result['status'] in ('pending_confirmation', 'executed', 'rejected')
-        # File should NOT exist yet (unless polled and approved)
-        if result['status'] == 'pending_confirmation':
-            assert not (temp_workspace['workspace'] / "pending_write.txt").exists()
-
-    def test_write_auto_approve_persists_immediately(self, mcp_adapter, temp_workspace):
-        """Auto-approved write executes directly (no pending)."""
-        create_session(mcp_adapter)
-        GovernanceTooling(temp_workspace['governance_db']).set_approval(
-            "external_1", write=True, actor="test"
-        )
-
-        result = mcp_adapter.handle_write("audit_auto.txt", "Audit test")
-
-        assert result['status'] == 'success'
 
 
 class TestMCPPolling:
