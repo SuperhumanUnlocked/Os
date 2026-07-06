@@ -138,7 +138,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
-| BL-092 | Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-07-05 |
+| BL-092 | Test-cluster hygiene: MCP-adapter test cluster deep-dive (system-wide measurement done 2026-07-06) | EC | S1 | RESEARCH | LOCAL | S | READY | 2026-07-06 |
 | BL-093 | denied_tools: enforce deny-precedence at S5 exposure, or retire the field (governance decision) | EC+MK | S5 | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-095 | Governance approval concurrency: parallel pending-request integrity + atomic mode-switch | EC+MK | S1 | BUG | CROSS | L | IDEA | 2026-07-06 |
@@ -614,16 +614,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-092 — Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code
+### BL-092 — Test-cluster hygiene: MCP-adapter test cluster deep-dive
 
-**Type:** `RESEARCH` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
+**Type:** `RESEARCH` | **Module:** `EC` | **Component:** `S1` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-06
 
 - **Genesis / trigger (2026-07-05, during BL-090):** Operator observation — the test base is far larger than Gepetto's production code, and virtually no tests retire across BLs even when methods are wholesale replaced (e.g. BL-090 AP-3c swapped 15 hand-written MCP registrations for one map, tests stayed green). Part of this is HEALTHY (behavior-preserving refactors keep contract tests alive by design; a monotonically growing test base is the expected result of good contract testing, not an alarm). But part may be genuine ballast. This BL separates the two.
-- **Goal:** an IST/finding pass over the tool-declaration + adapter test clusters and their production modules, classifying candidates for removal — **finding-only, no deletion without per-candidate operator approval.**
+- **System-wide measurement (2026-07-06, two read-only Executor passes, closes the original open question):** Full-suite collection = 2766 tests across 124 files. Aggregate Test/Prod-LOC ratio ≈ **1.35** (non-blank, non-comment, docstrings excluded) — the "test base far larger than prod" hypothesis is **refuted system-wide**; the old external measurement likely counted comments/artifacts. High test counts are largely parametrization (e.g. `test_tool_schema.py`: 91 tests / 320 LOC), i.e. cheap coverage, not mass. Stale imports: **zero** (every `Gepetto.*` import in all test files resolves). **The one density outlier: `file_service:MCP` — ratio 2.76 (1583 Test-LOC / 573 Prod-LOC, 9 files, 132 tests)** — exactly the originally suspected cluster, now with a data mandate. All other sub-components sit between 0.45 and 2.54 with plausible drivers.
+- **Goal (narrowed):** classification deep-dive over the 9 `EC/file_service/tests/test_mcp_*.py` files against `adapters/mcp_adapter.py`, classifying candidates — **finding-only, no deletion without per-candidate operator approval.**
 - **Why FINDING-ONLY (hard rule):** test reduction is more dangerous than code reduction. A test earns its place not by failing today but by *would-fail-if-behavior-X-broke* — a claim about future failure modes, not current code. A redundancy verdict is a bet about future regressions; delete the wrong one and we build a regression gap to shorten a file. So this BL produces a classified finding; the operator decides per candidate. No "green, therefore deleted."
-- **Scope (analysis targets):**
-  - Tests: `EC/contracts/tests/test_adapter_parity.py`, `test_capability_manifest.py`, `EC/workerbee/tests/test_tool_schema.py`, `EC/file_service/tests/` (MCP adapter + HTTP fileops tests).
-  - Dead code: `EC/contracts/capability_manifest.py`, `EC/contracts/tool_catalog.py`, `EC/file_service/adapters/mcp_adapter.py`, `EC/file_service/http_endpoints_fileops.py`.
+- **Scope (analysis targets, narrowed by measurement):**
+  - Tests: the 9 `EC/file_service/tests/test_mcp_*.py` files (132 tests, 1583 LOC) against `EC/file_service/adapters/mcp_adapter.py` (573 LOC). Likely cause: files span several BL generations (adapter build-out, BL-062 identity, BL-075 sessions, BL-090 manifest) with no retirement pass.
+  - Original wider targets (contracts parity/manifest tests, `test_tool_schema.py`, HTTP fileops tests) measured **unsuspicious** (ratios 0.84 / 1.51; tool_schema is parametrization-dense, not LOC-dense) — out of scope unless the MCP pass reveals a cross-cluster pattern.
+- **Secondary findings (docked here, not the deep-dive's job):**
+  - Refactor list: `EC/workerbee/tests/test_worker_loop.py` at **1204 LOC** exceeds the ~1000-line refactor trigger. Watch: `test_workspace_root_per_client.py` (1000), `test_http_adapter.py` (839, sole HTTP-cluster test file).
+  - Under-coverage (inverse finding, accept-or-act operator call): `EC/ui` zero tests (v0.12.0 Active); M2/identity ratio 0.45 with 3 session-store modules never named by a test; `router/api/routes.py` no targeting test file. The system is not over-tested — it is unevenly tested.
 - **Classification per finding (with rationale AND "what breaks on deletion"):**
   - (a) **redundant** — covers exactly the same path as another named test;
   - (b) **stale** — asserts an assumption today's codebase no longer holds (most likely category: tests from BL-062/069/075 written against an adapter structure that AP-1…3d just replaced — green because they adapted, but may guard a path that no longer exists);
@@ -632,7 +636,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Discipline:** repo-wide grep before ANY "unused" verdict (BL-068 lesson: dropped `import time` while `time.sleep()` still in use → 27 failures). Grep with `<module>.` (dot), not `<module>.<method>`.
 - **Dependencies:** best AFTER BL-090 merged (its AP-1…3d are the freshest structure to judge staleness against). No hard blocker otherwise.
 - **Triangle-Pflicht:** likely YES for the deletion decisions (the redundancy/staleness calls are architectural judgements about future failure modes, not mechanical).
-- **Why IDEA:** needs the IST pass to exist before it is plannable; scope of real ballast unknown until measured.
+- **Why READY:** the measurement IST exists (2026-07-06); scope is one cluster, one prod module, four classification categories. Plannable as a single analysis AP + per-candidate operator decisions.
 
 ---
 
