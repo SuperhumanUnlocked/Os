@@ -80,7 +80,16 @@ ChatGPT integrates over **MCP** (not the OpenAI function-calling API), so it con
 
 ### 2.3 Proven facts (live, 2026-07-05)
 
-Full chain proven: **ChatGPT → OpenAI → tunnel → local MCP → tool scan → schema render.** The stub connector "Gepetto Access" scanned its 3 tools with correct schemas. Binary SHA-verified. Port 8085 (8080 taken by Caddy). Credential pitfall recorded: a masked (list-view) key yields `401`; copy the full value shown once at creation.
+Full chain proven: **ChatGPT -> OpenAI -> tunnel -> local MCP -> tool scan -> schema render.** The stub connector "Gepetto Access" scanned its 3 tools with correct schemas. Binary SHA-verified. Port 8085 (8080 taken by Caddy). Credential pitfall recorded: a masked (list-view) key yields `401`; copy the full value shown once at creation.
+
+**Stufe-1 live results (2026-07-06):** end-to-end proven with the real Gepetto adapter as external_2 — 15 tools scanned, `access_read` on `workspace/master.md` returned content (auto-approved), `access_write` correctly routed through `pending_confirmation` -> manual approve -> execute (write=0 posture holds over the tunnel). Checkpoints B (no annotation reject) and C (`--mcp.command` needs **forward-slash paths** on the live CLI) both closed.
+
+**Operational invariants (live, load-bearing for the Golden Path):**
+1. **Order: tunnel first, then create the connector.** The connector fetches the tool list **once at creation**, against the then-running server. `Manage -> Refresh` only re-checks the connection; it does **not** re-pull the tool list. (A connector created against the stub kept calling stub tool names -> `Unknown tool` even after Refresh, while the real adapter ran fine.)
+2. **Tool-list refresh gap:** adding a Gepetto tool later is NOT auto-reflected in ChatGPT; the connector must be recreated. -> Observability issue, own backlog item (not BL-087).
+3. **Chat scope:** only chats opened **after** a successful connector start load the tools. Pre-existing chats have no access.
+
+**S1-5 concurrency (2026-07-06) — FAIL, surfaced a pre-existing governance defect (NOT a BL-087 blocker):** two governed requests pending at once (external_1 + external_2) did not coexist — the second displaced the first from the approval hub, and toggling approval-mode mid-pending froze the client. Read + single write/delete-approve all correct **sequentially**. This is a governance-core concurrency bug, not tunnel-specific — split to **BL-095**. **Stufe-1 verdict: GO for Stufe 2**, with a **sequential-only operating constraint** (no parallel governed writes across clients until BL-095 lands; record in master.md Golden Path).
 
 ---
 
