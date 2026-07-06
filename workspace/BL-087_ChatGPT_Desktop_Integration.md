@@ -207,13 +207,15 @@ Code-neutral ≠ state-neutral: S1-1 **mutates live governance state** via owned
 |----|-------|---------|------|
 | S2-1 | `client set-visible` mutator | CLI mutator + `tooling.set_visible` + tests; apply to external_2 (visible=1). No topology field (→ BL-079) | Golden-Path + test |
 | S2-2 | external_2 in Governance tab | expected no UI code (§3.6): set-visible surfaces it with read/write/root controls. Live UI check is the gate; if it fails, fix only minimal generic client handling | live UI check |
-| S2-3 | Annotations projection (iff B) | only if S1-3 showed the scan needs hints: project from `mcp_hint`. UX note: ChatGPT may use hints for per-tool warnings, so don't over-defer if write UX degrades (mitigant: write=0 already routes to the Hub) | Golden-Path + re-scan |
+| S2-3 | Annotations projection | **DROPPED (B closed positive, 2026-07-06).** Live: S1-3 scan accepted all 15 tools with no annotation reject, AND S1-4 write UX was clean (no exaggerated ChatGPT per-tool warnings without hints). So neither the scan nor the UX needs `readOnlyHint`/`destructiveHint` projection. No code. | — (n/a) |
 | S2-4 | Manual tunnel-start file | small desktop-linkable ASCII start file, background/windowless (closing a window must not kill the tunnel), credentials from machine-local channel, logs to file; standalone, no launcher edit | live (double-click → persistent tunnel; core start unaffected) |
-| S2-5 | Provisioning + placement | external_2 provisioning persisted for reconstruct; `EC/Tools/OpenAITunnelclient/` home (whole dir gitignored) + config key + loader tolerance. **Reproducibility tradeoff:** nothing tracked -> a fresh checkout has no tunnel setup; if wanted, add a tracked README/template documenting the recreate steps (small, optional) | Golden-Path |
-| S2-6 | Findings collector | small fixes only; larger → own BL | Golden-Path |
-| S2-7 | Docs + merge | master.md §3 Golden Path + security fence; BL-087 close; `--no-ff` merge + tag | — |
+| S2-5 | Placement + persistence | **Placement DONE:** `EC/Tools/OpenAITunnelclient/` (whole dir gitignored, self-contained: binary + tunnel.env + wrappers + start/status/stop). **Config key + loader tolerance (Teil A): NOT introduced here** — BL-087 uses no `paths.tunnel_client_bin`, the start file is self-contained, so nothing in Gepetto config depends on the tunnel and there is nothing to make tolerant. The key + loader tolerance land in **BL-094** (where the config/UI binding is built). **Provisioning persistence (Teil B): → BL-094**; BL-087 ships a **recreate recipe** in master.md §3 instead of a persistence mechanism. | done |
+| S2-6 | Findings collector | No open findings requiring code. Live surfaced two items, both already docked: governance concurrency → **BL-095**; tool-list refresh gap (connector must be recreated for new tools) → observability, noted (no BL yet, low value). | done |
+| S2-7 | Docs + merge | master.md §3 Golden Path (manual tunnel start + external_2 recreate recipe + No-Auth=solo security fence); BL-087 close (card+index removed); concept moved to `workspace/finished/`; `--no-ff` merge + tag `bl-087` | — |
 
-**Open checkpoints:** B (annotation emission) and C (`--mcp.command` syntax + profile-ENV-injection) — both resolve empirically at S1-3.
+**Checkpoints — all closed:** B (annotation emission: no reject, dropped S2-3), C (`--mcp.command` needs forward-slash paths; profile-ENV-injection not needed — the `.cmd` wrapper works). A/D/E/H closed earlier.
+
+**Status: BL-087 complete.** S1-1..S1-5 + S2-1..S2-7 done. Deferred by design: UI tunnel start/stop + config/persistence → BL-094; governance concurrency → BL-095; spare-roster cleanup → BL-079; Caddy relocation/version → BL-085.
 
 ---
 
