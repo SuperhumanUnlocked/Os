@@ -129,7 +129,6 @@ check_test_deps.ps1
 *.db-shm
 
 # Garbage/Typos
-Gepetto/]
 
 # Spark deployment (separate sibling repo at D:\Lab\Spark)
 Spark/
@@ -168,4 +167,7 @@ workspace/Spark Playbooks/
 .claude/
 CLAUDE.md
 AGENTS.md
-Tools/Tunnelserver/
+
+# ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
+# tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.
+Gepetto/EC/Tools/OpenAITunnelclient/
