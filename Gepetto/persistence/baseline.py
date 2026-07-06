@@ -18,24 +18,19 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Baseline export (BL-054 AP-1c).
+Baseline export.
 
-A *baseline seed* is the last operator-committed, curated baseline of a DB —
-distinct from a *snapshot* (full live state). It is git-tracked text and
-carries only seedable columns of durable-curated tables; ephemeral state
-(``runtime-never-seed``) and secrets (``secret-never-seed``) are stripped.
+A baseline seed is the last operator-committed curated baseline of a DB
+(git-tracked, seedable columns of durable-curated tables only); ephemeral
+``runtime-never-seed`` state and ``secret-never-seed`` secrets are stripped.
+Distinct from a snapshot (full live state).
 
-``export_baseline`` is strictly read-only. It first runs the full
-classification enforcement (identity + vocabulary + coverage + staleness)
-via ``validate_manifest`` — so the export is self-protecting: an
-unclassified column, a wrong-identity DB, or an out-of-vocabulary class
-hard-aborts the export rather than silently leaking or dropping data. It
-then emits, for each durable-curated table, only the columns whose class is
-in the requested ``classes`` set (the git baseline uses
-``{"seedable-public"}``).
+``export_baseline`` is read-only and self-protecting: it runs full
+``validate_manifest`` enforcement (identity + vocabulary + coverage +
+staleness) before reading a row, then emits the requested ``classes``.
 
-Import (restore) is intentionally NOT here: it must go through the owning
-store's validated insert path (EC invariants), so it is EC-side — AP-1d.
+Import (restore) is intentionally EC-side, not here: it must go through the
+owning store's validated insert path (EC invariants).
 """
 from __future__ import annotations
 
@@ -78,29 +73,17 @@ def export_baseline(
 ) -> dict[str, Any]:
     """Export a DB's baseline for the given column classes.
 
-    Read-only. Validates the manifest against the live DB, policy, and L0
-    identity first (hard-abort on any fault), then emits the selected
-    columns of durable-curated tables.
+    Read-only. Validates manifest against live DB + policy + L0 identity
+    first (hard-abort on any fault), then emits selected columns of
+    durable-curated tables. ``classes`` filters columns; others are omitted.
 
-    Args:
-        db_path:  Path to the SQLite DB. Must exist + carry the L0 stamp the
-                  manifest targets.
-        manifest: The owner classification manifest for this DB.
-        policy:   The MK resilience policy (for the class vocabulary).
-        classes:  Column classes to include (e.g. ``{"seedable-public"}``).
-                  Columns of any other class are omitted.
-
-    Returns:
-        A JSON-serializable dict: db identity, schema version, the included
-        classes, and per durable-curated table the included columns + rows.
-
-    Raises:
-        ClassificationError:   the manifest fails enforcement (see ``.code``).
-        sqlite3.DatabaseError: ``db_path`` is not a valid SQLite database.
+    Returns a JSON-serializable dict of db identity, schema version, included
+    classes, and per-table columns + rows. Raises ``ClassificationError`` on
+    enforcement fault, ``sqlite3.DatabaseError`` on an invalid DB.
     """
     db_path = Path(db_path)
 
-    # Self-protecting: full enforcement before a single row is read out.
+    # Enforce before any row is read.
     validate_manifest(db_path, manifest, policy)
 
     schema = introspect_schema(db_path)

@@ -39,13 +39,6 @@ On success: insert exactly one row into ``_schema_version``
 (``version=as_version``, ``applied_at=now``, ``description=<migration
 description>``). No other tables are touched. No data is moved,
 reconstructed, seeded, or transformed.
-
-Fingerprint scope:
-  The schema comparison excludes any table whose name starts with
-  ``sqlite_`` (SQLite internals) or ``_`` (framework-managed metadata,
-  including the legacy ``_schema_meta`` and the framework-owned
-  ``_schema_version``). Only domain tables and their indexes are
-  compared.
 """
 from __future__ import annotations
 
@@ -126,7 +119,7 @@ def adopt(
     db_path = Path(db_path)
     migrations_dir = Path(migrations_dir)
 
-    # Pre-check: DB file must exist. Adoption cannot create a DB.
+    # Adoption cannot create a DB — must pre-exist.
     if not db_path.exists():
         raise AdoptError(
             f"Database file does not exist: {db_path}. "
@@ -135,19 +128,14 @@ def adopt(
             f"to create a fresh DB instead."
         )
 
-    # Pre-check: target migration must exist.
     runner = MigrationRunner(db_path, migrations_dir)
     available = runner.discover_migrations()
     target = _find_migration(available, as_version, db_name)
 
-    # Layer 1: refuse if already adopted.
     _refuse_if_already_adopted(db_path, db_name)
 
-    # Layer 2: fingerprint verification.
     _verify_fingerprint(db_path, migrations_dir, as_version, db_name)
 
-    # Record the adoption. Single INSERT into _schema_version (created
-    # framework-side if it does not yet exist).
     _record_adoption(db_path, target)
 
     return AdoptResult(
@@ -155,11 +143,6 @@ def adopt(
         adopted_version=as_version,
         description=target.description,
     )
-
-
-# ==========================================================================
-# Pre-checks and layers
-# ==========================================================================
 
 
 def _find_migration(
@@ -256,11 +239,6 @@ def _record_adoption(db_path: Path, migration: Migration) -> None:
             raise
 
 
-# ==========================================================================
-# Schema dump, normalize, diff
-# ==========================================================================
-
-
 def _dump_domain_schema(db_path: Path) -> list[str]:
     """Return the list of CREATE statements for domain tables and indexes.
 
@@ -325,7 +303,6 @@ def _normalize_sql(sql: str) -> str:
 
 
 def _render_diff(expected: list[str], actual: list[str]) -> str:
-    """Render a unified diff between expected and actual schema lists."""
     exp_text = "\n".join(expected) + "\n"
     act_text = "\n".join(actual) + "\n"
     return "".join(
@@ -339,11 +316,5 @@ def _render_diff(expected: list[str], actual: list[str]) -> str:
     )
 
 
-# ==========================================================================
-# Internals
-# ==========================================================================
-
-
 def _now_iso() -> str:
-    """Return current UTC time as ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat()

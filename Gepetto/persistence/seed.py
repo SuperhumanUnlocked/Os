@@ -69,8 +69,7 @@ from Gepetto.persistence.runner import (
 
 logger = logging.getLogger(__name__)
 
-# Same NNN_<desc>.sql convention as migrations. NNN is an ORDERING key,
-# not a version number.
+# NNN is an ordering key, not a version number.
 _SEED_FILENAME_PATTERN = re.compile(r"^(\d{3})_([A-Za-z0-9_]+)\.sql$")
 
 
@@ -125,14 +124,12 @@ def apply_seeds(
     db_path = Path(db_path)
     seeds_dir = Path(seeds_dir)
 
-    # Pre-check 1: DB must exist.
     if not db_path.exists():
         raise SeedError(
             f"Database file does not exist: {db_path}. "
             f"Cannot seed a non-existent DB."
         )
 
-    # Pre-check 2: version must match.
     bs = _bootstrap_check(
         db_path, expected_version=expected_version, db_name=db_name
     )
@@ -143,7 +140,6 @@ def apply_seeds(
             f"{bs.state.value!r}: {bs.reason}"
         )
 
-    # Pre-check 3: refusal on non-empty (unless force).
     if not force:
         nonempty = _find_nonempty_domain_tables(db_path)
         if nonempty:
@@ -155,7 +151,6 @@ def apply_seeds(
                 f"replace semantics."
             )
 
-    # Discovery + application.
     seed_paths = _discover_seeds(seeds_dir)
     if not seed_paths:
         logger.info("No seed files found in %s; nothing to apply.", seeds_dir)
@@ -163,11 +158,6 @@ def apply_seeds(
 
     _apply_all_atomically(db_path, seed_paths)
     return [p.name for p in seed_paths]
-
-
-# ==========================================================================
-# Discovery
-# ==========================================================================
 
 
 def _discover_seeds(seeds_dir: Path) -> list[Path]:
@@ -206,11 +196,6 @@ def _discover_seeds(seeds_dir: Path) -> list[Path]:
     return [by_order[n] for n in sorted(by_order)]
 
 
-# ==========================================================================
-# Non-empty detection
-# ==========================================================================
-
-
 def _find_nonempty_domain_tables(db_path: Path) -> list[tuple[str, int]]:
     """Return ``[(table_name, row_count), ...]`` for non-empty domain tables.
 
@@ -244,11 +229,6 @@ def _find_nonempty_domain_tables(db_path: Path) -> list[tuple[str, int]]:
         return result
 
 
-# ==========================================================================
-# Atomic application
-# ==========================================================================
-
-
 def _apply_all_atomically(db_path: Path, seed_paths: list[Path]) -> None:
     """Validate and apply all seeds inside a single transaction.
 
@@ -256,8 +236,6 @@ def _apply_all_atomically(db_path: Path, seed_paths: list[Path]) -> None:
     that parse / validation errors fail fast without ever issuing
     ``BEGIN`` against the live DB.
     """
-    # 1. Read + split + validate every file up-front. Collect ordered
-    #    (filename, statements) pairs for execution.
     plan: list[tuple[str, list[str]]] = []
     for path in seed_paths:
         sql = path.read_text(encoding="utf-8")
@@ -270,7 +248,6 @@ def _apply_all_atomically(db_path: Path, seed_paths: list[Path]) -> None:
             ) from e
         plan.append((path.name, statements))
 
-    # 2. Single transaction spanning all seeds.
     with closing(connect_write(db_path)) as conn:
         try:
             conn.execute("BEGIN")

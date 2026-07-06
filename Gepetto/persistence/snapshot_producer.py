@@ -18,19 +18,16 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Validated snapshot producer (BL-054 B3).
+Validated snapshot producer.
 
 A thin composition above the snapshot primitive and the integrity classifier:
 produce a verified, current-version snapshot of a DB *only when the DB is
 healthy, at the expected version, and correctly identity-stamped*
 (``classify`` == OK). Snapshotting a damaged, drifted, or wrong-identity DB
-would mint a poisoned restore point, against the BL-054 frozen principle (never
-snapshot an unexpected state).
+would mint a poisoned restore point (never snapshot an unexpected state).
 
-This is the single classify-gated entry point shared by every snapshot trigger:
-  - the manual ``snapshot --db`` CLI (A3)            -> tag="manual"
-  - the automatic curation-event hooks (B3-3)        -> tag="auto"
-
+This is the single classify-gated entry point shared by every snapshot trigger
+(manual ``snapshot`` CLI -> tag="manual"; curation-event hooks -> tag="auto").
 It takes primitives (not a ``DbSpec``), mirroring ``classify`` and
 ``recover_database``, so non-CLI callers (the EC/MK write-facade hooks) can call
 it without importing the CLI module — which is where ``DbSpec`` lives.
@@ -59,10 +56,10 @@ from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 
 logger = logging.getLogger(__name__)
 
-# Leading-skip coalesce window for tag="auto" (BL-054 B3): inside this window a
-# burst of curation writes yields one snapshot at the leading edge. One
-# constant, deliberately not policy-configurable (avoid a timer-value biotope);
-# manual / pre_migration snapshots never coalesce.
+# Leading-skip coalesce window for tag="auto": inside this window a burst of
+# curation writes yields one snapshot at the leading edge. One constant,
+# deliberately not policy-configurable (avoid a timer-value biotope); manual /
+# pre_migration snapshots never coalesce.
 _AUTO_COALESCE_SECONDS = 120
 
 
@@ -85,20 +82,13 @@ def produce_validated_snapshot(
     produced. **Never raises** — best-effort, so a snapshot failure cannot fail
     the operation that triggered it.
 
-    Args:
-        db_path:          Source DB to snapshot.
-        expected_version: Schema version the DB must be at. The caller resolves
-                          it from the migration set (mirrors ``classify`` /
-                          ``recover_database``, which also take primitives so a
-                          non-CLI caller need not import ``DbSpec``).
-        db_role:          L0 identity role the DB must carry.
-        schema_owner:     L0 identity owner the DB must carry.
-        db_name:          Display name for classify messaging + logs.
-        tag:              Snapshot class embedded in the name ("manual", "auto").
-        reason:           Human trigger reason; logged (not yet in the filename).
-                          B3-3 hooks pass the curation event that fired.
-        keep:             Retention override; ``None`` uses the primitive default.
-        policy:           Resilience policy; loaded if not injected.
+    ``expected_version``, ``db_role``, and ``schema_owner`` are the L0 identity /
+    version the DB must carry; the caller resolves ``expected_version`` from the
+    migration set (mirroring ``classify`` / ``recover_database``, which also take
+    primitives so a non-CLI caller need not import ``DbSpec``). ``tag`` is the
+    snapshot class embedded in the name ("manual", "auto"); ``reason`` is logged;
+    ``keep=None`` uses the primitive's retention default; ``policy`` is loaded if
+    not injected.
     """
     pol = policy if policy is not None else load_resilience_policy().policy
     result = classify(

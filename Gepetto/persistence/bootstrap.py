@@ -75,19 +75,9 @@ class BootstrapState(StrEnum):
 class BootstrapResult:
     """Outcome of a bootstrap check.
 
-    Attributes:
-        ok:               ``True`` iff ``state == BootstrapState.OK``.
-        state:            Classification from the 6-state table.
-        reason:           Human-readable explanation suitable for logs.
-        recovery_command: CLI command to resolve the condition, or ``None``
-                          if no mechanical recovery applies (``OK``,
-                          ``CODE_TOO_OLD``).
-        current_version:  Observed schema version. ``None`` if the DB file
-                          is missing or has no ``_schema_version`` table.
-        expected_version: Version the caller expected.
-        db_path:          Path that was checked.
-        db_name:          CLI identifier used when formatting
-                          ``recovery_command``.
+    ``ok == (state is BootstrapState.OK)``. ``recovery_command`` is ``None`` for
+    ``OK`` and ``CODE_TOO_OLD``. ``current_version`` is ``None`` when the DB file
+    is missing or has no ``_schema_version`` table.
     """
     ok: bool
     state: BootstrapState
@@ -107,25 +97,14 @@ def check(
 ) -> BootstrapResult:
     """Verify a system database against an expected schema version.
 
-    Strictly read-only: does not create the DB file, does not create
-    ``_schema_version``, does not modify any table.
-
-    Args:
-        db_path:          Path to the SQLite DB file.
-        expected_version: Schema version the caller expects.
-        db_name:          CLI identifier for this DB (e.g. ``"registry"``).
-                          Used when formatting ``recovery_command``.
-
-    Returns:
-        ``BootstrapResult`` describing the outcome.
-
-    Raises:
-        sqlite3.DatabaseError: if the file exists but is not a valid
-            SQLite database. Not part of the 6-state table.
+    Strictly read-only: never creates the DB file, never creates
+    ``_schema_version``, never modifies any table. ``db_name`` is the CLI
+    identifier (e.g. ``"registry"``) used when formatting ``recovery_command``.
+    Raises ``sqlite3.DatabaseError`` if the file exists but is not a valid
+    SQLite database (outside the 6-state table).
     """
     db_path = Path(db_path)
 
-    # State 1: DB file missing.
     if not db_path.exists():
         return _fail(
             state=BootstrapState.DB_MISSING,
@@ -149,7 +128,6 @@ def check(
             )
         }
 
-        # State 2: file exists but contains no tables.
         if not user_tables:
             return _fail(
                 state=BootstrapState.DB_EMPTY,
@@ -161,8 +139,6 @@ def check(
                 db_name=db_name,
             )
 
-        # State 3: tables exist but _schema_version does not — this is a
-        # pre-framework database that needs adoption.
         if "_schema_version" not in user_tables:
             return _fail(
                 state=BootstrapState.NEEDS_ADOPTION,
@@ -185,7 +161,6 @@ def check(
         ).fetchone()
         current = int(row[0]) if row and row[0] is not None else 0
 
-    # States 4-6: version comparison.
     if current == expected_version:
         return BootstrapResult(
             ok=True,
@@ -239,7 +214,6 @@ def _fail(
     db_path: Path,
     db_name: str,
 ) -> BootstrapResult:
-    """Construct a failing ``BootstrapResult`` with ``ok=False``."""
     return BootstrapResult(
         ok=False,
         state=state,

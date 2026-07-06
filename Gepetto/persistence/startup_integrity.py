@@ -18,13 +18,12 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Startup integrity classification (BL-054 AP-5).
+Startup integrity classification.
 
 The policy-aware overlay above ``bootstrap.check``. ``bootstrap.check`` stays a
 raw, generic 6-state schema check; this layer combines it with corruption
 detection and L0 identity, then maps the result onto the MK resilience policy's
-severity gradient. It does NOT act (boot/restore is AP-6) — it classifies and
-reports, read-only.
+severity gradient. It does NOT act — it classifies and reports, read-only.
 
 Two axes, deliberately separate so setup states never pollute the integrity
 failure_class vocabulary:
@@ -32,15 +31,11 @@ failure_class vocabulary:
   - integrity_fault -> one of the seven policy failure classes (ok / missing_empty
     / file_header_corruption / schema_drift / cross_db_fk_inconsistency /
     data_drift / non_authoritative_db). Each carries the policy rule
-    (boot/degraded/fail_closed).
+    (boot/degraded/fail_closed). cross_db_fk_inconsistency and data_drift are
+    owner-semantic and not produced here, but the result model carries any policy
+    class, so future work can emit them without reshaping this contract.
   - operator_setup  -> needs_adoption: the DB is structurally readable but not yet
     in the framework. A deployment/onboarding state, not damage.
-
-AP-5 emits only the STRUCTURAL classes (missing_empty, file_header_corruption,
-schema_drift, non_authoritative_db) plus ok. cross_db_fk_inconsistency and
-data_drift are owner-semantic; they are NOT produced here (same deferral line as
-AP-2a) but the result model carries any policy class, so AP-6 / owner-invariant
-work can emit them without reshaping this contract.
 
 UNSTAMPED identity is benign (the expected pre-first-stamp state per L0): integrity
 is ``ok`` with a non-blocking ``setup_state="unstamped"`` note. Only DIVERGENT
@@ -98,7 +93,7 @@ class StartupIntegrityResult:
 
 def _rule(policy: ResiliencePolicy, failure_class: str) -> FailureSeverityRule:
     """Total lookup into the severity gradient. A miss is a hard error, never a
-    silent default — AP-1a validates completeness, so a gap here is a real bug."""
+    silent ok-default — a gap in the gradient is a real bug."""
     rule = policy.severity_gradient.get(failure_class)
     if rule is None:
         raise RuntimeError(

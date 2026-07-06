@@ -18,7 +18,7 @@
 # DependsOn: []
 # ---
 """
-Resilience policy loader (BL-054 AP-1a).
+Resilience policy loader.
 
 MK owns the policy (severity gradient, circuit-breaker thresholds,
 classification vocabulary); persistence reads it directly at bootstrap,
@@ -51,8 +51,7 @@ import yaml
 
 logger = logging.getLogger(__name__)
 
-# Canonical MK policy location. persistence/resilience_policy.py lives at
-# Gepetto/persistence/; the policy lives at Gepetto/MK/policies/.
+# Canonical MK policy location (Gepetto/MK/policies/resilience_policy.yaml).
 _DEFAULT_POLICY_PATH = (
     Path(__file__).resolve().parent.parent
     / "MK" / "policies" / "resilience_policy.yaml"
@@ -60,10 +59,10 @@ _DEFAULT_POLICY_PATH = (
 
 _TOP_LEVEL_KEY = "resilience_policy"
 
-# Export validate-before-overwrite default (BL-054). MK-owned; a policy
-# file's `validation.min_row_fraction_default` overrides it. Applied when a
-# policy omits the `validation` section so older files and the hardcoded
-# fallback stay valid through the one parse path.
+# Export validate-before-overwrite default. MK-owned; a policy file's
+# `validation.min_row_fraction_default` overrides it. Applied when the
+# `validation` section is absent so older files and the fallback stay valid
+# through the one parse path.
 _DEFAULT_MIN_ROW_FRACTION = 0.8
 
 # Failure classes the severity gradient must cover. A policy missing any of
@@ -109,7 +108,7 @@ class FailureSeverityRule:
 
 @dataclass(frozen=True)
 class CircuitBreakerPolicy:
-    """Bounds on automatic recovery attempts (consumed at AP-6)."""
+    """Bounds on automatic recovery attempts."""
     max_attempts: int
     window_minutes: int
     stabilization_minutes: int
@@ -117,7 +116,7 @@ class CircuitBreakerPolicy:
 
 @dataclass(frozen=True)
 class ClassificationVocabulary:
-    """Approved table/column class names. Owner manifests (AP-1b) draw on these."""
+    """Approved table/column class names."""
     table_classes: tuple[str, ...]
     column_classes: tuple[str, ...]
 
@@ -146,13 +145,9 @@ class ResiliencePolicy:
 class PolicyLoadResult:
     """Outcome of a policy load.
 
-    Attributes:
-        policy: The validated policy (from file or the hardcoded fallback).
-        source: ``"file"`` if the YAML loaded and validated, else
-                ``"fallback"``.
-        path:   The path that was attempted.
-        faults: Empty on a clean file load; one or more faults when the
-                fallback engaged.
+    ``source`` is ``"file"`` if the YAML loaded and validated, else
+    ``"fallback"``; ``faults`` is empty on a clean load and populated when the
+    fallback engaged. ``path`` is the path attempted.
     """
     policy: ResiliencePolicy
     source: Literal["file", "fallback"]
@@ -356,13 +351,8 @@ def load_resilience_policy(path: Path | None = None) -> PolicyLoadResult:
 
     Never raises on a bad policy file. Any of missing / unreadable / invalid
     YAML / failed validation engages ``DEFAULT_FAIL_CLOSED_POLICY`` and is
-    recorded in ``faults`` with ``source="fallback"``.
-
-    Args:
-        path: Policy file path. Default = the canonical MK location.
-
-    Returns:
-        ``PolicyLoadResult``.
+    recorded in ``faults`` with ``source="fallback"``. ``path`` defaults to the
+    canonical MK location.
     """
     path = Path(path) if path is not None else _DEFAULT_POLICY_PATH
 

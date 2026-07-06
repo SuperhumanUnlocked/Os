@@ -156,10 +156,9 @@ def newest_snapshot_age(
 
 
 def _verify(snapshot_path: Path) -> None:
-    """Run ``PRAGMA integrity_check`` on the snapshot; raise on any failure.
+    """integrity_check the snapshot; on failure delete it and raise.
 
-    A snapshot that does not verify is not a safety net — it is removed and
-    the failure surfaced so the migration is blocked.
+    An unverified snapshot is not a safety net, so the migration must block.
     """
     try:
         with closing(connect_read(snapshot_path)) as conn:
@@ -175,15 +174,11 @@ def _verify(snapshot_path: Path) -> None:
 
 
 def _prune(dest_dir: Path, stem: str, tag: str, keep: int) -> None:
-    """Keep the newest ``keep`` snapshots of ``stem`` carrying ``tag``; delete
-    older ones of the same tag. Retention is per tag (BL-054 B3): pruning is
-    scoped to the snapshot class just written, so a high-frequency ``auto``
-    floor never evicts a ``manual`` or ``pre_migration`` restore point.
-
-    Recency is the embedded UTC timestamp via name sort (fixed-width, so
-    lexicographically chronological) — NOT filesystem mtime, which a copy,
-    checkout, or restore can reset, causing the newest files to be pruned.
-    Only files matching this DB's snapshot scheme are ever considered.
+    """Keep the newest ``keep`` snapshots of this ``stem``+``tag``; delete
+    older ones. Retention is per tag, so a high-frequency ``auto`` floor
+    never evicts a ``manual`` or ``pre_migration`` restore point. Recency is
+    the embedded UTC timestamp via name sort (fixed-width, so lexically
+    chronological) — NOT mtime, which a copy/checkout/restore can reset.
     """
     if keep <= 0:
         return
