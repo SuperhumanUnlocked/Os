@@ -47,20 +47,17 @@ from pydantic import WithJsonSchema
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
-# Same-domain imports: EC/file_service
 from .. import bounds as BOUNDS
 from ..access_service import AccessService
 from ..file_ops import EditOperation
 from ..identity_resolver import resolve_identity
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
-# Tool catalog leaf (BL-026): single source for MCP tool text + hints.
+# Tool text+hints from shared catalog (single source with worker schema).
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
-# Capability manifest (BL-090): Axis-A declaration source. AP-3a pilot drives
-# one tool's MCP param signature from here instead of a hand-written signature.
+# Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 
-# Cross-domain imports: M2 components
 from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
@@ -88,10 +85,8 @@ from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_statu
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
 
-# MCP tool metadata projects from the tool catalog -- the single source
-# shared with the worker schema (BL-026 AP-B1). The catalog stays
-# stdlib-only, so the hint -> ToolAnnotations mapping (an mcp.types concern)
-# lives here, not in the leaf. access_poll also projects from the catalog.
+# hint->ToolAnnotations mapping lives here (not the catalog leaf) to keep
+# the leaf stdlib-only.
 _READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 _WRITE_ANNOTATION = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False,
@@ -120,8 +115,7 @@ def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
 
 
 def _env_truthy(value: Optional[str]) -> bool:
-    """True for the common truthy ENV spellings. Used to read the net-new
-    GEPETTO_MCP_DEBUG server-ENV (AP-7) — never an inbound tool parameter."""
+    """Truthy test for GEPETTO_MCP_DEBUG (server-ENV only, never a tool param)."""
     return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
 
 
@@ -145,14 +139,10 @@ def _catalog_meta(name: str) -> dict:
 class MCPAdapter:
     """MCP adapter — coordinates FastMCP with the Access Service / OperationRouter."""
     
-    # Fast-path polling configuration. The adapter holds a short
-    # server-side fast-path on top of the consumer-poll model: if approval
-    # lands within FAST_PATH_MAX_SECONDS the response is the transparent
-    # terminal (success / denied / error); otherwise it returns a
-    # structured Pending response (meta.poll_tool = "access_poll") and the
-    # consumer takes over polling. Read=3s / Write=5s retry_after hints
-    # reflect operator latency: read approvals are binary clicks, write
-    # approvals often need content review.
+    # Fast-path: poll up to FAST_PATH_MAX_SECONDS for a transparent terminal
+    # (success/denied/error); else return a Pending response and hand off to
+    # consumer-poll (access_poll). Read/write retry hints differ (read=click,
+    # write=content review).
     FAST_PATH_MAX_SECONDS = 5
     FAST_PATH_POLL_INTERVAL = 1
     RETRY_AFTER_READ_SECONDS = 3
@@ -166,40 +156,28 @@ class MCPAdapter:
     ):
         """Initialize the adapter for client_id (from ACCESS_CLIENT_ID).
 
-        mk_db_path: if None, AccessService resolves the repo-relative
-        default; tests pass an ephemeral governance.db (make_test_governance_db).
-
-        access_adapter_anchor: the process_anchor an EXTERNAL client presents
-        (from ACCESS_ADAPTER_ANCHOR); if None it is read from the env at init.
-        Internal clients ignore it (BL-062 AP-4, see below).
+        mk_db_path: None -> AccessService resolves the repo-relative default.
+        access_adapter_anchor: process_anchor an EXTERNAL client presents (from
+        ACCESS_ADAPTER_ANCHOR); None -> read from env. Internal clients ignore it.
         """
         self.client_id = client_id
 
-        # AP-7 audit suppression: the default MCP requester body omits
-        # `diagnostics`. A net-new server-ENV (GEPETTO_MCP_DEBUG) brings them
-        # back, read once at init like ACCESS_CLIENT_ID — never an inbound tool
-        # parameter (no per-call token tax; the cloud AI's interface stays
-        # clean). `meta` is functional and is never gated.
+        # Default body omits audit diagnostics; GEPETTO_MCP_DEBUG (server-ENV,
+        # read once) restores them. meta is functional, never gated.
         self._include_audit = _env_truthy(os.getenv("GEPETTO_MCP_DEBUG"))
 
-        # Load configuration
         config_path = Path(__file__).parent.parent / "config"
         self.access_service = AccessService(config_path, mk_db_path=mk_db_path)
         
-        # Get client via MKStore. The client snapshot is read directly
-        # from governance.db.
         self.client = self.access_service.mk_store.get_client(client_id)
         if self.client is None or self.client.display_name is None:
             raise ValueError(f"Unknown or unoccupied client_id: {client_id}")
 
         self.client_type = self.client.client_type
 
-        # BL-062 AP-4: an EXTERNAL MCP client must present a process_anchor
-        # matching an active client_bindings row (ACCESS_ADAPTER_ANCHOR, read
-        # once at init like ACCESS_CLIENT_ID). Instance binding, not auth proof
-        # (concept 3.3). Internal clients over stdio present no IP, so the
-        # anchor gate is external-only -- they keep spawn-trust (get_client +
-        # occupancy above). Fail-closed: an external with no/wrong anchor raises.
+        # External MCP clients must present a process_anchor matching a
+        # client_bindings row (instance binding, not auth). Internal/stdio
+        # clients skip it (spawn-trust). Fail-closed: no/wrong anchor raises.
         if self.client.client_kind == "external":
             anchor = (
                 access_adapter_anchor
@@ -218,16 +196,13 @@ class MCPAdapter:
                     f"{resolution.failure.value}"
                 )
         
-        # Get client limits via central method.
         self.client_limits = self.access_service.get_client_limits(client_id)
         
-        # Get components
         self.file_ops = self.access_service.file_ops
         self.confirmation_hub = self.access_service.confirmation_hub
 
-        # One OperationRouter per adapter process, sharing the three
-        # dependencies above. Built once at init — static (symmetric to
-        # the HTTP adapter); changing operations/handlers needs a restart.
+        # One static OperationRouter per process (like the HTTP adapter);
+        # handler changes need a restart.
         self.router = OperationRouter(
             access_service=self.access_service,
             file_ops=self.file_ops,
@@ -239,20 +214,13 @@ class MCPAdapter:
     # holds AccessService only for bootstrap.
 
     def _project_status(self, wire) -> dict:
-        """project_status_body with this adapter's audit flag (AP-7). The read
-        and poll-into-status paths route through here so diagnostics suppression
-        is uniform; the write/pending branches gate routed.diagnostics on the
-        same self._include_audit flag inline."""
+        """project_status_body with this adapter's audit flag; read+poll paths
+        route through here for uniform diagnostics suppression."""
         return project_status_body(wire, include_audit=self._include_audit)
 
-    # Fast-Path Polling + Consumer-Poll. Polling lives in two places:
-    #   1. Server-side fast-path (this section): short in-call loop bounded by
-    #      FAST_PATH_MAX_SECONDS, resolves transparently to success/denied/error;
-    #      on timeout returns a structured Pending response and hands off.
-    #   2. Consumer-side poll (access_poll): consumer polls with the request_id,
-    #      each a single zero-state OperationRouter.route_poll call.
-    # The fast-path is a transparency/token-efficiency UX choice for MCP (small
-    # LLMs skip a round-trip when approval is fast); HTTP decides its own UX.
+    # Polling in two places: (1) server-side fast-path (in-call, bounded by
+    # FAST_PATH_MAX_SECONDS, resolves transparently or hands off on timeout);
+    # (2) consumer-poll (access_poll): one zero-state route_poll per call.
 
     def _fast_path_poll(
         self,
@@ -261,22 +229,12 @@ class MCPAdapter:
     ) -> RoutedPollResult:
         """Short server-side poll loop, bounded by FAST_PATH_MAX_SECONDS.
 
-        Symmetric across read-session and write-pending: both anchor
-        types flow through OperationRouter.route_poll, which dispatches
-        on the request_id prefix internally. Returns the most recent
-        RoutedPollResult; the caller distinguishes terminal vs
-        still-pending and builds the wire response accordingly.
-
-        The retry_interval parameter exists so callers can tune the poll
-        cadence per anchor type if needed; the default semantics are
-        "poll every retry_interval seconds for up to FAST_PATH_MAX_SECONDS".
-        Today both call sites pass FAST_PATH_POLL_INTERVAL (1s), giving
-        five polls before timeout.
+        Symmetric across read-session and write-pending: both flow through
+        route_poll (dispatches on request_id prefix). Returns the most recent
+        RoutedPollResult; caller distinguishes terminal vs still-pending.
         """
         elapsed = 0
-        # Initial state: assume still pending (the caller has just
-        # observed a session_required / pending_confirmation outcome).
-        # Concrete outcome is rewritten on each loop iteration.
+        # Assume pending until the first poll rewrites it.
         result: RoutedPollResult = RoutedPollResult(outcome="session_required")
         while elapsed < self.FAST_PATH_MAX_SECONDS:
             time.sleep(retry_interval)
@@ -313,17 +271,11 @@ class MCPAdapter:
     ) -> dict:
         """Central mapper from RoutedReadResult to MCP-tool-response shape.
 
-        Routing-logic terminal outcomes (success/denied/error) flow to
-        small build helpers. session_required triggers in-place fast-path
-        polling via _handle_session_required, which itself terminates by
-        building a final response — no recursion into this mapper.
-
-        The action + params arguments enable transparent
-        re-routing from the fast-path helper on approved session without
-        param reconstruction and let _build_success_response
-        inject params.path when the underlying file_ops method does not
-        include it in its data (FileOpResult-based reads: read_preview /
-        read_tail / read_range).
+        Terminal outcomes (success/denied/error) go to build helpers.
+        session_required triggers in-place fast-path polling (no recursion).
+        action+params let the fast-path re-route on approval without param
+        reconstruction, and let _build_success_response inject params.path
+        for FileOpResult reads (read_preview/read_tail/read_range).
         """
         if routed.outcome == "success":
             return self._build_success_response(routed, params=params)
@@ -335,12 +287,8 @@ class MCPAdapter:
         return self._build_error_response(routed)
 
     def _build_denied_response(self, routed) -> dict:
-        """Compose a denied response shared by read + write paths.
-
-        The denied wire shape is identical across read, write, and the
-        session-poll terminal-denied branch: status, optional reason, then
-        diagnostics flattened on top.
-        """
+        """Denied response, shared read/write/poll-denied: status, optional
+        reason+failure_class, diagnostics flattened on top."""
         if isinstance(routed, RoutedReadResult):
             return self._project_status(read_to_wire(routed))
         response: dict = {"status": "denied"}
@@ -357,18 +305,10 @@ class MCPAdapter:
         routed,
         params=None,
     ) -> dict:
-        """Compose a success response with explicit merge order.
-
-        Shared by read + write paths. Order: status →
-        data → path-from-params (if missing) → diagnostics. On
-        collisions, diagnostics keys win. Known collision set today:
-        empty (data and diagnostics carry disjoint keys).
-
-        The path injection covers FileOpResult-returning reads
-        (read_preview / read_tail / read_range) whose data does not
-        carry path. Write data always carries path, so the injection is
-        a no-op there. Skipped when data already provides path or
-        params has no path attribute (e.g. ReadMultiParams or none).
+        """Success response, shared read/write. Merge order: status -> data ->
+        path-from-params (if missing) -> diagnostics (diagnostics win on
+        collision). path injection covers FileOpResult reads (read_preview/
+        read_tail/read_range) whose data omits path; no-op for writes.
         """
         if isinstance(routed, RoutedReadResult):
             response: dict = self._project_status(read_to_wire(routed))
@@ -385,11 +325,8 @@ class MCPAdapter:
         return response
 
     def _build_error_response(self, routed) -> dict:
-        """Compose an error response with failure_class surfaced.
-
-        Shared by read + write paths. failure_class is surfaced on the wire
-        for debugging (e.g. s1_unavailable end-to-end).
-        """
+        """Error response, shared read/write; failure_class surfaced on the
+        wire for debugging (e.g. s1_unavailable)."""
         if isinstance(routed, RoutedReadResult):
             return self._project_status(read_to_wire(routed))
         response: dict = {"status": "error"}
@@ -404,12 +341,8 @@ class MCPAdapter:
     def _routed_write_to_mcp_response(self, routed) -> dict:
         """Central mapper from RoutedWriteResult to MCP-tool-response shape.
 
-        Symmetric to _routed_read_to_mcp_response but
-        without action/params: the write-side fast-path polls the Hub
-        by request_id and returns terminal results to the caller
-        directly — no re-routing context needed. The three-field
-        contract (data/diagnostics/meta) is consumed entirely from
-        `routed`.
+        Symmetric to the read mapper but without action/params: the write
+        fast-path polls the Hub by request_id, no re-routing context needed.
         """
         if routed.outcome == "success":
             return self._build_success_response(routed)
@@ -421,23 +354,12 @@ class MCPAdapter:
         return self._build_error_response(routed)
 
     def _handle_pending_confirmation(self, routed) -> dict:
-        """Drive the write-side fast-path polling for pending_confirmation.
+        """Write-side fast-path for pending_confirmation.
 
-        Runs the server-side fast-path via _fast_path_poll
-        and dispatches on the terminal outcome:
-
-          - success / rejected / expired / error: build the terminal
-            wire response transparently (the consumer sees the same
-            shape it would on the synchronous auto-approve path).
-          - still pending after FAST_PATH_MAX_SECONDS: build the
-            structured Pending response and hand control to the
-            consumer (access_poll).
-
-        Asymmetric to _handle_session_required (read side): no
-        re-routing of the original write call is needed — the Hub holds
-        the materialized operation and executes it on approval, so the
-        success outcome from route_poll already carries the executed
-        OperationResult payload.
+        Runs _fast_path_poll and dispatches on the terminal outcome; on
+        timeout builds the Pending response for consumer-poll. Unlike the
+        read side, no re-routing is needed — the Hub holds and executes the
+        operation on approval, so route_poll's success carries the payload.
         """
         poll = self._fast_path_poll(
             routed.request_id,
@@ -445,33 +367,19 @@ class MCPAdapter:
         )
 
         if poll.outcome == "success":
-            # The Hub-executed OperationResult lives in poll.data.
-            # Merge the original write diagnostics so the consumer
-            # sees the same diagnostic surface as the synchronous
-            # auto-approve path. approval_outcome reflects the TERMINAL
-            # operator decision: routed.diagnostics carries the 202
-            # snapshot ('pending'); an executed write means approved.
+            # poll.data holds the Hub-executed result; merge original write
+            # diagnostics; set terminal approval_outcome=APPROVED (from enum).
             response = dict(poll.data or {})
             response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-            # Terminal wire-writer behind the DTO chokepoint: raw string on the
-            # wire, but sourced from the enum (BL-086 D5) so the literal is not
-            # hardcoded. This is NOT a second projection site.
             response["approval_outcome"] = ApprovalOutcome.APPROVED.value
             return response
         if poll.outcome == "rejected":
-            # approval_outcome reflects the TERMINAL operator decision, not
-            # the 202 snapshot in routed.diagnostics ('pending'). 'rejected'
-            # is ConfirmationHub-only (see AccessDecision docstring) -- the
-            # adapter sets it here once the poll resolves to rejected.
+            # Terminal operator decision overrides the 202-snapshot 'pending'.
             response = {
                 "status": "rejected",
                 "reason": poll.reason,
             }
             response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-            # approval_outcome reflects the TERMINAL operator decision, set
-            # after the (audit-only) diagnostics merge so it always wins over
-            # the 202-snapshot 'pending'. Terminal wire-writer sourced from the
-            # enum (BL-086 D5) — raw string on the wire, literal not hardcoded.
             response["approval_outcome"] = ApprovalOutcome.REJECTED.value
             return response
         if poll.outcome == "expired":
@@ -487,21 +395,12 @@ class MCPAdapter:
         return self._build_pending_response(routed)
 
     def _build_pending_response(self, routed) -> dict:
-        """Compose a write-side pending_confirmation response for consumer-poll.
+        """Write-side pending_confirmation response for consumer-poll.
 
-        The wire payload now carries the consumer-poll
-        contract in meta:
-          - request_id          : Hub-issued UUID, the polling anchor
-          - request_kind        : 'write_operation' (explicit
-                                  discriminator; consumers don't infer
-                                  from request_id syntax)
-          - retry_after_seconds : suggested cadence for consumer-poll
-          - poll_tool           : 'access_poll' (MCP-specific; HTTP
-                                  uses poll_endpoint in BL-070)
-
-        Existing routed.data / routed.meta payloads are preserved (edit
-        pending carries diff + edits_applied in data; all pending kinds
-        carry expires_in_minutes in meta).
+        meta carries the consumer-poll contract: request_id (Hub UUID),
+        request_kind='write_operation', retry_after_seconds, poll_tool=
+        'access_poll'. Existing routed.data/meta preserved (diff, edits_applied,
+        expires_in_minutes).
         """
         meta: dict = dict(routed.meta or {})
         meta.update({
@@ -524,27 +423,13 @@ class MCPAdapter:
         params: ReadParams,
         original: RoutedReadResult,
     ) -> dict:
-        """Drive the read-side fast-path polling for session_required.
+        """Read-side fast-path for session_required.
 
-        Runs the server-side fast-path via _fast_path_poll
-        on the synthetic session anchor and dispatches on the terminal
-        outcome:
-
-          - approved: re-route the original read through route_read so
-                     the now-active session resolves to the real file
-                     content. This is the transparent-success path —
-                     the consumer never sees the intermediate approved
-                     state. (Token efficiency for both small and large
-                     LLMs.)
-          - denied / error: build the terminal wire response
-                     transparently.
-          - still pending after FAST_PATH_MAX_SECONDS: build the
-                     structured Pending response and hand control to
-                     the consumer (access_poll).
-
-        The synthetic request_id 'session:<client_id>' encodes the
-        polling anchor; route_poll dispatches on the prefix to the
-        session-store path.
+        Runs _fast_path_poll on the synthetic 'session:<client_id>' anchor:
+          - approved: re-route the original read through route_read so the
+            now-active session delivers content (transparent-success path).
+          - denied/error: build the terminal wire response.
+          - still pending after timeout: build the Pending response, hand off.
         """
         request_id = f"session:{self.client_id}"
         poll = self._fast_path_poll(
@@ -553,11 +438,8 @@ class MCPAdapter:
         )
 
         if poll.outcome == "approved":
-            # Transparent re-routing: the consumer asked to read a file;
-            # the session is now active; we deliver the file content as
-            # the response, exactly as if the session had been there from
-            # the start. This skips a consumer-side round-trip on the
-            # common fast-approval path.
+            # Transparent re-route: session now active, deliver content as if
+            # it had been there from the start (skips a consumer round-trip).
             routed = self.router.route_read(self.client_id, action, params)
             return self._routed_read_to_mcp_response(routed, action, params)
         if poll.outcome == "denied":
@@ -578,17 +460,11 @@ class MCPAdapter:
         request_id: str,
         original: RoutedReadResult | None = None,
     ) -> dict:
-        """Compose a read-side session_required response for consumer-poll.
+        """Read-side session_required response for consumer-poll.
 
-        The wire payload carries the consumer-poll
-        contract in meta:
-          - request_id          : synthetic 'session:<client_id>' anchor
-          - request_kind        : 'read_session' (explicit discriminator)
-          - retry_after_seconds : suggested cadence for consumer-poll
-          - poll_tool           : 'access_poll'
-
-        Any meta payload from route_poll (e.g. requested_at, reason
-        from the underlying session-request store) is preserved.
+        meta carries: request_id ('session:<client_id>'), request_kind=
+        'read_session', retry_after_seconds, poll_tool='access_poll'. Any
+        route_poll meta (requested_at, reason) is preserved.
         """
         if original is not None:
             body = self._project_status(read_to_wire(original))
@@ -611,9 +487,8 @@ class MCPAdapter:
         response: dict,
         original: RoutedReadResult,
     ) -> None:
-        # AP-7: audit diagnostics from the original read are dropped on the
-        # default body (functional keys survive); meta.original_reason
-        # (functional context) always stays.
+        # Drop audit diagnostics from the original read (functional keys +
+        # meta.original_reason survive).
         response.update(filter_diagnostics(original.diagnostics, self._include_audit))
         if original.reason is not None and response.get("reason") != original.reason:
             meta = dict(response.get("meta") or {})
@@ -623,29 +498,11 @@ class MCPAdapter:
     # Consumer Poll Entry — access_poll tool implementation.
 
     def handle_poll(self, request_id: str) -> dict:
-        """Handle access_poll tool call.
-
-        Thin wrapper over router.route_poll. The router
-        is the single source of truth for poll status across both MCP
-        and HTTP transports; the adapter only translates the
-        RoutedPollResult to the MCP wire shape.
-
-        Wire mapping:
-          - approved              : status='approved', meta.repeat_original_call=True
-                                    (consumer repeats the original tool call
-                                    — sessions are entitlement tokens, not
-                                    operation caches)
-          - session_required      : status='session_required', meta carries
-                                    poll context
-          - pending_confirmation  : status='pending_confirmation', meta carries
-                                    poll context
-          - denied / rejected     : status=<outcome>
-          - expired               : status='expired'
-          - success               : status='success', data carries the
-                                    executed OperationResult payload
-          - error                 : status='error', failure_class carries
-                                    the structured vocabulary
-                                    (ownership_violation is the typical case)
+        """Handle access_poll: thin wrapper over router.route_poll (the single
+        source of truth for poll status); translates RoutedPollResult to the
+        MCP wire shape. On approved, meta.repeat_original_call=True signals the
+        consumer to repeat the original call (sessions are entitlements, not
+        operation caches).
         """
         poll = self.router.route_poll(self.client_id, request_id)
         response = self._project_status(poll_to_wire(poll))
@@ -674,25 +531,21 @@ class MCPAdapter:
     # Read Operations.
     
     def handle_list(self, path: str) -> dict:
-        """Handle access_list tool call."""
         params = ListParams(path=path)
         routed = self.router.route_read(self.client_id, "list", params)
         return self._routed_read_to_mcp_response(routed, "list", params)
 
     def handle_read(self, path: str) -> dict:
-        """Handle access_read tool call."""
         params = ReadFileParams(path=path)
         routed = self.router.route_read(self.client_id, "read", params)
         return self._routed_read_to_mcp_response(routed, "read", params)
 
     def handle_stat(self, path: str) -> dict:
-        """Handle access_stat tool call."""
         params = StatParams(path=path)
         routed = self.router.route_read(self.client_id, "stat", params)
         return self._routed_read_to_mcp_response(routed, "stat", params)
 
     def handle_read_preview(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_preview tool call."""
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -701,7 +554,6 @@ class MCPAdapter:
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
     def handle_read_tail(self, path: str, lines: int = 80) -> dict:
-        """Handle access_read_tail tool call."""
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -710,7 +562,6 @@ class MCPAdapter:
         return self._routed_read_to_mcp_response(routed, "read_tail", params)
 
     def handle_read_range(self, path: str, start: int, end: int) -> dict:
-        """Handle access_read_range tool call."""
         params = ReadRangeParams(path=path, start=start, end=end)
         routed = self.router.route_read(self.client_id, "read_range", params)
         return self._routed_read_to_mcp_response(routed, "read_range", params)
@@ -718,7 +569,6 @@ class MCPAdapter:
     def handle_search_content(self, query: str, path: str = ".",
                               file_pattern: str = "*", max_results: int = 20,
                               context_lines: int = 2) -> dict:
-        """Handle access_search_content tool call"""
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
@@ -737,16 +587,12 @@ class MCPAdapter:
 
     def handle_read_multi(self, paths: list[str], lines: int = 80,
                           full: bool = False) -> dict:
-        """Handle access_read_multi tool call.
+        """Handle access_read_multi: aggregator over paths.
 
-        Aggregator: iterates over the requested paths and dispatches each
-        single read via the router. Preview mode (default) routes each as a
-        read_preview; whole-file mode (full=True) applies a fail-fast batch
-        pre-flight (BATCH_BYTE_CEILING) and then routes each as a whole-file
-        read. The per-path governance check, dispatch,
-        exception mapping, and wire-encoding all live in the router + wire
-        mapper; this method only owns multi-path aggregation semantics
-        (partial-failure, total counts).
+        Preview mode routes each as read_preview; full=True applies a fail-fast
+        batch pre-flight (BATCH_BYTE_CEILING) then routes each whole-file read.
+        Per-path governance/dispatch/wire-encoding live in the router+mapper;
+        this method owns only aggregation (partial-failure, total counts).
         """
         pl_low, pl_high = BOUNDS.PATHS_LEN
         if len(paths) < pl_low or len(paths) > pl_high:
@@ -763,9 +609,7 @@ class MCPAdapter:
             per_path = self._routed_read_to_mcp_response(
                 routed, "read_preview", params,
             )
-            # Ensure each per-path entry carries its path even on
-            # outcomes where the wire mapper did not set one
-            # (denied/error paths leave path absent).
+            # denied/error paths omit path; fill it in per entry.
             per_path.setdefault("path", p)
             results.append(per_path)
 
@@ -778,9 +622,8 @@ class MCPAdapter:
 
     def _handle_read_multi_full(self, paths: list[str]) -> dict:
         """Whole-file multi-read: fail-fast batch pre-flight, then read each
-        file whole. A batch-ceiling rejection is atomic (the
-        whole call); a single missing/denied file stays a per-file failure in
-        the relational shape (distinct from the batch rejection)."""
+        whole. Batch-ceiling rejection is atomic; a missing/denied file stays a
+        per-file failure (distinct from the batch rejection)."""
         pre = self.router.preflight_whole_read_multi(self.client_id, paths)
         rejection = batch_preflight_body(pre)
         if rejection is not None:
@@ -803,7 +646,6 @@ class MCPAdapter:
 
     def handle_find(self, path: str = ".", pattern: str = "*",
                     type: str = "any", max_results: int = 20) -> dict:
-        """Handle access_find tool call (name/glob search)."""
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
@@ -820,14 +662,11 @@ class MCPAdapter:
 
     def handle_tree(self, path: str = ".", max_depth: int = 3,
                      exclude_patterns: list[str] = None) -> dict:
-        """Handle access_tree tool call"""
         md_low, md_high = BOUNDS.MAX_DEPTH
         if max_depth < md_low or max_depth > md_high:
             return _bound_error("max_depth", max_depth, BOUNDS.MAX_DEPTH)
-        # Preserve the caller's intent: None means "use file_ops default
-        # excludes" (__pycache__, .git, etc.), empty list means "no
-        # excludes". TreeParams.exclude_patterns carries the same
-        # distinction down to the router and file_ops.
+        # None = file_ops default excludes; [] = no excludes (distinction
+        # preserved downstream in TreeParams).
         params = TreeParams(
             path=path,
             max_depth=max_depth,
@@ -840,13 +679,11 @@ class MCPAdapter:
     # Write Operations.
     
     def handle_write(self, path: str, content: str) -> dict:
-        """Handle access_write: delegate to OperationRouter.route_write (wire shaping in helpers)."""
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "write", params)
         return self._routed_write_to_mcp_response(routed)
     
     def handle_append(self, path: str, content: str) -> dict:
-        """Handle access_append: delegate to OperationRouter.route_write."""
         params = WriteContentParams(path=path, content=content)
         routed = self.router.route_write(self.client_id, "append", params)
         return self._routed_write_to_mcp_response(routed)
@@ -854,11 +691,9 @@ class MCPAdapter:
     # Edit Operations.
     
     def handle_edit(self, path: str, edits: list[dict], dry_run: bool = False) -> dict:
-        """Handle access_edit. dry_run=True routes via read_preview (preview+diff);
-        dry_run=False uses write policy (pending_confirmation). Input validation
-        runs before any pending request is created.
-        """
-        # --- Input validation (adapter boundary) ---
+        """Handle access_edit. dry_run=True routes via read_preview (preview+
+        diff); dry_run=False uses write policy. Input validation runs before any
+        pending request is created."""
         if not isinstance(edits, list) or len(edits) == 0:
             return {"status": "error", "message": "edits must be a non-empty list"}
         
@@ -872,12 +707,9 @@ class MCPAdapter:
                 return {"status": "error", "message": f"Edit {i}: old_text and new_text must be strings"}
             operations.append(EditOperation(edit["old_text"], edit["new_text"]))
         
-        # --- Governance ---
         if dry_run:
-            # Dry-run is a state-less read action (edit_dry_run is routed
-            # via route_read). The router handles
-            # session_gate, in-memory diff materialization, and exception
-            # mapping; the adapter only translates wire shape.
+            # Dry-run is a stateless read (edit_dry_run via route_read): router
+            # owns session-gate, diff materialization, and exception mapping.
             params = EditDryRunParams(path=path, edits=tuple(operations))
             routed = self.router.route_read(
                 self.client_id, "edit_dry_run", params,
@@ -885,9 +717,8 @@ class MCPAdapter:
             response = self._routed_read_to_mcp_response(
                 routed, "edit_dry_run", params,
             )
-            # Adapter-side wire shaping: dry_run replies historically
-            # carry dry_run=True and the diff payload remapped to
-            # edits_preview. Preserve that on success.
+            # Dry-run wire shaping: flag dry_run, rename edits_applied ->
+            # edits_preview.
             if response.get("status") == "success":
                 response["dry_run"] = True
                 if "edits_applied" in response:
@@ -895,34 +726,25 @@ class MCPAdapter:
             return response
 
         else:
-            # Write flow: thin delegation to router.route_write with
-            # action='edit'. Router materializes content_after via
-            # file_ops.edit_file, then auto-approves or pending-creates.
+            # Write flow: route_write action='edit'; router materializes
+            # content_after via file_ops.edit_file, then auto/pending.
             params = EditParams(path=path, edits=tuple(operations))
             routed = self.router.route_write(self.client_id, "edit", params)
             return self._routed_write_to_mcp_response(routed)
     
     def handle_delete(self, path: str) -> dict:
-        """Handle access_delete: delegate to OperationRouter.route_write."""
         params = DeleteParams(path=path)
         routed = self.router.route_write(self.client_id, "delete", params)
         return self._routed_write_to_mcp_response(routed)
 
 
-# BL-090 AP-3: manifest-driven MCP tool registration (mechanism A).
-#
-# Bundled mcp 1.x derives a tool's inputSchema from its Python function
-# signature (via pydantic func_metadata) -- there is no explicit-inputSchema
-# API. So "manifest-driven" means: regenerate the signature from the manifest
-# (cap.mcp_signature: param names + annotation kind + sourced defaults), then
-# let FastMCP produce the schema it always would. A synthetic inspect.Signature
-# + __annotations__ is honored by func_metadata (no exec), giving a byte-
-# identical inputSchema. AP-3c: all 15 tools register through this one seam; a
-# frozen canonical baseline pins the byte-identity. AP-3d: a `list[object]`
-# param declares its explicit item schema inline via pydantic WithJsonSchema
-# (sourced from the manifest item_schema -- never the Axis-B model), replacing
-# the list[dict] additionalProperties flattening. Advertised schema only;
-# validation stays list[dict], so execution is unchanged.
+# Manifest-driven MCP tool registration. Bundled mcp derives inputSchema from
+# the function signature (no explicit-inputSchema API), so we regenerate the
+# signature from cap.mcp_signature (param names, kinds, sourced defaults) and
+# let FastMCP produce the schema. A synthetic inspect.Signature is honored by
+# func_metadata (no exec), giving a byte-identical schema. A list[object] param
+# declares its item schema inline via WithJsonSchema; validation stays
+# list[dict], so execution is unchanged.
 _KIND_TO_ANNOTATION: dict[str, object] = {
     "str": str,
     "int": int,
@@ -951,9 +773,8 @@ def _annotation_for(mp) -> object:
 def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     """Build a FastMCP tool fn with a signature regenerated from cap.mcp_signature.
 
-    `dispatch` is a trusted keyword-arg callable. Only manifest-owned identifiers
-    enter the signature (each validated); defaults are bound as trusted Python
-    objects, never interpolated into source (no exec).
+    `dispatch` is a trusted kwarg callable. Only validated manifest-owned
+    identifiers enter the signature; defaults bound as objects, no exec.
     """
     sig_params: list[inspect.Parameter] = []
     annotations: dict[str, object] = {}
@@ -978,11 +799,8 @@ def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
     return _tool
 
 
-# AP-3c: tool name -> MCPAdapter handler method. The single hand-maintained
-# link between a manifest tool and its dispatch body (the handler bodies are
-# unchanged; only registration moved to the manifest-driven seam). Guarded
-# bidirectionally against the manifest in the tests (Grant-Gap discipline):
-# every manifest tool has an entry, and no entry lacks a manifest tool.
+# tool name -> MCPAdapter handler method; the hand-maintained manifest<->handler
+# link. Guarded bidirectionally against the manifest in the tests.
 _DISPATCH: dict[str, str] = {
     "access_list": "handle_list",
     "access_read": "handle_read",
@@ -1003,22 +821,16 @@ _DISPATCH: dict[str, str] = {
 
 
 def _make_dispatch(handler):
-    """Keyword-arg dispatch to a bound adapter handler.
-
-    Factory (not an inline lambda) so the loop below binds `handler` per
-    iteration rather than late-binding the last one. Handler param names ==
-    mcp_signature param names (verified), so **kwargs dispatch is exact.
-    """
+    """Kwarg dispatch to a bound handler. Factory (not inline lambda) so each
+    iteration binds its own handler. Handler param names == mcp_signature names,
+    so **kwargs dispatch is exact."""
     return lambda **kwargs: handler(**kwargs)
 
 
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
-    """Register Gepetto access tools on an existing FastMCP server.
-
-    All 15 tools register through the one manifest-driven seam
-    (_mcp_signature_tool_fn): the signature is regenerated from
-    cap.mcp_signature; text/annotations stay catalog-fed via _catalog_meta.
-    """
+    """Register Gepetto access tools on a FastMCP server. All tools register
+    through the one manifest-driven seam (_mcp_signature_tool_fn); text/
+    annotations stay catalog-fed via _catalog_meta."""
     for name, cap in MANIFEST.items():
         handler = getattr(adapter, _DISPATCH[name])
         mcp.tool(**_catalog_meta(name))(
@@ -1028,7 +840,6 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
 
 def main():
     """MCP server entry point. Requires ACCESS_CLIENT_ID env var."""
-    # Check for client ID
     client_id = os.getenv("ACCESS_CLIENT_ID")
     
     if not client_id:
@@ -1042,18 +853,15 @@ def main():
         print("  internal_0, internal_2, internal_3 (internal/local clients)", file=sys.stderr)
         sys.exit(1)
     
-    # Initialize adapter
     try:
         adapter = MCPAdapter(client_id)
     except Exception as e:
         print(f"FATAL: Failed to initialize MCP adapter: {e}", file=sys.stderr)
         sys.exit(1)
     
-    # Create FastMCP server
     mcp = FastMCP("Gepetto Access Service")
     register_tools(mcp, adapter)
 
-    # Run server
     mcp.run()
 
 
