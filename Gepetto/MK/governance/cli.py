@@ -314,6 +314,18 @@ def cmd_client_set_approval(
     return 0
 
 
+def cmd_client_set_visible(
+    args: argparse.Namespace, tooling: GovernanceTooling
+) -> int:
+    """Set visible_in_ui for a slot (``internal_0`` rejected by tooling)."""
+    tooling.set_visible(
+        args.slot,
+        _parse_on_off(args.state),
+        actor=args.actor,
+    )
+    return 0
+
+
 def cmd_client_set_limits(
     args: argparse.Namespace, tooling: GovernanceTooling
 ) -> int:
@@ -609,6 +621,19 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_actor_arg(p_set_approval)
 
+    # --- client set-visible ----------------------------------------------
+    p_set_visible = client_subs.add_parser(
+        "set-visible",
+        help="Set Governance-tab visibility (visible_in_ui).",
+        description=(
+            "Set visible_in_ui on the clients row. internal_0 is rejected "
+            "(bootstrap slot must stay invisible)."
+        ),
+    )
+    p_set_visible.add_argument("slot", help="Slot ID.")
+    p_set_visible.add_argument("state", choices=["on", "off"])
+    _add_actor_arg(p_set_visible)
+
     # --- client set-limits -----------------------------------------------
     p_set_limits = client_subs.add_parser(
         "set-limits",
@@ -804,6 +829,8 @@ def main(
                 return cmd_client_set_name(args, t)
             if args.command == "set-approval":
                 return cmd_client_set_approval(args, t)
+            if args.command == "set-visible":
+                return cmd_client_set_visible(args, t)
             if args.command == "set-limits":
                 return cmd_client_set_limits(args, t)
             if args.command == "set-authz":

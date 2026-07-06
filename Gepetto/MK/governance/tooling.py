@@ -298,6 +298,30 @@ class GovernanceTooling:
         )
         self._execute_update(sql, tuple(params), slot=slot, operation="set_approval")
 
+    def set_visible(self, slot: str, visible: bool, *, actor: str) -> None:
+        """Set ``clients.visible_in_ui`` (Governance-tab surfacing lever).
+
+        ``internal_0`` is the Bootstrap-Admin slot and must stay
+        ``visible_in_ui=0`` (bootstrap self-lockout — the one legit
+        active-but-invisible client); it is rejected with ``ValueError``,
+        mirroring ``clear_slot`` / ``deactivate_client``.
+        """
+        self._require_nonempty_actor(actor)
+        if slot == "internal_0":
+            raise ValueError(
+                "internal_0 is the Bootstrap-Admin slot and must remain "
+                "invisible (visible_in_ui=0); set-visible is refused"
+            )
+        self._require_existing_client(slot)
+        self._execute_update(
+            "UPDATE clients SET visible_in_ui = ?, "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (1 if visible else 0, actor, slot),
+            slot=slot,
+            operation="set_visible",
+        )
+
     def set_limits(
         self,
         slot: str,

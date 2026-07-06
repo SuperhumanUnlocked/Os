@@ -80,7 +80,16 @@ ChatGPT integrates over **MCP** (not the OpenAI function-calling API), so it con
 
 ### 2.3 Proven facts (live, 2026-07-05)
 
-Full chain proven: **ChatGPT → OpenAI → tunnel → local MCP → tool scan → schema render.** The stub connector "Gepetto Access" scanned its 3 tools with correct schemas. Binary SHA-verified. Port 8085 (8080 taken by Caddy). Credential pitfall recorded: a masked (list-view) key yields `401`; copy the full value shown once at creation.
+Full chain proven: **ChatGPT -> OpenAI -> tunnel -> local MCP -> tool scan -> schema render.** The stub connector "Gepetto Access" scanned its 3 tools with correct schemas. Binary SHA-verified. Port 8085 (8080 taken by Caddy). Credential pitfall recorded: a masked (list-view) key yields `401`; copy the full value shown once at creation.
+
+**Stufe-1 live results (2026-07-06):** end-to-end proven with the real Gepetto adapter as external_2 — 15 tools scanned, `access_read` on `workspace/master.md` returned content (auto-approved), `access_write` correctly routed through `pending_confirmation` -> manual approve -> execute (write=0 posture holds over the tunnel). Checkpoints B (no annotation reject) and C (`--mcp.command` needs **forward-slash paths** on the live CLI) both closed.
+
+**Operational invariants (live, load-bearing for the Golden Path):**
+1. **Order: tunnel first, then create the connector.** The connector fetches the tool list **once at creation**, against the then-running server. `Manage -> Refresh` only re-checks the connection; it does **not** re-pull the tool list. (A connector created against the stub kept calling stub tool names -> `Unknown tool` even after Refresh, while the real adapter ran fine.)
+2. **Tool-list refresh gap:** adding a Gepetto tool later is NOT auto-reflected in ChatGPT; the connector must be recreated. -> Observability issue, own backlog item (not BL-087).
+3. **Chat scope:** only chats opened **after** a successful connector start load the tools. Pre-existing chats have no access.
+
+**S1-5 concurrency (2026-07-06) — FAIL, surfaced a pre-existing governance defect (NOT a BL-087 blocker):** two governed requests pending at once (external_1 + external_2) did not coexist — the second displaced the first from the approval hub, and toggling approval-mode mid-pending froze the client. Read + single write/delete-approve all correct **sequentially**. This is a governance-core concurrency bug, not tunnel-specific — split to **BL-095**. **Stufe-1 verdict: GO for Stufe 2**, with a **sequential-only operating constraint** (no parallel governed writes across clients until BL-095 lands; record in master.md Golden Path).
 
 ---
 
@@ -149,7 +158,7 @@ No ChatGPT widget/UI-bundle (tool-only). No OAuth resource-server (unless worksp
 | Solo → **No Authentication** | tunnel + Gepetto gate suffice; OAuth only if shared (downstream) |
 | `set-visible` = **CLI mutator only**, not a topology field | topology/roster visibility semantics belong to BL-079 |
 | Annotations projected from BL-090 `mcp_hint` **iff the live scan requires** | conditional; `read_only`→RO:true, `write`→both false, `destructive`→destructive:true, `openWorldHint:false` |
-| tunnel-client home = `EC/tunnel/` (EC infra adapter, analog `EC/caddy`) | binary fetched+SHA-verified+gitignored; only README/templates/config-keys tracked |
+| tunnel-client home = `EC/Tools/OpenAITunnelclient/` (self-contained external interface) | **whole dir gitignored** (binary + credentials + wrappers + start files + log) — clean machine-local separation from Gepetto (operator decision 2026-07-06). Committed `runtime.json` carries only the relative default path key |
 | Health/UI port ≠ 8080 (Caddy) → 8085 | live collision |
 
 ---
@@ -158,12 +167,10 @@ No ChatGPT widget/UI-bundle (tool-only). No OAuth resource-server (unless worksp
 
 | Item | Repo? | Change |
 |---|---|---|
-| `Gepetto/EC/tunnel/` (new dir) | tracked dir | structural home (README pins version+SHA, like `EC/caddy/README.md`); binary **gitignored** (fetched+SHA, not vendored) |
-| `config/runtime.json` + `.gitignore` | committed | key `paths.tunnel_client_bin` = relative default `EC/tunnel/tunnel-client.exe` (auto-resolved by `loader.py`); `.gitignore` for the `.exe` at the **real** `EC/tunnel/` path (do not clone caddy's dead `tools/caddy/` drift). No credential/tunnel_id in committed files |
+| `Gepetto/EC/Tools/OpenAITunnelclient/` (new dir) | **gitignored (whole dir)** | self-contained external interface: `tunnel-client.exe` (fetched+SHA), `tunnel.env` (machine-local credentials), `start_chatgpt_mcp.cmd` (adapter wrapper), `start_tunnel.cmd` + `start_tunnel.vbs` (background/windowless start), `stop_tunnel.cmd`, `status_tunnel.cmd` (running? + last log lines), `tunnel.log`. None tracked |
+| `config/runtime.json` + `.gitignore` | committed | key `paths.tunnel_client_bin` = relative default `EC/Tools/OpenAITunnelclient/tunnel-client.exe` (auto-resolved by `loader.py`); `.gitignore` ignores the **whole** `Gepetto/EC/Tools/OpenAITunnelclient/` dir. No credential/tunnel_id in committed files |
 | `config/loader.py` + prereq check | Gepetto | **tolerant** missing-binary handling (warn, not fatal like caddy `Start_Gepetto_Workbench.ps1:201-217`) — a missing tunnel must never block Gepetto boot (external_1 doesn't need it) |
-| `start_chatgpt_tunnel.cmd.template` | tracked template | S2-4 — small ASCII start file; reads credentials from machine-local ENV/`runtime.local.json` (never hardcoded), runs the tunnel **as a background/windowless process** (`start /b`), logs to file; instantiated machine-local, desktop-pinnable; standalone (does not touch `Start_Gepetto_Workbench.ps1`) |
-| `start_chatgpt_mcp.cmd.template` (adapter wrapper) | tracked template | may merge with the start file, or be dropped if the profile injects ENV (C) |
-| tunnel-client profile YAML | machine-local (gitignored) | persisted tunnel config; replaces the wrapper if it injects ENV |
+| (start files, all inside the gitignored dir above) | machine-local | `start_tunnel.vbs` launches hidden/detached -> `start_tunnel.cmd` (loads `tunnel.env`, runs tunnel with **forward-slash** `--mcp.command` path, logs to `tunnel.log`); `stop_tunnel.cmd` kills it; `start_chatgpt_mcp.cmd` is the adapter wrapper the tunnel spawns. Wrapper may be dropped if the profile injects ENV (C) |
 | `mcp_adapter.py` | Gepetto | B — only IF the live scan rejects on missing annotations (project from `mcp_hint`); else untouched |
 | governance CLI (`cli.py`+`tooling.py`) | Gepetto/MK | S2-1 — `client set-visible` mutator + tooling fn + tests |
 | `governance.db` external_2 row | live (CLI mutators) | S1-1 — `set-name`/`set-workspace-root`/`set-approval`; anchor already active |
@@ -200,13 +207,15 @@ Code-neutral ≠ state-neutral: S1-1 **mutates live governance state** via owned
 |----|-------|---------|------|
 | S2-1 | `client set-visible` mutator | CLI mutator + `tooling.set_visible` + tests; apply to external_2 (visible=1). No topology field (→ BL-079) | Golden-Path + test |
 | S2-2 | external_2 in Governance tab | expected no UI code (§3.6): set-visible surfaces it with read/write/root controls. Live UI check is the gate; if it fails, fix only minimal generic client handling | live UI check |
-| S2-3 | Annotations projection (iff B) | only if S1-3 showed the scan needs hints: project from `mcp_hint`. UX note: ChatGPT may use hints for per-tool warnings, so don't over-defer if write UX degrades (mitigant: write=0 already routes to the Hub) | Golden-Path + re-scan |
+| S2-3 | Annotations projection | **DROPPED (B closed positive, 2026-07-06).** Live: S1-3 scan accepted all 15 tools with no annotation reject, AND S1-4 write UX was clean (no exaggerated ChatGPT per-tool warnings without hints). So neither the scan nor the UX needs `readOnlyHint`/`destructiveHint` projection. No code. | — (n/a) |
 | S2-4 | Manual tunnel-start file | small desktop-linkable ASCII start file, background/windowless (closing a window must not kill the tunnel), credentials from machine-local channel, logs to file; standalone, no launcher edit | live (double-click → persistent tunnel; core start unaffected) |
-| S2-5 | Provisioning + placement | external_2 provisioning persisted for reconstruct; `EC/tunnel/` home + config key + corrected `.gitignore`; templates git-tracked, instances machine-local | Golden-Path |
-| S2-6 | Findings collector | small fixes only; larger → own BL | Golden-Path |
-| S2-7 | Docs + merge | master.md §3 Golden Path + security fence; BL-087 close; `--no-ff` merge + tag | — |
+| S2-5 | Placement + persistence | **Placement DONE:** `EC/Tools/OpenAITunnelclient/` (whole dir gitignored, self-contained: binary + tunnel.env + wrappers + start/status/stop). **Config key + loader tolerance (Teil A): NOT introduced here** — BL-087 uses no `paths.tunnel_client_bin`, the start file is self-contained, so nothing in Gepetto config depends on the tunnel and there is nothing to make tolerant. The key + loader tolerance land in **BL-094** (where the config/UI binding is built). **Provisioning persistence (Teil B): → BL-094**; BL-087 ships a **recreate recipe** in master.md §3 instead of a persistence mechanism. | done |
+| S2-6 | Findings collector | No open findings requiring code. Live surfaced two items, both already docked: governance concurrency → **BL-095**; tool-list refresh gap (connector must be recreated for new tools) → observability, noted (no BL yet, low value). | done |
+| S2-7 | Docs + merge | master.md §3 Golden Path (manual tunnel start + external_2 recreate recipe + No-Auth=solo security fence); BL-087 close (card+index removed); concept moved to `workspace/finished/`; `--no-ff` merge + tag `bl-087` | — |
 
-**Open checkpoints:** B (annotation emission) and C (`--mcp.command` syntax + profile-ENV-injection) — both resolve empirically at S1-3.
+**Checkpoints — all closed:** B (annotation emission: no reject, dropped S2-3), C (`--mcp.command` needs forward-slash paths; profile-ENV-injection not needed — the `.cmd` wrapper works). A/D/E/H closed earlier.
+
+**Status: BL-087 complete.** S1-1..S1-5 + S2-1..S2-7 done. Deferred by design: UI tunnel start/stop + config/persistence → BL-094; governance concurrency → BL-095; spare-roster cleanup → BL-079; Caddy relocation/version → BL-085.
 
 ---
 
@@ -224,6 +233,7 @@ Code-neutral ≠ state-neutral: S1-1 **mutates live governance state** via owned
 | UI tunnel start/stop (ClientLauncher control) — needs a local spawner (Router delegates to Agent2; none in-repo) | **BL-094** (hard-depends on BL-036/Agent_1 + BL-087) |
 | Spare-client deletion + fleet roster/visibility drift + `active⇒visible` rule + `visible_in_ui` field-vs-derived | **BL-079** (BL-087 builds the `set-visible` lever it reuses) |
 | Launcher robustness rebuild (`.exe`/engine-independence) | **BL-085** (BL-087 does not touch the launcher → no coupling) |
+| Relocate Caddy `EC/caddy/` → `EC/Tools/` for structural consistency (flat `EC/caddy` is unfortunate; tunnel now sets the `EC/Tools/` precedent) | cleanup idea → dock to **BL-085** (already touches `setup.ps1`/`runtime.json`/`.gitignore`); NOT BL-087, own testable change. Operator to confirm before docking |
 | `denied_tools` enforce-or-retire | **BL-093** (worker-only; moot for MCP) |
 | tunnel-client upgrade policy (release cadence + SHA ownership) | **BL-085** (or a one-line master.md note at close) |
 | OAuth resource-server (if workspace becomes shared) | own BL, A2-coupled |
@@ -233,7 +243,7 @@ Code-neutral ≠ state-neutral: S1-1 **mutates live governance state** via owned
 
 ## 9. Handoff (cold-start contract)
 
-- **Decided (do not reopen):** A1 transport; external_2 = stdio external via BL-062 anchor `chatgpt-01`; wrapper = ASCII `.cmd.template` or dropped if the profile injects ENV (C); MCP has no allowlist (per-op authz; BL-093 moot); solo → No-Auth; `set-visible` = CLI mutator not topology; provisioning `display_name="ChatGPT"`, `workspace_root` = external_1's value verbatim, read=1/write=0; naming `Claude`/`ChatGPT` vs `* API`; tunnel-client home `EC/tunnel/` (fetched+SHA, gitignored binary, config key `paths.tunnel_client_bin`); manual start in BL-087, UI start/stop = BL-094.
+- **Decided (do not reopen):** A1 transport; external_2 = stdio external via BL-062 anchor `chatgpt-01`; wrapper = ASCII `.cmd.template` or dropped if the profile injects ENV (C); MCP has no allowlist (per-op authz; BL-093 moot); solo → No-Auth; `set-visible` = CLI mutator not topology; provisioning `display_name="ChatGPT"`, `workspace_root` = external_1's value verbatim, read=1/write=0; naming `Claude`/`ChatGPT` vs `* API`; tunnel-client home `EC/Tools/OpenAITunnelclient/` (whole dir gitignored, self-contained interface, config key `paths.tunnel_client_bin`); manual start in BL-087 (desktop shortcut -> hidden `start_tunnel.vbs`), UI start/stop = BL-094.
 - **Open (resolve at S1-3 live):** B annotation emission · C `--mcp.command` syntax + can-the-profile-inject-ENV.
 - **Frozen IST:** §2.1 (Gepetto file:lines), §2.2 (OpenAI facts), §2.3 (proven chain), §3.6 (blockers + Governance-tab render).
 - **Next:** Triangle → approve → S1-0 branch → Stufe 1 (S1-1…S1-5 = go/no-go) → Stufe 2.

@@ -291,6 +291,31 @@ After AP-4 the auth gate resolves identity from `governance.db` `client_bindings
 
 The anchor in the Desktop config and the `process_anchor` binding must match exactly, or resolution fails (`BINDING_MISMATCH`). Internal clients need no anchor (they present a request IP over HTTP).
 
+### Golden Path: ChatGPT tunnel (external_2, BL-087)
+
+ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `external_2` (same manifest-driven 15-tool projection as `external_1` = Claude). The tunnel-client + its start/stop tooling live self-contained and **gitignored** in `Gepetto/EC/Tools/OpenAITunnelclient/`.
+
+**Start / status / stop (manual, machine-local):**
+- Start (hidden/background): double-click `start_tunnel.vbs` (or `start_tunnel.cmd` for a visible window).
+- Status: `status_tunnel.cmd` (running? + last log lines). Stop: `stop_tunnel.cmd` (tree-kills tunnel + its child adapter).
+- Credentials live in `tunnel.env` (machine-local): `CONTROL_PLANE_API_KEY` + `CONTROL_PLANE_TUNNEL_ID`. Never committed.
+- **Order matters:** start the tunnel FIRST, then create the ChatGPT connector — the connector fetches the tool list once at creation; Refresh does NOT re-pull it. New Gepetto tools require recreating the connector. Only chats opened AFTER connector start see the tools. `--mcp.command` needs a **forward-slash** path.
+
+**Security fence:** the connector runs **No-Authentication** — safe ONLY because the OpenAI workspace is solo (single user). Gepetto's own gate (anchor + `check_access`) is the real protection. If the workspace ever becomes shared, No-Auth is insufficient → migrate to OAuth (downstream BL).
+
+**Operating constraint:** governance approvals are not yet concurrency-safe (**BL-095**) — work sequentially; do not run Claude (external_1) and ChatGPT (external_2) governed writes in parallel. (Separately, running both Desktop apps hot in developer mode has shown local OS resource strain / orphaned processes — under investigation, external to Gepetto.)
+
+**Recreate external_2 after a governance rebuild** (provisioning is live-DB state today; automatic persistence is BL-094):
+```powershell
+cd D:\Lab; $env:PYTHONPATH="D:\Lab"; $py=".\Gepetto\venv\Scripts\python.exe"
+# workspace_root + process_anchor come from client_topology.local.json (external_2) via apply-topology:
+& $py -m Gepetto.MK.governance apply-topology
+& $py -m Gepetto.MK.governance client set-name     external_2 "ChatGPT"
+& $py -m Gepetto.MK.governance client set-approval external_2 --read on --write off
+& $py -m Gepetto.MK.governance client set-visible  external_2 on
+& $py -m Gepetto.MK.governance client show         external_2   # verify
+```
+
 ### Golden Path: Run Tests
 
 ```powershell

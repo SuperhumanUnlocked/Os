@@ -274,6 +274,33 @@ class TestClientSetApproval(_BootstrapCliBase):
 
 
 # ==========================================================================
+# TestClientSetVisible (BL-087 S2-1)
+# ==========================================================================
+
+
+class TestClientSetVisible(_BootstrapCliBase):
+
+    def test_set_on(self, invoke, store):
+        rc, _, _ = invoke(["client", "set-visible", "external_1", "off"])
+        assert rc == 0
+        assert store.get_client("external_1").visible_in_ui is False
+        rc, _, _ = invoke(["client", "set-visible", "external_1", "on"])
+        assert rc == 0
+        assert store.get_client("external_1").visible_in_ui is True
+
+    def test_internal_0_rejected(self, invoke, store):
+        rc, _, err = invoke(["client", "set-visible", "internal_0", "on"])
+        assert rc == 1
+        assert "internal_0" in err
+        assert store.get_client("internal_0").visible_in_ui is False
+
+    def test_missing_state_is_systemexit_2(self):
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["client", "set-visible", "external_1"])
+        assert exc.value.code == 2
+
+
+# ==========================================================================
 # TestClientSetLimits
 # ==========================================================================
 

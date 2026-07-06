@@ -187,6 +187,29 @@ class TestSetApproval:
 
 
 # ==========================================================================
+# TestSetVisible (BL-087 S2-1)
+# ==========================================================================
+
+
+class TestSetVisible:
+    """`set_visible` — flips ``visible_in_ui`` (Governance-tab surfacing)."""
+
+    def test_flips_on_and_off(self, tooling, read_row):
+        tooling.set_visible("external_1", False, actor="op")
+        assert read_row("external_1")["visible_in_ui"] == 0
+        tooling.set_visible("external_1", True, actor="op")
+        assert read_row("external_1")["visible_in_ui"] == 1
+
+    def test_internal_0_rejected(self, tooling):
+        with pytest.raises(ValueError, match="internal_0"):
+            tooling.set_visible("internal_0", True, actor="op")
+
+    def test_invalid_slot_rejected(self, tooling):
+        with pytest.raises(ValueError, match="invalid client_id format"):
+            tooling.set_visible("not_a_slot", True, actor="op")
+
+
+# ==========================================================================
 # TestSetWorkspaceRoot (BL-051 AP-1)
 # ==========================================================================
 
