@@ -91,6 +91,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-096 | Comment-Mass Reduction (codebase-wide, batched per module) | CROSS | — | REF | CROSS | L | READY | 2026-07-06 |
+| BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 
 ### Cluster B — UI/UX Polish
 
@@ -138,7 +140,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
-| BL-092 | Test-cluster hygiene: MCP-adapter test cluster deep-dive (system-wide measurement done 2026-07-06) | EC | S1 | RESEARCH | LOCAL | S | READY | 2026-07-06 |
 | BL-093 | denied_tools: enforce deny-precedence at S5 exposure, or retire the field (governance decision) | EC+MK | S5 | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-095 | Governance approval concurrency: parallel pending-request integrity + atomic mode-switch | EC+MK | S1 | BUG | CROSS | L | IDEA | 2026-07-06 |
@@ -614,32 +615,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-092 — Test-cluster hygiene: MCP-adapter test cluster deep-dive
-
-**Type:** `RESEARCH` | **Module:** `EC` | **Component:** `S1` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-06
-
-- **Genesis / trigger (2026-07-05, during BL-090):** Operator observation — the test base is far larger than Gepetto's production code, and virtually no tests retire across BLs even when methods are wholesale replaced (e.g. BL-090 AP-3c swapped 15 hand-written MCP registrations for one map, tests stayed green). Part of this is HEALTHY (behavior-preserving refactors keep contract tests alive by design; a monotonically growing test base is the expected result of good contract testing, not an alarm). But part may be genuine ballast. This BL separates the two.
-- **System-wide measurement (2026-07-06, two read-only Executor passes, closes the original open question):** Full-suite collection = 2766 tests across 124 files. Aggregate Test/Prod-LOC ratio ≈ **1.35** (non-blank, non-comment, docstrings excluded) — the "test base far larger than prod" hypothesis is **refuted system-wide**; the old external measurement likely counted comments/artifacts. High test counts are largely parametrization (e.g. `test_tool_schema.py`: 91 tests / 320 LOC), i.e. cheap coverage, not mass. Stale imports: **zero** (every `Gepetto.*` import in all test files resolves). **The one density outlier: `file_service:MCP` — ratio 2.76 (1583 Test-LOC / 573 Prod-LOC, 9 files, 132 tests)** — exactly the originally suspected cluster, now with a data mandate. All other sub-components sit between 0.45 and 2.54 with plausible drivers.
-- **Goal (narrowed):** classification deep-dive over the 9 `EC/file_service/tests/test_mcp_*.py` files against `adapters/mcp_adapter.py`, classifying candidates — **finding-only, no deletion without per-candidate operator approval.**
-- **Why FINDING-ONLY (hard rule):** test reduction is more dangerous than code reduction. A test earns its place not by failing today but by *would-fail-if-behavior-X-broke* — a claim about future failure modes, not current code. A redundancy verdict is a bet about future regressions; delete the wrong one and we build a regression gap to shorten a file. So this BL produces a classified finding; the operator decides per candidate. No "green, therefore deleted."
-- **Scope (analysis targets, narrowed by measurement):**
-  - Tests: the 9 `EC/file_service/tests/test_mcp_*.py` files (132 tests, 1583 LOC) against `EC/file_service/adapters/mcp_adapter.py` (573 LOC). Likely cause: files span several BL generations (adapter build-out, BL-062 identity, BL-075 sessions, BL-090 manifest) with no retirement pass.
-  - Original wider targets (contracts parity/manifest tests, `test_tool_schema.py`, HTTP fileops tests) measured **unsuspicious** (ratios 0.84 / 1.51; tool_schema is parametrization-dense, not LOC-dense) — out of scope unless the MCP pass reveals a cross-cluster pattern.
-- **Secondary findings (docked here, not the deep-dive's job):**
-  - Refactor list: `EC/workerbee/tests/test_worker_loop.py` at **1204 LOC** exceeds the ~1000-line refactor trigger. Watch: `test_workspace_root_per_client.py` (1000), `test_http_adapter.py` (839, sole HTTP-cluster test file).
-  - Under-coverage (inverse finding, accept-or-act operator call): `EC/ui` zero tests (v0.12.0 Active); M2/identity ratio 0.45 with 3 session-store modules never named by a test; `router/api/routes.py` no targeting test file. The system is not over-tested — it is unevenly tested.
-- **Classification per finding (with rationale AND "what breaks on deletion"):**
-  - (a) **redundant** — covers exactly the same path as another named test;
-  - (b) **stale** — asserts an assumption today's codebase no longer holds (most likely category: tests from BL-062/069/075 written against an adapter structure that AP-1…3d just replaced — green because they adapted, but may guard a path that no longer exists);
-  - (c) **trivial/tautological** — green by construction, asserts nothing;
-  - (d) **dead code** — unreachable / uncalled production symbol.
-- **Discipline:** repo-wide grep before ANY "unused" verdict (BL-068 lesson: dropped `import time` while `time.sleep()` still in use → 27 failures). Grep with `<module>.` (dot), not `<module>.<method>`.
-- **Dependencies:** best AFTER BL-090 merged (its AP-1…3d are the freshest structure to judge staleness against). No hard blocker otherwise.
-- **Triangle-Pflicht:** likely YES for the deletion decisions (the redundancy/staleness calls are architectural judgements about future failure modes, not mechanical).
-- **Why READY:** the measurement IST exists (2026-07-06); scope is one cluster, one prod module, four classification categories. Plannable as a single analysis AP + per-candidate operator decisions.
-
----
-
 ### BL-093 — denied_tools: enforce deny-precedence at S5 exposure, or retire the field
 
 **Type:** `FEAT` | **Module:** `EC+MK` | **Component:** `S5` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
@@ -694,3 +669,69 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** YES — concurrency-correctness + data-loss + governance-semantics; reliability/security driver.
 - **Why IDEA:** needs an IST of the pending-request lifecycle (storage, queue semantics, mode-switch interaction) before the fix is plannable; plus the class-3 in/out decision.
 - **Cross-link:** **BL-087** (surfaced it at S1-5; ships with the sequential-only constraint); **BL-036** (multi-agent local workers hit the same path); **BL-079 / BL-054** (governance / state-integrity neighbors).
+
+---
+
+### BL-096 — Comment-Mass Reduction (codebase-wide, batched per module)
+
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-07-06
+
+- **Genesis / trigger (2026-07-06, BL-092 spin-off):** the BL-092 comment pass on `mcp_adapter.py` (1061→869 raw, effective LOC ±0, ast.parse-clean, suite green) prompted a system-wide comment-mass scan. Finding: mcp_adapter's pre-pass 46% comment ratio was at the **27th percentile** — prod median **53%**, aggregate **47.2%**, **125 of 131** prod files ≥35%. Comment mass is the codebase norm (pre-Comment-Rule habits: provenance tags, branch narration, risk-theater), not a local defect. Realistic reclaim ≈ **8,000 raw lines** (calibrated to the one real datapoint: mcp_adapter pass reclaimed 18% of raw).
+- **Goal:** module-batched comment-efficiency passes to Comment-Rule density (AI-for-AI: keep only what code can't show — invariants, WHY, cross-component contracts, flow maps; V1.4 headers exempt). Proven per-batch pattern: read-only audit table (KEEP/CONDENSE/DELETE per block) → operator review → rewrite order → full suite green → single commit.
+- **Batches (by module, worst-first within):** persistence · EC/router · M2 (flow + identity + policy) · MK/governance · EC/file_service (rest; mcp_adapter done) · EC/workerbee · EC/registry + contracts + config. Top single candidates by ratio: `persistence/_db.py` 79.7%, `router/api/models.py` 76.1%, `M2/flow/stores/pending_store.py` 70.9% (316 raw/92 eff), `M2/identity/session_manager.py` 68.6%. Biggest absolute yields: `access_service.py` (970 raw, 45.1% — a pass keeps it durably under the 1000 trigger), `MK/governance/testing.py` (581/246), `runtime_manager.py` (739/380), `persistence/cli.py` (1340 raw, 36.5%). Test files are in scope where comment-heavy: `test_http_adapter.py` (1543 raw / 839 eff, 45.6%) is the top test target.
+- **Hard fences (per batch):** effective (non-comment) LOC ±0 **and** `ast.parse` clean — mechanical behavior-neutrality proof. No statement/signature/import/string-literal changes. **Framework-consumed docstrings flagged, not deleted:** FastAPI/route docstrings can feed generated API docs, and no test guards that — flag for operator decision. Skip-not-improvise: a CONDENSE that would touch code is skipped and flagged.
+- **Measurement method (for consistency):** effective = non-blank, non-`#`, docstring-stripped (triple-quote state machine); ratio = 1 − effective/raw (blank lines count as mass — same basis as all BL-092 scans).
+- **Triangle-Pflicht:** NO — mechanical, behavior-neutral by construction, per-batch operator review replaces it.
+- **Why READY:** scan IST exists (2026-07-06, full per-file table in git history of the BL-092 session reports); pattern proven on mcp_adapter; plannable as N independent batch-APs, interruptible after any batch. Ideal low-context executor work.
+- **Cross-link:** **BL-097** (the logic-heavy over-1000 files a comment pass cannot fix); master.md Comment Rule (§2, the yardstick).
+
+---
+
+### BL-097 — Over-1000-line refactor candidates (collection)
+
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
+
+- **Genesis / trigger (2026-07-06, BL-092 scan):** the system-wide LOC scan identified all files over the ~1000-raw-line refactor trigger (master.md §2 Refactor Rule) and separated comment-heavy (fixable by BL-096) from logic-heavy (needing structural work).
+- **Candidates (logic-heavy — comment pass will NOT clear them):**
+  - `persistence/cli.py` — 1340 raw / 851 eff (36.5%). Even a full comment pass leaves ~1100+.
+  - `EC/workerbee/worker_loop.py` — 1258 raw / 852 eff (32.3%).
+  - `M2/flow/operation_router.py` — 1094 raw / 741 eff (32.3%).
+  - `EC/workerbee/tests/test_worker_loop.py` — 1204 raw / 852 eff (29.3%). Genuinely logic-heavy test file.
+- **Borderline (watch, likely resolved elsewhere):** `EC/file_service/file_ops.py` 1009 raw / 631 eff (37.5%) — the BL-096 pass should pull it under; re-check after. `access_service.py` (970) and `test_workspace_root_per_client.py` (1000) sit at the line — BL-096 targets.
+- **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
+- **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
+- **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
+- **Cross-link:** **BL-096** (run its batch over a candidate's module FIRST — post-pass numbers decide whether structural work is still warranted).
+
+---
+
+### BL-096 — Comment-Mass Reduction (codebase-wide, batched per module)
+
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-07-06
+
+- **Genesis / trigger (2026-07-06, BL-092 spin-off):** the BL-092 comment pass on `mcp_adapter.py` (1061→869 raw, effective LOC ±0, ast.parse-clean, suite green) prompted a system-wide comment-mass scan. Finding: mcp_adapter's pre-pass 46% comment ratio was at the **27th percentile** — prod median **53%**, aggregate **47.2%**, **125 of 131** prod files ≥35%. Comment mass is the codebase norm (pre-Comment-Rule habits: provenance tags, branch narration, risk-theater), not a local defect. Realistic reclaim ≈ **8,000 raw lines** (calibrated to the one real datapoint: the mcp_adapter pass reclaimed 18% of raw).
+- **Goal:** module-batched comment-efficiency passes to Comment-Rule density (AI-for-AI: keep only what code can't show — invariants, WHY, cross-component contracts, flow maps; V1.4 headers exempt). Proven per-batch pattern: read-only audit table (KEEP/CONDENSE/DELETE per block) → operator review → rewrite order → full suite green → single commit.
+- **Batches (by module, worst-first within):** persistence · EC/router · M2 (flow + identity + policy) · MK/governance · EC/file_service (rest; mcp_adapter done) · EC/workerbee · EC/registry + contracts + config. Top single candidates by ratio: `persistence/_db.py` 79.7%, `router/api/models.py` 76.1%, `M2/flow/stores/pending_store.py` 70.9% (316 raw/92 eff), `M2/identity/session_manager.py` 68.6%. Biggest absolute yields: `access_service.py` (970 raw, 45.1% — a pass keeps it durably under the 1000 trigger), `MK/governance/testing.py` (581/246), `runtime_manager.py` (739/380), `persistence/cli.py` (1340 raw, 36.5%). Test files in scope where comment-heavy: `test_http_adapter.py` (1543 raw / 839 eff, 45.6%) is the top test target.
+- **Hard fences (per batch):** effective (non-comment) LOC ±0 **and** `ast.parse` clean — mechanical behavior-neutrality proof. No statement/signature/import/string-literal changes. **Framework-consumed docstrings flagged, not deleted:** FastAPI/route docstrings can feed generated API docs, and no test guards that — flag for operator decision. Skip-not-improvise: a CONDENSE that would touch code is skipped and flagged.
+- **Measurement method (for consistency):** effective = non-blank, non-`#`, docstring-stripped (triple-quote state machine); ratio = 1 − effective/raw (blank lines count as mass — same basis as all BL-092 scans).
+- **Triangle-Pflicht:** NO — mechanical, behavior-neutral by construction; per-batch operator review replaces it.
+- **Why READY:** scan IST exists (2026-07-06); pattern proven on mcp_adapter; plannable as N independent batch-APs, interruptible after any batch. Ideal low-context executor work.
+- **Cross-link:** **BL-097** (the logic-heavy over-1000 files a comment pass cannot fix); master.md Comment Rule (§2, the yardstick).
+
+---
+
+### BL-097 — Over-1000-line refactor candidates (collection)
+
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
+
+- **Genesis / trigger (2026-07-06, BL-092 scan):** the system-wide LOC scan identified all files over the ~1000-raw-line refactor trigger (master.md §2 Refactor Rule) and separated comment-heavy (fixable by BL-096) from logic-heavy (needing structural work).
+- **Candidates (logic-heavy — a comment pass will NOT clear them):**
+  - `persistence/cli.py` — 1340 raw / 851 eff (36.5%). Even a full comment pass leaves ~1100+.
+  - `EC/workerbee/worker_loop.py` — 1258 raw / 852 eff (32.3%).
+  - `M2/flow/operation_router.py` — 1094 raw / 741 eff (32.3%).
+  - `EC/workerbee/tests/test_worker_loop.py` — 1204 raw / 852 eff (29.3%). Genuinely logic-heavy test file.
+- **Borderline (watch, likely resolved elsewhere):** `EC/file_service/file_ops.py` 1009 raw / 631 eff (37.5%) — the BL-096 pass should pull it under; re-check after. `access_service.py` (970) and `test_workspace_root_per_client.py` (1000) sit at the line — BL-096 targets.
+- **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
+- **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
+- **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
+- **Cross-link:** **BL-096** (run its batch over a candidate's module FIRST — post-pass numbers decide whether structural work is still warranted).

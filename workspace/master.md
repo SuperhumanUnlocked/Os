@@ -167,9 +167,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-092 | 2026-07-06 | Test-cluster hygiene: system-wide density measurement (Test/Prod ratio 1.35 — "over-tested" hypothesis refuted); 5 redundant MCP-adapter tests retired (baseline 2766→2761); `mcp_adapter.py` comment pass 1061→869 raw lines (back under the ~1000 refactor trigger, code untouched). |
 | BL-087 | 2026-07-06 | ChatGPT integrated as `external_2` via OpenAI Secure MCP Tunnel; Governance-tab steerable (read/write/root); manual desktop-shortcut start. Spawned **BL-094** (UI tunnel start/stop) + **BL-095** (governance approval concurrency). |
 | BL-090 | 2026-07-05 | Tool Capability Manifest & Adapter Declaration Reduction (Phase 1); tool declaration consolidated into a stdlib-only leaf; O(1) new-client onboarding. Spawned BL-091/092/093. |
-| BL-086 | 2026-07-04 | Governance value-set enumization (`approval_mode`/`approval_outcome`/`requested_path_kind` typed end-to-end). |
 
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
@@ -477,7 +477,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2766 Tests grün** (Stand BL-087 Close, `--no-ff` merged, 2026-07-06) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (2760 nach BL-090 + 6 aus BL-087 S2-1 `set-visible`). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2761 Tests grün** (Stand BL-092 Close, 2026-07-06) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (2766 nach BL-087 minus 5 redundante MCP-Adapter-Tests, BL-092). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog
