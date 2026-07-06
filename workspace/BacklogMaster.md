@@ -141,6 +141,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-092 | Test-cluster hygiene (toolshop + MCP/HTTP adapters): redundancy / staleness / dead code | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-07-05 |
 | BL-093 | denied_tools: enforce deny-precedence at S5 exposure, or retire the field (governance decision) | EC+MK | S5 | FEAT | CROSS | M | IDEA | 2026-07-05 |
+| BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 
 ### Cluster G — Research & Spikes
 
@@ -666,3 +667,21 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** none hard. Independent of BL-090 (which only surfaced it).
 - **Triangle-Pflicht:** YES — enforce-vs-retire is a governance-semantics decision with a security driver.
 - **Why IDEA:** needs the enforce-vs-retire governance decision before it is plannable.
+
+---
+
+### BL-094 — Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `—` (UI + router) | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
+
+- **Genesis / trigger (2026-07-05, split from BL-087 concept):** BL-087 integrates ChatGPT as `external_2` and ships a **manual** desktop-linkable tunnel-start file. Making the tunnel **UI-managed** (Start/Stop/Status in the launcher tab, like an internal runtime) was deliberately split out here because it needs a **local process-spawner that the repo does not have**: the Router never spawns OS processes locally — it delegates all process control over HTTP to a device-local **Agent2** (`/runtime/exec-script`); there is no `subprocess`/`Popen` anywhere in-repo (BL-087 Stufe-2 IST, `runtime_manager.py` / `_agent_helpers.py`). The tunnel-client runs **locally on ProArt**, so its start/stop needs the ProArt-local agent that **BL-036** builds.
+- **Hard dependencies:** **BL-036** (Internal_1 = ProArt + **Agent_1** — the local spawner; without it there is no in-repo way to start a local process) **and BL-087** (external_2 provisioned, Governance-tab-visible, manual tunnel start proven). Cannot start before both.
+- **Goal:** a Start/Stop/Status control for the tunnel-client in the launcher tab so external_2/ChatGPT's tunnel is UI-managed — core Gepetto start stays untouched (a broken/outdated tunnel must never affect boot); the tunnel is an optional external access surface toggled from the UI.
+- **Operator model (decided 2026-07-05):** rename the `RuntimeLauncher` tab to **`ClientLauncher`** — client-centric: internal clients start their LLM under their runtime; the external ChatGPT client gets Start/Stop for its tunnel. One tab, per-client the appropriate start mechanism.
+- **Reusable (BL-087 IST, `runtime-launch-panel.js` + `runtime_manager.py`):** the accordion-per-client renderer + button-handler wiring; the lifecycle shape (state-machine, `try_begin_load` 409 single-flight, `_operation_lock`, cooperative cancel, idempotent stop, health-poll-with-backoff); the roster-driven `/ops/clients` render. **Filter to relax:** the hardcoded `client_id.startsWith('internal_')` at `runtime-launch-panel.js:159-162` blocks external clients from the tab today.
+- **Net-new:** (a) an external_2 runtime-less body variant (plain Start/Stop/Status, no profile/params — analog to the Ollama read-only panel); (b) a thin `/router/api/tunnel/start|stop|status` route (analog to `/api/ollama/start`); (c) the actual local `tunnel-client.exe` spawn via Agent_1 `exec-script` (the BL-036-provided mechanism), with logging to file.
+- **Affected (preliminary):** `EC/ui/js/panels/runtime-launch-panel.js` (+ renderer/overrides; tab rename + external body variant + filter relax), `EC/router/api/` (new tunnel route), the Agent_1 spawn path (BL-036), `master.md` §3 (UI-managed tunnel start supersedes the manual file).
+- **Triangle-Pflicht:** YES (CROSS — UI + router + agent boundary; process-lifecycle semantics for an external client).
+- **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
+- **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
+- **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
