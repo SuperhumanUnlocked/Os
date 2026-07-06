@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-090  
+**Last assigned BL-ID:** BL-094  
 
 
 
