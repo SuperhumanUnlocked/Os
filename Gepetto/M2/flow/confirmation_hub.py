@@ -66,23 +66,16 @@ CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 # request body wins over this default.
 OPERATOR_REJECT_REASON = "operator_rejected"
 
-# failure_class for a post-approval executor RAISE (DD-2 / BL-095 AP-1, D6 +
-# the D4 residual OSError-on-pre-hash throw). Rides in result_json (mark_failed)
-# as a free string -- deliberately NOT added to the operation_result.FailureClass
-# Literal, which is the domain-vs-integrity recovery hint; this is an execution-
-# fault cause, not a recovery hint, and carries effect_unknown (the terminal does
-# NOT claim "no effect": a file mutation may have partially applied before the
-# raise).
+# failure_class for a post-approval executor RAISE (DD-2). A free string in
+# result_json, deliberately NOT added to the operation_result.FailureClass
+# Literal (that is the domain-vs-integrity recovery hint, not a fault cause);
+# always carries effect_unknown.
 EXECUTOR_EXCEPTION_AFTER_APPROVAL = "EXECUTOR_EXCEPTION_AFTER_APPROVAL"
 
-# Reason surfaced by the read-path projection of a stale 'approved' row (BL-095
-# AP-1b). A row stranded at 'approved' past the injected grace is presented as
-# terminal on get_request WITHOUT a DB write -- physical terminalization is the
-# EC startup reaper's single-owner job (reconcile_stale_approved). The projected
-# failure_class is "domain" (matches the reaper: an interrupted execution is a
-# domain-level incomplete-delivery, not data-integrity). The reason text is
-# hub-local by design: the Hub must not import the EC reaper's string (Hub->EC
-# import is forbidden by layering); the grace VALUE is shared via injection.
+# Reason for the read-path projection of a stale 'approved' row: get_request
+# presents it terminal WITHOUT a DB write (physical terminalization is the EC
+# reaper's single-owner job). Reason is hub-local because the Hub must not
+# import the EC reaper's string (Hub->EC forbidden by layering).
 STALE_APPROVED_PROJECTION_REASON = "stale_approved_execution_unreconciled"
 
 
@@ -387,16 +380,12 @@ class ConfirmationHub:
         #    executor returns a classified failure (integrity / domain); the
         #    mapping below turns it into the failed/<class> response shape.
         created_event = self._record_to_executor_event(record, current_client_root)
-        # DD-2 terminal-on-exception: the executor runs OUTSIDE any DB txn (each
-        # store method opens/closes its own connection), so no transaction spans
-        # this file-I/O call. The record is already 'approved' here; a raise
-        # (e.g. OSError/PermissionError reading the payload temp-file or the
-        # target pre-hash -- the D4 residual throw) would otherwise strand the
-        # row at 'approved' and hang every consumer. Catch it, land a terminal
-        # 'failed' with effect_unknown (a mutation may have partially applied),
-        # and return a terminal OperationResult. D4's common races (delete-loser
-        # file_not_found, pre-hash mismatch) already come back as error dicts
-        # handled below -- this net covers only the raised path.
+        # DD-2 terminal-on-exception. HARD INVARIANT: no DB transaction spans
+        # this file-I/O call (each store method owns its own connection). The
+        # row is already 'approved'; an unhandled raise would strand it there
+        # and hang every consumer -- catch it, land terminal 'failed' with
+        # effect_unknown. (Returned error dicts are handled below; this net is
+        # only for the raised path.)
         try:
             result = self.write_executor.execute_from_event(created_event)
         except Exception as exc:

@@ -451,11 +451,10 @@ class SQLitePendingStore:
         result_json is always valid JSON.
 
         effect_unknown (default False): when True, an ``"effect_unknown": true``
-        marker rides in result_json. Set by callers that terminalize a failure
-        which may have partially applied a file mutation (a post-approval
-        executor exception, a crash-mid-execute stale row) — the terminal does
-        NOT claim "no effect". Pre-mutation failures (payload/target integrity)
-        leave it False: those provably never touched the target.
+        marker rides in result_json. Set by the post-approval executor-exception
+        path when a mutation may have partially applied; pre-mutation failures
+        (payload/target integrity) leave it False — they provably never touched
+        the target.
 
         resolved_at is NOT modified (see mark_executed).
         """

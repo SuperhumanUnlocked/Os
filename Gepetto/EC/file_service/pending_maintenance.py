@@ -38,16 +38,11 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 
-# Stale-approved reconciliation grace window (DEFAULT).
-# Records approved within this window are left alone (may be in
-# legitimate execution by another instance). Older records are
-# reconciled to 'failed'.
-#
-# This is the SINGLE canonical default (BL-095 AP-1b). The live value is
-# config-driven: AccessService reads confirmations.stale_approved_grace_seconds
-# from service.yaml, falling back to this constant, and injects the resolved
-# value into BOTH this reaper (grace_seconds=) and the ConfirmationHub read-path
-# projection — so there is exactly one default and no shadow value.
+# Stale-approved reconciliation grace window. Records approved within this
+# window are left alone (may be in legitimate execution by another instance);
+# older ones are reconciled to 'failed'.
+# The SINGLE canonical default: the live value is config-driven (AccessService
+# overrides via injection), so there is no second/shadow default.
 DEFAULT_STALE_APPROVED_GRACE_SECONDS = 300
 
 # Orphan payload sweep threshold.

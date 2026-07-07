@@ -285,11 +285,9 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
-        # Single-owner resolution of the stale-approved grace (BL-095 AP-1b):
-        # read the ONE canonical config key here and inject the resolved value
-        # into BOTH consumers -- the startup reaper (write path) and the Hub
-        # read-path projection -- so they can never disagree and there is no
-        # second/shadow default.
+        # Resolve the stale-approved grace ONCE and inject it into both consumers
+        # (startup reaper + Hub read-path projection) so they can never disagree
+        # and no second/shadow default exists.
         stale_approved_grace_seconds = self.service_config.get(
             'confirmations', {}
         ).get(

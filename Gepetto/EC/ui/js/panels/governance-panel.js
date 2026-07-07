@@ -30,7 +30,7 @@ class GovernancePanel {
     this.pendingPollTimer = null;   // 2s for pending requests
     this.sessionsPollTimer = null;  // 30s for sessions
     
-    // Cached data (BL-095 AP-3 / DD-1: hold-all)
+    // Cached data (hold-all):
     // pendingCards is the RETAINED card map (key `kind:id` -> normalized item),
     // reconciled each poll by the pure PendingReconcile.reconcile so a still-
     // pending card survives a narrow/out-of-order snapshot. lastPendingKey is
@@ -231,7 +231,7 @@ class GovernancePanel {
     const unified = [];
 
     // Write Requests. `kind` + `id` form the composite reconcile key
-    // (`write:<request_id>`); status + expires_at are LIFTED here (DD-1) —
+    // (`write:<request_id>`); status + expires_at are LIFTED here —
     // status feeds the terminal-removal trigger, expires_at the stale badge
     // (display only, never a removal trigger).
     (writeRequests || []).forEach(req => {
@@ -298,7 +298,7 @@ class GovernancePanel {
   }
 
   async _refreshPendingOnce() {
-    // Per-source authority (DD-1): reconcile a kind against absence ONLY when
+    // Per-source authority: reconcile a kind against absence ONLY when
     // that kind's full fetch succeeded this round. allSettled so a failure in
     // one source holds its cards instead of dropping the whole list.
     const [writeRes, sessionRes] = await Promise.allSettled([
@@ -369,7 +369,7 @@ class GovernancePanel {
       return;
     }
 
-    // Keyed survive-in-place update (DD-1): a still-pending card's DOM node is
+    // Keyed survive-in-place update: a still-pending card's DOM node is
     // reused, not destroyed — no wholesale innerHTML rebuild, so the operator
     // never sees a card flicker/vanish between polls. Nodes are indexed by
     // data-key (`kind:id`); appendChild in sorted order re-orders in place.

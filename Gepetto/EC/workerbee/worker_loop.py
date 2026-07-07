@@ -525,7 +525,7 @@ def _poll_for_write_approval(
       - ``outcome == "failed"``                   → error envelope with
                                                     failure_class + reason
       - ``outcome == "expired"``                  → error envelope
-      - HTTP 404 (op-dependent, BL-095 AP-2)      → access_delete: success
+      - HTTP 404 (op-dependent)                   → access_delete: success
                                                     (target absent = goal
                                                     reached, incl. retry /
                                                     race-loser); other write
@@ -534,16 +534,16 @@ def _poll_for_write_approval(
                                                     the pre-BL-05Y
                                                     "404 = executed" inference
                                                     stays removed for non-delete)
-      - HTTP 403 (BL-095 AP-2)                     → terminal governance failure
+      - HTTP 403                                  → terminal governance failure
                                                     (ownership_violation), one
                                                     structured audit line; NOT
                                                     a server error, does not
                                                     feed the freeze counter
-      - HTTP 409 (BL-095 AP-2)                     → terminal race-lost
+      - HTTP 409                                  → terminal race-lost
                                                     (body failure_class if
                                                     present, else fail-closed);
                                                     not counted
-      - HTTP 422 (BL-095 AP-2)                     → terminal validation failure
+      - HTTP 422                                  → terminal validation failure
                                                     (invalid_tool_args); not
                                                     counted
       - HTTP 5xx                                   → the ONLY status that feeds
@@ -568,15 +568,8 @@ def _poll_for_write_approval(
             )
 
             if resp.status_code == 404:
-                # Operation-dependent (BL-095 AP-2). A delete whose pending row
-                # is absent has REACHED its goal (target gone), whether it was
-                # cleaned up, never existed, or this is a retry / race-loser of
-                # a delete that already won -- so a delete-404 is a SUCCESS
-                # terminal, never a workflow failure. For every other write op a
-                # 404 stays the genuine-absent error terminal (the pre-BL-05Y
-                # "404 = executed" inference remains removed for non-delete:
-                # after AP-4b real terminals surface with structured outcome via
-                # the 200 path). Either way 404 is terminal and NOT counted.
+                # delete-404 = target-absent = goal reached (idempotent);
+                # non-delete 404 stays error. Terminal either way, uncounted.
                 if tool_name == "access_delete":
                     logger.info(
                         "Write poll: delete request %s absent (404) after %ds "
@@ -687,9 +680,9 @@ def _poll_for_write_approval(
                 )
 
             elif resp.status_code == 403:
-                # Anti-IDOR / ownership governance refusal on the poll GET
-                # (BL-095 AP-2). Terminal governance failure -- NOT a server
-                # error, must not feed the freeze counter. Force
+                # Anti-IDOR / ownership governance refusal on the poll GET.
+                # Terminal governance failure -- NOT a server error, must not
+                # feed the freeze counter. Force
                 # ownership_violation (no foreign body details are read/leaked);
                 # one structured audit line via the existing pre-Epoptis funnel
                 # (ownership_violation is task-terminal → it emits exactly once).
@@ -711,7 +704,7 @@ def _poll_for_write_approval(
                 )
 
             elif resp.status_code == 422:
-                # Request-model validation failure (BL-095 AP-2). Terminal,
+                # Request-model validation failure. Terminal,
                 # correctable by fixing args; not a server error. The decode
                 # funnel maps a bare 422 → invalid_tool_args (an explicit body
                 # failure_class is honored above status).
@@ -737,7 +730,7 @@ def _poll_for_write_approval(
                 ))
 
             elif resp.status_code == 409:
-                # Race-lost / superseded (BL-095 AP-2). Terminal, not a server
+                # Race-lost / superseded. Terminal, not a server
                 # error. Prefer a typed body failure_class if S1 supplied one;
                 # otherwise fail-closed to UNKNOWN (terminal, uncounted) -- there
                 # is no dedicated race-lost FailureClass member.
@@ -792,7 +785,7 @@ def _poll_for_write_approval(
             else:
                 # Any other unexpected status (e.g. a stray 4xx) is TERMINAL,
                 # never the freeze -- the S1_UNAVAILABLE escalation is reachable
-                # only via 5xx (BL-095 AP-2). Not counted.
+                # only via 5xx. Not counted.
                 logger.warning(
                     "Write poll: unexpected HTTP %d after %ds — terminal (not escalated)",
                     resp.status_code, elapsed,
