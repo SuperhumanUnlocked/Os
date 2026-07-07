@@ -22,7 +22,7 @@ BL-096 (merged 2026-07-06, v1.93.0) brought ALL Gepetto production `.py` to Comm
 | Test files (`test_*.py`, `conftest.py`) on the suite path | `.json` (all) | **No comment channel.** Strict JSON (RFC 8259) has no `//`, `/* */`, `#`. What looks like a comment (`"_comment"`, `"__note"`) is a **data key** → String/Data fence. Tree confirms: JSON = registry backups + config, no source-JSON. |
 | Epoptis `.py` (prod + tests) | Spark (`D:\Lab\Spark`) | Second repo, second toolchain (`.sh`/YAML-specs), own smoke — deferred as too costly for this pass. Own BL if pursued. |
 | UI: `EC/ui` JS + CSS | PS1 launchers, workspace docs, `Z_Archiv`, `EC/Tools` (gitignored) | Unchanged from BL-096. |
-| YAML with real `#` comments: `MK/policies` (zones/worker_policy/worker_governance) + `config` | — | YAML **has** a `#` channel → measuring lohnt. Not in `EC/ui` (0 files, verified). |
+| YAML: `MK/policies` — `worker_policy` / `resilience_policy` / `worker_instructions` (3 files) | — | YAML **has** a `#` channel → measuring lohnt. `config/` has ZERO yaml (json/py only); not in `EC/ui` (0). AP-1 IST-corrected: no `zones.yaml`/`worker_governance.yaml` exist (master.md §3 stale → AP-final). |
 
 **JSONC/JSON5 caveat:** only these permit real `//` in JSON-family files (tsconfig/jsconfig/.vscode). None found in first scan; AP-1 confirms read-only with one line. If one exists → editor/build config, trivial yield, treat like UI (measure, then decide). Expectation: empty.
 
@@ -70,7 +70,7 @@ Every batch = ONE Claude Code work order with a **HARD STOP** in the middle:
 - **Phase A (read-only audit):** per file classify every comment block KEEP / CONDENSE (with proposed replacement) / DELETE (≤5-word reason). Grouping allowed for repetitive same-kind verdicts (count + one example); individual rows for judgment-heavy CONDENSEs and all flags. Uncertain or framework-consumed → FLAG, don't classify. Output: per-file summary (raw → projected), verdicts, flags. STOP — architect review, rulings issued.
 - **Phase B (execute):** apply approved verdicts only; locate by content anchor, never Phase-A line numbers; excluded rows/un-ruled flags untouched; then verification + suite gate.
 
-Executor discipline: Plan Mode; branch check before start; resumable at FILE boundaries (never leave a file half-edited); executor NEVER commits — report ends with a ready-to-run git block for the operator. Code-issue findings (bugs, dead code, duplication) RECORDED on the running findings list, never fixed mid-batch — the collector AP triages them (two-phase: investigate + prepared diffs → rulings → apply).
+Executor discipline: Plan Mode; branch check before start; resumable at FILE boundaries (never leave a file half-edited); executor NEVER commits — report ends with a ready-to-run git block for the operator. Code-issue finds (bugs, dead code, duplication) surface as FLAGS in the Phase-A report (audit is read-only, fixes nothing). Disposition is ruled at the HARD STOP: trivial + unambiguous (dead f-string, dead code) → Phase B removes it in a commit SEPARATE from the comment commit (AST-oracle integrity); cross-cutting or decision-open (dup across files, latent bug, doc-vs-code discrepancy, andockt to another BL) → backlog. No running findings list, no separate collector AP — the Phase-A stop IS the disposition point (per-BL decision, deviates from the template's penultimate-collector default).
 
 Work-order template = BL-096 AP-6/AP-7 orders: Goal → IST-first pointer → standing rules → batch fences → Phase A/B → Acceptance (verification + suite command) → context safety → report-back + git block. **≤5 KiB.**
 
@@ -81,10 +81,10 @@ Work-order template = BL-096 AP-6/AP-7 orders: Goal → IST-first pointer → st
   (a) all test files (`test_*.py` + `conftest.py`) on the suite path — ratio + size ranking;
   (b) all Epoptis `.py` (prod AND tests) — same tables; note FastAPI/argparse surfaces + Epoptis' own test/verification story;
   (c) `EC/ui` JS/CSS with a JS-aware counter (`//`, `/* */`, JSDoc) — ratio + size ranking; over-1000 candidates flagged → dock to BL-097;
-  (d) in-scope YAML (`MK/policies` + `config`) — `#`-comment ratio + size; confirm no JSONC files exist.
+  (d) in-scope YAML = the 3 `MK/policies/*.yaml` (`config/` has none) — `#`-comment ratio + size; confirm no JSONC files exist.
   Plus: **JS/CSS oracle + YAML oracle defined and each demonstrated on one file round-trip**, UI smoke checklist drafted, and **collected count pinned** (`--collect-only`). AP-1 report sets the batch plan and corrects the reclaim estimate.
 - **AP-2…N — Batches** (order set by AP-1 measured yield; expected: test files by module first — `file_service` tests are the largest cluster, `test_workspace_root_per_client.py` at ~1000 raw is a threshold callout → report post-pass — then Epoptis, then YAML, then **UI LAST** (highest risk; needs oracle + checklist proven; UI edit is a separate operator go/no-go after AP-1).
-- **AP-final — Findings collector + close:** triage findings (two-phase), live smoke (full Gepetto restart + health checks + one governed read via MCP + UI checklist), BacklogMaster/master.md updates (BL-097 dock-ins, baseline confirmation, Last Completed), `--no-ff` merge + tag.
+- **AP-final — Close:** live smoke (full Gepetto restart + health checks + one governed read via MCP + one live Epoptis CLI run (`preflight`/`runner`) + UI checklist), BacklogMaster/master.md updates (BL-097 dock-ins, master.md §3 YAML-filename correction, baseline confirmation, Last Completed), `--no-ff` merge + tag. No findings triage here — dispositions were decided at each AP's stop.
 
 ## 6. Expectation Management (calibrated from BL-096)
 
