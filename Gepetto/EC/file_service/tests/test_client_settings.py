@@ -68,7 +68,6 @@ def ws(tmp_path):
     config_dir = workspace / "config"
     config_dir.mkdir()
 
-    # service.yaml
     svc = {
         "service": {"name": "Test", "version": "1.0.0"},
         "sessions": {"timeout_minutes": 240},
@@ -78,7 +77,6 @@ def ws(tmp_path):
     }
     (config_dir / "service.yaml").write_text(yaml.dump(svc))
 
-    # Build ephemeral governance.db with three slot activations.
     governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
@@ -123,7 +121,6 @@ def ws(tmp_path):
 
 @pytest.fixture
 def svc(ws):
-    """Create AccessService with test config + governance.db."""
     return AccessService(
         config_dir=str(ws["config_dir"]),
         mk_db_path=ws["governance_db"],
@@ -132,7 +129,7 @@ def svc(ws):
 
 @pytest.fixture
 def gov_tooling(ws):
-    """GovernanceTooling bound to the test governance.db (toggle approval flags at runtime)."""
+    """Toggle approval flags at runtime against the test governance.db."""
     return GovernanceTooling(ws["governance_db"])
 
 
@@ -182,11 +179,8 @@ class TestCheckAccessStep4:
 
     def test_runtime_toggle(self, svc, gov_tooling):
         """Toggling setting at runtime affects next check_access call."""
-        # Start: confirm_client (internal_3) write -> pending
         assert svc.check_access("internal_3", "write", "test.txt").status == "pending_confirmation"
-        # Toggle to auto via GovernanceTooling
         gov_tooling.set_approval("internal_3", write=True, actor="test")
-        # Now: auto
         assert svc.check_access("internal_3", "write", "test.txt").status == "allow"
 
 
@@ -236,7 +230,7 @@ class TestDualPathWriteEndpoints:
         from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from fastapi.testclient import TestClient
 
-        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        # resolver reads IP bindings from governance.db, not service.yaml.
         seed_ip_bindings(
             self.governance_db,
             {"internal_2": ["127.0.0.1"], "internal_3": ["127.0.0.1"]},

@@ -219,7 +219,6 @@ class TestEditValidation:
         assert result['edit_details'][0]['matches_found'] == 3
 
     def test_empty_edits_list(self, mcp_adapter, temp_workspace):
-        """Empty edits list returns error."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_edit("test.txt", [], dry_run=True)

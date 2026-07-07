@@ -52,24 +52,20 @@ def temp_workspace(tmp_path):
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    
-    # Test structure
+
     (workspace / "test.txt").write_text("Line 1\nLine 2\nLine 3\n")
     (workspace / "subdir").mkdir()
-    
-    # Config directory
+
     config_dir = workspace / "config"
     config_dir.mkdir()
-    
-    # Data directory
+
     (workspace / "data").mkdir()
 
     # Prepare access.db schema via persistence framework before any
     # AccessService / MCPAdapter / TestClient instantiates the stores. The
     # M² stores no longer create their schema in _init_db().
     apply_access_migrations(workspace / "data" / "access.db")
-    
-    # service.yaml
+
     service_config = {
         'service': {
             'name': 'Test Access Service',

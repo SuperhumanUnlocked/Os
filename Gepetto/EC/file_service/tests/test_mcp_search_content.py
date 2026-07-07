@@ -93,7 +93,7 @@ class TestMCPSearchContent:
         assert result['files_skipped'] >= 1
 
     def test_search_truncation(self, mcp_adapter, temp_workspace):
-        """max_results limits output and sets truncated flag."""
+        """Sets the truncated flag."""
         content = "\n".join([f"match line {i}" for i in range(50)])
         (temp_workspace['workspace'] / "many.txt").write_text(content)
 

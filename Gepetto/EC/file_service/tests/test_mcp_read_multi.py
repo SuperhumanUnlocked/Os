@@ -74,7 +74,7 @@ class TestMCPReadMulti:
         assert 'resolved_path' not in errors[0]
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
-        """lines parameter caps returned content per file."""
+        """Caps returned content per file."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_read_multi(["test.txt"], lines=1)

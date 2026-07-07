@@ -355,7 +355,7 @@ class TestPendingOperationResultDTO:
         with pytest.raises(ValidationError):
             PendingOperationResultDTO(
                 operation="approve",
-                outcome="banana",  # not in Literal
+                outcome="banana",
                 request_id="r1",
             )
 
@@ -363,7 +363,7 @@ class TestPendingOperationResultDTO:
         """OperationName Literal: arbitrary strings rejected."""
         with pytest.raises(ValidationError):
             PendingOperationResultDTO(
-                operation="frobnicate",  # not in Literal
+                operation="frobnicate",
                 outcome="executed",
                 request_id="r1",
             )

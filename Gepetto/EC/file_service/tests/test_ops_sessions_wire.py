@@ -28,10 +28,6 @@
 """
 HTTP wire-format pin tests for /ops/sessions/* endpoints.
 
-Pins the externally observable response shape across the five endpoints:
-response_model on all five, model_validate inline pattern for
-approve/deny with wire-stable 400, and extra="forbid" body hardening.
-
 Coverage targets per endpoint:
   GET  /ops/sessions/list                  status, sessions, no count
   POST /ops/sessions/revoke                status="ok", revoked:bool
@@ -76,9 +72,6 @@ def app_with_session_request(tmp_path):
     - One PENDING SessionRequest for ``external_1`` (for /requests
       list/approve/deny tests).
     - Ops caller is ``internal_0`` (admin, governance_authorized).
-
-    Returns:
-        tuple: (app, client)
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -169,7 +162,6 @@ logging:
 # ============================================
 
 class TestOpsSessionsList:
-    """Wire-format tests for GET /ops/sessions/list."""
 
     def test_list_happy_returns_success_status_and_sessions(self, app_with_session_request):
         """Wire shape: status='success', sessions:list, NO count field."""
@@ -204,7 +196,6 @@ class TestOpsSessionsList:
 # ============================================
 
 class TestOpsSessionsRevoke:
-    """Wire-format tests for POST /ops/sessions/revoke."""
 
     def test_revoke_happy_returns_ok_status_and_revoked_true(self, app_with_session_request):
         """Wire shape: status='ok' (NOT 'success'), revoked:bool=true."""
@@ -243,7 +234,6 @@ class TestOpsSessionsRevoke:
 # ============================================
 
 class TestOpsSessionsRequestsList:
-    """Wire-format tests for GET /ops/sessions/requests."""
 
     def test_requests_list_returns_count_and_items(self, app_with_session_request):
         """Wire shape: status='success', count:int, requests:list with 6-field items."""
@@ -356,7 +346,6 @@ class TestOpsSessionsRequestsApprove:
 # ============================================
 
 class TestOpsSessionsRequestsDeny:
-    """Wire-format tests for POST /ops/sessions/requests/deny."""
 
     def test_deny_happy_returns_ok_denied_true(self, app_with_session_request):
         """Wire shape: status='ok', denied:bool=true (no request_id echo)."""

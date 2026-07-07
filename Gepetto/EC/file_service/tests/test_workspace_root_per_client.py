@@ -90,11 +90,9 @@ def _write_service_yaml(
     *,
     extra_ip_clients: Optional[Iterable[str]] = None,
 ) -> None:
-    """Write a minimal service.yaml suitable for /ops/* tests.
-
-    extra_ip_clients allows the cross-client isolation test to bind both
-    callers (internal_2 + external_1) to the loopback IP. The default
-    binding mirrors test_ops_authz.py: internal_0/internal_2/external_1.
+    """extra_ip_clients binds extra callers to loopback (cross-client isolation
+    test). Default binding roster: internal_0/internal_2/external_1 (mirrors
+    test_ops_authz.py).
     """
     bindings = ["internal_0", "internal_2", "external_1"]
     if extra_ip_clients:
@@ -135,11 +133,8 @@ def _make_app(
     workspace: Optional[Path] = None,
     extra_ip_clients: Optional[Iterable[str]] = None,
 ) -> Tuple[TestClient, AccessService]:
-    """Build a TestClient + return its AccessService.
-
-    Returning the AccessService lets service-layer tests bypass the HTTP
-    surface and call apply_/preview_workspace_root_change_for_client
-    directly.
+    """Build a TestClient + return its AccessService so service-layer tests can
+    bypass HTTP and call apply_/preview_workspace_root_change_for_client directly.
     """
     if workspace is None:
         workspace = _make_workspace(tmp_path)
@@ -155,13 +150,11 @@ def _make_app(
         extra_ip_clients=extra_ip_clients,
     )
 
-    # BL-088 AP-2a: bootstrap-only base (internal_0) + internal_1/2/3 via
-    # create_client (fixed roster -> deterministic /ops/clients count);
-    # seed_ip_bindings then re-binds them (delete+insert supersedes the dummy).
-    # BL-088 AP-2a: fixed roster covers every slot this file's tests treat as
-    # existing -- internal_1/2/3 (loopback-bound below) plus external_1/external_2
-    # which several tests exercise as valid-but-unoccupied (unoccupied_slot, not
-    # unknown_client). Provisioned via create_client -> seed-independent.
+    # Fixed roster -> deterministic /ops/clients count. Covers every slot
+    # these tests treat as existing: internal_1/2/3 (loopback-bound below) +
+    # external_1/external_2 exercised as valid-but-unoccupied (unoccupied_slot,
+    # not unknown_client). Provisioned via create_client (seed-independent);
+    # seed_ip_bindings below re-binds internal slots (delete+insert).
     governance_db = provision_test_governance_db(
         tmp_path,
         default_workspace_root=workspace,
@@ -237,13 +230,7 @@ class TestStep0PerClientEnforcement:
     """check_access Step 0a/0b: identity + per-client boundary."""
 
     def test_null_workspace_root_denies_with_reason(self, tmp_path):
-        """Bound slot with workspace_root IS NULL → denied/no_workspace_assigned.
-
-        We construct an activation that occupies internal_2 with a
-        display_name + policy_role but explicitly leaves workspace_root
-        untouched, and call _make_app WITHOUT a default — so the bound
-        slot stays at NULL.
-        """
+        """Bound slot with workspace_root IS NULL → denied/no_workspace_assigned."""
         # Custom path: do not use _make_app, because it always passes
         # default_workspace_root. We need a NULL workspace_root here.
         workspace = _make_workspace(tmp_path)
@@ -396,7 +383,6 @@ class TestApplyWorkspaceRootChangeIdempotent:
             [_OCCUPIED_EXTERNAL_AUTHORIZED, _OCCUPIED_LOCAL_AUTHORIZED],
             workspace=workspace,
         )
-        # Seed state for BOTH clients.
         svc.session_store.set("external_1", _make_session("external_1"))
         svc.session_store.set("internal_2", _make_session("internal_2"))
         svc.session_request_store.set(
@@ -923,7 +909,6 @@ class TestApplyWorkspaceRootPathValidation:
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
         )
-        # Seed an active session and a pending session-request.
         svc.session_store.set("external_1", _make_session("external_1"))
         svc.session_request_store.set(
             "external_1", _make_session_request("external_1")
@@ -986,7 +971,6 @@ class TestApplyWorkspaceRootPathValidation:
             new_root=str(transient),
             actor="internal_0",
         )
-        # Delete the transient root on disk.
         transient.rmdir()
         # Re-applying the SAME string must now fail validation.
         with pytest.raises(WorkspaceRootValidationError) as exc_info:

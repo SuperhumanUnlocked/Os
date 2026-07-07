@@ -55,7 +55,6 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
 
 
 def _client_dto(client_id: str = "external_1", bound: bool = True) -> GovernanceClientDTO:
-    """Build a representative GovernanceClientDTO for use in list wrappers."""
     return GovernanceClientDTO(
         client_id=client_id,
         display_name="Claude (MCP)" if bound else None,
@@ -82,7 +81,6 @@ def _result_payload() -> dict:
 
 
 def _preview_dto() -> WorkspaceRootChangePreviewDTO:
-    """Representative preview DTO."""
     return WorkspaceRootChangePreviewDTO(
         current_root="D:\\Lab",
         proposed_root="D:\\Projects\\Gepetto",

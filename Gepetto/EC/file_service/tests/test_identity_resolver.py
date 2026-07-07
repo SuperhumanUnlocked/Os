@@ -26,7 +26,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.EC.file_service.identity_resolver``."""
 from __future__ import annotations
 
 import pytest

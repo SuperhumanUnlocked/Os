@@ -76,9 +76,7 @@ from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActi
 # ============================================
 
 def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
-    """Write a minimal service.yaml suitable for /ops/* tests.
-
-    BL-062 AP-4: the resolver sources IP bindings from governance.db, so
+    """BL-062 AP-4: the resolver sources IP bindings from governance.db, so
     service.yaml no longer carries allowed_ips / ip_client_binding. Only the
     non-auth http fields remain; ops.enabled = True so all routers mount.
     """
@@ -106,9 +104,7 @@ def _make_app(
     tmp_path: Path,
     activations: Iterable[SlotActivation],
 ) -> TestClient:
-    """Build a FastAPI TestClient against an ephemeral AccessService.
-
-    Each call produces a fresh workspace, fresh config, fresh governance.db
+    """Each call produces a fresh workspace, fresh config, fresh governance.db
     and a fresh FastAPI app via the canonical create_app factory. Test
     isolation is per-call. The TestClient presents 127.0.0.1 (not the default
     "testclient" host) so the AP-4 resolver can match an ip_allowlist binding.

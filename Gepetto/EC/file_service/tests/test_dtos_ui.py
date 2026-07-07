@@ -24,8 +24,6 @@
 
 """Contract tests for S1 UI DTOs.
 
-Pins the public shape of each DTO: field presence, type stability,
-computed-field behaviour, and ``json_schema_extra`` examples.
 Drift fails the test rather than silently breaking the UI contract.
 """
 
@@ -43,7 +41,6 @@ from Gepetto.EC.file_service.dtos.ui import (
 
 
 def _examples(dto_cls) -> list[dict]:
-    """Pull the ``json_schema_extra.examples`` list for a DTO class."""
     schema_extra = dto_cls.model_config.get("json_schema_extra", {})
     return schema_extra.get("examples", [])
 
@@ -62,11 +59,9 @@ class TestGovernanceClientDTO:
     }
 
     def test_input_fields_match_contract(self):
-        """Declared input fields match the contract — no drift."""
         assert set(GovernanceClientDTO.model_fields.keys()) == self.EXPECTED_INPUT_FIELDS
 
     def test_field_types(self):
-        """Type annotations match the contract; Optional fields admit None."""
         hints = get_type_hints(GovernanceClientDTO)
         assert hints["client_id"] is str
         assert hints["client_type"] is str
@@ -77,7 +72,6 @@ class TestGovernanceClientDTO:
         assert type(None) in hints["workspace_root"].__args__
 
     def test_minimal_construction(self):
-        """A bound client constructs cleanly."""
         dto = GovernanceClientDTO(
             client_id="external_1",
             display_name="Claude (MCP)",
