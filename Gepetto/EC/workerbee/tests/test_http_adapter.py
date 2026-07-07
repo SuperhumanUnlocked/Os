@@ -69,7 +69,6 @@ def _run_payload(
             },
             "permissions": {
                 "allowed_tools": ["access_list", "access_tree"],
-                "denied_tools": ["access_write"],
             },
             "limits": {
                 "max_turns": 15,

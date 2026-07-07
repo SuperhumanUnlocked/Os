@@ -88,7 +88,6 @@ def _bundle(max_turns: int = 15) -> GovernanceBundle:
         ),
         permissions=Permissions(
             allowed_tools=["access_list", "access_tree"],
-            denied_tools=["access_write"],
         ),
         limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
     )
@@ -494,7 +493,6 @@ def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
         ),
         permissions=Permissions(
             allowed_tools=["access_list", "access_write", "access_edit", "access_delete"],
-            denied_tools=[],
         ),
         limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
     )
@@ -947,7 +945,6 @@ def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> Governan
         permissions=Permissions(
             allowed_tools=["access_list", "access_write", "access_append",
                            "access_edit", "access_delete"],
-            denied_tools=[],
         ),
         limits=Limits(
             max_turns=max_turns,
@@ -985,7 +982,6 @@ def _bundle_with_reads(max_turns: int = 15) -> GovernanceBundle:
         ),
         permissions=Permissions(
             allowed_tools=["access_read_preview", "access_list", "access_search_content"],
-            denied_tools=[],
         ),
         limits=Limits(max_turns=max_turns, max_single_tool_result_chars=12000),
     )

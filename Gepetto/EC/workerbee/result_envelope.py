@@ -309,7 +309,6 @@ class ProfileInfo:
 @dataclass(frozen=True)
 class Permissions:
     allowed_tools: list[str]
-    denied_tools: list[str]
 
 
 @dataclass(frozen=True)

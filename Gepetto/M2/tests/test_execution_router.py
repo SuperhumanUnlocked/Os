@@ -110,7 +110,6 @@ WORKER_POLICY = {
     "tool_permissions": {
         "internal_2": {
             "allowed_tools": ["access_list", "access_tree"],
-            "denied_tools": ["access_write"],
         },
     },
 }

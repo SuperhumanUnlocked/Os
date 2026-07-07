@@ -117,4 +117,3 @@ worker_policy:
         - access_append
         - access_edit
         - access_delete
-      denied_tools: []

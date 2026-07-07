@@ -87,7 +87,6 @@ def _sample_bundle() -> GovernanceBundle:
         profile=_sample_profile(),
         permissions=Permissions(
             allowed_tools=["access_list", "access_tree"],
-            denied_tools=["access_write"],
         ),
         limits=Limits(max_turns=15, max_single_tool_result_chars=12000),
     )
@@ -386,7 +385,6 @@ class TestGovernanceBundle:
         bundle = _sample_bundle()
         assert bundle.profile.model_id == "nvidia/Qwen3-8B-FP4"
         assert "access_list" in bundle.permissions.allowed_tools
-        assert "access_write" in bundle.permissions.denied_tools
         assert bundle.limits.max_turns == 15
         assert bundle.limits.max_single_tool_result_chars == 12000
 
