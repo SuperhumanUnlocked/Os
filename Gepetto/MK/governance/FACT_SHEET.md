@@ -74,7 +74,6 @@ Topology is **dynamic** (BL-062 AP-3): clients are validated by `identity.valida
 | `allow_full_file` | bool | output limit |
 | `read_auto_approve` | bool | confirmation flag |
 | `write_auto_approve` | bool | confirmation flag |
-| `ollama_authorized` | bool | authz flag |
 | `worker_authorized` | bool | authz flag |
 | `governance_authorized` | bool | authz flag |
 | `registry_authorized` | bool | authz flag |
@@ -122,7 +121,7 @@ Constraints:
 - `set_workspace_root(slot, None, ...)` clears the boundary; empty/whitespace string → `ValueError`.
 - `set_approval` requires at least one of `read`/`write` non-None.
 - `set_limits` requires at least one of three kwargs non-None; negative `max_lines`/`max_bytes` → `ValueError`.
-- `set_authz_flag` flag must be one of `ollama_authorized`, `worker_authorized`, `governance_authorized`, `registry_authorized`.
+- `set_authz_flag` flag must be one of `worker_authorized`, `governance_authorized`, `registry_authorized`.
 - `clear_slot` resets occupant data to seed defaults; preserves structural columns (`client_type`, `visible_in_ui`, authz flags). `internal_0` is rejected.
 - Every setter records `updated_at = datetime('now')` and `updated_by = actor` atomically.
 
@@ -143,7 +142,7 @@ python -m Gepetto.MK.governance client clear        <slot>  [--actor NAME]
 python -m Gepetto.MK.governance inspect-schema      [--table NAME]
 ```
 
-`set-authz` accepts short flag names: `ollama`, `worker`, `governance`, `registry`. Mapped to DB column names internally.
+`set-authz` accepts short flag names: `worker`, `governance`, `registry`. Mapped to DB column names internally.
 
 Global `--db-path PATH` override (default: `<module>/data/governance.db`).
 

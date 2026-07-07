@@ -41,8 +41,8 @@ Design decisions (mirrored from ``persistence/cli.py`` unless noted):
     on every write.
   - ``client list`` defaults to ALL 7 slots (operator-facing, not
     UI-projection); ``--visible-only`` filters to ``visible_in_ui = 1``.
-  - ``client set-authz`` accepts short flag names (``ollama``,
-    ``worker``, ``governance``, ``registry``) mapped to the DB column
+  - ``client set-authz`` accepts short flag names (``worker``,
+    ``governance``, ``registry``) mapped to the DB column
     names internally. The tooling-layer whitelist still governs which
     column names are SQL-safe.
   - ``set-name`` accepts a positional value or ``--clear`` (mutually
@@ -84,7 +84,7 @@ _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
 # ==========================================================================
 
 
-# Operator-facing short names for the four authz flags. The tooling
+# Operator-facing short names for the authz flags. The tooling
 # layer enforces the canonical column-name whitelist; this mapping
 # translates CLI ergonomics to the DB schema.
 _AUTHZ_SHORT: dict[str, str] = {
@@ -620,7 +620,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "set-authz",
         help="Set one authz flag.",
         description=(
-            "Set one of the four authz flags. Short names are mapped to "
+            "Set one authz flag. Short names are mapped to "
             "DB column names internally."
         ),
     )
