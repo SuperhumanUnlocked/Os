@@ -160,8 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-087 merged 2026-07-06).
-**Next:** open (operator-defined).
+**Active WP:** none (BL-096 merged 2026-07-06, v1.93.0).
+**Next:** **BL-093** (denied_tools enforce-or-retire — governance decision, Triangle-Pflicht; now carries TWO instances of "documented control without effect": denied_tools + the ollama-authz flag docked from BL-096). Then **BL-095** (governance approval concurrency — workaround is sequential-only operation; priority rises as two-team parallel work becomes routine).
 
 ### Last Completed (3)
 
