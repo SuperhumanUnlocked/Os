@@ -71,10 +71,6 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Code-level base maps (governed override/extension via worker_policy.yaml)
-# ============================================================================
-
 # The denied-branch reason base map (_REASON_MAP) is imported above from the
 # file_service contract -- one source shared with the M2 OperationRouter
 # producer (BL-075 Addendum C); BL-076 relocates the taxonomy to a neutral home.
@@ -102,11 +98,6 @@ _FAILURE_CLASS_MAP: dict[str, str] = {
 _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureClass)
 
 
-# ============================================================================
-# Decoded result
-# ============================================================================
-
-
 @dataclass(frozen=True)
 class DecodedFailure:
     """Typed result of decoding an S1 tool-failure response. outcome and
@@ -129,11 +120,6 @@ class DecodedFailure:
     remediation: str | None
     classification: str
     detail: str | None = None
-
-
-# ============================================================================
-# Pure decode
-# ============================================================================
 
 
 def _failure_class_from_reason(
@@ -267,11 +253,6 @@ def decoded_from_class(failure_class: str) -> DecodedFailure:
         # named failure_class.
         classification=_classification_for_wire(None, fc),
     )
-
-
-# ============================================================================
-# Pre-Epoptis audit (separate side-effect)
-# ============================================================================
 
 
 def maybe_emit_pre_epoptis_audit(

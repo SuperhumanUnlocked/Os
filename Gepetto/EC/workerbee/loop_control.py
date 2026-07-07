@@ -73,11 +73,6 @@ from Gepetto.EC.workerbee.result_envelope import (
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Budget taxonomy (structural — reset semantics live here, not in governance)
-# ============================================================================
-
-
 class BudgetKind(str, Enum):
     """Which counter a failure_class is charged against. The reset rule is a
     fixed property of the kind, never a YAML field:
@@ -115,11 +110,6 @@ class LoopControlDecision:
 
 
 _NO_ABORT = LoopControlDecision(should_abort=False)
-
-
-# ============================================================================
-# Policy parsing + validation (strict at load)
-# ============================================================================
 
 
 def _parse_and_validate(raw: dict) -> dict[str, FailureClassAction]:
@@ -165,11 +155,6 @@ def _parse_and_validate(raw: dict) -> dict[str, FailureClassAction]:
             f"failure_class_actions is incomplete; missing non-task classes: {missing}"
         )
     return actions
-
-
-# ============================================================================
-# Loop Control State
-# ============================================================================
 
 
 class LoopControlState:

@@ -31,21 +31,13 @@
 """
 S5 Worker Bee HTTP Adapter
 
-Port 8300 | Internal service (not Caddy-exposed)
+Port 8300 | Internal service (not Caddy-exposed).
+  POST /run    — execute a worker task (from M2)
+  GET  /health — health check
+  Start: python -m Gepetto.EC.workerbee.http_adapter
 
-Endpoints:
-  POST /run     — Execute a worker task (from M2 via HTTP)
-  GET  /health  — Health check
-
-Start:
-  python -m Gepetto.EC.workerbee.http_adapter
-
-Design:
-  - FastAPI + asynccontextmanager lifespan (matches S1 pattern)
-  - Execution profiles loaded at startup via app.state
-  - Synchronous worker execution (Phase 3). Async deferred to Phase 3.x.
-  - S1 and vLLM base URLs configurable via config/runtime.json
-  - llm_endpoint from M2 overrides vllm_base_url per-request
+Synchronous worker execution (Phase 3; async deferred). S1/vLLM base URLs come
+from config/runtime.json; llm_endpoint from M2 overrides vllm_base_url per-request.
 """
 
 from __future__ import annotations
@@ -84,10 +76,6 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Configuration defaults
-# ============================================================================
-
 DEFAULT_S1_URL = "http://127.0.0.1:8100"
 DEFAULT_VLLM_URL = "http://127.0.0.1:8001/v1"
 DEFAULT_PORT = 8300
@@ -95,7 +83,6 @@ DEFAULT_HOST = "127.0.0.1"
 
 
 def _load_urls_from_config() -> tuple[str, str]:
-    """Load S1 and vLLM URLs from runtime.json if available."""
     s1_url = DEFAULT_S1_URL
     vllm_url = DEFAULT_VLLM_URL
     try:
@@ -115,11 +102,6 @@ def _load_urls_from_config() -> tuple[str, str]:
     except Exception as e:
         logger.warning("Could not load runtime.json, using defaults: %s", e)
     return s1_url, vllm_url
-
-
-# ============================================================================
-# Pydantic Models (API contract)
-# ============================================================================
 
 
 class ProfileInfoModel(BaseModel):
@@ -180,13 +162,7 @@ class RunRequest(BaseModel):
     )
 
 
-# ============================================================================
-# Conversion: Pydantic → frozen dataclasses
-# ============================================================================
-
-
 def _to_domain(req: RunRequest) -> WorkerTaskRequest:
-    """Convert Pydantic RunRequest to frozen domain WorkerTaskRequest."""
     bundle = GovernanceBundle(
         profile=ProfileInfo(
             model_display_name=req.governance_bundle.profile.model_display_name,
@@ -230,18 +206,11 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
 
 
 def _result_to_dict(result) -> dict[str, Any]:
-    """Convert frozen WorkerResult to JSON-serializable dict."""
     return dataclasses.asdict(result)
-
-
-# ============================================================================
-# FastAPI App
-# ============================================================================
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load execution profiles + config at startup."""
     logger.info("S5 Worker Bee starting...")
     try:
         app.state.execution_profiles = load_execution_profiles()
@@ -273,28 +242,16 @@ app = FastAPI(
 )
 
 
-# ============================================================================
-# Endpoints
-# ============================================================================
-
-
 @app.get("/health")
 async def health():
-    """Health check. Returns profile count for monitoring."""
     profile_count = len(getattr(app.state, "execution_profiles", {}))
     return {"status": "healthy", "profiles_loaded": profile_count}
 
 
 @app.post("/run")
 async def run_task(req: RunRequest):
-    """
-    Execute a worker task. Synchronous in Phase 3.
-
-    Receives full governance bundle inline (AD-3.6).
-    Optional llm_endpoint overrides startup vLLM URL.
-    Returns WorkerResult as JSON.
-    """
-    # Per-request vLLM URL override
+    """Execute a worker task: governance bundle inline (AD-3.6); llm_endpoint
+    overrides startup vLLM URL."""
     effective_vllm_url = req.llm_endpoint or app.state.vllm_base_url
     if req.llm_endpoint:
         logger.info(
@@ -337,10 +294,6 @@ async def run_task(req: RunRequest):
     )
     return JSONResponse(content=result_dict)
 
-
-# ============================================================================
-# Main
-# ============================================================================
 
 if __name__ == "__main__":
     uvicorn.run(
