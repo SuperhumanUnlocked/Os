@@ -27,23 +27,20 @@
 Access Service Path Resolver
 
 The single place that turns a per-client boundary plus a requested path into a
-trustworthy containment verdict. It answers exactly one question:
+trustworthy containment verdict: "does the requested path resolve to a location
+contained within this client root, and what is it (absolute + canonical
+relative)?"
 
-    "Does the requested path resolve to a location contained within this
-     client root, and what is it (absolute + canonical relative)?"
-
-Responsibility boundary (this is the whole reason the module exists):
-- Boundary validity (the root itself) -> here. A resolver that "succeeds"
-  against a missing/non-directory root would return containment for a boundary
-  that does not exist (false-valid); we fail fast with a typed code instead.
-- Containment (does the resolved path stay inside the root) -> here. This is
-  the single security verdict; it covers '..'-traversal, absolute escape, and
-  symlink escape (resolve() follows the link before we check).
-- Target existence (does the file exist) -> NOT here. That belongs to the
-  operation (file_ops), per-operation (read must exist, write-new must not).
-- Request shape (was the input absolute or relative) -> NOT here. That is
-  derivable from the raw input by whoever holds it (check_access) and is not a
-  product of resolution.
+Responsibility boundary (the whole reason the module exists):
+- Boundary validity (the root itself) -> here. Fail fast with a typed code
+  rather than return containment for a boundary that does not exist.
+- Containment (does the resolved path stay inside the root) -> here. The single
+  security verdict; covers '..'-traversal, absolute escape, and symlink escape
+  (resolve() follows the link before we check).
+- Target existence -> NOT here. Belongs to the operation (file_ops),
+  per-operation (read must exist, write-new must not).
+- Request shape (absolute vs relative input) -> NOT here. Derivable from the
+  raw input by whoever holds it (check_access), not a product of resolution.
 
 resolve() returns a value (ResolvedPath | PathResolutionError); it never raises
 for a boundary failure. The leaf is governance-free and isolated-testable.
@@ -103,7 +100,6 @@ def resolve(
     still resolves symbolically -- a symlink whose target lies outside the root
     is still caught, even when that target does not exist.
     """
-    # --- 1. Boundary validity (the root IS the boundary).
     if client_root is None or str(client_root) == "":
         return PathResolutionError(
             "root_missing", requested_path, None,
@@ -179,7 +175,7 @@ def resolve(
             resolved=full_resolved,
         )
 
-    # --- 4. Success. Canonical forward-slash relative (stable output contract).
+    # Canonical forward-slash relative (stable output contract).
     canonical_relative = str(relative).replace("\\", "/")
     return ResolvedPath(
         absolute=full_resolved,

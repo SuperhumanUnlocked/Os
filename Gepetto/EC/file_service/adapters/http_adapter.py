@@ -43,14 +43,11 @@ import uvicorn
 import uuid
 from pathlib import Path
 
-# Same-domain imports: EC/file_service
 from ..access_service import AccessService
 from ..identity_resolver import ip_allowlisted
 
-# Cross-domain import: M2 routing node
 from Gepetto.M2.flow.operation_router import OperationRouter
 
-# Local adapter imports
 from .http_deps import get_config
 # Note: check_actor_non_identity is imported directly by the M2/flow
 # router that needs it; http_adapter does not call it.
@@ -60,12 +57,8 @@ from .http_endpoints_ops_pending import router as ops_pending_router
 from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
-# Lifespan (Config via app.state).
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize service on startup, cleanup on shutdown."""
-    # Startup
     config_path = Path(__file__).parent.parent / "config"
     app.state.access_service = AccessService(
         config_path,
@@ -95,8 +88,7 @@ async def lifespan(app: FastAPI):
     _register_ops_routes(app)
     
     yield
-    
-    # Shutdown
+
     print("HTTP Adapter shutting down...")
 
 
@@ -106,32 +98,18 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Include Routers.
-
-# FileOps router (/access_*)
 app.include_router(fileops_router)
-
-# Ops Pending router (/ops/pending/*)
 app.include_router(ops_pending_router)
-
-# Ops Sessions router (/ops/sessions/*)
 app.include_router(ops_sessions_router)
-
-# Ops Clients router (/ops/clients/*)
 app.include_router(ops_clients_router)
 
-# Middleware.
 
 @app.middleware("http")
 async def ip_allowlist_middleware(request: Request, call_next):
-    """Layer 1: coarse IP pre-filter sourced from client_bindings (BL-062 AP-4).
-
-    Blocks any IP not bound to some active client (exact or CIDR match) before
-    it reaches a handler; Layer 2 (resolve_identity) then checks the claimed
-    client_id precisely. Per-request, no cache (§4). Uses request.client.host
-    (direct LAN, no proxy); add X-Forwarded-For handling if a proxy is added.
+    """Layer 1: coarse IP pre-filter from client_bindings; Layer 2
+    (resolve_identity) then checks the claimed client_id precisely. No cache.
+    Uses request.client.host (direct LAN); add X-Forwarded-For if a proxy is added.
     """
-    # Health endpoint always allowed (for monitoring)
     if request.url.path == "/health":
         return await call_next(request)
 
@@ -147,7 +125,6 @@ async def ip_allowlist_middleware(request: Request, call_next):
             }
         )
 
-    # Store client_ip for later use
     request.state.client_ip = client_ip
     return await call_next(request)
 
@@ -161,16 +138,12 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
-# Endpoints: Health & Config.
-
 @app.get("/health")
 async def health(
     request: Request,
     config: dict = Depends(get_config)
 ):
-    """Health check with config sanity info."""
-    # AP-4: the IP allowlist is sourced from governance.db client_bindings,
-    # not service.yaml. Count the active ip_allowlist bindings for sanity.
+    # Allowlist is governance.db client_bindings, not service.yaml.
     mk_store = request.app.state.access_service.mk_store
     ip_allowlist_count = sum(
         1 for b in mk_store.list_all_active_bindings()
@@ -186,8 +159,6 @@ async def health(
 
 
 
-# Ops Routes Registration.
-
 def _register_ops_routes(app_instance: FastAPI):
     """Emit the startup ENABLED/DISABLED log line for Ops endpoints."""
     config = app_instance.state.config
@@ -199,8 +170,6 @@ def _register_ops_routes(app_instance: FastAPI):
     
     print("  Ops endpoints: ENABLED")
 
-
-# Factory for Testing.
 
 def create_app(
     config_dir: Path = None,
@@ -216,7 +185,6 @@ def create_app(
     State is set synchronously (not in lifespan) so middleware can access
     app.state immediately.
     """
-    # Determine config path
     if config_dir:
         actual_config_path = Path(config_dir)
     else:
@@ -246,9 +214,7 @@ def create_app(
         write_executor=_svc.write_executor,
     )
     
-    # Register middleware (same logic as global app). Layer 1 sources the
-    # IP allowlist from governance.db client_bindings (BL-062 AP-4), not
-    # service.yaml -- coarse pre-filter, no cache.
+    # Same middleware as global app (Layer 1 allowlist from governance.db, no cache).
     @new_app.middleware("http")
     async def _ip_allowlist(request: Request, call_next):
         if request.url.path == "/health":
@@ -270,12 +236,9 @@ def create_app(
         response.headers["X-Request-ID"] = request.state.request_id
         return response
     
-    # Register endpoints
     new_app.get("/health")(health)
-    # Include routers (same as global app)
     new_app.include_router(fileops_router)
-    
-    # Register Ops routes conditionally
+
     ops_enabled = new_app.state.config.get('http', {}).get('ops', {}).get('enabled', False)
     if ops_enabled:
         new_app.include_router(ops_pending_router)
@@ -286,21 +249,16 @@ def create_app(
     return new_app
 
 
-# Main.
-
 def main():
-    """Run HTTP adapter as standalone process."""
     import yaml
-    
-    # Load config to get host/port
+
     config_path = Path(__file__).parent.parent / "config" / "service.yaml"
     with open(config_path) as f:
         config = yaml.safe_load(f)
     
     host = config["http"]["host"]
     port = config["http"]["port"]
-    
-    # Run with uvicorn (direct app object for script execution)
+
     uvicorn.run(
         app,
         host=host,

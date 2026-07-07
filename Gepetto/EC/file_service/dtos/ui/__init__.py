@@ -23,8 +23,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""UI-facing DTOs for S1 Access Service."""
-
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,
     WorkspaceRootChangePreviewDTO,

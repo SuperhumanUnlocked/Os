@@ -28,7 +28,6 @@ from fastapi import Request
 
 
 def get_config(request: Request):
-    """Config dict from app.state."""
     return request.app.state.config
 
 

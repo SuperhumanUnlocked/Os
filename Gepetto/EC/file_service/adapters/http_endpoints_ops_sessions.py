@@ -29,14 +29,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
-# Cross-domain imports: shared HTTP infrastructure from EC/file_service
 from Gepetto.EC.file_service.adapters.http_common import (
     extract_and_validate_ops_client,
     extract_and_validate_worker_self,
     routed_poll_to_http,
 )
 
-# Typed response/request DTOs for /ops/sessions/* surface.
 from Gepetto.EC.file_service.dtos.ui.sessions import (
     ActiveSessionDTO,
     SessionRequestActionRequest,
@@ -49,35 +47,19 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
 )
 
 
-# ============================================
-# Router Setup
-# ============================================
-
 router = APIRouter(prefix="/ops/sessions")
 
 
-# ============================================
-# Request Models
-# ============================================
-
 class RevokeSessionRequest(BaseModel):
-    """Request body for /ops/sessions/revoke"""
     client_id: str
 
 
-# ============================================
-# Session Management Endpoints
-# ============================================
-
 @router.get("/list", response_model=SessionsListResponse)
 async def get_sessions_list(request: Request):
-    """List all active sessions (read-only)."""
-    # Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
     
-    # Get active sessions
     svc = request.app.state.access_service
     sessions = svc.session_manager.list_active_sessions()
     # session_manager.list_active_sessions() returns list[Dict] (already
@@ -94,12 +76,10 @@ async def get_sessions_list(request: Request):
 @router.post("/revoke", response_model=SessionRevokeResponse)
 async def revoke_session(req: RevokeSessionRequest, request: Request):
     """Revoke a client's session — idempotent (revoked=false if none existed)."""
-    # Extract & validate client_id (the one performing the action)
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
-    
-    # Revoke session (idempotent)
+
     svc = request.app.state.access_service
     revoked = svc.session_manager.terminate_session(req.client_id)
     
@@ -109,19 +89,12 @@ async def revoke_session(req: RevokeSessionRequest, request: Request):
     )
 
 
-# ============================================
-# Session Request Endpoints
-# ============================================
-
 @router.get("/requests", response_model=SessionRequestsListResponse)
 async def list_session_requests(request: Request):
-    """List pending session requests."""
-    # Extract & validate client_id
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
-    
-    # Get pending requests
+
     svc = request.app.state.access_service
     requests = svc.session_request_store.list_pending()
     items = [SessionRequestDTO(**r.to_dict()) for r in requests]
@@ -142,12 +115,10 @@ async def approve_session_request(req: dict, request: Request):
     extra="forbid" turns unknown fields into 400. Endpoint-specific: 404 if
     the request is not found.
     """
-    # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
-    
-    # model_validate inline; wire-stable 400 on missing/invalid/extra fields.
+
     try:
         body = SessionRequestActionRequest.model_validate(req)
     except ValidationError:
@@ -157,8 +128,7 @@ async def approve_session_request(req: dict, request: Request):
             status_code=400
         )
     target_client_id = body.target_client_id
-    
-    # Approve request (removes from store)
+
     svc = request.app.state.access_service
     session_req = svc.session_request_store.approve(target_client_id)
     
@@ -169,7 +139,6 @@ async def approve_session_request(req: dict, request: Request):
             status_code=404
         )
     
-    # Create ACTIVE session (with root_revision)
     current_revision = svc.session_store.get_current_root_revision()
     session_id = svc.session_manager.create_session(target_client_id, current_revision)
     session = svc.session_manager.store.get(target_client_id)
@@ -191,12 +160,10 @@ async def deny_session_request(req: dict, request: Request):
     SessionRequestActionRequest's extra="forbid" turns unknown fields into
     400.
     """
-    # Extract & validate calling client
     calling_client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
-    
-    # model_validate inline; wire-stable 400.
+
     try:
         body = SessionRequestActionRequest.model_validate(req)
     except ValidationError:
@@ -206,8 +173,7 @@ async def deny_session_request(req: dict, request: Request):
             status_code=400
         )
     target_client_id = body.target_client_id
-    
-    # Deny request (removes from store)
+
     svc = request.app.state.access_service
     denied = svc.session_request_store.deny(target_client_id)
     
@@ -216,10 +182,6 @@ async def deny_session_request(req: dict, request: Request):
         denied=denied,
     )
 
-
-# ============================================
-# Worker-Self Read-Session Poll
-# ============================================
 
 @router.get("/self/poll")
 async def poll_own_session(request: Request):

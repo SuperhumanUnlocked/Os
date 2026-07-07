@@ -50,26 +50,23 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Optional, Literal, Any
 from dataclasses import dataclass
 
-# Cross-domain imports: M2 components (Governance)
 from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 
-# Cross-domain imports: EC contracts (governance value vocabulary, BL-086 leaf)
 from Gepetto.EC.contracts.governance_vocab import (
     ApprovalMode,
     ApprovalOutcome,
     RequestedPathKind,
 )
 
-# Cross-domain imports: MK governance (read-only)
+# MK governance: read-only.
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.cli import make_auto_snapshot_hook
 
-# Same-domain imports: EC/file_service components (S1)
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
 from .pending_maintenance import run_pending_store_maintenance
@@ -195,10 +192,7 @@ def _resolution_error_reason(err: "path_resolver.PathResolutionError") -> str:
 
 
 class AccessService:
-    """
-    Central Access Service orchestrator
-    """
-    
+
     def __init__(
         self,
         config_dir: str = None,
@@ -229,11 +223,8 @@ class AccessService:
         
         self.config_dir = config_dir
         
-        # MK governance DB resolution:
-        # 1. Explicit parameter (tests, DI)
-        # 2. Repo-relative default: <repo>/Gepetto/MK/governance/data/governance.db
-        # No ENV override — the canonical location is fixed by the MK package
-        # layout, identical to EC/registry/data/registry.db.
+        # No ENV override — canonical location fixed by MK package layout,
+        # identical to EC/registry/data/registry.db.
         if mk_db_path:
             self.mk_db_path = Path(mk_db_path)
         else:
@@ -259,13 +250,11 @@ class AccessService:
         data_dir = config_path.parent / "data"
         data_dir.mkdir(exist_ok=True)
         
-        # Initialize components with SQLite
         db_file = data_dir / "access.db"
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
         self.session_manager = SessionManager(self.session_store, session_timeout)
         
-        # Startup cleanup.
         cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
         if cleaned_exec > 0:
             logger.info("Startup: cleaned %s old executed_requests", cleaned_exec)
@@ -293,7 +282,6 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
-        # Initialize confirmation hub (SQLite-backed).
         self.confirmation_hub = ConfirmationHub(
             db_file=db_file,
             payload_dir=payload_dir,
@@ -315,7 +303,6 @@ class AccessService:
             )
     
     def _load_yaml(self, filename: str) -> Dict:
-        """Load YAML configuration file from config_dir."""
         path = os.path.join(self.config_dir, filename)
         with open(path, 'r', encoding='utf-8') as f:
             return yaml.safe_load(f)
@@ -358,11 +345,8 @@ class AccessService:
         if client.display_name is None:
             raise ValueError(f"slot is unoccupied (no display_name): {slot_id}")
 
-        # Eager path validation BEFORE idempotency check and BEFORE
-        # side-effects. An invalid new_root must never be persisted,
-        # even if it equals the current value (idempotency must not
-        # preserve a broken root, e.g. a directory deleted on disk
-        # after initial set).
+        # Validate before the idempotency check and before any side-effect
+        # (idempotency must not preserve a root gone invalid on disk).
         try:
             resolved = Path(new_root).expanduser().resolve(strict=False)
         except OSError as e:
@@ -396,18 +380,14 @@ class AccessService:
                 "correlation_id": correlation_id,
             }
 
-        # 1. Write the new root via the canonical MK schreib-Surface.
         tooling = GovernanceTooling(
             self.mk_db_path,
             snapshot_hook=make_auto_snapshot_hook("governance", self.mk_db_path),
         )
         tooling.set_workspace_root(slot_id, new_root, actor=actor)
 
-        # 2. Reject pending write-confirmation requests for this client.
-        # ``reject_request`` records the rejection in the ConfirmationHub
-        # SQLite-backed pending store and cleans the payload file —
-        # rejection is observable in the ConfirmationHub state, not in a
-        # separate audit sink.
+        # reject_request records the rejection in the Hub's pending store and
+        # cleans the payload — rejection is observable there, no separate audit sink.
         pending = self.confirmation_hub.get_pending_requests(client_id=slot_id)
         pending_writes_rejected = 0
         for req in pending:
@@ -431,9 +411,7 @@ class AccessService:
                     result.resolved_by,
                 )
 
-        # 3. Drop pending read-session-approval requests for this client.
-        # SQLiteSessionRequestStore has no per-record reject API; the
-        # PK is client_id, so delete() is the canonical surface.
+        # No per-record reject API; PK is client_id, so delete() is the surface.
         existing_request = self.session_request_store.get(slot_id)
         if existing_request is not None:
             self.session_request_store.delete(slot_id)
@@ -441,7 +419,6 @@ class AccessService:
         else:
             session_requests_cleared = 0
 
-        # 4. Drop the active session for this client (if any).
         existing_session = self.session_store.get(slot_id)
         if existing_session is not None:
             self.session_store.delete(slot_id)
@@ -492,7 +469,6 @@ class AccessService:
 
         current_root = client.workspace_root
 
-        # Identity case: no change → nothing affected.
         if current_root == proposed_root:
             return WorkspaceRootChangePreviewDTO(
                 current_root=current_root,
@@ -724,7 +700,6 @@ class AccessService:
                     **diagnostics,
                 )
         
-        # For edit/append/delete: require file exists
         if action in ("edit", "append", "delete"):
             if not resolved_path.exists():
                 return AccessDecision(
@@ -830,17 +805,15 @@ class AccessService:
                         "approval_outcome": ApprovalOutcome.PENDING,
                     },
                 )
-            # Refresh session activity
             self.session_manager.refresh_session(client_id)
             # session-hit path — final allow will carry approval_mode=SESSION.
             read_path_taken = ApprovalMode.SESSION
 
         
-        # 3) Per-client governance via MKStore (workspace_root +
-        #    auto-approve flags) is the sole authorization surface. The
-        #    boundary check (Step 0b) and the write/read-auto-approve
-        #    flags below replace the zone-based deny path.
-        
+        # 3) Per-client governance via MKStore (workspace_root + auto-approve
+        #    flags) is the sole authorization surface — the boundary check
+        #    (Step 0b) plus these flags decide.
+
         # 4) Write/Append/Edit/Delete → auto-approve or pending_confirmation
         if REGISTRY[action].category is ActionCategory.WRITE:
             if client.write_auto_approve:
@@ -873,11 +846,6 @@ class AccessService:
                 )
 
         # 5) Read operation allowed
-        #
-        # read_path_taken records whether the read came in via
-        # auto-approve (read_auto_approve=True), via an active session,
-        # or via a non-read action. For non-read actions control would
-        # not reach here — writes return earlier.
         return AccessDecision(
             status="allow",
             client_id=client_id,
@@ -925,7 +893,6 @@ class AccessService:
 
 
 def test_config_loading():
-    """Test configuration loading"""
     print("=== Access Service Config Test ===\n")
     
     try:
@@ -961,7 +928,6 @@ def test_config_loading():
 
 
 if __name__ == "__main__":
-    # Test mode
     if len(sys.argv) > 1 and sys.argv[1] == "--test-config":
         success = test_config_loading()
         sys.exit(0 if success else 1)

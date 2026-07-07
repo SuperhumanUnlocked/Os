@@ -56,15 +56,13 @@ def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[
         request.headers.get("X-Access-Client-Id")
         or request.headers.get("X-Client-Id")
     )
-    
-    # Both present but different = mismatch
+
     if header_client_id and body_client_id and header_client_id != body_client_id:
         return None, {
             "status": "denied",
             "reason": f"Identity mismatch: header='{header_client_id}', body='{body_client_id}'"
         }
-    
-    # Use header if present, else body
+
     client_id = header_client_id or body_client_id
     
     if not client_id:
@@ -80,7 +78,7 @@ def extract_client_id(request: Request, body_client_id: Optional[str]) -> tuple[
 def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict]:
     """Layer 2: resolve client_id against its client_bindings for the request IP.
 
-    BL-062 AP-4: sourced from governance.db (the durable SoT), NOT service.yaml.
+    Sourced from governance.db (the durable SoT), NOT service.yaml.
     Internal clients must present a request IP matching an active ip_allowlist
     binding (exact or CIDR); resolution also rejects unknown/inactive/kind-
     mismatched identities. Fail-closed: any non-RESOLVED outcome is a denial.
@@ -96,7 +94,7 @@ def validate_client_id_for_ip(request: Request, client_id: str) -> Optional[dict
         resolved_from=ResolvedFrom.HEADER_IP,
     )
     if resolution.outcome is Outcome.RESOLVED:
-        return None  # Valid
+        return None
 
     return {
         "status": "denied",
@@ -168,7 +166,7 @@ def _routed_error_to_http(routed, include_audit: bool = False) -> tuple[int, dic
 
     Used by routed_write_to_http (write-error path). Status from
     _ROUTED_ERROR_STATUS (default 500). The body surfaces failure_class +
-    reason; diagnostics are audit surface (AP-7) — flattened only when
+    reason; diagnostics are audit surface — flattened only when
     include_audit is True (HTTP requester body omits them by default).
     edit_validation_failed carries per-edit details in
     diagnostics['edit_details'] (set by the router), surfaced only under audit.
@@ -224,7 +222,7 @@ def routed_write_to_http(
 
     Symmetric to routed_read_to_http. `data`, `request_id` and the functional
     `meta` (request_id/expires_in_minutes/target_pre_hash) are always present;
-    `diagnostics` is audit surface (AP-7) flattened only when include_audit is
+    `diagnostics` is audit surface flattened only when include_audit is
     True. The HTTP requester body omits diagnostics by default (no HTTP debug
     surface).
       - success              → 200, data (+ diagnostics under audit)
@@ -293,26 +291,21 @@ def normalize_path(path: str) -> str:
     form (PurePosixPath).
     """
     from pathlib import PurePosixPath
-    
-    # Check for drive letters (Windows absolute)
+
     if len(path) >= 2 and path[1] == ':':
         raise ValueError(f"Drive letters not allowed: {path}")
-    
-    # Check for absolute path
+
     if path.startswith('/') or path.startswith('\\'):
         raise ValueError(f"Absolute paths not allowed: {path}")
-    
-    # Normalize with PurePosixPath (segment-based)
+
     try:
         normalized = PurePosixPath(path)
     except Exception as e:
         raise ValueError(f"Invalid path: {path} ({e})")
-    
-    # Check for '..' in segments (traversal)
+
     if '..' in normalized.parts:
         raise ValueError(f"Path traversal not allowed: {path}")
-    
-    # Return as string (forward slashes only)
+
     return str(normalized)
 
 
@@ -326,28 +319,23 @@ def extract_and_validate_ops_client(request: Request) -> tuple[Optional[str], Op
     Returns (client_id, None) or (None, JSONResponse).
     """
     from fastapi.responses import JSONResponse
-    
-    # Layer 1: Extract from header only (no body fallback for Ops)
-    # Tolerant to both X-Access-Client-Id (canonical) and X-Client-Id (legacy/UI)
+
     client_id = (
         request.headers.get("X-Access-Client-Id")
         or request.headers.get("X-Client-Id")
     )
-    
+
     if not client_id:
         return None, JSONResponse(
             {"status": "error", "error": "MissingClientId",
              "message": "X-Access-Client-Id header required"},
             status_code=400
         )
-    
-    # Layer 2: Validate IP binding
+
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return None, JSONResponse(error, status_code=403)
-    
-    # Layer 3: Governance authorization.
-    # MKStore is the single source of truth for who may operate /ops/*.
+
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
     
@@ -387,7 +375,6 @@ def extract_and_validate_worker_self_read(
     """
     from fastapi.responses import JSONResponse
 
-    # Layer 1: Header only (no body fallback for Ops)
     client_id = (
         request.headers.get("X-Access-Client-Id")
         or request.headers.get("X-Client-Id")
@@ -400,12 +387,10 @@ def extract_and_validate_worker_self_read(
             status_code=400
         )
 
-    # Layer 2: Validate IP binding
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    # Layer 3: Worker capability. MKStore is the single source of truth.
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
 
@@ -425,7 +410,6 @@ def extract_and_validate_worker_self_read(
             status_code=403
         )
 
-    # Layer 4: Owner-match against the server-persisted owner (Anti-Spoof).
     if owner_client_id is None or owner_client_id != client_id:
         return None, JSONResponse(
             {"status": "denied", "reason": "not_request_owner"},
@@ -451,7 +435,6 @@ def extract_and_validate_worker_self(
     """
     from fastapi.responses import JSONResponse
 
-    # Layer 1: Header only (no body fallback for Ops).
     client_id = (
         request.headers.get("X-Access-Client-Id")
         or request.headers.get("X-Client-Id")
@@ -463,12 +446,10 @@ def extract_and_validate_worker_self(
             status_code=400
         )
 
-    # Layer 2: IP binding.
     error = validate_client_id_for_ip(request, client_id)
     if error:
         return None, JSONResponse(error, status_code=403)
 
-    # Layer 3: Worker capability (MKStore is the single source of truth).
     svc = request.app.state.access_service
     client = svc.mk_store.get_client(client_id)
     if client is None:
@@ -507,5 +488,5 @@ def check_actor_non_identity(
              "reason": "Cannot approve own request (Actor≠Actor invariant)"},
             status_code=403
         )
-    
-    return None  # Invariant holds
+
+    return None

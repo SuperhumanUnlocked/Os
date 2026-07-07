@@ -117,10 +117,7 @@ def truncate_to_bytes_safe(content: str, max_bytes: int) -> tuple[str, bool]:
     if len(encoded) <= max_bytes:
         return content, False
     
-    # Slice to max_bytes
     truncated_bytes = encoded[:max_bytes]
-    
-    # Decode, ignoring partial UTF-8 sequences at the end
     decoded = truncated_bytes.decode('utf-8', errors='ignore')
 
     return decoded, True
@@ -226,8 +223,7 @@ class FileOperations:
         total_lines = len(all_lines)
         content = ''.join(all_lines)
 
-        # Apply byte limit (the only governance cap for whole-file reads;
-        # max_lines is intentionally ignored).
+        # byte cap only; max_lines ignored
         truncated_by_bytes = False
         effective = effective_byte_cap(limits)
         if len(content.encode('utf-8')) > effective:
@@ -311,34 +307,28 @@ class FileOperations:
         if not abs_path.is_file():
             raise ValueError(f"Not a file: {rel_path}")
         
-        # Apply limit: requested lines vs client max_lines
         if limits.max_lines > 0:
             effective_lines = min(lines, limits.max_lines)
         else:
             effective_lines = lines
-        
-        # Read file
+
         with open(abs_path, 'r', encoding='utf-8') as f:
             all_lines = f.readlines()
-        
+
         total_lines = len(all_lines)
-        
-        # Take requested lines
+
         selected_lines = all_lines[:effective_lines]
         content = ''.join(selected_lines)
-        
-        # Apply byte limit
+
         truncated_by_bytes = False
         effective = effective_byte_cap(limits)
         if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
                 content, effective
             )
-        
-        # Determine if truncated
+
         truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
-        
-        # Generate truncation marker
+
         truncation_marker = None
         if truncated:
             remaining = total_lines - len(selected_lines)
@@ -371,34 +361,28 @@ class FileOperations:
         if not abs_path.is_file():
             raise ValueError(f"Not a file: {rel_path}")
         
-        # Apply limit
         if limits.max_lines > 0:
             effective_lines = min(lines, limits.max_lines)
         else:
             effective_lines = lines
-        
-        # Read file
+
         with open(abs_path, 'r', encoding='utf-8') as f:
             all_lines = f.readlines()
-        
+
         total_lines = len(all_lines)
-        
-        # Take last N lines
+
         selected_lines = all_lines[-effective_lines:] if effective_lines > 0 else all_lines
         content = ''.join(selected_lines)
-        
-        # Apply byte limit
+
         truncated_by_bytes = False
         effective = effective_byte_cap(limits)
         if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
                 content, effective
             )
-        
-        # Determine if truncated
+
         truncated = (len(selected_lines) < total_lines) or truncated_by_bytes
-        
-        # Generate truncation marker
+
         truncation_marker = None
         if truncated:
             skipped = total_lines - len(selected_lines)
@@ -443,32 +427,26 @@ class FileOperations:
         
         total_lines = len(all_lines)
         
-        # Convert to 0-based indexing
         start_idx = start - 1
         end_idx = min(end, total_lines)
-        
-        # Apply line limit
+
         requested_lines = end_idx - start_idx
         if limits.max_lines > 0:
             effective_lines = min(requested_lines, limits.max_lines)
             end_idx = start_idx + effective_lines
-        
-        # Extract lines
+
         selected_lines = all_lines[start_idx:end_idx]
         content = ''.join(selected_lines)
-        
-        # Apply byte limit
+
         truncated_by_bytes = False
         effective = effective_byte_cap(limits)
         if len(content.encode('utf-8')) > effective:
             content, truncated_by_bytes = truncate_to_bytes_safe(
                 content, effective
             )
-        
-        # Determine if truncated
+
         truncated = (end_idx < end) or truncated_by_bytes
-        
-        # Generate truncation marker
+
         truncation_marker = None
         if truncated:
             if end_idx < end:
@@ -489,10 +467,7 @@ class FileOperations:
         abs_path = resolved.absolute
         rel_path = resolved.relative
         
-        # Ensure parent directory exists
         abs_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        # Write file
         abs_path.write_text(content, encoding='utf-8')
         
         return {
@@ -549,11 +524,9 @@ class FileOperations:
         internal_limit = max_results + 1
         stop = False
 
-        # Walk directory tree
         for dirpath, dirnames, filenames in os.walk(abs_path):
             if stop:
                 break
-            # Skip common non-content directories
             dirnames[:] = [
                 d for d in dirnames
                 if d not in ("__pycache__", ".git", "node_modules", "venv")
@@ -563,12 +536,10 @@ class FileOperations:
                 if stop:
                     break
 
-                # Apply file pattern filter
                 file_path = Path(dirpath) / filename
                 if file_pattern != "*" and not file_path.match(file_pattern):
                     continue
 
-                # Skip large files
                 try:
                     if file_path.stat().st_size > max_file_size_bytes:
                         files_skipped += 1
@@ -577,14 +548,12 @@ class FileOperations:
                     files_skipped += 1
                     continue
 
-                # Skip binary files
                 if self._is_binary(file_path):
                     files_skipped += 1
                     continue
 
                 files_searched += 1
 
-                # Search file content
                 try:
                     with file_path.open('r', encoding='utf-8', errors='replace') as f:
                         lines = f.readlines()
@@ -594,7 +563,6 @@ class FileOperations:
 
                 for line_idx, line in enumerate(lines):
                     if query_lower in line.lower():
-                        # Gather context
                         ctx_start = max(0, line_idx - context_lines)
                         ctx_end = min(len(lines), line_idx + context_lines + 1)
 
@@ -694,7 +662,6 @@ class FileOperations:
                     truncated[0] = True
                     break
                 
-                # Skip excluded directories
                 if item.is_dir() and item.name in exclude_patterns:
                     continue
                 
@@ -803,13 +770,11 @@ class FileOperations:
                     entries = list(it)
             except (PermissionError, OSError):
                 return
-            # Determinism: alphabetical within each directory before iterate.
             entries.sort(key=lambda e: e.name)
 
             for entry in entries:
                 if state["stop"]:
                     return
-                # Scan ceiling enforced INSIDE the walk (per entry), hard break.
                 if state["scanned"] >= max_scanned:
                     state["hit_scan"] = True
                     state["stop"] = True
@@ -845,7 +810,6 @@ class FileOperations:
 
         walk(str(abs_path), 0)
 
-        # Single truncated_reason by priority: max_depth > scan_ceiling > max_results.
         if state["hit_depth"]:
             truncated_reason: Optional[str] = "max_depth"
         elif state["hit_scan"]:
@@ -873,8 +837,7 @@ class FileOperations:
         
         if not abs_path.exists():
             raise FileNotFoundError(f"Cannot append to non-existent file: {rel_path}")
-        
-        # Append to file
+
         with abs_path.open('a', encoding='utf-8') as f:
             f.write(content)
         
@@ -899,25 +862,21 @@ class FileOperations:
         EditValidationError (per-edit details: not_found / multiple_matches) or
         ValueError (empty edits / not a file / binary / over size limit).
         """
-        # 0) Input guard
         if not edits:
             raise ValueError("edits list must not be empty")
-        
+
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
-        # 2) File existence
+
         if not abs_path.exists():
             raise FileNotFoundError(f"File not found: {rel_path}")
-        
+
         if not abs_path.is_file():
             raise ValueError(f"Not a file: {rel_path}")
-        
-        # 3) Binary check
+
         if self._is_binary(abs_path):
             raise ValueError(f"Cannot edit binary file: {rel_path}")
-        
-        # 4) Size guard
+
         file_size = abs_path.stat().st_size
         if file_size > self.EDIT_MAX_FILE_SIZE:
             raise ValueError(
@@ -925,10 +884,8 @@ class FileOperations:
                 f"(limit {self.EDIT_MAX_FILE_SIZE} bytes): {rel_path}"
             )
         
-        # 5) Read content
         original = abs_path.read_text(encoding='utf-8')
-        
-        # 6) Validation pass — check ALL edits before applying any
+
         errors = []
         for i, edit in enumerate(edits):
             count = original.count(edit.old_text)
@@ -953,12 +910,11 @@ class FileOperations:
                 details=errors,
             )
         
-        # 7) Apply edits sequentially (all validated, each old_text is unique)
+        # each old_text validated-unique -> replace once
         content = original
         for edit in edits:
             content = content.replace(edit.old_text, edit.new_text, 1)
-        
-        # 8) Generate diff
+
         diff = self._generate_diff(rel_path, original, content)
         
         return {

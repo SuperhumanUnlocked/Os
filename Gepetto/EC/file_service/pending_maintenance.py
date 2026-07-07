@@ -27,12 +27,8 @@ Pending-store startup maintenance.
 
 Workspace-stateless: the functions take a PendingStore and the payload
 directory explicitly, so they carry no workspace_root and no service state.
-
-- reconcile_stale_approved: transition records stuck in 'approved'
-  beyond the grace window to 'failed'.
-- sweep_orphan_payloads: delete payload files with no store row, older
-  than the grace window, under a batched hard timeout.
-- run_pending_store_maintenance: run both passes (startup entry point).
+Two passes (reconcile_stale_approved, sweep_orphan_payloads) run from the
+run_pending_store_maintenance startup entry point.
 """
 
 from __future__ import annotations
@@ -53,15 +49,12 @@ _STALE_APPROVED_GRACE_SECONDS = 300
 # process and are not touched.
 _ORPHAN_PAYLOAD_GRACE_SECONDS = 3600
 
-# Sweep safety limits.
 _ORPHAN_SWEEP_BATCH = 500
 _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
 
 
 def run_pending_store_maintenance(store, payload_dir: Path) -> None:
-    """Startup-maintenance entry point. Runs, in order:
-      1. Stale-approved reconciliation
-      2. Orphan payload sweep
+    """Startup-maintenance entry point (reconcile, then sweep).
 
     Called from AccessService.__init__ only when
     run_startup_maintenance=True (HTTP-adapter deployment).
@@ -73,13 +66,10 @@ def run_pending_store_maintenance(store, payload_dir: Path) -> None:
 def reconcile_stale_approved(store, payload_dir: Path) -> None:
     """Transition stale 'approved' records to 'failed'.
 
-    A record stuck in 'approved' for longer than the grace window
-    likely belongs to a previous service instance that crashed mid-
-    execution. Reconciling it to 'failed' (with a structured error
-    in result_json) keeps the state machine clean and surfaces the
-    record to operator review. Records within the grace window are
-    left alone — they may be in legitimate execution by another
-    running instance.
+    A record stuck in 'approved' past the grace window likely belongs to a
+    previous service instance that crashed mid-execution; reconciling it to
+    'failed' (structured error in result_json) keeps the state machine clean
+    and surfaces it to operator review. (Within-window WHY: see constant.)
     """
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(seconds=_STALE_APPROVED_GRACE_SECONDS)
@@ -87,10 +77,8 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
     approved_records = store.list_by_status("approved")
     reconciled = 0
     for record in approved_records:
-        # resolved_at carries the approve() timestamp (invariant: preserved
-        # across approved → executed/failed). We compare
-        # against resolved_at because that is the moment the record
-        # became 'approved'; created_at would be wrong.
+        # Compare against resolved_at (the approve() timestamp; invariant:
+        # preserved across approved -> executed/failed), not created_at.
         if record.resolved_at is None:
             continue
         try:
@@ -98,14 +86,10 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
         except ValueError:
             continue
         if approved_at >= cutoff:
-            # Within grace window — may be in legitimate execution
             continue
 
-        # Reconcile to 'failed'. mark_failed() handles result_json
-        # serialisation (including "failed_at") via the store's
-        # field-truncation pipeline. failure_class="domain": interrupted
-        # execution is a domain-level incomplete-delivery condition, not a
-        # data-integrity failure.
+        # Reconcile to 'failed'. failure_class="domain": interrupted execution
+        # is a domain-level incomplete-delivery condition, not data-integrity.
         store.mark_failed(
             record.request_id,
             error="execution interrupted by service restart",
@@ -131,10 +115,8 @@ def reconcile_stale_approved(store, payload_dir: Path) -> None:
 def sweep_orphan_payloads(store, payload_dir: Path) -> None:
     """Delete orphan payload files.
 
-    Orphan = payload file in payload_dir without a corresponding
-    pending_writes row, AND older than _ORPHAN_PAYLOAD_GRACE_SECONDS.
-    The grace window prevents accidental deletion of in-flight
-    uploads being written by another process.
+    Orphan = payload file in payload_dir with no pending_writes row AND older
+    than _ORPHAN_PAYLOAD_GRACE_SECONDS (grace window: see constant).
 
     Chunked scan with hard timeout; an incomplete sweep is logged
     but does not block startup. Subsequent restarts continue cleanup.
@@ -142,11 +124,8 @@ def sweep_orphan_payloads(store, payload_dir: Path) -> None:
     if not payload_dir.exists():
         return
 
-    # Build the set of known request_ids from the store. We scan
-    # ALL non-terminal-or-payload-bearing statuses; conservatively
-    # we just enumerate the entire pending_writes table because
-    # payload files are addressed by request_id and any row may
-    # reference one. Cheap at current row counts.
+    # Known request_ids: enumerate the entire pending_writes table (any row
+    # may reference a payload by request_id). Cheap at current row counts.
     known_ids: set[str] = set()
     for status in ("pending", "approved", "executed", "failed",
                    "rejected", "expired"):
@@ -176,7 +155,6 @@ def sweep_orphan_payloads(store, payload_dir: Path) -> None:
             timed_out = True
             break
     else:
-        # Final partial batch
         if batch:
             scanned += len(batch)
             deleted += _sweep_batch(
@@ -198,7 +176,6 @@ def _sweep_batch(
     known_ids: set,
     grace_cutoff_ts: float,
 ) -> int:
-    """Delete orphan files in a single batch. Returns deleted count."""
     deleted = 0
     for entry in batch:
         if not entry.is_file():
@@ -215,7 +192,6 @@ def _sweep_batch(
         except OSError:
             continue
         if mtime > grace_cutoff_ts:
-            # Within grace window — may be in-flight upload
             continue
         try:
             entry.unlink()

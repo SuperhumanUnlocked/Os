@@ -30,7 +30,6 @@ from fastapi.responses import JSONResponse
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
-# Local adapter imports
 from .http_common import (
     extract_client_id,
     validate_client_id_for_ip,
@@ -71,30 +70,30 @@ router = APIRouter()
 # ============================================
 
 class ListRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
 
 class ReadRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
     lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
 
 class ReadRangeRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
     start: int
     end: int
 
 class ReadFileRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
 
 class StatRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
 
 class FindRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str = "."
     pattern: str = "*"
     type: Literal["any", "file", "directory"] = "any"
@@ -103,7 +102,7 @@ class FindRequest(BaseModel):
     )
 
 class WriteRequest(BaseModel):
-    client_id: Optional[str] = None  # Optional, header primary
+    client_id: Optional[str] = None
     path: str
     content: str
 
@@ -153,7 +152,7 @@ class ReadMultiRequest(BaseModel):
         ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
     )
     lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
-    full: bool = False  # whole-file mode (AP-4); ignores `lines`
+    full: bool = False  # whole-file mode; ignores `lines`
 
 
 # ============================================
@@ -166,7 +165,6 @@ async def fs_list(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """List directory contents."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -235,7 +233,6 @@ async def fs_read_preview(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read first N lines of a file."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -258,7 +255,6 @@ async def fs_read_tail(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read last N lines of a file."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -281,7 +277,6 @@ async def fs_read_range(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Read specific line range from a file."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -325,7 +320,6 @@ async def fs_stat(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Path metadata (existence/type/size/mtime) without reading content."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -346,7 +340,6 @@ async def fs_find(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Name/glob file search (iterative, jailed, bounded)."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -376,7 +369,6 @@ async def access_tree(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Recursive directory tree with depth limit."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -405,7 +397,6 @@ async def access_search_content(
     request: Request,
     router = Depends(get_operation_router)
 ):
-    """Search for text within files (grep-like)."""
     client_id, error = extract_client_id(request, req.client_id)
     if error:
         status_code = 403 if error["status"] == "denied" else 400
@@ -453,9 +444,7 @@ async def access_read_multi(
         return JSONResponse(status_code=403, content=error)
 
     if req.full:
-        # Whole-file mode: fail-fast batch pre-flight (BATCH_BYTE_CEILING)
-        # before reading any byte. Atomic whole-call rejection is distinct from
-        # BL-069 per-file relational failures.
+        # Whole-file mode: fail-fast batch ceiling pre-flight before reading any byte.
         pre = router.preflight_whole_read_multi(client_id, req.paths)
         rejection = batch_preflight_body(pre)
         if rejection is not None:
