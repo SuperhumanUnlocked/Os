@@ -35,31 +35,14 @@
 # ---
 
 """
-M2 HTTP Service (AD-3.2, AD-3.5)
+M2 HTTP Service — thin structural router (port 8200).
 
-Port 8200 | Unified Execution Entry Point
-
-Endpoints:
-  POST /execute           — Route to S5 (worker) or S2 (chat)
-  GET  /api/profiles      — Unified profile view
-  GET  /api/worker/models — Worker discovery (capabilities + status)
-  GET  /health            — Health check
-
-Design:
-  - M2 and S5 are separate HTTP services (AD-3.5)
-  - M2 passes governance bundle inline to S5 (AD-3.6)
-  - M2 MUST NOT: parse tasks, inspect tool history, preflight, loop state,
-    import EC.workerbee (AD-3.8)
-  - M2 starts without S5 and reports degraded capability (AD-3.9)
-  - M2 /execute = 3 lookups + 1 forward (thin router)
-  - Dynamic LLM endpoint resolved from Registry per-request, passed to S5
-
-Start:
-  python -m Gepetto.M2.service
-
-Coexistence:
-  M2 also exposes a Python library surface: S1 (file_service) imports
-  ConfirmationHub, SessionManager, and session stores directly.
+Invariants:
+  - M2 MUST NOT parse tasks, inspect tool history, preflight, loop state, or
+    import EC.workerbee (AD-3.8); it routes and validates only.
+  - /execute = 3 lookups + 1 forward; dynamic LLM endpoint resolved from
+    Registry per-request and passed to S5.
+  - M2 starts without S5 and reports degraded capability (AD-3.9).
 """
 
 from __future__ import annotations
@@ -88,10 +71,8 @@ from .flow.execution_router import (
     normalize_s2_response,
 )
 
-# Registry import (AD-3.8 amended — shared infra OK). The registry module
-# is part of the same Python package deployment as M²; a missing module
-# would break imports elsewhere first, so the optional-import pattern
-# from earlier drafts has been removed.
+# Registry import (AD-3.8 amended — shared infra OK). Same package deployment
+# as M²; a missing module breaks imports elsewhere first, so no optional-import.
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.M2.dtos.ui import (
     ExecuteChatResultDTO,
@@ -140,7 +121,7 @@ def load_worker_policy(policies_dir: Path | None = None) -> dict:
 
 
 def load_worker_instructions(policies_dir: Path | None = None) -> dict:
-    """Load worker_instructions.yaml — approved worker instruction bundle (AD-3.10)."""
+    """Load worker_instructions.yaml — approved worker instruction bundle."""
     path = (policies_dir or MK_POLICIES_DIR) / "worker_instructions.yaml"
     if not path.exists():
         logger.warning("worker_instructions.yaml not found: %s", path)
@@ -151,11 +132,7 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
 
 
 def _load_service_urls() -> tuple[str, str, str | None]:
-    """Load S5, S2, and Agent URLs from runtime.json if available.
-
-    Returns:
-        (s5_url, s2_url, agent_url) — agent_url is spark.endpoint or None.
-    """
+    """Load (s5_url, s2_url, agent_url) from runtime.json; agent_url is spark.endpoint or None."""
     s5_url = DEFAULT_S5_URL
     s2_url = DEFAULT_S2_URL
     agent_url = None
@@ -185,16 +162,11 @@ def _load_service_urls() -> tuple[str, str, str | None]:
 
 
 def _get_spark_host() -> str | None:
-    """Get Spark host from ENV or runtime.json.
-
-    Priority: GEPETTO_SPARK_HOST env > runtime.json spark.endpoint > None.
-    Consistent with Phase 2.10 Portability Contract (§5.6 ENV Bridge).
-    """
-    # 1. ENV override (set by Start_Gepetto_Workbench.ps1)
+    """Get Spark host. Priority: GEPETTO_SPARK_HOST env > runtime.json spark.endpoint > None."""
+    # ENV override set by Start_Gepetto_Workbench.ps1
     env_host = os.environ.get("GEPETTO_SPARK_HOST")
     if env_host:
         return env_host
-    # 2. runtime.json fallback
     try:
         config_path = Path(__file__).parent.parent / "config" / "runtime.json"
         if config_path.exists():
@@ -210,22 +182,13 @@ def _get_spark_host() -> str | None:
 
 def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
     """
-    Resolve the LLM endpoint for a RUNNING Heavy on Spark.
+    Resolve the LLM endpoint (with /v1 suffix, OpenAI-compat) for a RUNNING Heavy on Spark.
 
-    The registry permits multiple RUNNING Heavies per device. If several
-    Heavies are RUNNING on `spark`, `get_running_heavy_instance` returns
-    the deterministic first by `runtime_profile_id`. M² is interim
-    single-Heavy routing — per-client routing is a future architectural step.
-
-    Returns the endpoint with /v1 suffix (OpenAI-compat), or None.
-
-    Host substitution (Phase 2.10 Portability): Registry stores Spark-local
-    endpoints (127.0.0.1). Consumers on Windows need the Spark network IP.
-    The host is replaced via GEPETTO_SPARK_HOST or runtime.json spark.endpoint,
-    consistent with S2 runtimes_loader and S5 http_adapter.
-
-    Fire-and-forget semantics: if Registry is unavailable or no running
-    Heavy found, returns None → S5 falls back to its runtime.json default.
+    Multiple RUNNING Heavies are permitted; get_running_heavy_instance returns the
+    deterministic first by runtime_profile_id (M² is interim single-Heavy routing).
+    Host substitution: Registry stores 127.0.0.1; consumers need the Spark network IP,
+    replaced via GEPETTO_SPARK_HOST or runtime.json spark.endpoint.
+    Fire-and-forget: Registry unavailable or no running Heavy → None (S5 uses its default).
     """
     if store is None:
         return None
@@ -233,7 +196,6 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
         running = store.get_running_heavy_instance("spark")
         if running and running.endpoint:
             ep = running.endpoint.rstrip("/")
-            # Host substitution: replace 127.0.0.1 with actual Spark host
             spark_host = _get_spark_host()
             if spark_host:
                 parsed = urlsplit(ep)
@@ -256,12 +218,9 @@ def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
 def _get_fresh_store() -> "RegistryStore | None":
     """Create a fresh RegistryStore for cross-process reads.
 
-    In WAL mode, a long-lived SQLite connection pins a stale read snapshot.
-    S2 writes runtime_status changes that M2 must see on each request.
-    Per-request instantiation guarantees a fresh WAL snapshot every time.
-
-    Returns None if the DB cannot be opened. Caller should use as context
-    manager: with _get_fresh_store() as store:
+    In WAL mode a long-lived SQLite connection pins a stale read snapshot; S2
+    writes runtime_status changes M2 must see, so per-request instantiation
+    guarantees a fresh WAL snapshot. Returns None if the DB cannot be opened.
     """
     try:
         return RegistryStore()
@@ -298,10 +257,8 @@ class ExecuteRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load MK policies + service URLs at startup."""
     logger.info("M2 Service starting...")
 
-    # Load MK policies (M2 reads, MK owns)
     # worker-governance fields are columns on runtime_instances, read at request time.
     app.state.worker_policy = load_worker_policy()
     app.state.worker_instructions = load_worker_instructions()
@@ -316,21 +273,17 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("No worker instructions loaded — S5 will use defaults")
 
-    # Service URLs
     s5_url, s2_url, agent_url = _load_service_urls()
     app.state.s5_base_url = s5_url
     app.state.s2_base_url = s2_url
-    # Agent2 URL for Ollama sync on /api/profiles (IC-5)
+    # Agent URL for live Ollama sync on /api/profiles
     app.state.agent_url = agent_url
     logger.info("S5 URL: %s", s5_url)
     logger.info("S2 URL: %s", s2_url)
     logger.info("Agent URL: %s", agent_url or "(not configured)")
 
-    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1
-    # via `python -m Gepetto.persistence status`. M² does not
-    # duplicate the check — RegistryStore() below will fail with a clear
-    # exception if the DB is missing at runtime.
-    # Validate DB is openable + log worker-eligible inventory
+    # Registry DB existence is preflight-checked by Start_Gepetto_Workbench.ps1;
+    # M² does not duplicate it — RegistryStore() below fails clearly if DB missing.
     try:
         with RegistryStore() as startup_store:
             instances = startup_store.list_instances()
@@ -440,7 +393,7 @@ async def execute(req: ExecuteRequest):
         return ExecuteChatResultDTO.from_normalized(normalized)
 
     # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
-    # --- Step 1: Registry access (fresh connection per request) ---
+    # Registry access: fresh connection per request (WAL snapshot)
     store = _get_fresh_store()
     if store is None:
         return JSONResponse(
@@ -453,7 +406,6 @@ async def execute(req: ExecuteRequest):
         )
 
     with store:
-        # --- Step 2: Instance lookup ---
         # UI always passes model_id; routing on req.runtime+model_id pair.
         if not req.model_id:
             return JSONResponse(
@@ -465,8 +417,7 @@ async def execute(req: ExecuteRequest):
                 ).model_dump(),
             )
 
-        # Sort: running first, then by runtime priority (vllm > trt > sglang),
-        # then alphabetically by runtime_profile_id. Ollama excluded above.
+        # Sort: running-first, then runtime priority, then runtime_profile_id.
         _runtime_priority = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
         instances = sorted(
             store.list_instances_for_model(req.model_id),
@@ -492,8 +443,6 @@ async def execute(req: ExecuteRequest):
             instance.model_id, instance.runtime, correlation_id, req.message[:80],
         )
 
-        # --- Step 3: S0-based routing decision ---
-        # BL-030: async S5 check before sync routing decision
         s5_online = await check_s5_available(app.state.s5_base_url)
         decision = decide_route(
             s0_instance=instance,
@@ -501,10 +450,10 @@ async def execute(req: ExecuteRequest):
             s5_online=s5_online,
         )
 
-        # --- Step 4: Prepare S5 data if needed (still need store for LLM endpoint) ---
+        # Prepare S5 data (store still needed to resolve LLM endpoint)
         llm_endpoint = None
         if decision.target == "s5":
-            # UI max_tokens override (capped at context_limit)
+            # UI max_tokens override, capped at context_limit
             if req.max_tokens and decision.bundle:
                 gov_context = decision.bundle["profile"].get("context_limit", 32768)
                 decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
@@ -609,14 +558,11 @@ def _build_profiles_from_registry(
     s5_online: bool,
 ) -> list[UnifiedProfileDTO]:
     """
-    Build profile DTOs from RuntimeInstance rows (Phase 3.1).
+    Build UnifiedProfileDTOs from RuntimeInstance rows.
 
-    Reads worker-governance fields directly from RuntimeInstance columns.
-    Ollama rows are filtered out here—Ollama profiles are appended live by
-    the caller via Agent shortcut.
-
-    Returns UnifiedProfileDTO instances. The DTO field set
-    is the contract surface for /api/profiles consumers.
+    Reads worker-governance fields directly from RuntimeInstance columns. Ollama
+    rows are filtered out here (appended live by the caller via Agent). The DTO
+    field set is the contract surface for /api/profiles consumers.
     """
     result: list[UnifiedProfileDTO] = []
 
@@ -625,7 +571,6 @@ def _build_profiles_from_registry(
         if inst.runtime == "ollama":
             continue
 
-        # Semantic capabilities derived from worker_capable
         semantic_caps = ["chat", "worker"] if inst.worker_capable else ["chat"]
 
         result.append(UnifiedProfileDTO(
@@ -648,11 +593,10 @@ def _build_profiles_from_registry(
 
 def _build_ollama_profiles(model_names: list[str]) -> list[UnifiedProfileDTO]:
     """
-    Build Ollama profile DTOs from a live model list.
+    Build UnifiedProfileDTOs from a live Ollama model list.
 
-    Ollama is special: discovery happens live via Agent (`/runtime/ollama/models`),
-    no DB persistence, no worker eligibility (Ollama is never a worker target).
-    Returns UnifiedProfileDTO instances.
+    Ollama discovery is live via Agent (`/runtime/ollama/models`): no DB
+    persistence, no worker eligibility (Ollama is never a worker target).
     """
     result: list[UnifiedProfileDTO] = []
     for name in model_names:

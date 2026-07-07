@@ -1,18 +1,3 @@
-# ---
-# file: sqlite_session_store.py
-# version: 1.0.0
-# description: SQLite-based session storage with ACID guarantees
-# author: Claude (6-Eyes Workflow)
-# created: 2025-01-03
-# status: production
-# dependencies:
-#   - sqlite3
-#   - stores/session_store.py
-# interfaces:
-#   provides: [SQLiteSessionStore]
-#   consumes: [SessionStore, SessionData]
-# ---
-
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional, List
@@ -23,11 +8,8 @@ from ._sqlite_conn import connect as _sqlite_connect
 
 class SQLiteSessionStore(SessionStore):
     """
-    SQLite-based session storage with ACID guarantees.
-    
-    Process-safe: SQLite handles multi-process locking
-    Thread-safe: check_same_thread=False for FastAPI
-    Root-safe: Uses revision tracking, not path strings
+    Process-safe (SQLite locking), thread-safe (check_same_thread=False
+    for FastAPI), root-safe (revision tracking, not path strings).
     """
     
     def __init__(self, db_file: Path):
@@ -38,7 +20,6 @@ class SQLiteSessionStore(SessionStore):
         return _sqlite_connect(self.db_file)
     
     def get_current_root_revision(self) -> int:
-        """Get current workspace root revision"""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT value FROM workspace_config WHERE key = 'root_revision'"
@@ -47,12 +28,7 @@ class SQLiteSessionStore(SessionStore):
             return int(row['value']) if row else 0
     
     def increment_root_revision(self) -> int:
-        """
-        Increment root revision (called by apply_workspace_root_change).
-        
-        Returns:
-            New revision number
-        """
+        """Increment root revision (called by apply_workspace_root_change)."""
         with self._connect() as conn:
             current = self.get_current_root_revision()
             new_revision = current + 1
@@ -67,7 +43,6 @@ class SQLiteSessionStore(SessionStore):
             return new_revision
     
     def get(self, client_id: str) -> Optional[SessionData]:
-        """Get session by client_id"""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM sessions WHERE client_id = ?",
@@ -87,7 +62,7 @@ class SQLiteSessionStore(SessionStore):
             )
     
     def set(self, client_id: str, session: SessionData) -> None:
-        """Insert or update session (ATOMIC)"""
+        """Upsert session (atomic)."""
         with self._connect() as conn:
             conn.execute("""
                 INSERT OR REPLACE INTO sessions 
@@ -105,7 +80,7 @@ class SQLiteSessionStore(SessionStore):
             conn.commit()
     
     def delete(self, client_id: str) -> None:
-        """Delete session (ATOMIC)"""
+        """Delete session (atomic)."""
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM sessions WHERE client_id = ?",
@@ -114,19 +89,13 @@ class SQLiteSessionStore(SessionStore):
             conn.commit()
     
     def delete_all_sessions(self) -> int:
-        """
-        Delete ALL sessions (called by apply_workspace_root_change).
-        
-        Returns:
-            Number of sessions deleted
-        """
+        """Delete ALL sessions (called by apply_workspace_root_change)."""
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM sessions")
             conn.commit()
             return cursor.rowcount
     
     def list_active(self) -> List[SessionData]:
-        """Get all active sessions"""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM sessions"
@@ -145,7 +114,6 @@ class SQLiteSessionStore(SessionStore):
             ]
     
     def cleanup_expired(self, current_time: datetime) -> int:
-        """Remove expired sessions"""
         with self._connect() as conn:
             cursor = conn.execute(
                 "DELETE FROM sessions WHERE expires_at < ?",

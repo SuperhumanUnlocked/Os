@@ -20,26 +20,12 @@
 # DependsOn: []
 # ---
 
-"""
-Session Store Interface for Access Service
-
-Purpose: Abstract interface for session storage implementations
-Dependencies: None (pure Python ABC)
-Storage: Interface only - implementations provide storage mechanism
-Error Handling: Implementations must handle storage errors
-
-Note: Persistent session storage is intentionally out of scope for Phase 2.4
-and will be addressed as a dedicated subsystem in a later phase.
-"""
-
 from abc import ABC, abstractmethod
 from typing import Optional, Dict, List
 from datetime import datetime
 
 
 class SessionData:
-    """Session data structure with workspace root revision binding"""
-    
     def __init__(
         self,
         session_id: str,
@@ -57,7 +43,6 @@ class SessionData:
         self.expires_at = expires_at
     
     def to_dict(self) -> Dict:
-        """Convert to dictionary for serialization"""
         return {
             "session_id": self.session_id,
             "client_id": self.client_id,
@@ -69,69 +54,29 @@ class SessionData:
 
 
 class SessionStore(ABC):
-    """
-    Abstract interface for session storage
-    
-    Implementations must provide:
-    - get: Retrieve session by client_id
-    - set: Store or update session
-    - delete: Remove session
-    - list_active: Get all active sessions
-    """
+    """Abstract interface for session storage."""
     
     @abstractmethod
     def get(self, client_id: str) -> Optional[SessionData]:
-        """
-        Retrieve session for client
-        
-        Args:
-            client_id: Client identifier
-            
-        Returns:
-            SessionData if exists, None otherwise
-        """
+        """Retrieve session for client; None if absent."""
         pass
     
     @abstractmethod
     def set(self, client_id: str, session: SessionData) -> None:
-        """
-        Store or update session
-        
-        Args:
-            client_id: Client identifier
-            session: Session data to store
-        """
+        """Store or update session for client."""
         pass
     
     @abstractmethod
     def delete(self, client_id: str) -> None:
-        """
-        Remove session for client
-        
-        Args:
-            client_id: Client identifier
-        """
+        """Remove session for client."""
         pass
     
     @abstractmethod
     def list_active(self) -> List[SessionData]:
-        """
-        Get all active sessions
-        
-        Returns:
-            List of active SessionData objects
-        """
+        """Return all active sessions."""
         pass
     
     @abstractmethod
     def cleanup_expired(self, current_time: datetime) -> int:
-        """
-        Remove expired sessions
-        
-        Args:
-            current_time: Current timestamp for comparison
-            
-        Returns:
-            Number of sessions cleaned up
-        """
+        """Remove sessions expired at current_time; return count."""
         pass

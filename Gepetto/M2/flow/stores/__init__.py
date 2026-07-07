@@ -21,8 +21,6 @@
 # DependsOn: []
 # ---
 
-"""M² Flow Stores — storage contracts and backends for flow-domain state."""
-
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
     DuplicateRequestError,

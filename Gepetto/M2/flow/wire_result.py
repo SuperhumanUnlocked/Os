@@ -81,10 +81,9 @@ class WireResult:
     signals: tuple[Signal, ...] = ()
     diagnostics: dict[str, Any] | None = None
     meta: dict[str, Any] | None = None
-    # Raw legacy/compat failure_class (BL-083 AP-4 Block B). Carried separately
-    # so issue.class can hold the coarse taxonomy value while the flattened
-    # adapter body (surface_projection) keeps emitting the unchanged raw
-    # failure_class. Not part of the structured to_wire() -- consumer-gated.
+    # Raw legacy failure_class, carried separately so issue.class can hold the
+    # coarse taxonomy while surface_projection emits the unchanged raw value.
+    # Not part of the structured to_wire() -- consumer-gated.
     failure_class: str | None = None
 
     def __post_init__(self) -> None:
@@ -92,9 +91,9 @@ class WireResult:
             if self.issue is None:
                 raise ValueError("issue is required for error outcomes")
         elif self.outcome in ("denied", "rejected"):
-            # denied may be groundless at the source (see BL-083); rejected (Hub
-            # operator refusal, BL-083 AP-4) carries a reason-derived issue.
-            # Issue is allowed but not forced for either.
+            # denied may be groundless at the source; rejected (Hub refusal)
+            # carries a reason-derived issue. Issue allowed but not forced for
+            # either.
             pass
         elif self.issue is not None:
             raise ValueError(

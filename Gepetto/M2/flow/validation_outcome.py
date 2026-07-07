@@ -38,10 +38,6 @@ from typing import Any, Literal, Mapping
 from Gepetto.M2.flow.operation_result import FailureClass
 
 
-# ---------------------------------------------------------------------------
-# Vocabulary literals
-# ---------------------------------------------------------------------------
-
 ValidationStatus = Literal[
     "ok",
     "payload_modified",
@@ -60,21 +56,13 @@ ValidationStatus = Literal[
 """
 
 
-# ---------------------------------------------------------------------------
-# Result type
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True, slots=True)
 class ValidationOutcome:
     """Outcome of a Hub validation helper.
 
-    Immutable contract artifact:
-    - frozen=True blocks attribute reassignment
-    - __post_init__ wraps top-level `details` in MappingProxyType
-    - `ok` property is the canonical truth-check (status == "ok")
-
-    Constructors pass plain dicts for `details`; the post-init copies and
-    wraps the top-level mapping. Nested objects are not deep-frozen.
+    __post_init__ copies + wraps top-level `details` in MappingProxyType
+    (callers can't reach through); nested objects are NOT deep-frozen.
+    `ok` == (status == "ok").
     """
 
     status: ValidationStatus
@@ -92,5 +80,4 @@ class ValidationOutcome:
 
     @property
     def ok(self) -> bool:
-        """True iff status == 'ok'. Canonical truth-check."""
         return self.status == "ok"

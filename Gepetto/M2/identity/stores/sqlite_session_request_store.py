@@ -1,22 +1,3 @@
-# ---
-# file: sqlite_session_request_store.py
-# version: 1.2.0
-# description: SQLite-based session request storage with executed log
-# author: Claude (6-Eyes Workflow)
-# created: 2025-01-03
-# modified: 2025-01-03
-# status: production
-# changelog:
-#   - v1.2.0: Fixed timezone bug in cleanup_expired (use localtime instead of UTC)
-#   - v1.1.0: Added missing methods (upsert, cleanup_expired, clear, count) - Bug fix for MCP AttributeError
-# dependencies:
-#   - sqlite3
-#   - stores/session_request_store.py
-# interfaces:
-#   provides: [SQLiteSessionRequestStore]
-#   consumes: [SessionRequest]
-# ---
-
 import json
 import uuid
 from pathlib import Path
@@ -28,12 +9,7 @@ from ._sqlite_conn import connect as _sqlite_connect
 
 
 class SQLiteSessionRequestStore:
-    """
-    SQLite-based session request storage.
-    
-    Includes executed_requests table for Bug #1 status tracking.
-    """
-    
+
     def __init__(self, db_file: Path):
         self.db_file = db_file
     
@@ -42,7 +18,6 @@ class SQLiteSessionRequestStore:
         return _sqlite_connect(self.db_file)
     
     def get(self, client_id: str) -> Optional[SessionRequest]:
-        """Get pending request by client_id"""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM session_requests WHERE client_id = ? AND status = 'pending'",
@@ -62,7 +37,6 @@ class SQLiteSessionRequestStore:
             )
     
     def set(self, client_id: str, request: SessionRequest) -> None:
-        """Insert or update request"""
         with self._connect() as conn:
             conn.execute("""
                 INSERT OR REPLACE INTO session_requests 
@@ -79,7 +53,6 @@ class SQLiteSessionRequestStore:
             conn.commit()
     
     def delete(self, client_id: str) -> None:
-        """Delete request"""
         with self._connect() as conn:
             conn.execute(
                 "DELETE FROM session_requests WHERE client_id = ?",
@@ -95,7 +68,6 @@ class SQLiteSessionRequestStore:
             return cursor.rowcount
     
     def list_pending(self) -> List[SessionRequest]:
-        """Get all pending requests"""
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM session_requests WHERE status = 'pending'"
@@ -114,7 +86,6 @@ class SQLiteSessionRequestStore:
             ]
     
     def approve(self, client_id: str) -> Optional[SessionRequest]:
-        """Approve request and log execution"""
         with self._connect() as conn:
             # Get request first (before deleting)
             row = conn.execute(
@@ -125,7 +96,6 @@ class SQLiteSessionRequestStore:
             if not row:
                 return None
             
-            # Parse request data
             request_data = SessionRequest(
                 client_id=row['client_id'],
                 requested_at=datetime.fromisoformat(row['requested_at']),
@@ -135,13 +105,12 @@ class SQLiteSessionRequestStore:
                 status="approved"
             )
             
-            # Delete request (approved = no longer pending)
+            # approved => no longer pending
             conn.execute(
                 "DELETE FROM session_requests WHERE client_id = ?",
                 (client_id,)
             )
             
-            # Log execution (for Bug #1)
             conn.execute("""
                 INSERT INTO executed_requests (request_id, client_id, action, executed_at, result)
                 VALUES (?, ?, ?, ?, ?)
@@ -157,7 +126,6 @@ class SQLiteSessionRequestStore:
             return request_data
     
     def deny(self, client_id: str) -> bool:
-        """Deny request and log execution"""
         with self._connect() as conn:
             cursor = conn.execute(
                 "UPDATE session_requests SET status = 'denied' WHERE client_id = ? AND status = 'pending'",
@@ -166,8 +134,7 @@ class SQLiteSessionRequestStore:
             
             if cursor.rowcount == 0:
                 return False
-            
-            # Log execution
+
             conn.execute("""
                 INSERT INTO executed_requests (request_id, client_id, action, executed_at, result)
                 VALUES (?, ?, ?, ?, ?)
@@ -184,12 +151,10 @@ class SQLiteSessionRequestStore:
     
     def get_latest_denial(self, client_id: str) -> Optional[datetime]:
         """
-        Return the timestamp of the most recent denied session_request for
-        this client, or None if no denial exists.
-        
-        Reads from the executed_requests log (action='session_request',
-        result='denied'). Used by AccessService to enforce a deny grace
-        period before allowing a new pending request.
+        Timestamp of the most recent denied session_request, or None.
+
+        Used by AccessService to enforce a deny grace period before
+        allowing a new pending request.
         """
         with self._connect() as conn:
             row = conn.execute("""
@@ -207,14 +172,7 @@ class SQLiteSessionRequestStore:
             return datetime.fromisoformat(row['executed_at'])
     
     def check_request_status(self, client_id: str) -> Optional[dict]:
-        """
-        Check status of request (for Bug #1 - LLM Status Feedback).
-        
-        Returns:
-            dict with status info or None if no request found
-        """
         with self._connect() as conn:
-            # Check pending first
             pending = conn.execute(
                 "SELECT * FROM session_requests WHERE client_id = ? AND status = 'pending'",
                 (client_id,)
@@ -227,7 +185,6 @@ class SQLiteSessionRequestStore:
                     "reason": pending['reason']
                 }
             
-            # Check executed log
             executed = conn.execute(
                 "SELECT * FROM executed_requests WHERE client_id = ? ORDER BY executed_at DESC LIMIT 1",
                 (client_id,)
@@ -251,25 +208,14 @@ class SQLiteSessionRequestStore:
     ) -> SessionRequest:
         """
         Create or update session request (idempotent).
-        
-        Uses SQLite UPSERT for atomic operation.
-        If request exists, updates timestamp and resets to pending.
-        
-        Args:
-            client_id: Client identifier
-            source_ip: Client IP address
-            scopes: Requested permissions (default: ['read'])
-            reason: Human-readable reason
-        
-        Returns:
-            SessionRequest object
+
+        Atomic SQLite UPSERT; existing request resets to pending.
         """
         now = datetime.now(timezone.utc)
         scopes_final = scopes or ["read"]
         reason_final = reason or "MCP read operation"
         
         with self._connect() as conn:
-            # Atomic upsert with ON CONFLICT
             # NOTE: WHERE status != 'denied' protects denied requests from being
             # silently re-pended by repeated check_access polling. The grace
             # period and cleanup of denied rows is enforced in AccessService.
@@ -303,12 +249,6 @@ class SQLiteSessionRequestStore:
     def cleanup_expired(self, max_age_minutes: int = 60) -> int:
         """
         Remove expired pending requests.
-        
-        Args:
-            max_age_minutes: Requests older than this are expired
-        
-        Returns:
-            Number of requests cleaned up
         """
         with self._connect() as conn:
             # Timestamps are written UTC-aware (datetime.now(timezone.utc));
@@ -326,11 +266,8 @@ class SQLiteSessionRequestStore:
     def clear(self) -> int:
         """
         Clear all pending requests.
-        
+
         Note: Does NOT clear executed_requests log.
-        
-        Returns:
-            Number of requests cleared
         """
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM session_requests")
@@ -338,12 +275,6 @@ class SQLiteSessionRequestStore:
             return cursor.rowcount
     
     def count(self) -> int:
-        """
-        Get count of pending requests.
-        
-        Returns:
-            Number of pending requests
-        """
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) as cnt FROM session_requests WHERE status = 'pending'"
@@ -351,7 +282,6 @@ class SQLiteSessionRequestStore:
             return row['cnt'] if row else 0
     
     def cleanup_old_executed(self, hours: int = 24) -> int:
-        """Cleanup old executed log entries"""
         with self._connect() as conn:
             # Timestamps are written UTC-aware; compare against UTC now().
             # The modifier string is built in Python and bound as a parameter

@@ -24,10 +24,7 @@
 """
 Session Manager for Access Service
 
-Purpose: Manages read sessions for external clients (Claude, ChatGPT)
-Dependencies: SessionStore interface for storage
 Session Lifecycle: create → active → timeout/terminate → expired
-Error Handling: Returns None on errors, logs issues
 
 Session Flow:
 1. External client requests read without session → session_required
@@ -53,45 +50,22 @@ logger = logging.getLogger(__name__)
 
 class SessionManager:
     """
-    Manages read sessions for external clients
-    
     External clients (type=external) require active session for reads.
     Local clients (type=local_remote, admin) do not require sessions.
     """
     
     def __init__(self, store: SessionStore, timeout_minutes: int = 240):
-        """
-        Initialize session manager
-        
-        Args:
-            store: SessionStore implementation
-            timeout_minutes: Session timeout in minutes (default 4 hours)
-        """
         self.store = store
         self.timeout_delta = timedelta(minutes=timeout_minutes)
     
     def requires_session(self, client_type: str) -> bool:
-        """
-        Check if client type requires session for reads
-        
-        Args:
-            client_type: Client type ("external", "local_remote", "admin")
-            
-        Returns:
-            True if client requires session, False otherwise
-        """
         return client_type == "external"
     
     def check_session(self, client_id: str, current_revision: int) -> Optional[str]:
         """
         Check if client has active session for current root revision.
-        
-        Args:
-            client_id: Client identifier
-            current_revision: Current workspace root revision
-            
-        Returns:
-            Session ID if valid, None if invalid/expired/wrong-revision
+
+        Returns Session ID if valid, None if invalid/expired/wrong-revision.
         """
         session = self.store.get(client_id)
         
@@ -106,8 +80,7 @@ class SessionManager:
             )
             self.terminate_session(client_id)
             return None
-        
-        # Check if expired
+
         if session.expires_at < datetime.now(timezone.utc):
             self.store.delete(client_id)
             return None
@@ -115,16 +88,6 @@ class SessionManager:
         return session.session_id
     
     def create_session(self, client_id: str, root_revision: int) -> str:
-        """
-        Create new session bound to current root revision.
-        
-        Args:
-            client_id: Client identifier
-            root_revision: Current workspace root revision
-            
-        Returns:
-            New session ID
-        """
         session_id = f"sess_{uuid.uuid4().hex[:16]}"
         now = datetime.now(timezone.utc)
         expires_at = now + self.timeout_delta
@@ -143,22 +106,15 @@ class SessionManager:
     
     def refresh_session(self, client_id: str) -> bool:
         """
-        Refresh session activity timestamp
-        
+        Refresh session activity timestamp.
+
         Called on each read to extend session lifetime.
-        
-        Args:
-            client_id: Client identifier
-            
-        Returns:
-            True if session refreshed, False if session not found
         """
         session = self.store.get(client_id)
         
         if not session:
             return False
-        
-        # Update activity and extend expiration
+
         now = datetime.now(timezone.utc)
         session.last_activity = now
         session.expires_at = now + self.timeout_delta
@@ -167,15 +123,6 @@ class SessionManager:
         return True
     
     def terminate_session(self, client_id: str) -> bool:
-        """
-        Manually terminate session
-        
-        Args:
-            client_id: Client identifier
-            
-        Returns:
-            True if session terminated, False if not found
-        """
         session = self.store.get(client_id)
         
         if not session:
@@ -185,20 +132,8 @@ class SessionManager:
         return True
     
     def list_active_sessions(self) -> list[Dict]:
-        """
-        Get all active sessions
-        
-        Returns:
-            List of session dictionaries
-        """
         sessions = self.store.list_active()
         return [session.to_dict() for session in sessions]
     
     def cleanup_expired_sessions(self) -> int:
-        """
-        Remove expired sessions from store
-        
-        Returns:
-            Number of sessions cleaned up
-        """
         return self.store.cleanup_expired(datetime.now(timezone.utc))

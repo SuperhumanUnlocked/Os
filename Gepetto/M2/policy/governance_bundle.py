@@ -23,26 +23,10 @@
 # DependsOn: []
 # ---
 
-"""
-Governance Bundle Assembly (AD-3.6)
-
-M2 assembles the governance bundle at routing time and passes it to S5
-in the /run request body. S5 does NOT call back to M2 for governance data.
-
-Design:
-  - Worker-governance fields (worker_status, default_max_tokens,
-    default_temperature, worker_context_limit) are read directly from the
-    RuntimeInstance columns.
-  - S0 RuntimeInstance carries: model_id, model_display_name, runtime,
-    context_ui_max, worker_status, default_max_tokens, default_temperature,
-    worker_context_limit, capabilities, ...
-  - worker_policy provides: permissions, limits.
-
-The bundle contains:
-  - profile: merged S0 identity + worker-governance fields
-  - permissions: allowed/denied tools from worker_policy.yaml
-  - limits: safety limits from worker_policy.yaml
-"""
+"""M2 assembles the bundle at routing time; S5 does NOT call back to M2 for
+governance data. Worker-governance fields (worker_status, default_max_tokens,
+default_temperature, worker_context_limit) read directly from RuntimeInstance
+columns; worker_policy provides permissions + limits."""
 
 from __future__ import annotations
 
@@ -58,18 +42,9 @@ def assemble_governance_bundle(
     worker_policy: dict[str, Any],
     client_id: str = "internal_2",
 ) -> dict[str, Any] | None:
-    """
-    Assemble a complete governance bundle from RuntimeInstance + worker_policy.
-
-    Args:
-        s0_instance: Running model instance from S0 Registry. Carries all
-            worker-governance fields directly (Phase 3.1: YAML retired).
-        worker_policy: Loaded worker_policy dict (from worker_policy.yaml).
-        client_id: Client requesting execution.
-
-    Returns:
-        Dict ready for S5 /run request body under "governance_bundle" key.
-    """
+    """Returns a dict for the S5 /run body under the "governance_bundle" key.
+    s0_instance carries worker-governance fields directly (YAML retired);
+    M2 reads only."""
     permissions = evaluate_permissions(worker_policy, client_id)
     limits = evaluate_limits(worker_policy)
     loop_policy = evaluate_loop_policy(worker_policy)
