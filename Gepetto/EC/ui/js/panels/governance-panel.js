@@ -30,9 +30,23 @@ class GovernancePanel {
     this.pendingPollTimer = null;   // 2s for pending requests
     this.sessionsPollTimer = null;  // 30s for sessions
     
-    // Cached data
-    this.unifiedPending = [];
-    this.lastPendingKey = null;  // Diff-aware rendering
+    // Cached data (BL-095 AP-3 / DD-1: hold-all)
+    // pendingCards is the RETAINED card map (key `kind:id` -> normalized item),
+    // reconciled each poll by the pure PendingReconcile.reconcile so a still-
+    // pending card survives a narrow/out-of-order snapshot. lastPendingKey is
+    // now the retained-state signature (not a fetched-array key).
+    this.pendingCards = new Map();
+    this.lastPendingKey = null;  // Diff-aware rendering (from retained state)
+
+    // Single-flight guard for refreshPending: overlapping triggers (2s
+    // interval / post-approve / post-reject / button / init / root-apply) must
+    // never commit out of order. _pendingInFlight blocks a parallel fetch;
+    // _pendingQueued coalesces the latest request to run once after.
+    this._pendingInFlight = false;
+    this._pendingQueued = false;
+    // Keys answered by THIS UI action since the last reconcile — passed to the
+    // reconcile so a lagging fetch cannot resurrect an approved/rejected card.
+    this._answeredKeys = new Set();
     
     // Bound handlers (leak prevention)
     this.boundPendingClick = null;
@@ -194,10 +208,13 @@ class GovernancePanel {
     }
     
     // Initial data load.
-    // DOM was just rebuilt to placeholders; clear the diff-key so the first
-    // refresh always repaints. Otherwise the "unchanged" guard in
-    // refreshPending() skips the re-render and the list stays on the loading
-    // placeholder after switching back into the Governance tab.
+    // DOM was just rebuilt to placeholders; clear the retained card map + the
+    // diff-key so the first refresh always repaints from a clean slate.
+    // Otherwise the "unchanged" guard in refreshPending() skips the re-render
+    // and the list stays on the loading placeholder after switching back into
+    // the Governance tab.
+    this.pendingCards = new Map();
+    this._answeredKeys = new Set();
     this.lastPendingKey = null;
     await this.refreshPending();
     await this.refreshSessions();
@@ -212,35 +229,46 @@ class GovernancePanel {
    */
   normalizePendingRequests(writeRequests, sessionRequests) {
     const unified = [];
-    
-    // Write Requests
+
+    // Write Requests. `kind` + `id` form the composite reconcile key
+    // (`write:<request_id>`); status + expires_at are LIFTED here (DD-1) —
+    // status feeds the terminal-removal trigger, expires_at the stale badge
+    // (display only, never a removal trigger).
     (writeRequests || []).forEach(req => {
       unified.push({
+        kind: 'write',
         id: req.request_id,
-        type: 'write',
+        type: 'write',            // retained for the click-handler data-type
         client_id: req.client_id,
         created_at: req.created_at || req.timestamp,
+        expires_at: req.expires_at,
+        status: req.status,
         summary: req.path || 'N/A',
         action: req.action,
+        preview: req.preview,
         raw: req
       });
     });
-    
-    // Session Requests
+
+    // Session Requests live in a SEPARATE keyspace (`session:<client_id>`) — a
+    // distinct id-space (client_id PK) and lifecycle; never conflated with
+    // write request_ids. id is the bare client_id (kind supplies the prefix).
     (sessionRequests || []).forEach(req => {
       unified.push({
-        id: `session-${req.client_id}`,
+        kind: 'session',
+        id: req.client_id,
         type: 'session',
         client_id: req.client_id,
         created_at: req.requested_at,
+        status: req.status,
         summary: req.scopes?.join(', ') || 'session access',
         raw: req
       });
     });
-    
+
     // Sort by created_at (newest first)
     unified.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-    
+
     return unified;
   }
 
@@ -248,54 +276,138 @@ class GovernancePanel {
     if (window.lastAccessStatus !== 'online') {
       return;
     }
-    
+
+    // Single-flight: never run two refreshes in parallel. A trigger that fires
+    // while a refresh is in flight sets _pendingQueued; the in-flight refresh
+    // runs one more round afterwards so the LATEST state always wins last (no
+    // out-of-order commit — the BL-087 defect). Only the committed round, which
+    // is a fully-completed fetch, drives reconciliation.
+    if (this._pendingInFlight) {
+      this._pendingQueued = true;
+      return;
+    }
+    this._pendingInFlight = true;
     try {
-      // Fetch both sources
-      const [writeData, sessionData] = await Promise.all([
-        this.accessClient.listPending(200),
-        this.accessClient.getSessionRequests()
-      ]);
-      
-      const writeRequests = writeData.pending_requests || [];
-      const sessionRequests = sessionData.requests || [];
-      
-      // Normalize to unified format
-      const unified = this.normalizePendingRequests(writeRequests, sessionRequests);
-      
-      // Diff check - only re-render if changed
-      const newKey = unified.map(r => `${r.id}-${r.type}`).join(',');
-      if (newKey === this.lastPendingKey) {
-        return;  // No change, skip render
-      }
-      
-      this.lastPendingKey = newKey;
-      this.unifiedPending = unified;
-      
-      // Render
-      this.renderPendingList();
-      
-      // Update global badge
-      if (window.updatePendingBadge) {
-        await window.updatePendingBadge();
-      }
-      
-    } catch (e) {
-      console.error('[GovernancePanel] Failed to load pending:', e);
-      // NO toast on poll error - only log
+      do {
+        this._pendingQueued = false;
+        await this._refreshPendingOnce();
+      } while (this._pendingQueued);
+    } finally {
+      this._pendingInFlight = false;
+    }
+  }
+
+  async _refreshPendingOnce() {
+    // Per-source authority (DD-1): reconcile a kind against absence ONLY when
+    // that kind's full fetch succeeded this round. allSettled so a failure in
+    // one source holds its cards instead of dropping the whole list.
+    const [writeRes, sessionRes] = await Promise.allSettled([
+      this.accessClient.listPending(200),
+      this.accessClient.getSessionRequests()
+    ]);
+
+    const authoritativeKinds = new Set();
+    let writeRequests = [];
+    let sessionRequests = [];
+
+    if (writeRes.status === 'fulfilled') {
+      writeRequests = writeRes.value.pending_requests || [];
+      authoritativeKinds.add('write');
+    } else {
+      console.error('[GovernancePanel] Pending write fetch failed:', writeRes.reason);
+    }
+    if (sessionRes.status === 'fulfilled') {
+      sessionRequests = sessionRes.value.requests || [];
+      authoritativeKinds.add('session');
+    } else {
+      console.error('[GovernancePanel] Session request fetch failed:', sessionRes.reason);
+    }
+
+    // Both sources down: hold all cards, no reconcile/render (nothing trusted).
+    if (authoritativeKinds.size === 0) {
+      return;
+    }
+
+    const fetched = this.normalizePendingRequests(writeRequests, sessionRequests);
+
+    // Pure reconcile: retained cards survive a narrow snapshot; removal only on
+    // answered-here / authoritative-absence / server-terminal (never expires_at).
+    this.pendingCards = window.PendingReconcile.reconcile(
+      this.pendingCards,
+      fetched,
+      { answered: this._answeredKeys, authoritativeKinds }
+    );
+    // Answered keys are consumed by this reconcile; the rows are now excluded
+    // and (server-side) terminal, so a later authoritative fetch won't relist
+    // them. Clear to avoid an unbounded set.
+    this._answeredKeys.clear();
+
+    // Diff-key is the RETAINED-state signature (not the fetched array) so a
+    // narrow snapshot can never suppress the next legitimate repaint.
+    const newKey = window.PendingReconcile.signature(this.pendingCards);
+    if (newKey === this.lastPendingKey) {
+      return;  // No change, skip render
+    }
+    this.lastPendingKey = newKey;
+
+    this.renderPendingList();
+
+    if (window.updatePendingBadge) {
+      await window.updatePendingBadge();
     }
   }
 
   renderPendingList() {
     const container = document.getElementById('governance-pending-list');
     if (!container) return;
-    
-    if (this.unifiedPending.length === 0) {
+
+    const cards = Array.from(this.pendingCards.values())
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+    if (cards.length === 0) {
       container.innerHTML = '<p class="empty-text">No pending requests</p>';
       return;
     }
-    
-    const cards = this.unifiedPending.map(item => this.renderRequestCard(item)).join('');
-    container.innerHTML = cards;
+
+    // Keyed survive-in-place update (DD-1): a still-pending card's DOM node is
+    // reused, not destroyed — no wholesale innerHTML rebuild, so the operator
+    // never sees a card flicker/vanish between polls. Nodes are indexed by
+    // data-key (`kind:id`); appendChild in sorted order re-orders in place.
+    const existing = new Map();
+    container.querySelectorAll('.request-card').forEach(node => {
+      if (node.dataset.key) existing.set(node.dataset.key, node);
+    });
+    // Drop the empty-state placeholder if we're transitioning from 0 -> N.
+    const placeholder = container.querySelector('.empty-text');
+    if (placeholder) placeholder.remove();
+
+    const seen = new Set();
+    cards.forEach(item => {
+      const key = window.PendingReconcile.cardKey(item.kind, item.id);
+      seen.add(key);
+      const freshHtml = this.renderRequestCard(item);
+      let node = existing.get(key);
+      if (!node) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = freshHtml;
+        node = tmp.firstElementChild;
+      } else {
+        // Update only when the rendered content actually changed (preserves
+        // focus/hover on untouched cards).
+        const tmp = document.createElement('div');
+        tmp.innerHTML = freshHtml;
+        const fresh = tmp.firstElementChild;
+        if (fresh && node.innerHTML !== fresh.innerHTML) {
+          node.innerHTML = fresh.innerHTML;
+        }
+      }
+      container.appendChild(node); // moves existing nodes into sorted order
+    });
+
+    // Remove nodes whose card is gone (reconcile already applied the rules).
+    container.querySelectorAll('.request-card').forEach(node => {
+      if (!seen.has(node.dataset.key)) node.remove();
+    });
   }
 
   renderRequestCard(item) {
@@ -313,8 +425,9 @@ class GovernancePanel {
       ? `<button class="preview-btn" data-id="${item.id}" data-path="${this.escapeHtml(item.raw.path)}">Preview</button>`
       : '';
     
+    const key = window.PendingReconcile.cardKey(item.kind || type, item.id);
     return `
-      <div class="request-card" data-id="${item.id}" data-type="${type}">
+      <div class="request-card" data-key="${this.escapeHtml(key)}" data-id="${this.escapeHtml(item.id)}" data-type="${type}">
         <div class="request-header">
           ${typeLabels[type]}
           <span class="request-client">${this.escapeHtml(item.client_id)}</span>
@@ -352,14 +465,15 @@ class GovernancePanel {
       if (type === 'write') {
         await this.accessClient.approvePending(id);
       } else if (type === 'session') {
-        const clientId = id.replace('session-', '');
-        await this.accessClient.approveSessionRequest({ target_client_id: clientId });
+        // id is the bare client_id (kind supplies the keyspace prefix now).
+        await this.accessClient.approveSessionRequest({ target_client_id: id });
       }
-      
+
+      this._markAnswered(type, id);  // (a) removal trigger: answered-here
       this.showToast('Request approved ✓', 'success');
       await this.refreshPending();
       await this.refreshSessions();  // Session might be active now
-      
+
     } catch (e) {
       console.error('[GovernancePanel] Approve failed:', e);
       this.showToast('Approval failed: ' + e.message, 'error');
@@ -371,16 +485,31 @@ class GovernancePanel {
       if (type === 'write') {
         await this.accessClient.rejectPending(id);
       } else if (type === 'session') {
-        const clientId = id.replace('session-', '');
-        await this.accessClient.denySessionRequest({ target_client_id: clientId });
+        await this.accessClient.denySessionRequest({ target_client_id: id });
       }
-      
+
+      this._markAnswered(type, id);  // (a) removal trigger: answered-here
       this.showToast('Request rejected', 'success');
       await this.refreshPending();
-      
+
     } catch (e) {
       console.error('[GovernancePanel] Reject failed:', e);
       this.showToast('Rejection failed: ' + e.message, 'error');
+    }
+  }
+
+  /**
+   * Mark a card answered by THIS UI action: remember its key so a lagging
+   * fetch cannot resurrect it, optimistically drop it from the retained map,
+   * and repaint immediately so the operator sees it go. The other cards stay
+   * put (keyed survive-in-place render).
+   */
+  _markAnswered(type, id) {
+    const key = window.PendingReconcile.cardKey(type, id);
+    this._answeredKeys.add(key);
+    if (this.pendingCards.delete(key)) {
+      this.lastPendingKey = window.PendingReconcile.signature(this.pendingCards);
+      this.renderPendingList();
     }
   }
 

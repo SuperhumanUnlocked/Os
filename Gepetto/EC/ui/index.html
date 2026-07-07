@@ -60,6 +60,8 @@
   
   <!-- 5. Panels -->
   <script src="js/panels/chat-panel.js"></script>
+  <!-- Pure reconcile helper MUST load before governance-panel.js (defines window.PendingReconcile) -->
+  <script src="js/panels/reconcile-pending.js"></script>
   <script src="js/panels/governance-panel.js"></script>
   <script src="js/panels/runtime-launch-renderer.js"></script>
   <script src="js/panels/runtime-launch-overrides.js"></script>
