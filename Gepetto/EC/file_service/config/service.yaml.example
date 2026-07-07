@@ -32,6 +32,7 @@ sessions:
 
 confirmations:
   default_timeout_minutes: 60
+  stale_approved_grace_seconds: 300   # seconds; default matches DEFAULT_STALE_APPROVED_GRACE_SECONDS
 
 logging:
   level: INFO

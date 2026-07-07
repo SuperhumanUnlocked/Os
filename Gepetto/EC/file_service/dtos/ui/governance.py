@@ -200,13 +200,23 @@ class GovernanceClientListResponse(BaseModel):
 
 
 class GovernanceClientUpdateResponse(BaseModel):
-    """Response shape for PUT /ops/clients/{slot_id}."""
+    """Response shape for PUT /ops/clients/{slot_id}.
+
+    ``pending_remaining_manual`` (BL-095 AP-4 / DD-3): the count of that
+    client's still-pending write requests at the moment of the flip. Populated
+    ONLY when the update flips ``write_auto_approve`` ON — it exists to close
+    the "feels inert" gap by telling the operator that flipping auto-approve on
+    did NOT bulk-execute the queued requests (they remain manual; auto-approve
+    applies to new requests only). ``None`` on write-OFF and read-only changes.
+    The flip itself never touches those pending rows (birth-gate only).
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     status: Literal["success"]
     slot_id: str
     updated: GovernanceClientUpdateEcho
+    pending_remaining_manual: Optional[int] = None
 
 
 class WorkspaceRootChangeResponse(BaseModel):

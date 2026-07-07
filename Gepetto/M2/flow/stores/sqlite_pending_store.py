@@ -441,6 +441,7 @@ class SQLitePendingStore:
         error: str,
         *,
         failure_class: str,
+        effect_unknown: bool = False,
     ) -> ApprovalResult:
         """Transition approved -> failed.
 
@@ -449,6 +450,12 @@ class SQLitePendingStore:
         and serialises via the field-truncation pipeline. Stored
         result_json is always valid JSON.
 
+        effect_unknown (default False): when True, an ``"effect_unknown": true``
+        marker rides in result_json. Set by the post-approval executor-exception
+        path when a mutation may have partially applied; pre-mutation failures
+        (payload/target integrity) leave it False — they provably never touched
+        the target.
+
         resolved_at is NOT modified (see mark_executed).
         """
         details = {
@@ -456,6 +463,8 @@ class SQLitePendingStore:
             "failed_at": _iso(_utc_now()),
             "failure_class": failure_class,
         }
+        if effect_unknown:
+            details["effect_unknown"] = True
         result_json = _serialise_details(details, audit_keys=("failed_at",))
         return self._transition_from_approved(
             request_id=request_id,

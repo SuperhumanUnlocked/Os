@@ -225,6 +225,7 @@ def execute_tool_call(
             return _poll_for_write_approval(
                 request_id, s1_base_url, trace_ref, max_result_chars,
                 reason_map_override,
+                tool_name=tool_name,
             )
         else:
             try:
@@ -501,6 +502,8 @@ def _poll_for_write_approval(
     trace_ref: str,
     max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
+    *,
+    tool_name: str | None = None,
 ) -> dict[str, Any]:
     """
     Poll S1 for write approval after HTTP 202.
@@ -522,15 +525,33 @@ def _poll_for_write_approval(
       - ``outcome == "failed"``                   → error envelope with
                                                     failure_class + reason
       - ``outcome == "expired"``                  → error envelope
-      - HTTP 404                                  → error envelope (request
-                                                    truly not found; the
-                                                    pre-BL-05Y
-                                                    "404-treats-as-executed"
-                                                    inference is removed —
-                                                    after AP-4b, terminal
-                                                    records persist with
-                                                    structured outcome and
-                                                    404 means absent)
+      - HTTP 404 (op-dependent)                   → access_delete: success
+                                                    (target absent = goal
+                                                    reached, incl. retry /
+                                                    race-loser); other write
+                                                    ops: error envelope
+                                                    (request genuinely absent;
+                                                    the pre-BL-05Y
+                                                    "404 = executed" inference
+                                                    stays removed for non-delete)
+      - HTTP 403                                  → terminal governance failure
+                                                    (ownership_violation), one
+                                                    structured audit line; NOT
+                                                    a server error, does not
+                                                    feed the freeze counter
+      - HTTP 409                                  → terminal race-lost
+                                                    (body failure_class if
+                                                    present, else fail-closed);
+                                                    not counted
+      - HTTP 422                                  → terminal validation failure
+                                                    (invalid_tool_args); not
+                                                    counted
+      - HTTP 5xx                                   → the ONLY status that feeds
+                                                    the consecutive-error
+                                                    counter → S1_UNAVAILABLE
+                                                    freeze after 3
+      - any other unexpected status               → terminal error, not the
+                                                    freeze
       - poll loop exhausted                       → WRITE_APPROVAL_TIMEOUT
     """
     elapsed = 0
@@ -547,12 +568,23 @@ def _poll_for_write_approval(
             )
 
             if resp.status_code == 404:
-                # Request truly not found. The pre-BL-05Y inference
-                # "404 = executed" no longer holds: after AP-4b, terminal
-                # records persist in the DB and surface with structured
-                # outcome via the 200-path. A 404 here means the request
-                # is genuinely absent (cleaned up, never existed, or DB
-                # rolled back between 202 and poll).
+                # delete-404 = target-absent = goal reached (idempotent);
+                # non-delete 404 stays error. Terminal either way, uncounted.
+                if tool_name == "access_delete":
+                    logger.info(
+                        "Write poll: delete request %s absent (404) after %ds "
+                        "— target-absent = goal reached",
+                        request_id, elapsed,
+                    )
+                    data = "Delete target already absent (goal reached)."
+                    envelope = make_success_envelope(
+                        trace_ref=trace_ref,
+                        data=data,
+                        original_chars=len(data),
+                        truncated=False,
+                        max_chars=max_result_chars,
+                    )
+                    return _envelope_to_result(envelope)
                 logger.warning("Write poll: request not found (404) after %ds", elapsed)
                 return _typed_error_result(
                     trace_ref=trace_ref,
@@ -647,14 +679,99 @@ def _poll_for_write_approval(
                     failure_class=FailureClass.UNKNOWN.value,
                 )
 
-            else:
-                # Unexpected HTTP status. A single 5xx may be a transient blip,
+            elif resp.status_code == 403:
+                # Anti-IDOR / ownership governance refusal on the poll GET.
+                # Terminal governance failure -- NOT a server error, must not
+                # feed the freeze counter. Force
+                # ownership_violation (no foreign body details are read/leaked);
+                # one structured audit line via the existing pre-Epoptis funnel
+                # (ownership_violation is task-terminal → it emits exactly once).
+                decoded = decoded_from_class(FailureClass.OWNERSHIP_VIOLATION.value)
+                maybe_emit_pre_epoptis_audit(
+                    decoded,
+                    trace_ref=trace_ref,
+                    tool_name=tool_name or "write",
+                )
+                logger.warning(
+                    "Write poll: ownership violation (403) after %ds for request %s",
+                    elapsed, request_id,
+                )
+                return _typed_error_result(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message="Write poll denied: ownership violation (403)",
+                    failure_class=FailureClass.OWNERSHIP_VIOLATION.value,
+                )
+
+            elif resp.status_code == 422:
+                # Request-model validation failure. Terminal,
+                # correctable by fixing args; not a server error. The decode
+                # funnel maps a bare 422 → invalid_tool_args (an explicit body
+                # failure_class is honored above status).
+                try:
+                    body = resp.json()
+                except (json.JSONDecodeError, ValueError):
+                    body = {}
+                decoded = decode_tool_failure(
+                    resp.status_code, body, reason_map_override,
+                )
+                logger.info(
+                    "Write poll: validation failure (422, %s) after %ds",
+                    decoded.failure_class, elapsed,
+                )
+                return _envelope_to_result(make_error_envelope(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=decoded.detail or "Write poll: request validation failed (422)",
+                    failure_class=decoded.failure_class,
+                    outcome=decoded.outcome,
+                    terminal_scope=decoded.terminal_scope,
+                    remediation=decoded.remediation,
+                ))
+
+            elif resp.status_code == 409:
+                # Race-lost / superseded. Terminal, not a server
+                # error. Prefer a typed body failure_class if S1 supplied one;
+                # otherwise fail-closed to UNKNOWN (terminal, uncounted) -- there
+                # is no dedicated race-lost FailureClass member.
+                try:
+                    body = resp.json()
+                except (json.JSONDecodeError, ValueError):
+                    body = {}
+                wire_class = body.get("failure_class") if isinstance(body, dict) else None
+                if wire_class:
+                    decoded = decode_tool_failure(
+                        resp.status_code, body, reason_map_override,
+                    )
+                    logger.info(
+                        "Write poll: race-lost (409, body-classed %s) after %ds",
+                        decoded.failure_class, elapsed,
+                    )
+                else:
+                    decoded = decoded_from_class(FailureClass.UNKNOWN.value)
+                    logger.info(
+                        "Write poll: race-lost (409, no body class -> fail-closed) "
+                        "after %ds", elapsed,
+                    )
+                return _envelope_to_result(make_error_envelope(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message="Write poll: request superseded / race lost (409)",
+                    failure_class=decoded.failure_class,
+                    outcome=decoded.outcome,
+                    terminal_scope=decoded.terminal_scope,
+                    remediation=decoded.remediation,
+                ))
+
+            elif resp.status_code >= 500:
+                # Genuine server error. A single 5xx may be a transient blip,
                 # but a persistent server error must not be masked as a timeout
                 # (it was: a delete detail-GET 500'd every tick → 45s "timeout").
-                # Fail fast after a few consecutive errors with a clear cause.
+                # This is the ONLY status that feeds the freeze counter (BL-095
+                # AP-2). Fail fast after a few consecutive errors with a clear cause.
                 server_errors += 1
                 logger.warning(
-                    "Write poll: unexpected HTTP %d after %ds (%d consecutive)",
+                    "Write poll: server error HTTP %d after %ds (%d consecutive)",
                     resp.status_code, elapsed, server_errors,
                 )
                 if server_errors >= WRITE_POLL_MAX_SERVER_ERRORS:
@@ -664,6 +781,21 @@ def _poll_for_write_approval(
                         message=f"Poll endpoint returned HTTP {resp.status_code} repeatedly — server error, not a timeout",
                         failure_class=FailureClass.S1_UNAVAILABLE.value,
                     )
+
+            else:
+                # Any other unexpected status (e.g. a stray 4xx) is TERMINAL,
+                # never the freeze -- the S1_UNAVAILABLE escalation is reachable
+                # only via 5xx. Not counted.
+                logger.warning(
+                    "Write poll: unexpected HTTP %d after %ds — terminal (not escalated)",
+                    resp.status_code, elapsed,
+                )
+                return _typed_error_result(
+                    trace_ref=trace_ref,
+                    error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
+                    message=f"Write poll: unexpected HTTP {resp.status_code}",
+                    failure_class=FailureClass.UNKNOWN.value,
+                )
 
         except httpx.TimeoutException:
             logger.warning("Write poll: poll request timeout after %ds", elapsed)

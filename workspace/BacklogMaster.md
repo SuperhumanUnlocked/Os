@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-095  
+**Last assigned BL-ID:** BL-099  
 
 
 
@@ -141,7 +141,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-095 | Governance approval concurrency: parallel pending-request integrity + atomic mode-switch | EC+MK | S1 | BUG | CROSS | L | IDEA | 2026-07-06 |
 
 ### Cluster G — Research & Spikes
 
@@ -635,24 +634,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-095 — Governance approval concurrency: parallel pending-request integrity + atomic mode-switch
-
-**Type:** `BUG` | **Module:** `EC+MK` | **Component:** `S1` (access/approval hub) | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
-
-- **Genesis / trigger (2026-07-06, BL-087 S1-5 concurrency smoke):** Two governed requests held pending in the approval hub at the same time (Claude/external_1 doc-edit + ChatGPT/external_2 delete) did NOT coexist. Live cascade observed: (1) a second pending request **displaced the first from the hub** so the operator could no longer approve it (loss of the pending entry); (2) toggling `write_auto_approve` **while a request was pending** produced an inconsistent state; (3) that state **froze the consuming Desktop client** (full restart required) and triggered a ChatGPT retry cascade (a second delete then hit `file_not_found`). Read + single write-approve + single delete-approve all work correctly **sequentially** — the fault is strictly in the concurrent path.
-- **Not ChatGPT-specific (load-bearing):** the defect is in the governance approval mechanism, not the tunnel/external_2 path. It applies to **any** parallel request source — two local LLM workers, Claude + an internal worker, or two externals. As BL-036 brings local agents and multi-worker operation, this moves from "operator works sequentially" to a **systematic blocker for multi-agent operation** (Gepetto's core goal). Priority high.
-- **Three fault classes (distinct fixes):**
-  - **(1) Pending-queue displacement (data-loss, core):** the hub does not hold multiple pending requests side-by-side; a later request overwrites/evicts an earlier one instead of enqueuing. Must preserve N concurrent pending entries, each independently approvable, correctly attributed per client (external_1 / external_2 / internal_*).
-  - **(2) Approval-mode switch under load (inconsistency, core):** flipping read/write_auto_approve while a request is pending leaves that request in an undefined state. Mode-switch must be atomic and must define the disposition of already-pending requests (drain-then-switch or explicit re-evaluation).
-  - **(3) Client freeze as blast-radius (symptom, likely out of core scope):** an inconsistent governance state froze the consuming client. Noted as the observed blast-radius; the fix (client resilience against malformed/absent governance responses) likely lives outside the governance core -> flag for a separate client-resilience item rather than bloating this BL. **Operator to confirm in/out.**
-- **Interim operating constraint (BL-087):** until this BL lands, work **sequentially** with the agents — no parallel governed writes across clients. Record in master.md Golden Path as a known limitation.
-- **Where to look (preliminary, needs IST):** the pending-request store + hub read/render path (approval queue); `access_service.py` `check_access` -> `pending_confirmation` emission; the UI approval hub; the `set-approval` mode-switch interaction with in-flight requests. First IST question: are pending requests persisted (governance.db) or in-memory, and what single-flight/locking guards the queue?
-- **Triangle-Pflicht:** YES — concurrency-correctness + data-loss + governance-semantics; reliability/security driver.
-- **Why IDEA:** needs an IST of the pending-request lifecycle (storage, queue semantics, mode-switch interaction) before the fix is plannable; plus the class-3 in/out decision.
-- **Cross-link:** **BL-087** (surfaced it at S1-5; ships with the sequential-only constraint); **BL-036** (multi-agent local workers hit the same path); **BL-079 / BL-054** (governance / state-integrity neighbors).
-
----
-
 ### BL-097 — Over-1000-line refactor candidates (collection)
 
 **Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
@@ -686,3 +667,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** NO for measurement + test/Epoptis batches (proven mechanical pattern); UI batches — operator call after AP-1 defines the JS oracle.
 - **Why IDEA:** needs the three measurement scans + the JS-oracle definition before batches are plannable. Justification Gate at pull time.
 - **Cross-link:** BL-096 (pattern + standing rules, git history); BL-092 (Table C test ratios, accepted UI zero-test finding); BL-097 (any UI over-1000 findings from AP-1 dock there, not here).
+
+---
+
+### BL-099 — Edit-on-absent create semantics (delete-intent bypass)
+
+**Type:** `BUG` | **Module:** `EC+M2` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-095 Phase-A, 2026-07-07):** AP-1 IST verification found that an edit whose target was concurrently (or previously) deleted skips the pre-hash (target absent) and `write_file` **recreates** the file — the edit silently "resurrects" a deliberately deleted target. No crash/hang, so out of BL-095 scope (which fixes crash/hang/stuck only). Parked from BL-095 §7.
+- **Defect class:** governance-semantic, not a malfunction. A delete carries operator/client intent; a formally-harmless edit undoing it is a potential **intent bypass** when multiple write-capable clients share a `workspace_root`. Low probability today, but the rule "edit may un-delete" is wrong in the model independent of frequency.
+- **Open decision (Triangle-Pflicht: YES — write-path intent enforcement):**
+  - **A (status quo):** edit-on-absent = create (upsert). Simplest; carries the bypass.
+  - **B (fail-terminal):** edit-on-absent → `target_gone`, no create. Edit only mutates EXISTING files; create is a separate explicit op.
+  - **C (pre-hash-differentiated):** if the client sent a `target_pre_hash` (⇒ it expected existing content) and the target is gone → `target_gone`; no pre-hash → create allowed. Uses the existing pre-hash as the machine-readable "I expect existing content" intent signal — no new flag. *[Claude pre-stance: C]*
+- **Where to look (preliminary, needs IST):** `file_service/write_executor.py` (the `abs_target.exists()==False` → `write_file` recreate path); the edit-vs-write op distinction in `file_ops`; pre-hash handling.
+- **Cross-link:** **BL-095** §7 (genesis); **BL-084** (shares the write-family existence-precondition axis — decide edit-on-absent and move-overwrite coherently; don't let the two policies drift).
+- **Why IDEA:** A/B/C is a genuine semantic decision needing IST + Triangle.
+

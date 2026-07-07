@@ -621,6 +621,17 @@ def _poll_500_response() -> MagicMock:
     return resp
 
 
+def _poll_status_response(status_code: int, body: dict | None = None) -> MagicMock:
+    """Simulate a poll GET returning an arbitrary HTTP status + JSON body.
+
+    Used by BL-095 AP-2 governance-status tests (403/409/422 and stray codes).
+    """
+    resp = MagicMock()
+    resp.status_code = status_code
+    resp.json.return_value = body if body is not None else {}
+    return resp
+
+
 class TestWritePollConstants:
     """Verify polling constants."""
 
@@ -1710,3 +1721,160 @@ class TestReadAffordance:
         assert not _is_single_read_result({"entries": ["a"]})
         assert not _is_single_read_result({"content": "x", "lines_returned": 1})
         assert not _is_single_read_result("not a dict")
+
+
+# ============================================================================
+# BL-095 AP-2 — worker poll governance outcome vocabulary (3a)
+#
+# 403/409/422 are STRUCTURED TERMINALS, not server errors: they must not feed
+# the consecutive-error counter / S1_UNAVAILABLE freeze. Only 5xx escalates.
+# 404 is operation-dependent: access_delete -> success (goal reached), other
+# write ops -> error. The transport/timeout path is unchanged.
+# ============================================================================
+
+
+class TestWritePollGovernanceVocabulary:
+    """AP-2: governance/validation statuses at the write-approval poll."""
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_403_terminal_ownership_not_counted(self, mock_get, mock_sleep, caplog):
+        """403 -> terminal ownership_violation, one structured line, no freeze.
+
+        Three consecutive 403 cannot trip the S1_UNAVAILABLE freeze: a 403 is
+        terminal on the FIRST poll (returns immediately, never accumulates a
+        server-error count).
+        """
+        import logging
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.side_effect = [
+            _poll_status_response(403),
+            _poll_status_response(403),
+            _poll_status_response(403),
+        ]
+        with caplog.at_level(logging.WARNING):
+            result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == "ownership_violation"
+        # NOT the freeze class, and returned on the first poll (uncounted).
+        assert result["failure_class"] != "s1_unavailable"
+        assert mock_get.call_count == 1
+        # One structured governance/security line was emitted.
+        assert any(
+            "pre_epoptis_audit" in r.message or "ownership violation (403)" in r.message
+            for r in caplog.records
+        )
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_three_403_do_not_freeze_via_run_loop(self, mock_get, mock_sleep):
+        """A 403 on every poll never yields S1_UNAVAILABLE (regression guard)."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_status_response(403)
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["failure_class"] == "ownership_violation"
+        assert result["failure_class"] != "s1_unavailable"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_422_terminal_invalid_tool_args(self, mock_get, mock_sleep):
+        """Bare 422 -> terminal invalid_tool_args, not counted."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_status_response(422, {})
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "invalid_tool_args"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_409_body_classed_mapping_fires(self, mock_get, mock_sleep):
+        """409 WITH a typed body failure_class -> that class is honored."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_status_response(
+            409, {"failure_class": "write_failed"},
+        )
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "write_failed"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_409_no_body_class_fail_closed_unknown(self, mock_get, mock_sleep):
+        """409 with no typed body -> fail-closed UNKNOWN terminal, not counted."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_status_response(409, {})
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "unknown"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_delete_404_is_success_goal_reached(self, mock_get, mock_sleep):
+        """delete-404 -> success terminal (target absent = goal reached)."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_404_response()
+        result = _poll_for_write_approval(
+            "req-1", "http://s1", "tc-1", 10000, tool_name="access_delete",
+        )
+        assert result["status"] == "success"
+        assert mock_get.call_count == 1
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_edit_404_is_error(self, mock_get, mock_sleep):
+        """Non-delete 404 -> error terminal (existing behavior unregressed)."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_404_response()
+        result = _poll_for_write_approval(
+            "req-1", "http://s1", "tc-1", 10000, tool_name="access_edit",
+        )
+        assert result["status"] == "error"
+        # No tool_name (default None) also stays error.
+        mock_get.return_value = _poll_404_response()
+        result_none = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result_none["status"] == "error"
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_persistent_500_still_freezes(self, mock_get, mock_sleep):
+        """5xx is STILL the only status that reaches the S1_UNAVAILABLE freeze."""
+        from Gepetto.EC.workerbee.worker_loop import (
+            _poll_for_write_approval, WRITE_POLL_MAX_SERVER_ERRORS,
+        )
+        mock_get.return_value = _poll_500_response()
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "s1_unavailable"
+        assert mock_get.call_count == WRITE_POLL_MAX_SERVER_ERRORS
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_transport_timeout_loops_does_not_escalate(self, mock_get, mock_sleep):
+        """Transport (timeout) keeps looping to WRITE_APPROVAL_TIMEOUT, never
+        S1_UNAVAILABLE -- the transport path is unchanged (BL-095 AP-2, IST)."""
+        import httpx
+        from Gepetto.EC.workerbee.worker_loop import (
+            _poll_for_write_approval, WRITE_POLL_MAX, WRITE_POLL_INTERVAL,
+        )
+        mock_get.side_effect = httpx.TimeoutException("poll timed out")
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] == "approval_timeout"
+        assert result["failure_class"] != "s1_unavailable"
+        # Looped the full window rather than failing fast on a server error.
+        assert mock_get.call_count == WRITE_POLL_MAX // WRITE_POLL_INTERVAL
+
+    @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
+    @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
+    def test_stray_4xx_is_terminal_not_freeze(self, mock_get, mock_sleep):
+        """A stray 4xx (e.g. 400) is terminal, never the freeze."""
+        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
+        mock_get.return_value = _poll_status_response(400, {})
+        result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
+        assert result["status"] == "error"
+        assert result["failure_class"] != "s1_unavailable"
+        assert mock_get.call_count == 1

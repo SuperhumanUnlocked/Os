@@ -48,7 +48,11 @@ from Gepetto.M2.flow.confirmation_hub import (
     CLIENT_ROOT_CHANGED_REASON,
     CLIENT_ROOT_UNVERIFIABLE_REASON,
     OPERATOR_REJECT_REASON,
+    EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+    STALE_APPROVED_PROJECTION_REASON,
 )
+from Gepetto.M2.flow.stores.pending_store import ApprovalResult
+from Gepetto.EC.file_service.file_ops import FileOperations
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 
@@ -829,3 +833,302 @@ def test_approve_carries_current_client_root_to_executor_event(
     assert result.outcome == "executed"
     event = mock_write_executor.execute_from_event.call_args.args[0]
     assert event["current_client_root"] == CLIENT_ROOT
+
+
+# ============================================================================
+# BL-095 AP-1 (DD-2) — terminal-on-exception + no-txn-over-I/O
+#
+# Scope note: DD-2's "lazy stale-approved recovery" is NOT implemented here.
+# Phase B surfaced a pre-existing stable reaper
+# (EC/file_service/pending_maintenance.reconcile_stale_approved, grace 300s,
+# wired flag-gated single-owner into AccessService). Building a parallel M2
+# recovery collided with that discipline (IST-first: code wins) and was
+# deferred to Mirko's ruling. These tests cover only the mandatory
+# terminal-on-exception net + the no-txn-over-I/O rule + the D4 collapse.
+# ============================================================================
+
+
+def test_approve_executor_raises_lands_terminal_failed(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """Executor raising mid-approve => terminal 'failed', never stuck 'approved'.
+
+    D6: the row is already 'approved' when the executor raises. Without the
+    terminal-on-exception net the exception would propagate and strand the row,
+    hanging every consumer. Assert: outcome failed,
+    failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL, effect_unknown set, DB row
+    terminal 'failed', payload cleaned, exception NOT propagated.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="boom.txt",
+        content="Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    mock_write_executor.execute_from_event.side_effect = RuntimeError("executor blew up")
+
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    assert result.outcome == "failed"
+    assert result.current_status == "failed"
+    assert result.failure_class == EXECUTOR_EXCEPTION_AFTER_APPROVAL
+    assert result.details.get("effect_unknown") is True
+    assert "executor blew up" in (result.reason or "")
+
+    record = confirmation_hub.store.get(request_id)
+    assert record.status == "failed"
+    rj = json.loads(record.result_json)
+    assert rj["failure_class"] == EXECUTOR_EXCEPTION_AFTER_APPROVAL
+    assert rj["effect_unknown"] is True
+
+    # Payload cleaned even on the exception path.
+    assert not (temp_dir["payload_dir"] / f"{request_id}.txt").exists()
+
+
+def test_approve_executor_prehash_oserror_lands_terminal_failed(
+    confirmation_hub, mock_write_executor
+):
+    """Explicit throw-path: OSError/PermissionError on the pre-hash read => failed.
+
+    Phase A pinned the sole residual D4 throw: OSError/PermissionError while
+    reading the target pre-hash of an existing file propagates out of the
+    executor (outside its P2 try). The terminal-on-exception net must catch it
+    just like any other executor raise and land 'failed', not 'approved'.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="external_2",
+        action="edit",
+        path="locked.txt",
+        content="new text",
+        target_pre_hash="sha256:deadbeef",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    mock_write_executor.execute_from_event.side_effect = PermissionError(
+        "pre-hash read denied"
+    )
+
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    assert result.outcome == "failed"
+    assert result.current_status == "failed"
+    assert result.failure_class == EXECUTOR_EXCEPTION_AFTER_APPROVAL
+    assert result.details.get("effect_unknown") is True
+
+    record = confirmation_hub.store.get(request_id)
+    assert record.status == "failed"
+
+
+def test_approve_stranded_row_is_readable_terminal_no_hang(
+    confirmation_hub, mock_write_executor
+):
+    """A consumer polling get_request after an executor raise sees a terminal.
+
+    Closes the D6 'hangs any consumer' loop: the post-exception row is terminal
+    'failed', so get_request returns an outcome (not None), so a poll loop stops.
+    """
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="hang.txt",
+        content="Content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    mock_write_executor.execute_from_event.side_effect = RuntimeError("boom")
+    confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    polled = confirmation_hub.get_request(request_id)
+    assert polled.outcome == "failed"
+    assert polled.is_terminal() is True
+
+
+def test_no_db_transaction_spans_executor_call(
+    confirmation_hub, temp_dir, mock_write_executor
+):
+    """HARD RULE: no DB transaction is held open across the executor/file-I/O call.
+
+    During execute_from_event, a *separate* connection must be able to acquire a
+    write lock (BEGIN IMMEDIATE) immediately. If the Hub held a write txn across
+    the executor call, this BEGIN IMMEDIATE would block and time out with
+    'database is locked'. A short timeout makes the failure mode fast + explicit.
+    """
+    import sqlite3
+
+    lock_acquired = {"ok": False}
+
+    def probe_lock(_event):
+        probe = sqlite3.connect(
+            temp_dir["db_file"], timeout=0.5, isolation_level=None
+        )
+        try:
+            probe.execute("BEGIN IMMEDIATE")
+            probe.execute("COMMIT")
+            lock_acquired["ok"] = True
+        finally:
+            probe.close()
+        return {"status": "success", "bytes_written": 7}
+
+    mock_write_executor.execute_from_event.side_effect = probe_lock
+
+    request_id = confirmation_hub.create_request(
+        client_id="external_1",
+        action="write",
+        path="notxn.txt",
+        content="content",
+        client_root_at_request=CLIENT_ROOT,
+    )
+    result = confirmation_hub.approve_request(request_id, current_client_root=CLIENT_ROOT)
+
+    assert result.outcome == "executed"
+    assert lock_acquired["ok"] is True, "a write lock was held across the executor call"
+
+
+def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_config):
+    """D4: concurrent edit+delete on one target => deterministic terminals, no crash.
+
+    Uses a REAL WriteExecutor (file_ops emulated) so the actual P0/P1/P2 path
+    runs. delete commits first (target removed -> executed). The edit then hits
+    a vanished target: pre-hash exists()-check skips, and write recreates the
+    file (upsert) -> executed. Both requests reach a terminal outcome, neither
+    raises/hangs, and the upsert (recreate-on-edit) semantics are preserved
+    (parked as a separate S7 finding; this test PINS the current behavior).
+    """
+    workspace_root = temp_dir["workspace_root"]
+    target = workspace_root / "shared.txt"
+    target.write_text("original", encoding="utf-8")
+
+    file_ops = Mock(spec=FileOperations)
+    file_ops.write_file = Mock(return_value={"status": "success"})
+
+    def delete_side_effect(resolved):
+        abs_path = resolved.absolute
+        if not abs_path.exists():
+            raise FileNotFoundError(resolved.relative)
+        size = abs_path.stat().st_size
+        abs_path.unlink()
+        return {"path": resolved.relative, "bytes_deleted": size}
+
+    file_ops.delete_file = Mock(side_effect=delete_side_effect)
+    file_ops.calculate_file_hash = Mock(return_value="sha256:whatever")
+
+    hub = ConfirmationHub(
+        db_file=temp_dir["db_file"],
+        payload_dir=temp_dir["payload_dir"],
+        config=mock_config,
+        write_executor=WriteExecutor(file_ops=file_ops),
+    )
+
+    root = str(workspace_root)
+    delete_id = hub.create_request(
+        client_id="external_2", action="delete", path="shared.txt",
+        content=None, client_root_at_request=root,
+    )
+    edit_id = hub.create_request(
+        client_id="external_1", action="edit", path="shared.txt",
+        content="edited text", target_pre_hash="sha256:pre",
+        client_root_at_request=root,
+    )
+
+    # Delete wins the race.
+    delete_result = hub.approve_request(delete_id, current_client_root=root)
+    assert delete_result.outcome == "executed"
+    assert not target.exists()
+
+    # Edit hits the vanished target: no crash/hang; upsert recreates -> executed.
+    edit_result = hub.approve_request(edit_id, current_client_root=root)
+    assert edit_result.outcome == "executed"
+    assert file_ops.write_file.called
+
+    # Both rows are terminal; neither stranded at 'approved'.
+    assert hub.store.get(delete_id).status == "executed"
+    assert hub.store.get(edit_id).status == "executed"
+
+
+# ============================================================================
+# BL-095 AP-1b — read-path stale-approved projection (no-write)
+#
+# get_request presents a row stranded at 'approved' past the INJECTED grace as
+# terminal 'failed' WITHOUT mutating the DB (physical terminalization is the EC
+# startup reaper's single-owner job). Projection is disabled when no grace was
+# injected (self._stale_approved_grace_seconds is None).
+# ============================================================================
+
+
+def _hub_with_grace(temp_dir, mock_config, grace_seconds):
+    """Build a ConfirmationHub with an injected stale-approved grace."""
+    return ConfirmationHub(
+        db_file=temp_dir["db_file"],
+        payload_dir=temp_dir["payload_dir"],
+        config=mock_config,
+        write_executor=Mock(spec=WriteExecutor),
+        stale_approved_grace_seconds=grace_seconds,
+    )
+
+
+def _strand_approved(hub, request_id, *, seconds_ago):
+    """Move a created request pending->approved with resolved_at in the past.
+
+    store.approve(now_utc=past) stamps resolved_at at (now - seconds_ago)
+    WITHOUT executing -- the crash-mid-execute state the projection must catch.
+    """
+    past = hub._now() - timedelta(seconds=seconds_ago)
+    result = hub.store.approve(request_id, resolved_by="admin", now_utc=past)
+    assert result is ApprovalResult.SUCCESS
+    assert hub.store.get(request_id).status == "approved"
+
+
+def test_get_request_projects_stale_approved_without_writing(temp_dir, mock_config):
+    """Stale 'approved' -> terminal 'failed' projection on get_request, no DB write."""
+    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=60)
+    request_id = hub.create_request(
+        client_id="external_1", action="write", path="stale.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(hub, request_id, seconds_ago=120)  # past the 60 s grace
+
+    result = hub.get_request(request_id)
+
+    assert result.outcome == "failed"
+    assert result.current_status == "failed"
+    assert result.failure_class == "domain"
+    assert result.reason == STALE_APPROVED_PROJECTION_REASON
+    assert result.details.get("physically_terminalized") is False
+    assert result.is_terminal() is True
+
+    # NO write happened: the DB row is still physically 'approved'.
+    assert hub.store.get(request_id).status == "approved"
+
+
+def test_get_request_fresh_approved_not_projected(temp_dir, mock_config):
+    """An 'approved' row within grace keeps outcome=None (not projected)."""
+    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=300)
+    request_id = hub.create_request(
+        client_id="external_1", action="write", path="fresh.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(hub, request_id, seconds_ago=10)  # within the 300 s grace
+
+    result = hub.get_request(request_id)
+    assert result.outcome is None
+    assert result.current_status == "approved"
+
+
+def test_get_request_projection_disabled_without_injected_grace(
+    confirmation_hub, mock_write_executor
+):
+    """No grace injected (default fixture) => stale 'approved' is NOT projected.
+
+    The Hub carries no stale-approved default of its own; without an injected
+    grace the read path keeps its plain outcome=None behavior for 'approved'.
+    """
+    # confirmation_hub fixture builds with mock_config (no grace) -> None.
+    assert confirmation_hub._stale_approved_grace_seconds is None
+    request_id = confirmation_hub.create_request(
+        client_id="external_1", action="write", path="nograce.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(confirmation_hub, request_id, seconds_ago=100000)
+
+    result = confirmation_hub.get_request(request_id)
+    assert result.outcome is None
+    assert result.current_status == "approved"

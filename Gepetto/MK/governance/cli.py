@@ -276,6 +276,14 @@ def cmd_client_set_approval(
         write=_parse_on_off(args.write),
         actor=args.actor,
     )
+    # Static hint on a write->ON flip (no live count: MK has no access.db
+    # visibility -- a cross-domain read would violate ownership; the Governance
+    # panel shows the live per-client count).
+    if args.write == "on":
+        print(
+            "Auto-approve applies to new requests only; existing pendings "
+            "remain manual - check the Governance panel for counts."
+        )
     return 0
 
 

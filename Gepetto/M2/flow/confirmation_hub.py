@@ -66,6 +66,18 @@ CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 # request body wins over this default.
 OPERATOR_REJECT_REASON = "operator_rejected"
 
+# failure_class for a post-approval executor RAISE (DD-2). A free string in
+# result_json, deliberately NOT added to the operation_result.FailureClass
+# Literal (that is the domain-vs-integrity recovery hint, not a fault cause);
+# always carries effect_unknown.
+EXECUTOR_EXCEPTION_AFTER_APPROVAL = "EXECUTOR_EXCEPTION_AFTER_APPROVAL"
+
+# Reason for the read-path projection of a stale 'approved' row: get_request
+# presents it terminal WITHOUT a DB write (physical terminalization is the EC
+# reaper's single-owner job). Reason is hub-local because the Hub must not
+# import the EC reaper's string (Hub->EC forbidden by layering).
+STALE_APPROVED_PROJECTION_REASON = "stale_approved_execution_unreconciled"
+
 
 def _normalize_root(root: str) -> str:
     """Lexical root normalisation for the drift-gate string compare.
@@ -85,14 +97,26 @@ class ConfirmationHub:
                  db_file: Path,
                  payload_dir: Path,
                  config: dict,
-                 write_executor):  # WriteExecutor instance
+                 write_executor,  # WriteExecutor instance
+                 *,
+                 stale_approved_grace_seconds: Optional[int] = None):
         """Initialize the hub. db_file's pending_writes table is provisioned
         via Persistence migration 002_pending_writes.sql.
+
+        stale_approved_grace_seconds (keyword-only): the config-resolved
+        stale-approved window, injected by AccessService (the composition root)
+        so the Hub does NOT import the EC reaper's constant (Hub->EC forbidden).
+        When None (direct construction without the value, e.g. unit tests that
+        do not exercise the projection), the read-path stale projection is
+        disabled and get_request keeps its plain pending/approved behavior --
+        there is deliberately no Hub-side default (the single canonical default
+        lives in pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS).
         """
         self.db_file = db_file
         self.payload_dir = payload_dir
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
+        self._stale_approved_grace_seconds = stale_approved_grace_seconds
         self.write_executor = write_executor
 
         self.payload_dir.mkdir(parents=True, exist_ok=True)
@@ -176,6 +200,30 @@ class ConfirmationHub:
                 operation="get",
                 outcome="not_found",
                 request_id=request_id,
+            )
+
+        # Read-path stale-approved projection (BL-095 AP-1b, no-write): a row
+        # stranded at 'approved' past the injected grace is presented as
+        # terminal 'failed' so a polling consumer stops instead of hanging,
+        # WITHOUT mutating the DB. Physical terminalization is the EC startup
+        # reaper's single-owner job -- writing here would make the MCP process
+        # reconcile too and break that discipline. Disabled when no grace was
+        # injected (self._stale_approved_grace_seconds is None).
+        if record.status == "approved" and self._is_stale_approved(record):
+            return OperationResult(
+                operation="get",
+                outcome="failed",
+                request_id=request_id,
+                current_status="failed",
+                reason=STALE_APPROVED_PROJECTION_REASON,
+                failure_class="domain",
+                details={
+                    "stale_approved": True,
+                    "physically_terminalized": False,
+                    "client_id": record.client_id,
+                    "action": record.action,
+                    "path": record.path,
+                },
             )
 
         terminal_status_to_outcome = {
@@ -332,7 +380,47 @@ class ConfirmationHub:
         #    executor returns a classified failure (integrity / domain); the
         #    mapping below turns it into the failed/<class> response shape.
         created_event = self._record_to_executor_event(record, current_client_root)
-        result = self.write_executor.execute_from_event(created_event)
+        # DD-2 terminal-on-exception. HARD INVARIANT: no DB transaction spans
+        # this file-I/O call (each store method owns its own connection). The
+        # row is already 'approved'; an unhandled raise would strand it there
+        # and hang every consumer -- catch it, land terminal 'failed' with
+        # effect_unknown. (Returned error dicts are handled below; this net is
+        # only for the raised path.)
+        try:
+            result = self.write_executor.execute_from_event(created_event)
+        except Exception as exc:
+            executor_reason = f"{type(exc).__name__}: {exc}"
+            self.store.mark_failed(
+                request_id,
+                error=executor_reason,
+                failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                effect_unknown=True,
+            )
+            self._cleanup_payload(request_id)
+            fresh = self.store.get(request_id)
+            failed_details = {
+                "executor_status": "exception",
+                "executor_reason": executor_reason,
+                "effect_unknown": True,
+            }
+            if fresh is None:
+                return OperationResult(
+                    operation="approve",
+                    outcome="failed",
+                    request_id=request_id,
+                    current_status="failed",
+                    failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                    reason=executor_reason,
+                    details=failed_details,
+                )
+            return self._record_to_operation_result(
+                fresh,
+                operation="approve",
+                outcome="failed",
+                failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                reason=executor_reason,
+                details=failed_details,
+            )
 
         if result.get("status") == "success":
             executed_details = {
@@ -673,6 +761,30 @@ class ConfirmationHub:
                 payload_file.unlink()
             except Exception as e:
                 warnings.warn(f"Failed to cleanup payload {payload_file}: {e}")
+
+    def _is_stale_approved(self, record) -> bool:
+        """True if `record` is stranded at 'approved' past the injected grace.
+
+        Staleness = now - resolved_at > stale_approved_grace_seconds. resolved_at
+        is the approve-time stamp (set by store.approve on the pending->approved
+        hop; preserved across later transitions) -- the IST seam, no new column.
+        Returns False when: no grace was injected (projection disabled), the
+        status is not 'approved', resolved_at is missing/malformed (a corrupt
+        timestamp must never drive a projection), or the age is within grace.
+        Pure read -- never mutates.
+        """
+        if self._stale_approved_grace_seconds is None:
+            return False
+        if record.status != "approved" or not record.resolved_at:
+            return False
+        try:
+            resolved = datetime.fromisoformat(record.resolved_at)
+        except (ValueError, TypeError):
+            return False
+        if resolved.tzinfo is None:
+            resolved = resolved.replace(tzinfo=timezone.utc)
+        age = self._now() - resolved
+        return age > timedelta(seconds=self._stale_approved_grace_seconds)
 
     @staticmethod
     def _now() -> datetime:
