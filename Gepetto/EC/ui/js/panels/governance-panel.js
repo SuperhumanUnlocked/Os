@@ -430,7 +430,7 @@ class GovernancePanel {
       <div class="request-card" data-key="${this.escapeHtml(key)}" data-id="${this.escapeHtml(item.id)}" data-type="${type}">
         <div class="request-header">
           ${typeLabels[type]}
-          <span class="request-client">${this.escapeHtml(item.client_id)}</span>
+          <span class="request-client">${this.escapeHtml(this._clientNames?.get(item.client_id) || item.client_id)}</span>
           <span class="request-time">${this.formatTime(item.created_at)}</span>
         </div>
         <div class="request-summary">${this.escapeHtml(item.summary)}</div>
@@ -648,6 +648,12 @@ class GovernancePanel {
     try {
       const data = await this.accessClient.getClientSettings();
       const clients = data.clients || [];
+      // Cache client_id -> display_name for the pending-card render (same source
+      // as this settings table = single authority, no drift). Unfiltered so
+      // hidden slots (e.g. external_2) still resolve to a name.
+      this._clientNames = new Map(
+        clients.filter(c => c.display_name).map(c => [c.client_id, c.display_name])
+      );
       // Filter on is_bound AND visible_in_ui.
       // The two flags are orthogonal: is_bound says "this slot has
       // an identity", visible_in_ui says "the operator is meant to
