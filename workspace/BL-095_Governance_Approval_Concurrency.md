@@ -55,11 +55,11 @@ State flow: (1) short CAS `pending → executing` (execution-intent, with `appro
 
 **Terminal semantics (file ops not always rollbackable):** a post-approval executor exception lands `failed` with `failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL` + an `effect_unknown` marker — it does **not** claim "no effect."
 
-**D4 backstop (same AP):** execute-time "target vanished / pre-hash mismatch" must land a **clean terminal** (deterministic loser), not throw. The drift-gate/pre-hash machinery already exists — AP-1 IST-first **verifies** it terminates cleanly under a concurrent edit-vs-delete race; terminal-on-exception is the last net. **Must not regress R2.4** (workspace-root change → pending-write reject stays intact).
+**D4 backstop (IST: collapses into D6):** Phase A confirmed the executor already returns clean error dicts for the common races (delete-loser → `file_not_found`; pre-hash mismatch → integrity), which the hub maps to `mark_failed` → clean terminal. Edit-on-absent = existing upsert (recreates the file), preserved (§7 finding). The **sole residual throw** is `OSError`/`PermissionError` on the pre-hash read of an existing target — the **same net as D6**, covered by the same try/except/finally. No separate D4 code body. **Must not regress R2.4** (workspace-root change → pending-write reject stays intact). **Acceptance framing:** every approved operation resolves deterministically to a terminal outcome without crash/hang/stranded `approved`; existing write/upsert semantics are preserved (the earlier "loser clean-terminal" framing is IST-refuted — delete-then-edit has no clean-terminal loser, the edit wins by recreation).
 
-**Reaper — calibrated:** Oi (terminal-on-exception) **mandatory**. A **lazy** stale-`executing` check (service startup, single-row poll, list-fetch) sets rows older than a **config TTL** (`confirmations_config`, not hardcoded — #9) to terminal `failed/expired` — covers crash-mid-execute via the existing `approved_at`/`started_at` seam. Recovery logic lives **in M²/flow** (owning domain — #6), never distributed to consumers (this is why consumer-side Oiii is rejected). Full always-on daemon **deferred** (§7).
+**Reaper — calibrated:** Oi (terminal-on-exception) **mandatory**. A **lazy** stale-approved check terminalizes rows older than a **dedicated config TTL** `confirmations.stale_execution_timeout_minutes` (default 5 — distinct from the 60-min pending timeout; pending = operator think-time, approved-not-terminal = a possibly-broken execution path). Staleness measured on the existing `resolved_at` seam (approve-time stamp — no new column). **Read/write split (no DB mutation in a read path):** the read path (`list-fetch`, single-row poll) **filters stale rows in-memory** for its response (`resolved_at + TTL < now` ⇒ treat as terminal, do not write); the **physical terminalization is decoupled** onto non-read triggers (service startup, and the write side of a single-row poll) — so no read call carries accumulated write latency or lock-contention. No background thread/daemon (that would add concurrency infra to a concurrency-fix BL). Recovery logic lives **in M²/flow** (owning domain — #6), never distributed to consumers (this is why consumer-side Oiii is rejected). Full always-on daemon **deferred** (§7).
 
-**Ownership (R1.1):** the pending-lifecycle state (`executing`, timestamps, `failed`/`effect_unknown`/`failure_class`) is **operational**, single owner M², single location `access.db`. AP-1 **declares its migration need** up front: new `executing` status value + `started_at` timestamp (if absent); `effect_unknown`/`failure_class` ride in existing `result_json`. IST-first confirms which columns already exist.
+**Ownership (R1.1) + no-migration (IST-confirmed):** the pending-lifecycle state is **operational**, single owner M², single location `access.db`. Phase A confirmed: `status` is CHECK-constrained (6 values, no `executing`) and adding one needs a full SQLite table-rebuild; `resolved_at` already serves as the approve-time seam; `mark_failed` already does `approved → failed`. Therefore **no migration, no `executing` state, no new column** — `approved` stays as execution-intent; `effect_unknown`/`failure_class` ride in existing `result_json` (a new `failure_class` value is the only store-side addition).
 
 ### DD-3 (→ AP-4) — Class-2 flip disposition (*defined in-flight disposition*)
 
@@ -95,7 +95,7 @@ This is the strategy #8 requires for the UI↔S1 and worker↔S1 retry paths; it
 | Status | Worker behavior | Extra |
 |---|---|---|
 | 200 | data / resolved (as today) | — |
-| 404 | not-found terminal (as today) | — |
+| 404 | **operation-dependent**: delete → success-terminal (target absent = goal reached, incl. retry/race-loser); edit/read → error-terminal | a retried delete's 404 must not fail the workflow |
 | 403 | terminal governance failure, **no** freeze | one structured ownership/security log line (no foreign details leaked); `failure_class` set. *One log line, not an anomaly subsystem.* |
 | 409 | terminal race-lost (or defined retry), not server-error | exact semantics pinned in the poll contract |
 | 422 | terminal validation failure | structured `failure_class` |
@@ -120,7 +120,7 @@ Each AP = exactly one disease, one commit (Conventional Commits above), full Gol
 ## 6. Testing
 
 **Per-AP unit intent.**
-- **AP-1:** executor raising mid-approve ⇒ row terminal `failed` (never stuck `approved`/`executing`), `failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL`, `effect_unknown` set; **no DB transaction spans the executor call**; lazy stale-`executing` check flips an over-TTL row terminal; **D4:** concurrent edit-vs-delete on one target ⇒ deterministic winner, loser clean-terminal, no crash/hang; R2.4 root-reject unregressed.
+- **AP-1:** executor raising mid-approve ⇒ row terminal `failed` (never stuck `approved`), `failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL`, `effect_unknown` set, consumer sees a terminal result (no hang); **explicit throw-path test** — `OSError`/`PermissionError` on the pre-hash read lands `failed`, not `approved`; **no DB transaction spans the executor call**; lazy stale check terminalizes an over-TTL row keyed on `resolved_at + stale_execution_timeout_minutes`, and a read path returns it filtered without writing; concurrent edit-vs-delete on one target ⇒ deterministic terminal outcomes, no crash/hang, upsert semantics preserved; R2.4 root-reject unregressed.
 - **AP-2:** governance 403/409/422 surface as terminal outcomes and do **not** increment the consecutive-server-error counter; **three consecutive 403 do not trip the freeze** yet remain visible as a governance/security outcome; only 5xx/transport escalates.
 - **AP-3 (closes the S3 zero-test blindspot):** the reconcile function is isolated as a **pure JS unit** — fed out-of-order / partial / duplicate arrays, it retains a still-pending card, drops only on the three authoritative triggers, never on client `expires_at` alone, and keeps write-pendings vs read-session cards in separate keyspaces.
 - **AP-4:** pending row + flip `--write on` ⇒ row stays `pending`, a *new* request auto-approves, and the `N pending remain manual` feedback is emitted.
@@ -136,13 +136,14 @@ Each AP = exactly one disease, one commit (Conventional Commits above), full Gol
 ## 7. Deferred
 
 - **3b** external Desktop-client freeze (OpenAI-tunnel ↔ Anthropic-stdio) — not Gepetto; sequential-only restriction documented.
-- **Full always-on reaper daemon** — only if the lazy stale-`executing` net proves insufficient.
+- **Full always-on reaper daemon** — only if the lazy stale-approved net proves insufficient.
 - **Explicit queue-drain command** (`approve-pending --client X --all --confirm`) — if the operator later wants drain-on-trust; never folded into the flag setter.
 - **App-level per-client mutex on the multi-step approve (D4)** — if the clean-terminal backstop proves insufficient under load.
+- **Edit-on-absent upsert semantics** — an edit whose target was concurrently deleted currently recreates the file (existing write/upsert behavior, unchanged by BL-095, which fixes crash/hang/stuck only). **Now owned by BL-099** (delete-intent-bypass, semantic decision A/B/C, Triangle-Pflicht) — not an AP-1 add-on.
 
 ## 8. Handoff (cold-start contract)
 
-- **Decided (don't reopen):** Class-1 dissolves. 3b out. DD-A siblings (A/3a/D6) + DD-B (Class-2) all in, separate APs. DD-1=O3 (softened removal + DTO-first + typed key), DD-2=transient-state+lazy-recovery, DD-3=OA+feedback. Idempotency = deterministic-terminal, **no exactly-once**, no operation-level dedup. AP order AP-1→AP-4 = execution order (producer-first); one disease per AP.
+- **Decided (don't reopen):** Class-1 dissolves. 3b out. DD-A siblings (A/3a/D6) + DD-B (Class-2) all in, separate APs. DD-1=O3 (softened removal + DTO-first + typed key), DD-2=terminal-on-exception (`approved`-as-execution-intent, **no migration/no `executing`**) + lazy-recovery on `resolved_at` (5-min `stale_execution_timeout_minutes`, read filters in-memory), D4 collapses into D6, DD-3=OA+feedback. Idempotency = deterministic-terminal, **no exactly-once**, no operation-level dedup. AP order AP-1→AP-4 = execution order (producer-first); one disease per AP.
 - **Frozen (don't re-scan):** IST §2 incl. anchors; D4 re-exposed as an AP-1 backstop; `pending_writes` in `access.db`.
 - **4b/4c done:** both PASS, adjustments folded (idempotency §3, DTO/typed-key AP-3, migration/config/ownership AP-1, MK-owned flag AP-4). No blocking FAIL.
 - **Next:** persist (this file) + branch → WOs AP-1…AP-6 in order.

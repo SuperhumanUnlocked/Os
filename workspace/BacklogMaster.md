@@ -686,3 +686,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** NO for measurement + test/Epoptis batches (proven mechanical pattern); UI batches — operator call after AP-1 defines the JS oracle.
 - **Why IDEA:** needs the three measurement scans + the JS-oracle definition before batches are plannable. Justification Gate at pull time.
 - **Cross-link:** BL-096 (pattern + standing rules, git history); BL-092 (Table C test ratios, accepted UI zero-test finding); BL-097 (any UI over-1000 findings from AP-1 dock there, not here).
+
+---
+
+### BL-099 — Edit-on-absent create semantics (delete-intent bypass)
+
+**Type:** `BUG` | **Module:** `EC+M2` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-095 Phase-A, 2026-07-07):** AP-1 IST verification found that an edit whose target was concurrently (or previously) deleted skips the pre-hash (target absent) and `write_file` **recreates** the file — the edit silently "resurrects" a deliberately deleted target. No crash/hang, so out of BL-095 scope (which fixes crash/hang/stuck only). Parked from BL-095 §7.
+- **Defect class:** governance-semantic, not a malfunction. A delete carries operator/client intent; a formally-harmless edit undoing it is a potential **intent bypass** when multiple write-capable clients share a `workspace_root`. Low probability today, but the rule "edit may un-delete" is wrong in the model independent of frequency.
+- **Open decision (Triangle-Pflicht: YES — write-path intent enforcement):**
+  - **A (status quo):** edit-on-absent = create (upsert). Simplest; carries the bypass.
+  - **B (fail-terminal):** edit-on-absent → `target_gone`, no create. Edit only mutates EXISTING files; create is a separate explicit op.
+  - **C (pre-hash-differentiated):** if the client sent a `target_pre_hash` (⇒ it expected existing content) and the target is gone → `target_gone`; no pre-hash → create allowed. Uses the existing pre-hash as the machine-readable "I expect existing content" intent signal — no new flag. *[Claude pre-stance: C]*
+- **Where to look (preliminary, needs IST):** `file_service/write_executor.py` (the `abs_target.exists()==False` → `write_file` recreate path); the edit-vs-write op distinction in `file_ops`; pre-hash handling.
+- **Cross-link:** **BL-095** §7 (genesis); **BL-084** (shares the write-family existence-precondition axis — decide edit-on-absent and move-overwrite coherently; don't let the two policies drift).
+- **Why IDEA:** A/B/C is a genuine semantic decision needing IST + Triangle.
+
