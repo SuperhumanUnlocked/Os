@@ -99,7 +99,8 @@ This is the strategy #8 requires for the UI↔S1 and worker↔S1 retry paths; it
 | 403 | terminal governance failure, **no** freeze | one structured ownership/security log line (no foreign details leaked); `failure_class` set. *One log line, not an anomaly subsystem.* |
 | 409 | terminal race-lost (or defined retry), not server-error | exact semantics pinned in the poll contract |
 | 422 | terminal validation failure | structured `failure_class` |
-| 5xx / transport | counts toward consecutive-error escalation | freeze/escalation only here |
+| 5xx | counts toward consecutive-error escalation (the `S1_UNAVAILABLE` freeze at 3) | freeze/escalation reachable ONLY here |
+| transport (timeout/conn) | **does NOT escalate** — logs + keeps looping (honest poll-timeout, IST-confirmed pre-existing behavior; not 3a, deliberately left as-is) | — |
 
 ## 5. Work Packages
 
@@ -121,7 +122,7 @@ Each AP = exactly one disease, one commit (Conventional Commits above), full Gol
 
 **Per-AP unit intent.**
 - **AP-1:** executor raising mid-approve ⇒ row terminal `failed` (never stuck `approved`), `failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL`, `effect_unknown` set, consumer sees a terminal result (no hang); **explicit throw-path test** — `OSError`/`PermissionError` on the pre-hash read lands `failed`, not `approved`; **no DB transaction spans the executor call**; lazy stale check terminalizes an over-TTL row keyed on `resolved_at + stale_execution_timeout_minutes`, and a read path returns it filtered without writing; concurrent edit-vs-delete on one target ⇒ deterministic terminal outcomes, no crash/hang, upsert semantics preserved; R2.4 root-reject unregressed.
-- **AP-2:** governance 403/409/422 surface as terminal outcomes and do **not** increment the consecutive-server-error counter; **three consecutive 403 do not trip the freeze** yet remain visible as a governance/security outcome; only 5xx/transport escalates.
+- **AP-2:** governance 403/409/422 surface as terminal outcomes and do **not** increment the consecutive-server-error counter; **three consecutive 403 do not trip the freeze** yet remain visible as a governance/security outcome; delete-404 ⇒ success-terminal (incl. retried delete), edit/read-404 ⇒ error-terminal; only 5xx escalates to `S1_UNAVAILABLE` (transport keeps looping as an honest timeout).
 - **AP-3 (closes the S3 zero-test blindspot):** the reconcile function is isolated as a **pure JS unit** — fed out-of-order / partial / duplicate arrays, it retains a still-pending card, drops only on the three authoritative triggers, never on client `expires_at` alone, and keeps write-pendings vs read-session cards in separate keyspaces.
 - **AP-4:** pending row + flip `--write on` ⇒ row stays `pending`, a *new* request auto-approves, and the `N pending remain manual` feedback is emitted.
 
