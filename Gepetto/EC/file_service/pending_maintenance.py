@@ -38,11 +38,17 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 
-# Stale-approved reconciliation grace window.
+# Stale-approved reconciliation grace window (DEFAULT).
 # Records approved within this window are left alone (may be in
 # legitimate execution by another instance). Older records are
 # reconciled to 'failed'.
-_STALE_APPROVED_GRACE_SECONDS = 300
+#
+# This is the SINGLE canonical default (BL-095 AP-1b). The live value is
+# config-driven: AccessService reads confirmations.stale_approved_grace_seconds
+# from service.yaml, falling back to this constant, and injects the resolved
+# value into BOTH this reaper (grace_seconds=) and the ConfirmationHub read-path
+# projection — so there is exactly one default and no shadow value.
+DEFAULT_STALE_APPROVED_GRACE_SECONDS = 300
 
 # Orphan payload sweep threshold.
 # Files younger than this may be in-flight uploads in another
@@ -53,26 +59,39 @@ _ORPHAN_SWEEP_BATCH = 500
 _ORPHAN_SWEEP_TIMEOUT_SECONDS = 30
 
 
-def run_pending_store_maintenance(store, payload_dir: Path) -> None:
+def run_pending_store_maintenance(
+    store,
+    payload_dir: Path,
+    grace_seconds: int = DEFAULT_STALE_APPROVED_GRACE_SECONDS,
+) -> None:
     """Startup-maintenance entry point (reconcile, then sweep).
 
     Called from AccessService.__init__ only when
-    run_startup_maintenance=True (HTTP-adapter deployment).
+    run_startup_maintenance=True (HTTP-adapter deployment). grace_seconds is
+    the config-resolved stale-approved window (AccessService passes it; the
+    default keeps direct callers/tests at the canonical 300 s).
     """
-    reconcile_stale_approved(store, payload_dir)
+    reconcile_stale_approved(store, payload_dir, grace_seconds=grace_seconds)
     sweep_orphan_payloads(store, payload_dir)
 
 
-def reconcile_stale_approved(store, payload_dir: Path) -> None:
+def reconcile_stale_approved(
+    store,
+    payload_dir: Path,
+    grace_seconds: int = DEFAULT_STALE_APPROVED_GRACE_SECONDS,
+) -> None:
     """Transition stale 'approved' records to 'failed'.
 
     A record stuck in 'approved' past the grace window likely belongs to a
     previous service instance that crashed mid-execution; reconciling it to
     'failed' (structured error in result_json) keeps the state machine clean
     and surfaces it to operator review. (Within-window WHY: see constant.)
+
+    grace_seconds is the config-resolved window (default = the canonical
+    constant); it is the ONLY grace source — no second default lives here.
     """
     now = datetime.now(timezone.utc)
-    cutoff = now - timedelta(seconds=_STALE_APPROVED_GRACE_SECONDS)
+    cutoff = now - timedelta(seconds=grace_seconds)
 
     approved_records = store.list_by_status("approved")
     reconciled = 0

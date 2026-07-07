@@ -69,7 +69,10 @@ from Gepetto.persistence.cli import make_auto_snapshot_hook
 
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor
-from .pending_maintenance import run_pending_store_maintenance
+from .pending_maintenance import (
+    run_pending_store_maintenance,
+    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
+)
 from . import path_resolver
 
 logger = logging.getLogger(__name__)
@@ -282,13 +285,25 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
+        # Single-owner resolution of the stale-approved grace (BL-095 AP-1b):
+        # read the ONE canonical config key here and inject the resolved value
+        # into BOTH consumers -- the startup reaper (write path) and the Hub
+        # read-path projection -- so they can never disagree and there is no
+        # second/shadow default.
+        stale_approved_grace_seconds = self.service_config.get(
+            'confirmations', {}
+        ).get(
+            'stale_approved_grace_seconds', DEFAULT_STALE_APPROVED_GRACE_SECONDS
+        )
+
         self.confirmation_hub = ConfirmationHub(
             db_file=db_file,
             payload_dir=payload_dir,
             config=self.service_config,
             write_executor=self.write_executor,
+            stale_approved_grace_seconds=stale_approved_grace_seconds,
         )
-        
+
         # access.db holds sessions + session_requests. Kept accessible
         # for MCPAdapter via session_store / session_request_store.
         self.db_file = db_file
@@ -299,7 +314,9 @@ class AccessService:
         # races on the shared payload dir).
         if run_startup_maintenance:
             run_pending_store_maintenance(
-                self.confirmation_hub.store, self.confirmation_hub.payload_dir
+                self.confirmation_hub.store,
+                self.confirmation_hub.payload_dir,
+                grace_seconds=stale_approved_grace_seconds,
             )
     
     def _load_yaml(self, filename: str) -> Dict:

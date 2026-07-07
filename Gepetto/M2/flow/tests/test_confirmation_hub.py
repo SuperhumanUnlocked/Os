@@ -49,7 +49,9 @@ from Gepetto.M2.flow.confirmation_hub import (
     CLIENT_ROOT_UNVERIFIABLE_REASON,
     OPERATOR_REJECT_REASON,
     EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+    STALE_APPROVED_PROJECTION_REASON,
 )
+from Gepetto.M2.flow.stores.pending_store import ApprovalResult
 from Gepetto.EC.file_service.file_ops import FileOperations
 from Gepetto.EC.file_service.write_executor import WriteExecutor
 from Gepetto.EC.file_service.test_support import apply_access_migrations
@@ -1040,3 +1042,93 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
     # Both rows are terminal; neither stranded at 'approved'.
     assert hub.store.get(delete_id).status == "executed"
     assert hub.store.get(edit_id).status == "executed"
+
+
+# ============================================================================
+# BL-095 AP-1b — read-path stale-approved projection (no-write)
+#
+# get_request presents a row stranded at 'approved' past the INJECTED grace as
+# terminal 'failed' WITHOUT mutating the DB (physical terminalization is the EC
+# startup reaper's single-owner job). Projection is disabled when no grace was
+# injected (self._stale_approved_grace_seconds is None).
+# ============================================================================
+
+
+def _hub_with_grace(temp_dir, mock_config, grace_seconds):
+    """Build a ConfirmationHub with an injected stale-approved grace."""
+    return ConfirmationHub(
+        db_file=temp_dir["db_file"],
+        payload_dir=temp_dir["payload_dir"],
+        config=mock_config,
+        write_executor=Mock(spec=WriteExecutor),
+        stale_approved_grace_seconds=grace_seconds,
+    )
+
+
+def _strand_approved(hub, request_id, *, seconds_ago):
+    """Move a created request pending->approved with resolved_at in the past.
+
+    store.approve(now_utc=past) stamps resolved_at at (now - seconds_ago)
+    WITHOUT executing -- the crash-mid-execute state the projection must catch.
+    """
+    past = hub._now() - timedelta(seconds=seconds_ago)
+    result = hub.store.approve(request_id, resolved_by="admin", now_utc=past)
+    assert result is ApprovalResult.SUCCESS
+    assert hub.store.get(request_id).status == "approved"
+
+
+def test_get_request_projects_stale_approved_without_writing(temp_dir, mock_config):
+    """Stale 'approved' -> terminal 'failed' projection on get_request, no DB write."""
+    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=60)
+    request_id = hub.create_request(
+        client_id="external_1", action="write", path="stale.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(hub, request_id, seconds_ago=120)  # past the 60 s grace
+
+    result = hub.get_request(request_id)
+
+    assert result.outcome == "failed"
+    assert result.current_status == "failed"
+    assert result.failure_class == "domain"
+    assert result.reason == STALE_APPROVED_PROJECTION_REASON
+    assert result.details.get("physically_terminalized") is False
+    assert result.is_terminal() is True
+
+    # NO write happened: the DB row is still physically 'approved'.
+    assert hub.store.get(request_id).status == "approved"
+
+
+def test_get_request_fresh_approved_not_projected(temp_dir, mock_config):
+    """An 'approved' row within grace keeps outcome=None (not projected)."""
+    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=300)
+    request_id = hub.create_request(
+        client_id="external_1", action="write", path="fresh.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(hub, request_id, seconds_ago=10)  # within the 300 s grace
+
+    result = hub.get_request(request_id)
+    assert result.outcome is None
+    assert result.current_status == "approved"
+
+
+def test_get_request_projection_disabled_without_injected_grace(
+    confirmation_hub, mock_write_executor
+):
+    """No grace injected (default fixture) => stale 'approved' is NOT projected.
+
+    The Hub carries no stale-approved default of its own; without an injected
+    grace the read path keeps its plain outcome=None behavior for 'approved'.
+    """
+    # confirmation_hub fixture builds with mock_config (no grace) -> None.
+    assert confirmation_hub._stale_approved_grace_seconds is None
+    request_id = confirmation_hub.create_request(
+        client_id="external_1", action="write", path="nograce.txt",
+        content="content", client_root_at_request=CLIENT_ROOT,
+    )
+    _strand_approved(confirmation_hub, request_id, seconds_ago=100000)
+
+    result = confirmation_hub.get_request(request_id)
+    assert result.outcome is None
+    assert result.current_status == "approved"

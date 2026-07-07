@@ -30,7 +30,8 @@ Startup maintenance tests.
 
 Covers:
 - Stale-approved reconciliation transitions records older than
-  _STALE_APPROVED_GRACE_SECONDS from 'approved' to 'failed', preserves
+  the configured grace (DEFAULT_STALE_APPROVED_GRACE_SECONDS) from
+  'approved' to 'failed', preserves
   records within the grace window, ignores non-approved rows.
 - Orphan payload sweep deletes payload files without a corresponding
   store row when older than _ORPHAN_PAYLOAD_GRACE_SECONDS, preserves
@@ -49,10 +50,13 @@ import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+import yaml as _yaml
+
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.pending_maintenance import (
     reconcile_stale_approved,
     sweep_orphan_payloads,
+    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
 )
 
 
@@ -157,6 +161,65 @@ def test_reconcile_stale_approved_no_op_on_pending(temp_workspace):
 
     record = svc.confirmation_hub.store.get("req_pend01")
     assert record.status == "pending"
+
+
+def test_reconcile_respects_custom_grace_seconds(temp_workspace):
+    """grace_seconds is honored: a row young for the default is stale for a smaller grace.
+
+    BL-095 AP-1b: the reaper reads exactly ONE grace source (the passed
+    grace_seconds). A record approved 120 s ago is WITHIN the 300 s default
+    (untouched) but PAST a 60 s grace (reconciled).
+    """
+    svc = _build_service(temp_workspace)
+    approved_120s_ago = datetime.now(timezone.utc) - timedelta(seconds=120)
+
+    # Default grace (300): 120 s old -> preserved.
+    _insert_pending(svc, "req_g_default", status="approved",
+                    resolved_at=approved_120s_ago)
+    reconcile_stale_approved(
+        svc.confirmation_hub.store, svc.confirmation_hub.payload_dir,
+    )
+    assert svc.confirmation_hub.store.get("req_g_default").status == "approved"
+
+    # Custom grace (60): the same age is now stale -> reconciled.
+    _insert_pending(svc, "req_g_custom", status="approved",
+                    resolved_at=approved_120s_ago)
+    reconcile_stale_approved(
+        svc.confirmation_hub.store, svc.confirmation_hub.payload_dir,
+        grace_seconds=60,
+    )
+    assert svc.confirmation_hub.store.get("req_g_custom").status == "failed"
+
+
+def test_access_service_reads_config_grace_key(temp_workspace):
+    """AccessService plumbs confirmations.stale_approved_grace_seconds end-to-end.
+
+    Rewrite service.yaml with a small grace, insert a row approved 120 s ago
+    (within the 300 s default but past the configured 60 s), and construct with
+    run_startup_maintenance=True -> the row is reconciled, proving the config key
+    is read and injected into the reaper (not a hardcoded default).
+    """
+    config_path = temp_workspace["config_dir"] / "service.yaml"
+    cfg = _yaml.safe_load(config_path.read_text())
+    cfg["confirmations"] = {
+        "default_timeout_minutes": 60,
+        "stale_approved_grace_seconds": 60,
+    }
+    config_path.write_text(_yaml.dump(cfg))
+
+    svc_setup = _build_service(temp_workspace)
+    _insert_pending(svc_setup, "req_cfg01", status="approved",
+                    resolved_at=datetime.now(timezone.utc) - timedelta(seconds=120))
+
+    svc_on = _build_service(temp_workspace, run_startup_maintenance=True)
+    assert svc_on.confirmation_hub.store.get("req_cfg01").status == "failed"
+    # The injected grace also reaches the Hub read-path projection.
+    assert svc_on.confirmation_hub._stale_approved_grace_seconds == 60
+
+
+def test_default_grace_constant_is_300(temp_workspace):
+    """The single canonical default remains 300 s (no shadow value drifted in)."""
+    assert DEFAULT_STALE_APPROVED_GRACE_SECONDS == 300
 
 
 # ============================================================================
