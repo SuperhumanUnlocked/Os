@@ -140,7 +140,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
-| BL-093 | denied_tools: enforce deny-precedence at S5 exposure, or retire the field (governance decision) | EC+MK | S5 | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-095 | Governance approval concurrency: parallel pending-request integrity + atomic mode-switch | EC+MK | S1 | BUG | CROSS | L | IDEA | 2026-07-06 |
 
@@ -612,25 +611,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Activation trigger (σ-gate):** a git / SQL / browser ToolSet lands **or** measured tool-schema token cost exceeds a budget. Not built on spec — built when tool volume or a measured number forces it.
 - **Triangle-Pflicht:** likely YES — CROSS (worker + adapters + host protocol), new runtime mechanism, per-host asymmetry (Gepetto-host per-turn injection vs MCP-host lazy-load capability).
 - **Why IDEA:** needs the token-measurement IST + an MCP-host lazy-load capability check + a concept before it is plannable.
-
----
-
-### BL-093 — denied_tools: enforce deny-precedence at S5 exposure, or retire the field
-
-**Type:** `FEAT` | **Module:** `EC+MK` | **Component:** `S5` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
-
-- **Genesis / trigger (2026-07-05, BL-090 AP-5):** Findings-collector trace (independently confirmed by Claude review): `denied_tools` is authored per-client in `MK/policies/worker_policy.yaml`, read into `WorkerPermissions` (`M2/policy/worker_policy.py`), serialized into the governance bundle (`governance_bundle.py:105`), carried to the worker (`http_adapter.py:202`, `result_envelope.py:323`) — but **`worker_loop.py:970` builds worker exposure from `allowed_tools` only and never subtracts `denied_tools`.** It is transported end-to-end and silently ignored at the point of enforcement.
-- **Andock (2026-07-06, BL-096 finding #5) — second instance of the same disease:** the `ollama` authz flag existed in `MK/governance/cli.py` `_AUTHZ_SHORT` (introduced 10cbacb/BL-046), dropped in fcd2dc4 (clients-schema rebuild). The CLI still documents "four authz flags" incl. ollama (module docstring ~L44, comment ~L87, argparse literal ~L623 — all left verbatim). Resolve alongside the denied_tools decision: either docs drop to three, or ollama-authz returns as a governed flag.
-- **The latent gap (security driver):** `denied_tools` is an **operator-authorable governance control surface** whose name implies deny-precedence. An operator who sets `denied_tools: [access_delete]` while it remains in `allowed_tools` gets **no enforcement** — a tool they believe is denied stays callable. Not currently active (`denied_tools` is `[]` everywhere today), so this is a **latent trap for future operators**, not a live hole — but it is a control that does not control.
-- **Why NOT AP-5 cleanup:** It is neither dead (rules out removal-as-cleanup) nor a functional consumer (no production reader). Whether to **enforce** (wire a deny-subtract at S5 exposure — a governance *behavior* change) vs **retire** (drop the field across MK config schema + `WorkerPermissions` DTO + bundle serialization + worker adapter + `result_envelope` + FACT_SHEET + ~8 tests) is a **governance decision**, not a mechanical fix. AP-5 correctly declined to touch it.
-- **Goal / the decision:** governance sign-off on **enforce vs retire**, then implement the chosen path.
-  - **Enforce:** at S5 exposure compute `exposed = allowed_tools − denied_tools`; guard that a tool in both is denied; test the deny-precedence. (Closes the trap; keeps the affordance.)
-  - **Retire:** remove `denied_tools` everywhere it is transported/authored; document that exposure is allowlist-only. (Removes the misleading affordance.)
-- **Scope (either path is a cluster change):** `MK/policies/worker_policy.yaml` (schema), `M2/policy/worker_policy.py` (`WorkerPermissions`), `governance_bundle.py`, `EC/workerbee/http_adapter.py` + `result_envelope.py` + `worker_loop.py`, `workerbee/FACT_SHEET.md`, ~8 tests.
-- **Risk Axis:** governance-enforcement correctness; operator-trust (a control surface must do what its name says).
-- **Dependencies:** none hard. Independent of BL-090 (which only surfaced it).
-- **Triangle-Pflicht:** YES — enforce-vs-retire is a governance-semantics decision with a security driver.
-- **Why IDEA:** needs the enforce-vs-retire governance decision before it is plannable.
 
 ---
 
