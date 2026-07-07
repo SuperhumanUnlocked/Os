@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.94.0
+**Version:** v1.95.0
 **Date:** 2026-07-07
 **Maintainer:** Mirko Kubin
 
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-093 merged 2026-07-07, v1.94.0).
-**Next:** **BL-095** (governance approval concurrency — workaround is sequential-only operation; priority rises as two-team parallel work becomes routine).
+**Active WP:** none (BL-095 merged 2026-07-07, v1.95.0).
+**Next:** **BL-098** (comment-mass reduction phase 2 — tests + Epoptis + UI assets), then **BL-097** (over-1000-line refactor candidates).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-095 | 2026-07-07 | Governance approval concurrency BUG fixed. IST relocated the fault off the storage core — Class-1 (slot displacement) dissolved. AP-1/1b: terminal-on-exception + no-txn-over-I/O + lazy stale-approved recovery (DD-2; D4 collapsed in). AP-2: worker-poll treats governance 403/409/422 as terminal, delete-404=success, only 5xx escalates (3a). AP-3: UI reconcile-by-request-id + single-flight, keyed survive-in-place render (DD-1 — the BL-087 genesis; +first repo `node:test`). AP-4: auto-approve flip keeps pendings manual + UI live-N / CLI hint (DD-3). Plus display-name fix + comment hygiene. Concurrency now safe; sequential-only restriction lifted. Baseline 2762→2791 (2788 + 3 skip). Findings → BL-099. |
 | BL-093 | 2026-07-07 | denied_tools axis retired (transported MK→M²→S5 end-to-end, never enforced) — exposure is allowlist-only, stated in workerbee FACT_SHEET; authz doc-truth: three flags, all ollama references removed, count-free CLI text. Triangle unanimous (Retire, no Enforce/Restore); deny-axis reintro rule in concept §Deferred. Tests unchanged 2762. |
 | BL-096 | 2026-07-06 | Comment-Mass Reduction codebase-wide: 7 module batches, **−2.967 raw lines** (plus −192 mcp_adapter via BL-092 = −3.159 total), effective LOC ±0 proven 3-fold per file (LOC/ast.parse/AST-oracle). Findings collector fixed: `_replace_url_host` dedup, 13 dead f-strings, execution_router latent NameError (+1 test → 2762), 2 V1.4 headers, field-count doc. ollama-authz finding docked to BL-093. |
-| BL-092 | 2026-07-06 | Test-cluster hygiene: system-wide density measurement (Test/Prod ratio 1.35 — "over-tested" hypothesis refuted); 5 redundant MCP-adapter tests retired (baseline 2766→2761); `mcp_adapter.py` comment pass 1061→869 raw lines (back under the ~1000 refactor trigger, code untouched). |
 
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
@@ -310,7 +310,7 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 **Security fence:** the connector runs **No-Authentication** — safe ONLY because the OpenAI workspace is solo (single user). Gepetto's own gate (anchor + `check_access`) is the real protection. If the workspace ever becomes shared, No-Auth is insufficient → migrate to OAuth (downstream BL).
 
-**Operating constraint:** governance approvals are not yet concurrency-safe (**BL-095**) — work sequentially; do not run Claude (external_1) and ChatGPT (external_2) governed writes in parallel. (Separately, running both Desktop apps hot in developer mode has shown local OS resource strain / orphaned processes — under investigation, external to Gepetto.)
+**Concurrency:** governance approvals are concurrency-safe as of **BL-095** (v1.95.0) — parallel governed writes across clients (external_1 / external_2 / internal_*) are supported; pending requests coexist in the approval hub and are independently approvable. (Separately, running both Desktop apps hot in developer mode has shown local OS resource strain / orphaned processes — the OpenAI-tunnel ↔ Anthropic-stdio conflict, BL-095 §7, out of Gepetto scope — under investigation, external to Gepetto.)
 
 **Recreate external_2 after a governance rebuild** (provisioning is live-DB state today; automatic persistence is BL-094):
 ```powershell
@@ -477,7 +477,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2762 Tests grün** (2759 passed + 3 skipped auf Standard-Umgebung; Stand BL-093 Close, 2026-07-07) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (2761 nach BL-092 + 1 Test aus BL-096 Findings-Fix für den execution_router-NameError-Branch). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2791 Tests grün** (2788 passed + 3 skipped auf Standard-Umgebung; Stand BL-095 Close, 2026-07-07) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (+29 aus BL-095 AP-1/1b/2/4; AP-3 ergänzt zusätzlich die erste `node:test`-Reconcile-Unit im Repo, außerhalb des pytest-Pfads). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog

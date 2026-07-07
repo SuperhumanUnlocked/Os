@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-095  
+**Last assigned BL-ID:** BL-099  
 
 
 
@@ -141,7 +141,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-095 | Governance approval concurrency: parallel pending-request integrity + atomic mode-switch | EC+MK | S1 | BUG | CROSS | L | IDEA | 2026-07-06 |
 
 ### Cluster G — Research & Spikes
 
@@ -632,24 +631,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
-
----
-
-### BL-095 — Governance approval concurrency: parallel pending-request integrity + atomic mode-switch
-
-**Type:** `BUG` | **Module:** `EC+MK` | **Component:** `S1` (access/approval hub) | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
-
-- **Genesis / trigger (2026-07-06, BL-087 S1-5 concurrency smoke):** Two governed requests held pending in the approval hub at the same time (Claude/external_1 doc-edit + ChatGPT/external_2 delete) did NOT coexist. Live cascade observed: (1) a second pending request **displaced the first from the hub** so the operator could no longer approve it (loss of the pending entry); (2) toggling `write_auto_approve` **while a request was pending** produced an inconsistent state; (3) that state **froze the consuming Desktop client** (full restart required) and triggered a ChatGPT retry cascade (a second delete then hit `file_not_found`). Read + single write-approve + single delete-approve all work correctly **sequentially** — the fault is strictly in the concurrent path.
-- **Not ChatGPT-specific (load-bearing):** the defect is in the governance approval mechanism, not the tunnel/external_2 path. It applies to **any** parallel request source — two local LLM workers, Claude + an internal worker, or two externals. As BL-036 brings local agents and multi-worker operation, this moves from "operator works sequentially" to a **systematic blocker for multi-agent operation** (Gepetto's core goal). Priority high.
-- **Three fault classes (distinct fixes):**
-  - **(1) Pending-queue displacement (data-loss, core):** the hub does not hold multiple pending requests side-by-side; a later request overwrites/evicts an earlier one instead of enqueuing. Must preserve N concurrent pending entries, each independently approvable, correctly attributed per client (external_1 / external_2 / internal_*).
-  - **(2) Approval-mode switch under load (inconsistency, core):** flipping read/write_auto_approve while a request is pending leaves that request in an undefined state. Mode-switch must be atomic and must define the disposition of already-pending requests (drain-then-switch or explicit re-evaluation).
-  - **(3) Client freeze as blast-radius (symptom, likely out of core scope):** an inconsistent governance state froze the consuming client. Noted as the observed blast-radius; the fix (client resilience against malformed/absent governance responses) likely lives outside the governance core -> flag for a separate client-resilience item rather than bloating this BL. **Operator to confirm in/out.**
-- **Interim operating constraint (BL-087):** until this BL lands, work **sequentially** with the agents — no parallel governed writes across clients. Record in master.md Golden Path as a known limitation.
-- **Where to look (preliminary, needs IST):** the pending-request store + hub read/render path (approval queue); `access_service.py` `check_access` -> `pending_confirmation` emission; the UI approval hub; the `set-approval` mode-switch interaction with in-flight requests. First IST question: are pending requests persisted (governance.db) or in-memory, and what single-flight/locking guards the queue?
-- **Triangle-Pflicht:** YES — concurrency-correctness + data-loss + governance-semantics; reliability/security driver.
-- **Why IDEA:** needs an IST of the pending-request lifecycle (storage, queue semantics, mode-switch interaction) before the fix is plannable; plus the class-3 in/out decision.
-- **Cross-link:** **BL-087** (surfaced it at S1-5; ships with the sequential-only constraint); **BL-036** (multi-agent local workers hit the same path); **BL-079 / BL-054** (governance / state-integrity neighbors).
 
 ---
 
