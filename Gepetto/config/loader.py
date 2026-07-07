@@ -24,10 +24,9 @@
 # ---
 
 """
-Purpose: Central configuration loader for Gepetto Workbench.
-Merge order: runtime.json (defaults) -> runtime.local.json (local) -> ENV (highest priority).
-BundleRoot detection: Walks up from __file__ looking for config/runtime.json marker.
-Dependencies: Python stdlib only (json, os, pathlib).
+Central config loader: runtime.json (defaults) -> runtime.local.json ->
+ENV (highest priority). BundleRoot found by walking up to the config/runtime.json
+marker. Python stdlib only.
 """
 
 import copy
@@ -68,16 +67,13 @@ MARKER_FILE = Path("config") / "runtime.json"
 # BundleRoot resolution
 # ---------------------------------------------------------------------------
 def resolve_bundle_root(start_path: Optional[Path] = None) -> Path:
-    """Resolve BundleRoot by finding the marker file config/runtime.json.
+    """Resolve BundleRoot by finding the config/runtime.json marker.
 
     Priority:
       1. GEPETTO_ROOT env var (if set and marker exists there)
       2. Walk up from start_path (default: this file's directory)
-
-    Raises:
-        FileNotFoundError: If marker file cannot be found.
+    Raises FileNotFoundError if the marker is not found.
     """
-    # 1. Check ENV override
     env_root = os.environ.get("GEPETTO_ROOT")
     if env_root:
         candidate = Path(env_root)
@@ -88,7 +84,6 @@ def resolve_bundle_root(start_path: Optional[Path] = None) -> Path:
             f"'{MARKER_FILE}' not found there."
         )
 
-    # 2. Walk up from start_path
     if start_path is None:
         start_path = Path(__file__).resolve().parent
 
@@ -183,23 +178,13 @@ def load_config(
       1. config/runtime.json (defaults, required)
       2. config/runtime.local.json (local overrides, optional)
       3. ENV variables (highest priority)
-
-    Args:
-        bundle_root: Explicit BundleRoot path. Auto-detected if None.
-        apply_env: Whether to apply ENV variable overrides.
-        normalize_paths: Whether to convert relative paths to absolute OS paths.
-
-    Returns:
-        Merged configuration dict with '_bundle_root' added.
-
-    Raises:
-        FileNotFoundError: If runtime.json is missing.
+    Returns the merged dict with '_bundle_root' added; raises FileNotFoundError
+    if runtime.json is missing.
     """
     if bundle_root is None:
         bundle_root = resolve_bundle_root()
     bundle_root = Path(bundle_root).resolve()
 
-    # 1. Load base config (required)
     base_path = bundle_root / "config" / "runtime.json"
     if not base_path.is_file():
         raise FileNotFoundError(
@@ -209,19 +194,16 @@ def load_config(
     with open(base_path, "r", encoding="utf-8") as f:
         config = json.load(f)
 
-    # 2. Merge local overrides (optional)
     local_path = bundle_root / "config" / "runtime.local.json"
     if local_path.is_file():
         with open(local_path, "r", encoding="utf-8") as f:
             local_config = json.load(f)
         config = _deep_merge(config, local_config)
 
-    # 3. Apply ENV overrides
     if apply_env:
         for env_var, (dotted_path, cast_type) in ENV_OVERRIDES.items():
             env_value = os.environ.get(env_var)
             if env_value is not None:
-                # Validate absolute-only ENV overrides
                 if env_var in ENV_ABSOLUTE_ONLY and not Path(env_value).is_absolute():
                     raise ValueError(
                         f"ENV override '{env_var}' must be an absolute path, "
@@ -235,10 +217,8 @@ def load_config(
                         f"(expected {cast_type.__name__})."
                     )
 
-    # 4. Add BundleRoot to config
     config["_bundle_root"] = str(bundle_root)
 
-    # 5. Normalize paths
     if normalize_paths:
         config = _normalize_paths(config, bundle_root)
         # Preserve _bundle_root after normalization
@@ -376,14 +356,8 @@ def _format_dict(d: Dict, indent: int = 0) -> str:
 
 
 def print_resolved_config(config: Optional[Dict] = None) -> str:
-    """Print resolved configuration in human-readable format with secrets redacted.
-
-    Args:
-        config: Config dict to print. Loads fresh config if None.
-
-    Returns:
-        Formatted config string (also printed to stdout).
-    """
+    """Print resolved configuration (human-readable, secrets redacted); loads
+    fresh config if none is passed. Returns the formatted string (also to stdout)."""
     if config is None:
         config = load_config()
 

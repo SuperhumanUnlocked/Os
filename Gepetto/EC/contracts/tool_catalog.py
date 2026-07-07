@@ -28,11 +28,8 @@
 
 The worker channel (local LLMs via the S1 HTTP tools) exposes 14 tools; the
 MCP channel (cloud AI) exposes 15 -- additionally the internal poll tool.
-Channel membership and the channel-native description text
-both live here so the two adapters can no longer drift on tool text. The
-adapters read this module; models never see it.
-
-stdlib-only leaf: imports nothing from workerbee, file_service, or M2.
+Channel membership and the channel-native description text both live here so the
+two adapters can no longer drift on tool text.
 
 Scope note (BL-026 AP-A1): path-policy phrasing is still inline in the
 descriptions (behaviour-preserving). AP-A2 factors the path policy into a
@@ -342,11 +339,9 @@ _WORKER_KEYS = (
 
 
 def worker_canonical() -> dict[str, dict[str, Any]]:
-    """Project the catalog into the worker tool-schema shape.
-
-    Exactly the WORKER-channel tools, in the legacy CANONICAL_TOOLS dict shape
-    the worker tool-schema (and format_openai_tools / get_http_endpoint) expect.
-    """
+    """Project the catalog into the worker tool-schema shape: exactly the
+    WORKER-channel tools, in the legacy CANONICAL_TOOLS dict shape the worker
+    tool-schema (and format_openai_tools / get_http_endpoint) expect."""
     out: dict[str, dict[str, Any]] = {}
     for name, spec in _CATALOG.items():
         if WORKER not in spec["channels"]:
@@ -363,17 +358,14 @@ def worker_canonical() -> dict[str, dict[str, Any]]:
 
 
 def worker_tool_names() -> list[str]:
-    """Sorted names of tools the worker channel exposes."""
     return sorted(n for n, s in _CATALOG.items() if WORKER in s["channels"])
 
 
 def mcp_tool_names() -> list[str]:
-    """Sorted names of tools the MCP channel exposes."""
     return sorted(n for n, s in _CATALOG.items() if MCP in s["channels"])
 
 
 def catalog_tool_names() -> list[str]:
-    """All tool names in the catalog (any channel)."""
     return sorted(_CATALOG.keys())
 
 

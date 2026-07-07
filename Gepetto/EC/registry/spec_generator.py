@@ -43,14 +43,8 @@ from Gepetto.EC.registry.store import RegistryStore
 logger = logging.getLogger(__name__)
 
 
-# =====================================================================
-# Result types
-# =====================================================================
-
 @dataclass
 class SpecResult:
-    """Result of generating a single spec file."""
-
     runtime_profile_id: str
     filename: str
     success: bool
@@ -59,20 +53,13 @@ class SpecResult:
 
 @dataclass
 class VerifyResult:
-    """Result of verifying a generated spec against an existing file."""
-
     runtime_profile_id: str
     filename: str
     match: bool
     differences: list[str]
 
 
-# =====================================================================
-# YAML generation
-# =====================================================================
-
 def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
-    """Build a spec dictionary from a RuntimeInstance — pending BL-050."""
     raise NotImplementedError(
         "spec_generator._build_spec_dict is pending BL-050 (Profile Generator) "
         "reactivation."
@@ -80,7 +67,6 @@ def _build_spec_dict(instance: RuntimeInstance) -> dict[str, Any]:
 
 
 def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
-    """Render a spec dictionary to YAML string with header comment."""
     # Header comment matching existing Spark spec format
     profile = spec.get("profile", {})
     header = (
@@ -102,22 +88,12 @@ def _spec_to_yaml(spec: dict[str, Any], runtime_profile_id: str) -> str:
 
 
 def _derive_filename(runtime_profile_id: str) -> str:
-    """Derive the YAML filename from runtime_profile_id.
-
-    Convention: Registry PK used directly as filename, .yaml extension.
-    Examples:
-      vllm-qwen32b-fp4 → vllm-qwen32b-fp4.yaml
-      trt-llama70b-fp4 → trt-llama70b-fp4.yaml
-    """
+    """Derive the YAML filename from runtime_profile_id: the Registry PK used
+    directly as filename, with a .yaml extension."""
     return runtime_profile_id + ".yaml"
 
 
-# =====================================================================
-# Public API
-# =====================================================================
-
 def generate_spec(instance: RuntimeInstance) -> tuple[str, str]:
-    """Generate YAML content for a single instance — pending BL-050."""
     raise NotImplementedError(
         "spec_generator.generate_spec is pending BL-050 reactivation."
     )
@@ -129,7 +105,6 @@ def generate_specs(
     *,
     overwrite: bool = True,
 ) -> list[SpecResult]:
-    """Generate spec YAML files for all instances — pending BL-050."""
     raise NotImplementedError(
         "spec_generator.generate_specs is pending BL-050 reactivation."
     )
@@ -139,7 +114,6 @@ def verify_specs(
     store: RegistryStore,
     reference_dir: Path,
 ) -> list[VerifyResult]:
-    """Verify generated specs against reference — pending BL-050."""
     raise NotImplementedError(
         "spec_generator.verify_specs is pending BL-050 reactivation."
     )
@@ -148,10 +122,8 @@ def verify_specs(
 def _build_reference_index(
     reference_dir: Path,
 ) -> dict[str, tuple[str, dict[str, Any]]]:
-    """Build an index of reference specs by profile.id and aliases.
-
-    Returns dict: key (profile.id or alias) → (filename, parsed_data).
-    """
+    """Build an index of reference specs: key (profile.id or alias) →
+    (filename, parsed_data)."""
     index: dict[str, tuple[str, dict[str, Any]]] = {}
     if not reference_dir.exists():
         return index
@@ -232,6 +204,5 @@ def _compare_specs(
 
 
 def _truncate(val: Any, max_len: int = 80) -> str:
-    """Truncate a value representation for diff messages."""
     s = repr(val)
     return s if len(s) <= max_len else s[:max_len] + "..."

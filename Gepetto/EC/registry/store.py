@@ -19,10 +19,7 @@
 # ---
 """
 S0 RegistryStore — SQLite database for runtime instance data.
-
-Single Source of Truth for all profile rows in Gepetto OS. RuntimeInstance
-carries identity + provider binding + capabilities + KV-cache + worker
-governance + denormalized sedcard + provenance.
+Single Source of Truth for all profile rows in Gepetto OS.
 
 Key invariants:
   - Status writes are scoped to the target instance only; no cross-instance
@@ -172,7 +169,6 @@ RAW_WRITE_METHODS = frozenset({
 
 
 def _now_iso() -> str:
-    """Return current UTC time as ISO string."""
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -368,7 +364,6 @@ class RegistryStore:
         self._conn.commit()
 
     def get_instance(self, runtime_profile_id: str) -> Optional[RuntimeInstance]:
-        """Return a RuntimeInstance by PK, or None."""
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances WHERE runtime_profile_id = ?",
             (runtime_profile_id,),
@@ -397,7 +392,6 @@ class RegistryStore:
         return [_row_to_instance(r) for r in cur.fetchall()]
 
     def list_instances_by_device(self, device: str) -> list[RuntimeInstance]:
-        """Return all instances for a given device."""
         cur = self._conn.execute(
             "SELECT * FROM runtime_instances WHERE device = ? "
             "ORDER BY runtime_profile_id",

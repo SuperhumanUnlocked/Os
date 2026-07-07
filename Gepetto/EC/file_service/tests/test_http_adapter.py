@@ -24,18 +24,9 @@
 # ---
 
 """
-Unit Tests for HTTP Adapter
-
-Tests HTTP API endpoints using the real http_adapter via create_app() factory.
-No more inline FastAPI apps - tests the actual production code.
-
-Tests:
-- IP allowlist enforcement
-- IP→Client-ID binding
-- Header-first identity extraction
-- Read operations (no session required for local_remote)
-- Write operations (ALWAYS pending)
-- Policy enforcement
+Unit Tests for HTTP Adapter — exercises the real http_adapter via the
+create_app() factory (no inline FastAPI apps): IP allowlist, IP→client-ID
+binding, header-first identity, read/write governance, policy enforcement.
 """
 
 import pytest
@@ -64,10 +55,8 @@ from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActi
 
 
 class TestHTTPAdapter:
-    """Test HTTP Adapter endpoints using create_app() factory"""
-    
+
     def setup_method(self):
-        """Create temporary workspace and configs"""
         self.temp_dir = tempfile.mkdtemp()
         self.workspace = Path(self.temp_dir)
         
@@ -131,11 +120,9 @@ class TestHTTPAdapter:
         self.client = TestClient(self.app, client=TESTCLIENT_ADDR)
     
     def teardown_method(self):
-        """Cleanup temporary workspace"""
         shutil.rmtree(self.temp_dir)
-    
+
     def _create_test_configs(self):
-        """Create minimal config files for testing"""
         # service.yaml
         service_config = {
             "service": {
@@ -166,7 +153,6 @@ class TestHTTPAdapter:
     # ============================================
     
     def test_health_works(self):
-        """Test that /health endpoint works"""
         response = self.client.get("/health")
         
         assert response.status_code == 200
@@ -175,7 +161,6 @@ class TestHTTPAdapter:
         assert "service" in data
     
     def test_read_preview_returns_content(self):
-        """Test that read_preview returns file content for local_remote"""
         response = self.client.post(
             "/access_read_preview",
             json={"client_id": "internal_2", "path": "test.txt", "lines": 10}
@@ -390,7 +375,6 @@ class TestHTTPAdapter:
         assert not (self.workspace / target_path).exists()
     
     def test_wrong_client_id_for_ip_returns_403(self):
-        """Test that a client_id with no matching binding is rejected (AP-4)."""
         response = self.client.post(
             "/access_read_preview",
             json={"client_id": "internal_9", "path": "test.txt", "lines": 10}
@@ -402,7 +386,6 @@ class TestHTTPAdapter:
         assert "not resolved" in data["reason"]
     
     def test_client_id_mismatch_returns_403(self):
-        """Test that mismatched header and body client_id is rejected"""
         response = self.client.post(
             "/access_read_preview",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -415,7 +398,6 @@ class TestHTTPAdapter:
         assert "Identity mismatch" in data["reason"]
     
     def test_header_only_client_id_works(self):
-        """Test that X-Access-Client-Id header alone is sufficient"""
         response = self.client.post(
             "/access_read_preview",
             headers={"X-Access-Client-Id": "internal_2"},
@@ -427,7 +409,6 @@ class TestHTTPAdapter:
         assert data["status"] == "success"
     
     def test_path_traversal_returns_400(self):
-        """Test that path traversal attempts are blocked"""
         response = self.client.post(
             "/access_read_preview",
             json={"client_id": "internal_2", "path": "../../../etc/passwd", "lines": 10}
@@ -439,7 +420,6 @@ class TestHTTPAdapter:
         assert data["status"] == "denied"
     
     def test_list_directory(self):
-        """Test directory listing"""
         response = self.client.post(
             "/access_list",
             json={"client_id": "internal_2", "path": ""}
@@ -452,7 +432,6 @@ class TestHTTPAdapter:
 
 
     def test_access_tree_returns_tree(self):
-        """Test that access_tree returns directory tree."""
         response = self.client.post(
             "/access_tree",
             json={"client_id": "internal_2", "path": "."}
@@ -464,7 +443,6 @@ class TestHTTPAdapter:
         assert "entry_count" in data
 
     def test_access_search_content_finds_text(self):
-        """Test that access_search_content finds text in files."""
         response = self.client.post(
             "/access_search_content",
             json={"client_id": "internal_2", "query": "Line 1", "path": "."}
@@ -475,7 +453,6 @@ class TestHTTPAdapter:
         assert data["match_count"] >= 1
 
     def test_access_read_multi_returns_results(self):
-        """Test that access_read_multi returns multiple file contents."""
         response = self.client.post(
             "/access_read_multi",
             json={"client_id": "internal_2", "paths": ["test.txt"], "lines": 10}
@@ -492,7 +469,6 @@ class TestHTTPAdapter:
         assert data["total_success"] == 1
 
     def test_access_read_multi_partial_failure(self):
-        """Test that read_multi returns partial results on per-file errors."""
         response = self.client.post(
             "/access_read_multi",
             json={
@@ -515,7 +491,6 @@ class TestHTTPAdapter:
         assert "resolved_path" not in failed
 
     def test_access_tree_wrong_client_rejected(self):
-        """Test that access_tree rejects unknown client."""
         response = self.client.post(
             "/access_tree",
             json={"client_id": "unknown_client", "path": "."}
@@ -523,7 +498,6 @@ class TestHTTPAdapter:
         assert response.status_code == 403
 
     def test_access_search_content_path_traversal_blocked(self):
-        """Test that search_content blocks path traversal."""
         response = self.client.post(
             "/access_search_content",
             json={"client_id": "internal_2", "query": "test", "path": "../../etc"}
@@ -540,11 +514,9 @@ class TestHTTPAdapter:
 
 
 class TestOpsEndpointsStubs:
-    """Smoke tests for Ops endpoints."""
-    
+
     @pytest.fixture
     def config_with_ops_enabled(self, tmp_path):
-        """Test config with Ops endpoints enabled."""
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
@@ -704,7 +676,6 @@ class TestOpsReadEndpoints:
     
     @pytest.fixture
     def app_with_pending(self, tmp_path):
-        """Test app with ops enabled and some pending requests."""
         # Setup config
         config_dir = tmp_path / "config_ops"
         config_dir.mkdir()
@@ -850,7 +821,6 @@ logging:
             assert "payload" not in req
     
     def test_ops_pending_list_empty_when_no_requests(self, tmp_path):
-        """GET /ops/pending returns empty list when no pending requests."""
         # Setup minimal config (no requests created)
         config_dir = tmp_path / "config_empty"
         config_dir.mkdir()
@@ -982,7 +952,6 @@ logging:
         assert req["failure_class"] is None
 
     def test_ops_pending_detail_not_found_returns_404(self, app_with_pending):
-        """GET /ops/pending/{id} returns 404 for non-existent request."""
         app, client, request_ids = app_with_pending
         
         response = client.get(
@@ -1077,15 +1046,8 @@ logging:
 
 @pytest.fixture
 def app_with_pending(tmp_path):
-    """
-    Fixture: App with pre-created pending requests.
-    
-    Returns:
-        tuple: (app, client, request_ids)
-        - app: FastAPI app instance
-        - client: TestClient
-        - request_ids: List of 2 pending request IDs [write, append]
-    """
+    """App with pre-created pending requests. Returns
+    (app, client, request_ids) where request_ids is [write, append]."""
     # Setup workspace
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -1204,8 +1166,7 @@ logging:
 
 
 class TestOpsActionEndpoints:
-    """Test Ops action endpoints (approve/reject)."""
-    
+
     # ========================================
     # APPROVE TESTS
     # ========================================
@@ -1249,7 +1210,6 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "not_governance_authorized"
     
     def test_ops_approve_request_not_found(self, app_with_pending):
-        """Approve non-existent request returns 404."""
         app, client, request_ids = app_with_pending
         
         response = client.post(
@@ -1295,7 +1255,6 @@ class TestOpsActionEndpoints:
         assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_approve_writes_file(self, app_with_pending, tmp_path):
-        """Approve actually executes the write operation."""
         app, client, request_ids = app_with_pending
         
         # Get path of first pending request
@@ -1407,7 +1366,6 @@ class TestOpsActionEndpoints:
         assert data["reason"] == "not_governance_authorized"
     
     def test_ops_reject_request_not_found(self, app_with_pending):
-        """Reject non-existent request returns 404."""
         app, client, request_ids = app_with_pending
         
         response = client.post(
@@ -1452,7 +1410,6 @@ class TestOpsActionEndpoints:
         assert "Actor\u2260Actor" in data["reason"]
     
     def test_ops_reject_removes_request(self, app_with_pending):
-        """Reject actually removes the pending request."""
         app, client, request_ids = app_with_pending
         
         # Reject

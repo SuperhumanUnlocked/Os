@@ -451,14 +451,12 @@ class RegistryTooling:
     ) -> None:
         """Bind a RegistryStore (and optionally an MKStore) for writes.
 
-        Args:
-            store: The registry store to write to.
-            mk_store: Optional MKStore-like object exposing get_client(id) → client | None.
-                When None, cross-DB FK validation for client_id is skipped.
-            snapshot_hook: Optional best-effort curation-snapshot callback
-                (BL-054 B3), called post-success with the operation name after a
-                durable-curated write. Injected by the composition site (the
-                registry CLI); the facade never resolves snapshot specs itself.
+        mk_store exposes get_client(id) → client | None; when None, cross-DB FK
+        validation for client_id is skipped. snapshot_hook is an optional
+        best-effort curation-snapshot callback (BL-054 B3) called post-success
+        with the operation name after a durable-curated write, injected by the
+        composition site (the registry CLI); the facade never resolves snapshot
+        specs itself.
         """
         self._store = store
         self._mk = mk_store

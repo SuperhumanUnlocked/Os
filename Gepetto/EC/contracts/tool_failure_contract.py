@@ -21,8 +21,7 @@
 # DependsOn: []
 # ---
 
-"""Tool-failure contract -- the EC-neutral home for the shared failure
-vocabulary and its pure projections.
+"""Tool-failure contract: the shared failure vocabulary and its pure projections.
 
 stdlib-only leaf: imports nothing from workerbee, file_service, or M2, so it
 can never re-acquire a cross-domain cycle. Consumers import top-down from here
@@ -272,10 +271,6 @@ def canonical_remediation(failure_class: str) -> str:
     return _REMEDIATION.get(failure_class, _REMEDIATION[FailureClass.UNKNOWN.value])
 
 
-# ============================================================================
-# Denied-Reason Failure-Class Map (BL-076: absorbed from file_service)
-# ============================================================================
-
 # Denied-branch reason token -> canonical FailureClass. The S1 AccessService
 # collapses resolver codes into stable reason strings (sometimes prefixed
 # "<token>: <detail>"). Single source for two consumers: the M2 OperationRouter
@@ -318,10 +313,6 @@ def failure_class_for_denied_reason(reason: str | None) -> str | None:
     worker must always resolve a class."""
     return BASE_DENIED_REASON_FAILURE_CLASS_MAP.get(reason_key(reason))
 
-
-# ============================================================================
-# Issue-Code Taxonomy (BL-083 AP-4 Block B)
-# ============================================================================
 
 # Wire failure token -> (issue.code, issue.class). Additive projection: the raw
 # failure_class/reason on the wire are UNCHANGED (the M2 wire renderer keeps
