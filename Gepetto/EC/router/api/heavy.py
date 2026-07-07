@@ -74,32 +74,16 @@ def _truncate_messages(
     max_seq_len: int,
     max_tokens: int,
 ) -> tuple[list[dict], int]:
-    """
-    Truncate message history to fit within context window.
-    
-    Algorithm:
-    1. System message (role="system") is ALWAYS kept
-    2. Last message (current user input) is ALWAYS kept
-    3. Remaining messages are added from newest to oldest until budget exhausted
-    4. Dropped messages are counted for UI warning
-    
-    Args:
-        messages: Full chat history
-        max_seq_len: Effective context window size in tokens
-        max_tokens: Completion reserve (tokens reserved for generation)
-    
-    Returns:
-        (truncated_messages, dropped_count)
-    """
+    """Truncate history to fit context. Always keeps system + last message;
+    fills middle newest->oldest until budget (max_seq_len - max_tokens - margin)
+    exhausts. Returns (truncated_messages, dropped_count)."""
     if not messages:
         return messages, 0
     
     budget = max_seq_len - max_tokens - _TRUNCATION_SAFETY_MARGIN
     if budget <= 0:
-        # Degenerate case: just keep last message
         return [messages[-1]], max(0, len(messages) - 1)
     
-    # Separate system message, last message, and middle messages
     system_msgs = []
     middle_msgs = []
     last_msg = messages[-1] if messages else None
@@ -112,20 +96,17 @@ def _truncate_messages(
         else:
             middle_msgs.append(msg)
     
-    # Calculate mandatory token costs
     used = 0
     for msg in system_msgs:
         used += _estimate_tokens(msg.get("content"))
     if last_msg:
         used += _estimate_tokens(last_msg.get("content"))
     
-    # If mandatory messages already exceed budget, return them anyway
-    # (the LLM will likely error, but at least we tried)
+    # over budget: return mandatory anyway (LLM may error)
     if used >= budget:
         result = system_msgs + ([last_msg] if last_msg else [])
         return result, len(middle_msgs)
     
-    # Fill from newest to oldest
     remaining_budget = budget - used
     kept_middle = []
     
@@ -135,7 +116,7 @@ def _truncate_messages(
             kept_middle.append(msg)
             remaining_budget -= cost
         else:
-            break  # Stop at first message that doesn't fit
+            break
     
     # Reverse to restore chronological order
     kept_middle.reverse()
@@ -151,10 +132,8 @@ def _truncate_messages(
     
     return result, dropped
 
-# Router instance - will be configured with RuntimeManager via set_runtime_manager()
 router = APIRouter(prefix="/api/heavy", tags=["heavy"])
 
-# RuntimeManager reference (set via dependency injection at startup)
 _runtime_manager: Optional[RuntimeManager] = None
 
 
@@ -189,11 +168,6 @@ def _get_manager() -> RuntimeManager:
 
 @router.get("/profiles", response_model=HeavyProfilesResponse)
 async def get_profiles():
-    """
-    List all available Heavy profiles.
-    
-    Returns list of profiles with id, runtime, display name, and capabilities.
-    """
     manager = _get_manager()
     
     profiles = []
@@ -253,7 +227,6 @@ async def load_profile(request: HeavyLoadRequest):
     """
     manager = _get_manager()
     
-    # Validate and check availability
     try:
         can_load = manager.try_begin_load(request.profile_id)
     except ValueError as e:
@@ -261,13 +234,11 @@ async def load_profile(request: HeavyLoadRequest):
         raise HTTPException(status_code=400, detail=str(e))
     
     if not can_load:
-        # Operation in progress
         raise HTTPException(
             status_code=409,
             detail="Another operation in progress"
         )
     
-    # Create and register background task
     task = asyncio.create_task(
         manager.load_profile(
             profile_id=request.profile_id,
@@ -365,7 +336,6 @@ async def chat(request: HeavyChatRequest):
     """
     manager = _get_manager()
     
-    # Check if ready
     profile = manager.get_active_profile()
     
     if not profile:
@@ -379,7 +349,6 @@ async def chat(request: HeavyChatRequest):
             }
         )
     
-    # Context truncation
     effective_max_seq = manager.get_effective_max_seq_len() or profile.max_seq_len
     logger.debug(f"Truncation budget: effective_max_seq={effective_max_seq}, max_tokens={request.max_tokens}")
     truncated_messages, dropped_count = _truncate_messages(
@@ -388,7 +357,6 @@ async def chat(request: HeavyChatRequest):
         max_tokens=request.max_tokens,
     )
     
-    # Proxy to upstream
     try:
         async with httpx.AsyncClient(timeout=120.0) as client:
             response = await client.post(
@@ -410,7 +378,6 @@ async def chat(request: HeavyChatRequest):
         
         data = response.json()
         
-        # Extract response
         if not data.get("choices") or len(data["choices"]) == 0:
             raise HTTPException(
                 status_code=502,

@@ -24,8 +24,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""UI-facing DTOs for M2 Service."""
-
 from Gepetto.M2.dtos.ui.profiles import (
     UnifiedProfileDTO,
     WorkerModelDTO,

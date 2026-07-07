@@ -41,8 +41,7 @@ Framework vs. domain split:
 Read/write split:
   ``current_version()`` and ``discover_migrations()`` are strictly read-only;
   they never create ``_schema_version`` and never create the DB file. This
-  lets ``bootstrap`` (AP-4) reuse them without violating its read-only
-  contract (Concept §3.6).
+  lets ``bootstrap`` reuse them without violating its read-only contract.
 
 Migration format restrictions:
   - Plain DDL/DML only. No transaction control (``BEGIN``, ``COMMIT``,
@@ -108,24 +107,16 @@ class MigrationError(RuntimeError):
 
 @dataclass(frozen=True)
 class Migration:
-    """A single migration file.
-
-    Attributes:
-        version:     Numeric version parsed from the filename prefix (001 -> 1).
-        description: Human-readable slug parsed from the filename body.
-        path:        Absolute path to the ``.sql`` file.
-    """
+    """A migration file; version/description parsed from the NNN_<desc>.sql name."""
     version: int
     description: str
     path: Path
 
     def read_sql(self) -> str:
-        """Return the file contents as UTF-8 text."""
         return self.path.read_text(encoding="utf-8")
 
 
 def _now_iso() -> str:
-    """Return current UTC time as ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat()
 
 
@@ -154,28 +145,13 @@ def _split_sql(script: str) -> list[str]:
 def _validate_sql(
     statements: list[str], *, kind: str = "Statement"
 ) -> None:
-    """Reject statements that would break the caller's transaction or the splitter.
+    """Reject constructs that break a single-transaction caller.
 
-    Shared validator used by both the migration runner (``_apply_one``)
-    and the seed applier (``seed._apply_all_atomically``). Both wrap
-    their SQL execution in a single explicit transaction and rely on
-    the simple statement splitter, so both must reject the same set of
-    constructs.
-
-    Args:
-        statements: Individual SQL statements, already split.
-        kind:       Human-readable noun used in error messages. Callers
-                    should pass e.g. ``"Migration statement"`` or
-                    ``"Seed statement"`` for context-rich errors; the
-                    default is the neutral ``"Statement"``.
-
-    Raises:
-        MigrationError: on transaction control statements
-            (``BEGIN``, ``COMMIT``, ``ROLLBACK``, ``SAVEPOINT``,
-            ``RELEASE``, ``END``) or on ``CREATE TRIGGER``. The
-            exception class is named after the original caller
-            (migration runner); seed callers wrap it into
-            ``SeedError`` at their boundary.
+    Shared by ``_apply_one`` and ``seed._apply_all_atomically``: both wrap SQL
+    in one explicit transaction and use the naive splitter, so both must reject
+    transaction control (BEGIN/COMMIT/ROLLBACK/SAVEPOINT/RELEASE/END) and
+    CREATE TRIGGER. ``kind`` names the statement noun in error messages. Raises
+    MigrationError.
     """
     for idx, stmt in enumerate(statements, start=1):
         tx = _TX_CONTROL_RE.match(stmt)
@@ -216,10 +192,9 @@ class MigrationRunner:
     ):
         """``pre_migration_hook``: optional callable fired once inside
         ``migrate_up``, after pending migrations are confirmed and before any
-        migration is applied (BL-054 AP-3). The runner stays free of backup
-        infrastructure — it only knows there is a lifecycle point. If the hook
-        raises, no migration runs. Not fired on dry-run or when nothing is
-        pending.
+        migration is applied. The runner stays free of backup infrastructure —
+        it only knows there is a lifecycle point. If the hook raises, no
+        migration runs. Not fired on dry-run or when nothing is pending.
         """
         self._db_path = Path(db_path)
         self._migrations_dir = Path(migrations_dir)
@@ -335,7 +310,6 @@ class MigrationRunner:
         all_migrations = self.discover_migrations()
         current = self.current_version()
 
-        # Idempotent no-op for target at or below the current version.
         if target is not None and target <= current:
             return []
 
@@ -391,13 +365,12 @@ class MigrationRunner:
         if dry_run or not pending:
             return [m.version for m in pending]
 
-        # Pre-migration lifecycle hook (BL-054 AP-3): fired only for a real
-        # apply with pending work, before any write. A raising hook aborts
-        # the migration (fail-closed: no migration without a rollback point).
+        # Pre-migration lifecycle hook: fired only for a real apply with
+        # pending work, before any write. A raising hook aborts the migration
+        # (fail-closed: no migration without a rollback point).
         if self._pre_migration_hook is not None:
             self._pre_migration_hook()
 
-        # Create parent directory for fresh DB creation.
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
 
         applied: list[int] = []

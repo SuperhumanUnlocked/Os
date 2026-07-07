@@ -27,13 +27,12 @@
 
 """Write Executor - Approved Operation Execution.
 
-One execution path (_execute_core: resolve -> target pre-hash -> mutate) for
-write/append/edit/delete, reached through two adapters: execute_from_event
-(pending; reads the payload temp-file) and execute_from_content (auto; content
-in memory, no pre-hash). Failures get a typed reason_code (router consumes as
-fields) plus failure_class (Hub maps to failed/<class>). Stateless: constructor
-takes only file_ops; target resolved via PathResolver against
-current_client_root.
+One path (_execute_core: resolve -> target pre-hash -> mutate) for
+write/append/edit/delete, via two adapters: execute_from_event (pending; reads
+the payload temp-file) and execute_from_content (auto; in-memory, no pre-hash).
+Failures carry a typed reason_code (router consumes as fields) plus
+failure_class (Hub maps to failed/<class>). Stateless: target resolved via
+PathResolver against current_client_root.
 """
 
 from pathlib import Path
@@ -58,10 +57,7 @@ class WriteExecutor:
     """
 
     def __init__(self, file_ops: FileOperations):
-        """Stateless: takes only a FileOperations instance."""
         self.file_ops = file_ops
-
-    # Adapters (one per caller world).
 
     def execute_from_event(self, event: Dict) -> Dict:
         """Pending path: build core inputs from a Hub-built created-event.
@@ -124,8 +120,6 @@ class WriteExecutor:
             target_pre_hash=None,
         )
 
-    # Shared execution core.
-
     def _execute_core(
         self,
         action: str,
@@ -137,22 +131,13 @@ class WriteExecutor:
         """Single execution path: P0 resolve -> P1 target pre-hash -> P2 mutate.
 
         Content-agnostic: callers supply content already in memory (None for
-        delete). Returns the classified result shape:
-
-          success (write/append/edit): {"status":"success", "path",
-                                        "bytes_written"}
-          success (delete):            {"status":"success","action":"delete",
-                                        "path", "bytes_deleted"}
-          error:                       {"status":"error",
-                                        "failure_class":"integrity"|"domain",
-                                        "reason_code": <typed>, "error",
-                                        "details"?}
+        delete). Returns the classified result shape (success, or a typed
+        error).
 
         reason_code (path_validation / file_not_found / is_directory /
         operation_failed) is the typed discriminator the router maps to its
         _R_* vocabulary; failure_class is what the Hub maps to failed/<class>.
         """
-        # P0: resolve the target against the validated current per-client root.
         resolved = resolve_path(current_client_root, path)
         if isinstance(resolved, PathResolutionError):
             return {

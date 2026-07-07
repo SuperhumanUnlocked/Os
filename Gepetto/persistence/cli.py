@@ -19,64 +19,21 @@
 # ---
 """
 Persistence CLI — ``python -m Gepetto.persistence <command> [options]``.
+(Per-command help lives in the argparse tree.)
 
-Subcommands:
-  status                         Show schema version of known DBs vs. expected.
-  migrate up --db <n>            Apply pending migrations. [--dry-run] [--target N]
-  adopt --db <n> --as-version N  One-shot adoption with fingerprint check.
-  seed --db <n>                  Apply seed files. Refuses on non-empty target.
-                                 [--force]
-  stamp                          Stamp DB identity (db_role + schema_owner).
-  resilience-policy-check        Load + validate the MK resilience policy.
-  export-baseline --db <n>       Export the curated seedable-public baseline.
-  recover --db <n>               Classify a DB and attempt bounded recovery.
-                                 [--dry-run] [--reset-breaker]
-  preflight                      Boot automat: classify + recover ALL DBs,
-                                 aggregated. Refuses on policy fallback
-                                 (exit 3); never resets the breaker.
-                                 [--dry-run]
-  snapshot --db <n>              Write a verified current-version snapshot
-                                 (steady-state restore point). Refuses unless
-                                 the DB is healthy + at the expected version.
+Exit-code contract (the startup PowerShell preflight keys on this):
+  ``0`` success, ``1`` operational failure, ``2`` argparse usage error,
+  ``3`` resilience-policy fallback engaged (policy file missing/invalid;
+  safe fail-closed default in use).
 
-Design decisions:
-  - DB registry is a small in-module dict of ``DbSpec`` dataclasses.
-    Three entries (``registry``, ``governance``, ``access``); no YAML
-    config for a short table.
-  - Paths resolved relative to ``Path(__file__).resolve()`` to the repo
-    root, so the CLI works regardless of cwd.
   - Expected schema version is dynamic, computed via
-    ``MigrationRunner.discover_migrations()``. Single source of truth
-    is the migration files on disk; ``discover_migrations`` also
-    validates contiguity, duplicate versions, and version >= 1, so
-    the CLI never re-implements those checks.
-  - ``seeds_dir`` is optional per DB (``Path | None``). DBs without
-    seeds print "seeds not configured" and exit 1 on ``seed --db``.
-  - ``main(argv=None, *, db_registry=None) -> int`` uses dependency
-    injection: production gets the default registry, tests construct
-    their own against ``tmp_path``. No monkey-patches, no global
-    state leaks.
-  - Exit codes: ``0`` success, ``1`` operational failure, ``2``
-    argparse usage error, ``3`` resilience-policy-check fallback
-    engaged (policy file missing/invalid; safe fail-closed default in
-    use). The startup PowerShell preflight keys on this contract.
-  - Output is simple line-based, one block per DB, format:
-    ``name | state | current=N | expected=N``, recovery command on
-    failure only. No ASCII tables (whitespace alignment would be
-    fragile against tests).
-  - All command handlers catch the known operational errors
-    (``MigrationError``, ``AdoptError`` and subclasses incl. ``.diff``,
-    ``SeedError`` and subclasses, ``sqlite3.DatabaseError``) and emit
-    a clean stderr message + exit 1. Genuine programming bugs still
-    traceback.
-
-Empty migrations directory:
-  ``_expected_version`` reports a clean ``MigrationError`` (not a
-  crash) when ``migrations_dir`` is empty. ``status`` renders this as
-  ``<name> | ERROR | No migrations configured ...``. This is a
-  development-state error (configuration incomplete), not a runtime
-  DB-state error. ``TestEmptyMigrationsDir`` regression-guards the
-  behavior for synthetic DbSpecs with empty migration directories.
+    ``MigrationRunner.discover_migrations()`` — the migration files on
+    disk are the single source of truth, and its contiguity/duplicate/
+    version>=1 checks apply, so the CLI never re-implements them. An
+    empty ``migrations_dir`` yields a clean ``MigrationError`` (not a
+    crash), rendered by ``status`` as ``<name> | ERROR | ...``.
+  - ``main(argv=None, *, db_registry=None)`` uses dependency injection:
+    production gets the default registry, tests inject a ``tmp_path`` one.
 """
 from __future__ import annotations
 
@@ -127,8 +84,7 @@ from Gepetto.persistence.snapshot_producer import (
     produce_validated_snapshot,
 )
 
-# Repo root resolution: cli.py is at D:\Lab\Gepetto\persistence\cli.py;
-# parents go persistence -> Gepetto -> D:\Lab (= repo root).
+# cli.py -> persistence -> Gepetto -> D:\Lab (= repo root).
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
@@ -141,25 +97,15 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 class DbSpec:
     """Static description of one managed database.
 
-    Attributes:
-        name:           CLI identifier (``--db <name>``). Also used in
-                        status output and recovery commands.
-        db_path:        Absolute path to the SQLite file. The file
-                        need not exist at CLI-build time; ``status``
-                        reports ``DB_MISSING`` in that case.
-        migrations_dir: Directory holding ``NNN_<desc>.sql`` migrations.
-                        Must exist at CLI-build time (may be empty,
-                        in which case ``status`` reports a
-                        configuration error).
-        seeds_dir:      Directory holding ``NNN_<desc>.sql`` seed files,
-                        or ``None`` if the DB has no seeds.
-        db_role:        Authoritative role this DB carries in its identity
-                        stamp (e.g. ``"registry"``). BL-054 L0.
-        schema_owner:   Owning domain in the identity stamp (``"MK"``,
-                        ``"EC"``). BL-054 L0.
-        manifest_path:  Owner classification manifest path, or ``None`` if
-                        the DB has no baseline yet. BL-054 AP-1c.
-        baseline_path:  Git-tracked baseline seed output path, or ``None``.
+    Non-obvious semantics:
+        db_path        need not exist at CLI-build time -> ``status`` reports
+                       ``DB_MISSING``.
+        migrations_dir must exist; may be empty -> ``status`` reports a
+                       configuration error.
+        seeds_dir      ``None`` if the DB has no seeds.
+        db_role/schema_owner  authoritative identity stamp (role + owning
+                       domain, e.g. ``registry`` / ``EC``).
+        manifest_path/baseline_path  ``None`` if the DB has no baseline yet.
     """
 
     name: str
@@ -233,12 +179,9 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
 }
 
 
-# Public re-exports for test-fixture and tooling consumers.
-# Tests must not duplicate hardcoded ``expected_version`` literals — they
-# read the value from this single source via ``DEFAULT_DB_REGISTRY[name]``
-# combined with ``expected_version(spec)``. The underscore-prefixed
-# originals remain in place to avoid touching this module's own call
-# sites; the public names are thin aliases.
+# Public alias so tests read the one expected_version source
+# (DEFAULT_DB_REGISTRY[name] + expected_version); internal call sites keep
+# the _ name.
 DEFAULT_DB_REGISTRY = _DEFAULT_DB_REGISTRY
 
 
@@ -248,16 +191,12 @@ DEFAULT_DB_REGISTRY = _DEFAULT_DB_REGISTRY
 
 
 def _expected_version(spec: DbSpec) -> int:
-    """Return the highest migration version on disk for ``spec``.
+    """Highest migration version on disk for ``spec``.
 
-    Reuses ``MigrationRunner.discover_migrations`` so that all the
-    runner's validations (filename format, contiguity, duplicates,
-    version >= 1) apply uniformly to CLI and to migration execution.
-
-    Raises:
-        MigrationError: ``migrations_dir`` is missing, empty, or
-            contains a malformed filename. An empty directory is
-            reported with a clean message.
+    Reuses ``discover_migrations`` so its checks (format, contiguity,
+    duplicates, version >= 1) apply uniformly to CLI and execution.
+    Raises ``MigrationError`` if ``migrations_dir`` is missing/empty
+    (clean message)/malformed.
     """
     runner = MigrationRunner(spec.db_path, spec.migrations_dir)
     migrations = runner.discover_migrations()
@@ -269,10 +208,7 @@ def _expected_version(spec: DbSpec) -> int:
     return migrations[-1].version
 
 
-# Public alias for test-fixture consumers. Same signature and semantics
-# as the underscore original; introduced so tests can read the canonical
-# schema version per DB without re-implementing or hardcoding it.
-# Internal call sites in this module continue to use the underscore name.
+# Public alias for tests; internal callers keep the _ name.
 expected_version = _expected_version
 
 
@@ -337,9 +273,9 @@ def cmd_status(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
 def _status_one(spec: DbSpec) -> bool:
     """Print one status line for ``spec``. Return ``True`` iff OK.
 
-    Phase 1 (expected version) stays here; the integrity classification —
-    corruption, schema drift, identity, and the policy severity grade — lives in
-    startup_integrity.classify so AP-6 service-boot can reuse the same path.
+    Integrity classification (corruption, schema drift, identity, policy
+    severity grade) lives in startup_integrity.classify so service-boot
+    reuses the same path.
     """
     try:
         expected = _expected_version(spec)
@@ -390,9 +326,8 @@ def cmd_migrate_up(
 ) -> int:
     """Apply pending migrations up to ``--target`` (or all if unset).
 
-    Before the first migration is applied, a verified pre-migration snapshot
-    of the existing DB is taken (BL-054 AP-3); a snapshot failure aborts the
-    migration. Dry-runs and fresh DBs take no snapshot.
+    A verified pre-migration snapshot is taken before the first apply;
+    snapshot failure aborts the migration. Dry-runs and fresh DBs take none.
     """
     spec = db_registry[args.db]
     snapshot_dir = spec.db_path.parent / "snapshots"
@@ -466,9 +401,8 @@ def cmd_adopt(
         print(f"{spec.name}: adoption failed: {e}", file=sys.stderr)
         return 1
 
-    # BL-054 L0: stamp identity at the adoption moment (created_from=adopt).
-    # Idempotent for the same identity; a refusal here means the freshly
-    # adopted DB already carries a conflicting role — surface it as failure.
+    # Stamp identity at adoption (created_from=adopt). Idempotent; a refusal
+    # here means the adopted DB already carries a conflicting role -> fail.
     try:
         stamp_identity(
             spec.db_path,
@@ -546,11 +480,9 @@ def cmd_seed(
 def cmd_stamp(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
     """Stamp DB identity (db_role + schema_owner) into known-good DBs.
 
-    One-shot operator action for the existing live DBs. Idempotent for an
-    identical identity; refuses to overwrite a differing stamp (a swapped /
-    wrong-role DB). ``--db`` stamps one DB; default stamps all configured.
-    Exit 0 iff every targeted DB stamped (or was already identically
-    stamped), 1 otherwise.
+    Idempotent for an identical identity; refuses to overwrite a differing
+    stamp (swapped/wrong-role DB). ``--db`` one, default all. Exit 0 iff every
+    targeted DB stamped or was already identically stamped, 1 otherwise.
     """
     if args.db is not None:
         specs = [db_registry[args.db]]
@@ -594,10 +526,9 @@ def _stamp_one(spec: DbSpec) -> bool:
 def cmd_resilience_policy_check(args: argparse.Namespace) -> int:
     """Load + validate the MK resilience policy; report source and faults.
 
-    Reads the policy directly from the MK file (pre-M2) — the same path
-    persistence will use at boot. Exit 0 if the file loaded and validated;
-    exit 3 if the hardcoded fail-closed fallback engaged (safe, but not
-    green).
+    Reads the policy from the MK file (pre-M2) — the same path used at boot.
+    Exit 0 if loaded and validated; exit 3 if the hardcoded fail-closed
+    fallback engaged (safe, but not green).
     """
     path = Path(args.policy_path) if args.policy_path else None
     result = load_resilience_policy(path)
@@ -632,12 +563,10 @@ def cmd_export_baseline(
 ) -> int:
     """Export a DB's curated seedable-public baseline to its git seed file.
 
-    Manifest-validated, then gated by the structural validate-before-overwrite
-    checks (integrity / internal FK / schema version / min-row-shrink) so a
-    broken or shrunk DB cannot overwrite a good seed. Exit 0 on success; 1 if
-    no manifest is configured, the manifest is malformed, the classification
-    engine rejects it, or the export gate blocks (min-row-shrink is overridable
-    via --force-min-row-shrink; structural faults are not).
+    Manifest-validated then structurally gated (integrity / internal FK /
+    schema version / min-row-shrink) so a broken or shrunk DB cannot overwrite
+    a good seed. min-row-shrink is overridable via --force-min-row-shrink;
+    structural faults are not. Exit 0 on success; 1 on any block.
     """
     spec = db_registry[args.db]
     if spec.manifest_path is None or spec.baseline_path is None:
@@ -663,10 +592,9 @@ def cmd_export_baseline(
         print(f"{spec.name}: {e.code.value}: {e}", file=sys.stderr)
         return 1
 
-    # Validate-before-overwrite: never let a broken or massively shrunk DB
+    # Validate-before-overwrite: a broken or massively-shrunk DB must not
     # overwrite the committed seed (seed-poisoning). Structural floor only;
     # the min-row guard compares the *exported data* against the last seed.
-    # Cross-DB / owner-semantic invariants are AP-5/6 and re-hook here later.
     try:
         expected = _expected_version(spec)
     except MigrationError as e:
@@ -747,10 +675,10 @@ def _registry_seed_restore(baseline_path: Path) -> SeedRestore:
 def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
     """Resolve a DbSpec into a RecoveryContext with its v1 capability arms.
 
-    The capability matrix (BL-054 v1) is keyed on the authoritative ``db_role``,
-    not the CLI name, and defaults fail-closed (no arms) for any unknown role:
+    The capability matrix is keyed on the authoritative ``db_role`` (not the
+    CLI name) and defaults fail-closed (no arms) for any unknown role:
       registry   -> snapshot + seed   (EC baseline callback, if baseline_path)
-      governance -> snapshot only      (no seed in v1; awaits BL-062)
+      governance -> snapshot only      (no seed in v1)
       access /…  -> neither            (identity stamp only -> fail-closed)
     The snapshot directory is the ``snapshots`` sibling of the DB file.
     """
@@ -815,14 +743,11 @@ def _render_recovery_result(name: str, result: RecoveryResult) -> int:
 def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
     """Classify one DB and attempt bounded automatic recovery.
 
-    ``--dry-run`` renders the plan (classify + plan_recovery) and mutates
-    nothing. A live run executes it: snapshot-first restore precedence, seed
-    fallback where the capability allows, else fail-closed + panic. The damaged
-    file is always preserved before any overwrite; a circuit breaker caps
-    repeated attempts (clearable with ``--reset-breaker``). Exit 0 iff the DB
-    is bootable afterwards (restored + verified, or already OK); 1 on any
-    non-bootable outcome (fail-closed, breaker trip, panic, nothing valid to
-    restore from).
+    Snapshot-first restore precedence, seed fallback where the capability
+    allows, else fail-closed + panic. The damaged file is always preserved
+    before any overwrite; a circuit breaker caps repeated attempts (clearable
+    with ``--reset-breaker``). ``--dry-run`` renders the plan, mutating nothing.
+    Exit 0 iff the DB is bootable afterwards; 1 on any non-bootable outcome.
     """
     spec = db_registry[args.db]
     try:
@@ -873,38 +798,23 @@ def cmd_preflight(
     this once, before any service starts. It is a boot *safety automat*, not the
     operator toolbox \u2014 deliberately a separate command so the two never blur.
 
-    The MK resilience policy is loaded a single time. If only the hardcoded
-    fail-closed fallback is available (the policy file is missing/invalid),
-    preflight REFUSES to auto-repair \u2014 acting without the authoritative breaker
-    thresholds and boot disposition would be repairing without the constitution
-    \u2014 and exits ``3`` without touching any DB. Otherwise it runs the bounded,
-    capability-gated, fail-closed recovery for each DB in turn and aggregates:
-    exit ``0`` iff every DB is bootable afterwards, ``1`` if any is not.
+    The MK resilience policy is loaded once. If only the hardcoded fail-closed
+    fallback is available (policy file missing/invalid), preflight REFUSES to
+    auto-repair \u2014 acting without the authoritative breaker thresholds and boot
+    disposition would be repairing without the constitution \u2014 and exits ``3``
+    without touching any DB. Otherwise it runs bounded, capability-gated,
+    fail-closed recovery per DB and aggregates: exit ``0`` iff every DB is
+    bootable afterwards, ``1`` if any is not.
 
     It NEVER resets the circuit breaker (no ``--reset-breaker`` here): a tripped
     breaker means repeated boot-time failure, which *must* be an explicit
     operator action via ``recover --db <n> --reset-breaker`` after the root
     cause is fixed. ``--dry-run`` classifies and plans all DBs, mutating nothing.
 
-    Per-class disposition is inherited verbatim from ``plan_recovery`` \u2014
-    preflight only loops and aggregates, it adds no new repair logic:
-
-      ok                       -> continue
-      missing_empty            -> restore (snapshot->seed) if the DB has an arm,
-                                  else fail-closed
-      file_header_corruption   -> preserve, then restore if an arm exists, else
-                                  fail-closed
-      schema_drift             -> fail-closed + migrate command; NO auto-migrate
-                                  at boot in v1 (operator-gated \u2014 B2 decision A)
-      non_authoritative_db     -> fail-closed (never restore the wrong DB)
-      cross_db_fk / data_drift -> not emitted yet (split to BL-079); disposition
-                                  is policy-driven once their detectors land
-      policy fallback          -> refuse all repair, exit 3
-      breaker exhausted/panic  -> fail-closed (panic marker present)
-
-    DBs with no restore arm (access in v1) fail closed on any fault, including a
-    missing/empty file on first install \u2014 the operator prepares them via
-    ``migrate up`` (B2 decision B: no auto-create at boot in v1).
+    Per-class disposition is inherited verbatim from ``plan_recovery``;
+    preflight only loops and aggregates, adding no repair logic. No auto-migrate
+    and no auto-create at boot in v1 \u2014 schema drift and arm-less DBs (e.g.
+    access) fail closed with an operator ``migrate up`` command.
     """
     policy_result = load_resilience_policy()
     fallback = policy_result.source == "fallback"
@@ -943,11 +853,10 @@ def _preflight_one(
 ) -> int:
     """Recover (or, in dry-run, plan) one DB. Print its block; return 0/1.
 
-    ``0`` = the DB is (dry-run: would be) bootable; ``1`` = not. Mirrors the
-    single-DB ``cmd_recover`` body but is driven by the all-DB preflight loop
-    and never resets the breaker. In dry-run the exit reflects the *plan*
-    disposition (``plan.boots``); execute-time source availability is only
-    discovered on a live run.
+    ``0`` = (dry-run: would be) bootable; ``1`` = not. Driven by the all-DB
+    preflight loop and never resets the breaker. In dry-run the exit reflects
+    the *plan* disposition (``plan.boots``); execute-time source availability
+    is only discovered on a live run.
     """
     try:
         expected = _expected_version(spec)
@@ -983,24 +892,19 @@ def _preflight_one(
 
 
 def cmd_snapshot(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int:
-    """Write a verified current-version snapshot of one DB on demand (A3).
+    """Write a verified current-version snapshot of one DB on demand.
 
-    The steady-state snapshot producer (BL-054 A3). It fills the snapshot-
-    restore arm that ``recover``/``preflight`` consume but the pre-migration
-    hook structurally cannot supply in steady state: a pre-migration snapshot
-    carries the *previous* schema version, so it is never a current-version
-    restore point (the temporal paradox). For governance \u2014 snapshot-only, no
-    seed arm in v1 \u2014 this command is the *only* way to give recovery something
-    to restore from.
+    The steady-state snapshot producer. It fills the snapshot-restore arm that
+    ``recover``/``preflight`` consume but the pre-migration hook structurally
+    cannot supply in steady state: a pre-migration snapshot carries the
+    *previous* schema version, so it is never a current-version restore point
+    (the temporal paradox). For governance \u2014 snapshot-only, no seed arm in v1 \u2014
+    this command is the *only* way to give recovery something to restore from.
 
-    It snapshots ONLY a healthy, current-version, correctly-stamped DB
-    (``classify`` == OK) and refuses otherwise: snapshotting a damaged, drifted,
-    or wrong-identity DB would mint a poisoned restore point, against the frozen
-    principle (never snapshot an unexpected state). Because the source is OK,
-    the snapshot is restore-eligible by construction \u2014 ``VACUUM INTO`` carries
-    the current schema version and the L0 identity stamp, and the primitive
-    integrity-verifies and retention-prunes it. Exit 0 on success; 1 if the DB
-    is not OK or the snapshot could not be produced.
+    Snapshots ONLY a healthy, current-version, correctly-stamped DB (``classify``
+    == OK) and refuses otherwise: snapshotting a damaged/drifted/wrong-identity
+    DB would mint a poisoned restore point (never snapshot an unexpected state).
+    Exit 0 on success; 1 if the DB is not OK or the snapshot could not be taken.
     """
     spec = db_registry[args.db]
     try:
@@ -1295,15 +1199,8 @@ def main(
 ) -> int:
     """CLI entry point.
 
-    Args:
-        argv:        Argument list (default: ``sys.argv[1:]``).
-        db_registry: DB registry to operate on. Default is the
-                     module-level ``_DEFAULT_DB_REGISTRY`` (production).
-                     Tests inject a ``tmp_path``-based registry.
-
-    Returns:
-        Exit code: ``0`` success, ``1`` operational failure, ``2``
-        argparse usage error.
+    Tests inject a ``tmp_path`` db_registry; production uses the module
+    default. Exit 0 success, 1 operational failure, 2 argparse usage error.
     """
     if db_registry is None:
         db_registry = _DEFAULT_DB_REGISTRY

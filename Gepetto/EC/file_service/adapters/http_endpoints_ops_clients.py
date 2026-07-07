@@ -24,13 +24,12 @@
 #   - "pip:pydantic@2.5.3"
 # ---
 
-"""HTTP router for /ops/clients/* — list governance slots and update
-per-slot auto-approve flags + workspace_root.
+"""HTTP router for /ops/clients/* — list slots, set per-slot auto-approve
+flags + workspace_root.
 
-Authorization via extract_and_validate_ops_client (header + IP binding +
-MKStore.governance_authorized). Data source: MK/governance.db —
+Auth: extract_and_validate_ops_client. Source: MK/governance.db —
 mk_store (read), GovernanceTooling (write); legacy clients.yaml +
-access.db.client_settings are not consulted.
+access.db.client_settings not consulted.
 """
 
 from typing import List, Optional
@@ -53,16 +52,8 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.cli import make_auto_snapshot_hook
 
-# ============================================
-# Router Setup
-# ============================================
-
 router = APIRouter(prefix="/ops/clients")
 
-
-# ============================================
-# DTOs
-# ============================================
 
 class UpdateClientSettingsRequest(BaseModel):
     """Request body for PUT /ops/clients/{slot_id}.
@@ -82,10 +73,6 @@ class UpdateWorkspaceRootRequest(BaseModel):
     """
     workspace_root: str
 
-
-# ============================================
-# Helpers
-# ============================================
 
 def _client_to_dto(client) -> GovernanceClientDTO:
     """Project an MKStore.Client dataclass to the UI DTO.
@@ -107,17 +94,12 @@ def _client_to_dto(client) -> GovernanceClientDTO:
     )
 
 
-# ============================================
-# Endpoints
-# ============================================
-
 @router.get("", response_model=GovernanceClientListResponse)
 async def get_client_settings(request: Request):
     """List all 7 governance slots — no filter (the caller is already
     governance-authorized). Empty/reserved slots are included so the UI
     can show them as adoptable placeholders.
     """
-    # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
@@ -144,14 +126,13 @@ async def update_client_settings(
     404 unknown slot, 409 unoccupied slot (display_name NULL), 400 all-None
     payload. Shared auth codes via extract_and_validate_ops_client.
     """
-    # Extract & validate caller (Layer 1+2+3)
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
 
     svc = request.app.state.access_service
 
-    # Existence + occupancy check (precondition for set_approval).
+    # precondition for set_approval
     target = svc.mk_store.get_client(slot_id)
     if target is None:
         return JSONResponse(
@@ -221,14 +202,12 @@ async def update_workspace_root(
     empty/invalid workspace_root (reasons: workspace_root_not_found /
     _not_directory / _invalid). Shared auth codes via the ops gate.
     """
-    # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
 
     svc = request.app.state.access_service
 
-    # Existence + occupancy precondition.
     target = svc.mk_store.get_client(slot_id)
     if target is None:
         return JSONResponse(
@@ -247,10 +226,7 @@ async def update_workspace_root(
             },
         )
 
-    # Reject empty / whitespace-only workspace_root with a clear 400.
-    # GovernanceTooling.set_workspace_root would also raise ValueError,
-    # but doing it here keeps the contract explicit and matches the
-    # peer endpoint's all-None handling pattern.
+    # explicit 400 here; else set_workspace_root raises ValueError -> 500
     if not req.workspace_root or not req.workspace_root.strip():
         return JSONResponse(
             status_code=400,
@@ -260,13 +236,8 @@ async def update_workspace_root(
             },
         )
 
-    # Apply via the AccessService method, which orchestrates set_workspace_root
-    # plus per-client session/pending invalidation.
-    #
-    # WorkspaceRootValidationError signals an invalid new_root (does not
-    # exist on disk, is not a directory, or fails to resolve). Validation
-    # runs BEFORE any side-effect, so a 400 response leaves sessions/pending
-    # requests untouched.
+    # orchestrates set_workspace_root + per-client session/pending invalidation.
+    # Validation runs BEFORE any side-effect, so a 400 leaves state untouched.
     try:
         result = svc.apply_workspace_root_change_for_client(
             slot_id,
@@ -305,14 +276,12 @@ async def preview_workspace_root(
     Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot. Shared
     auth codes via the ops gate.
     """
-    # Extract & validate caller (Layer 1+2+3).
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
 
     svc = request.app.state.access_service
 
-    # Existence + occupancy precondition (mirrors PUT endpoint).
     target = svc.mk_store.get_client(slot_id)
     if target is None:
         return JSONResponse(
@@ -331,7 +300,6 @@ async def preview_workspace_root(
             },
         )
 
-    # Reject empty / whitespace-only payload (consistent with PUT).
     if not req.workspace_root or not req.workspace_root.strip():
         return JSONResponse(
             status_code=400,
@@ -341,7 +309,6 @@ async def preview_workspace_root(
             },
         )
 
-    # Compute the preview via the AccessService read-only method.
     preview_dto = svc.preview_workspace_root_change_for_client(
         slot_id,
         req.workspace_root,

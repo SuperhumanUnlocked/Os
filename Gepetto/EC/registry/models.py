@@ -18,13 +18,8 @@
 # DependsOn: []
 # ---
 """
-S0 Registry Data Models.
-
-Unified dataclass for the runtime_instances table:
-  - RuntimeInstance: identity + provider binding + container + network + lifecycle
-    + capabilities + KV-cache (incl. UI-values + UI-mins) + worker governance
-    (incl. worker_context_ui_value) + runtime extras + sedcard (denormalized)
-    + warmup + state (incl. runtime_status_since) + provenance (55 columns).
+S0 Registry Data Models — the unified RuntimeInstance dataclass for the
+runtime_instances table (55 columns).
 
 Lifecycle states (canonical): OFF, LOADING, RUNNING, ERROR.
 Lowercase values are forbidden.
@@ -135,10 +130,6 @@ class RuntimeInstance:
     created_by: Optional[str] = None
     created_at: Optional[str] = None
 
-    # ------------------------------------------------------------------
-    # JSON-typed properties
-    # ------------------------------------------------------------------
-
     @property
     def capabilities_dict(self) -> dict[str, Any]:
         """Parse capabilities JSON to dict. Empty string treated as {}."""
@@ -158,10 +149,6 @@ class RuntimeInstance:
     def kv_cache_dtype_allowed_list(self) -> list[str]:
         """Parse kv_cache_dtype_allowed JSON array to list. Empty string → []."""
         return json.loads(self.kv_cache_dtype_allowed) if self.kv_cache_dtype_allowed else []
-
-    # ------------------------------------------------------------------
-    # Composed display
-    # ------------------------------------------------------------------
 
     @property
     def profile_display(self) -> str:

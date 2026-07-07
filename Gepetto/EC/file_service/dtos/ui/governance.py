@@ -22,8 +22,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""S1 UI DTOs covering the governance surface (clients + workspace root)."""
-
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, computed_field
@@ -87,7 +85,6 @@ class GovernanceClientDTO(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def is_bound(self) -> bool:
-        """A slot is considered bound when it carries a display name."""
         return self.display_name is not None
 
 
@@ -150,26 +147,7 @@ class WorkspaceRootChangePreviewDTO(BaseModel):
     affected_pending_request_ids: List[str]
 
 
-# ============================================
-# Response wrapper DTOs for /ops/clients/* endpoints
-# ============================================
-#
-# Top-level wrappers (4): used as ``response_model`` on the four
-# ops_clients endpoints so OpenAPI exposes typed schemas and the
-# DTO discipline hook can verify ``response_model`` membership in
-# ``Gepetto.EC.file_service.dtos.ui.*``.
-#
-# Inner helpers (2): ``GovernanceClientUpdateEcho`` and
-# ``WorkspaceRootChangeResult`` are component types of the wrappers;
-# they exist so verschachtelte JSON-Strukturen typisiert sind statt
-# als anonyme dicts. Not part of the discipline-hook allowlist (only
-# top-level wrappers are checked).
-#
-# All six DTOs use ``extra="forbid"`` to fail loud on Domain-zu-DTO-
-# Drift: if the underlying source dict (e.g.
-# ``apply_workspace_root_change_for_client``'s return) gains a field
-# that is not modelled here, ``Model(**source)`` raises rather than
-# silently dropping or echoing it.
+# All six DTOs use ``extra="forbid"`` to fail loud on Domain->DTO drift.
 
 
 class GovernanceClientUpdateEcho(BaseModel):

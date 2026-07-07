@@ -30,23 +30,20 @@
 """BL-062 AP-2 live-delta capture + apply (Path X, operational one-shot).
 
 Captures the two seedable-local values that migrate+seed+baseline do NOT
-reproduce (concept 2.5):
+reproduce:
 
   * ``clients.workspace_root``            (verbatim, incl. lowercase 'd:\\Lab')
   * ``service.yaml http.ip_client_binding`` -> ``client_bindings`` rows
 
-Every ``ip_allowlist`` value is validated through the AP-1 contract
-(``identity.is_valid_binding_value``) BEFORE it is emitted or applied -- the
-migration path is not a back door around store validation (concept 4).
+Every ``ip_allowlist`` value is validated through
+``identity.is_valid_binding_value`` BEFORE it is emitted or applied -- the
+migration path is not a back door around store validation.
 
 Reads are read-only against the live DB (``mode=ro&immutable=1``). The apply
 side writes ``workspace_root`` through the validated ``GovernanceTooling``
-setter and ``client_bindings`` through ``GovernanceTooling.replace_active_
-client_bindings`` (BL-062 AP-3.5), which owns binding_value validation and the
-all-or-nothing delete+insert transaction.
-
-Run ``python -m Gepetto.MK.governance.bl062_ap2.capture_delta`` to print the
-captured delta as JSON (read-only; nothing is written).
+setter and ``client_bindings`` through ``replace_active_client_bindings``,
+which owns binding_value validation and the all-or-nothing delete+insert
+transaction.
 """
 from __future__ import annotations
 
@@ -84,11 +81,6 @@ _BINDING_KIND = {
 }
 
 
-# ==========================================================================
-# Capture (read-only)
-# ==========================================================================
-
-
 def capture(
     governance_db: Path = DEFAULT_GOVERNANCE_DB,
     service_yaml: Path = DEFAULT_SERVICE_YAML,
@@ -102,7 +94,6 @@ def capture(
     governance_db = Path(governance_db)
     service_yaml = Path(service_yaml)
 
-    # --- workspace_root (live clients, read-only) -------------------------
     uri = f"file:{governance_db}?mode=ro&immutable=1"
     with closing(sqlite3.connect(uri, uri=True)) as conn:
         workspace_root = {
@@ -113,7 +104,6 @@ def capture(
             )
         }
 
-    # --- ip_client_binding -> client_bindings rows ------------------------
     cfg = yaml.safe_load(service_yaml.read_text(encoding="utf-8")) or {}
     ip_binding = (cfg.get("http") or {}).get("ip_client_binding") or {}
 
@@ -159,11 +149,6 @@ def capture(
     }
 
 
-# ==========================================================================
-# Apply (writes into a v6 governance.db)
-# ==========================================================================
-
-
 def apply_delta(db_path: Path, delta: dict, *, actor: str = _CAPTURE_ACTOR) -> None:
     """Apply a captured delta into a v6 governance.db.
 
@@ -195,11 +180,6 @@ def apply_delta(db_path: Path, delta: dict, *, actor: str = _CAPTURE_ACTOR) -> N
 
     for cid, specs in by_client.items():
         tooling.replace_active_client_bindings(cid, specs, actor=actor)
-
-
-# ==========================================================================
-# Verify (read-only) — reused by the rehearsal and the post-rebuild check
-# ==========================================================================
 
 
 def verify_delta(db_path: Path, delta: dict) -> tuple[bool, list[str]]:
@@ -267,11 +247,6 @@ def verify_delta(db_path: Path, delta: dict) -> tuple[bool, list[str]]:
     return ok, lines
 
 
-# ==========================================================================
-# CLI — capture (read-only) | apply (write) | verify (read-only)
-# ==========================================================================
-
-
 def _load_delta(path: str) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
@@ -317,7 +292,6 @@ def _main(argv: list[str] | None = None) -> int:
         print(f"applied delta to {args.db}", file=sys.stderr)
         return 0
 
-    # verify
     ok, lines = verify_delta(Path(args.db), _load_delta(args.delta))
     print("\n".join(lines))
     print(f"VERIFY: {'GREEN' if ok else 'RED'}")

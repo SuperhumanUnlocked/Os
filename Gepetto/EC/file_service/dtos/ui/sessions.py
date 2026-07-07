@@ -25,8 +25,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""S1 UI DTOs covering the sessions and pending-request surfaces."""
-
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
@@ -124,28 +122,6 @@ class ActiveSessionDTO(BaseModel):
     expires_at: str
 
 
-# ============================================
-# Response wrapper DTOs for /ops/pending/* endpoints
-# ============================================
-#
-# Top-level wrappers (4): used as ``response_model`` on the four
-# ops_pending endpoints so OpenAPI exposes typed schemas and the
-# DTO discipline hook can verify ``response_model`` membership in
-# ``Gepetto.EC.file_service.dtos.ui.*``.
-#
-# Item DTO (1): :class:`PendingRequestDetailDTO` is a separate item
-# DTO for the Detail endpoint, which returns more fields than the
-# List endpoint (see ``ConfirmationHub.get_request`` vs
-# ``get_pending_requests``). The List form is :class:`PendingRequestDTO`
-# (defined above) — hence 5 DTOs total, not 4.
-#
-# Approve/Reject inner ``status`` values are domain-specific
-# (``"executed"``, ``"rejected"``) rather than a generic ``"success"``.
-#
-# All five DTOs use ``extra="forbid"`` for Domain-zu-DTO drift
-# protection.
-
-
 class PendingRequestDetailDTO(BaseModel):
     """UI projection of a single pending request — DETAIL form.
 
@@ -171,7 +147,6 @@ class PendingRequestDetailDTO(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
-    # DB-side current status — always populated (every record has a status).
     current_status: PendingStatus
     client_id: str
     action: str
@@ -181,13 +156,7 @@ class PendingRequestDetailDTO(BaseModel):
     created_at: str
     expires_at: str
     payload_bytes: int
-    # Outcome — terminal-only. None for pending / approved (operation not
-    # yet terminated); populated for executed / rejected / expired / failed.
     outcome: Optional[OperationOutcome] = None
-    # Terminal-only detail fields — populated only for the terminal status
-    # they apply to. None otherwise. Wire shape carries ``null`` for None
-    # values (required-nullable discipline; the endpoint does NOT
-    # use response_model_exclude_none).
     failure_class: Optional[FailureClass] = None
     reason: Optional[str] = None
     resolved_by: Optional[str] = None
@@ -263,34 +232,6 @@ class PendingDetailResponse(BaseModel):
 
     status: Literal["success"]
     request: PendingRequestDetailDTO
-
-
-# ============================================
-# Response wrapper DTOs for /ops/sessions/* endpoints
-# ============================================
-#
-# Top-level wrappers (5): used as response_model on the five
-# ops_sessions endpoints.
-#
-# Item DTO (1): SessionRequestDTO is necessary because
-# SessionRequest.to_dict() (M2/identity/stores/session_request_store.py)
-# has different fields than PendingRequestDTO (write-confirmation
-# domain in M2/flow/confirmation_hub.py). Different domain, separate
-# DTO.
-#
-# Request DTO (1): SessionRequestActionRequest types the body of
-# approve+deny. The endpoint signatures keep ``req: dict`` and use
-# ``model_validate`` internally, to preserve the wire-stable 400
-# error response shape.
-#
-# Action-endpoint conventions (differ from /ops/pending/*):
-#   - inner ``status`` is ``"ok"`` rather than ``"success"``
-#   - approve returns nested ``session: ActiveSessionDTO | None``
-#     rather than ``session_id: str``
-#   - deny returns only ``denied: bool``
-#   - revoke returns ``revoked: bool`` (single-client by IST)
-#
-# All seven DTOs use extra="forbid".
 
 
 class SessionRequestDTO(BaseModel):

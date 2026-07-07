@@ -26,57 +26,32 @@
 
 """MK Governance CLI — ``python -m Gepetto.MK.governance <group> <command> ...``.
 
-Subcommands:
+Design decisions (mirrored from ``persistence/cli.py`` unless noted):
 
-  client list [--visible-only]
-  client show <slot>
-  client set-name     <slot> (<n> | --clear)  [--actor NAME]
-  client set-approval <slot> [--read on|off] [--write on|off]  [--actor NAME]
-  client set-limits   <slot> [--max-lines N] [--max-bytes N] [--allow-full-file on|off]  [--actor NAME]
-  client set-authz    <slot> <flag> <on|off>  [--actor NAME]
-  client clear        <slot>  [--actor NAME]
-
-  inspect-schema      [--table NAME]
-
-  apply-topology      [--check] [--topology-path P] [--manifest-path P] [--actor NAME]
-
-Global: ``--db-path PATH`` (default: ``<module>/data/governance.db``).
-
-Design decisions mirrored from ``persistence/cli.py`` (unless noted):
-
-  - argparse, stdlib only. No click/typer.
   - ``main(argv=None, *, store=None, tooling=None) -> int`` with DI —
-    tests pass fakes, production uses defaults built from ``--db-path``.
+    tests pass fakes, production builds defaults from ``--db-path``.
   - Exit codes: ``0`` success, ``1`` operational failure
     (ValueError / FileNotFoundError / RuntimeError from store/tooling,
     also 'slot not found' on ``show``), ``2`` usage error. Two paths
-    reach ``2``: argparse errors (unknown command, missing argument,
-    choice violation) raise ``SystemExit(2)`` from inside
+    reach ``2``: argparse errors raise ``SystemExit(2)`` inside
     ``parse_args``; handler-level mutex violations in ``set-name``
-    use ``return 2``. Tests must distinguish.
-  - Output is plain text, pipe-delimited for ``list``, colon-aligned
-    block for ``show``. No JSON — the CLI is operator tooling; other
-    services use ``MKStore`` directly as a Python library.
-  - Booleans stored as ``1``/``0`` in DB are displayed as ``1``/``0``
-    (no stringification to ``true``/``false``).
-  - ``NULL`` columns render as ``-``; empty ``display_name`` in
-    ``list`` renders as ``(empty)``.
-  - ``--actor`` defaults to ``"operator"``. Operator identity is
-    recorded in ``updated_by`` on every write.
-  - ``client list`` defaults to ALL 7 slots — CLI is operator-facing,
-    not UI-projection. ``--visible-only`` filters to ``visible_in_ui = 1``.
+    use ``return 2`` — tests must distinguish.
+  - No JSON: operator tooling; other services use ``MKStore`` directly.
+  - ``--actor`` (default ``"operator"``) is recorded in ``updated_by``
+    on every write.
+  - ``client list`` defaults to ALL 7 slots (operator-facing, not
+    UI-projection); ``--visible-only`` filters to ``visible_in_ui = 1``.
   - ``client set-authz`` accepts short flag names (``ollama``,
     ``worker``, ``governance``, ``registry``) mapped to the DB column
     names internally. The tooling-layer whitelist still governs which
     column names are SQL-safe.
-  - ``set-name`` accepts either a positional value
-    or ``--clear`` (mutually exclusive, enforced at handler level
-    because argparse's native mutex support for optional positionals
-    is fragile).
+  - ``set-name`` accepts a positional value or ``--clear`` (mutually
+    exclusive, enforced at handler level because argparse's native
+    mutex for optional positionals is fragile).
 
-Error output format: ``error: <message>`` on stderr, no prefix DB name
-(single-DB tool). Operational exceptions from store/tooling propagate
-into the ``main`` try block and surface as the one-line error.
+Error output: ``error: <message>`` on stderr, no DB-name prefix
+(single-DB tool). Store/tooling exceptions propagate into ``main``'s
+try block and surface as the one-line error.
 """
 from __future__ import annotations
 
@@ -100,8 +75,6 @@ from Gepetto.MK.governance.topology_local import (
 )
 from Gepetto.persistence.cli import make_auto_snapshot_hook
 
-# Resolution: cli.py sits at <repo>/Gepetto/MK/governance/cli.py.
-# The live DB sits at <repo>/Gepetto/MK/governance/data/governance.db.
 _MODULE_DIR = Path(__file__).resolve().parent
 _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"
 
@@ -127,12 +100,10 @@ _AUTHZ_SHORT: dict[str, str] = {
 
 
 def _parse_on_off(value: Optional[str]) -> Optional[bool]:
-    """Map argparse ``on`` / ``off`` / ``None`` to ``True`` / ``False`` / ``None``.
+    """Map ``on``/``off``/``None`` to ``True``/``False``/``None``; raise on else.
 
-    Raises ``ValueError`` on any other input. The CLI path is already
-    protected by ``argparse choices=["on", "off"]``, but this helper is
-    public and may be called directly from tests or future handlers —
-    silently coercing unknown strings to ``False`` would be a trap.
+    Public helper — silently coercing unknown strings to ``False`` would
+    be a trap, so it raises rather than defaulting.
     """
     if value is None:
         return None
@@ -168,10 +139,8 @@ def _format_authz_short(client: Client) -> str:
 def _format_list_line(client: Client) -> str:
     """One-line summary per slot, pipe-delimited.
 
-    Approvals (read/write) are kept in one segment without an inner
-    pipe — they are semantically one concept and belong together. The
-    operator's most frequent question is "are auto-approvals on?",
-    so they sit in ``list`` rather than forcing a ``show`` round-trip.
+    read/write approvals share one segment (one concept) and live in
+    ``list`` so the common "are auto-approvals on?" needs no ``show``.
     """
     display = client.display_name if client.display_name else "(empty)"
     return (
@@ -212,7 +181,6 @@ def _format_show_block(client: Client) -> str:
 
 
 def cmd_client_list(args: argparse.Namespace, store: MKStore) -> int:
-    """List clients, optionally filtered by ``--visible-only`` / ``--status``."""
     clients = store.list_clients(
         visible_only=args.visible_only, status=args.status
     )
@@ -222,11 +190,10 @@ def cmd_client_list(args: argparse.Namespace, store: MKStore) -> int:
 
 
 def _parse_bindings(raw: Optional[list[str]]) -> list[BindingSpec]:
-    """Parse repeatable ``--bind kind:value`` args into ``BindingSpec``.
+    """Parse repeatable ``--bind kind:value`` into ``BindingSpec``.
 
-    Splits on the FIRST ``:`` only, so IPv6 values (``ip_allowlist:::1``)
-    survive. ``kind`` must be an active ``BindingKind`` -- reserved crypto
-    kinds raise ``ValueError`` here.
+    Splits on FIRST ``:`` so IPv6 (``ip_allowlist:::1``) survives;
+    reserved crypto ``BindingKind``s raise ``ValueError`` here.
     """
     specs: list[BindingSpec] = []
     for item in raw or []:
@@ -262,7 +229,6 @@ def cmd_client_deactivate(
 
 
 def cmd_client_show(args: argparse.Namespace, store: MKStore) -> int:
-    """Dump all columns for one slot as a colon-aligned block."""
     client = store.get_client(args.slot)
     if client is None:
         print(f"error: slot {args.slot!r} not found", file=sys.stderr)
@@ -276,9 +242,8 @@ def cmd_client_set_name(
 ) -> int:
     """Set or clear ``display_name``.
 
-    Mutex validation is manual — argparse's native mutex handling for
-    optional positionals is unreliable when the positional has
-    ``nargs='?'``.
+    Mutex is validated manually — argparse's native mutex for
+    ``nargs='?'`` optional positionals is unreliable.
     """
     if args.clear and args.name is not None:
         print(
@@ -302,8 +267,8 @@ def cmd_client_set_approval(
 ) -> int:
     """Update ``read_auto_approve`` and/or ``write_auto_approve``.
 
-    The tooling layer rejects all-``None`` calls with ``ValueError``;
-    the CLI does not pre-check to keep a single source of validation.
+    Tooling is the sole validator (rejects all-``None``); CLI does not
+    pre-check.
     """
     tooling.set_approval(
         args.slot,
@@ -331,8 +296,8 @@ def cmd_client_set_limits(
 ) -> int:
     """Update ``max_lines`` / ``max_bytes``.
 
-    The tooling layer validates all-``None`` and negative values —
-    the CLI does not pre-check.
+    Tooling is the sole validator (all-``None`` and negatives); CLI
+    does not pre-check.
     """
     tooling.set_limits(
         args.slot,
@@ -366,15 +331,8 @@ def cmd_inspect_schema(
 ) -> int:
     """Dump ``PRAGMA table_info(<table>)`` as a pipe-delimited table.
 
-    BL-051 AP-1 (Concept v0.8.3 §4 AP-1). Operator-facing schema
-    inspection: shows column name, declared type, NOT NULL flag,
-    default value, and PK position for every column in the named
-    table. Default table is ``clients``.
-
-    No diagnostic logic beyond the PRAGMA dump. The subcommand is the
-    operator-facing surface for verifying schema state across migrations
-    (e.g. confirming a column drop or addition); reusing one inspection
-    surface keeps the workflow uniform.
+    Operator surface for verifying schema state across migrations
+    (default table ``clients``); no logic beyond the PRAGMA dump.
     """
     import sqlite3
     from contextlib import closing
@@ -414,14 +372,11 @@ def cmd_inspect_schema(
 def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
     """Provision governance.db from ``client_topology.local.json`` (stages 2+3).
 
-    BL-062 AP-3.5c. Default: apply topology (create/replace bindings +
-    workspace_root) then the authz manifest (sole grant step), surfacing
-    created/replaced clients, authz warnings, the ``LOCAL_TOPOLOGY_TEMPLATE_ONLY``
-    marker when the live file is absent, and an operator warning if
-    ``internal_2`` is missing before the registry-import step.
-
-    ``--check`` is read-only: it shows the marker + declared roster and applies
-    nothing (a passive governance-CLI status surface for the marker).
+    Applies topology (create/replace bindings + workspace_root) then the
+    authz manifest (sole grant step); surfaces created/replaced clients,
+    authz warnings, the ``LOCAL_TOPOLOGY_TEMPLATE_ONLY`` marker, and an
+    ``internal_2``-missing warning before the registry-import step.
+    ``--check`` is read-only: marker + declared roster, applies nothing.
     """
     topology_path = (
         Path(args.topology_path) if args.topology_path else DEFAULT_TOPOLOGY_PATH
@@ -697,7 +652,7 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_actor_arg(p_clear)
 
     # ----------------------------------------------------------------------
-    # Top-level: inspect-schema (BL-051 AP-1) — no sub-subcommands
+    # Top-level: inspect-schema — no sub-subcommands
     # ----------------------------------------------------------------------
     p_inspect = group_subs.add_parser(
         "inspect-schema",
@@ -718,7 +673,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
 
     # ----------------------------------------------------------------------
-    # Top-level: apply-topology (BL-062 AP-3.5c) — no sub-subcommands
+    # Top-level: apply-topology — no sub-subcommands
     # ----------------------------------------------------------------------
     p_apply = group_subs.add_parser(
         "apply-topology",
@@ -773,17 +728,10 @@ def main(
 ) -> int:
     """CLI entry point.
 
-    Args:
-        argv:    Argument list (default: ``sys.argv[1:]``).
-        store:   Injected ``MKStore`` for read commands (tests). Production
-                 builds one from ``--db-path`` (or the default) on demand.
-        tooling: Injected ``GovernanceTooling`` for write commands (tests).
-                 Production builds one from ``--db-path`` (or the default)
-                 on demand.
-
-    Returns:
-        Exit code: ``0`` success, ``1`` operational failure, ``2``
-        argparse or handler-level usage error.
+    ``store``/``tooling`` are injected in tests; production lazily builds
+    them from ``--db-path`` (read commands need store, writes need
+    tooling). Returns ``0`` success / ``1`` operational failure / ``2``
+    usage error.
     """
     parser = _build_parser()
     args = parser.parse_args(argv)
@@ -795,7 +743,6 @@ def main(
     _READ_COMMANDS = {"list", "show"}
 
     try:
-        # Top-level groups without sub-subcommands dispatch on args.group.
         if args.group == "inspect-schema":
             # inspect-schema does not need store or tooling — it opens
             # its own short-lived sqlite connection. Pass the resolved

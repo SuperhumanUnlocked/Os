@@ -116,7 +116,6 @@ def _format_list(store: RegistryStore) -> str:
 
 
 def _format_show(store: RegistryStore, profile_id: str) -> str:
-    """Detailed multi-section view of a single instance."""
     inst = store.get_instance(profile_id)
     if not inst:
         return f"Instance not found: {profile_id}"
@@ -280,7 +279,6 @@ def cmd_update_instance(args: argparse.Namespace) -> int:
     omitted flags are not sent in the patch — only explicitly set
     fields are updated.
     """
-    # Translate argparse Namespace → dict of fields to update
     candidate_fields = {
         "device": args.device,
         "client_id": args.client_id,
@@ -418,7 +416,7 @@ def _minimal_instance() -> RuntimeInstance:
     """Construct a minimal RuntimeInstance solely to discover its field names.
 
     Used by cmd_import to filter unknown JSON keys without hardcoding the
-    49-field list a second time.
+    55-field list a second time.
     """
     return RuntimeInstance(
         runtime_profile_id="_probe",
@@ -633,7 +631,6 @@ def cmd_import_baseline(args: argparse.Namespace) -> int:
 # =====================================================================
 
 def build_parser() -> argparse.ArgumentParser:
-    """Build the CLI argument parser."""
     parser = argparse.ArgumentParser(
         prog="python -m Gepetto.EC.registry.cli",
         description="S0 Registry CLI — operator tool for runtime_instances",
@@ -767,7 +764,6 @@ def build_parser() -> argparse.ArgumentParser:
 # =====================================================================
 
 def main(argv: Optional[list[str]] = None) -> int:
-    """Main CLI entry point. Returns process exit code."""
     parser = build_parser()
     args = parser.parse_args(argv)
 

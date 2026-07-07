@@ -18,13 +18,8 @@
 # DependsOn: []
 # ---
 """
-Public test-support helpers for the EC registry.
-
-This module is the canonical home for cross-module test infrastructure
-that prepares a registry SQLite database via the MigrationRunner. It
-replaces the former private location ``Gepetto/EC/registry/tests/_helpers.py``
-which lied about its status by carrying an underscore prefix while being
-imported across module boundaries (M², router).
+Public test-support helpers for the EC registry — cross-module test
+infrastructure that prepares a registry SQLite database via the MigrationRunner.
 
 Semantics:
   - Public, importable from anywhere in the test tree.
@@ -45,11 +40,6 @@ _MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 def apply_registry_migrations(db_path) -> None:
     """Apply all currently present registry migrations to prepare a DB.
-
-    Idempotent: a second call on an already-prepared DB is a no-op — the
-    runner returns an empty plan when no migrations are pending.
-
-    Args:
-        db_path: Path or str where the DB will be prepared.
-    """
+    Idempotent: a second call on an already-prepared DB is a no-op (the runner
+    returns an empty plan when no migrations are pending)."""
     MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up()

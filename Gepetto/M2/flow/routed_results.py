@@ -98,10 +98,9 @@ _FC_OWNERSHIP_VIOLATION = "ownership_violation"
 cases. Anti-IDOR: not-found and foreign-owner must be indistinguishable
 from outside."""
 _FC_OPERATOR_REJECTED = "operator_rejected"
-"""Existing canonical reject-family class (FailureClass.OPERATOR_REJECTED).
-Reused by route_poll for a read-session the operator refused
-(deny_session_request -> store.deny): a final human decision. No new enum
-member -- a local alias for the existing class value."""
+"""Local alias for the existing FailureClass.OPERATOR_REJECTED (no new enum
+member). Emitted by route_poll for a read-session the operator refused
+(deny_session_request -> store.deny)."""
 
 
 # Reason vocabulary (module-private; stable strings, not raw str(exc)).
@@ -112,9 +111,6 @@ _R_FILE_NOT_FOUND = "file_not_found"
 _R_NOT_A_DIRECTORY = "not_a_directory"
 _R_IS_DIRECTORY = "is_directory"
 _R_SESSION_REQUEST_DENIED = "session_request_denied"
-
-
-# Result classes (transport-neutral).
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,12 +202,9 @@ class RoutedPollResult:
     MCP-Adapter's fast-path helper and the access_poll wire tool.
 
     Outcome semantics:
-      - approved              : read-session active. `meta.repeat_original_call=True`.
-                                Consumer is expected to repeat the original
-                                read call (e.g. access_read_preview) with
-                                the same parameters. `data` stays None
-                                (sessions are entitlement tokens, not
-                                operation caches).
+      - approved              : read-session active (`meta.repeat_original_call=True`;
+                                `data` stays None -- sessions are entitlement
+                                tokens, not operation caches)
       - session_required      : read-session pending (no operator decision yet)
       - pending_confirmation  : hub-write request pending (no operator decision yet)
       - denied                : read-session denied
@@ -223,8 +216,7 @@ class RoutedPollResult:
                                 unknown request_id -- indistinguishable per
                                 anti-IDOR contract) or internal failure.
                                 `failure_class` carries the structured
-                                vocabulary; details (if any) stay internal
-                                for logging.
+                                vocabulary; details stay internal.
 
     Three-field separation identical to RoutedReadResult / RoutedWriteResult.
     """
@@ -267,22 +259,19 @@ def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
 
 
 def batch_preflight_body(pre: dict[str, Any]) -> Optional[dict[str, Any]]:
-    """Atomic batch-rejection body for a whole-file access_read_multi (AP-4).
+    """Atomic batch-rejection body for a whole-file access_read_multi.
 
     Consumes the verdict from OperationRouter.preflight_whole_read_multi and
     returns the whole-call rejection body, or None if the batch may proceed
-    (the adapter then reads each file). The one rejection shape -- kept separate
-    from BL-069's per-file relational failures:
+    (the adapter then reads each file). Rejection shape:
 
     * aggregate over the system rail -> status='error',
       reason='batch_byte_ceiling_exceeded', body carries per-file sizes +
       requested_bytes_total + batch_byte_ceiling so the caller can re-request a
       subset. No byte was read.
 
-    Whole-read gates on the byte ceiling ONLY (the former allow_full_file
-    permission gate was retired earlier; its column + ClientLimits field were
-    dropped in BL-062 AP-2). Shared by both adapters so the fail-fast decision
-    has a single dialect.
+    Whole-read gates on the byte ceiling ONLY. Shared by both adapters so the
+    fail-fast decision has a single dialect.
     """
     if not pre["fits"]:
         return {

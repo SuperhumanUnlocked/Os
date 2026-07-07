@@ -20,43 +20,13 @@
 """
 Persistence DB connection helpers.
 
-Two helpers, two intents:
+``connect_read``: read-only, autocommit, FK enforcement OFF (must open
+non-FK-clean diagnostic DBs). ``connect_write``: autocommit, FK ON, caller
+owns ``BEGIN``/``COMMIT``/``ROLLBACK``. Both use ``timeout=5.0``.
 
-  - ``connect_read(db_path)`` — for pure-read queries. Autocommit
-    mode, no foreign-key PRAGMA. Omitting FK enforcement is
-    intentional: diagnostic paths (e.g. bootstrap inspection of a
-    pre-framework DB) must be able to open databases that are not
-    FK-clean. The caller is responsible for issuing only SELECT
-    statements.
-
-  - ``connect_write(db_path)`` — for code that will issue DDL or DML.
-    Autocommit mode so the caller owns ``BEGIN``/``COMMIT``/
-    ``ROLLBACK`` explicitly; foreign-key enforcement ON.
-
-Both use ``timeout=5.0`` seconds, matching the pattern set by
-``runner.MigrationRunner._connect`` before this module existed.
-
-Rationale: prior to this module, four persistence modules (runner,
-bootstrap, adopt, seed) opened sqlite3 connections directly with
-subtly different flag combinations. Centralization eliminates the
-drift and encodes the read/write intent at the call site.
-
-Call sites (Gepetto.persistence production code):
-
-  - ``runner.MigrationRunner.current_version``   -> ``connect_read``
-  - ``runner.MigrationRunner._connect``          -> ``connect_write``
-  - ``bootstrap.check``                          -> ``connect_read``
-  - ``adopt._refuse_if_already_adopted``         -> ``connect_read``
-  - ``adopt._dump_domain_schema``                -> ``connect_read``
-  - ``adopt._record_adoption``                   -> ``connect_write``
-  - ``seed._find_nonempty_domain_tables``        -> ``connect_read``
-  - ``seed._apply_all_atomically``               -> ``connect_write``
-
-Test fixtures in ``Gepetto/persistence/tests/`` deliberately keep
-direct ``sqlite3.connect`` calls: they simulate foreign, non-framework
-database states (pre-framework schemas, legacy ``_schema_meta`` rows,
-etc.), and using framework helpers there would mask regressions in
-this very module.
+Test fixtures in ``Gepetto/persistence/tests/`` deliberately keep direct
+``sqlite3.connect`` calls: they simulate non-framework DB states, and using
+these helpers there would mask regressions in this module.
 """
 from __future__ import annotations
 
@@ -65,19 +35,11 @@ from pathlib import Path
 
 
 def connect_read(db_path: str | Path) -> sqlite3.Connection:
-    """Open a connection intended for read-only queries.
+    """Open a read-only connection: autocommit, no ``PRAGMA foreign_keys``.
 
-    Autocommit mode (``isolation_level=None``); no
-    ``PRAGMA foreign_keys``. Omitting FK enforcement is deliberate:
-    diagnostic paths (e.g. bootstrap inspection of a pre-framework
-    DB) may need to open databases that are not FK-clean. The caller
-    is responsible for issuing only SELECT statements.
-
-    Args:
-        db_path: Path to the SQLite database file.
-
-    Returns:
-        An open ``sqlite3.Connection`` in autocommit mode.
+    FK omitted deliberately so diagnostic paths can open non-FK-clean DBs
+    (e.g. bootstrap inspection of a pre-framework DB). Caller issues SELECT
+    only.
     """
     return sqlite3.connect(
         str(db_path),
@@ -87,19 +49,10 @@ def connect_read(db_path: str | Path) -> sqlite3.Connection:
 
 
 def connect_write(db_path: str | Path) -> sqlite3.Connection:
-    """Open a connection intended for DDL or DML.
+    """Open a DDL/DML connection: autocommit with ``PRAGMA foreign_keys=ON``.
 
-    Autocommit mode (``isolation_level=None``) with foreign-key
-    enforcement ON. The caller is responsible for explicit
-    ``BEGIN``/``COMMIT``/``ROLLBACK`` control around any write
-    operation that must be atomic.
-
-    Args:
-        db_path: Path to the SQLite database file.
-
-    Returns:
-        An open ``sqlite3.Connection`` in autocommit mode with
-        ``PRAGMA foreign_keys=ON``.
+    Caller owns explicit ``BEGIN``/``COMMIT``/``ROLLBACK`` around any write
+    that must be atomic.
     """
     conn = sqlite3.connect(
         str(db_path),

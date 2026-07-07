@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-DB classification manifest contract + enforcement (BL-054 AP-1b).
+DB classification manifest contract + enforcement.
 
 Three-tier ownership (concept §2): MK policy owns the approved class
 **vocabulary**; DB owners own the factual **classification manifest** of
@@ -43,10 +43,6 @@ fault with a structured ``ClassificationFault`` code:
 
 Framework tables are excluded narrowly: ``sqlite_*``, ``_schema_version``,
 ``_sys_metadata``. Everything else is domain data and must be classified.
-
-AP-1b scope = contract + parser + engine + synthetic tests. The real
-registry/governance manifests and their live-schema sync land at AP-1c /
-AP-4.
 """
 from __future__ import annotations
 
@@ -62,8 +58,7 @@ from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.identity import IdentityState, verify_identity
 from Gepetto.persistence.resilience_policy import ResiliencePolicy
 
-# Tables excluded from classification: SQLite internals + framework metadata.
-# Narrow by design — any other table is domain data and must be classified.
+# Framework/SQLite tables excluded; narrow by design — all else is domain data, must be classified.
 _FRAMEWORK_TABLES = frozenset({"_schema_version", "_sys_metadata"})
 
 
@@ -117,11 +112,6 @@ class DbClassificationManifest:
     db_role: str
     schema_owner: str
     tables: tuple[TableClassification, ...]
-
-
-# ==========================================================================
-# Parser
-# ==========================================================================
 
 
 def _require_str(value: object, where: str) -> str:
@@ -213,11 +203,6 @@ def load_manifest(path: str | Path) -> DbClassificationManifest:
     return parse_manifest(raw["classification_manifest"])
 
 
-# ==========================================================================
-# Schema introspection
-# ==========================================================================
-
-
 def introspect_schema(db_path: str | Path) -> dict[str, tuple[str, ...]]:
     """Return ``{domain_table: (column, ...)}`` for the live DB.
 
@@ -248,11 +233,6 @@ def introspect_schema(db_path: str | Path) -> dict[str, tuple[str, ...]]:
     return schema
 
 
-# ==========================================================================
-# Enforcement
-# ==========================================================================
-
-
 def validate_manifest(
     db_path: str | Path,
     manifest: DbClassificationManifest,
@@ -269,7 +249,6 @@ def validate_manifest(
     """
     db_path = Path(db_path)
 
-    # 1. Identity: the live DB must carry the L0 stamp this manifest targets.
     identity = verify_identity(
         db_path,
         expected_role=manifest.db_role,
@@ -286,7 +265,6 @@ def validate_manifest(
     table_vocab = set(policy.classification_vocabulary.table_classes)
     column_vocab = set(policy.classification_vocabulary.column_classes)
 
-    # 2. Vocabulary: every class name must be MK-approved.
     for t in manifest.tables:
         if t.table_class not in table_vocab:
             raise ClassificationError(
@@ -306,7 +284,6 @@ def validate_manifest(
     schema = introspect_schema(db_path)
     by_table = {t.table: t for t in manifest.tables}
 
-    # 3. Coverage: every live table + column must be classified.
     for table, columns in schema.items():
         mt = by_table.get(table)
         if mt is None:
@@ -323,7 +300,6 @@ def validate_manifest(
                     code=ClassificationFault.UNCLASSIFIED_COLUMN,
                 )
 
-    # 4. Staleness: manifest entries must correspond to live schema.
     for t in manifest.tables:
         if t.table not in schema:
             raise ClassificationError(

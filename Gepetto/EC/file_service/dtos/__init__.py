@@ -22,5 +22,3 @@
 # DependsOn:
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
-
-"""S1 Access Service DTO package."""

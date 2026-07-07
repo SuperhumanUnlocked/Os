@@ -23,13 +23,8 @@
 # DependsOn: []
 # ---
 
-"""Identity & client-topology contract for MK governance.
-
-This module is the pure-logic skeleton for BL-062: the enums, the
-``IdentityResolution`` result type, and the validators that guard
-client_id format, binding values, kind consistency, and the atomic-create
-invariant. Nothing here touches the DB — the resolver (AP-4) and the
-atomic ``create_client`` store write (AP-3) consume these predicates.
+"""Identity & client-topology contract for MK governance: enums, the
+``IdentityResolution`` result, and pure validators (no DB access).
 
 Four axes, never conflated (concept 3.0):
   Identity     — who claims (``client_id``)
@@ -44,11 +39,6 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, Sequence
-
-
-# ==========================================================================
-# Enums
-# ==========================================================================
 
 
 class ClientKind(str, Enum):
@@ -116,11 +106,6 @@ class Outcome(str, Enum):
 
     RESOLVED = "resolved"
     FAILED = "failed"
-
-
-# ==========================================================================
-# Result type
-# ==========================================================================
 
 
 @dataclass(frozen=True)
@@ -198,11 +183,6 @@ class IdentityResolution:
         )
 
 
-# ==========================================================================
-# Binding specification (create-time input to the atomic invariant)
-# ==========================================================================
-
-
 @dataclass(frozen=True)
 class BindingSpec:
     """A proposed binding for the atomic-create invariant.
@@ -216,10 +196,6 @@ class BindingSpec:
     binding_value: str
     status: LifecycleStatus = LifecycleStatus.ACTIVE
 
-
-# ==========================================================================
-# Format / value validators (pure — no DB access)
-# ==========================================================================
 
 # client_id format: prefix (kind) + '_' + non-empty lowercase-alnum/underscore tail.
 CLIENT_ID_PATTERN = r"^(internal|external)_[a-z0-9_]+$"
@@ -236,8 +212,7 @@ _KIND_TO_BINDING = {
 
 
 def validate_client_id_format(client_id: str) -> Optional[IdentityFailure]:
-    """Return ``INVALID_CLIENT_ID_FORMAT`` if ``client_id`` fails the format
-    rule, else ``None``."""
+    """``INVALID_CLIENT_ID_FORMAT`` if ``client_id`` fails the format rule, else ``None``."""
     if _CLIENT_ID_RE.match(client_id):
         return None
     return IdentityFailure.INVALID_CLIENT_ID_FORMAT
@@ -287,8 +262,7 @@ def is_valid_binding_value(binding_kind: BindingKind, binding_value: str) -> boo
 
 
 def _is_ip_or_cidr(value: str) -> bool:
-    """Bare IP via ``ip_address``; CIDR via ``ip_network(strict=True)`` so a
-    network with host bits set (e.g. ``192.168.50.197/24``) is rejected."""
+    """Bare IP via ``ip_address``; CIDR via ``ip_network(strict=True)`` rejects host-bits-set."""
     try:
         if "/" in value:
             ipaddress.ip_network(value, strict=True)
@@ -297,11 +271,6 @@ def _is_ip_or_cidr(value: str) -> bool:
         return True
     except ValueError:
         return False
-
-
-# ==========================================================================
-# Kind-consistency validators (pure)
-# ==========================================================================
 
 
 def kind_binding_consistent(
@@ -315,8 +284,7 @@ def kind_binding_consistent(
 def validate_kind_binding_consistency(
     client_kind: ClientKind, binding_kind: BindingKind
 ) -> Optional[IdentityFailure]:
-    """Return ``KIND_MISMATCH`` if the binding mode is inconsistent with the
-    client kind, else ``None``."""
+    """``KIND_MISMATCH`` if binding mode is inconsistent with client kind, else ``None``."""
     if kind_binding_consistent(client_kind, binding_kind):
         return None
     return IdentityFailure.KIND_MISMATCH
@@ -326,16 +294,11 @@ def expected_binding_kind(client_kind: ClientKind) -> BindingKind:
     """The binding mode a client of this kind MUST present
     (internal -> ip_allowlist, external -> process_anchor).
 
-    The single forward map behind kind-consistency; the AP-4 resolver uses it
-    to pick which binding kind to match a presented anchor against. The writer
-    and migration stay kind-agnostic (BL-062 §4) -- consistency is enforced
-    only here, at the resolver read face."""
+    The single forward map behind kind-consistency; the resolver uses it to pick
+    which binding kind to match a presented anchor against. The writer and
+    migration stay kind-agnostic -- consistency is enforced only here, at the
+    resolver read face."""
     return _KIND_TO_BINDING[client_kind]
-
-
-# ==========================================================================
-# Atomic-create invariant (pure logic; the store write lands in AP-3)
-# ==========================================================================
 
 
 def check_atomic_create_invariant(
@@ -367,14 +330,12 @@ def check_atomic_create_invariant(
     if not active:
         return IdentityFailure.MISSING_BINDING
 
-    # A wrong-kind active binding is a malformed create (concept 7:
-    # "internal client + process_anchor binding -> KIND_MISMATCH").
+    # A wrong-kind active binding is a malformed create -> KIND_MISMATCH.
     for b in active:
         mismatch = validate_kind_binding_consistency(client_kind, b.binding_kind)
         if mismatch is not None:
             return mismatch
 
-    # Need at least one active binding whose value is well-formed.
     if not any(
         is_valid_binding_value(b.binding_kind, b.binding_value) for b in active
     ):

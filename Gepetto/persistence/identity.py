@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-DB identity & authority (BL-054 L0).
+DB identity & authority.
 
 Both managed system DBs are valid SQLite at the same schema, so path +
 schema alone cannot tell a swapped or wrong-role file apart. A small
@@ -138,7 +138,6 @@ class IdentityResult:
 
 
 def _now_iso() -> str:
-    """Return current UTC time as ISO-8601 string."""
     return datetime.now(timezone.utc).isoformat()
 
 

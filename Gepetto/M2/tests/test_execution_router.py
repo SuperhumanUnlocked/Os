@@ -159,6 +159,18 @@ class TestDecideRouteWorker:
         assert "access_list" in decision.bundle["permissions"]["allowed_tools"]
         assert decision.bundle["limits"]["max_turns"] == 15
 
+    def test_bundle_assembly_none_is_error(self):
+        """Bundle assembly returning None → error (guards the L156 reason path)."""
+        inst = _ri_worker()
+        with patch(
+            "Gepetto.M2.flow.execution_router.assemble_governance_bundle",
+            return_value=None,
+        ):
+            decision = decide_route(inst, WORKER_POLICY, s5_online=True)
+        assert decision.target == "error"
+        assert inst.model_id in decision.reason
+        assert decision.bundle is None
+
 
 # ============================================================================
 # Worker_capable=False or paused → S2

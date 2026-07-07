@@ -25,8 +25,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""M2 UI DTOs covering /api/profiles and /api/worker/models."""
-
 from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict

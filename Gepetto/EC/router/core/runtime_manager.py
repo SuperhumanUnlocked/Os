@@ -82,19 +82,7 @@ class RuntimeManager:
             ↑
           ERROR ← (any failure)
 
-    Usage:
-        manager = RuntimeManager(
-            config, agent_url,
-            registry_store=store,
-            lifecycle_store=RuntimeLifecycleStore(store),
-        )
-
-        if manager.try_begin_load("vllm-qwen32b-nvfp4"):
-            task = asyncio.create_task(manager.load_profile("vllm-qwen32b-nvfp4"))
-            manager.set_active_task(task)
-
-        status = manager.get_status()
-        await manager.stop()
+    Load protocol: try_begin_load() -> create_task(load_profile) -> set_active_task().
     """
 
     def __init__(
@@ -107,24 +95,17 @@ class RuntimeManager:
         """
         Initialize RuntimeManager.
 
-        Args:
-            config: Loaded RuntimesConfig
-            agent_url: Agent2 base URL (e.g. "http://192.168.50.151:8000")
-            registry_store: Optional RegistryStore for read-side surfaces
-                            (profile listing etc.). NOT used for status
-                            writes anymore — see lifecycle_store.
-            lifecycle_store: Optional RuntimeLifecycleStore — produktive
-                             single-writer surface for status transitions.
-                             If None, status writes are silently skipped
-                             (no fallback to registry_store.update_status
-                             by design).
+        registry_store: read-side only (profile listing) — NOT for status
+        writes; see lifecycle_store.
+        lifecycle_store: single-writer surface for status transitions. If None,
+        status writes are silently skipped (no fallback to
+        registry_store.update_status — by design).
         """
         self.config = config
         self._agent_url = agent_url
         self._registry_store = registry_store
         self._lifecycle_store = lifecycle_store
 
-        # State
         self._state = HeavyState.STOPPED
         self._active_profile: Optional[ProfileConfig] = None
         self._since = datetime.now(timezone.utc)
@@ -133,7 +114,6 @@ class RuntimeManager:
         self._health_attempted = 0
         self._health_max = 0
 
-        # Concurrency control
         self._operation_lock = asyncio.Lock()
         self._active_task: Optional[asyncio.Task] = None
         self._cancel_requested = False
@@ -165,9 +145,7 @@ class RuntimeManager:
         Invalid transitions (e.g., stale status from crash) are logged
         and swallowed. Status is "last-known, not authoritative".
 
-        Args:
-            profile_id: runtime_profile_id in Registry
-            status: Target canonical status (OFF | LOADING | RUNNING | ERROR)
+        status: canonical OFF | LOADING | RUNNING | ERROR.
         """
         if self._lifecycle_store is None:
             return
@@ -185,19 +163,12 @@ class RuntimeManager:
     # =========================================================================
 
     def _set_state(self, state: HeavyState, activity: Optional[str] = None) -> None:
-        """
-        Update state, timestamp, and activity.
-
-        Args:
-            state: New state
-            activity: Optional activity description
-        """
+        """Update state, timestamp, and activity."""
         old_state = self._state
         self._state = state
         self._since = datetime.now(timezone.utc)
         self._activity = activity
 
-        # Clear error on non-error state
         if state != HeavyState.ERROR:
             self._last_error = None
 
@@ -205,12 +176,7 @@ class RuntimeManager:
                    (f" ({activity})" if activity else ""))
 
     def _set_error(self, error: str) -> None:
-        """
-        Set error state with message.
-
-        Args:
-            error: Error message (will be truncated to 200 chars)
-        """
+        """Set error state (message truncated to 200 chars)."""
         self._state = HeavyState.ERROR
         self._since = datetime.now(timezone.utc)
         self._last_error = error[:200]
@@ -219,12 +185,7 @@ class RuntimeManager:
         logger.error(f"Heavy ERROR: {error}")
 
     def get_status(self) -> dict:
-        """
-        Return current status for API.
-
-        Returns:
-            HeavyStatus dict matching API schema
-        """
+        """Return status dict (HeavyStatus API schema)."""
         return {
             "state": self._state.value,
             "active_profile_id": self._active_profile.id if self._active_profile else None,
@@ -240,12 +201,7 @@ class RuntimeManager:
         }
 
     def get_active_profile(self) -> Optional[ProfileConfig]:
-        """
-        Return currently active profile if READY.
-
-        Returns:
-            ProfileConfig if state is READY, None otherwise
-        """
+        """Return active profile if state is READY, else None."""
         if self._state == HeavyState.READY and self._active_profile:
             return self._active_profile
         return None
@@ -315,44 +271,28 @@ class RuntimeManager:
 
     def try_begin_load(self, profile_id: str) -> bool:
         """
-        Atomically check if load can begin.
-
-        Must be called BEFORE creating the load task.
-
-        Args:
-            profile_id: ID of profile to load
-
-        Returns:
-            True if load can proceed, False if operation in progress
+        Atomically check if load can begin. Must be called BEFORE creating
+        the load task. Returns False if an operation is in progress.
 
         Raises:
             ValueError: Profile not found
         """
-        # Validate profile exists
         profile = self._find_profile(profile_id)
         if not profile:
             raise ValueError(f"Profile not found: {profile_id}")
 
-        # Check if another task is running
         if self._active_task is not None and not self._active_task.done():
-            logger.warning(f"Load rejected: operation in progress")
+            logger.warning("Load rejected: operation in progress")
             return False
 
-        # Reset cancel flag
         self._cancel_requested = False
         return True
 
     def set_active_task(self, task: asyncio.Task) -> None:
-        """
-        Register the active load task.
-
-        Args:
-            task: The asyncio task running load_profile
-        """
+        """Register the active load task."""
         self._active_task = task
 
     def is_operation_in_progress(self) -> bool:
-        """Check if a load/stop operation is in progress."""
         return self._active_task is not None and not self._active_task.done()
 
     # =========================================================================
@@ -372,10 +312,6 @@ class RuntimeManager:
         Lifecycle phases: resolve → cleanup → start → health → warmup → ready.
         Each phase returns a success/abort signal; load_profile orchestrates.
 
-        Args:
-            profile_id: ID of profile to load
-            overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
-
         Note:
             Call try_begin_load() first to ensure exclusivity.
         """
@@ -389,29 +325,23 @@ class RuntimeManager:
 
         async with self._operation_lock:
             try:
-                # Phase 1: Resolve via Agent
                 exec_config = await self._resolve_phase(profile_id, overrides)
                 if exec_config is self._ABORT:
                     return
 
-                # Phase 2: Pre-start cleanup + cancel check
                 if not await self._pre_start_cleanup(profile_id):
                     return
 
-                # Phase 3: Start container
                 argv = await self._start_phase(profile, profile_id, exec_config)
                 if argv is self._ABORT:
                     return
 
-                # Phase 4: Health check
                 if not await self._health_phase(profile, profile_id, argv):
                     return
 
-                # Phase 5: Warmup
                 if not await self._warmup_phase(profile, profile_id, argv):
                     return
 
-                # Phase 6: Ready
                 self._set_state(HeavyState.READY, "Ready")
                 self._registry_write_status(profile_id, "RUNNING")
                 logger.info("Profile %s is READY", profile_id)
@@ -465,7 +395,6 @@ class RuntimeManager:
         self._warnings = payload.get("warnings", [])
         exec_config = payload["effective_launch"]["exec"]
 
-        # Cache effective max_seq_len
         eff_params = payload.get("effective_launch", {}).get("preview", {}).get("effective", {})
         if "max_context" in eff_params:
             self._effective_max_seq_len = int(eff_params["max_context"])
@@ -478,9 +407,7 @@ class RuntimeManager:
     async def _pre_start_cleanup(self, profile_id: str) -> bool:
         """
         Phase 2: Auto-cleanup from ERROR or stop different active profile.
-
-        Returns:
-            True to proceed, False if cancelled.
+        Returns False if cancelled.
         """
         if self._active_profile:
             if self._state == HeavyState.ERROR:
@@ -499,9 +426,7 @@ class RuntimeManager:
     async def _start_phase(self, profile: ProfileConfig, profile_id: str, exec_config):
         """
         Phase 3: Start container via Agent2.
-
-        Returns:
-            argv list on success, _ABORT on failure.
+        Returns argv list on success, _ABORT on failure.
         """
         self._set_state(HeavyState.STARTING, "Starting container...")
         self._registry_write_status(profile_id, "LOADING")
@@ -549,9 +474,7 @@ class RuntimeManager:
     async def _health_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
         """
         Phase 4: Health check with alive-guard.
-
-        Returns:
-            True if healthy, False on failure or cancel.
+        Returns False on failure or cancel.
         """
         health_result = await self._health_poll(profile)
 
@@ -587,12 +510,7 @@ class RuntimeManager:
         return True
 
     async def _warmup_phase(self, profile: ProfileConfig, profile_id: str, argv: list) -> bool:
-        """
-        Phase 5: Warmup request.
-
-        Returns:
-            True if warmed up, False on failure or cancel.
-        """
+        """Phase 5: Warmup request. Returns False on failure or cancel."""
         self._set_state(HeavyState.WARMING, "Warming up model...")
         warmup_ok = await self._warmup(profile)
 
@@ -663,33 +581,23 @@ class RuntimeManager:
 
     async def stop(self, cancel: bool = False) -> dict:
         """
-        Stop current Heavy profile.
-
-        If a load operation is in progress and cancel=True,
+        Stop current Heavy profile. If a load is in progress and cancel=True,
         sets cancel flag and waits for graceful termination.
-
-        Args:
-            cancel: If True, also cancel any running load operation
-
-        Returns:
-            {"ok": True, "was_running": bool, "was_cancelled": bool}
+        Returns {"ok": True, "was_running": bool, "was_cancelled": bool}.
         """
         was_running = self._active_profile is not None
         was_cancelled = False
 
-        # If load is in progress, request cancellation
         if cancel and self._active_task is not None and not self._active_task.done():
             self._cancel_requested = True
             was_cancelled = True
             logger.info("Cancel requested for running load operation")
 
-            # Wait for task to finish (with timeout)
             try:
                 await asyncio.wait_for(self._active_task, timeout=10.0)
             except asyncio.TimeoutError:
                 logger.warning("Load task did not finish within 10s after cancel")
 
-        # Perform stop
         async with self._operation_lock:
             await self._stop_internal()
 
@@ -722,13 +630,11 @@ class RuntimeManager:
                     f"{result.get('stderr', '')[:100]}"
                 )
         except httpx.HTTPError as e:
-            # Stop errors are warnings, not failures
             logger.warning(f"Agent2 stop error (continuing): {e}")
         except Exception as e:
             # Catch-all for JSON decode errors etc.
             logger.warning(f"Stop error (continuing): {e}")
 
-        # Write "OFF" to Registry (fire-and-forget)
         self._registry_write_status(profile.id, "OFF")
 
         self._active_profile = None

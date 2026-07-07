@@ -310,7 +310,6 @@ class RuntimeStatusUiDTO(BaseModel):
 
 
 class HeavyProfileResponse(BaseModel):
-    """Single profile in profiles list."""
     id: str
     runtime: str
     display: str
@@ -403,7 +402,6 @@ class HeavyResolvePreviewResponse(BaseModel):
 
 
 class OllamaModelResponse(BaseModel):
-    """Single model in models list."""
     id: str
     display: str
 

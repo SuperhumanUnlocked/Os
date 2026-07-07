@@ -62,10 +62,9 @@ class ActionCategory(Enum):
 
 @dataclass(frozen=True, slots=True)
 class ActionSpec:
-    """Classification record for a routable filesystem action.
+    """Classification record for a routable action.
 
-    Exactly three fields. file_ops method mapping and MCP annotations are
-    intentionally excluded (see module summary).
+    Exactly three fields; see module summary for the deliberate exclusions.
     """
     name: str
     category: ActionCategory

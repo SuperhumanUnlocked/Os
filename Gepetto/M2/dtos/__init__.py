@@ -22,5 +22,3 @@
 # DependsOn:
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
-
-"""M2 Service DTO package."""

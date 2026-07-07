@@ -76,33 +76,17 @@ logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> datetime:
-    """Single source of UTC-aware 'now' for the store.
-
-    All timestamps produced by SQLitePendingStore flow through this
-    helper. Tests inject a fixed datetime via the now_utc parameter on
-    time-sensitive methods; production code passes None and the store
-    uses this helper.
-    """
+    """Single UTC-now source; now_utc on time-sensitive methods is a test seam (prod passes None)."""
     return datetime.now(timezone.utc)
 
 
 def _iso(dt: datetime) -> str:
-    """Render a datetime as UTC ISO-8601 string for SQL comparison.
-
-    Inputs are expected to be timezone-aware. Naive datetimes are
-    treated as UTC (the store does not silently convert them; callers
-    that pass naive datetimes are responsible for ensuring the value
-    is intended as UTC).
-    """
+    """Render an aware datetime as UTC ISO-8601 for SQL. Naive inputs are treated as UTC; caller ensures intent."""
     return dt.isoformat()
 
 
 def _truncate_field(value: str) -> str:
-    """Truncate a string to FIELD_MAX including TRUNC_SUFFIX.
-
-    Caller is responsible for the len(value) > FIELD_MAX precheck.
-    Always returns a string of length exactly FIELD_MAX.
-    """
+    """Truncate to exactly FIELD_MAX (suffix included). Caller does the >FIELD_MAX precheck."""
     cut = FIELD_MAX - len(TRUNC_SUFFIX)
     return value[:cut] + TRUNC_SUFFIX
 
@@ -140,10 +124,8 @@ def _serialise_details(
     if len(serialised) <= TOTAL_MAX:
         return serialised
 
-    # Total-Backstop. Field-truncation didn't bring the result under
-    # TOTAL_MAX (e.g. a very large number of fields). Build a minimal
-    # fallback dict that preserves audit timestamps if the original
-    # carried them.
+    # Total-Backstop: field-truncation didn't reach TOTAL_MAX; build a
+    # minimal fallback preserving audit timestamps if present.
     fallback: dict[str, Any] = {
         "error": "result metadata exceeded max size",
         "truncated": True,
@@ -221,7 +203,6 @@ class SQLitePendingStore:
 
     @staticmethod
     def _row_to_record(row: sqlite3.Row) -> PendingWriteRecord:
-        """Map a sqlite3.Row to a PendingWriteRecord."""
         return PendingWriteRecord(
             request_id=row["request_id"],
             client_id=row["client_id"],
@@ -245,11 +226,7 @@ class SQLitePendingStore:
     # ------------------------------------------------------------------
 
     def create(self, request: PendingWriteRequest) -> None:
-        """Insert a new pending record (status='pending').
-
-        Maps sqlite3.IntegrityError on PK collision to
-        DuplicateRequestError per the PendingStore contract.
-        """
+        """Insert a new pending record. Maps IntegrityError (PK collision) to DuplicateRequestError per contract."""
         # New records MUST carry the request-time client-root snapshot
         # (app-layer NOT-NULL). The DB column is nullable only so legacy rows
         # may stay NULL -> the Hub drift-gate reads NULL as
@@ -290,7 +267,6 @@ class SQLitePendingStore:
             ) from exc
 
     def get(self, request_id: str) -> Optional[PendingWriteRecord]:
-        """Fetch a single record by request_id, or None if missing."""
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT * FROM pending_writes WHERE request_id = ?",
@@ -327,7 +303,6 @@ class SQLitePendingStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
 
-                # Step 1: try-approve (pending AND not expired)
                 cur = conn.execute(
                     "UPDATE pending_writes SET status='approved', "
                     "resolved_at=?, resolved_by=? "
@@ -339,7 +314,6 @@ class SQLitePendingStore:
                     conn.execute("COMMIT")
                     return ApprovalResult.SUCCESS
 
-                # Step 2: try-expire (pending AND already expired)
                 cur = conn.execute(
                     "UPDATE pending_writes SET status='expired', "
                     "resolved_at=?, resolved_by='system' "
@@ -351,7 +325,6 @@ class SQLitePendingStore:
                     conn.execute("COMMIT")
                     return ApprovalResult.EXPIRED
 
-                # Step 3: inspect actual state
                 row = conn.execute(
                     "SELECT status FROM pending_writes WHERE request_id=?",
                     (request_id,),
@@ -397,7 +370,6 @@ class SQLitePendingStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
 
-                # Step 1: try-reject (pending AND not expired)
                 cur = conn.execute(
                     "UPDATE pending_writes SET status='rejected', "
                     "resolved_at=?, resolved_by=?, result_json=? "
@@ -409,7 +381,6 @@ class SQLitePendingStore:
                     conn.execute("COMMIT")
                     return ApprovalResult.SUCCESS
 
-                # Step 2: try-expire (pending AND already expired) —
                 # reason is intentionally NOT persisted on an expire path;
                 # the expiration is system-driven, not a rejection.
                 cur = conn.execute(
@@ -423,7 +394,6 @@ class SQLitePendingStore:
                     conn.execute("COMMIT")
                     return ApprovalResult.EXPIRED
 
-                # Step 3: inspect actual state
                 row = conn.execute(
                     "SELECT status FROM pending_writes WHERE request_id=?",
                     (request_id,),
@@ -510,8 +480,7 @@ class SQLitePendingStore:
             try:
                 conn.execute("BEGIN IMMEDIATE")
 
-                # Single UPDATE: only status + result_json change.
-                # resolved_at/resolved_by are intentionally NOT touched.
+                # Only status + result_json change; resolved_at/resolved_by intentionally NOT touched.
                 cur = conn.execute(
                     "UPDATE pending_writes "
                     "SET status=?, result_json=? "
@@ -522,7 +491,6 @@ class SQLitePendingStore:
                     conn.execute("COMMIT")
                     return ApprovalResult.SUCCESS
 
-                # Inspect actual state to classify the race-loss
                 row = conn.execute(
                     "SELECT status FROM pending_writes WHERE request_id=?",
                     (request_id,),

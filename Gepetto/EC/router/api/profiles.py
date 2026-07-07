@@ -29,7 +29,6 @@ DependsOn:
   - "pip:fastapi@0.104.1"
 ---
 
-GET /api/profiles — runtime-launch profile list as RuntimeProfileDTO[].
 """
 
 from __future__ import annotations
@@ -51,11 +50,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# Router instance — wired into FastAPI in service.py.
 router = APIRouter(prefix="/api", tags=["profiles"])
 
 
-# RegistryStore reference (set via dependency injection at startup).
 _registry_store: Optional["RegistryStore"] = None
 
 
@@ -126,23 +123,11 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
 # PUT /api/profiles/{profile_id}
 # =============================================================================
 #
-# Patch-style UI-value update for a single runtime profile.
+# Patch semantics (optional-subset via model_fields_set):
+#   absent = no-op; explicit null = 400; set = validate+diff, write only on change.
+#   Idempotent (diff-before-write); X-Correlation-Id echoed (uuid4 if absent).
+#   Step-alignment advisory; only range / dtype-allowed / worker-cap enforced.
 #
-# Body contract:
-#   * Field absent in body  →  not changed (no-op for that field).
-#   * Field present, value=null  →  400 "Field '<name>' must not be null".
-#   * Field present, value set    →  validate (range / dtype-allowed / cap),
-#                                    diff against current row, write only on diff.
-#   * Empty body                  →  400 "No updatable fields provided".
-#   * Unknown fields              →  422 (Pydantic extra="forbid").
-#
-# Cross-cutting rules:
-#   * Idempotent: identischer Body → 200, kein DB-Write (Diff-vor-Write).
-#   * Correlation-ID: X-Correlation-Id Header gelesen; bei Fehlen uuid4
-#                     generiert; in Logging und Response-Header propagiert.
-#
-# Step-Alignment is advisory only — enforced werden ausschließlich
-# Range (min/max), DType-allowed-list und Worker-Cap.
 # =============================================================================
 
 
@@ -222,7 +207,6 @@ def _validate_dtype_allowed(
     allowed_json: str,
     correlation_id: str,
 ) -> None:
-    """Reject dtype values not in kv_cache_dtype_allowed."""
     try:
         allowed = json.loads(allowed_json) if allowed_json else []
     except (ValueError, TypeError):
@@ -275,7 +259,6 @@ async def update_profile(
             headers=_corr_headers(correlation_id),
         )
 
-    # 2. Reject explicit null on any sent field.
     for name in fields_sent:
         if getattr(body, name) is None:
             logger.info(
@@ -292,7 +275,6 @@ async def update_profile(
                 headers=_corr_headers(correlation_id),
             )
 
-    # 3. Load current instance for bounds + diff (404 if unknown).
     inst = store.get_instance(profile_id)
     if inst is None:
         logger.info(
@@ -309,7 +291,6 @@ async def update_profile(
             headers=_corr_headers(correlation_id),
         )
 
-    # 4. Per-field validation (range / allowed-list / cap).
     if "kv_cache_budget_ui_value" in fields_sent:
         _validate_range(
             "kv_cache_budget_ui_value",
@@ -327,8 +308,7 @@ async def update_profile(
             correlation_id,
         )
     if "worker_context_ui_value" in fields_sent:
-        # Worker-context has only an upper cap (worker_context_limit).
-        # Lower bound is implicit zero.
+        # worker-context: upper cap only, lower bound implicit 0
         _validate_range(
             "worker_context_ui_value",
             body.worker_context_ui_value,
@@ -343,7 +323,6 @@ async def update_profile(
             correlation_id,
         )
 
-    # 5. Diff-vor-Write — only fields whose value actually differs.
     diff: dict[str, Any] = {}
     for name in fields_sent:
         new_val = getattr(body, name)
@@ -355,9 +334,8 @@ async def update_profile(
         try:
             store.update_runtime_ui_values(profile_id, **diff)
         except ValueError as e:
-            # Defense in depth — store-layer validators (DType-allowed,
-            # worker-context-cap) should have been satisfied by the handler
-            # validators above. If they fire here, it's a contract bug.
+            # Defense in depth: handler validators should have caught this;
+            # store ValueError here = contract bug.
             logger.warning(
                 "PUT /api/profiles/%s store rejected diff %s: %s [corr=%s]",
                 profile_id, sorted(diff.keys()), e, correlation_id,
@@ -381,9 +359,7 @@ async def update_profile(
             profile_id, len(fields_sent), correlation_id,
         )
 
-    # 6. Re-read and return updated DTO. Skip-with-None should not happen
-    # for an instance we just successfully validated/wrote, but guard
-    # defensively: if the projection fails post-write, surface as 500.
+    # 6. Re-read + return DTO; projection can't fail post-write but guard -> 500.
     refreshed = store.get_instance(profile_id)
     if refreshed is None:
         # Vanished between write and read — should never happen in single-

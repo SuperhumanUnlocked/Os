@@ -25,10 +25,8 @@
 
 """Confirmation Hub — pending write/append/edit/delete request lifecycle.
 
-SQLite-backed state machine (SQLitePendingStore) with SHA256 payload-integrity
-verification and an optional target pre-hash. Cleanup policy: every
-terminal-state record (rejected/expired/executed/failed) has its payload file
-deleted.
+Cleanup policy: every terminal-state record (rejected/expired/executed/failed)
+has its payload file deleted.
 """
 
 from pathlib import Path
@@ -93,15 +91,12 @@ class ConfirmationHub:
         """
         self.db_file = db_file
         self.payload_dir = payload_dir
-        # Defensive config loading with fallback default
         confirmations_config = config.get('confirmations', {})
         self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
         self.write_executor = write_executor
 
-        # Ensure payload directory exists
         self.payload_dir.mkdir(parents=True, exist_ok=True)
 
-        # SQLite-backed pending store
         self.store = SQLitePendingStore(db_file)
 
     # Public API.
@@ -122,7 +117,6 @@ class ConfirmationHub:
         """
         request_id = f"req_{uuid.uuid4().hex[:12]}"
 
-        # Store payload in temp file (only if content provided)
         if content is not None:
             payload_file = self.payload_dir / f"{request_id}.txt"
             payload_file.write_text(content, encoding='utf-8')
@@ -134,7 +128,6 @@ class ConfirmationHub:
             preview = None
             payload_bytes = 0
 
-        # Timestamps (UTC ISO-8601)
         now = self._now()
         expires_at = now + timedelta(minutes=self.timeout_minutes)
 
@@ -185,10 +178,6 @@ class ConfirmationHub:
                 request_id=request_id,
             )
 
-        # Outcome is terminal-only on the Read-Path. Pending/approved records
-        # are not yet terminal — the operation has no outcome yet. For terminal
-        # states, outcome mirrors current_status. Unknown statuses fall through
-        # to "failed" defensively.
         terminal_status_to_outcome = {
             "rejected": "rejected",
             "expired": "expired",
@@ -238,7 +227,6 @@ class ConfirmationHub:
         store.mark_failed (status "failed"), never via store.reject on a
         still-pending record.
         """
-        # 1. Fetch record (cheap not_found check before touching store.approve)
         record = self.store.get(request_id)
         if record is None:
             return OperationResult(
@@ -247,7 +235,7 @@ class ConfirmationHub:
                 request_id=request_id,
             )
 
-        # 1b. Drift-gate runs BEFORE store.approve so a boundary drift is a
+        # Drift-gate runs BEFORE store.approve so a boundary drift is a
         #     deterministic REJECTION (status 'rejected', not 'failed'): a
         #     request whose per-client root moved since creation was never
         #     valid to approve. Lexical string compare only -- no PathResolver,
@@ -272,7 +260,6 @@ class ConfirmationHub:
                 rejected_by=approved_by,
             )
 
-        # 2. Atomic transition pending → approved (approve FIRST, then validate)
         approve_result = self.store.approve(request_id, resolved_by=approved_by)
 
         if approve_result is ApprovalResult.NOT_FOUND:
@@ -314,7 +301,6 @@ class ConfirmationHub:
             )
 
         if approve_result is not ApprovalResult.SUCCESS:
-            # Defensive: any other unexpected enum value
             return OperationResult(
                 operation="approve",
                 outcome="failed",
@@ -323,7 +309,6 @@ class ConfirmationHub:
                 reason=f"Unexpected store result: {approve_result}",
             )
 
-        # 3. Validate payload hash (record now in 'approved' state)
         payload_check = self._verify_payload_hash(record)
         if not payload_check.ok:
             self.store.mark_failed(
@@ -342,7 +327,7 @@ class ConfirmationHub:
                 details=dict(payload_check.details),
             )
 
-        # 4. Execute via WriteExecutor (owns the resolve → target pre-hash →
+        # Execute via WriteExecutor (owns the resolve → target pre-hash →
         #    mutate ordering, pre-hash check adjacent to the mutation). The
         #    executor returns a classified failure (integrity / domain); the
         #    mapping below turns it into the failed/<class> response shape.
@@ -363,7 +348,6 @@ class ConfirmationHub:
             # store.approve(resolved_by=). Symmetric to reject_request SUCCESS.
             fresh = self.store.get(request_id)
             if fresh is None:
-                # Should not happen post-mark_executed; defensive fallback.
                 return OperationResult(
                     operation="approve",
                     outcome="executed",
@@ -392,7 +376,6 @@ class ConfirmationHub:
             failure_class=executor_failure_class,
         )
         self._cleanup_payload(request_id)
-        # Re-read record for resolved_by/_at on the failed-terminal result.
         fresh = self.store.get(request_id)
         failed_details = {
             "executor_status": result.get("status"),
@@ -401,7 +384,6 @@ class ConfirmationHub:
         if result.get("details"):
             failed_details.update(result["details"])
         if fresh is None:
-            # Defensive fallback.
             return OperationResult(
                 operation="approve",
                 outcome="failed",
@@ -442,9 +424,7 @@ class ConfirmationHub:
                 If the record vanished between transition and get: outcome="not_found".
             On EXPIRED: outcome="expired", current_status="expired".
         """
-        # A reject always carries a reason; a missing one means a human declined
-        # via the UI without supplying text. System rejects (drift/sweep) pass
-        # their own reason and are unaffected.
+        # A missing reason means a human declined via the UI without text.
         reason = reason or OPERATOR_REJECT_REASON
         result = self.store.reject(
             request_id,
@@ -454,10 +434,8 @@ class ConfirmationHub:
 
         if result is ApprovalResult.SUCCESS:
             self._cleanup_payload(request_id)
-            # Re-read record to surface accurate current_status + resolved_*.
             record = self.store.get(request_id)
             if record is None:
-                # Should not happen post-SUCCESS; defensive fallback.
                 return OperationResult(
                     operation="reject",
                     outcome="rejected",
@@ -510,7 +488,6 @@ class ConfirmationHub:
                 outcome="expired",
             )
 
-        # Defensive: NOT_APPROVED should never come back from store.reject
         return OperationResult(
             operation="reject",
             outcome="failed",
@@ -568,7 +545,6 @@ class ConfirmationHub:
             reason = payload.get("reason")
             return (reason if isinstance(reason, str) else None), None
 
-        # status == "failed"
         reason = payload.get("error")
         failure_class = payload.get("failure_class")
         return (
@@ -648,7 +624,6 @@ class ConfirmationHub:
         (OSError/PermissionError on read) propagate as exceptions, not
         ValidationOutcome failures.
         """
-        # Payload-less actions (delete) have no hash to verify
         if record.payload_hash is None:
             return ValidationOutcome(status="ok")
 

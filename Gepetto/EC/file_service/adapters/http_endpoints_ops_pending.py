@@ -30,7 +30,6 @@ from typing import Optional
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
-# Cross-domain imports: shared HTTP infrastructure from EC/file_service
 from Gepetto.EC.file_service.adapters.http_common import (
     normalize_path,
     extract_and_validate_ops_client,
@@ -48,37 +47,24 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
 )
 
 
-# ============================================
-# Router Setup
-# ============================================
-
 router = APIRouter(prefix="/ops/pending")
 
 logger = logging.getLogger(__name__)
 
-
-# ============================================
-# Endpoints
-# ============================================
 
 @router.get("", response_model=PendingListResponse)
 async def get_pending_list(request: Request, limit: int = 50):
     """List pending requests — metadata only, no payload content.
     limit is capped at 100.
     """
-    # Extract and validate client_id (uses existing helpers)
     client_id, error = extract_and_validate_ops_client(request)
     if error:
         return error
     
-    # Get hub
     hub = request.app.state.access_service.confirmation_hub
-    
-    # Get all pending requests from hub
+
     all_requests = hub.get_pending_requests()
-    
-    # Sort by created_at (newest first) and apply limit
-    # Limit to max 100 for safety
+
     limit = min(limit, 100)
     sorted_requests = sorted(
         all_requests,
@@ -94,7 +80,6 @@ async def get_pending_list(request: Request, limit: int = 50):
         try:
             item['path'] = normalize_path(item['path'])
         except ValueError:
-            # If normalization fails, leave as-is (shouldn't happen)
             pass
         items.append(PendingRequestDTO(**item))
     
@@ -161,8 +146,7 @@ async def get_pending_detail(request: Request, request_id: str):
         extra={"path": granted_via, "client_id": actor, "request_id": request_id},
     )
 
-    # Build DTO from OperationResult: details carries the metadata fields,
-    # current_status carries the DB status, outcome fields populate for
+    # details=metadata fields, current_status=DB status, outcome fields for
     # terminal records. Normalize path on a copy.
     item = {
         "request_id": pending.request_id,
@@ -177,7 +161,6 @@ async def get_pending_detail(request: Request, request_id: str):
     try:
         item['path'] = normalize_path(item['path'])
     except ValueError:
-        # If normalization fails, leave as-is (shouldn't happen)
         pass
 
     return PendingDetailResponse(
@@ -205,32 +188,26 @@ async def approve_request(request: Request, request_id: str, response: Response)
     OperationResult-shaped (PendingOperationResultDTO); 400/403/404 are
     pre-Hub errors (legacy JSONResponse); 500 is a true Hub exception.
     """
-    # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
     
-    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
-    # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
     
     if pending.outcome == "not_found":
-        # Not found (or already resolved) → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
         )
     
-    # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
     requesting_client_id = pending.details.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
     )
     if error_resp:
-        # Actor≠Actor violated → 403
         return error_resp
     
     # Resolve the request-owner's CURRENT per-client root for the Hub
@@ -241,7 +218,6 @@ async def approve_request(request: Request, request_id: str, response: Response)
     _owner = svc.mk_store.get_client(requesting_client_id)
     current_client_root = _owner.workspace_root if _owner is not None else None
 
-    # Layer 5: Approve via hub, consume OperationResult
     try:
         result = hub.approve_request(
             request_id,
@@ -282,35 +258,28 @@ async def reject_request(
     OperationResult-shaped; 400/403/404 pre-Hub (legacy JSONResponse); 500 a
     true Hub exception.
     """
-    # Layer 2: Extract & validate client_id
     client_id, error_resp = extract_and_validate_ops_client(request)
     if error_resp:
         return error_resp
     
-    # Get hub
     hub = request.app.state.access_service.confirmation_hub
     
-    # Layer 3: Get request from hub
     pending = hub.get_request(request_id)
     
     if pending.outcome == "not_found":
-        # Not found (or already resolved) → 404
         return JSONResponse(
             {"status": "error", "error": "NotFound", "message": "Request not found"},
             status_code=404
         )
     
-    # Layer 4: Actor≠Actor invariant (Ops-authz handled in extract_and_validate_ops_client)
     requesting_client_id = pending.details.get('client_id')
     error_resp = check_actor_non_identity(
         approving_client_id=client_id,
         requesting_client_id=requesting_client_id,
     )
     if error_resp:
-        # Actor≠Actor violated → 403
         return error_resp
     
-    # Layer 5: Reject via hub, consume OperationResult
     reason = body.reason if body is not None else None
     try:
         result = hub.reject_request(

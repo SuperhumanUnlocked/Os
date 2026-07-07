@@ -35,16 +35,12 @@ from .clients import (
 
 __all__ = [
     "router",
-    # Heavy API
     "heavy_router",
     "set_runtime_manager",
-    # Ollama API
     "ollama_router",
     "set_ollama_config",
-    # Profiles API
     "profiles_router",
     "set_profiles_registry_store",
-    # Clients API
     "clients_router",
     "set_clients_registry_store",
     "set_clients_mk_store",

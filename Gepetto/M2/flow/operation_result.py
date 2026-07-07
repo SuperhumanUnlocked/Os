@@ -21,11 +21,7 @@
 # DependsOn: []
 # ---
 
-"""Domain result contract: ConfirmationHub outcome vocabulary.
-
-Produced by ConfirmationHub and translated by protocol adapters.
-This module contains domain vocabulary, not HTTP/MCP DTOs.
-"""
+"""Domain result contract: ConfirmationHub outcome vocabulary (not HTTP/MCP DTOs)."""
 
 from __future__ import annotations
 
@@ -34,10 +30,6 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
 
-
-# ---------------------------------------------------------------------------
-# Vocabulary literals
-# ---------------------------------------------------------------------------
 
 OperationName = Literal[
     "create",
@@ -124,10 +116,6 @@ TERMINAL_STATUSES: frozenset[PendingStatus] = frozenset({
 })
 
 
-# ---------------------------------------------------------------------------
-# Result type
-# ---------------------------------------------------------------------------
-
 @dataclass(frozen=True, slots=True)
 class OperationResult:
     """Outcome of a ConfirmationHub operation.
@@ -170,16 +158,10 @@ class OperationResult:
     def as_dict(self) -> dict[str, Any]:
         """Serialize to a plain dict (datetime -> ISO 8601 string).
 
-        Field discipline by outcome category: only fields
-        with informational value for the current outcome are emitted. Pflicht
-        fields (operation, outcome, request_id) are always present; optional
-        fields are omitted when None; details is omitted when empty.
-
-        Consumers should use ``result.get("field")`` rather than
-        ``result["field"]`` for optional fields.
-
-        Adapter-consumable. Returns a fresh dict each call — safe for the
-        adapter to mutate downstream without affecting this result.
+        Required fields (operation, outcome, request_id) always present;
+        optional fields omitted when None; details omitted when empty (use
+        ``result.get("field")`` for optionals). Returns a fresh dict each
+        call -- safe for the adapter to mutate downstream.
         """
         out: dict[str, Any] = {
             "operation": self.operation,

@@ -20,10 +20,6 @@
 """
 Gepetto Persistence Framework.
 
-Provides schema versioning, migration execution, read-only bootstrap
-verification, and adoption of pre-existing databases for Gepetto OS
-system databases.
-
 Scope: system databases only (see Charter KR-18). Not used for
 knowledge databases.
 """

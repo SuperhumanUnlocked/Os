@@ -30,16 +30,12 @@ Turn-Degeneration Detection
 
 Two non-semantic checks, evaluated after each turn:
   1. Identical successful signature — same name + args succeeding N times in a
-     row. A model that keeps issuing the same working read makes no progress;
-     loop_control cannot catch it because a success clears the failure budgets.
+     row. loop_control cannot catch it: a success clears the failure budgets.
   2. Empty turns — N turns with no tool calls and no final answer.
 
-Error repetition is NOT a concern here: it is owned by the loop-control budgets
-(same_failure_class / same_call_signature / transient). The partition is clean —
-failures go to loop_control, non-failure repetition and empty turns go here.
-
-Thresholds are caller-configurable from governed policy (turn_degeneration).
-Returns a TurnDegenerationResult with reason if triggered, None if clear.
+Error repetition is owned by the loop-control budgets (same_failure_class /
+same_call_signature / transient), never here — a clean partition. Thresholds
+are caller-configurable from governed policy (turn_degeneration).
 """
 
 from __future__ import annotations
@@ -48,38 +44,16 @@ import json
 from dataclasses import dataclass
 
 
-# ============================================================================
-# Result
-# ============================================================================
-
-
 @dataclass(frozen=True)
 class TurnDegenerationResult:
-    """Describes why turn degeneration was detected."""
     reason: str       # "identical_signature" | "empty_turns"
     detail: str       # Human-readable diagnostic
 
 
-# ============================================================================
-# Tracker
-# ============================================================================
-
-
 class TurnDegenerationTracker:
-    """
-    Tracks turn-level degeneration patterns for the worker loop.
-
-    Usage:
-        tracker = TurnDegenerationTracker(max_identical_signature=3, max_empty_turns=2)
-        # After each tool call:
-        tracker.record_tool_call(name, args, is_success=...)
-        # or, on a turn with no tool call and no answer:
-        tracker.record_empty_turn()
-        # Then:
-        result = tracker.check()
-        if result is not None:
-            # degeneration detected — abort
-    """
+    """Tracks turn-level degeneration for the worker loop: identical successful
+    signatures and empty turns. Feed record_tool_call / record_empty_turn each
+    turn, then check() returns a result if degeneration is detected."""
 
     def __init__(
         self,
@@ -108,12 +82,9 @@ class TurnDegenerationTracker:
             self._recent_success_calls = self._recent_success_calls[-self._max_identical:]
 
     def record_empty_turn(self) -> None:
-        """Record a turn with no tool calls and no final answer."""
         self._consecutive_empty += 1
 
     def check(self) -> TurnDegenerationResult | None:
-        """Check both degeneration conditions. Returns a result if triggered,
-        None if clear."""
         if (
             len(self._recent_success_calls) >= self._max_identical
             and len(set(self._recent_success_calls[-self._max_identical:])) == 1
@@ -135,12 +106,10 @@ class TurnDegenerationTracker:
         return None
 
     def reset(self) -> None:
-        """Reset all tracking state."""
         self._recent_success_calls.clear()
         self._consecutive_empty = 0
 
     @staticmethod
     def _serialize_call(name: str, args: dict | None) -> str:
-        """Deterministic string representation of a tool call."""
         args_str = json.dumps(args, sort_keys=True, ensure_ascii=False) if args else "{}"
         return f"{name}({args_str})"

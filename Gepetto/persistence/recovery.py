@@ -26,16 +26,6 @@ by the MK policy's circuit breaker and never destroying diagnosis. It is
 service-shaped — no ``print``/argparse/exit-codes in the core, so the CLI
 (today) and a future service-boot caller share one path.
 
-Two cleanly separated halves:
-
-  - **Decide (pure):** ``plan_recovery`` maps a ``StartupIntegrityResult`` +
-    a per-DB ``RecoveryCapability`` onto a ``RecoveryPlan`` (the action, the
-    boot disposition, the operator command). No I/O — this is what
-    ``--dry-run`` renders.
-  - **Validate + execute (I/O):** the candidate scan + restore-time
-    revalidation (this file) and the safe-replace mechanic + breaker + panic
-    marker (AP-6 part 2).
-
 The decision tree (only the least-destructive disposition that preserves
 diagnosis):
 
@@ -86,7 +76,7 @@ logger = logging.getLogger(__name__)
 
 # Classes that drive an actual restore (vs migrate / fail-closed / none).
 _RESTORE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
-# Semantic classes prepared in the tree but not emitted until AP-6b.
+# Prepared in the tree, not yet emitted by classify.
 _DEFERRED_SEMANTIC_CLASSES = frozenset({"cross_db_fk_inconsistency", "data_drift"})
 
 
@@ -195,12 +185,8 @@ def plan_recovery(
         )
 
     if fc in _DEFERRED_SEMANTIC_CLASSES:
-        # Prepared branch. classify does not emit these yet; the detectors are
-        # AP-6b (cross_db_fk) and the data_drift-semantics work. The disposition
-        # is READ FROM THE POLICY, not guessed: boot=no fails closed (operator
-        # must act); boot=yes/conditional is absorbed degraded (a restore would
-        # discard live state), and the conditional case carries the operator
-        # instruction so the boot gate stays visible.
+        # Prepared branch (classify doesn't emit these yet). Disposition is read
+        # from the policy, not guessed: boot=no fails closed; else absorbed degraded.
         rule = result.rule
         if rule.boot is BootDecision.NO:
             return RecoveryPlan(
@@ -217,8 +203,7 @@ def plan_recovery(
             recovery_command=result.recovery_command if conditional else None,
         )
 
-    # Unknown class: the policy gradient is total (AP-1a), so this is a real
-    # bug rather than a config gap — fail closed rather than guess.
+    # Policy gradient is total: an unknown class is a bug, not a config gap — fail closed.
     return RecoveryPlan(
         RecoveryAction.FAIL_CLOSED, fc,
         f"unknown failure_class {fc!r}; refusing to guess.",
@@ -245,8 +230,7 @@ def revalidate_snapshot(
     version == ``expected_version`` + L0 role/owner match. Any miss yields an
     invalid candidate with a sachliche reason; the scan then tries the next.
     """
-    # 1. Readable + valid SQLite + integrity, and read the schema version in
-    #    the same open. A DatabaseError here means the snapshot is unusable.
+    # Open once: integrity_check + schema version. DatabaseError => snapshot unusable.
     try:
         with closing(connect_read(path)) as conn:
             rows = conn.execute("PRAGMA integrity_check").fetchall()
@@ -257,8 +241,7 @@ def revalidate_snapshot(
         detail = "; ".join(str(r[0]) for r in rows[:5])
         return SnapshotCandidate(path, False, f"integrity_check failed: {detail}")
 
-    # 2. Schema version must match the current code expectation. This is what
-    #    skips a stale pre-migration / pre-BL-062 snapshot.
+    # Schema-version gate: skips stale pre-migration snapshots.
     if version != expected_version:
         return SnapshotCandidate(
             path, False,

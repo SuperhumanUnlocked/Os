@@ -26,14 +26,10 @@
 """
 Execution Profiles Loader
 
-S5 owns execution profiles — the technical details of how to talk to
-each LLM model (parser, vLLM flags, quirks). These are separate from
-MK governance profiles (what the model is ALLOWED to do).
-
-Linked by model_id: governance key must match execution key.
-Missing match → profile_not_found at preflight.
-
-No MK approval needed for execution tuning (parser, flags).
+S5 owns execution profiles — how to talk to each LLM (parser, vLLM flags,
+quirks) — separate from MK governance profiles (what the model is ALLOWED to
+do). Linked by model_id (governance key must match execution key; missing match
+→ profile_not_found at preflight). No MK approval needed for execution tuning.
 """
 
 from __future__ import annotations
@@ -44,14 +40,8 @@ from pathlib import Path
 import yaml
 
 
-# ============================================================================
-# Data Model
-# ============================================================================
-
-
 @dataclass(frozen=True)
 class ExecutionProfile:
-    """Technical execution config for a specific LLM model."""
     model_id: str
     parser: str
     fc_capability: str
@@ -64,31 +54,15 @@ class ExecutionProfile:
     quirks: list[str] = field(default_factory=list)
 
 
-# ============================================================================
-# Loader
-# ============================================================================
-
-
-# Default YAML path: profiles/execution_profiles.yaml relative to this file
 _DEFAULT_YAML = Path(__file__).parent / "profiles" / "execution_profiles.yaml"
 
 
 def load_execution_profiles(
     yaml_path: Path | None = None,
 ) -> dict[str, ExecutionProfile]:
-    """
-    Load execution profiles from YAML.
-
-    Args:
-        yaml_path: Path to YAML file. Defaults to bundled profiles.
-
-    Returns:
-        Dict of model_id → ExecutionProfile.
-
-    Raises:
-        FileNotFoundError: If YAML file does not exist.
-        ValueError: If YAML is malformed or missing required fields.
-    """
+    """Load execution profiles (model_id → ExecutionProfile) from YAML;
+    yaml_path defaults to the bundled profiles. Raises FileNotFoundError if
+    absent, ValueError if malformed or missing required fields."""
     path = yaml_path or _DEFAULT_YAML
     if not path.exists():
         raise FileNotFoundError(f"Execution profiles not found: {path}")
@@ -98,7 +72,7 @@ def load_execution_profiles(
 
     if not isinstance(raw, dict) or "execution_profiles" not in raw:
         raise ValueError(
-            f"Invalid execution profiles YAML: missing 'execution_profiles' key"
+            "Invalid execution profiles YAML: missing 'execution_profiles' key"
         )
 
     profiles_raw = raw["execution_profiles"]
@@ -110,7 +84,6 @@ def load_execution_profiles(
         if not isinstance(data, dict):
             raise ValueError(f"Profile '{key}' must be a mapping")
 
-        # Required fields
         for req in ("parser", "fc_capability"):
             if req not in data:
                 raise ValueError(f"Profile '{key}' missing required field: {req}")
@@ -135,19 +108,8 @@ def get_execution_profile(
     model_id: str,
     profiles: dict[str, ExecutionProfile] | None = None,
 ) -> ExecutionProfile:
-    """
-    Get a single execution profile by model_id.
-
-    Args:
-        model_id: The canonical model identifier (e.g. 'nvidia/Qwen3-8B-FP4').
-        profiles: Pre-loaded profiles dict. If None, loads from default YAML.
-
-    Returns:
-        The matching ExecutionProfile.
-
-    Raises:
-        KeyError: If model_id not found (→ profile_not_found at preflight).
-    """
+    """Get one execution profile by model_id (profiles defaults to the loaded
+    YAML). Raises KeyError if not found (→ profile_not_found at preflight)."""
     if profiles is None:
         profiles = load_execution_profiles()
 

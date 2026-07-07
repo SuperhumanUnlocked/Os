@@ -31,8 +31,7 @@
 
 """Tool capability manifest -- one typed record per tool, built from the catalog.
 
-Promotes the BL-069 test-only `_operation_manifest()` join to a production,
-stdlib-only leaf. The record carries Axis-A declaration truth (catalog-sourced)
+The record carries Axis-A declaration truth (catalog-sourced)
 plus the `toolset` namespace and `action` name(s) as STRINGS. The M2-side
 classification (ActionCategory / params_type) is NOT imported here -- that would
 invert layering (contracts -> M2); cross-layer agreement lives in the tests.
@@ -395,7 +394,6 @@ def _validate(cap: ToolCapability) -> None:
 
 
 def build_manifest() -> dict[str, ToolCapability]:
-    """Build and validate the ToolCapability manifest from the tool catalog."""
     manifest: dict[str, ToolCapability] = {}
     for name, spec in tool_catalog._CATALOG.items():
         cap = ToolCapability(

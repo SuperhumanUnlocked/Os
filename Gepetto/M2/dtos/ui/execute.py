@@ -26,9 +26,6 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""M2 UI response contract for POST /execute: discriminated success union
-(worker/chat) plus the unified ExecuteErrorDTO for the 4xx/5xx error path."""
-
 from __future__ import annotations
 
 from typing import Annotated, Any, List, Literal, Mapping, Optional, Union

@@ -21,8 +21,6 @@
 # DependsOn: []
 # ---
 
-"""MK governance domain models."""
-
 from dataclasses import dataclass
 from typing import Optional
 

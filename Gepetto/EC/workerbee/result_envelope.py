@@ -24,12 +24,8 @@
 """
 Result Envelope and Error Types
 
-Data contracts:
-  - ToolResultEnvelope: uniform tool result with pipeline metadata (AD-3.3)
-  - WorkerResult: final result envelope returned by worker loop
-  - WorkerTaskRequest: incoming task from M2 via S5 /run
-  - GovernanceBundle: inline governance from M2 (AD-3.6)
-  - Error taxonomy: structured categories with recovery actions
+Data contracts for the S5 worker: ToolResultEnvelope (AD-3.3 pipeline),
+WorkerResult, WorkerTaskRequest, GovernanceBundle (AD-3.6), error taxonomy.
 
 Rules:
   - All domain types are frozen (immutable after creation).
@@ -62,7 +58,6 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 
 
 class Termination(str, Enum):
-    """Why the worker loop ended."""
     FINAL_ANSWER = "final_answer"
     MAX_TURNS = "max_turns"
     CONTEXT_LIMIT = "context_limit"
@@ -72,7 +67,6 @@ class Termination(str, Enum):
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     FINISH_LENGTH = "finish_length"
     WRITE_LIMIT_EXCEEDED = "write_limit_exceeded"
-    # BL-075 AP-4 — semantic loop control
     TERMINAL_DENIAL_LOOP = "terminal_denial_loop"  # budget exhausted (BL-060 fix)
     TASK_TERMINAL_DENIAL = "task_terminal_denial"  # terminal_scope=task, turn-1 stop
 
@@ -83,7 +77,6 @@ class Termination(str, Enum):
 
 
 class ToolErrorType(str, Enum):
-    """Error types for tool execution failures."""
     UNKNOWN_TOOL = "unknown_tool"
     INVALID_JSON = "invalid_json"
     TOOL_HTTP_ERROR = "tool_http_error"
@@ -93,7 +86,6 @@ class ToolErrorType(str, Enum):
 
 
 class WorkerErrorType(str, Enum):
-    """Error types for worker-level failures."""
     PREFLIGHT_FAILED = "preflight_failed"
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     LLM_ERROR = "llm_error"
@@ -111,7 +103,6 @@ class WorkerErrorType(str, Enum):
 
 
 class ProcessingStage(str, Enum):
-    """Tool result processing stage (AD-3.3)."""
     RAW = "raw"
     RAW_TRUNCATED = "raw_truncated"
     # Phase 3.x — reserved, not implemented
@@ -306,7 +297,6 @@ def make_rejected_envelope(
 
 @dataclass(frozen=True)
 class ProfileInfo:
-    """Model profile from governance (MK/M2)."""
     model_display_name: str
     runtime: str
     model_id: str
@@ -318,14 +308,12 @@ class ProfileInfo:
 
 @dataclass(frozen=True)
 class Permissions:
-    """Tool permissions from governance."""
     allowed_tools: list[str]
     denied_tools: list[str]
 
 
 @dataclass(frozen=True)
 class Limits:
-    """Safety limits from governance."""
     max_turns: int
     max_single_tool_result_chars: int
     max_write_ops_per_task: int = 10
@@ -376,10 +364,6 @@ class GovernanceBundle:
 
 @dataclass(frozen=True)
 class BootstrapSlots:
-    """
-    Three bootstrap slots for injected content.
-    All are dummy/None in Phase 1.
-    """
     system_prompt: str = "You are a Gepetto Worker Bee."
     tool_descriptions: str | None = None
     pre_task_context: str | None = None
@@ -392,10 +376,6 @@ class BootstrapSlots:
 
 @dataclass(frozen=True)
 class WorkerTaskRequest:
-    """
-    Incoming task request from M2 via S5 POST /run.
-    Phase 3 minimal test contract (Appendix B.2).
-    """
     task: str
     model_id: str
     governance_bundle: GovernanceBundle
@@ -455,7 +435,6 @@ def make_worker_result(
     error: str | None = None,
     think_blocks: list[str] | None = None,
 ) -> WorkerResult:
-    """Factory for WorkerResult with computed fields."""
     return WorkerResult(
         task_id=task_id,
         correlation_id=request.correlation_id,

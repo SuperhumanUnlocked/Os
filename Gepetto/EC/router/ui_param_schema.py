@@ -35,19 +35,9 @@ the increments.
 
 from typing import Mapping, Union
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-
-#: Discrete UI step per numeric profile parameter.
-#:
-#: Keys MUST match the canonical parameter names used by
-#: :class:`RuntimeProfileDTO` field prefixes (see
-#: ``test_ui_param_schema.py`` for the reflection test that enforces this).
-#:
-#: - ``kv_cache_budget``: float, fraction of total VRAM (0.0 - 1.0).
-#: - ``max_context``: int, tokens.
-#: - ``worker_context``: int, tokens.
+#: UI step per numeric profile param. Keys MUST match RuntimeProfileDTO
+#: field prefixes (enforced by test_ui_param_schema.py). kv_cache_budget =
+#: VRAM fraction 0.0-1.0; max_context / worker_context = tokens.
 UI_PARAM_STEPS: Mapping[str, Union[int, float]] = {
     "kv_cache_budget": 0.05,
     "max_context": 1024,
@@ -55,27 +45,9 @@ UI_PARAM_STEPS: Mapping[str, Union[int, float]] = {
 }
 
 
-# ---------------------------------------------------------------------------
-# Lookup helper
-# ---------------------------------------------------------------------------
-
 def get_step(param_name: str) -> Union[int, float]:
-    """Return the UI step for a numeric profile parameter.
-
-    Parameters
-    ----------
-    param_name:
-        Canonical parameter name. Must be a key of :data:`UI_PARAM_STEPS`.
-
-    Returns
-    -------
-    int | float
-        Step size for the requested parameter.
-
-    Raises
-    ------
-    KeyError
-        If ``param_name`` is not a recognised UI parameter.
+    """Return the UI step for a canonical param name; raises KeyError (with
+    known-keys hint) if unknown.
     """
     try:
         return UI_PARAM_STEPS[param_name]

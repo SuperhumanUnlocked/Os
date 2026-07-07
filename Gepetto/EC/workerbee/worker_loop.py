@@ -38,12 +38,10 @@ Worker Loop
 Core multi-turn agentic cycle:
   RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE
 
-Design:
-  - Messages array grows per turn (~4 chars/token heuristic)
-  - Tool results processed through AD-3.3 pipeline (Phase 1 = truncation)
-  - Governance fields (client_id) injected at tool execution, never in LLM
-  - Think blocks extracted and tracked (metadata always, content debug-only)
-  - All termination paths produce a WorkerResult
+Messages grow per turn (~4 chars/token heuristic); tool results run the AD-3.3
+pipeline (Phase 1 = truncation); governance fields (client_id) are injected at
+tool execution, never in the LLM; think blocks are tracked (metadata always,
+content debug-only); every termination path produces a WorkerResult.
 """
 
 from __future__ import annotations
@@ -114,10 +112,8 @@ READ_SESSION_POLL_MAX_SERVER_ERRORS = 3  # consecutive poll 5xx before failing f
 
 
 def extract_think_block(content: str | None) -> tuple[str | None, str | None]:
-    """
-    Separate <think>...</think> from remaining content.
-    Returns (think_content, remaining_content).
-    """
+    """Separate <think>...</think> from remaining content, as
+    (think_content, remaining_content)."""
     if not content:
         return None, content
     match = re.search(r"<think>(.*?)</think>", content, re.DOTALL)
@@ -154,11 +150,7 @@ def execute_tool_call(
     reason_map_override: dict[str, str] | None = None,
     allow_session_poll: bool = True,
 ) -> dict[str, Any]:
-    """
-    Execute a tool call against S1 Access Service.
-
-    Returns a dict suitable for the LLM messages array (tool result content)
-    and a log entry dict for the tool_call_log.
+    """Execute a tool call against S1 Access Service, returning a result dict.
 
     allow_session_poll gates the read-session poll-and-repeat (BL-075 AP-3).
     The default True drives the normal path; the post-approval re-issue calls
@@ -167,7 +159,6 @@ def execute_tool_call(
     """
     endpoint, method = get_http_endpoint(tool_name)
 
-    # Unknown tool
     if endpoint is None:
         return _typed_error_result(
             trace_ref=trace_ref,
@@ -274,7 +265,6 @@ def execute_tool_call(
 
 
 def _envelope_to_result(envelope) -> dict[str, Any]:
-    """Convert a ToolResultEnvelope to a dict for serialization."""
     d: dict[str, Any] = {"status": envelope.status, "trace_ref": envelope.trace_ref}
     if envelope.status == "success":
         d["data"] = envelope.data
@@ -515,7 +505,6 @@ def _poll_for_write_approval(
     """
     Poll S1 for write approval after HTTP 202.
 
-    Mirrors MCP adapter's _poll_for_write_approval() pattern.
     Polls GET /ops/pending/{request_id} every WRITE_POLL_INTERVAL seconds.
 
     Wire contract (BL-05Y AP-4b + AP-6): ``PendingRequestDetailDTO`` carries
@@ -707,9 +696,9 @@ def _poll_for_read_session(
     """
     Poll S1 for a read-session approval after an HTTP 202 `session_required`.
 
-    Mirrors _poll_for_write_approval's shape but targets the worker-self read
-    surface GET /ops/sessions/self/poll. The worker sends only its authenticated
-    id header; S1 derives the anchor (session:<cid>) server-side (Anti-IDOR by
+    Targets the worker-self read surface GET /ops/sessions/self/poll. The worker
+    sends only its authenticated id header; S1 derives the anchor
+    (session:<cid>) server-side (Anti-IDOR by
     construction). The original tool call carries no anchor -- sessions are an
     entitlement token, not a cached operation -- so an approved session is
     consumed by repeating the original call.
@@ -857,10 +846,8 @@ def call_llm(
     temperature: float,
     max_tokens: int,
 ) -> dict[str, Any]:
-    """
-    Call the LLM via OpenAI-compatible chat/completions.
-    Returns the raw API response dict, or an error dict with 'error': True.
-    """
+    """Call the LLM via OpenAI-compatible chat/completions. Returns the raw API
+    response dict, or an error dict with 'error': True."""
     url = f"{vllm_base_url}/chat/completions"
     payload = {
         "model": model_id,
@@ -910,24 +897,13 @@ def run_worker_task(
     execution_profiles: dict[str, ExecutionProfile] | None = None,
     debug_think_blocks: bool = False,
 ) -> WorkerResult:
-    """
-    Execute a worker task end-to-end.
-
-    Args:
-        request: Task request with governance bundle (from M2).
-        s1_base_url: S1 Access Service base URL.
-        vllm_base_url: vLLM OpenAI-compat base URL.
-        execution_profiles: Pre-loaded profiles. None = load from YAML.
-        debug_think_blocks: If True, include think block content in result.
-
-    Returns:
-        WorkerResult — always, even on error. Never raises.
-    """
+    """Execute a worker task end-to-end. Returns a WorkerResult always, even on
+    error — never raises. debug_think_blocks includes think-block content in the
+    result."""
     task_id = f"task-{uuid.uuid4().hex[:12]}"
     start_time = time.time()
     bundle = request.governance_bundle
 
-    # --- Preflight ---
     preflight_result = run_preflight(
         bundle=bundle,
         s1_base_url=s1_base_url,
@@ -937,7 +913,6 @@ def run_worker_task(
     )
     if not preflight_result.passed:
         logger.warning("Preflight failed: %s", preflight_result.failure_summary)
-        # Determine specific termination
         term = Termination.PREFLIGHT_FAILED
         for c in preflight_result.failed_checks:
             if "context_budget_mismatch" in c.detail:
@@ -966,7 +941,6 @@ def run_worker_task(
         )
     logger.info("Bootstrap budget: %s", bootstrap_check.detail)
 
-    # --- Setup ---
     allowed = bundle.permissions.allowed_tools
     tools = format_openai_tools(tool_names=allowed)
     max_result_chars = bundle.limits.max_single_tool_result_chars
@@ -978,26 +952,22 @@ def run_worker_task(
     )
     loop_control = LoopControlState.from_policy(bundle.loop_policy.failure_class_actions)
 
-    # Build initial messages
     messages: list[dict] = [
         {"role": "system", "content": request.bootstrap.system_prompt},
     ]
 
-    # --- Workspace Context ---
     workspace_root = preflight_result.workspace_root
     workspace_info = ""
     if workspace_root:
         workspace_info = f"The workspace root is: {workspace_root}\n\n"
         logger.info("Workspace root injected: %s", workspace_root)
 
-    # Pre-task context + workspace info
     task_content = request.task
     prefix = workspace_info + (request.bootstrap.pre_task_context or "")
     if prefix:
         task_content = f"{prefix}\n\n{request.task}"
     messages.append({"role": "user", "content": task_content})
 
-    # Tracking
     tool_call_log: list[dict[str, Any]] = []
     total_tool_calls = 0
     think_block_count = 0
@@ -1007,12 +977,10 @@ def run_worker_task(
     write_ops_count = 0
     max_write_ops = bundle.limits.max_write_ops_per_task
 
-    # --- Loop ---
     for turn in range(1, max_turns + 1):
         msgs_tokens = estimate_tokens(messages)
         logger.info("Turn %d (≈%d tokens) — calling LLM", turn, msgs_tokens)
 
-        # Call LLM
         llm_response = call_llm(
             messages=messages,
             tools=tools,
@@ -1022,7 +990,6 @@ def run_worker_task(
             max_tokens=bundle.profile.max_tokens,
         )
 
-        # LLM error
         if llm_response.get("error"):
             if llm_retry_count < 1:
                 llm_retry_count += 1
@@ -1039,14 +1006,12 @@ def run_worker_task(
                 think_blocks=think_blocks_debug if debug_think_blocks else None,
             )
 
-        # Parse response
         choice = llm_response.get("choices", [{}])[0]
         message = choice.get("message", {})
         finish_reason = choice.get("finish_reason", "")
         tool_calls = message.get("tool_calls", [])
         content = message.get("content", "") or ""
 
-        # Think block extraction
         think_content, remaining_content = extract_think_block(content)
         if think_content:
             think_block_count += 1
@@ -1068,7 +1033,6 @@ def run_worker_task(
                 args_raw = fn.get("arguments", "{}")
                 trace_ref = f"toolcall-{total_tool_calls:04d}"
 
-                # Parse arguments
                 try:
                     args = json.loads(args_raw)
                 except json.JSONDecodeError:
@@ -1093,7 +1057,6 @@ def run_worker_task(
                     )
                     was_error = result_dict.get("status") == "error"
 
-                # Add tool response to messages
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc_id,
@@ -1102,7 +1065,6 @@ def run_worker_task(
 
                 total_tool_calls += 1
 
-                # Log
                 tool_call_log.append({
                     "turn": turn,
                     "trace_ref": trace_ref,
@@ -1176,7 +1138,6 @@ def run_worker_task(
                             think_blocks=think_blocks_debug if debug_think_blocks else None,
                         )
 
-            # Check turn degeneration after all tool calls in this turn
             stag = degeneration.check()
             if stag is not None:
                 logger.warning("Turn degeneration: %s", stag.detail)

@@ -55,7 +55,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-# This module lives at <repo>/Gepetto/MK/governance/topology_local.py; the
 # config dir holds the gitignored live file + its tracked template.
 _MODULE_DIR = Path(__file__).resolve().parent
 _CONFIG_DIR = _MODULE_DIR / "config"
@@ -82,7 +81,7 @@ class TopologyBinding:
 
 @dataclass(frozen=True)
 class TopologyClient:
-    """One active client's declared existence + kind + bindings + root."""
+    """One active client declared in the topology file."""
 
     client_id: str
     client_kind: str
@@ -135,11 +134,6 @@ def load_client_topology(
         f"({template_path}) was found; the template ships with the repo and "
         f"should always exist"
     )
-
-
-# ==========================================================================
-# Internals -- structural parse/validation only
-# ==========================================================================
 
 
 def _read_json(path: Path) -> dict:

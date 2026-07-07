@@ -27,8 +27,6 @@ Calls:
 DependsOn:
   - "pip:fastapi@0.104.1"
 ---
-
-GET /api/clients/{slot_id}/status — per-client runtime status DTO.
 """
 
 from __future__ import annotations
@@ -58,7 +56,6 @@ _mk_store: Optional["MKStore"] = None
 
 
 def set_registry_store(store: Optional["RegistryStore"]) -> None:
-    """Inject (or reset) the RegistryStore for the clients router."""
     global _registry_store
     _registry_store = store
     if store is None:
@@ -68,11 +65,8 @@ def set_registry_store(store: Optional["RegistryStore"]) -> None:
 
 
 def set_mk_store(store: Optional["MKStore"]) -> None:
-    """Inject (or reset) the MKStore for the clients router.
-
-    The MKStore reference is used **read-only** for client metadata
-    (``display_name``). Trust / workspace / governance flags are NOT
-    consulted from S2 (those decisions live on S1/M²/MK paths).
+    """MKStore is read-only for ``display_name`` only; trust / workspace /
+    governance flags are NOT consulted from S2 (those live on S1/M²/MK).
     """
     global _mk_store
     _mk_store = store
@@ -99,10 +93,6 @@ def _get_mk_store() -> "MKStore":
         )
     return _mk_store
 
-
-# =============================================================================
-# GET /api/clients/{slot_id}/status
-# =============================================================================
 
 @router.get(
     "/clients/{slot_id}/status",

@@ -29,8 +29,7 @@
 S1 injects a fixed governance wrapper onto every response `diagnostics` dict:
 `resolved_path`, `client_workspace_root`, `requested_path_kind`, `approval_mode`,
 `approval_outcome`, `client_id`. This module makes that set a **typed DTO** whose
-field list is the single source of truth, retiring the BL-069 AP-11
-`S1_GOVERNANCE_WRAPPER_FIELDS` frozenset (the hand-maintained truth-anchor).
+field list is the single source of truth.
 
 Two derived consumers, related by a deliberate subset invariant:
 

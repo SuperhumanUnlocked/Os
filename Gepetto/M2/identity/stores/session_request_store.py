@@ -20,14 +20,6 @@
 # DependsOn: []
 # ---
 
-"""
-Session Request data structure.
-
-SessionRequest is the pending read-session request produced and consumed by
-SQLiteSessionRequestStore (storage + lifecycle live in that store). This module
-defines only the data shape.
-"""
-
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from typing import Dict, List
@@ -38,25 +30,18 @@ class SessionRequest:
     """
     Pending session request from external client.
 
-    Attributes:
-        client_id: Client identifier (e.g., 'claude_desktop')
-        requested_at: Initial request timestamp (updated on repeated requests)
-        source_ip: Client IP address (for audit/security)
-        scopes: Requested permissions (default: ['read'])
-        reason: Human-readable reason (e.g., 'MCP read operation')
-        status: Request status ('pending', 'approved', 'denied', 'expired')
+    requested_at updated on repeat; source_ip for audit;
+    status in {pending, approved, denied, expired}.
     """
     client_id: str
     requested_at: datetime
     source_ip: str
     scopes: List[str] = field(default_factory=lambda: ["read"])
     reason: str = "MCP read operation"
-    status: str = "pending"  # pending, approved, denied, expired
+    status: str = "pending"
 
     def to_dict(self) -> Dict:
-        """Convert to JSON-serializable dict"""
         data = asdict(self)
-        # Convert datetime to ISO string
         data['requested_at'] = self.requested_at.isoformat()
         return data
 

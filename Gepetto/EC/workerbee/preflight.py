@@ -26,19 +26,14 @@
 """
 Preflight Verification (AD-3.4)
 
-Every check must pass before the worker loop starts.
-If any check fails → preflight_failed, task never executes.
+Every check must pass before the worker loop starts; any failure →
+preflight_failed and the task never executes.
 
 Checks:
   1. S1 Access Service health (tools endpoint)
   2. vLLM health + correct model loaded
   3. Execution profile exists for requested model_id
   4. Context budget: governance context_limit ≤ runtime max-model-len (AD-3.4)
-
-Design:
-  - All checks use httpx with short timeouts (preflight, not production calls)
-  - Returns PreflightResult (pass/fail + detail per check)
-  - Caller decides what to do on failure (worker loop aborts)
 """
 
 from __future__ import annotations
@@ -51,14 +46,8 @@ from .execution_profiles import ExecutionProfile, get_execution_profile
 from .result_envelope import GovernanceBundle
 
 
-# ============================================================================
-# Preflight Result
-# ============================================================================
-
-
 @dataclass(frozen=True)
 class PreflightCheck:
-    """Result of a single preflight check."""
     name: str
     passed: bool
     detail: str
@@ -66,7 +55,6 @@ class PreflightCheck:
 
 @dataclass(frozen=True)
 class PreflightResult:
-    """Aggregated result of all preflight checks."""
     passed: bool
     checks: list[PreflightCheck]
     execution_profile: ExecutionProfile | None = None
@@ -78,26 +66,19 @@ class PreflightResult:
 
     @property
     def failure_summary(self) -> str:
-        """Human-readable summary of all failures."""
         if self.passed:
             return "all checks passed"
         parts = [f"{c.name}: {c.detail}" for c in self.failed_checks]
         return "; ".join(parts)
 
 
-# ============================================================================
-# Individual Checks
-# ============================================================================
-
 PREFLIGHT_TIMEOUT = 10  # seconds
 
 
 def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
-    """Check S1 Access Service is reachable and healthy.
-
-    Returns (check_result, workspace_root). workspace_root is extracted
-    from S1 /health response for bootstrap injection.
-    """
+    """Check S1 Access Service is reachable and healthy. Returns (check,
+    workspace_root); workspace_root is lifted from S1 /health for bootstrap
+    injection."""
     url = f"{s1_base_url}/health"
     try:
         resp = httpx.get(url, timeout=PREFLIGHT_TIMEOUT)
@@ -118,7 +99,6 @@ def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
 
 
 def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCheck:
-    """Check vLLM is reachable and has the expected model loaded."""
     url = f"{vllm_base_url}/models"
     try:
         resp = httpx.get(url, timeout=PREFLIGHT_TIMEOUT)
@@ -142,7 +122,6 @@ def check_execution_profile(
     model_id: str,
     profiles: dict[str, ExecutionProfile] | None = None,
 ) -> tuple[PreflightCheck, ExecutionProfile | None]:
-    """Check that an execution profile exists for the requested model."""
     try:
         profile = get_execution_profile(model_id, profiles)
         return (
@@ -157,12 +136,9 @@ def check_context_budget(
     governance_context_limit: int,
     execution_profile: ExecutionProfile,
 ) -> PreflightCheck:
-    """
-    Verify governance context_limit ≤ runtime --max-model-len (AD-3.4).
-
-    Extracts max-model-len from vllm_flags in execution profile.
-    Mismatch → context_budget_mismatch → preflight_failed.
-    """
+    """Verify governance context_limit ≤ runtime --max-model-len (AD-3.4),
+    extracted from the profile's vllm_flags. Mismatch → context_budget_mismatch
+    → preflight_failed."""
     runtime_max = _extract_max_model_len(execution_profile.vllm_flags)
     if runtime_max is None:
         return PreflightCheck(
@@ -181,7 +157,6 @@ def check_context_budget(
 
 
 def _extract_max_model_len(vllm_flags: list[str]) -> int | None:
-    """Extract --max-model-len value from vllm_flags list."""
     for flag in vllm_flags:
         # Handle "--max-model-len 32768" as single string
         if "--max-model-len" in flag:
@@ -195,10 +170,6 @@ def _extract_max_model_len(vllm_flags: list[str]) -> int | None:
     return None
 
 
-# ============================================================================
-# Bootstrap Budget Check (AD-3.10)
-# ============================================================================
-
 # Max combined chars for system_prompt + pre_task_context (~3000 tokens at 4c/tok)
 BOOTSTRAP_MAX_CHARS = 12000
 
@@ -208,10 +179,8 @@ def check_bootstrap_budget(
     pre_task_context: str | None,
     max_chars: int = BOOTSTRAP_MAX_CHARS,
 ) -> PreflightCheck:
-    """
-    Verify combined bootstrap content doesn't exhaust context budget.
-    Simple char-based check (Phase 1 heuristic: ~4 chars/token).
-    """
+    """Verify combined bootstrap content doesn't exhaust context budget
+    (Phase 1 heuristic: ~4 chars/token)."""
     prompt_len = len(system_prompt) if system_prompt else 0
     context_len = len(pre_task_context) if pre_task_context else 0
     total = prompt_len + context_len
@@ -228,11 +197,6 @@ def check_bootstrap_budget(
     )
 
 
-# ============================================================================
-# Orchestrator
-# ============================================================================
-
-
 def run_preflight(
     bundle: GovernanceBundle,
     s1_base_url: str,
@@ -240,30 +204,17 @@ def run_preflight(
     execution_profiles: dict[str, ExecutionProfile] | None = None,
     model_id: str | None = None,
 ) -> PreflightResult:
-    """
-    Run all preflight checks. ALL must pass for the task to proceed.
-
-    Args:
-        bundle: Governance bundle from M2 (inline, AD-3.6).
-        s1_base_url: S1 Access Service base URL (e.g. "http://127.0.0.1:8100").
-        vllm_base_url: vLLM OpenAI-compat base URL (e.g. "http://192.168.50.151:8001/v1").
-        execution_profiles: Pre-loaded profiles dict. If None, loads from default YAML.
-
-    Returns:
-        PreflightResult with pass/fail and detail per check.
-    """
+    """Run all preflight checks; ALL must pass for the task to proceed.
+    Returns a PreflightResult with pass/fail + detail per check."""
     checks: list[PreflightCheck] = []
     exec_profile: ExecutionProfile | None = None
     workspace_root: str | None = None
 
-    # 1. S1 health (also extracts workspace_root)
     s1_check, workspace_root = check_s1_health(s1_base_url)
     checks.append(s1_check)
 
-    # 2. vLLM health + model loaded
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
 
-    # 3. Execution profile exists
     # Priority: model_id from M² (exact MK key) > derived fallbacks
     profile_check: PreflightCheck | None = None
     if model_id:
@@ -284,7 +235,6 @@ def run_preflight(
         )
     checks.append(profile_check)
 
-    # 4. Context budget (only if profile was found)
     if exec_profile is not None:
         checks.append(check_context_budget(
             bundle.profile.context_limit,
@@ -310,12 +260,8 @@ def run_preflight_offline(
     model_id: str,
     execution_profiles: dict[str, ExecutionProfile] | None = None,
 ) -> PreflightResult:
-    """
-    Offline preflight — checks that don't require network.
-    Used in unit tests and for fast-fail before network checks.
-
-    Checks: execution profile exists + context budget alignment.
-    """
+    """Offline preflight (no network) — execution profile exists + context
+    budget alignment. Used in unit tests and for fast-fail before network checks."""
     checks: list[PreflightCheck] = []
 
     profile_check, exec_profile = check_execution_profile(
@@ -343,10 +289,8 @@ def run_preflight_offline(
 
 
 def _derive_model_id(bundle: GovernanceBundle) -> str:
-    """
-    Derive execution profile key from governance bundle.
-    This is a fallback — the proper key comes from the request's model_id.
-    """
+    """Derive an execution-profile key from the bundle — a fallback; the proper
+    key comes from the request's model_id."""
     # model_id like "nvidia/Qwen3-8B-FP4" → "qwen3_8b_fp4"
     model_id = bundle.profile.model_id
     if "/" in model_id:

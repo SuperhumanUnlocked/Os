@@ -76,9 +76,8 @@ S2_FORWARD_TIMEOUT = 180  # seconds — must exceed S2 upstream timeout (120s)
 
 @dataclass(frozen=True)
 class RoutingDecision:
-    """Result of the routing decision."""
     target: str           # "s5" | "s2" | "error"
-    reason: str           # Human-readable explanation
+    reason: str
     bundle: dict | None   # Governance bundle (only for S5)
 
 
@@ -108,19 +107,10 @@ def decide_route(
     s5_online: bool,
 ) -> RoutingDecision:
     """
-    S0-based routing.
+    S0-based routing (decision tree D-1..D-7 in module docstring).
 
     Worker-governance fields read directly from RuntimeInstance columns.
-
-    Decision tree:
-      D-7: No running instance → error
-      D-2: Ollama runtime → S2 chat (never a worker target)
-      D-3: worker_capable=False → S2 chat
-      D-4: worker_status='paused' → S2 chat
-      D-5: worker_capable=True but S5 unavailable → error
-      D-6: worker_capable=True + S5 online → S5 worker
     """
-    # D-7: No running instance → error (can't chat or work without runtime)
     if s0_instance is None:
         return RoutingDecision(
             target="error",
@@ -128,7 +118,6 @@ def decide_route(
             bundle=None,
         )
 
-    # D-2: Ollama → always S2 (never a worker target)
     if s0_instance.runtime == "ollama":
         return RoutingDecision(
             target="s2",
@@ -136,7 +125,6 @@ def decide_route(
             bundle=None,
         )
 
-    # D-3: Not worker-capable → S2 chat
     if not s0_instance.worker_capable:
         return RoutingDecision(
             target="s2",
@@ -144,7 +132,6 @@ def decide_route(
             bundle=None,
         )
 
-    # D-4: Paused → S2 chat
     if s0_instance.worker_status == "paused":
         return RoutingDecision(
             target="s2",
@@ -152,7 +139,6 @@ def decide_route(
             bundle=None,
         )
 
-    # D-5: S5 health check (AD-3.7: unavailable = hard error)
     if not s5_online:
         return RoutingDecision(
             target="error",
@@ -160,7 +146,6 @@ def decide_route(
             bundle=None,
         )
 
-    # D-6: worker_capable + S5 online → assemble bundle → S5
     bundle = assemble_governance_bundle(
         s0_instance=s0_instance,
         worker_policy=worker_policy,
@@ -168,7 +153,7 @@ def decide_route(
     if bundle is None:
         return RoutingDecision(
             target="error",
-            reason=f"failed to assemble governance bundle for '{model_id}'",
+            reason=f"failed to assemble governance bundle for '{s0_instance.model_id}'",
             bundle=None,
         )
 
@@ -215,14 +200,12 @@ def forward_to_s5(
         "governance_bundle": bundle,
     }
 
-    # AD-3.10: Bootstrap from MK worker_instructions, separate from governance
     if worker_instructions:
         payload["bootstrap"] = {
             "system_prompt": worker_instructions.get("system_prompt"),
             "pre_task_context": worker_instructions.get("codebase_overview"),
         }
 
-    # Dynamic LLM endpoint from Registry
     if llm_endpoint:
         payload["llm_endpoint"] = llm_endpoint
 
@@ -273,7 +256,6 @@ def normalize_s2_response(
     Returns unified schema for UI consumption.
     Error responses (containing 'error' key) are passed through unchanged.
     """
-    # Pass through error responses from forward functions
     if "error" in raw:
         raw.setdefault("correlation_id", correlation_id)
         return raw
@@ -285,7 +267,6 @@ def normalize_s2_response(
         "tokens": raw.get("tokens", {}),
         "correlation_id": correlation_id,
     }
-    # Heavy-specific fields — pass through if present
     if "context_trimmed" in raw:
         normalized["context_trimmed"] = raw["context_trimmed"]
     if "messages_dropped" in raw:
@@ -309,15 +290,10 @@ async def forward_to_s2(
     """
     Forward message to S2 Router for Heavy chat.
 
-    Phase 3: minimal forward. Future phases add conversation context.
-    Async via httpx.AsyncClient (IC-12). The `messages` parameter
-    carries optional conversation history.
-
-    BUGFIX 2026-03-22: Payload must match HeavyChatRequest schema
-    (messages: list[dict], not message: str). Original code sent
-    {"message": str, "model": str} which caused 422 on S2.
+    Async via httpx.AsyncClient (IC-12). The `messages` parameter carries
+    optional conversation history. Payload must match HeavyChatRequest
+    (messages: list[dict], not message: str).
     """
-    # Use provided conversation history, fallback to single-turn
     chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
         "messages": chat_messages,
@@ -374,7 +350,6 @@ async def forward_to_s2_ollama(
     Async via httpx.AsyncClient (IC-12). The `messages` parameter
     carries optional conversation history.
     """
-    # Use provided conversation history, fallback to single-turn
     chat_messages = messages if messages else [{"role": "user", "content": message}]
     payload = {
         "model": model_id,
