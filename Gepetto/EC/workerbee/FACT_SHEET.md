@@ -38,8 +38,7 @@
       "temperature": 0.7
     },
     "permissions": {
-      "allowed_tools": ["access_list", "access_read_preview"],
-      "denied_tools": []
+      "allowed_tools": ["access_list", "access_read_preview"]
     },
     "limits": {
       "max_turns": 15,
@@ -56,7 +55,7 @@
 }
 ```
 
-`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM).
+`llm_endpoint` from M² overrides default `vllm_base_url` (dynamic from Registry). `client_id` is NOT a request field — it is injected by S5 at S1 tool calls (governance, never exposed to LLM). Tool exposure is allowlist-only — `permissions.allowed_tools` fully determines the worker's tool surface (no deny axis).
 
 ---
 

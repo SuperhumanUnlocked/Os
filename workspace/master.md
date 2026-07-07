@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.93.0
-**Date:** 2026-07-06
+**Version:** v1.94.0
+**Date:** 2026-07-07
 **Maintainer:** Mirko Kubin
 
 ---
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-096 merged 2026-07-06, v1.93.0).
-**Next:** **BL-093** (denied_tools enforce-or-retire — governance decision, Triangle-Pflicht; now carries TWO instances of "documented control without effect": denied_tools + the ollama-authz flag docked from BL-096). Then **BL-095** (governance approval concurrency — workaround is sequential-only operation; priority rises as two-team parallel work becomes routine).
+**Active WP:** none (BL-093 merged 2026-07-07, v1.94.0).
+**Next:** **BL-095** (governance approval concurrency — workaround is sequential-only operation; priority rises as two-team parallel work becomes routine).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-093 | 2026-07-07 | denied_tools axis retired (transported MK→M²→S5 end-to-end, never enforced) — exposure is allowlist-only, stated in workerbee FACT_SHEET; authz doc-truth: three flags, all ollama references removed, count-free CLI text. Triangle unanimous (Retire, no Enforce/Restore); deny-axis reintro rule in concept §Deferred. Tests unchanged 2762. |
 | BL-096 | 2026-07-06 | Comment-Mass Reduction codebase-wide: 7 module batches, **−2.967 raw lines** (plus −192 mcp_adapter via BL-092 = −3.159 total), effective LOC ±0 proven 3-fold per file (LOC/ast.parse/AST-oracle). Findings collector fixed: `_replace_url_host` dedup, 13 dead f-strings, execution_router latent NameError (+1 test → 2762), 2 V1.4 headers, field-count doc. ollama-authz finding docked to BL-093. |
 | BL-092 | 2026-07-06 | Test-cluster hygiene: system-wide density measurement (Test/Prod ratio 1.35 — "over-tested" hypothesis refuted); 5 redundant MCP-adapter tests retired (baseline 2766→2761); `mcp_adapter.py` comment pass 1061→869 raw lines (back under the ~1000 refactor trigger, code untouched). |
-| BL-087 | 2026-07-06 | ChatGPT integrated as `external_2` via OpenAI Secure MCP Tunnel; Governance-tab steerable (read/write/root); manual desktop-shortcut start. Spawned **BL-094** (UI tunnel start/stop) + **BL-095** (governance approval concurrency). |
 
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
@@ -477,7 +477,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2762 Tests grün** (Stand BL-096 Close, 2026-07-06) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (2761 nach BL-092 + 1 Test aus BL-096 Findings-Fix für den execution_router-NameError-Branch). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2762 Tests grün** (2759 passed + 3 skipped auf Standard-Umgebung; Stand BL-093 Close, 2026-07-07) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (2761 nach BL-092 + 1 Test aus BL-096 Findings-Fix für den execution_router-NameError-Branch). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog

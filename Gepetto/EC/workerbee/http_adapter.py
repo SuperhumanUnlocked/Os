@@ -116,7 +116,6 @@ class ProfileInfoModel(BaseModel):
 
 class PermissionsModel(BaseModel):
     allowed_tools: list[str]
-    denied_tools: list[str]
 
 
 class LimitsModel(BaseModel):
@@ -175,7 +174,6 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
         ),
         permissions=Permissions(
             allowed_tools=list(req.governance_bundle.permissions.allowed_tools),
-            denied_tools=list(req.governance_bundle.permissions.denied_tools),
         ),
         limits=Limits(
             max_turns=req.governance_bundle.limits.max_turns,

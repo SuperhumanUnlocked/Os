@@ -41,7 +41,7 @@ _MINIMAL_BUNDLE = {
         "max_tokens": 2048,
         "temperature": 0.7,
     },
-    "permissions": {"allowed_tools": [], "denied_tools": []},
+    "permissions": {"allowed_tools": []},
     "limits": {"max_turns": 15, "max_single_tool_result_chars": 12000},
 }
 

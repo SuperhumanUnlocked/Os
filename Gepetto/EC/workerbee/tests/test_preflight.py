@@ -72,7 +72,6 @@ def _make_bundle(context_limit: int = 32768, model_id: str = "nvidia/Qwen3-8B-FP
         ),
         permissions=Permissions(
             allowed_tools=["access_list"],
-            denied_tools=["access_write"],
         ),
         limits=Limits(max_turns=15, max_single_tool_result_chars=12000),
     )

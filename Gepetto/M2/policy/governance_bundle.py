@@ -77,7 +77,6 @@ def assemble_governance_bundle(
         },
         "permissions": {
             "allowed_tools": permissions.allowed_tools,
-            "denied_tools": permissions.denied_tools,
         },
         "limits": {
             "max_turns": limits.max_turns,

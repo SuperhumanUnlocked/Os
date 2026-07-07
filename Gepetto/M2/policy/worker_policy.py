@@ -33,7 +33,6 @@ from typing import Any
 @dataclass(frozen=True)
 class WorkerPermissions:
     allowed_tools: list[str]
-    denied_tools: list[str]
 
 
 @dataclass(frozen=True)
@@ -52,7 +51,6 @@ def evaluate_permissions(
 
     return WorkerPermissions(
         allowed_tools=client_perms.get("allowed_tools", []),
-        denied_tools=client_perms.get("denied_tools", []),
     )
 
 

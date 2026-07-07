@@ -113,7 +113,6 @@ WORKER_POLICY = {
                 "access_list", "access_read_preview", "access_tree",
                 "access_search_content", "access_read_multi",
             ],
-            "denied_tools": ["access_write", "access_append"],
         },
     },
 }
@@ -130,17 +129,14 @@ class TestEvaluatePermissions:
         p = evaluate_permissions(WORKER_POLICY, "internal_2")
         assert isinstance(p, WorkerPermissions)
         assert "access_list" in p.allowed_tools
-        assert "access_write" in p.denied_tools
 
     def test_unknown_client_empty(self):
         p = evaluate_permissions(WORKER_POLICY, "unknown_client")
         assert p.allowed_tools == []
-        assert p.denied_tools == []
 
     def test_empty_policy(self):
         p = evaluate_permissions({}, "internal_2")
         assert p.allowed_tools == []
-        assert p.denied_tools == []
 
 
 class TestEvaluateLimits:
@@ -198,7 +194,6 @@ class TestAssembleBundle:
 
         # Permissions
         assert "access_list" in bundle["permissions"]["allowed_tools"]
-        assert "access_write" in bundle["permissions"]["denied_tools"]
 
         # Limits
         assert bundle["limits"]["max_turns"] == 15
