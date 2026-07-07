@@ -66,6 +66,15 @@ CLIENT_ROOT_UNVERIFIABLE_REASON = "client_root_unverifiable"
 # request body wins over this default.
 OPERATOR_REJECT_REASON = "operator_rejected"
 
+# failure_class for a post-approval executor RAISE (DD-2 / BL-095 AP-1, D6 +
+# the D4 residual OSError-on-pre-hash throw). Rides in result_json (mark_failed)
+# as a free string -- deliberately NOT added to the operation_result.FailureClass
+# Literal, which is the domain-vs-integrity recovery hint; this is an execution-
+# fault cause, not a recovery hint, and carries effect_unknown (the terminal does
+# NOT claim "no effect": a file mutation may have partially applied before the
+# raise).
+EXECUTOR_EXCEPTION_AFTER_APPROVAL = "EXECUTOR_EXCEPTION_AFTER_APPROVAL"
+
 
 def _normalize_root(root: str) -> str:
     """Lexical root normalisation for the drift-gate string compare.
@@ -332,7 +341,51 @@ class ConfirmationHub:
         #    executor returns a classified failure (integrity / domain); the
         #    mapping below turns it into the failed/<class> response shape.
         created_event = self._record_to_executor_event(record, current_client_root)
-        result = self.write_executor.execute_from_event(created_event)
+        # DD-2 terminal-on-exception: the executor runs OUTSIDE any DB txn (each
+        # store method opens/closes its own connection), so no transaction spans
+        # this file-I/O call. The record is already 'approved' here; a raise
+        # (e.g. OSError/PermissionError reading the payload temp-file or the
+        # target pre-hash -- the D4 residual throw) would otherwise strand the
+        # row at 'approved' and hang every consumer. Catch it, land a terminal
+        # 'failed' with effect_unknown (a mutation may have partially applied),
+        # and return a terminal OperationResult. D4's common races (delete-loser
+        # file_not_found, pre-hash mismatch) already come back as error dicts
+        # handled below -- this net covers only the raised path.
+        try:
+            result = self.write_executor.execute_from_event(created_event)
+        except Exception as exc:
+            executor_reason = f"{type(exc).__name__}: {exc}"
+            self.store.mark_failed(
+                request_id,
+                error=executor_reason,
+                failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                effect_unknown=True,
+            )
+            self._cleanup_payload(request_id)
+            fresh = self.store.get(request_id)
+            failed_details = {
+                "executor_status": "exception",
+                "executor_reason": executor_reason,
+                "effect_unknown": True,
+            }
+            if fresh is None:
+                return OperationResult(
+                    operation="approve",
+                    outcome="failed",
+                    request_id=request_id,
+                    current_status="failed",
+                    failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                    reason=executor_reason,
+                    details=failed_details,
+                )
+            return self._record_to_operation_result(
+                fresh,
+                operation="approve",
+                outcome="failed",
+                failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+                reason=executor_reason,
+                details=failed_details,
+            )
 
         if result.get("status") == "success":
             executed_details = {
