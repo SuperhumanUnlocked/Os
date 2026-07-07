@@ -276,6 +276,17 @@ def cmd_client_set_approval(
         write=_parse_on_off(args.write),
         actor=args.actor,
     )
+    # BL-095 AP-4 (DD-3): on a write->ON flip, remind the operator that
+    # auto-approve is a birth-gate for NEW requests only -- existing pendings
+    # are untouched and stay manual. Static hint (no live count): MK governance
+    # has no visibility into the pending_writes store (access.db is EC/M2-owned;
+    # a cross-domain read would violate ownership). The Governance panel shows
+    # the live per-client count.
+    if args.write == "on":
+        print(
+            "Auto-approve applies to new requests only; existing pendings "
+            "remain manual - check the Governance panel for counts."
+        )
     return 0
 
 

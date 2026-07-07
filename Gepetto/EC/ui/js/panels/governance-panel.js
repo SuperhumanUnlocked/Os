@@ -760,10 +760,19 @@ class GovernancePanel {
     }
     
     try {
-      await this.accessClient.updateClientSettings(clientId, {
+      const resp = await this.accessClient.updateClientSettings(clientId, {
         [field]: newValue
       });
-      this.showToast(`${clientId}: ${field === 'read_auto_approve' ? 'Read' : 'Write'} → ${newValue ? 'Auto' : 'Requires approval'}`, 'success');
+      let msg = `${clientId}: ${field === 'read_auto_approve' ? 'Read' : 'Write'} → ${newValue ? 'Auto' : 'Requires approval'}`;
+      // BL-095 AP-4 (DD-3): on a write->Auto flip the backend reports how many
+      // of this client's requests are still pending. Surface it so the operator
+      // knows auto-approve applies to NEW requests only — the flip did not
+      // bulk-execute the queue. Field is present (and > 0) only on write-ON.
+      const remaining = resp && resp.pending_remaining_manual;
+      if (typeof remaining === 'number' && remaining > 0) {
+        msg += ` — ${remaining} pending request${remaining === 1 ? '' : 's'} remain manual`;
+      }
+      this.showToast(msg, 'success');
     } catch (e) {
       console.error('[GovernancePanel] Client setting update failed:', e);
       // Revert checkbox

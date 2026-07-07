@@ -174,6 +174,18 @@ async def update_client_settings(
         actor=client_id,
     )
 
+    # BL-095 AP-4 (DD-3): on a write->ON flip only, surface how many of this
+    # client's write requests are STILL pending (manual). The flip is a
+    # birth-gate change and deliberately does NOT touch these rows; this count
+    # closes the "feels inert" gap without any bulk-execute. In-domain read via
+    # the AccessService's own ConfirmationHub (status=='pending' only; approved
+    # rows are already executing). None on write-OFF / read-only changes.
+    pending_remaining_manual = None
+    if req.write_auto_approve is True:
+        pending_remaining_manual = len(
+            svc.confirmation_hub.get_pending_requests(client_id=slot_id)
+        )
+
     return GovernanceClientUpdateResponse(
         status="success",
         slot_id=slot_id,
@@ -181,6 +193,7 @@ async def update_client_settings(
             read_auto_approve=req.read_auto_approve,
             write_auto_approve=req.write_auto_approve,
         ),
+        pending_remaining_manual=pending_remaining_manual,
     )
 
 

@@ -285,6 +285,95 @@ class TestOpsClientsPutAuthz:
         assert resp.status_code == 403, resp.text
         assert resp.json()["reason"] == "not_governance_authorized"
 
+    # ---- BL-095 AP-4 (DD-3): pending-remaining feedback on write->ON flip ----
+
+    def _seed_pending(self, client, slot, path, action="write", content="x"):
+        hub = client.app.state.access_service.confirmation_hub
+        return hub.create_request(
+            client_id=slot, action=action, path=path,
+            content=(None if action == "delete" else content),
+            client_root_at_request="/seed/root",
+        )
+
+    def test_write_on_flip_reports_pending_remaining_and_does_not_touch(self, tmp_path):
+        """write->ON flip surfaces N still-pending writes AND leaves them pending."""
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        hub = client.app.state.access_service.confirmation_hub
+        r1 = self._seed_pending(client, "internal_2", "a.txt")
+        r2 = self._seed_pending(client, "internal_2", "b.txt", action="delete")
+
+        resp = client.put(
+            "/ops/clients/internal_2",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pending_remaining_manual"] == 2
+
+        # OA: the flip is a birth-gate change only; the pending rows are untouched.
+        assert hub.store.get(r1).status == "pending"
+        assert hub.store.get(r2).status == "pending"
+
+    def test_write_on_flip_zero_pendings_reports_zero(self, tmp_path):
+        """write->ON with no queue reports 0 (present on write-ON regardless)."""
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        resp = client.put(
+            "/ops/clients/internal_2",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pending_remaining_manual"] == 0
+
+    def test_pending_count_is_per_client(self, tmp_path):
+        """The count is scoped to the flipped slot, not the whole queue."""
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED,
+                       SlotActivation(slot="internal_3", display_name="Other")],
+        )
+        self._seed_pending(client, "internal_2", "a.txt")
+        self._seed_pending(client, "internal_3", "other.txt")  # different client
+
+        resp = client.put(
+            "/ops/clients/internal_2",
+            json={"write_auto_approve": True},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["pending_remaining_manual"] == 1  # only internal_2's
+
+    def test_write_off_flip_omits_pending_remaining(self, tmp_path):
+        """write->OFF: no count (None), even with pendings queued."""
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        self._seed_pending(client, "internal_2", "a.txt")
+        resp = client.put(
+            "/ops/clients/internal_2",
+            json={"write_auto_approve": False},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json().get("pending_remaining_manual") is None
+
+    def test_read_only_change_omits_pending_remaining(self, tmp_path):
+        """Read-only change: no write flip -> no count (None)."""
+        client = _make_app(
+            tmp_path, [_AUTHORIZED_ADMIN, _OCCUPIED_LOCAL_AUTHORIZED]
+        )
+        self._seed_pending(client, "internal_2", "a.txt")
+        resp = client.put(
+            "/ops/clients/internal_2",
+            json={"read_auto_approve": True},
+            headers={"X-Access-Client-Id": "internal_0"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json().get("pending_remaining_manual") is None
+
 
 # ============================================
 # Test 5: Layer-3 negative case (unoccupied caller slot)

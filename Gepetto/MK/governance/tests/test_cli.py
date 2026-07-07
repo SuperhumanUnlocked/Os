@@ -261,6 +261,31 @@ class TestClientSetApproval(_BootstrapCliBase):
         assert rc == 1
         assert "at least one of read/write" in err
 
+    def test_write_on_prints_static_manual_hint(self, invoke):
+        """BL-095 AP-4: --write on prints the birth-gate hint (no live count;
+        MK has no access.db visibility)."""
+        rc, out, _ = invoke(
+            ["client", "set-approval", "external_1", "--write", "on"]
+        )
+        assert rc == 0
+        assert "existing pendings" in out
+        assert "remain manual" in out
+        assert "Governance panel" in out
+
+    def test_write_off_prints_no_hint(self, invoke):
+        rc, out, _ = invoke(
+            ["client", "set-approval", "external_1", "--write", "off"]
+        )
+        assert rc == 0
+        assert "remain manual" not in out
+
+    def test_read_only_change_prints_no_hint(self, invoke):
+        rc, out, _ = invoke(
+            ["client", "set-approval", "external_1", "--read", "on"]
+        )
+        assert rc == 0
+        assert "remain manual" not in out
+
     def test_actor_is_recorded(self, invoke, store):
         invoke(
             [
