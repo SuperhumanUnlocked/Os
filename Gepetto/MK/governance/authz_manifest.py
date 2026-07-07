@@ -25,7 +25,7 @@
 # DependsOn: []
 # ---
 
-"""authz-Manifest loader/applier (BL-062 AP-3.5 Scope A).
+"""authz-Manifest loader/applier.
 
 The manifest (``authz_manifest.json``) is a git-tracked, durable record of the
 authz *roles* — which clients must carry which of the three authz flags
@@ -33,7 +33,7 @@ authz *roles* — which clients must carry which of the three authz flags
 from-example / git-only rebuild otherwise lacks: seeds carry structure, this
 carries the authz matrix for the load-bearing slots.
 
-Contract (BL-062 AP-3.5 §4):
+Contract:
 
   * NEVER creates clients. Roles apply only to clients that already exist in
     ``governance.db``; the loader is not a client factory (``create_client``
@@ -57,8 +57,7 @@ from pathlib import Path
 from .store import MKStore
 from .tooling import GovernanceTooling
 
-# This module lives at <repo>/Gepetto/MK/governance/authz_manifest.py; the
-# tracked manifest sits beside it.
+# Tracked manifest sits beside this module.
 _MODULE_DIR = Path(__file__).resolve().parent
 DEFAULT_MANIFEST_PATH = _MODULE_DIR / "authz_manifest.json"
 
@@ -176,8 +175,7 @@ def load_and_apply(
 ) -> list[str]:
     """Convenience: ``load_manifest`` then ``apply_authz_manifest``.
 
-    Returns the applier's warnings. No CLI wiring here — the explicit apply
-    command is AP-3.5c; this module is the domain primitive it will call.
+    Returns the applier's warnings.
     """
     manifest = load_manifest(manifest_path)
     return apply_authz_manifest(

@@ -25,30 +25,8 @@
 
 """GovernanceTooling — sole writer for MK/governance.db.
 
-Execution-level refinements:
-
-- ``clear_slot`` is implemented and resets occupant data (display_name,
-  approvals, limits, description) to seed defaults
-  while preserving structural columns (client_type, visible_in_ui, the
-  four authz flags). ``internal_0`` — the designated Bootstrap-Admin
-  slot — is rejected with ``ValueError``; it must not end up in a
-  half-empty state.
-- ``actor`` is a mandatory per-call keyword argument on every setter.
-  An empty or whitespace-only actor is rejected as ``ValueError``
-  (garbage-in/garbage-out for the audit trail is not acceptable).
-- ``set_display_name`` accepts ``None`` as
-  a deliberate clear; it rejects empty and whitespace-only strings
-  with ``ValueError``. Ambiguous values never silently reach the DB.
-- ``set_authz_flag`` uses a whitelist for the flag column — SQL
-  identifiers cannot be parameterised, so membership check is the
-  only safe path.
-- ``set_approval`` / ``set_limits`` reject all-``None`` calls with
-  ``ValueError``. Partial updates are legitimate (CLI path:
-  ``client set-approval internal_2 --write on``); empty updates are
-  caller bugs and must fail loudly rather than silently no-op.
-- ``set_limits`` rejects negative ``max_lines`` / ``max_bytes``. Zero
-  remains valid — its policy semantics (unlimited vs. deny) are
-  defined by the policy engine, not by this layer.
+``actor`` is a mandatory per-call keyword on every setter; per-method
+docstrings carry each setter's own validation contract.
 
 Single-statement UPDATEs rely on SQLite autocommit (inherited from
 ``connect_write``); no explicit ``BEGIN``/``COMMIT`` is issued.
@@ -215,31 +193,17 @@ class GovernanceTooling:
     ) -> None:
         """Set the per-client ``workspace_root`` for a slot. ``None`` clears it.
 
-        Replaces the legacy global ``service.yaml.workspace.root`` value
-        with a per-client filesystem boundary stored in
-        ``governance.db.clients.workspace_root``.
+        ``None`` (NULL in DB) means "no active workspace boundary
+        assigned" — S1's ``check_access`` Step 0 rejects every access
+        attempt for a NULL boundary; NULL is the safe default, NOT
+        "unrestricted access". Empty/whitespace-only strings are rejected
+        with ``ValueError`` (ambiguous "unset"/"typo").
 
-        Semantic of the stored value:
-            ``None`` (NULL in DB) means "no active workspace boundary
-            assigned for this client" — S1's ``check_access`` Step 0
-            rejects every access attempt for clients with NULL boundary.
-            NULL is the safe default; it does not mean "unrestricted
-            access". Empty or whitespace-only strings are rejected with
-            ``ValueError`` — they are ambiguous between "unset" and
-            "typo" and must not silently reach the DB.
-
-        Path-level semantics (existence on disk, canonicalisation,
-        symlink resolution, containment) are deliberately NOT enforced
-        here. They live in the S1 ``AccessService.check_access`` Step 0,
-        co-located with the actual access check. This setter persists
-        the operator-supplied string unchanged — same contract as
-        ``set_display_name``.
-
-        Idempotency: SQLite ``rowcount`` reflects matched rows, not
-        changed rows; calling with the same value twice is a clean
-        no-op at the data level (only ``updated_at`` / ``updated_by``
-        change). The single-row UPDATE remains atomic via
-        ``connect_write`` autocommit.
+        Path-level semantics (existence, canonicalisation, symlink
+        resolution, containment) are deliberately NOT enforced here; they
+        live in S1 ``AccessService.check_access`` Step 0, co-located with
+        the access check. This setter persists the operator string
+        unchanged.
         """
         self._require_nonempty_actor(actor)
         if root is not None and not root.strip():
@@ -406,17 +370,10 @@ class GovernanceTooling:
     def clear_slot(self, slot: str, *, actor: str) -> None:
         """Reset occupant data for a slot while preserving structure.
 
-        Occupant columns reset to seed defaults:
-          ``display_name``         → NULL
-          ``read_auto_approve``    → 0
-          ``write_auto_approve``   → 0
-          ``max_lines``            → 0
-          ``max_bytes``            → 0
-          ``description``          → NULL
-          ``workspace_root``       → NULL
-
-        Structural columns are untouched: ``client_type``,
-        ``visible_in_ui``, and the four authz flags.
+        Occupant columns (display_name, approvals, limits, description,
+        workspace_root) reset to seed defaults; structural columns
+        (``client_type``, ``visible_in_ui``, the four authz flags) are
+        untouched.
 
         ``workspace_root`` is occupant-boundary state — it must not
         survive a slot clear, otherwise a re-populated slot would
@@ -478,12 +435,9 @@ class GovernanceTooling:
              at least one active valid binding) -> ``check_atomic_create_invariant``,
              ``TopologyError.failure`` carries the ``IdentityFailure``.
           3. duplicate: ``client_id`` already exists.
-
-        This is the proper binding-writer that AP-2's capture stub deferred.
         """
         self._require_nonempty_actor(actor)
 
-        # 1. Malformed binding_value -> explicit error, before the invariant.
         for b in bindings:
             if not is_valid_binding_value(b.binding_kind, b.binding_value):
                 raise TopologyError(
@@ -491,14 +445,13 @@ class GovernanceTooling:
                     f"{b.binding_kind.value}"
                 )
 
-        # 2. Structural invariant (invariant-in-store, not the CLI; §3.2).
+        # Structural invariant (invariant-in-store, not the CLI; §3.2).
         failure = check_atomic_create_invariant(client_id, client_kind, bindings)
         if failure is not None:
             raise TopologyError(
                 f"create_client rejected: {failure.value}", failure=failure
             )
 
-        # 3. Uniqueness.
         if self._client_exists(client_id):
             raise TopologyError(f"client {client_id!r} already exists")
 
@@ -706,8 +659,7 @@ class GovernanceTooling:
 
     def _require_existing_client(self, client_id: str) -> None:
         """Gate for setters that mutate an existing client: valid format AND
-        the row must exist. Replaces the retired ``slots.is_valid_slot``
-        7-slot whitelist with format + DB existence (BL-062 AP-3, §3.2)."""
+        the row must exist (format + DB existence)."""
         fmt = validate_client_id_format(client_id)
         if fmt is not None:
             raise TopologyError(

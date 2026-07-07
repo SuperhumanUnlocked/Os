@@ -66,18 +66,11 @@ from .tooling import GovernanceTooling
 # Keep in sync with ``Gepetto.persistence.cli._DEFAULT_DB_REGISTRY['governance']``.
 # ---------------------------------------------------------------------------
 
-# This module lives at <repo>/Gepetto/MK/governance/testing.py
 _MODULE_DIR = Path(__file__).resolve().parent
 
-#: Repo-relative path to the canonical migrations directory for governance.
 _MIGRATIONS_DIR: Path = _MODULE_DIR / "migrations"
 
-#: Repo-relative path to the canonical seeds directory for governance.
 _SEEDS_DIR: Path = _MODULE_DIR / "seeds"
-
-#: Schema version produced by applying all canonical migrations.
-#: Computed dynamically at call time via ``MigrationRunner.discover_migrations``
-#: so this module stays in sync with future migration additions without edits.
 
 
 # ---------------------------------------------------------------------------
@@ -89,36 +82,22 @@ _SEEDS_DIR: Path = _MODULE_DIR / "seeds"
 class SlotActivation:
     """One slot-activation instruction for :func:`make_test_governance_db`.
 
-    Applied after the DB is migrated + seeded. Mirrors the GovernanceTooling
-    setter surface; each field maps to one setter invocation if non-None.
+    Applied after migrate+seed. Each non-None field maps to exactly one
+    GovernanceTooling setter (None = skip, slot stays at seed default).
 
-    Attributes:
-        slot:                  Slot ID (e.g. ``"external_1"``, ``"internal_2"``).
-                               Must be one of the 7 fixed slot identifiers.
-        display_name:          Sets ``display_name`` via
-                               :meth:`GovernanceTooling.set_display_name`. Use
-                               ``None`` to skip (slot stays at seed default).
-        read_auto_approve:     If not ``None``, sets the ``read_auto_approve``
-                               Boolean via :meth:`GovernanceTooling.set_approval`.
-        write_auto_approve:    If not ``None``, sets the ``write_auto_approve``
-                               Boolean via :meth:`GovernanceTooling.set_approval`.
-        governance_authorized: If not ``None``, sets the ``governance_authorized``
-                               Boolean via :meth:`GovernanceTooling.set_authz_flag`.
-                               Required for /ops/* endpoint test fixtures.
-        worker_authorized:     If not ``None``, sets the ``worker_authorized``
-                               Boolean via :meth:`GovernanceTooling.set_authz_flag`.
-                               A slot created through the bootstrap-only path
-                               (``provision_test_governance_db``) starts with
-                               all authz flags at 0; set this explicitly for
-                               fixtures that used to inherit the seed's
-                               ``worker_authorized`` default (e.g. ``internal_2``).
-        workspace_root:        If not ``None``, sets the ``workspace_root``
-                               via :meth:`GovernanceTooling.set_workspace_root`.
-                               If ``None`` AND the slot is bound
-                               (``display_name is not None``) AND the
-                               factory was called with
-                               ``default_workspace_root`` set, the default
-                               is applied. Reserved/unbound slots stay NULL.
+    Field -> setter:
+        slot:                  target slot id (one of the 7 fixed ids).
+        display_name:          ``set_display_name``.
+        read_auto_approve:     ``set_approval`` (read).
+        write_auto_approve:    ``set_approval`` (write).
+        governance_authorized: ``set_authz_flag`` (needed for /ops/* fixtures).
+        worker_authorized:     ``set_authz_flag``. The bootstrap-only path
+                               (``provision_test_governance_db``) starts all
+                               authz flags at 0, so set this explicitly where
+                               the seed's default used to apply (e.g. internal_2).
+        workspace_root:        ``set_workspace_root``. If None but the slot is
+                               bound and ``default_workspace_root`` was passed,
+                               the default is applied; reserved slots stay NULL.
     """
 
     slot: str
@@ -140,48 +119,35 @@ def make_test_governance_db(
 ) -> Path:
     """Build a fresh MK/governance.db under ``tmp_path`` ready for consumption.
 
-    Applies every migration in the canonical repo ``migrations/`` directory
-    and every seed in the canonical ``seeds/`` directory. The resulting DB
-    is functionally identical to what ``python -m Gepetto.persistence
-    migrate up --db governance && python -m Gepetto.persistence seed --db
-    governance`` produces live — only the target path differs.
-
-    After migrate+seed, each :class:`SlotActivation` in ``activate`` runs
-    through :class:`GovernanceTooling`. The 7 seeded slot rows are already
-    present (Seed 001 creates all 7 unconditionally); activation only sets
-    occupant fields on the existing rows.
+    Applies every canonical ``migrations/`` migration and every ``seeds/``
+    seed, so the DB is functionally identical to a live ``migrate up`` +
+    ``seed`` for governance — only the target path differs. The 7 slot rows
+    are already present (Seed 001 creates all 7 unconditionally); each
+    :class:`SlotActivation` then sets occupant fields on the existing rows.
 
     Args:
-        tmp_path:   Destination directory. Typically a pytest ``tmp_path``.
-                    The ``filename`` will be created under it. Must exist
-                    and be a directory.
-        activate:   Optional slot activations. Each one triggers the
-                    minimum set of GovernanceTooling setters for its
-                    non-None fields. Order within the iterable is preserved.
-        default_workspace_root: Optional default workspace boundary
-                    applied to every bound slot (``display_name
-                    is not None``) whose ``SlotActivation.workspace_root``
-                    is ``None``. Reserved/unbound slots stay NULL.
-                    Slots with an explicit non-None ``workspace_root``
-                    on the activation override this default. Mirrors
-                    the pre-fill heuristic (``WHERE display_name IS NOT
-                    NULL AND workspace_root IS NULL``).
-        filename:   Filename for the DB inside ``tmp_path``. Default
-                    ``"governance.db"`` matches the canonical path leaf.
-        actor:      ``updated_by`` value stamped on every activation UPDATE.
-                    Default ``"test_fixture"`` keeps test-produced rows
-                    visibly distinct from migration or operator writes.
+        tmp_path:   Destination directory (must exist); ``filename`` is
+                    created under it. Typically a pytest ``tmp_path``.
+        activate:   Slot activations; each fires the minimum setters for its
+                    non-None fields. Iterable order preserved.
+        default_workspace_root: Default workspace boundary applied to every
+                    bound slot whose ``SlotActivation.workspace_root`` is None
+                    (explicit values override; reserved/unbound stay NULL).
+                    Mirrors ``WHERE display_name IS NOT NULL AND
+                    workspace_root IS NULL``.
+        filename:   DB filename inside ``tmp_path``.
+        actor:      ``updated_by`` stamped on every activation UPDATE; the
+                    ``"test_fixture"`` default keeps test writes distinct.
 
     Returns:
         Absolute :class:`Path` to the created DB file.
 
     Raises:
-        NotADirectoryError: ``tmp_path`` does not exist or is not a directory.
-        RuntimeError:       Migration or seed application failed. The
-                            underlying error from ``MigrationRunner`` or
-                            ``apply_seeds`` is chained as ``__cause__``.
-        ValueError:         A :class:`SlotActivation` contains an invalid
-                            field value (propagated from GovernanceTooling).
+        NotADirectoryError: ``tmp_path`` missing or not a directory.
+        RuntimeError:       Migration or seed failed (underlying error
+                            chained as ``__cause__``).
+        ValueError:         A :class:`SlotActivation` field value is invalid
+                            (propagated from GovernanceTooling).
 
     Example:
         >>> db = make_test_governance_db(
@@ -206,7 +172,6 @@ def make_test_governance_db(
 
     db_path = tmp_path / filename
 
-    # --- 1. Migrate -------------------------------------------------------
     runner = MigrationRunner(db_path, _MIGRATIONS_DIR)
     try:
         runner.migrate_up()
@@ -226,7 +191,6 @@ def make_test_governance_db(
         )
     expected_version = max(m.version for m in migrations)
 
-    # --- 2. Seed ----------------------------------------------------------
     try:
         apply_seeds(
             db_path,
@@ -239,7 +203,6 @@ def make_test_governance_db(
             f"make_test_governance_db: apply_seeds failed on {db_path}"
         ) from exc
 
-    # --- 3. Activate requested slots --------------------------------------
     if activate:
         tooling = GovernanceTooling(db_path)
         default_root_str = (
@@ -260,7 +223,7 @@ def make_test_governance_db(
 
 
 # ---------------------------------------------------------------------------
-# Shared bootstrap-only provisioning (BL-088 AP-1)
+# Shared bootstrap-only provisioning
 # ---------------------------------------------------------------------------
 
 #: The one slot the bootstrap-only base seeds. Everything else is created
@@ -279,23 +242,20 @@ def provision_test_governance_db(
 ) -> Path:
     """Build a fresh governance.db from a **bootstrap-only base** (``internal_0``).
 
-    Seed-independent sibling of :func:`make_test_governance_db` (BL-088 AP-1).
-    Instead of applying the 7-slot production seed, it seeds ONLY the
-    ``internal_0`` bootstrap row and then provisions every requested
-    non-bootstrap slot through the public
-    :meth:`GovernanceTooling.create_client` path — so each create targets a
-    *missing* client (no upsert, no collision). A DB built this way proves a
-    consumer does not depend on the 7-slot seed.
+    Seed-independent sibling of :func:`make_test_governance_db`. Instead of the
+    7-slot production seed it seeds ONLY the ``internal_0`` bootstrap row, then
+    provisions every requested non-bootstrap slot through the public
+    :meth:`GovernanceTooling.create_client` path — each create targets a
+    *missing* client (no upsert/collision), proving a consumer does not depend
+    on the 7-slot seed.
 
-    Roster = the union of ``clients`` and the slots named in ``activate``
-    (dedup, order preserved, ``internal_0`` excluded — it is always the
-    seeded base). Each provisioned slot gets one valid, kind-consistent dummy
-    binding so it satisfies the atomic-create invariant:
-    internal -> loopback ``ip_allowlist``; external -> dummy ``process_anchor``.
-    Bindings are therefore **roster-scoped**: only clients this helper
-    provisions carry a dummy binding. After creation, each
-    :class:`SlotActivation` runs through the same setter path as the fabric,
-    preserving the ``SlotActivation`` API (workspace_root heuristic included).
+    Roster = union of ``clients`` and the ``activate`` slots (dedup, order
+    preserved, ``internal_0`` excluded as the always-seeded base). Each
+    provisioned slot gets one valid kind-consistent dummy binding to satisfy
+    the atomic-create invariant (internal -> loopback ``ip_allowlist``;
+    external -> dummy ``process_anchor``) — bindings are roster-scoped. After
+    creation each :class:`SlotActivation` runs the same setter path as the
+    fabric (workspace_root heuristic included).
 
     Args:
         tmp_path:   Destination directory (typically a pytest ``tmp_path``).
@@ -327,7 +287,6 @@ def provision_test_governance_db(
 
     db_path = tmp_path / filename
 
-    # --- 1. Migrate ------------------------------------------------------
     runner = MigrationRunner(db_path, _MIGRATIONS_DIR)
     try:
         runner.migrate_up()
@@ -336,12 +295,10 @@ def provision_test_governance_db(
             f"provision_test_governance_db: migrate_up failed on {db_path}"
         ) from exc
 
-    # --- 2. Bootstrap-only base (internal_0 singleton) -------------------
     _seed_bootstrap_only(db_path)
 
     tooling = GovernanceTooling(db_path)
 
-    # --- 3. Provision the requested non-bootstrap roster -----------------
     activations = list(activate or [])
     roster: list[str] = []
     seen: set[str] = set()
@@ -361,7 +318,6 @@ def provision_test_governance_db(
             slot, kind, [_dummy_binding_for(slot, kind)], actor=actor
         )
 
-    # --- 4. Apply activations (same setter path as the fabric) -----------
     if activations:
         default_root_str = (
             str(default_workspace_root)
@@ -391,7 +347,7 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
     The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
     (Bootstrap-Admin: worker+governance+registry authorized, ``display_name``
     ``'Gepetto_UI'``, ``visible_in_ui=0``). Deliberately NOT ``apply_seeds``:
-    the production seed inserts all 7 slots, and BL-088's seed-independence
+    the production seed inserts all 7 slots, and the seed-independence
     proof requires the scratch DB to start bootstrap-only so every subsequent
     ``create_client`` targets a missing client. Single-statement INSERT relies
     on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
@@ -420,8 +376,8 @@ def seed_unbound_client_for_resolver_test(
     This is the active-but-unbound state that the public writers deliberately
     forbid: ``create_client`` requires >=1 active binding (atomic-create
     invariant) and ``replace_active_client_bindings([])`` refuses to strip the
-    last binding off an active client. BL-088 AP-2a verified no public path
-    reaches it — so the resolver's ``MISSING_BINDING`` / ``ip_allowlisted``-
+    last binding off an active client. No public path reaches it — so the
+    resolver's ``MISSING_BINDING`` / ``ip_allowlisted``-
     union negative paths (which the 7-slot seed used to supply as bare,
     binding-less rows) need this narrow fixture.
 
@@ -479,24 +435,20 @@ def _apply_activation(
 ) -> None:
     """Invoke the minimum GovernanceTooling setters for one activation.
 
-    Each non-None field triggers exactly one setter call. Field order is
-    fixed (display_name → approvals → workspace_root) so a
-    partial failure leaves a predictable intermediate state — helpful for
-    test diagnostics when an activation raises.
+    Each non-None field fires one setter. Field order is fixed (display_name
+    -> approvals -> workspace_root) so a partial failure leaves a predictable
+    intermediate state for test diagnostics.
 
     workspace_root resolution heuristic:
         1. Explicit ``activation.workspace_root`` wins.
-        2. Else, if the slot is bound — either via this activation
+        2. Else, if the slot is bound — via this activation
            (``display_name is not None``) OR pre-bound in the seeded DB
-           (e.g. ``internal_0`` carries ``display_name='Gepetto_UI'``
-           from the seed) — AND ``default_workspace_root`` is provided
-           → apply the default.
-        3. Else → leave at NULL (reserved/unbound slot semantics).
+           (e.g. ``internal_0`` = ``'Gepetto_UI'``) — AND
+           ``default_workspace_root`` is set -> apply the default.
+        3. Else -> NULL (reserved/unbound slot).
 
-    The pre-bound check requires a DB read (``db_path``). When ``db_path``
-    is omitted, only step 2's first branch applies, preserving the
-    original behaviour for callers that have not adopted the seed-aware
-    heuristic.
+    The pre-bound check needs a DB read (``db_path``); when omitted, only
+    step 2's activation branch applies (original pre-seed-aware behaviour).
     """
     if activation.display_name is not None:
         tooling.set_display_name(
@@ -528,11 +480,6 @@ def _apply_activation(
             activation.worker_authorized,
             actor=actor,
         )
-    # workspace_root resolution.
-    # Explicit activation value wins. Otherwise, the slot is considered
-    # bound if either this activation supplied a display_name OR the seeded
-    # DB row already carries one (e.g. internal_0 = 'Gepetto_UI'). Bound
-    # slots receive the default if one was provided. Reserved slots stay NULL.
     effective_root: Optional[str]
     if activation.workspace_root is not None:
         effective_root = activation.workspace_root
@@ -554,14 +501,10 @@ def _apply_activation(
 def _is_db_bound(db_path: Optional[Path], slot: str) -> bool:
     """Return True if ``slot`` already has ``display_name IS NOT NULL`` in DB.
 
-    Used to detect seed-default bound slots (e.g. ``internal_0`` carries
-    ``display_name='Gepetto_UI'`` from the seed) when the caller's
-    :class:`SlotActivation` only toggles approvals and does not re-supply
-    a ``display_name``.
-
-    Returns False on any error (missing DB, missing row, SQLite issue) —
-    the test factory falls back to the activation-only check, preserving
-    behaviour for callers that have not adopted the heuristic.
+    Detects seed-default bound slots (e.g. ``internal_0``) when a
+    :class:`SlotActivation` only toggles approvals without re-supplying a
+    ``display_name``. Returns False on any error (missing DB/row, SQLite
+    issue) so callers fall back to the activation-only check.
     """
     if db_path is None:
         return False

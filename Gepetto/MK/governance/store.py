@@ -25,13 +25,9 @@
 
 """MKStore - read-only access library for MK/governance.db.
 
-Fail-fast on missing DB file: ``__init__`` raises ``FileNotFoundError``
-with a recovery hint pointing at the persistence CLI bootstrap sequence.
-
-Threading: not thread-safe beyond SQLite's own guarantees. Each call opens
-a fresh connection, so concurrent callers from different threads are safe
-at the connection boundary but must not share a single ``MKStore``
-instance's in-flight state.
+Not thread-safe beyond SQLite's own guarantees: each call opens a fresh
+connection, so callers from different threads are safe at the connection
+boundary but must not share one instance's in-flight state.
 """
 from __future__ import annotations
 
@@ -48,9 +44,8 @@ from .models import Client, ClientBinding
 class MKStore:
     """Typed, read-only access to MK/governance.db.
 
-    Consumers treat returned ``Client`` instances as immutable snapshots
-    (``Client`` is ``@dataclass(frozen=True)``). No caching at this layer;
-    callers that need cached values must manage their own lifetime.
+    No caching at this layer; callers that need cached values must manage
+    their own lifetime.
     """
 
     def __init__(self, db_path: Path) -> None:
@@ -67,10 +62,6 @@ class MKStore:
     @property
     def db_path(self) -> Path:
         return self._db_path
-
-    # ------------------------------------------------------------------
-    # Read API
-    # ------------------------------------------------------------------
 
     def get_client(self, client_id: str) -> Optional[Client]:
         """Return the ``Client`` row for ``client_id`` or ``None`` if absent.
@@ -155,19 +146,10 @@ class MKStore:
         return [_row_to_binding(row) for row in rows]
 
 
-# ==========================================================================
-# Row projection
-# ==========================================================================
-
-
 def _row_to_client(row: sqlite3.Row) -> Client:
-    """Project a SQLite row to a frozen ``Client`` dataclass.
-
-    Boolean columns stored as INTEGER 0/1 are cast to Python ``bool`` for
-    type fidelity. DB-housekeeping columns (``created_at``, ``updated_at``,
-    ``updated_by``) are deliberately not mirrored — the read surface is
-    current-state only; audit trail lives in the DB and is consumed by
-    operators, not by runtime consumers.
+    """Project a row to a frozen ``Client``. INTEGER 0/1 cols cast to bool;
+    housekeeping cols (created_at/updated_at/updated_by) deliberately not
+    mirrored — the read surface is current-state only.
     """
     return Client(
         client_id=row["client_id"],
@@ -189,7 +171,6 @@ def _row_to_client(row: sqlite3.Row) -> Client:
 
 
 def _row_to_binding(row: sqlite3.Row) -> ClientBinding:
-    """Project a ``client_bindings`` row to a frozen ``ClientBinding``."""
     return ClientBinding(
         client_id=row["client_id"],
         binding_kind=row["binding_kind"],

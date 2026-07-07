@@ -77,7 +77,7 @@ TEMPLATE_ONLY_MARKER = "LOCAL_TOPOLOGY_TEMPLATE_ONLY"
 
 @dataclass
 class TopologyApplyReport:
-    """Outcome of an apply-topology run (surfaced by the CLI)."""
+    """Apply-topology run outcome; surfaced by the CLI."""
 
     source_path: Path
     template_only: bool
@@ -129,10 +129,8 @@ def apply_topology(
         specs = _specs(client)
         if store.get_client(client.client_id) is None:
             # create_client sets all authz flags to 0 (default-denied); the
-            # manifest below is the only grant step (§6). It also enforces the
-            # atomic-create invariant (kind<->binding), so a NEW external client
-            # with an ip_allowlist binding is rejected until AP-4 -- external
-            # clients exist via seed today, so this path is internal-new only.
+            # manifest below is the only grant step. It also enforces the
+            # atomic-create invariant (kind<->binding).
             tooling.create_client(
                 client.client_id,
                 ClientKind(client.client_kind),
