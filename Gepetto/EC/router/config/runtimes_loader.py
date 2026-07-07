@@ -24,8 +24,6 @@ Calls:
 DependsOn:
   - "pip:pydantic@2.5.0"
 ---
-
-Purpose: Load runtimes config from Registry DB + runtime.json.
 """
 
 import json
@@ -57,30 +55,14 @@ logger = logging.getLogger(__name__)
 
 
 class ConfigurationError(Exception):
-    """Raised when configuration loading or validation fails."""
     pass
 
 
-# ============================================================================
-# Path Expansion
-# ============================================================================
-
 def expand_path(path: str) -> str:
     """
-    Expand Windows and Unix path variables.
-
-    Supports:
-    - %USERPROFILE% (Windows)
-    - %HOME% (Windows alternative)
-    - ~ (Unix style)
-
-    Args:
-        path: Path string potentially containing variables
-
-    Returns:
-        Expanded absolute path
+    Expand path variables to an absolute path.
+    Supports %USERPROFILE% and %HOME% (Windows) and ~ (Unix).
     """
-    # Windows-style environment variables
     if "%USERPROFILE%" in path:
         userprofile = os.environ.get("USERPROFILE", "")
         path = path.replace("%USERPROFILE%", userprofile)
@@ -88,59 +70,30 @@ def expand_path(path: str) -> str:
         home = os.environ.get("HOME", os.environ.get("USERPROFILE", ""))
         path = path.replace("%HOME%", home)
 
-    # Unix-style tilde expansion
     path = os.path.expanduser(path)
 
-    # Normalize path separators and resolve
     return str(Path(path).resolve())
 
 
 def _replace_url_host(url: str, new_host: str) -> str:
-    """
-    Replace host in URL, preserving scheme, port, and path.
-
-    Args:
-        url: Original URL (e.g., 'http://127.0.0.1:11434')
-        new_host: New hostname or IP (e.g., '192.168.50.197')
-
-    Returns:
-        URL with replaced host (e.g., 'http://192.168.50.197:11434')
-    """
+    """Replace host in URL, preserving scheme, port, and path."""
     parsed = urlsplit(url)
     new_netloc = f"{new_host}:{parsed.port}" if parsed.port else new_host
     return urlunsplit(parsed._replace(netloc=new_netloc))
 
-
-# ============================================================================
-# PRIMARY: Load from Registry DB + runtime.json (AP-4)
-# ============================================================================
 
 def load_from_registry(
     store: "RegistryStore",
     runtime_config: dict | None = None,
 ) -> RuntimesConfig:
     """
-    Build RuntimesConfig from Registry DB + runtime.json infrastructure config.
-
-    This is the loading path. The YAML fallback has been retired.
+    Build RuntimesConfig from Registry DB + runtime.json (YAML fallback retired).
 
     Config Priority Rule:
-      1. Instance field in Registry DB       (highest — profile data)
-      2. Runtime-specific global default     (runtime.json — infra config)
-      3. System default in code              (lowest)
-
-    Args:
-        store: Open RegistryStore instance.
-        runtime_config: Pre-loaded runtime.json dict (for testing).
-                        If None, loads via Gepetto.config.loader.
-
-    Returns:
-        Validated RuntimesConfig with profiles from Registry.
-
-    Raises:
-        ConfigurationError: If runtime.json cannot be loaded or is invalid.
+      1. Instance field in Registry DB     (highest — profile data)
+      2. Runtime global default            (runtime.json — infra config)
+      3. System default in code            (lowest)
     """
-    # Load runtime.json for infrastructure config
     if runtime_config is None:
         try:
             from Gepetto.config.loader import load_config as load_gepetto_config
@@ -151,17 +104,13 @@ def load_from_registry(
     spark_section = runtime_config.get("spark", {})
     ollama_section = runtime_config.get("ollama", {})
 
-    # GEPETTO_SPARK_HOST override
     env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
 
-    # --- SparkConfig from runtime.json ---
     spark_config = _build_spark_config(spark_section, env_spark_host)
 
-    # --- OllamaConfig from runtime.json + Registry ---
     all_instances = store.list_instances()
     ollama_config = _build_ollama_config(ollama_section, all_instances, env_spark_host)
 
-    # --- HeavyConfig from runtime.json + Registry ---
     heavy_config = _build_heavy_config(spark_section, all_instances, env_spark_host)
 
     logger.info(
@@ -180,7 +129,7 @@ def load_from_registry(
 
 
 def _build_spark_config(spark_section: dict, env_spark_host: str | None) -> SparkConfig:
-    """Build SparkConfig from runtime.json spark section (AD-3.18: no SSH)."""
+    """Build SparkConfig from runtime.json spark section (Agent2 HTTP, no SSH)."""
     host = spark_section.get("host", "127.0.0.1")
     if env_spark_host:
         host = env_spark_host
@@ -223,7 +172,6 @@ def _build_heavy_config(
     env_spark_host: str | None,
 ) -> HeavyConfig:
     """Build HeavyConfig: health_defaults from runtime.json, profiles from Registry."""
-    # Health defaults
     health_dict = spark_section.get("health_defaults", {})
     try:
         health_config = HealthConfig(**health_dict) if health_dict else HealthConfig()
@@ -259,7 +207,6 @@ def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | No
     if env_spark_host and health_url:
         health_url = _replace_url_host(health_url, env_spark_host)
 
-    # Parse capabilities JSON → CapabilitiesConfig
     caps = CapabilitiesConfig()
     try:
         raw = json.loads(inst.capabilities) if inst.capabilities else {}

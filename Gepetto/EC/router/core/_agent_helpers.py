@@ -24,12 +24,6 @@
 #   - "pip:httpx@0.25.0"
 # ---
 
-"""
-Agent2 HTTP helpers — stateless functions for RuntimeManager.
-
-Extracted from runtime_manager.py.
-"""
-
 import asyncio
 import logging
 from dataclasses import dataclass
@@ -38,10 +32,6 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-
-# ============================================================================
-# Agent Resolve Result
-# ============================================================================
 
 @dataclass
 class AgentResolveResult:
@@ -59,28 +49,13 @@ class AgentResolveResult:
     error: str | None = None
 
 
-# ============================================================================
-# HTTP Primitives (AD-3.18)
-# ============================================================================
-
 async def agent_post(
     agent_url: str, path: str, json_data: dict, timeout: float = 10.0
 ) -> dict:
     """
     POST to Agent2 with JSON body and JSON response.
 
-    Args:
-        agent_url: Agent2 base URL (e.g. "http://192.168.50.151:8000")
-        path: URL path (e.g. "/runtime/exec-script")
-        json_data: Request body
-        timeout: HTTP timeout in seconds (default 10s)
-
-    Returns:
-        Parsed JSON response dict
-
-    Raises:
-        httpx.HTTPError: On network, timeout, or HTTP status errors
-        ValueError: If response is not valid JSON
+    Raises httpx.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
     """
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.post(f"{agent_url}{path}", json=json_data)
@@ -100,17 +75,7 @@ async def agent_get(
     """
     GET from Agent2 with JSON response.
 
-    Args:
-        agent_url: Agent2 base URL
-        path: URL path (e.g. "/runtime/container/{name}/running")
-        timeout: HTTP timeout in seconds (default 10s)
-
-    Returns:
-        Parsed JSON response dict
-
-    Raises:
-        httpx.HTTPError: On network, timeout, or HTTP status errors
-        ValueError: If response is not valid JSON
+    Raises httpx.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
     """
     async with httpx.AsyncClient(timeout=timeout) as client:
         resp = await client.get(f"{agent_url}{path}")
@@ -124,30 +89,14 @@ async def agent_get(
             ) from e
 
 
-# ============================================================================
-# Spark-Agent Integration
-# ============================================================================
-
 async def resolve_via_agent(
     agent_url: str,
     profile_id: str,
     overrides: dict,
 ) -> AgentResolveResult:
     """
-    Call Spark-Agent /resolve endpoint.
-
-    Returns normalized AgentResolveResult:
-    - ok=True, payload=response → Agent answered, check payload["validated"]
-    - ok=False, agent_down=True → Network/timeout error
-    - ok=False, error="..." → HTTP error (404, 500, etc.)
-
-    Args:
-        agent_url: Agent2 base URL
-        profile_id: Profile to resolve
-        overrides: Parameter overrides (e.g., {"kv_cache_budget": 0.85})
-
-    Returns:
-        AgentResolveResult with normalized state
+    Call Spark-Agent /resolve endpoint; returns normalized AgentResolveResult
+    (see dataclass for the ok / agent_down / error state combos).
     """
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -182,10 +131,6 @@ async def resolve_via_agent(
         )
 
 
-# ============================================================================
-# Failure Reporting
-# ============================================================================
-
 async def post_failure_report(agent_url: str, payload: dict) -> None:
     """Async HTTP POST to Agent /report-failure. Called as fire-and-forget task."""
     try:
@@ -216,13 +161,7 @@ def report_failure_to_agent(
 
     Fire-and-forget: schedules async task, never raises, never blocks.
     Agent will inspect container, classify failure, and update Capability Store.
-
-    Args:
-        agent_url: Agent2 base URL
-        profile_id: Which profile failed
-        container_name: Docker container name (for docker inspect/logs)
-        reason: SCRIPT_FAILED | HEALTH_TIMEOUT | WARMUP_FAILED | CONTAINER_EXITED_EARLY
-        effective_argv: Positional argv from last /resolve (may be empty for legacy)
+    reason: SCRIPT_FAILED | HEALTH_TIMEOUT | WARMUP_FAILED | CONTAINER_EXITED_EARLY
     """
     payload = {
         "profile_id": profile_id,

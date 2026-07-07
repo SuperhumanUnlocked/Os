@@ -40,13 +40,8 @@ from .models import (
 )
 
 
-# Global router instance (will be included in main app)
 router = APIRouter(prefix="/api", tags=["router"])
 
-
-# ============================================================================
-# /api/models - Engine List
-# ============================================================================
 
 @router.get("/models", response_model=ModelsResponse)
 async def get_models():
@@ -66,18 +61,16 @@ async def get_models():
           ]
         }
     """
-    # Load real config
     from ..service import get_config
     
     config = get_config()
     
-    # Convert config engines to EngineInfo
     engines = [
         EngineInfo(
             id=engine.id,
             display_name=engine.display_name,
-            primary=engine.primary,  # Now in schema
-            available=engine.enabled,  # Now in schema
+            primary=engine.primary,
+            available=engine.enabled,
             backend=engine.backend,
             model=engine.model,
             role=engine.role,
@@ -88,10 +81,6 @@ async def get_models():
     
     return ModelsResponse(engines=engines)
 
-
-# ============================================================================
-# /api/health - Service Health
-# ============================================================================
 
 @router.get("/health", response_model=HealthResponse)
 async def get_health():
@@ -128,7 +117,6 @@ async def get_health():
     config = get_config()
     prober = get_health_prober()
     
-    # Collect active backends
     active_backends = config.backends
     
     if not active_backends:
@@ -142,20 +130,19 @@ async def get_health():
         cached_probe = prober.get_cached_health(backend.id)
         backends_health[backend.id] = cached_probe.healthy
         
-        # Trigger background refresh if cache stale
         if prober.is_cache_stale(backend.id):
             refresh_tasks.append(
                 prober.refresh_backend_health(
                     backend_id=backend.id,
                     base_url=backend.base_url,
                     health_endpoint=backend.health_endpoint,
-                    required=backend.required  # Pass required flag for log level
+                    required=backend.required  # for log level
                 )
             )
     
-    # Fire background refreshes (don't wait for them)
+    # fire-and-forget
     if refresh_tasks:
-        # Each refresh_task is already a coroutine, start them individually
+        # each is a coroutine
         for task in refresh_tasks:
             asyncio.create_task(task)
     
@@ -174,30 +161,20 @@ async def get_health():
     total_required = len(required_backends)
     total_optional = len(optional_backends)
     
-    # Status logic:
-    # - starting: All required backends not yet probed
-    # - healthy: All required backends healthy (optional backends don't matter)
-    # - degraded: At least one required healthy but some required unhealthy,
-    #             OR all required healthy but some optional unhealthy
-    # - unhealthy: No required backend healthy
-    
+    # status derives from required-backend health; optional only downgrades to degraded
+
     if total_required == 0:
-        # No required backends defined → degraded (unusual config)
         overall_status = "degraded"
     elif required_unknown == total_required:
-        # Cold start: All required backends not yet probed
         overall_status = "starting"
     elif required_healthy == total_required:
-        # All required backends healthy
         if optional_unhealthy > 0 or optional_unknown > 0:
-            overall_status = "degraded"  # Optional backend(s) down
+            overall_status = "degraded"
         else:
             overall_status = "healthy"
     elif required_healthy > 0:
-        # At least one required healthy, but not all
         overall_status = "degraded"
     else:
-        # No required backend healthy
         overall_status = "unhealthy"
     
     return HealthResponse(
@@ -205,10 +182,6 @@ async def get_health():
         backends=backends_health
     )
 
-
-# ============================================================================
-# /api/chat - Chat Completion (Non-Streaming)
-# ============================================================================
 
 @router.post("/chat", response_model=ChatResponse)
 async def post_chat(request: ChatRequest):
@@ -232,7 +205,6 @@ async def post_chat(request: ChatRequest):
         HTTPException 503: Backend unhealthy with no fallback
         HTTPException 504: Request timeout
     """
-    # V1 Constraint: Reject streaming
     if request.stream:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -252,7 +224,6 @@ async def post_chat(request: ChatRequest):
     config = get_config()
     health_prober = get_health_prober()
     
-    # Create engine selector
     selector = EngineSelector(
         backends={b.id: b for b in config.backends},
         engines={e.id: e for e in config.engines},
@@ -260,7 +231,6 @@ async def post_chat(request: ChatRequest):
         health_prober=health_prober
     )
     
-    # Select engine with health-based failover
     try:
         engine_selection = await selector.select_engine(engine_id=request.engine)
     except EngineNotFoundError as e:
@@ -284,20 +254,17 @@ async def post_chat(request: ChatRequest):
             }
         )
     
-    # Create Ollama adapter for selected backend
     adapter = OllamaAdapter(
         backend_id=engine_selection["backend_id"],
         base_url=engine_selection["backend_url"],
         health_prober=health_prober
     )
     
-    # Convert messages to dict format for adapter
     messages_dict = [
         {"role": msg.role, "content": msg.content}
         for msg in request.messages
     ]
     
-    # Generate completion
     try:
         result = await adapter.generate(
             messages=messages_dict,
@@ -327,21 +294,18 @@ async def post_chat(request: ChatRequest):
             }
         )
     
-    # Check if result is error (MODEL_NOT_FOUND)
     if result.get("status") == "error":
         if result["code"] == "MODEL_NOT_FOUND":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=result  # Already has proper error format
+                detail=result
             )
         else:
-            # Other backend errors
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=result
             )
     
-    # Success - return formatted response
     return ChatResponse(
         content=result["content"],
         model=result["model"],

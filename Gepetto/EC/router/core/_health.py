@@ -27,8 +27,6 @@
 
 """
 Health polling and warmup — stateless functions for RuntimeManager.
-
-Extracted from runtime_manager.py.
 """
 
 import asyncio
@@ -42,10 +40,6 @@ from ._agent_helpers import agent_get
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Container Alive-Guard
-# ============================================================================
-
 async def is_container_running(
     agent_url: str,
     container_name: str,
@@ -56,13 +50,8 @@ async def is_container_running(
 
     Used by Alive-Guard to detect early container exits during health polling,
     and by S2 bootstrap stale-cleanup. Conservative: returns None on any error
-    (caller keeps polling / leaves state untouched).
-
-    Args:
-        agent_url: Agent2 base URL
-        container_name: Docker container name
-        timeout: HTTP timeout in seconds (default 10s; bootstrap callers
-                 may override to a shorter budget to keep startup snappy)
+    (caller keeps polling / leaves state untouched). Bootstrap callers may pass
+    a shorter timeout to keep startup snappy.
 
     Returns:
         True  — container running (coldstart OK, keep waiting)
@@ -90,10 +79,6 @@ async def is_container_running(
         return None
 
 
-# ============================================================================
-# Health Polling
-# ============================================================================
-
 async def health_poll(
     health_url: str,
     container_name: str,
@@ -109,15 +94,6 @@ async def health_poll(
     Checks cancel_fn() between attempts.
     Alive-Guard: checks container liveness after each failed HTTP poll.
 
-    Args:
-        health_url: URL to poll (e.g. "http://spark:8001/v1/models")
-        container_name: Docker container name for alive-guard
-        agent_url: Agent2 base URL for alive-guard
-        backoff: List of wait intervals in seconds
-        timeout: Hard timeout in seconds
-        cancel_fn: Callable returning True if operation should be cancelled
-        progress_fn: Optional callback(attempted, max, remaining_sec) for UI updates
-
     Returns:
         Tuple of (result, attempted, max_attempts) where result is one of:
         "READY" — health check passed
@@ -132,30 +108,24 @@ async def health_poll(
     start_time = asyncio.get_event_loop().time()
 
     for i, wait_sec in enumerate(backoff):
-        # Check cancel
         if cancel_fn():
             logger.info("Health poll cancelled")
             return "CANCELLED", i, max_attempts
 
         attempted = i + 1
 
-        # Calculate remaining time
         elapsed = asyncio.get_event_loop().time() - start_time
         remaining = max(0, int(timeout - elapsed))
 
-        # Progress callback
         if progress_fn:
             progress_fn(attempted, max_attempts, remaining)
 
-        # Check hard timeout
         if elapsed >= timeout:
             logger.warning("Health check hard timeout after %.0fs", elapsed)
             return "TIMEOUT", attempted, max_attempts
 
-        # Wait before check
         await asyncio.sleep(wait_sec)
 
-        # Try health check
         logger.info(
             "[Health] Attempt %d/%d URL=%s timeout=5s",
             i + 1, len(backoff), health_url,
@@ -179,7 +149,6 @@ async def health_poll(
             last_error = f"{type(e).__name__}: {e}"
             logger.warning("[Health] Attempt %d failed: %s", i + 1, last_error)
 
-        # --- Alive-Guard: don't poll a dead container ---
         alive = await is_container_running(agent_url, container_name)
         if alive is False:
             logger.warning(
@@ -197,10 +166,6 @@ async def health_poll(
     return "TIMEOUT", attempted, max_attempts
 
 
-# ============================================================================
-# Warmup
-# ============================================================================
-
 async def warmup(
     endpoint: str,
     model_name: str,
@@ -212,16 +177,6 @@ async def warmup(
     Send warmup request to verify model is truly ready.
 
     Uses OpenAI-compatible chat endpoint.
-
-    Args:
-        endpoint: LLM API base URL (e.g. "http://spark:8001")
-        model_name: Model name for API call
-        prompt: Warmup prompt text
-        max_tokens: Max tokens for warmup response
-        timeout_sec: HTTP timeout in seconds
-
-    Returns:
-        True if warmup successful, False otherwise
     """
     try:
         async with httpx.AsyncClient(timeout=timeout_sec) as client:
@@ -239,7 +194,6 @@ async def warmup(
 
             if response.status_code == 200:
                 data = response.json()
-                # Verify we got an actual response
                 if data.get("choices") and len(data["choices"]) > 0:
                     choice = data["choices"][0]
                     msg = choice.get("message", {})

@@ -27,24 +27,11 @@ from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any, Literal
 
 
-# ============================================================================
-# /api/health Response
-# ============================================================================
-
 class HealthResponse(BaseModel):
-    """
-    Response model for /api/health endpoint.
-    
-    Status values:
-    - "starting": Cold start, backends not yet probed
-    - "healthy": All backends operational
-    - "degraded": Some backends down (but service still usable)
-    - "unhealthy": All backends down
-    
-    Backend health:
-    - True: Backend healthy
-    - False: Backend unhealthy
-    - None: Backend not yet probed (cold start)
+    """Response model for /api/health.
+
+    degraded = some backends down but still usable; backend value None =
+    not yet probed (cold start).
     """
     status: Literal["starting", "healthy", "degraded", "unhealthy"] = Field(
         ..., description="Service status"
@@ -54,10 +41,6 @@ class HealthResponse(BaseModel):
     )
 
 
-# ============================================================================
-# /api/chat Request/Response
-# ============================================================================
-
 class Message(BaseModel):
     """Single message in chat conversation (OpenAI-style)."""
     role: str = Field(..., description="Message role (user/assistant/system)")
@@ -65,15 +48,11 @@ class Message(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """
-    Request model for /api/chat endpoint.
-    
-    CRITICAL: Uses OpenAI-style messages[] format, NOT prompt string!
-    
-    V1 Constraints:
-    - stream must be false (non-streaming only)
-    - engine is optional (falls back to default_engine)
-    - messages[] is converted to prompt internally by OllamaAdapter
+    """Request model for /api/chat.
+
+    OpenAI-style messages[], NOT a prompt string; v1 non-streaming only
+    (stream=False); engine falls back to default_engine; messages flattened
+    to prompt by OllamaAdapter.
     """
     messages: List[Message] = Field(..., description="Conversation messages (OpenAI-style)")
     engine: Optional[str] = Field(default=None, description="Engine ID to use")
@@ -83,13 +62,9 @@ class ChatRequest(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    """
-    Response model for /api/chat endpoint (non-streaming).
-    
-    UI expects:
-    - content: REQUIRED (completion text) - CHANGED from 'response' to match OpenAI
-    - model: Optional (model identifier)
-    - tokens: Optional (token usage stats)
+    """Response model for /api/chat (non-streaming).
+
+    content is the required completion text (OpenAI-compatible key).
     """
     content: str = Field(..., description="Model completion")
     model: Optional[str] = Field(default=None, description="Model identifier")
@@ -97,19 +72,10 @@ class ChatResponse(BaseModel):
     tokens: Optional[Dict[str, int]] = Field(default=None, description="Token usage")
 
 
-# ============================================================================
-# Error Response
-# ============================================================================
-
 class ErrorResponse(BaseModel):
-    """
-    Standard error response format.
-    
-    V1 Error Codes:
-    - ENGINE_NOT_FOUND: Requested engine doesn't exist
-    - BACKEND_UNHEALTHY: Backend is unhealthy with no fallback
-    - TIMEOUT: Request exceeded timeout
-    - INVALID_REQUEST: Malformed request
+    """Standard error response format.
+
+    codes: ENGINE_NOT_FOUND, BACKEND_UNHEALTHY, TIMEOUT, INVALID_REQUEST.
     """
     status: str = Field(default="error", description="Status indicator")
     error: str = Field(..., description="Human-readable error message")

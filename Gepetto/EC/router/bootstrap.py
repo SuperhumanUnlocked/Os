@@ -34,19 +34,11 @@
 S2 Bootstrap stale-state cleanup.
 
 On every S2 startup, runtime_instances rows may carry stale LOADING/RUNNING
-status from a crashed previous run. A probe-based cleanup demotes orphan
+status from a crashed previous run. A hybrid probe asks the Spark-Agent
+whether each claimed container is alive and demotes only confirmed-dead
 rows to OFF before the router starts serving requests.
 
-Strategy: hybrid probe.
-  - For each instance with runtime_status ∈ {LOADING, RUNNING}:
-      * If container_name is missing → leave untouched (cannot probe).
-      * Probe Spark-Agent via is_container_running().
-      * Only on confirmed False → mark_runtime_off().
-      * On True / None / Exception → leave untouched.
-  - Per-probe timeout is short (3s default) to keep bootstrap snappy even
-    when the agent is unreachable.
-
-Audit-event emission is out-of-scope (NEEDS-EPOPTIS-CONTRACT). Structured
+Audit-event emission is out-of-scope (NEEDS-EPOPTIS-CONTRACT); structured
 logging stands in as the pre-Epoptis form.
 """
 
@@ -81,31 +73,18 @@ async def cleanup_stale_runtime_state(
 ) -> dict[str, int]:
     """Probe-based stale cleanup for runtime_instances at S2 startup.
 
-    Iterates every instance in the registry. For rows with a stale
-    runtime_status, asks the Spark-Agent whether the named container is
-    still alive. Only confirmed-dead containers are demoted to OFF.
+    For each instance with a stale runtime_status, asks the Spark-Agent
+    whether the named container is alive; only confirmed-dead rows are
+    demoted to OFF via lifecycle_store (the single-writer surface).
 
-    Args:
-        registry_store: Source of all runtime_instances rows.
-        lifecycle_store: Single-writer surface for runtime_status mutations.
-        agent_url: Spark-Agent base URL for the liveness probe.
-        probe_timeout: Per-probe HTTP timeout in seconds. Default 3s.
+    Returns a counter dict where
+        checked == marked_off + left_running + probe_failed +
+                   missing_container_name
+    and checked + skipped_status == total rows.
 
-    Returns:
-        Counter dict with the following keys (sums to total rows):
-          - checked: rows whose status was in STALE_RUNTIME_STATUSES
-          - marked_off: rows demoted via mark_runtime_off (probe == False)
-          - left_running: rows confirmed alive (probe == True)
-          - probe_failed: rows where probe returned None or raised
-          - missing_container_name: rows with no container_name to probe
-          - skipped_status: rows with non-stale status (OFF/ERROR/etc.)
-
-        Note: checked == marked_off + left_running + probe_failed +
-        missing_container_name. checked + skipped_status == total rows.
-
-    Best-effort contract: never raises. Any per-instance failure is logged
-    and counted as probe_failed; the loop continues with the next instance
-    so a single bad row cannot block bootstrap.
+    Best-effort contract: never raises. Any per-instance failure is logged,
+    counted as probe_failed, and the loop continues so one bad row cannot
+    block bootstrap.
     """
     counters = {
         "checked": 0,

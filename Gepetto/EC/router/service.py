@@ -43,7 +43,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pathlib import Path
 
-# Configure logging for all Gepetto modules (runs on import)
+# Logging configured at import time
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s [%(name)s]: %(message)s",
@@ -70,10 +70,6 @@ from .core.runtime_manager import RuntimeManager
 logger = logging.getLogger(__name__)
 
 
-# ============================================================================
-# Global State (loaded once at startup)
-# ============================================================================
-
 _config = None                              # Legacy router.yaml config
 _runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes config
 _health_prober = None
@@ -82,7 +78,6 @@ _registry_store = None                      # RegistryStore (lifecycle managed)
 
 
 def get_config():
-    """Get loaded configuration (singleton pattern)."""
     global _config
     if _config is None:
         config_path = Path(__file__).parent / "config" / "router.yaml"
@@ -106,7 +101,6 @@ def get_runtimes_config() -> RuntimesConfig:
 
 
 def get_health_prober() -> HealthProber:
-    """Get health prober instance (singleton pattern)."""
     global _health_prober
     if _health_prober is None:
         config = get_config()
@@ -123,31 +117,18 @@ def get_runtime_manager() -> Optional[RuntimeManager]:
     return _runtime_manager
 
 
-# ============================================================================
-# Lifespan (Startup/Shutdown)
-# ============================================================================
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    Application lifespan handler.
+    """Application lifespan handler.
 
-    Startup:
-    - Registry DB mandatory (fail-fast if missing)
-    - Initialize RuntimeManager with Agent2 URL + RegistryStore (AD-3.18)
-    - Inject dependencies into API modules
-
-    Shutdown:
-    - Stop any running Heavy profile
-    - Close Registry store connection
-    - Cleanup resources
+    Startup: Registry DB mandatory (fail-fast), init RuntimeManager
+    (Agent2 HTTP + RegistryStore), inject deps into API modules.
+    Shutdown: stop Heavy profile, close Registry store.
     """
     global _runtime_manager, _runtimes_config, _registry_store
 
-    # === STARTUP ===
     logger.info("Router service starting...")
 
-    # Registry-first profile loading
     registry_store = None
     runtimes_config = None
 
@@ -174,7 +155,6 @@ async def lifespan(app: FastAPI):
                 pass
         raise RuntimeError(f"Registry load failed: {e}") from e
 
-    # Store in module globals
     _runtimes_config = runtimes_config
     _registry_store = registry_store
 
@@ -184,7 +164,7 @@ async def lifespan(app: FastAPI):
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
     lifecycle_store = RuntimeLifecycleStore(registry_store)
 
-    # Create RuntimeManager with Agent2 HTTP (AD-3.18, SSH eliminated)
+    # RuntimeManager over Agent2 HTTP (SSH eliminated)
     agent_url = runtimes_config.spark.get_agent_url()
     _runtime_manager = RuntimeManager(
         runtimes_config, agent_url,
@@ -195,7 +175,6 @@ async def lifespan(app: FastAPI):
     # Store agent_url on app.state for Ollama lifecycle endpoints
     app.state.agent_url = agent_url
 
-    # Inject into API modules
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
     set_profiles_registry_store(registry_store)
@@ -225,8 +204,7 @@ async def lifespan(app: FastAPI):
             "Bootstrap stale-state cleanup: %s", cleanup_counters,
         )
     except Exception as e:
-        # Defensive: cleanup is best-effort by contract, but if it ever
-        # raises (it shouldn't), bootstrap must continue.
+        # Best-effort: cleanup must never block bootstrap.
         logger.warning(
             "Bootstrap stale-state cleanup raised unexpectedly: %s", e,
         )
@@ -235,10 +213,8 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # === SHUTDOWN ===
     logger.info("Router service shutting down...")
 
-    # Stop any running Heavy profile
     if _runtime_manager is not None:
         try:
             await _runtime_manager.stop(cancel=True)
@@ -246,7 +222,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             logger.warning(f"Error stopping Heavy profile: {e}")
 
-    # Close Registry store connection
     if _registry_store is not None:
         try:
             _registry_store.close()
@@ -257,21 +232,9 @@ async def lifespan(app: FastAPI):
     logger.info("Router service stopped")
 
 
-# ============================================================================
-# Application Initialization
-# ============================================================================
-
 def create_app() -> FastAPI:
-    """
-    Create and configure FastAPI application.
-
-    Returns:
-        Configured FastAPI app instance
-    """
-    # Load legacy configuration
     config = get_config()
 
-    # Create FastAPI app with lifespan
     app = FastAPI(
         title="Gepetto Router Service",
         description="Platform-independent LLM routing service with Heavy Slot support",
@@ -279,7 +242,6 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # Configure CORS from config
     app.add_middleware(
         CORSMiddleware,
         allow_origins=config.runtime.cors_origins,
@@ -288,7 +250,6 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # Include API routes
     app.include_router(router)          # Legacy /api/* routes
     app.include_router(heavy_router)    # /api/heavy/* routes
     app.include_router(ollama_router)   # /api/ollama/* routes
@@ -297,7 +258,6 @@ def create_app() -> FastAPI:
 
     @app.get("/")
     async def root():
-        """Root endpoint for basic health check."""
         runtimes = get_runtimes_config()
         manager = get_runtime_manager()
         heavy_status = manager.get_status() if manager else {"state": "UNINITIALIZED"}
@@ -322,16 +282,8 @@ def create_app() -> FastAPI:
     return app
 
 
-# ============================================================================
-# Application Instance
-# ============================================================================
-
 app = create_app()
 
-
-# ============================================================================
-# CLI Entry Point (for direct execution)
-# ============================================================================
 
 if __name__ == "__main__":
     import uvicorn

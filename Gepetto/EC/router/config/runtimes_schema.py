@@ -22,18 +22,12 @@ Calls: []
 DependsOn:
   - "pip:pydantic@2.5.0"
 ---
-
-Purpose: Schema definitions for Multi-Runtime Support
 """
 
 from enum import Enum
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
 
-
-# ============================================================================
-# Heavy Slot State Machine
-# ============================================================================
 
 class HeavyState(str, Enum):
     """
@@ -55,51 +49,34 @@ class HeavyState(str, Enum):
     ERROR = "ERROR"
 
 
-# ============================================================================
-# Spark Configuration (AD-3.18: Agent-based)
-# ============================================================================
-
 class SparkConfig(BaseModel):
     """Spark host configuration. Agent2 is the sole execution adapter."""
     host: str = Field(..., description="Spark hostname or IP")
     agent_port: int = Field(default=8000, description="Spark-Agent HTTP port")
 
     def get_agent_url(self) -> str:
-        """Build Spark-Agent URL from host and port."""
         return f"http://{self.host}:{self.agent_port}"
 
 
-# ============================================================================
-# Ollama Runtime Configuration
-# ============================================================================
-
 class OllamaModelConfig(BaseModel):
-    """Single Ollama model entry."""
     id: str = Field(..., description="Model ID (e.g., 'qwen2.5:32b')")
     display: str = Field(..., description="Display name for UI")
 
 
 class OllamaConfig(BaseModel):
-    """Ollama runtime configuration (always-on)."""
     type: Literal["always_on"] = Field(default="always_on")
     endpoint: str = Field(..., description="Ollama API endpoint")
     health_url: str = Field(..., description="Health check URL")
     models: list[OllamaModelConfig] = Field(default_factory=list, description="Curated model list")
 
 
-# ============================================================================
-# Heavy Runtime Configuration
-# ============================================================================
-
 class WarmupConfig(BaseModel):
-    """Warmup request configuration."""
     prompt: str = Field(default="Hi", description="Warmup prompt")
     max_tokens: int = Field(default=8, description="Max tokens for warmup")
     timeout_sec: int = Field(default=30, description="Warmup timeout")
 
 
 class CapabilitiesConfig(BaseModel):
-    """Profile capability flags."""
     openai_chat: bool = Field(default=True, description="Supports /v1/chat/completions")
     openai_models: bool = Field(default=True, description="Supports /v1/models")
     tools: bool = Field(default=False, description="Supports tool calling")
@@ -107,7 +84,6 @@ class CapabilitiesConfig(BaseModel):
 
 
 class HealthConfig(BaseModel):
-    """Health check configuration with backoff."""
     backoff_sec: list[int] = Field(
         default_factory=lambda: [1, 1, 2, 3, 5, 8, 10, 10, 10, 10, 10, 10],
         description="Backoff intervals in seconds"
@@ -116,7 +92,6 @@ class HealthConfig(BaseModel):
 
 
 class ProfileConfig(BaseModel):
-    """Heavy runtime profile (vLLM or TensorRT)."""
     id: str = Field(..., description="Unique profile identifier")
     runtime: Literal["vllm", "tensorrt"] = Field(..., description="Runtime type")
     display: str = Field(..., description="Display name for UI")
@@ -132,41 +107,26 @@ class ProfileConfig(BaseModel):
 
 
 class HeavyConfig(BaseModel):
-    """Heavy runtime configuration (exclusive slot)."""
     type: Literal["exclusive_slot"] = Field(default="exclusive_slot")
     health_defaults: HealthConfig = Field(default_factory=HealthConfig, description="Default health settings")
     profiles: list[ProfileConfig] = Field(default_factory=list, description="Available profiles")
 
 
-# ============================================================================
-# Root Configuration
-# ============================================================================
-
 class RuntimesContainerConfig(BaseModel):
-    """Container for runtime configurations."""
     ollama: OllamaConfig = Field(..., description="Ollama runtime settings")
     heavy: HeavyConfig = Field(..., description="Heavy slot settings")
 
 
 class RuntimesConfig(BaseModel):
-    """
-    Root configuration model for runtimes.yaml.
-    
-    This is the primary config for Multi-Runtime Support.
-    """
+    """Root config for runtimes.yaml (primary Multi-Runtime config)."""
     version: int = Field(default=1, description="Config schema version")
     spark: SparkConfig = Field(..., description="Spark host configuration")
     runtimes: RuntimesContainerConfig = Field(..., description="Runtime configurations")
 
 
-# ============================================================================
-# API Models (for Heavy endpoints)
-# ============================================================================
-# Response wrappers for /api/heavy/profiles, /load, /stop, /status are
-# defined in `Gepetto/EC/router/dtos/ui/runtime.py`. HeavyStatusResponse
-# was retired; /status uses RuntimeStatusUiDTO. HeavyLoadRequest,
-# HeavyChatRequest, and HeavyChatResponse stay here (requests are out of
-# UI-DTO scope; HeavyChatResponse typing is a future work item).
+# Response wrappers for /api/heavy/* live in dtos/ui/runtime.py;
+# HeavyStatusResponse retired (/status uses RuntimeStatusUiDTO). Requests +
+# HeavyChatResponse stay here (out of UI-DTO scope; typing is future work).
 
 class HeavyLoadRequest(BaseModel):
     """Request model for POST /api/heavy/load."""

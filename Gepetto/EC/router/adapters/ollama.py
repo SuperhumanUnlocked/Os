@@ -37,46 +37,22 @@ logger = logging.getLogger(__name__)
 def messages_to_prompt(messages: list[dict[str, str]]) -> str:
     """
     Convert OpenAI-style messages to Ollama prompt string.
-    
-    V1 Logic (minimal, deterministic):
-    - Optional: System message as prefix
-    - Required: Last user message as main prompt
-    - No multi-turn concatenation (avoids prompt duplication)
-    - No tool messages (v1 doesn't support tools)
-    
-    Args:
-        messages: List of message dicts with 'role' and 'content'
-    
-    Returns:
-        Prompt string for Ollama /api/generate
-    
-    Raises:
-        ValueError: If no user message found in list
-    
-    Examples:
-        >>> messages_to_prompt([{"role": "user", "content": "Hello"}])
-        "Hello"
-        
-        >>> messages_to_prompt([
-        ...     {"role": "system", "content": "You are helpful"},
-        ...     {"role": "user", "content": "What is 2+2?"}
-        ... ])
-        "You are helpful\\n\\nWhat is 2+2?"
+
+    V1 (minimal, deterministic): optional system message as prefix + last user
+    message as prompt. No multi-turn concat (avoids prompt duplication); no tools.
+    Raises ValueError if no user message found.
     """
-    # Extract system message (optional)
     system_msg = next(
         (m["content"] for m in messages if m.get("role") == "system"),
         None
     )
     
-    # Extract last user message (required)
     user_messages = [m for m in messages if m.get("role") == "user"]
     if not user_messages:
         raise ValueError("No user message found in messages list")
     
     user_prompt = user_messages[-1]["content"]
     
-    # Combine system + user
     if system_msg:
         return f"{system_msg}\n\n{user_prompt}"
     return user_prompt
@@ -100,14 +76,6 @@ class OllamaAdapter:
     """
     
     def __init__(self, backend_id: str, base_url: str, health_prober: Any):
-        """
-        Initialize Ollama adapter.
-        
-        Args:
-            backend_id: Backend identifier (for force_unhealthy calls)
-            base_url: Ollama base URL (e.g., 'http://192.168.50.197:11434')
-            health_prober: HealthProber instance for force_unhealthy calls
-        """
         self.backend_id = backend_id
         self.base_url = base_url
         self.health_prober = health_prober
@@ -152,7 +120,6 @@ class OllamaAdapter:
             httpx.TimeoutException: Request timeout (after force_unhealthy)
             httpx.ConnectError: Connection failed (after force_unhealthy)
         """
-        # Convert messages to prompt
         try:
             prompt = messages_to_prompt(messages)
         except ValueError as e:
@@ -162,7 +129,6 @@ class OllamaAdapter:
                 "error": str(e)
             }
         
-        # Build Ollama request
         payload = {
             "model": model,
             "prompt": prompt,
@@ -175,7 +141,6 @@ class OllamaAdapter:
         if max_tokens:
             payload["options"]["num_predict"] = max_tokens
         
-        # HTTP POST to /api/generate
         url = f"{self.base_url}/api/generate"
         
         try:
@@ -187,7 +152,7 @@ class OllamaAdapter:
                     timeout=300.0  # 5 minute timeout for generation
                 )
                 
-                # Handle 404 model not found (NOT a health issue)
+                # 404 = model not found, not a health issue
                 if response.status_code == 404:
                     error_data = response.json()
                     logger.warning(f"Model not found: {model} on {self.backend_id}")
@@ -202,7 +167,6 @@ class OllamaAdapter:
                         }
                     }
                 
-                # Handle other HTTP errors
                 if response.status_code != 200:
                     logger.error(f"Ollama HTTP error: {response.status_code}")
                     return {
@@ -211,10 +175,9 @@ class OllamaAdapter:
                         "error": f"HTTP {response.status_code} from Ollama"
                     }
                 
-                # Parse response
                 data = response.json()
                 
-                # Extract token counts (real or null, no estimation)
+                # real or null, no estimation
                 prompt_tokens = data.get("prompt_eval_count")
                 completion_tokens = data.get("eval_count")
                 

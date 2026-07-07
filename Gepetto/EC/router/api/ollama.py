@@ -43,26 +43,19 @@ from ..dtos.ui import (
 
 logger = logging.getLogger(__name__)
 
-# Router instance
 router = APIRouter(prefix="/api/ollama", tags=["ollama"])
 
-# Config reference (set via dependency injection at startup)
 _config: Optional[RuntimesConfig] = None
 
 
 def set_config(config: RuntimesConfig) -> None:
-    """
-    Inject RuntimesConfig instance.
-    
-    Called from service.py during startup.
-    """
+    """Inject RuntimesConfig; called from service.py at startup."""
     global _config
     _config = config
     logger.info("Config injected into Ollama API")
 
 
 def _get_config() -> RuntimesConfig:
-    """Get config or raise 503 if not initialized."""
     if _config is None:
         raise HTTPException(
             status_code=503,
@@ -71,12 +64,7 @@ def _get_config() -> RuntimesConfig:
     return _config
 
 
-# =============================================================================
-# Request/Response Models
-# =============================================================================
-
 class OllamaChatRequest(BaseModel):
-    """Request for POST /api/ollama/chat."""
     model: str = Field(..., description="Model ID to use")
     messages: list[dict] = Field(..., description="Chat messages")
     temperature: float = Field(default=0.7, description="Sampling temperature")
@@ -84,22 +72,17 @@ class OllamaChatRequest(BaseModel):
 
 
 class OllamaChatResponse(BaseModel):
-    """Response for POST /api/ollama/chat."""
     content: str
     model: str
     tokens: dict
 
-
-# =============================================================================
-# GET /api/ollama/models
-# =============================================================================
 
 @router.get("/models", response_model=OllamaModelsResponse)
 async def get_models(request: Request):
     """
     List installed Ollama models via Agent2.
 
-    AP-11: Proxies to Agent2 /runtime/ollama/models which queries Ollama /api/tags.
+    Proxies to Agent2 /runtime/ollama/models which queries Ollama /api/tags.
     Returns installed models with id (tag) and display name.
     """
     agent_url = _get_agent_url(request)
@@ -123,10 +106,6 @@ async def get_models(request: Request):
         logger.warning(f"Failed to fetch Ollama models from Agent2: {e}")
         raise HTTPException(status_code=503, detail="Agent2 unreachable")
 
-
-# =============================================================================
-# POST /api/ollama/chat
-# =============================================================================
 
 @router.post("/chat", response_model=OllamaChatResponse)
 async def chat(request: OllamaChatRequest):
@@ -166,7 +145,6 @@ async def chat(request: OllamaChatRequest):
         
         data = response.json()
         
-        # Extract response
         content = data.get("message", {}).get("content", "")
         
         return OllamaChatResponse(
@@ -195,16 +173,10 @@ async def chat(request: OllamaChatRequest):
         raise HTTPException(status_code=502, detail=f"Ollama error: {type(e).__name__}")
 
 
-# =============================================================================
-# Ollama Lifecycle
-# Thin proxies to Agent2 /runtime/ollama/* endpoints.
-# Agent URL from app.state (set in service.py lifespan).
-# S0 is NOT updated here (Ollama stays "registered").
-# =============================================================================
+# Thin proxies to Agent2 /runtime/ollama/*; S0 stays "registered" (not updated here).
 
 
 def _get_agent_url(request: Request) -> str:
-    """Get Agent2 URL from app.state or raise 503."""
     url = getattr(request.app.state, "agent_url", None)
     if not url:
         raise HTTPException(
@@ -270,7 +242,6 @@ async def stop_ollama(request: Request):
 
 @router.get("/status", response_model=OllamaDaemonStatusResponse)
 async def ollama_status(request: Request):
-    """Ollama daemon status via Agent2."""
     agent_url = _get_agent_url(request)
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
