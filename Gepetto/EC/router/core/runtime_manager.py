@@ -282,7 +282,7 @@ class RuntimeManager:
             raise ValueError(f"Profile not found: {profile_id}")
 
         if self._active_task is not None and not self._active_task.done():
-            logger.warning(f"Load rejected: operation in progress")
+            logger.warning("Load rejected: operation in progress")
             return False
 
         self._cancel_requested = False

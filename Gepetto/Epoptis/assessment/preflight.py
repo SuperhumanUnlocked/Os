@@ -312,7 +312,7 @@ def run_preflight(rt_cfg: dict, fc_only: bool = False) -> dict:
     access_url = rt_cfg["access_service"]
 
     print(f"\n{'='*60}")
-    print(f"  Assessment Center — Preflight Checks")
+    print("  Assessment Center — Preflight Checks")
     print(f"  Device:  {rt_cfg['device']}")
     print(f"  Runtime: {rt_cfg['runtime']}")
     print(f"  Model:   {rt_cfg['model_id']}")
@@ -347,13 +347,13 @@ def run_preflight(rt_cfg: dict, fc_only: bool = False) -> dict:
     print(f"\n{'='*60}")
     if not infra_ok:
         print(f"  ❌ Result: {passed}/{total} checks passed")
-        print(f"  ⛔ STOP. Infrastructure checks failed.")
+        print("  ⛔ STOP. Infrastructure checks failed.")
     elif not fc_ok:
         print(f"  ⚠️ Result: {passed}/{total} checks passed")
-        print(f"  ℹ️ FC not available — FC tests will be skipped, other tests proceed.")
+        print("  ℹ️ FC not available — FC tests will be skipped, other tests proceed.")
     else:
         print(f"  ✅ Result: {passed}/{total} checks passed")
-        print(f"  🚀 All clear. Assessment runner can proceed.")
+        print("  🚀 All clear. Assessment runner can proceed.")
     print(f"{'='*60}\n")
 
     return {"infra_ok": infra_ok, "fc_ok": fc_ok, "all_ok": all_ok}

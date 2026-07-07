@@ -31,10 +31,10 @@ import os
 import logging
 from pathlib import Path
 from typing import Optional, TYPE_CHECKING
-from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import ValidationError
 
+from .loader import _replace_url_host
 from .runtimes_schema import (
     RuntimesConfig,
     RuntimesContainerConfig,
@@ -73,13 +73,6 @@ def expand_path(path: str) -> str:
     path = os.path.expanduser(path)
 
     return str(Path(path).resolve())
-
-
-def _replace_url_host(url: str, new_host: str) -> str:
-    """Replace host in URL, preserving scheme, port, and path."""
-    parsed = urlsplit(url)
-    new_netloc = f"{new_host}:{parsed.port}" if parsed.port else new_host
-    return urlunsplit(parsed._replace(netloc=new_netloc))
 
 
 def load_from_registry(

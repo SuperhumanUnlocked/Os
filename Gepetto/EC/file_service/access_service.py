@@ -898,7 +898,7 @@ def test_config_loading():
     try:
         service = AccessService()
         
-        print(f"✅ Service Config Loaded")
+        print("✅ Service Config Loaded")
         print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
         
         # Clients come from MKStore
@@ -910,10 +910,10 @@ def test_config_loading():
             print(f"   - {c.client_id}: {c.display_name} "
                   f"(type={c.client_type})")
         
-        print(f"\n✅ Session Manager Initialized")
+        print("\n✅ Session Manager Initialized")
         print(f"   Store Type: {type(service.session_store).__name__}")
         
-        print(f"\n✅ Write Components Initialized")
+        print("\n✅ Write Components Initialized")
         print(f"   WriteExecutor: {type(service.write_executor).__name__}")
         print(f"   ConfirmationHub: {type(service.confirmation_hub).__name__}")
         

@@ -416,7 +416,7 @@ def _minimal_instance() -> RuntimeInstance:
     """Construct a minimal RuntimeInstance solely to discover its field names.
 
     Used by cmd_import to filter unknown JSON keys without hardcoding the
-    49-field list a second time.
+    55-field list a second time.
     """
     return RuntimeInstance(
         runtime_profile_id="_probe",

@@ -607,7 +607,7 @@ def main():
     rt_cfg = get_runtime_config(args.device, args.runtime, args.model)
 
     print(f"\n{'═'*60}")
-    print(f"  Assessment Center Runner")
+    print("  Assessment Center Runner")
     print(f"  Device:  {rt_cfg['device']}")
     print(f"  Runtime: {rt_cfg['runtime']} ({rt_cfg['model_id']})")
     print(f"  LLM:     {rt_cfg['base_url']}")
@@ -672,7 +672,7 @@ def main():
 
     # ── Summary ──
     print(f"\n{'═'*60}")
-    print(f"  Results Summary")
+    print("  Results Summary")
     print(f"{'═'*60}")
     for aid, r in results.items():
         status = r.get("status", "unknown")

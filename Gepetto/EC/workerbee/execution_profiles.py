@@ -72,7 +72,7 @@ def load_execution_profiles(
 
     if not isinstance(raw, dict) or "execution_profiles" not in raw:
         raise ValueError(
-            f"Invalid execution profiles YAML: missing 'execution_profiles' key"
+            "Invalid execution profiles YAML: missing 'execution_profiles' key"
         )
 
     profiles_raw = raw["execution_profiles"]

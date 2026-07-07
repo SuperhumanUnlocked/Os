@@ -1,3 +1,27 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Access Service SQLite Session Store"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.M2.Identity.Stores.SqliteSessionStore"
+# FilePath: "Gepetto/M2/identity/stores/sqlite_session_store.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "3 - Stable"
+# Status: "Active"
+# Summary: >
+#   SQLite-backed SessionStore: process-safe (SQLite locking), thread-safe
+#   (check_same_thread=False for FastAPI), root-safe (revision tracking).
+# DocID: "5c1a2b3d4e5f60718293a4b5c6d7e8f9"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.M2.Identity.Stores.SessionStore"
+#   - "Gepetto.M2.Identity"
+# DependsOn: []
+# ---
+
 from pathlib import Path
 from datetime import datetime, timezone
 from typing import Optional, List

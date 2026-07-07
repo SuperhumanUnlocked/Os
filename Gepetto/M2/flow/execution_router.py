@@ -153,7 +153,7 @@ def decide_route(
     if bundle is None:
         return RoutingDecision(
             target="error",
-            reason=f"failed to assemble governance bundle for '{model_id}'",
+            reason=f"failed to assemble governance bundle for '{s0_instance.model_id}'",
             bundle=None,
         )
 

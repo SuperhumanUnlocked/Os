@@ -143,8 +143,8 @@ def check(
             return _fail(
                 state=BootstrapState.NEEDS_ADOPTION,
                 reason=(
-                    f"Database has tables but no _schema_version table. "
-                    f"This is a pre-framework database that needs adoption."
+                    "Database has tables but no _schema_version table. "
+                    "This is a pre-framework database that needs adoption."
                 ),
                 recovery=(
                     f"{_CLI_PREFIX} adopt --db {db_name} "

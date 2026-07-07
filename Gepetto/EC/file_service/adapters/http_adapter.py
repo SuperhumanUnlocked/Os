@@ -81,7 +81,7 @@ async def lifespan(app: FastAPI):
     host = app.state.config["http"]["host"]
     port = app.state.config["http"]["port"]
 
-    print(f"Access Service HTTP Adapter starting...")
+    print("Access Service HTTP Adapter starting...")
     print(f"  Listening: {host}:{port}")
     print("  IP allowlist: governance.db client_bindings (BL-062 AP-4)")
     
