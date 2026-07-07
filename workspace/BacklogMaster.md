@@ -92,6 +92,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
+| BL-098 | Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets (measure-first) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 
 ### Cluster B — UI/UX Polish
 
@@ -687,3 +688,21 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
 - **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
 - **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
+
+---
+
+### BL-098 — Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets
+
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
+
+- **Genesis (2026-07-06, BL-096 close):** BL-096 covered ALL Gepetto production `.py` (−2.967 lines, 7 batches). Three code populations were never measured:
+  1. **Test files** (~124 files, ~27k eff LOC; only `test_http_adapter.py` was passed). BL-092 Table C showed 41–62% comment ratios in the top test files — same pre-Comment-Rule pattern as prod. Rough reclaim estimate ~3–4k lines.
+  2. **Epoptis** (`Epoptis/assessment/` et al.) — outside every scan scope (`Gepetto/*` only). Evidence of the same habits: 6 of the 13 dead f-strings found by BL-096 AP-8's repo-wide grep sat in Epoptis.
+  3. **UI web assets** (`EC/ui`): ~220 KB JavaScript in 19 files + 4 CSS — never measured (all scans were `.py`-only). NOTE: `runtime-launch-panel.js` (42 KB) and `governance-panel.js` (31 KB) are likely at/over the ~1000-line refactor trigger — the over-1000 question was also only ever asked for Python. S3 is v0.12.0 Active with zero tests (accepted BL-092 finding), so UI edits carry more risk than prod-Python did.
+- **Goal:** measure-first (AP-1: three scans analog BL-092 Tables A/B/C — tests, Epoptis, UI JS/CSS with a JS-aware comment counter), then batches per the proven pattern. The complete ruleset exists: BL-096's 10 standing rules (banner threshold, three-part verification with a JS-AST equivalent for UI, string-literal fence, test-docstring rule = scenario-as-spec KEEP, `__main__` untouched, semantic field-group labels exempt, two-phase HARD-STOP orders, resumable at file boundaries, executor never commits, inventory counting method). A cold-start chat needs the BL-096 close report (git history) + this card, nothing else.
+- **UI-specific fences (extra):** behavior-neutrality oracle for JS — no Python `ast.parse`; use an equivalent (e.g. AST-compare via a JS parser, or minified-output byte-compare) and define it in AP-1 BEFORE any UI edit. Zero test coverage on S3 → UI batches need a manual smoke checklist (panel loads, governance tab, runtime launch) as their gate substitute.
+- **Not in scope:** PS1 launchers, YAML, workspace docs (own hygiene rules); knowledge/`Z_Archiv` trees.
+- **Priority:** behind BL-093 and BL-095. Comment Rule prevents regrowth — this is a finite legacy stock, no interest accrues. Ideal executor-idle filler, like BL-096 was.
+- **Triangle-Pflicht:** NO for measurement + test/Epoptis batches (proven mechanical pattern); UI batches — operator call after AP-1 defines the JS oracle.
+- **Why IDEA:** needs the three measurement scans + the JS-oracle definition before batches are plannable. Justification Gate at pull time.
+- **Cross-link:** BL-096 (pattern + standing rules, git history); BL-092 (Table C test ratios, accepted UI zero-test finding); BL-097 (any UI over-1000 findings from AP-1 dock there, not here).
