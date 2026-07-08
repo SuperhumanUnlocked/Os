@@ -37,7 +37,10 @@ adapters: execute_from_event (pending) and execute_from_content (auto).
 import pytest
 from unittest.mock import Mock
 
-from Gepetto.EC.file_service.write_executor import WriteExecutor
+from Gepetto.EC.file_service.write_executor import (
+    WriteExecutor,
+    TARGET_GONE_REASON_PREFIX,
+)
 from Gepetto.EC.file_service.file_ops import FileOperations
 
 
@@ -114,12 +117,13 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
     assert call_args[1] == "Test Content"
 
 
-def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
-    
+def test_execute_append_prehash_absent_target_gone(write_executor, mock_file_ops, temp_dir):
+    """BL-099: append carrying target_pre_hash whose target is absent at exec
+    fails target_gone (integrity) BEFORE any mutate — no recreate."""
     payload_file = temp_dir["payload_dir"] / "req_test456.txt"
     payload_file.write_text("Append Content", encoding='utf-8')
-    
-    # target does not exist on disk -> pre-hash check skipped (race-window tolerance).
+
+    # target does not exist on disk + pre_hash present -> drift, not a create.
     request = {
         "action": "append",
         "path": "test.txt",
@@ -128,16 +132,42 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
         "payload_hash": "sha256:def456",
         "target_pre_hash": "sha256:original123"
     }
-    
+
     result = write_executor.execute_from_event(request)
-    
-    assert result["status"] == "success"
-    assert result["bytes_written"] == len("Append Content".encode('utf-8'))
-    
-    assert mock_file_ops.append_file.called
-    call_args = mock_file_ops.append_file.call_args[0]
-    assert call_args[0].relative == "test.txt"
-    assert call_args[1] == "Append Content"
+
+    assert result["status"] == "error"
+    assert result["failure_class"] == "integrity"
+    assert result["reason_code"] == "target_gone"
+    assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
+    assert not mock_file_ops.append_file.called
+    assert not (temp_dir["workspace_root"] / "test.txt").exists()
+
+
+@pytest.mark.parametrize("action", ["edit", "write"])
+def test_prehash_absent_target_gone_per_carrier(action, write_executor, mock_file_ops, temp_dir):
+    """BL-099: any pre-hash carrier whose target vanished before exec fails
+    target_gone (integrity) before mutate; nothing is written."""
+    payload_file = temp_dir["payload_dir"] / f"req_{action}.txt"
+    payload_file.write_text("stale content", encoding="utf-8")
+
+    request = {
+        "action": action,
+        "path": "gone_target.txt",
+        "current_client_root": str(temp_dir["workspace_root"]),
+        "payload_file": str(payload_file),
+        "payload_hash": "sha256:payload",
+        "target_pre_hash": "sha256:recorded_at_request",
+    }
+
+    result = write_executor.execute_from_event(request)
+
+    assert result["status"] == "error"
+    assert result["failure_class"] == "integrity"
+    assert result["reason_code"] == "target_gone"
+    assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
+    assert not mock_file_ops.write_file.called
+    assert not mock_file_ops.append_file.called
+    assert not (temp_dir["workspace_root"] / "gone_target.txt").exists()
 
 
 def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):

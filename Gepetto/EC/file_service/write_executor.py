@@ -47,6 +47,11 @@ from Gepetto.EC.file_service.path_resolver import (
     resolve as resolve_path,
 )
 
+# Exact technical marker (never reworded/localized): projected verbatim through
+# the free-text `reason` field so the pending/MCP surface can tell a target-gone
+# integrity failure from a hash mismatch. (BL-099)
+TARGET_GONE_REASON_PREFIX = "target_gone:"
+
 
 class WriteExecutor:
     """
@@ -168,6 +173,23 @@ class WriteExecutor:
                             "path": str(abs_target),
                         },
                     }
+            else:
+                # pre_hash asserts a known prior state; an absent target is drift,
+                # not a create opportunity. Fail before any mutate so no stale
+                # content is (re)written. (BL-099)
+                target_gone_reason = (
+                    TARGET_GONE_REASON_PREFIX
+                    + " target existed at approval/materialization time,"
+                    " absent at execution"
+                )
+                return {
+                    "status": "error",
+                    "failure_class": "integrity",
+                    "reason_code": "target_gone",
+                    "reason": target_gone_reason,
+                    "error": target_gone_reason,
+                    "details": {"path": str(abs_target)},
+                }
 
         # P2: mutate. Known file_ops exceptions map to typed reason_codes so
         # both adapters' callers (router, hub) consume fields, not strings.

@@ -28,6 +28,7 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
+from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
 from Gepetto.EC.file_service.test_support import seed_anchor_binding
 from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
@@ -337,6 +338,29 @@ class TestMCPPolling:
         # AP-7: diagnostics suppressed on default body; functional meta stays.
         assert "client_id" not in result
         assert result["meta"] == {"request_id": "req-1"}
+
+    def test_handle_poll_target_gone_reason_prefix_survives(self, mcp_adapter):
+        """BL-099: a target_gone integrity failure's reason-prefix marker
+        survives projection to the MCP surface (reason-prefix contract, so the
+        operator can tell it from a hash mismatch without an enum change)."""
+        mcp_adapter.router = MagicMock()
+        mcp_adapter.router.route_poll.return_value = RoutedPollResult(
+            outcome="error",
+            failure_class="integrity",
+            reason=(
+                TARGET_GONE_REASON_PREFIX
+                + " target existed at approval/materialization time,"
+                " absent at execution"
+            ),
+            diagnostics={"client_id": "external_1"},
+            meta={"request_id": "req-1"},
+        )
+
+        result = mcp_adapter.handle_poll("req-1")
+
+        assert result["status"] == "error"
+        assert result["failure_class"] == "integrity"
+        assert result["reason"].startswith(TARGET_GONE_REASON_PREFIX)
         assert "message" not in result
 
     def test_session_required_handoff_preserves_original_read_context(

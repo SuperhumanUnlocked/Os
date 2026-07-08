@@ -53,7 +53,10 @@ from Gepetto.M2.flow.confirmation_hub import (
 )
 from Gepetto.M2.flow.stores.pending_store import ApprovalResult
 from Gepetto.EC.file_service.file_ops import FileOperations
-from Gepetto.EC.file_service.write_executor import WriteExecutor
+from Gepetto.EC.file_service.write_executor import (
+    WriteExecutor,
+    TARGET_GONE_REASON_PREFIX,
+)
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 
 
@@ -956,10 +959,9 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
 
     Uses a REAL WriteExecutor (file_ops emulated) so the actual P0/P1/P2 path
     runs. delete commits first (target removed -> executed). The edit then hits
-    a vanished target: pre-hash exists()-check skips, and write recreates the
-    file (upsert) -> executed. Both requests reach a terminal outcome, neither
-    raises/hangs, and the upsert (recreate-on-edit) semantics are preserved
-    (parked as a separate S7 finding; this test PINS the current behavior).
+    a vanished target: pre_hash present + absent -> target_gone (integrity),
+    BEFORE any write (BL-099 guard; the former recreate-on-edit bug). Both
+    requests reach a terminal outcome, neither raises/hangs.
     """
     workspace_root = temp_dir["workspace_root"]
     target = workspace_root / "shared.txt"
@@ -1002,14 +1004,18 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
     assert delete_result.outcome == "executed"
     assert not target.exists()
 
-    # Edit hits the vanished target: no crash/hang; upsert recreates -> executed.
+    # Edit hits the vanished target: pre_hash present + absent -> target_gone,
+    # no recreate (BL-099). No crash/hang; deterministic terminal.
     edit_result = hub.approve_request(edit_id, current_client_root=root)
-    assert edit_result.outcome == "executed"
-    assert file_ops.write_file.called
+    assert edit_result.outcome == "failed"
+    assert edit_result.failure_class == "integrity"
+    assert edit_result.reason.startswith(TARGET_GONE_REASON_PREFIX)
+    assert not file_ops.write_file.called
+    assert not target.exists()
 
     # Both rows are terminal; neither stranded at 'approved'.
     assert hub.store.get(delete_id).status == "executed"
-    assert hub.store.get(edit_id).status == "executed"
+    assert hub.store.get(edit_id).status == "failed"
 
 
 # ============================================================================

@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.97.0
+**Version:** v1.98.0
 **Date:** 2026-07-08
 **Maintainer:** Mirko Kubin
 
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-099** — Edit-on-absent create semantics (delete-intent bypass; Triangle-Pflicht, options A/B/C, pre-stance C). Phase A IST audit via Claude Code Work Order. Detail card: `BacklogMaster.md`.
+**Active WP:** none (BL-099 merged 2026-07-08, v1.98.0).
 **Next:** **BL-102** (lifecycle-aware Ollama health — desired-state ownership + benign probe status; stop-gap applied, residual probe-level ERROR open).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-099 | 2026-07-08 | Edit-on-absent delete-intent bypass fixed (Option C, Triangle 2 rounds): any write-family execution carrying `target_pre_hash` fails typed on an absent target (`failure_class=integrity`, `reason_code=target_gone`, reason prefix `target_gone:`) instead of silently recreating stale content — guard in `write_executor.py` P1, before any mutate; `pre_hash=None` upsert (write-new/auto) unchanged. Bounded integrity retry accepted as harmless (retry re-materializes → `file_not_found`, cannot write — test-pinned). Prefix asserted at executor + MCP projection + hub e2e (D4 test flipped — it had pinned the old recreate as the parked BL-095-§7 finding). Router/DTO/worker taxonomy untouched. First-class drift taxonomy + approval-time warning deferred in concept §9, deliberately without backlog entries. Baseline 2791 → **2795**. |
 | BL-101 | 2026-07-08 | Epoptis assessment BUG fixes (BL-098 AP-6 finds): preview ellipsis now renders (slice-80-then-append), `turn = 0` pre-loop init removes latent NameError at `max_turns == 0` (→ `total_turns = 0`), `_PADDING_BLOCK` comments corrected to measured 93 tokens/block (chars/4 heuristic, declared as such; derived arithmetic reconciled ≈22.5k < 32768). Off-suite behavior verified; baseline 2791 unchanged. Sammelbranch with BL-100, single `--no-ff` merge. |
 | BL-100 | 2026-07-08 | Test-quality cleanup (BL-098 finds a–f): TestGetSparkHost no-op tests → ENV+config-isolated real assertions; redundant kwargs double-lookup dropped (execution_router tests); session-manager tests moved to `Gepetto.M2.…` package imports (sys.path hack removed); 14 redundant `@pytest.mark.asyncio` markers stripped (asyncio_mode=auto); magic `== 3` → `WRITE_POLL_MAX_SERVER_ERRORS`; stray sqlite3 import grouped. Baseline 2791 unchanged. |
-| BL-098 | 2026-07-08 | Comment-Mass Reduction Phase 2 (tests + Epoptis + policy-YAML + UI-JS). **≈−1.850 raw lines** across 8 edit APs (tests −1.491, Epoptis −182, YAML −14, UI-JS −163), comment-only, effective LOC ±0 per file, each batch mechanically proven (Python triple / YAML `safe_load` / acorn token-stream). Baseline held 2791 (2788+3) throughout; AP-final live smoke green (restart + governed MCP read + Epoptis CLI + UI). UI edit go/no-go was data-first at AP-8: CSS + the two >1000 panels deferred to BL-097. Findings spun out: BL-100 (test-quality), BL-101 (Epoptis prod bugs). Doc-truth: master.md §3 + `worker_instructions.yaml` stale YAML-file refs corrected. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -476,7 +476,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2791 Tests grün** (2788 passed + 3 skipped auf Standard-Umgebung; Stand BL-095 Close, 2026-07-07) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (+29 aus BL-095 AP-1/1b/2/4; AP-3 ergänzt zusätzlich die erste `node:test`-Reconcile-Unit im Repo, außerhalb des pytest-Pfads). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2795 Tests grün** (2792 passed + 3 skipped auf Standard-Umgebung; Stand BL-099 Close, 2026-07-08) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (+4 aus BL-099 AP-1). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog
