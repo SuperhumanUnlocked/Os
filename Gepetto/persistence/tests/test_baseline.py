@@ -123,11 +123,6 @@ def _manifest(role: str = "registry", owner: str = "EC"
     )
 
 
-# ==========================================================================
-# load_manifest
-# ==========================================================================
-
-
 class TestLoadManifest:
     def test_parses_yaml(self, tmp_path):
         raw = {
@@ -156,11 +151,6 @@ class TestLoadManifest:
         p.write_text(yaml.safe_dump({"nope": {}}), encoding="utf-8")
         with pytest.raises(ManifestParseError):
             load_manifest(p)
-
-
-# ==========================================================================
-# export_baseline
-# ==========================================================================
 
 
 class TestExport:
@@ -202,11 +192,6 @@ class TestExport:
         with pytest.raises(ClassificationError) as exc:
             export_baseline(db, _manifest("registry", "EC"), POLICY, classes=PUBLIC)
         assert exc.value.code is ClassificationFault.IDENTITY_MISMATCH
-
-
-# ==========================================================================
-# CLI export-baseline
-# ==========================================================================
 
 
 def _write_manifest_yaml(path: Path) -> Path:

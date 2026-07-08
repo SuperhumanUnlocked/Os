@@ -160,17 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-095 merged 2026-07-07, v1.95.0).
-**Next:** **BL-098** (comment-mass reduction phase 2 — tests + Epoptis + UI assets), then **BL-097** (over-1000-line refactor candidates).
+**Active WP:** none (BL-098 merged 2026-07-08, v1.96.0).
+**Next:** **BL-097** (over-1000-line refactor candidates — now also holds the two BL-098 UI panels + `test_worker_loop.py`).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-098 | 2026-07-08 | Comment-Mass Reduction Phase 2 (tests + Epoptis + policy-YAML + UI-JS). **≈−1.850 raw lines** across 8 edit APs (tests −1.491, Epoptis −182, YAML −14, UI-JS −163), comment-only, effective LOC ±0 per file, each batch mechanically proven (Python triple / YAML `safe_load` / acorn token-stream). Baseline held 2791 (2788+3) throughout; AP-final live smoke green (restart + governed MCP read + Epoptis CLI + UI). UI edit go/no-go was data-first at AP-8: CSS + the two >1000 panels deferred to BL-097. Findings spun out: BL-100 (test-quality), BL-101 (Epoptis prod bugs). Doc-truth: master.md §3 + `worker_instructions.yaml` stale YAML-file refs corrected. |
 | BL-095 | 2026-07-07 | Governance approval concurrency BUG fixed. IST relocated the fault off the storage core — Class-1 (slot displacement) dissolved. AP-1/1b: terminal-on-exception + no-txn-over-I/O + lazy stale-approved recovery (DD-2; D4 collapsed in). AP-2: worker-poll treats governance 403/409/422 as terminal, delete-404=success, only 5xx escalates (3a). AP-3: UI reconcile-by-request-id + single-flight, keyed survive-in-place render (DD-1 — the BL-087 genesis; +first repo `node:test`). AP-4: auto-approve flip keeps pendings manual + UI live-N / CLI hint (DD-3). Plus display-name fix + comment hygiene. Concurrency now safe; sequential-only restriction lifted. Baseline 2762→2791 (2788 + 3 skip). Findings → BL-099. |
 | BL-093 | 2026-07-07 | denied_tools axis retired (transported MK→M²→S5 end-to-end, never enforced) — exposure is allowlist-only, stated in workerbee FACT_SHEET; authz doc-truth: three flags, all ollama references removed, count-free CLI text. Triangle unanimous (Retire, no Enforce/Restore); deny-axis reintro rule in concept §Deferred. Tests unchanged 2762. |
-| BL-096 | 2026-07-06 | Comment-Mass Reduction codebase-wide: 7 module batches, **−2.967 raw lines** (plus −192 mcp_adapter via BL-092 = −3.159 total), effective LOC ±0 proven 3-fold per file (LOC/ast.parse/AST-oracle). Findings collector fixed: `_replace_url_host` dedup, 13 dead f-strings, execution_router latent NameError (+1 test → 2762), 2 V1.4 headers, field-count doc. ollama-authz finding docked to BL-093. |
-
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -199,7 +198,7 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). `worker_governance.yaml` slated for retirement (data → `runtime_instances` columns). |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (worker_policy.yaml, resilience_policy.yaml, worker_instructions.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |

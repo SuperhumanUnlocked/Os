@@ -37,7 +37,6 @@ from Gepetto.EC.registry.test_support import apply_registry_migrations
 
 @pytest.fixture
 def migrated_db(tmp_path):
-    """Apply all migrations to a fresh DB and return its path."""
     db = tmp_path / "registry_007.db"
     apply_registry_migrations(db)
     return db
@@ -53,7 +52,6 @@ def _columns(db_path) -> set[str]:
 
 
 def _insert_row(db_path, profile_id: str, runtime_status: str | None) -> None:
-    """Insert a minimal row with a given runtime_status."""
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute(
@@ -106,18 +104,9 @@ class TestMigration007Columns:
 
 
 class TestMigration007StatusMapping:
-    """Existing lowercase runtime_status values are mapped to uppercase.
-
-    Migration 007 contains UPDATE statements that run as part of the
-    schema migration; on a fresh test DB there are no rows to migrate,
-    so we test by inserting rows BEFORE running 007 — but
-    apply_registry_migrations runs all migrations at once, which means
-    we cannot interleave inserts. Instead, we insert legacy-shaped rows
-    AFTER migrations and verify the migration UPDATE statements don't
-    re-run (they only ran once during apply); then we apply the same
-    UPDATE logic manually as a sanity check on the SQL.
-
-    The real Pre/Post-Count-Check happens on the live DB during Block H.
+    """Legacy lowercase runtime_status maps to canonical uppercase
+    (idle/NULL -> OFF, loading -> LOADING). apply_registry_migrations runs
+    all migrations at once, so tests re-apply the UPDATE logic manually.
     """
 
     def test_no_lowercase_status_after_migration_on_fresh_db(self, migrated_db):
@@ -198,9 +187,7 @@ class TestMigration007Idempotency:
     """
 
     def test_double_apply_is_noop(self, migrated_db):
-        # Already applied once via fixture; apply again.
         apply_registry_migrations(migrated_db)
-        # Columns should still be present, no errors raised.
         cols = _columns(migrated_db)
         assert "runtime_status_since" in cols
         assert "kv_cache_budget_ui_value" in cols

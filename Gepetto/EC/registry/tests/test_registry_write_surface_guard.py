@@ -109,9 +109,7 @@ _WRITE_MODULES = [_REGISTRY / "store.py", _TOOLING, _LIFECYCLE]
 _SEED_EXPORT_IMPORT_MARKERS = ("persistence.baseline", "export_baseline")
 
 
-# ==========================================================================
 # Helpers
-# ==========================================================================
 
 
 def _is_test_file(p: Path) -> bool:
@@ -160,9 +158,7 @@ def _imported_modules(py_file: Path) -> set[str]:
     return mods
 
 
-# ==========================================================================
 # Write-call guard
-# ==========================================================================
 
 
 class TestNoRawWriteOutsideOrigins:
@@ -203,9 +199,7 @@ class TestNoRawWriteOutsideOrigins:
         )
 
 
-# ==========================================================================
 # Seed-refresh contract (structural)
-# ==========================================================================
 
 
 class TestSeedRefreshContract:
@@ -231,9 +225,7 @@ class TestSeedRefreshContract:
         )
 
 
-# ==========================================================================
 # Self-check (the scanners must actually fire)
-# ==========================================================================
 
 
 class TestGuardSelfCheck:

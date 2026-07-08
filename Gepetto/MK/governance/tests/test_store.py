@@ -26,7 +26,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.store.MKStore``."""
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, fields, is_dataclass
@@ -50,11 +49,6 @@ _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
 _GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 
-# ==========================================================================
-# Fixtures
-# ==========================================================================
-
-
 @pytest.fixture
 def seeded_db_path(tmp_path):
     """Tmp-path DB with migration 001 + seed 001 applied."""
@@ -75,11 +69,6 @@ def mkstore(seeded_db_path):
     return MKStore(seeded_db_path)
 
 
-# ==========================================================================
-# TestMKStoreInit
-# ==========================================================================
-
-
 class TestMKStoreInit:
     """Constructor behaviour — fail-fast on missing DB."""
 
@@ -95,11 +84,6 @@ class TestMKStoreInit:
         """The error guides the operator to the recovery command."""
         with pytest.raises(FileNotFoundError, match="migrate up"):
             MKStore(tmp_path / "missing.db")
-
-
-# ==========================================================================
-# TestGetClient
-# ==========================================================================
 
 
 class TestGetClient:
@@ -128,7 +112,6 @@ class TestGetClient:
     def test_sql_injection_attempt_returns_none(self, mkstore):
         """Parameterised query — injection string is a literal lookup miss."""
         assert mkstore.get_client("'; DROP TABLE clients; --") is None
-        # Verify clients table still has its row(s)
         assert len(mkstore.list_clients()) == 1
 
     def test_internal_0_carries_bootstrap_admin_identity(self, mkstore):
@@ -160,11 +143,6 @@ class TestGetClient:
         # Identity checks — not just truthy
         assert client.governance_authorized is True
         assert client.visible_in_ui is False
-
-
-# ==========================================================================
-# TestListClients
-# ==========================================================================
 
 
 class TestListClients:
@@ -201,11 +179,6 @@ class TestListClients:
         assert len(mkstore.list_clients(visible_only=False)) == 1
         # Default kwarg = False
         assert len(mkstore.list_clients()) == 1
-
-
-# ==========================================================================
-# TestClientProjection
-# ==========================================================================
 
 
 class TestClientProjection:

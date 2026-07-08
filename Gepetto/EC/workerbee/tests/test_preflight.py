@@ -23,12 +23,7 @@
 # ---
 
 """
-Tests for Preflight Verification
-
-Coverage:
-  - Missing execution profile → preflight error (profile_not_found)
-  - Context budget mismatch → preflight_failed (AD-3.4)
-  - S1 health, vLLM health, offline preflight, extraction helpers
+Preflight coverage: profile_not_found; context budget mismatch → preflight_failed (AD-3.4); S1/vLLM health; offline preflight.
 """
 
 from unittest.mock import patch, MagicMock
@@ -52,11 +47,6 @@ from Gepetto.EC.workerbee.result_envelope import (
     Permissions,
     ProfileInfo,
 )
-
-
-# ============================================================================
-# Helpers
-# ============================================================================
 
 
 def _make_bundle(context_limit: int = 32768, model_id: str = "nvidia/Qwen3-8B-FP4") -> GovernanceBundle:
@@ -94,13 +84,7 @@ def _profiles_dict(max_model_len: int = 32768) -> dict[str, ExecutionProfile]:
     return {"nvidia/Qwen3-8B-FP4": _make_exec_profile(max_model_len)}
 
 
-# ============================================================================
-# S1 Health Check
-# ============================================================================
-
-
 class TestS1Health:
-    """S1 Access Service health check."""
 
     def test_healthy(self):
         mock_resp = MagicMock()
@@ -152,13 +136,7 @@ class TestS1Health:
         assert ws_root is None
 
 
-# ============================================================================
-# vLLM Health Check
-# ============================================================================
-
-
 class TestVllmHealth:
-    """vLLM health + model loaded check."""
 
     def test_model_loaded(self):
         mock_resp = MagicMock()
@@ -183,9 +161,7 @@ class TestVllmHealth:
         assert result.passed is False
 
 
-# ============================================================================
 # Test #12: Missing execution profile → profile_not_found
-# ============================================================================
 
 
 class TestExecutionProfileCheck:
@@ -204,9 +180,7 @@ class TestExecutionProfileCheck:
         assert "not found" in check.detail
 
 
-# ============================================================================
 # Test #13: Context budget mismatch → preflight_failed (AD-3.4)
-# ============================================================================
 
 
 class TestContextBudget:
@@ -246,13 +220,7 @@ class TestContextBudget:
         assert "cannot determine" in check.detail
 
 
-# ============================================================================
-# _extract_max_model_len helper
-# ============================================================================
-
-
 class TestExtractMaxModelLen:
-    """Extract --max-model-len from vllm_flags."""
 
     def test_single_string_flag(self):
         assert _extract_max_model_len(["--max-model-len 32768"]) == 32768
@@ -270,11 +238,6 @@ class TestExtractMaxModelLen:
             "--max-model-len 16384",
         ]
         assert _extract_max_model_len(flags) == 16384
-
-
-# ============================================================================
-# Offline preflight (no network, profile + budget only)
-# ============================================================================
 
 
 class TestOfflinePreflight:
@@ -310,13 +273,10 @@ class TestOfflinePreflight:
         assert result.failure_summary == "all checks passed"
 
 
-# ============================================================================
 # Bootstrap Budget Check (AD-3.10)
-# ============================================================================
 
 
 class TestBootstrapBudget:
-    """Test check_bootstrap_budget for oversized/normal content."""
 
     def test_normal_content_passes(self):
         """#7: Normal bootstrap content passes budget check."""

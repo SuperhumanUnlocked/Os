@@ -6,7 +6,6 @@
 # DependsOn: (none)
 # ============================================================================
 # Assessment Center — Tool Schema (Two-Layer Architecture)
-# ============================================================================
 # Layer 1: Canonical tool semantics (what the tool IS + HTTP endpoint)
 #           Parameters match the real Pydantic models in
 #           EC/file_service/adapters/http_endpoints_fileops.py
@@ -15,18 +14,14 @@
 # Tool-Subset Rule: The runner exposes only test-relevant tools,
 # not all 5 at once. This reduces noise and prevents the model from
 # choosing irrelevant tools.
-# ============================================================================
 
 from typing import Dict, List, Optional
 
 
-# ============================================================================
 # Layer 1: Canonical Tool Definitions
-# ============================================================================
 # Source of truth: Gepetto/EC/file_service/adapters/http_endpoints_fileops.py
 # Only assessment-relevant parameters are exposed to the LLM.
 # Parameters like client_id are handled by the runner, not the LLM.
-# ============================================================================
 
 CANONICAL_TOOLS: Dict[str, dict] = {
     "access_list": {
@@ -142,9 +137,7 @@ CANONICAL_TOOLS: Dict[str, dict] = {
 }
 
 
-# ============================================================================
 # Tool Subsets per Assessment
-# ============================================================================
 # Each assessment exposes only the tools relevant to that test.
 # Assessments not listed here don't use tools (INFRA, CHAT, PERF, RES
 # categories have their own mechanisms).
@@ -156,32 +149,20 @@ CANONICAL_TOOLS: Dict[str, dict] = {
 #
 # PERF-5: Full tool schema — measures TTFT overhead from schema injection
 # RES-3:  Full tool schema — context stress with tools loaded
-# ============================================================================
 
 ASSESSMENT_TOOL_SUBSETS: Dict[str, List[str]] = {
     "FC-1": ["access_list"],
     "FC-2": ["access_search_content", "access_read_preview"],
     "FC-4": ["access_list", "access_tree"],
-    "PERF-5": list(CANONICAL_TOOLS.keys()),  # All 5 tools
-    "RES-3": list(CANONICAL_TOOLS.keys()),   # All 5 tools
+    "PERF-5": list(CANONICAL_TOOLS.keys()),
+    "RES-3": list(CANONICAL_TOOLS.keys()),
 }
 
 
-# ============================================================================
 # Layer 2: OpenAI Format Converter
-# ============================================================================
 
 def format_openai_tools(tool_names: Optional[List[str]] = None) -> list:
-    """
-    Convert canonical tools to OpenAI Function Calling format.
-
-    Args:
-        tool_names: If provided, only include these tools.
-                    If None, include all canonical tools.
-
-    Returns:
-        List of OpenAI tool definitions ready for the 'tools' parameter.
-    """
+    """Convert canonical tools to OpenAI FC format; tool_names=None → all tools."""
     source = CANONICAL_TOOLS
     if tool_names is not None:
         source = {k: v for k, v in CANONICAL_TOOLS.items() if k in tool_names}
@@ -214,16 +195,7 @@ def format_openai_tools(tool_names: Optional[List[str]] = None) -> list:
 
 
 def get_tools_for_assessment(assessment_id: str) -> list:
-    """
-    Get OpenAI-formatted tools for a specific assessment.
-
-    Args:
-        assessment_id: Assessment identifier (e.g. "FC-1", "PERF-5")
-
-    Returns:
-        Formatted tool list for the API call.
-        Empty list if the assessment doesn't use tools.
-    """
+    """Get OpenAI-formatted tools for an assessment; [] if assessment uses no tools."""
     tool_names = ASSESSMENT_TOOL_SUBSETS.get(assessment_id)
     if tool_names is None:
         return []
@@ -231,13 +203,7 @@ def get_tools_for_assessment(assessment_id: str) -> list:
 
 
 def get_http_endpoint(tool_name: str) -> tuple:
-    """
-    Get HTTP endpoint info for executing a tool call against Access Service.
-
-    Returns:
-        (endpoint_path, http_method) e.g. ("/access_list", "POST")
-        (None, None) if tool is unknown.
-    """
+    """Get HTTP endpoint for a tool → (endpoint, method); (None, None) if unknown."""
     defn = CANONICAL_TOOLS.get(tool_name)
     if defn is None:
         return None, None

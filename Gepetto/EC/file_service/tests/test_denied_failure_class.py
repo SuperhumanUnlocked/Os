@@ -24,8 +24,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Denied read-wire render-forward tests (BL-075 Addendum C)."""
-
 from __future__ import annotations
 
 from Gepetto.EC.file_service.adapters.http_common import (

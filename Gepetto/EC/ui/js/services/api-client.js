@@ -1,25 +1,13 @@
-// Gepetto/EC/ui/js/services/api-client.js
-// Base API client with unified request handling
-
 class GepettoApiClient {
   constructor(baseUrl, clientId) {
     this.baseUrl = baseUrl;
     this.clientId = clientId;
   }
 
-  /**
-   * Unified request wrapper
-   * @param {string} method - HTTP method
-   * @param {string} path - API path (e.g., '/api/models')
-   * @param {object} body - Request body (optional)
-   * @param {object} options - Additional options (optional)
-   * @param {string} options.correlationId - Correlation ID for request tracking (optional)
-   * @returns {Promise<Response>}
-   */
+  // Unified request wrapper; returns the raw fetch Response (caller checks .ok / parses).
   async request(method, path, body = null, options = {}) {
     const url = `${this.baseUrl}${path}`;
-    
-    // Use provided correlationId or generate new one
+
     const correlationId = options.correlationId || this._generateCorrelationId();
 
     const headers = {
@@ -48,18 +36,11 @@ class GepettoApiClient {
     }
   }
 
-  /**
-   * Generate UUID v4 for correlation tracking
-   * @private
-   * @returns {string} UUID v4
-   */
   _generateCorrelationId() {
-    // Use crypto.randomUUID if available (modern browsers)
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
       return crypto.randomUUID();
     }
-    
-    // Fallback: Math.random based UUID v4
+
     return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
       const r = Math.random() * 16 | 0;
       const v = c === 'x' ? r : (r & 0x3 | 0x8);

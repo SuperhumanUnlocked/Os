@@ -22,8 +22,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Tests for the RuntimeInstance → RuntimeProfileDTO factory."""
-
 from __future__ import annotations
 
 import json
@@ -47,11 +45,7 @@ from Gepetto.MK.governance.models import Client
 # ---------------------------------------------------------------------------
 
 def _make_instance(**overrides) -> RuntimeInstance:
-    """Build a RuntimeInstance with all DTO-relevant fields populated.
-
-    Defaults are deliberately distinct (not all 0/empty) so missing-field
-    bugs surface as obvious mismatches.
-    """
+    """Defaults deliberately distinct (not all 0/empty) so missing-field bugs surface as obvious mismatches."""
     base = dict(
         runtime_profile_id="vllm-qwen3-8b-fp4",
         model_id="qwen3-8b",
@@ -252,7 +246,6 @@ def _make_client(
     client_id: str = "internal_2",
     display_name: Optional[str] = "Spark",
 ) -> Client:
-    """Build a Client dataclass with all fields filled with safe defaults."""
     return Client(
         client_id=client_id,
         display_name=display_name,

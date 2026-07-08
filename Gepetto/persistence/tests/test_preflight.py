@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Tests for ``cmd_preflight`` (BL-054 B2) — the unattended boot-time automat the
+Tests for ``cmd_preflight`` (BL-054 B2) — the unattended boot-time automaton the
 Workbench launcher runs before any service starts.
 
 Preflight adds no repair logic of its own: it loops ``recover_database`` over
@@ -57,9 +57,6 @@ POLICY = load_resilience_policy().policy
 EXPECTED = 2  # matches _migrations(): 001 + 002
 
 
-# ==========================================================================
-# Fixtures / helpers
-# ==========================================================================
 
 
 def _migrations(tmp_path: Path) -> Path:
@@ -139,9 +136,7 @@ def _ns(dry_run: bool = False) -> argparse.Namespace:
     return argparse.Namespace(dry_run=dry_run)
 
 
-# ==========================================================================
 # Aggregate exit code — the orchestration contract
-# ==========================================================================
 
 
 class TestPreflightAggregate:
@@ -173,9 +168,7 @@ class TestPreflightAggregate:
         assert cmd_preflight(_ns(), specs) == 1
 
 
-# ==========================================================================
 # Policy-fallback gate — refuse to repair without authoritative policy
-# ==========================================================================
 
 
 class TestPreflightPolicyGate:
@@ -214,9 +207,7 @@ class TestPreflightPolicyGate:
         assert cmd_preflight(_ns(dry_run=True), specs) == 0
 
 
-# ==========================================================================
 # Breaker / panic — preflight never resets, a marker halts recovery
-# ==========================================================================
 
 
 class TestPreflightBreaker:
@@ -231,16 +222,14 @@ class TestPreflightBreaker:
 
         assert cmd_preflight(_ns(), specs) == 1
         # The DB was NOT auto-restored while the marker stands, and preflight
-        # did not clear the marker (no reset in the boot automat).
+        # did not clear the marker (no reset in the boot automaton).
         assert (
             _classify_spec(reg).failure_class == "file_header_corruption"
         )
         assert _panic_path(reg).exists()
 
 
-# ==========================================================================
 # Dry-run — preview only, no mutation
-# ==========================================================================
 
 
 class TestPreflightDryRun:
@@ -257,9 +246,7 @@ class TestPreflightDryRun:
         )
 
 
-# ==========================================================================
-# Surface — the boot automat must not expose --reset-breaker
-# ==========================================================================
+# Surface — the boot automaton must not expose --reset-breaker
 
 
 class TestPreflightSurface:

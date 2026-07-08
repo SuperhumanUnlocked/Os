@@ -21,12 +21,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""
-Tests for S5 RunRequest llm_endpoint field.
-
-Lives in EC/workerbee/tests/ because AD-3.8 forbids M2 from importing
-EC.workerbee — even in test code.
-"""
+"""Lives in EC/workerbee/tests/ (not M2): AD-3.8 forbids M2 importing EC.workerbee, even in tests."""
 
 from Gepetto.EC.workerbee.http_adapter import RunRequest
 

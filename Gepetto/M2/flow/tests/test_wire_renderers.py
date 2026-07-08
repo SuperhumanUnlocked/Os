@@ -22,8 +22,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Routed read/poll to WireResult mapping tests."""
-
 from __future__ import annotations
 
 import pytest
@@ -222,13 +220,11 @@ def test_poll_terminal_non_issue_outcomes_preserve_meta_and_reason(
 
 
 def test_poll_rejected_produces_issue_from_reason() -> None:
-    """AP-4 Part A+B: a Hub-rejected poll flows through _issue_for's widened gate
-    -> a structured Issue built from the reason (Hub operator refusal carries no
-    failure_class). Block B: the reason "operator_rejected" projects to the
-    dot-namespaced code approval.rejected + coarse class approval; the raw
-    failure_class ("operator_rejected", from failure_class-or-reason) is
-    preserved on WireResult.failure_class. Reason carried structurally, not in
-    the meta.reason fallback."""
+    """Hub-rejected poll: reason "operator_rejected" projects to code
+    approval.rejected + coarse class approval; the raw failure_class
+    ("operator_rejected", from failure_class-or-reason) is preserved on
+    WireResult.failure_class. Reason carried structurally, not via the
+    meta.reason fallback."""
     routed = RoutedPollResult(outcome="rejected", reason="operator_rejected")
 
     wire = poll_to_wire(routed)
@@ -243,9 +239,9 @@ def test_poll_rejected_produces_issue_from_reason() -> None:
 
 
 def test_read_session_pending_approval_emits_signal() -> None:
-    """AP-4 Part C: the fresh session-pending-approval reason routes to the
-    Signals axis (first Signal producer) -- a continuation signal, not a
-    failure. outcome stays session_required, no issue."""
+    """session-pending-approval reason routes to the Signals axis (a
+    continuation signal, not a failure); outcome stays session_required,
+    no issue."""
     routed = RoutedReadResult(
         outcome="session_required",
         reason="no_active_session_pending_approval",

@@ -22,14 +22,6 @@
 #   - "pip:httpx@0.25.0"
 # ---
 
-"""
-AP-11: Messages Passthrough Tests.
-
-1. forward_to_s2 with messages -> payload uses provided history
-2. forward_to_s2_ollama with messages -> payload uses provided history
-3. forward_to_s5 never receives messages (Worker-Isolation)
-"""
-
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -46,9 +38,7 @@ SAMPLE_HISTORY = [
 ]
 
 
-# =============================================================================
 # forward_to_s2: messages passthrough
-# =============================================================================
 
 
 def test_forward_to_s2_uses_provided_messages():
@@ -72,9 +62,7 @@ def test_forward_to_s2_uses_provided_messages():
     assert len(payload["messages"]) == 3
 
 
-# =============================================================================
 # forward_to_s2_ollama: messages passthrough
-# =============================================================================
 
 
 def test_forward_to_s2_ollama_uses_provided_messages():
@@ -98,9 +86,7 @@ def test_forward_to_s2_ollama_uses_provided_messages():
     assert payload["model"] == "qwen2.5:32b"
 
 
-# =============================================================================
 # Worker-Isolation: S5 never gets messages
-# =============================================================================
 
 
 def test_forward_to_s5_has_no_messages_parameter():

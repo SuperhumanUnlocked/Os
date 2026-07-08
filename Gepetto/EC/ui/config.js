@@ -1,5 +1,3 @@
-// Gepetto/EC/ui/config.js
-// Runtime configuration for Gepetto UI
 // MUST be loaded before any other scripts
 
 window.GEPETTO_CONFIG = {

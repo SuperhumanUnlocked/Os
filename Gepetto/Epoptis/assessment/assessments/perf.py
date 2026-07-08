@@ -43,22 +43,15 @@ from Gepetto.Epoptis.assessment.runner import TraceLogger
 from Gepetto.Epoptis.assessment.tool_schema import format_openai_tools
 
 
-# ────────────────────────────────────────────────────────────
-# SSE Streaming Helpers (ported from bench_single.py)
-# ────────────────────────────────────────────────────────────
-
 def _stream_completion(
     rt_cfg: dict,
     messages: list,
     max_tokens: int,
     tools: list | None = None,
 ) -> dict:
-    """
-    Execute a streaming chat completion and measure timing.
+    """Execute a streaming chat completion and measure timing.
 
-    Returns dict with status, ttft_sse_ms, ttft_text_ms, total_ms,
-    completion_tokens, prompt_tokens, decode_tps, finish_reason,
-    generated_chars, error.
+    Returns: status, ttft_sse_ms, ttft_text_ms, total_ms, completion_tokens, prompt_tokens, decode_tps, finish_reason, generated_chars, error.
     """
     url = f"{rt_cfg['base_url']}/chat/completions"
     payload = {
@@ -118,7 +111,6 @@ def _stream_completion(
                     prompt_tokens = usage.get("prompt_tokens")
                     completion_tokens = usage.get("completion_tokens")
 
-                # Content deltas — track content and reasoning separately
                 choices = chunk.get("choices", [])
                 if not choices:
                     continue
@@ -158,7 +150,6 @@ def _stream_completion(
 
     total_ms = _elapsed_ms(t_start)
 
-    # Fallbacks
     if ttft_sse is None:
         ttft_sse = total_ms
     if ttft_text is None:
@@ -324,7 +315,7 @@ def run_perf_3(rt_cfg: dict, logger: TraceLogger) -> dict:
 # ────────────────────────────────────────────────────────────
 
 def run_perf_5(rt_cfg: dict, logger: TraceLogger) -> dict:
-    tools = format_openai_tools()  # All 5 tools
+    tools = format_openai_tools()
     messages = [
         {"role": "user", "content": "Antworte mit genau einem Wort: Hallo"},
     ]
@@ -360,10 +351,6 @@ def run_perf_5(rt_cfg: dict, logger: TraceLogger) -> dict:
         "tool_count": len(tools),
     }
 
-
-# ────────────────────────────────────────────────────────────
-# Registry
-# ────────────────────────────────────────────────────────────
 
 ASSESSMENTS = {
     "PERF-1": {

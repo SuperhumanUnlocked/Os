@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-099  
+**Last assigned BL-ID:** BL-101  
 
 
 
@@ -92,7 +92,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
-| BL-098 | Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets (measure-first) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
+| BL-100 | Test-quality cleanup (BL-098 finds: no-op tests, redundant markers/lookups, import hygiene) | CROSS | — | REF | LOCAL | S | IDEA | 2026-07-07 |
+| BL-101 | Epoptis assessment code finds (BL-098 AP-6): runner display + latent turn-count NameError + resources padding-comment conflict | EPOPTIS | — | BUG | LOCAL | S | IDEA | 2026-07-07 |
 
 ### Cluster B — UI/UX Polish
 
@@ -643,30 +644,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `persistence/cli.py` — 1237 raw / 851 eff (post-pass; was 1340).
   - `EC/workerbee/worker_loop.py` — 1219 raw / 852 eff (post-pass; was 1258). BL-096 enrichment: heavy in-function step-narration inside the ~350-line loop body — pure navigation removed by the pass; the narration density itself was a symptom of oversize, residual mass is logic.
   - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
-  - `EC/workerbee/tests/test_worker_loop.py` — 1204 raw / 852 eff (29.3%, not in BL-096 scope). Genuinely logic-heavy test file.
-- **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` (1000 raw; test file, was not in BL-096 scope).
+  - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
+  - `EC/ui/js/panels/runtime-launch-panel.js` — 1139 raw / 860 eff (JS; docked from BL-098 AP-8; comment mass ~13% is banners, bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
+  - `EC/ui/js/panels/governance-panel.js` — 1010 raw / 762 eff (JS; docked from BL-098 AP-8; single-flight/reconcile WHY dense). Same UI/S3 caveat.
+- **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` — 1396 raw / 1000 eff (post-BL-098 AP-2 comment pass; still at the ~1000-eff trigger; test file, not in BL-096 scope).
 - **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
 - **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
 - **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
 - **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
-
----
-
-### BL-098 — Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets
-
-**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
-
-- **Genesis (2026-07-06, BL-096 close):** BL-096 covered ALL Gepetto production `.py` (−2.967 lines, 7 batches). Three code populations were never measured:
-  1. **Test files** (~124 files, ~27k eff LOC; only `test_http_adapter.py` was passed). BL-092 Table C showed 41–62% comment ratios in the top test files — same pre-Comment-Rule pattern as prod. Rough reclaim estimate ~3–4k lines.
-  2. **Epoptis** (`Epoptis/assessment/` et al.) — outside every scan scope (`Gepetto/*` only). Evidence of the same habits: 6 of the 13 dead f-strings found by BL-096 AP-8's repo-wide grep sat in Epoptis.
-  3. **UI web assets** (`EC/ui`): ~220 KB JavaScript in 19 files + 4 CSS — never measured (all scans were `.py`-only). NOTE: `runtime-launch-panel.js` (42 KB) and `governance-panel.js` (31 KB) are likely at/over the ~1000-line refactor trigger — the over-1000 question was also only ever asked for Python. S3 is v0.12.0 Active with zero tests (accepted BL-092 finding), so UI edits carry more risk than prod-Python did.
-- **Goal:** measure-first (AP-1: three scans analog BL-092 Tables A/B/C — tests, Epoptis, UI JS/CSS with a JS-aware comment counter), then batches per the proven pattern. The complete ruleset exists: BL-096's 10 standing rules (banner threshold, three-part verification with a JS-AST equivalent for UI, string-literal fence, test-docstring rule = scenario-as-spec KEEP, `__main__` untouched, semantic field-group labels exempt, two-phase HARD-STOP orders, resumable at file boundaries, executor never commits, inventory counting method). A cold-start chat needs the BL-096 close report (git history) + this card, nothing else.
-- **UI-specific fences (extra):** behavior-neutrality oracle for JS — no Python `ast.parse`; use an equivalent (e.g. AST-compare via a JS parser, or minified-output byte-compare) and define it in AP-1 BEFORE any UI edit. Zero test coverage on S3 → UI batches need a manual smoke checklist (panel loads, governance tab, runtime launch) as their gate substitute.
-- **Not in scope:** PS1 launchers, YAML, workspace docs (own hygiene rules); knowledge/`Z_Archiv` trees.
-- **Priority:** behind BL-093 and BL-095. Comment Rule prevents regrowth — this is a finite legacy stock, no interest accrues. Ideal executor-idle filler, like BL-096 was.
-- **Triangle-Pflicht:** NO for measurement + test/Epoptis batches (proven mechanical pattern); UI batches — operator call after AP-1 defines the JS oracle.
-- **Why IDEA:** needs the three measurement scans + the JS-oracle definition before batches are plannable. Justification Gate at pull time.
-- **Cross-link:** BL-096 (pattern + standing rules, git history); BL-092 (Table C test ratios, accepted UI zero-test finding); BL-097 (any UI over-1000 findings from AP-1 dock there, not here).
 
 ---
 
@@ -683,4 +668,35 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Where to look (preliminary, needs IST):** `file_service/write_executor.py` (the `abs_target.exists()==False` → `write_file` recreate path); the edit-vs-write op distinction in `file_ops`; pre-hash handling.
 - **Cross-link:** **BL-095** §7 (genesis); **BL-084** (shares the write-family existence-precondition axis — decide edit-on-absent and move-overwrite coherently; don't let the two policies drift).
 - **Why IDEA:** A/B/C is a genuine semantic decision needing IST + Triangle.
+
+---
+
+### BL-100 — Test-quality cleanup (BL-098 finds)
+
+**Type:** `REF` | **Module:** `CROSS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-098 AP-3 + AP-4 + AP-5a Phase-A, 2026-07-07):** test-quality finds surfaced during the M2 (AP-3), persistence/router (AP-4), and MK/workerbee (AP-5a) comment-mass audits. The comment-only APs could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commits. Home for all BL-098 test-quality finds across clusters.
+- **Finds:**
+  - **(a) no-op / weak tests** — `M2/tests/test_dynamic_endpoint.py::TestGetSparkHost`: `test_no_env_no_config_returns_none` sets up a mock then `pass` (asserts nothing); `test_env_empty_string_skipped` only asserts `result != ""`. False-green risk. A real fix needs `_get_spark_host` ENV-isolation + proper assertions and may change the collected count — which is why it was not a trivial inline fix.
+  - **(b) redundant double kwarg-lookup** — `M2/tests/test_execution_router.py` L350/L371: `call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")` — works, low-value duplication.
+  - **(c) non-package import** — `M2/identity/tests/test_session_manager.py`: `from session_manager import …` via `sys.path.insert` vs the repo-standard `Gepetto.M2.…` package path. Tests pass; imports are the hard-fence, so untouched in the comment AP.
+  - **(d) redundant async markers** — `EC/router/tests/test_bootstrap.py`: explicit `@pytest.mark.asyncio` markers are redundant (`pytest.ini` sets `asyncio_mode = auto`). Markers are code (hard-fence), so backlogged rather than stripped in the comment AP.
+  - **(e) magic-number assertion** — `EC/workerbee/tests/test_worker_loop.py` L791 (`test_202_poll_persistent_500_fails_fast`): hard-codes `call_count == 3` instead of `WRITE_POLL_MAX_SERVER_ERRORS` (the sibling test uses the constant) — divergence risk if the constant changes. Assertion = hard-fence, so backlogged.
+  - **(f) stray import** — `MK/governance/tests/test_authz_manifest.py` L49: `import sqlite3` sits after the grouped imports. Imports = hard-fence, so backlogged.
+- **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
+- **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
+
+---
+
+### BL-101 — Epoptis assessment code finds (BL-098 AP-6)
+
+**Type:** `BUG` | **Module:** `EPOPTIS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-098 AP-6 Phase-A, 2026-07-07):** three code finds surfaced during the Epoptis comment-mass audit; the comment-only AP could not fix them (AST-changing, or needs verification), so they were backlogged here. (BL-096's flagged dead f-strings were NOT found in Epoptis — already clean or false-positive.)
+- **Finds:**
+  - **(a) dead ellipsis in preview** — `Gepetto/Epoptis/assessment/runner.py` L461-465: `preview += "..."` then `print(…{preview[:80]})` truncates before the appended ellipsis (~pos 203), so it never renders. Ambiguous fix (intent = show truncation ⇒ the slice is the real bug). Cosmetic.
+  - **(b) latent NameError** — `runner.py` L506: `"total_turns": turn if termination else max_turns` — `turn` is the loop variable, undefined if `max_turns == 0` (loop never runs). Config-guarded today (default >0), so latent not live. Decide the intended value when 0 turns ran.
+  - **(c) padding-block comment conflict** — `resources.py` L195 vs L211: two comments disagree on `_PADDING_BLOCK` size (~80 vs ≈109 tokens/block); one is stale. Needs the actual measured token size to correct — not fixable blind.
+- **Why IDEA:** (a)/(b) need a small semantic decision (display intent / total_turns-on-zero); (c) needs an empirical token measurement. None burns.
+- **Cross-link:** **BL-052** (Phase 4.1.1 reactivation reworks the Epoptis Assessment Center; may absorb these if it runs first); **BL-001** (Epoptis Observer — the future subsystem, not these current-assessment bugs).
 

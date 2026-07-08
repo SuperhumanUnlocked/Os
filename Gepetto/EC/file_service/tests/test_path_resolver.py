@@ -41,15 +41,12 @@ from Gepetto.EC.file_service.path_resolver import (
 
 @pytest.fixture
 def client_root(tmp_path):
-    """A real client root directory under tmp_path."""
     root = tmp_path / "client_root"
     root.mkdir()
     return root
 
 
-# ----------------------------------------------------------------------------
 # Happy path + stable relative output
-# ----------------------------------------------------------------------------
 
 def test_relative_inside_root_resolves(client_root):
     (client_root / "workspace").mkdir()
@@ -99,9 +96,7 @@ def test_absolute_input_inside_root_resolves(client_root):
     assert result.relative == "f.txt"
 
 
-# ----------------------------------------------------------------------------
 # Containment denials -> outside_client_root
-# ----------------------------------------------------------------------------
 
 def test_relative_traversal_escapes(client_root):
     result = resolve(client_root, "../../etc/passwd")
@@ -134,9 +129,7 @@ def test_outside_error_carries_resolved_path(client_root, tmp_path):
     assert result.resolved == outside.resolve()
 
 
-# ----------------------------------------------------------------------------
 # Symlink escape -- the technical crux
-# ----------------------------------------------------------------------------
 
 def _symlink_or_skip(link: Path, target: Path):
     try:
@@ -174,9 +167,7 @@ def test_symlink_escape_existing_target(client_root, tmp_path):
     assert result.code == "outside_client_root"
 
 
-# ----------------------------------------------------------------------------
 # Windows drive / UNC mismatch
-# ----------------------------------------------------------------------------
 
 def test_drive_mismatch_denies(client_root):
     if sys.platform != "win32":
@@ -191,9 +182,7 @@ def test_drive_mismatch_denies(client_root):
     assert result.code == "outside_client_root"
 
 
-# ----------------------------------------------------------------------------
 # Root validity -> root_missing / root_not_directory (active deny)
-# ----------------------------------------------------------------------------
 
 def test_missing_root_denies(tmp_path):
     missing = tmp_path / "no_such_root"
@@ -218,9 +207,7 @@ def test_root_is_file_denies(tmp_path):
     assert result.code == "root_not_directory"
 
 
-# ----------------------------------------------------------------------------
 # Invalid path syntax -> invalid_path
-# ----------------------------------------------------------------------------
 
 def test_null_byte_path_is_invalid(client_root):
     result = resolve(client_root, "bad\x00name.txt")
@@ -228,9 +215,7 @@ def test_null_byte_path_is_invalid(client_root):
     assert result.code == "invalid_path"
 
 
-# ----------------------------------------------------------------------------
 # Provenance + immutability
-# ----------------------------------------------------------------------------
 
 def test_resolved_client_root_is_the_resolved_root(client_root):
     result = resolve(client_root, "x.txt")
@@ -252,9 +237,7 @@ def test_resolution_error_is_frozen():
         err.code = "outside_client_root"  # type: ignore[misc]
 
 
-# ----------------------------------------------------------------------------
 # Observability events (NEEDS-EPOPTIS-CONTRACT)
-# ----------------------------------------------------------------------------
 
 def test_escape_emits_boundary_event(client_root, caplog):
     with caplog.at_level(logging.WARNING):

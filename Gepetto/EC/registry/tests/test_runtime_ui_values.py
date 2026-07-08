@@ -76,9 +76,7 @@ def _seed(store, **overrides) -> str:
     return pid
 
 
-# =====================================================================
 # update_runtime_ui_values — happy path + allow-list
-# =====================================================================
 
 class TestUpdateRuntimeUiValues:
 
@@ -178,7 +176,6 @@ class TestDtypeAllowedValidation:
     def test_dtype_none_allowed(self, store):
         """Setting kv_cache_dtype_ui_value to None bypasses the check."""
         pid = _seed(store)
-        # Build a row with a value first
         store.update_runtime_ui_values(pid, kv_cache_dtype_ui_value="auto")
         # Then unset; None is allowed (means "no UI choice yet").
         store.update_runtime_ui_values(pid, kv_cache_dtype_ui_value=None)
@@ -216,9 +213,7 @@ class TestWorkerContextCapValidation:
         assert store.get_instance(pid).worker_context_ui_value is None
 
 
-# =====================================================================
 # update_runtime_bounds — surface isolation
-# =====================================================================
 
 class TestUpdateRuntimeBounds:
 
@@ -269,19 +264,15 @@ class TestUpdateRuntimeBounds:
             store.update_runtime_bounds(pid, bogus=1)
 
 
-# =====================================================================
 # Surface isolation: UI-values vs Bounds vs Lifecycle
-# =====================================================================
 
 class TestSurfaceIsolation:
 
     def test_ui_values_does_not_touch_bounds(self, store):
         pid = _seed(store)
-        # Capture bounds BEFORE
         before = store.get_instance(pid)
         store.update_runtime_ui_values(pid, kv_cache_budget_ui_value=0.7)
         after = store.get_instance(pid)
-        # Bounds untouched
         assert before.context_max_technical == after.context_max_technical
         assert before.context_ui_max == after.context_ui_max
         assert before.kv_cache_budget_max_technical == after.kv_cache_budget_max_technical
@@ -298,12 +289,10 @@ class TestSurfaceIsolation:
 
     def test_bounds_does_not_touch_ui_values(self, store):
         pid = _seed(store)
-        # Seed a UI-value first
         store.update_runtime_ui_values(
             pid, kv_cache_budget_ui_value=0.7, max_context_ui_value=16384,
         )
         before = store.get_instance(pid)
-        # Now tighten the bounds
         store.update_runtime_bounds(pid, context_ui_max=8192)
         after = store.get_instance(pid)
         # UI-values not touched (even though they may now exceed the new max

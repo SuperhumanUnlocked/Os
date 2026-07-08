@@ -27,7 +27,7 @@ DependsOn: []
 // - Messages passthrough with truncateHistory() (50 msgs / 100k chars)
 // - History-Sanitization: only {role, content} — no UI artifacts, no telemetry
 // - Worker-Isolation: messages[] NOT sent to S5
-// - Content-Typ: WorkerResult final_answer always String() (Gemini Leitplanke)
+// - Content-type: WorkerResult final_answer always String() (Gemini guardrail)
 //
 // STATUS LANES:
 // Two parallel status lanes, consumed independently:
@@ -86,7 +86,6 @@ class ChatView {
     this.boundKeyHandler = null;
     this.boundStatusClickHandler = null;
 
-    // Status polling
     this.pollInterval = null;
     this.lastStatus = null;
     // Per-client active profiles (ClientRuntimeStatusDTO.active_profiles).
@@ -99,9 +98,7 @@ class ChatView {
     this.loadingTimerInterval = null;
   }
 
-  // ==========================================================================
   // Lifecycle
-  // ==========================================================================
 
   /**
    * Initialize view (called once)
@@ -116,7 +113,6 @@ class ChatView {
    * DOM is ready at this point
    */
   activate() {
-    // Bind handlers
     this.boundSendHandler = this.handleSend.bind(this);
     this.boundKeyHandler = this.handleKeydown.bind(this);
     this.boundStatusClickHandler = this.handleStatusClick.bind(this);
@@ -147,7 +143,6 @@ class ChatView {
     // Stop polling FIRST (safe stop)
     this.stopStatusPolling();
 
-    // Remove listeners
     const sendBtn = document.getElementById('chat-send');
     const input = document.getElementById('chat-input');
     const statusText = document.getElementById('chat-status-text');
@@ -167,9 +162,7 @@ class ChatView {
     this.boundStatusClickHandler = null;
   }
 
-  // ==========================================================================
   // Status Polling
-  // ==========================================================================
 
   /**
    * Start status polling (2s interval)
@@ -178,10 +171,8 @@ class ChatView {
     // Safety: stop any existing interval first
     this.stopStatusPolling();
 
-    // Initial poll
     this.pollStatus();
 
-    // Start interval
     this.pollInterval = setInterval(() => this.pollStatus(), 2000);
   }
 
@@ -283,13 +274,8 @@ class ChatView {
     }
   }
 
-  // ==========================================================================
   // Event Handlers
-  // ==========================================================================
 
-  /**
-   * Handle click on status text - navigate to RuntimeLaunch if clickable
-   */
   handleStatusClick() {
     const text = document.getElementById('chat-status-text');
     if (text && text.classList.contains('clickable')) {
@@ -297,9 +283,6 @@ class ChatView {
     }
   }
 
-  /**
-   * Handle Enter key in textarea
-   */
   handleKeydown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
@@ -406,12 +389,10 @@ class ChatView {
       return;
     }
 
-    // Disable input
     this.isLoading = true;
     input.disabled = true;
     sendBtn.disabled = true;
 
-    // Add user message to state + DOM
     this.panel.addMessage('user', message);
     this.appendMessageBubble('user', message);
 
@@ -463,7 +444,7 @@ class ChatView {
 
   /**
    * Handle S2 chat response (through M2 forward).
-   * Content always String() (Gemini Leitplanke).
+   * Content always String() (Gemini guardrail).
    * @param {object} response - S2 chat response
    */
   handleChatResponse(response) {
@@ -473,16 +454,14 @@ class ChatView {
     }
 
     const telemetry = this.formatTelemetry(response);
-    // Content-Typ Leitplanke: always String (Gemini Review)
+    // Content-type guardrail: always String (Gemini review)
     const content = String(response.content || response.final_answer || '(empty response)');
     // Store only {role, content} — telemetry is ephemeral (History-Sanitization)
     this.panel.addMessage('assistant', content);
     this.appendMessageBubble('assistant', content, { telemetry });
   }
 
-  // ==========================================================================
   // History Management
-  // ==========================================================================
 
   /**
    * Truncate conversation history for messages passthrough.
@@ -496,12 +475,10 @@ class ChatView {
     let messages = (state.messages || [])
       .map(m => ({ role: String(m.role), content: String(m.content) }));
 
-    // Cap at 50 messages
     if (messages.length > 50) {
       messages = messages.slice(-50);
     }
 
-    // Cap at 100k chars total
     let totalChars = messages.reduce((sum, m) => sum + (m.content?.length || 0), 0);
     while (totalChars > 100000 && messages.length > 1) {
       totalChars -= messages[0].content?.length || 0;
@@ -511,9 +488,7 @@ class ChatView {
     return messages;
   }
 
-  // ==========================================================================
   // Utilities
-  // ==========================================================================
 
   /**
    * Format telemetry for display (ephemeral, not stored)
@@ -521,7 +496,6 @@ class ChatView {
    * @returns {object} { time, tokens, model }
    */
   formatTelemetry(data) {
-    // --- Timing ---
     let timeStr = '\u2014';
     if (data.timing?.latency_ms) {
       const secs = (data.timing.latency_ms / 1000).toFixed(1);
@@ -531,7 +505,7 @@ class ChatView {
       }
     }
 
-    // --- Tokens (tolerant: total_tokens || total) ---
+    // Tokens (tolerant: total_tokens || total)
     let tokenStr = '\u2014';
     const total = data.tokens?.total_tokens ?? data.tokens?.total ?? null;
     if (total !== null && total > 0) {
@@ -544,7 +518,6 @@ class ChatView {
       }
     }
 
-    // --- Model ---
     const modelId = data.engine_used || data.engine || data.model || '\u2014';
 
     return { time: timeStr, tokens: tokenStr, model: modelId };
@@ -582,7 +555,6 @@ class ChatView {
       return { think: match[1].trim(), rest: match[2].trim() };
     }
 
-    // No think block found
     return { think: null, rest: content };
   }
 
@@ -598,6 +570,5 @@ class ChatView {
   }
 }
 
-// Mix in renderer and worker methods
 Object.assign(ChatView.prototype, ChatViewRenderer);
 Object.assign(ChatView.prototype, ChatViewWorker);

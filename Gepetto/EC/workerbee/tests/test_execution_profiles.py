@@ -21,14 +21,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""
-Tests for Execution Profiles
-
-Coverage:
-  - Execution Profile loads from YAML — all fields populated
-  - Missing execution profile → preflight error (profile_not_found)
-  - Validation errors, frozen immutability, default YAML path
-"""
+"""Execution profiles: YAML load, missing profile → preflight error (profile_not_found), validation, frozen, default path."""
 
 from pathlib import Path
 
@@ -42,17 +35,13 @@ from Gepetto.EC.workerbee.execution_profiles import (
 )
 
 
-# Path to the bundled YAML
 BUNDLED_YAML = Path(__file__).parent.parent / "profiles" / "execution_profiles.yaml"
 
 
-# ============================================================================
 # Test #11: Execution Profile loads from YAML
-# ============================================================================
 
 
 class TestLoadProfiles:
-    """Profiles load correctly from bundled YAML."""
 
     def test_bundled_yaml_exists(self):
         assert BUNDLED_YAML.exists(), f"Bundled YAML missing: {BUNDLED_YAML}"
@@ -100,9 +89,7 @@ class TestLoadProfiles:
         assert len(profiles) >= 1
 
 
-# ============================================================================
 # Test #12: Missing execution profile → profile_not_found
-# ============================================================================
 
 
 class TestMissingProfile:
@@ -129,13 +116,10 @@ class TestMissingProfile:
         assert p.parser == "hermes"
 
 
-# ============================================================================
 # Validation errors
-# ============================================================================
 
 
 class TestValidation:
-    """Malformed YAML produces clear errors."""
 
     def test_missing_file(self, tmp_path):
         with pytest.raises(FileNotFoundError):
@@ -169,13 +153,10 @@ class TestValidation:
             load_execution_profiles(bad)
 
 
-# ============================================================================
 # Frozen immutability
-# ============================================================================
 
 
 class TestFrozen:
-    """ExecutionProfile is frozen."""
 
     def test_immutable(self):
         profiles = load_execution_profiles(BUNDLED_YAML)

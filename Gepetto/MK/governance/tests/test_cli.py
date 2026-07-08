@@ -128,7 +128,7 @@ class _BootstrapCliBase:
 
 
 class TestFormattingHelpers:
-    """Unit tests for the formatting helpers, exercised without DB."""
+    """Formatting helpers — exercised without a DB."""
 
     @pytest.mark.parametrize(
         "value,expected",
@@ -155,9 +155,9 @@ class TestFormattingHelpers:
 # ==========================================================================
 # TestClientShow
 # ==========================================================================
-# BL-088: TestClientList (7-slot roster listing) deleted with the seed cut —
-# the roster it enumerated no longer comes from the seed. `client show` stays
-# covered below on a bootstrap-only DB (internal_0 + provisioned external_1).
+# BL-088: roster no longer comes from the seed, so client-list coverage is
+# gone; `client show` runs on a bootstrap-only DB (internal_0 + provisioned
+# external_1).
 
 
 class TestClientShow(_BootstrapCliBase):
@@ -202,7 +202,6 @@ class TestClientSetName(_BootstrapCliBase):
         assert client.display_name == "Claude"
 
     def test_set_name_clear(self, invoke, store, tooling):
-        # Populate first
         tooling.set_display_name("external_1", "Claude", actor="seed")
         rc, _, _ = invoke(["client", "set-name", "external_1", "--clear"])
         assert rc == 0
@@ -413,7 +412,6 @@ class TestClientSetAuthz(_BootstrapCliBase):
 class TestClientClear(_BootstrapCliBase):
 
     def test_clear_resets_occupant_data(self, invoke, store, tooling):
-        # Populate external_1 first
         tooling.set_display_name("external_1", "Claude", actor="seed")
         tooling.set_approval(
             "external_1", read=True, write=True, actor="seed"

@@ -23,8 +23,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_write."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -51,7 +49,6 @@ from Gepetto.M2.flow import operation_router as op_router
 
 
 def _make_decision(status: str, **overrides: Any) -> AccessDecision:
-    """Build an AccessDecision with sane defaults plus overrides."""
     defaults: dict[str, Any] = {
         "status": status,
         "client_id": "c1",
@@ -95,13 +92,10 @@ def _make_router(
     hash_value: str = "sha256:deadbeef",
     resolve_error: PathResolutionError | None = None,
 ) -> tuple[op_router.OperationRouter, MagicMock, MagicMock, MagicMock]:
-    """Build a router with mocked dependencies.
+    """Returns (router, access_service, file_ops, confirmation_hub).
 
-    Returns (router, access_service, file_ops, confirmation_hub).
-
-    file_ops_returns/file_ops_raises: per-method dict keyed by method name
-    (write_file/append_file/delete_file). Default returns: dicts with
-    status=success. Default raises: none.
+    file_ops_returns/raises: per-method dict keyed by method name; default
+    returns status=success, no raises.
     """
     access_service = MagicMock()
     file_ops = MagicMock()
@@ -114,7 +108,6 @@ def _make_router(
             decision if decision is not None else _make_decision("allow")
         )
 
-    # Configure write/append/delete defaults.
     defaults = {
         "write_file": {"status": "success", "path": "x", "bytes_written": 10},
         "append_file": {"status": "success", "path": "x", "bytes_written": 5},
@@ -129,12 +122,9 @@ def _make_router(
         else:
             method.return_value = default_return
 
-    # Configure the (patched) PathResolver + calculate_file_hash for pending.
-    # The router calls op_router.resolve_path(root, path) at dispatch entry and
-    # consumes the result: a ResolvedPath whose .absolute carries the
-    # exists/is_dir knobs, or a PathResolutionError (boundary race) when
-    # resolve_error is set. file_ops is stateless and no longer
-    # owns path validation.
+    # Router consumes op_router.resolve_path -> ResolvedPath (.absolute carries
+    # the exists/is_dir knobs), or a PathResolutionError (boundary race) when
+    # resolve_error is set.
     target_mock = MagicMock()
     target_mock.exists.return_value = target_exists
     target_mock.is_dir.return_value = target_is_dir
@@ -150,18 +140,14 @@ def _make_router(
     else:
         file_ops.calculate_file_hash.return_value = hash_value
 
-    # Configure hub.
     if hub_raises is not None:
         confirmation_hub.create_request.side_effect = hub_raises
     else:
         confirmation_hub.create_request.return_value = hub_request_id
 
-    # WriteExecutor (alpha: explicit 4th dependency). The auto path calls
-    # execute_from_content; default to a success core result carrying the
-    # canonical rel path. Tests override return_value to drive the reason_code
-    # error-mapping branches. Both byte fields are present so the success
-    # default satisfies write/append (bytes_written) and delete (bytes_deleted)
-    # reshaping without per-test setup.
+    # Success default carries both bytes_written and bytes_deleted so
+    # write/append and delete reshape without per-test setup. Tests override
+    # return_value to drive the reason_code error-mapping branches.
     write_executor = MagicMock()
     write_executor.execute_from_content.return_value = {
         "status": "success",

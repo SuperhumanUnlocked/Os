@@ -17,9 +17,7 @@
 
 from pathlib import Path
 
-# ============================================================================
 # Layer 1: Device Profiles
-# ============================================================================
 # Each device defines its network address, available runtimes with ports,
 # and the local Access Service URL for tool-call execution.
 #
@@ -28,7 +26,6 @@ from pathlib import Path
 #   api_format  — "openai" (all current runtimes speak this)
 #   fc_parser   — vLLM tool-call parser (hermes, qwen3_xml, mistral, None)
 #   fc_flags    — vLLM server flags needed for FC (logged in traces)
-# ============================================================================
 
 DEVICES = {
     "spark": {
@@ -82,9 +79,7 @@ DEVICES = {
 }
 
 
-# ============================================================================
 # Layer 2: Assessment Parameters
-# ============================================================================
 
 # --- Multi-Turn Loop ---
 MAX_TURNS = 10          # Safety net against infinite loops
@@ -113,28 +108,13 @@ SUMMARIES_DIR = ASSESSMENT_DIR / "summaries"
 PROMPTS_DIR = ASSESSMENT_DIR / "prompts"
 
 
-# ============================================================================
-# Helper: Resolve Runtime Config
-# ============================================================================
-
 def get_runtime_config(device: str, runtime: str, model: str) -> dict:
     """
     Build a complete runtime config dict from device profile + CLI args.
 
-    Returns:
-        {
-            "device": "proart",
-            "runtime": "vllm",
-            "model_id": "RedHatAI/Qwen3-14B-NVFP4",
-            "base_url": "http://localhost:8001/v1",
-            "api_format": "openai",
-            "fc_parser": "qwen3_xml",
-            "fc_flags": [...],
-            "access_service": "http://127.0.0.1:8100",
-        }
-
-    Raises:
-        ValueError: If device or runtime is unknown.
+    Returns dict: device / runtime / model_id / base_url / api_format /
+    fc_parser / fc_flags / access_service.
+    Raises ValueError: unknown device or runtime.
     """
     if device not in DEVICES:
         raise ValueError(
@@ -154,7 +134,7 @@ def get_runtime_config(device: str, runtime: str, model: str) -> dict:
     host = dev["host"]
     port = rt["port"]
 
-    # Ollama uses /v1 path for OpenAI-compat endpoint
+    # All runtimes use the /v1 OpenAI-compat path
     base_url = f"http://{host}:{port}/v1"
 
     return {

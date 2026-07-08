@@ -72,10 +72,8 @@ def seed_ip_bindings(governance_db, mapping) -> None:
     (previously service.yaml ``ip_client_binding`` did this). Writes via the
     real ``GovernanceTooling.replace_active_client_bindings`` (delete+insert).
 
-    Args:
-        governance_db: Path to the ephemeral governance.db.
-        mapping: ``dict[client_id, list[ip_or_cidr]]`` — each client's active
-                 bindings are replaced with those ip_allowlist values.
+    ``mapping`` is ``dict[client_id, list[ip_or_cidr]]`` — each client's active
+    bindings are replaced with those ip_allowlist values.
     """
     from Gepetto.MK.governance.identity import BindingKind, BindingSpec
     from Gepetto.MK.governance.tooling import GovernanceTooling

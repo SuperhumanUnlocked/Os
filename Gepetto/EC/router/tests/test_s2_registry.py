@@ -24,19 +24,10 @@
 # ---
 
 """
-Tests for S2 Registry Integration.
-
-Key verifications:
-  - load_from_registry builds correct RuntimesConfig from Registry DB
-  - Heavy profiles have correct fields (id, runtime, display, endpoint, etc.)
-  - Ollama models extracted from Registry (runtime=="ollama")
-  - SparkConfig built from runtime.json dict
-  - GEPETTO_SPARK_HOST override applies to spark host, ollama, and heavy endpoints
-  - Capabilities JSON parsed to CapabilitiesConfig
-  - Warmup config from Registry instance fields
-  - Empty registry → empty profiles (no crash)
-  - Status write-back: fire-and-forget, never raises
-  - set_runtimes_config singleton behavior
+S2 Registry integration: load_from_registry construction, GEPETTO_SPARK_HOST
+override (applies to spark host, ollama, and heavy endpoints), capabilities and
+warmup parsing, empty-registry no-crash, and fire-and-forget status write-back
+(never raises).
 """
 
 import pytest
@@ -524,7 +515,6 @@ class TestStatusWriteBack:
             registry_store=store,
             lifecycle_store=None,
         )
-        # Capture pre-state, attempt write, verify no change.
         pre = store.get_instance("vllm-qwen32b-fp4").runtime_status
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         post = store.get_instance("vllm-qwen32b-fp4").runtime_status
@@ -567,13 +557,11 @@ class TestStatusWriteBack:
         not a backend or S2-manager concern.
         """
         mgr = self._make_manager(store)
-        # Load profile A
         mgr._registry_write_status("vllm-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("vllm-qwen32b-fp4", "RUNNING")
         # Load profile B — second active is allowed.
         mgr._registry_write_status("trt-qwen32b-fp4", "LOADING")
         mgr._registry_write_status("trt-qwen32b-fp4", "RUNNING")
-        # Both stay RUNNING.
         inst_a = store.get_instance("vllm-qwen32b-fp4")
         inst_b = store.get_instance("trt-qwen32b-fp4")
         assert inst_a.runtime_status == "RUNNING"

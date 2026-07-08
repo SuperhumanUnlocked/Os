@@ -62,7 +62,6 @@ from Gepetto.EC.file_service.pending_maintenance import (
 
 def _build_service(temp_workspace, *,
                    run_startup_maintenance: bool = False) -> AccessService:
-    """Construct an AccessService against the shared temp_workspace fixture."""
     return AccessService(
         str(temp_workspace["config_dir"]),
         mk_db_path=str(temp_workspace["governance_db"]),
@@ -73,7 +72,6 @@ def _build_service(temp_workspace, *,
 def _insert_pending(svc: AccessService, request_id: str, *,
                     status: str, resolved_at: datetime | None,
                     payload_hash: str | None = "sha256:dead") -> None:
-    """Insert a row directly into pending_writes for test setup."""
     now = datetime.now(timezone.utc).isoformat()
     expires_at = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
     conn = sqlite3.connect(svc.db_file)
@@ -99,7 +97,6 @@ def _insert_pending(svc: AccessService, request_id: str, *,
 
 def _write_payload(svc: AccessService, request_id: str,
                    *, age_seconds: float = 0.0) -> Path:
-    """Create a payload file and optionally backdate its mtime."""
     payload_file = svc.confirmation_hub.payload_dir / f"{request_id}.txt"
     payload_file.write_text("dummy", encoding="utf-8")
     if age_seconds > 0:
@@ -107,10 +104,6 @@ def _write_payload(svc: AccessService, request_id: str,
         os.utime(payload_file, (backdate, backdate))
     return payload_file
 
-
-# ============================================================================
-# Stale-approved reconciliation
-# ============================================================================
 
 def test_reconcile_stale_approved_transitions_old_record(temp_workspace):
     """Approved record older than grace window transitions to 'failed'."""
@@ -129,8 +122,6 @@ def test_reconcile_stale_approved_transitions_old_record(temp_workspace):
     rj = json.loads(record.result_json)
     assert "execution interrupted by service restart" in rj["error"]
     assert "failed_at" in rj
-
-    # Payload file cleaned up
     assert not payload.exists()
 
 
@@ -147,7 +138,6 @@ def test_reconcile_stale_approved_preserves_fresh_record(temp_workspace):
 
     record = svc.confirmation_hub.store.get("req_fresh01")
     assert record.status == "approved"
-    # Payload preserved
     assert payload.exists()
 
 
@@ -222,10 +212,6 @@ def test_default_grace_constant_is_300(temp_workspace):
     assert DEFAULT_STALE_APPROVED_GRACE_SECONDS == 300
 
 
-# ============================================================================
-# Orphan payload sweep
-# ============================================================================
-
 def test_orphan_payload_sweep_deletes_old_orphan(temp_workspace):
     """Payload file with no DB row, older than grace, gets deleted."""
     svc = _build_service(temp_workspace)
@@ -277,16 +263,8 @@ def test_orphan_payload_sweep_skips_non_txt_files(temp_workspace):
     assert weird.exists()
 
 
-# ============================================================================
-# Integration: run_startup_maintenance flag wiring
-# ============================================================================
-
 def test_startup_maintenance_default_is_off(temp_workspace):
-    """Default AccessService() does NOT run maintenance.
-
-    Insert a stale-approved record via a first service (default flag),
-    verify after construction it stays 'approved'.
-    """
+    """Default AccessService() does NOT run maintenance: a stale-approved record stays 'approved'."""
     svc = _build_service(temp_workspace)
     old_resolved = datetime.now(timezone.utc) - timedelta(seconds=600)
     _insert_pending(svc, "req_default01", status="approved",
@@ -307,7 +285,6 @@ def test_startup_maintenance_true_runs_both_passes(temp_workspace):
                     resolved_at=old_resolved)
     orphan = _write_payload(svc_setup, "req_orphan99", age_seconds=4000)
 
-    # Second service with maintenance ON
     svc_on = _build_service(temp_workspace, run_startup_maintenance=True)
 
     # Reconciliation happened

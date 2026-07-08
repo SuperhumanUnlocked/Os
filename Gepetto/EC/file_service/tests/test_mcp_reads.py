@@ -69,7 +69,6 @@ class TestMCPReads:
 
         result = mcp_adapter.handle_read_preview("test.txt", lines=2)
 
-        # Check required fields
         assert 'status' in result
         assert 'path' in result
         assert 'content' in result
@@ -82,7 +81,7 @@ class TestMCPReads:
         assert not result['path'].startswith('C:')
 
     def test_list_files_include_size(self, mcp_adapter, temp_workspace):
-        """access_list returns size for each file entry."""
+        """Size present on each file entry."""
         create_session(mcp_adapter)
 
         result = mcp_adapter.handle_list(".")

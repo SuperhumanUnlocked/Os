@@ -30,8 +30,6 @@
 #   - "pip:pytest@>=8.0"
 # ---
 
-"""DTO discipline hook for UI-facing endpoints (BL-05Y AP-4)."""
-
 from __future__ import annotations
 
 import ast
@@ -53,7 +51,7 @@ ALLOWED_DTO_PREFIXES = (
 
 
 # =============================================================================
-# Allowlist — 28 Class-A endpoints
+# Allowlist — 27 Class-A endpoints
 # =============================================================================
 #
 # Keys are namespaced "{service}.{module} {METHOD} {path}" to keep them
@@ -341,7 +339,6 @@ def _parse_file(abs_path: str) -> Tuple[ast.Module, tuple]:
     """Parse a file once. Returns AST and frozen import-map items."""
     source = Path(abs_path).read_text(encoding="utf-8")
     tree = ast.parse(source)
-    # derive file_module from abs_path relative to REPO_ROOT
     rel = Path(abs_path).resolve().relative_to(REPO_ROOT)
     file_module = _file_to_module(str(rel).replace("\\", "/"))
     import_map = _build_import_map(tree, file_module)
@@ -461,7 +458,6 @@ def test_dto_discipline(endpoint: str) -> None:
         f"  expected method:  {spec['method']}"
     )
 
-    # Resolve symbol
     symbol_name, resolved_module = _resolve_symbol(response_model_node, import_map)
 
     # Assertion 3 — symbol name matches expected

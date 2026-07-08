@@ -6,7 +6,6 @@
 # DependsOn: Epoptis.Assessment.config, Epoptis.Assessment.runner
 # ============================================================================
 # INFRA Assessments — Infrastructure Validation
-# ============================================================================
 # These tests verify that the LLM runtime and Access Service are
 # operational BEFORE running capability tests (FC, CHAT, PERF).
 # They do NOT use the multi-turn loop — they are direct HTTP checks.
@@ -15,7 +14,6 @@
 # INFRA-2: Model discovery (expected model_id found in /v1/models)
 # INFRA-3: Simple completion (non-FC chat request, content check)
 # INFRA-4: Access Service operational (health + list + repo structure)
-# ============================================================================
 
 import json
 import httpx
@@ -28,12 +26,9 @@ from Gepetto.Epoptis.assessment.config import (
 from Gepetto.Epoptis.assessment.runner import call_llm, TraceLogger
 
 
-# ────────────────────────────────────────────────────────────
 # INFRA-1: LLM Endpoint Reachable
-# ────────────────────────────────────────────────────────────
 # Pass: HTTP 200 + JSON response with "data" array
 # Fail: Timeout, connection refused, non-200, malformed JSON
-# ────────────────────────────────────────────────────────────
 
 def run_infra_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     url = f"{rt_cfg['base_url']}/models"
@@ -75,12 +70,9 @@ def run_infra_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # INFRA-2: Model Discovery
-# ────────────────────────────────────────────────────────────
 # Pass: model_id from rt_cfg found in models list
 # Fail: model_id not found (lists what IS loaded for debugging)
-# ────────────────────────────────────────────────────────────
 
 def run_infra_2(rt_cfg: dict, logger: TraceLogger) -> dict:
     url = f"{rt_cfg['base_url']}/models"
@@ -113,15 +105,12 @@ def run_infra_2(rt_cfg: dict, logger: TraceLogger) -> dict:
         }
 
 
-# ────────────────────────────────────────────────────────────
 # INFRA-3: Simple Completion
-# ────────────────────────────────────────────────────────────
 # Non-FC chat request: send "Antworte mit genau einem Wort: Hallo"
 # and verify a coherent, content-relevant response arrives.
 #
 # Pass: finish_reason="stop", non-empty content containing "hallo"
 # Fail: Error, timeout, empty response, wrong content, wrong finish
-# ────────────────────────────────────────────────────────────
 
 def run_infra_3(rt_cfg: dict, logger: TraceLogger) -> dict:
     messages = [
@@ -192,9 +181,7 @@ def run_infra_3(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # INFRA-4: Access Service Operational
-# ────────────────────────────────────────────────────────────
 # Verifies:
 #   a) Access Service /health returns "healthy"
 #   b) access_list can read Gepetto/ directory
@@ -202,7 +189,6 @@ def run_infra_3(rt_cfg: dict, logger: TraceLogger) -> dict:
 #
 # Pass: All three sub-checks pass
 # Fail: Any sub-check fails (detail says which)
-# ────────────────────────────────────────────────────────────
 
 def run_infra_4(rt_cfg: dict, logger: TraceLogger) -> dict:
     access_url = rt_cfg["access_service"]
@@ -276,9 +262,6 @@ def run_infra_4(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
-# Registry
-# ────────────────────────────────────────────────────────────
 
 ASSESSMENTS = {
     "INFRA-1": {

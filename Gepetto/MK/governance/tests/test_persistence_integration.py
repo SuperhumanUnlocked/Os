@@ -25,12 +25,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Integration tests for MK governance persistence.
-
-Exercises the governance DbSpec end-to-end against the real migration/seed
-source files under ``Gepetto/MK/governance/``, using a tmp_path-based DB.
-No production DB is created or modified.
-"""
+"""Governance DbSpec integration against the real migration/seed source files under ``Gepetto/MK/governance/``; tmp_path DB, production governance.db never created or modified."""
 from __future__ import annotations
 
 import sqlite3
@@ -52,19 +47,9 @@ from Gepetto.persistence.seed import SeedError, apply_seeds
 _GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
 
 
-# ==========================================================================
-# Fixtures
-# ==========================================================================
-
-
 @pytest.fixture
 def governance_spec(tmp_path):
-    """Governance DbSpec with real source dirs + tmp db_path.
-
-    Points at the production ``migrations/`` and ``seeds/`` directories so
-    tests exercise the actual shipped SQL, but writes to a disposable tmp
-    DB. Production ``governance.db`` is never created or touched.
-    """
+    """Real production ``migrations/`` + ``seeds/`` dirs, disposable tmp DB; production ``governance.db`` never created or touched."""
     return DbSpec(
         name="governance",
         db_path=tmp_path / "governance.db",
@@ -77,7 +62,6 @@ def governance_spec(tmp_path):
 
 @pytest.fixture
 def migrated_db(governance_spec):
-    """Apply migration 001 against the tmp DB. Returns the spec."""
     MigrationRunner(
         governance_spec.db_path, governance_spec.migrations_dir
     ).migrate_up()
@@ -97,13 +81,7 @@ def seeded_db(migrated_db):
     return migrated_db
 
 
-# ==========================================================================
-# TestGovernanceDbSpec
-# ==========================================================================
-
-
 class TestGovernanceDbSpec:
-    """Governance DbSpec registration in the production default registry."""
 
     def test_governance_is_in_default_registry(self):
         assert "governance" in _DEFAULT_DB_REGISTRY
@@ -146,13 +124,7 @@ class TestGovernanceDbSpec:
         assert f"expected={expected_version(spec)}" in out
 
 
-# ==========================================================================
-# TestGovernanceMigration
-# ==========================================================================
-
-
 class TestGovernanceMigration:
-    """Migration 001 — schema creation."""
 
     def test_migration_creates_clients_table(self, migrated_db):
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
@@ -163,13 +135,7 @@ class TestGovernanceMigration:
             assert row is not None
 
     def test_migration_creates_all_columns(self, migrated_db):
-        """All columns from Concept §3.5 + BL-051 AP-1 + BL-05W must exist.
-
-        Spalten-Set ist Single-Source-of-Truth-orientiert: BL-051 AP-1 erweitert
-        die clients-Tabelle um ``workspace_root`` (Migration 003). BL-05W
-        entfernt ``active_profile_id`` (Migration 005). Bei jeder weiteren
-        Schema-Erweiterung wächst dieses Set entsprechend mit.
-        """
+        """All columns from Concept §3.5 + BL-051 AP-1 + BL-05W must exist; this set grows with each schema extension."""
         expected = {
             "client_id", "display_name", "client_type", "client_kind",
             "visible_in_ui",
@@ -214,11 +180,6 @@ class TestGovernanceMigration:
                     "VALUES ('external_9', 'external', 'external', 2, "
                     "'now', 'now')"
                 )
-
-
-# ==========================================================================
-# TestBl062Schema — Migration 006 (client_kind, status, client_bindings)
-# ==========================================================================
 
 
 class TestBl062Schema:
@@ -305,11 +266,6 @@ class TestBl062Schema:
                     "(client_id, binding_kind, binding_value) "
                     "VALUES ('nonexistent_9', 'ip_allowlist', '127.0.0.1')"
                 )
-
-
-# ==========================================================================
-# TestGovernanceSeed
-# ==========================================================================
 
 
 class TestGovernanceSeed:

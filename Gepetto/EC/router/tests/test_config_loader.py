@@ -30,13 +30,8 @@ from Gepetto.EC.router.config.loader import load_config
 from Gepetto.EC.router.config.schema import RouterConfig
 
 
-# ============================================================================
-# Fixtures
-# ============================================================================
-
 @pytest.fixture
 def test_config_path(tmp_path):
-    """Create temporary router.yaml for testing."""
     config_content = """
 backends:
   - id: test-backend
@@ -64,69 +59,34 @@ runtime:
 
 @pytest.fixture
 def clean_env(monkeypatch):
-    """Remove all ROUTER_* env vars for clean testing."""
     for key in list(os.environ.keys()):
         if key.startswith("ROUTER_"):
             monkeypatch.delenv(key, raising=False)
 
 
-# ============================================================================
-# CRITICAL TEST 1: Env > YAML > Default Precedence
-# ============================================================================
+# Env > YAML > Default precedence
 
 def test_env_overrides_yaml_over_defaults(test_config_path, monkeypatch, clean_env):
-    """
-    Test that ROUTER_RUNTIME_PORT env var overrides YAML value.
-    
-    This is the CRITICAL precedence test: Env > YAML > Default
-    
-    Setup:
-    - YAML has port: 8000
-    - Env sets ROUTER_RUNTIME_PORT=9999
-    
-    Expected:
-    - config.runtime.port == 9999 (not 8000 from YAML)
-    """
-    # Set environment override
+    """ROUTER_RUNTIME_PORT env overrides YAML value — Env > YAML > Default precedence."""
     monkeypatch.setenv("ROUTER_RUNTIME_PORT", "9999")
     
-    # Load config
     config = load_config(test_config_path)
     
-    # Assert env value takes precedence
     assert config.runtime.port == 9999, "Env var must override YAML value"
     
-    # Assert other YAML values still loaded
     assert config.runtime.host == "127.0.0.1"
     assert config.runtime.default_engine == "test-engine"
 
 
-# ============================================================================
-# CRITICAL TEST 2: JSON Parsing for Whitelisted Keys Only
-# ============================================================================
+# JSON parsing: whitelisted keys only
 
 def test_cors_origins_json_parsed_only_when_whitelisted(test_config_path, monkeypatch, clean_env):
-    """
-    Test that cors_origins env var is parsed as JSON (whitelisted key).
-    
-    V1 Behavioral Rule: JSON parsing ONLY for whitelisted keys.
-    
-    Setup:
-    - YAML has cors_origins: ["http://127.0.0.1:8100"]
-    - Env sets ROUTER_RUNTIME_CORS_ORIGINS='["http://example.com", "http://test.com"]'
-    
-    Expected:
-    - config.runtime.cors_origins == ["http://example.com", "http://test.com"]
-    - Must be parsed as JSON list, not string
-    """
-    # Set environment override with JSON
+    """cors_origins (whitelisted) env parsed as JSON list, not string."""
     origins_json = '["http://example.com", "http://test.com"]'
     monkeypatch.setenv("ROUTER_RUNTIME_CORS_ORIGINS", origins_json)
     
-    # Load config
     config = load_config(test_config_path)
     
-    # Assert JSON was parsed correctly
     assert isinstance(config.runtime.cors_origins, list), "cors_origins must be a list"
     assert len(config.runtime.cors_origins) == 2
     assert "http://example.com" in config.runtime.cors_origins
@@ -134,69 +94,42 @@ def test_cors_origins_json_parsed_only_when_whitelisted(test_config_path, monkey
 
 
 def test_non_whitelisted_env_not_json_parsed(test_config_path, monkeypatch, clean_env):
-    """
-    Test that non-whitelisted env vars are NOT parsed as JSON.
-    
-    Setup:
-    - Env sets ROUTER_RUNTIME_HOST='["invalid", "json"]'
-    
-    Expected:
-    - String is treated as LITERAL (not parsed as JSON)
-    - config.runtime.host == '["invalid", "json"]' (the actual string)
-    
-    This test ensures we DON'T accidentally parse non-whitelisted keys as JSON.
-    """
-    # Set host as JSON-like string (should NOT be parsed)
+    """Non-whitelisted env vars stay literal strings — not JSON-parsed."""
     json_like_string = '["invalid", "json"]'
     monkeypatch.setenv("ROUTER_RUNTIME_HOST", json_like_string)
     
-    # Load config - should treat as literal string
     config = load_config(test_config_path)
     
-    # Assert the string was NOT parsed as JSON (it's still the literal string)
     assert config.runtime.host == json_like_string, "Non-whitelisted keys must NOT be JSON parsed"
 
 
-# ============================================================================
-# Config Loading Tests
-# ============================================================================
-
 def test_config_loads_from_yaml(test_config_path, clean_env):
-    """Test that config loads successfully from YAML file."""
     config = load_config(test_config_path)
     
-    # Verify config loaded
     assert isinstance(config, RouterConfig)
     
-    # Verify backends
+    # backends
     assert len(config.backends) == 1
     assert config.backends[0].id == "test-backend"
     assert config.backends[0].base_url == "http://127.0.0.1:11434"
     
-    # Verify engines
+    # engines
     assert len(config.engines) == 1
     assert config.engines[0].id == "test-engine"
     assert config.engines[0].model == "test-model:7b"
     
-    # Verify runtime
+    # runtime
     assert config.runtime.host == "127.0.0.1"
     assert config.runtime.port == 8000
     assert config.runtime.default_engine == "test-engine"
 
 
-# ============================================================================
-# Error Handling Tests
-# ============================================================================
-
 def test_config_raises_on_missing_file(clean_env):
-    """Test that load_config raises FileNotFoundError for missing file."""
     with pytest.raises(FileNotFoundError):
         load_config("nonexistent.yaml")
 
 
 def test_config_raises_on_invalid_yaml(tmp_path, clean_env):
-    """Test that load_config raises error for malformed YAML."""
-    # Create file with invalid YAML syntax
     bad_yaml = tmp_path / "bad.yaml"
     bad_yaml.write_text("backends: [invalid: yaml: syntax")
     
@@ -205,8 +138,6 @@ def test_config_raises_on_invalid_yaml(tmp_path, clean_env):
 
 
 def test_config_validates_required_fields(tmp_path, clean_env):
-    """Test that Pydantic validation catches missing required fields."""
-    # Create YAML with missing required fields
     incomplete_yaml = tmp_path / "incomplete.yaml"
     incomplete_yaml.write_text("""
 backends: []
@@ -218,13 +149,8 @@ engines: []
         load_config(str(incomplete_yaml))
 
 
-# ============================================================================
-# GEPETTO_SPARK_HOST ENV Bridge Tests (Phase 2.10.5, Decision #17)
-# ============================================================================
-
 @pytest.fixture
 def spark_config_path(tmp_path):
-    """Create temporary router.yaml with spark-ollama and windows-ollama backends."""
     config_content = """
 backends:
   - id: spark-ollama
@@ -259,7 +185,6 @@ runtime:
 
 @pytest.fixture
 def clean_spark_env(monkeypatch):
-    """Remove GEPETTO_SPARK_HOST for clean testing."""
     monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
 
 

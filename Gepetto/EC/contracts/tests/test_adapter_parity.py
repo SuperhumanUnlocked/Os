@@ -174,12 +174,7 @@ def test_requester_poll_capability_named_and_bound() -> None:
     assert REQUESTER_POLL_HTTP_BINDINGS.isdisjoint(operator_only)
 
 
-# ============================================================================
-# AP-2: manifest exposure_kind / bounds_keys vs live adapter+route reality.
-# The manifest DECLARES the topology; here it is pinned to what the adapters
-# actually register/route and to real bounds.py constants. A disagreement is a
-# finding, not a fudge.
-# ============================================================================
+# AP-2: manifest exposure_kind / bounds_keys pinned to live adapter+route reality (declared topology == what adapters register/route + real bounds.py constants).
 
 
 def test_exposure_kind_matches_live_transports() -> None:

@@ -32,7 +32,6 @@ from pathlib import Path
 
 import pytest
 
-# Ensure Gepetto package is importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent.parent))
 
 from Gepetto.config.loader import (
@@ -45,12 +44,8 @@ from Gepetto.config.loader import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
 @pytest.fixture
 def bundle_root(tmp_path):
-    """Create a minimal BundleRoot with marker file."""
     config_dir = tmp_path / "config"
     config_dir.mkdir()
     runtime = {
@@ -91,12 +86,8 @@ def clean_env():
     os.environ.update(saved)
 
 
-# ---------------------------------------------------------------------------
-# BundleRoot Resolution
-# ---------------------------------------------------------------------------
 class TestBundleRootResolution:
     def test_resolve_from_marker(self, bundle_root, clean_env):
-        """BundleRoot found by walking up from config dir."""
         start = bundle_root / "config"
         result = resolve_bundle_root(start_path=start)
         assert result == bundle_root.resolve()
@@ -119,9 +110,6 @@ class TestBundleRootResolution:
             resolve_bundle_root(start_path=tmp_path)
 
 
-# ---------------------------------------------------------------------------
-# Deep Merge
-# ---------------------------------------------------------------------------
 class TestDeepMerge:
     def test_simple_override(self):
         base = {"a": 1, "b": 2}
@@ -150,9 +138,6 @@ class TestDeepMerge:
         assert base["nested"]["val"] == 1
 
 
-# ---------------------------------------------------------------------------
-# Nested Dict Helpers
-# ---------------------------------------------------------------------------
 class TestNestedHelpers:
     def test_set_nested(self):
         d = {"services": {"access": {"port": 8100}}}
@@ -173,12 +158,8 @@ class TestNestedHelpers:
         assert _get_nested(d, "a.b.c", default="nope") == "nope"
 
 
-# ---------------------------------------------------------------------------
-# Config Loading
-# ---------------------------------------------------------------------------
 class TestLoadConfig:
     def test_load_base_only(self, bundle_root, clean_env):
-        """Load with only runtime.json present."""
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config["services"]["access"]["port"] == 8100
         assert config["spark"]["endpoint"] == "http://192.168.50.197:8000"
@@ -192,7 +173,6 @@ class TestLoadConfig:
 
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config["services"]["access"]["port"] == 9999
-        # Other values preserved
         assert config["services"]["router"]["port"] == 8000
 
     def test_env_override_port(self, bundle_root, clean_env):
@@ -240,7 +220,6 @@ class TestLoadConfig:
 
     def test_local_json_optional(self, bundle_root, clean_env):
         """No runtime.local.json -> no error, base config returned."""
-        # bundle_root fixture has no local file by default
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config["services"]["access"]["port"] == 8100
 
@@ -255,19 +234,14 @@ class TestLoadConfig:
         assert config["services"]["access"]["port"] == 5555
 
 
-# ---------------------------------------------------------------------------
-# Path Normalization
-# ---------------------------------------------------------------------------
 class TestPathNormalization:
     def test_paths_become_absolute(self, bundle_root, clean_env):
-        """Relative paths in 'paths' section become absolute."""
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
         logs_path = Path(config["paths"]["logs_dir"])
         assert logs_path.is_absolute()
         assert str(bundle_root.resolve()) in str(logs_path)
 
     def test_backslashes_normalized(self, bundle_root, clean_env):
-        """Backslashes in config paths are handled correctly."""
         local = {"paths": {"logs_dir": "var\\log\\custom"}}
         local_path = bundle_root / "config" / "runtime.local.json"
         local_path.write_text(json.dumps(local), encoding="utf-8")
@@ -277,24 +251,18 @@ class TestPathNormalization:
         assert "custom" in str(logs_path)
 
     def test_bundle_root_preserved(self, bundle_root, clean_env):
-        """_bundle_root is set correctly after normalization."""
         config = load_config(bundle_root=bundle_root, normalize_paths=True)
         assert config["_bundle_root"] == str(bundle_root.resolve())
 
 
-# ---------------------------------------------------------------------------
-# Print / Debug
-# ---------------------------------------------------------------------------
 class TestPrintResolvedConfig:
     def test_print_returns_string(self, bundle_root, clean_env, capsys):
-        """print_resolved_config returns formatted string."""
         config = load_config(bundle_root=bundle_root)
         output = print_resolved_config(config)
         assert "Gepetto Workbench" in output
         assert "access" in output
 
     def test_secrets_redacted(self, bundle_root, clean_env):
-        """Keys matching sensitive patterns are redacted."""
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         config["secret_key"] = "super-secret-123"
         config["api_token"] = "tok-abc"

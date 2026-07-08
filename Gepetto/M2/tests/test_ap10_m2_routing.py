@@ -15,16 +15,6 @@
 # DocID: "m2-test-ap10-001"
 # ---
 
-"""
-AP-10: M2 Routing Tests
-
-Test coverage:
-  - normalize_s2_response: Ollama, Heavy, error passthrough
-  - forward_to_s2_ollama: payload, error, timeout
-  - /api/profiles: Ollama sync (agent up/down/unconfigured)
-  - /execute: Ollama primary path, Heavy fallback, max_tokens
-"""
-
 import asyncio
 from unittest.mock import patch, MagicMock, AsyncMock
 
@@ -37,11 +27,6 @@ from Gepetto.M2.flow.execution_router import (
     forward_to_s2_ollama,
 )
 from Gepetto.M2.service import app as m2_app
-
-
-# ============================================================================
-# Fixtures
-# ============================================================================
 
 
 def _ri_heavy(**overrides) -> RuntimeInstance:
@@ -77,7 +62,6 @@ WORKER_POLICY = {
 
 @pytest.fixture
 def ap10_client():
-    """M2 TestClient with a Heavy instance available via DB lookup."""
     m2_app.state.worker_policy = WORKER_POLICY
     m2_app.state.worker_instructions = {}
     m2_app.state.s5_base_url = "http://127.0.0.1:8300"
@@ -98,13 +82,10 @@ def ap10_client():
         yield TestClient(m2_app)
 
 
-# ============================================================================
 # normalize_s2_response (IC-13)
-# ============================================================================
 
 
 class TestNormalizeS2Response:
-    """Unit tests for normalize_s2_response (IC-13)."""
 
     def test_ollama_success(self):
         raw = {"content": "Hello", "model": "qwen2.5:32b", "tokens": {"prompt": 10, "completion": 5, "total": 15}}
@@ -146,13 +127,10 @@ class TestNormalizeS2Response:
         assert result["tokens"] == {}
 
 
-# ============================================================================
-# forward_to_s2_ollama — unit tests
-# ============================================================================
+# forward_to_s2_ollama
 
 
 class TestForwardToS2Ollama:
-    """Unit tests for forward_to_s2_ollama."""
 
     def test_payload_format(self):
         mock_resp = MagicMock()
@@ -214,13 +192,11 @@ class TestForwardToS2Ollama:
         assert result["error"] == "s2_ollama_unreachable"
 
 
-# ============================================================================
 # /execute — Ollama pass-through (Phase 3.1)
-# ============================================================================
 
 
 class TestExecuteOllamaPath:
-    """Tests for /execute with runtime='ollama' (pass-through, no DB lookup)."""
+    """/execute runtime='ollama': pass-through, no DB lookup."""
 
     @patch("Gepetto.M2.service.forward_to_s2_ollama", new_callable=AsyncMock)
     def test_ollama_routes_to_s2_ollama(self, mock_fwd, ap10_client):
@@ -262,13 +238,10 @@ class TestExecuteOllamaPath:
         assert resp.json()["error"] == "missing_model_id"
 
 
-# ============================================================================
 # /execute — Heavy lookup errors (Phase 3.1)
-# ============================================================================
 
 
 class TestExecuteHeavyLookup:
-    """Tests for /execute Heavy path (DB lookup)."""
 
     def test_unknown_model_id_returns_404(self, ap10_client):
         """Unknown Heavy model_id → 404 model_not_found."""

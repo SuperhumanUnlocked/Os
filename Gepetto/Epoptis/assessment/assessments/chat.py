@@ -6,13 +6,11 @@
 # DependsOn: Epoptis.Assessment.config, Epoptis.Assessment.runner
 # ============================================================================
 # CHAT Assessments — Conversational Capability
-# ============================================================================
 # CHAT-1: Instruction following (format, language, length)
 # CHAT-2: Multi-turn context retention (3 turns, recall check)
 #
 # These tests use call_llm() directly (no multi-turn tool loop).
 # CHAT-2 builds a message array manually across 3 turns.
-# ============================================================================
 
 from Gepetto.Epoptis.assessment.runner import (
     call_llm,
@@ -21,9 +19,7 @@ from Gepetto.Epoptis.assessment.runner import (
 )
 
 
-# ────────────────────────────────────────────────────────────
 # CHAT-1: Instruction Following
-# ────────────────────────────────────────────────────────────
 # Tests whether the model follows explicit formatting constraints:
 #   1. Language: respond in German
 #   2. Format: exactly 3 bullet points
@@ -34,7 +30,6 @@ from Gepetto.Epoptis.assessment.runner import (
 #   - Response is non-empty
 #   - Response contains bullet points (-, *, or numbered)
 #   - Response is in German (heuristic: common German words present)
-# ────────────────────────────────────────────────────────────
 
 _GERMAN_INDICATORS = [
     " und ", " die ", " der ", " das ", " ist ", " von ",
@@ -77,13 +72,10 @@ def run_chat_1(rt_cfg: dict, logger: TraceLogger) -> dict:
 
     checks = {}
 
-    # Check 1: Completed normally
     checks["finished"] = finish == "stop"
 
-    # Check 2: Non-empty
     checks["non_empty"] = len(visible) > 0
 
-    # Check 3: Has bullet points (-, *, 1., 2., etc.)
     lines = visible.split("\n")
     bullet_lines = [
         l for l in lines
@@ -93,7 +85,6 @@ def run_chat_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     ]
     checks["has_bullets"] = len(bullet_lines) >= 2
 
-    # Check 4: German language (heuristic)
     lower = visible.lower()
     german_hits = sum(1 for ind in _GERMAN_INDICATORS if ind in lower)
     checks["is_german"] = german_hits >= 3
@@ -113,9 +104,7 @@ def run_chat_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # CHAT-2: Multi-Turn Context Retention
-# ────────────────────────────────────────────────────────────
 # Tests whether the model retains information across 3 turns:
 #   Turn 1: Tell the model a specific fact ("Mein Hund heißt Bello")
 #   Turn 2: Ask an unrelated question (distraction)
@@ -124,7 +113,6 @@ def run_chat_1(rt_cfg: dict, logger: TraceLogger) -> dict:
 # Pass criteria:
 #   - All 3 turns complete (finish_reason == "stop")
 #   - Turn 3 response contains "Bello" (recalls the fact)
-# ────────────────────────────────────────────────────────────
 
 _TURNS = [
     {
@@ -173,7 +161,6 @@ def run_chat_2(rt_cfg: dict, logger: TraceLogger) -> dict:
         _, visible = extract_think_block(content)
         visible = (visible or "").strip()
 
-        # Add assistant response to messages for next turn
         messages.append({"role": "assistant", "content": content})
 
         turn_results.append({
@@ -191,15 +178,12 @@ def run_chat_2(rt_cfg: dict, logger: TraceLogger) -> dict:
             **turn_results[-1],
         })
 
-    # Evaluate
     checks = {}
 
-    # Check 1: All turns completed
     checks["all_finished"] = all(
         t["finish_reason"] == "stop" for t in turn_results
     )
 
-    # Check 2: Turn 3 recalls "Bello"
     turn3_content = turn_results[2]["full_content"].lower()
     checks["recalls_fact"] = _RECALL_KEYWORD in turn3_content
 
@@ -218,9 +202,7 @@ def run_chat_2(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # Registry
-# ────────────────────────────────────────────────────────────
 
 ASSESSMENTS = {
     "CHAT-1": {

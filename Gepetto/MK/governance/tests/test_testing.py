@@ -21,12 +21,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""Contract tests for the MK governance test-DB factory.
-
-Scope: workspace_root resolution heuristic. Older fields (display_name,
-approvals, governance_authorized) are exercised indirectly by every test
-fixture in the repo and need no dedicated contract test here.
-"""
+"""Contract tests for the MK governance test-DB factory. Scope: workspace_root resolution heuristic (other fields covered indirectly by repo fixtures)."""
 
 from __future__ import annotations
 
@@ -39,22 +34,12 @@ from Gepetto.MK.governance.testing import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 def _read_workspace_root(db_path: Path, slot: str) -> str | None:
     """Return ``clients.workspace_root`` for one slot, or None."""
     store = MKStore(db_path)
     client = store.get_client(slot)
     assert client is not None, f"slot {slot} missing from seeded DB"
     return client.workspace_root
-
-
-# ---------------------------------------------------------------------------
-# Tests
-# ---------------------------------------------------------------------------
 
 
 class TestDefaultWorkspaceRoot:

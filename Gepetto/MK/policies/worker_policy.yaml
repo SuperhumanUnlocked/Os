@@ -20,25 +20,21 @@
 # DependsOn: []
 # ---
 
-# ============================================================================
 # Worker Policy (MK-owned)
 #
 # These are resource-control limits (VRAM, GPU time, system stability),
 # NOT monetary billing limits. S5 executes, MK owns thresholds.
 #
 # Changes require MK approval (Mirko). S5 reads via governance bundle.
-# ============================================================================
 
 worker_policy:
 
-  # --- Safety Limits ---
   # >15 turns = probably wrong task or model
   safety_limits:
     max_turns: 15
     max_single_tool_result_chars: 12000
 
-  # --- Governed Loop Policy (BL-075 §3.4) ---
-  # One governed surface, three sections. S5 reads via governance bundle.
+  # Governed loop policy (BL-075 §3.4): one governed surface, three sections. S5 reads via governance bundle.
   # MK owns the thresholds and the mapping; S5 executes.
   loop_policy:
     # Override/extension of the code-level reason->failure_class base table
@@ -95,11 +91,9 @@ worker_policy:
       max_identical_signature: 3
       max_empty_turns: 2
 
-  # --- Execution Bounds ---
   execution_bounds:
     max_write_ops_per_task: 10
 
-  # --- Tool Permissions per Client ---
   tool_permissions:
     internal_2:
       allowed_tools:

@@ -24,18 +24,10 @@
 # ---
 
 """
-Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay)
+Tests for Phase 3.1 — Unified Profiles API (Registry-backed, no YAML overlay).
 
-Testing checklist:
-  - Registry instances rendered with semantic capabilities (worker_capable + S5 online)
-  - Ollama rows filtered out (served live by caller, not via DB)
-  - display_name from RuntimeInstance.model_display_name
-  - Result sorted by model_id
-
-Obsolete (removed in Phase 3.1):
-  - MK governance overlay (no YAML anymore, fields are columns)
-  - MK-only "not_deployed" branch (no YAML → cannot have MK-only entries)
-  - capabilities derived from S0 capabilities_dict["tools"] (now: worker_capable column)
+Profiles built from Registry columns with semantic capabilities; Ollama rows
+filtered out (served live by caller, not via DB).
 """
 
 import json
@@ -44,10 +36,6 @@ from unittest.mock import MagicMock
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import _build_profiles_from_registry
 
-
-# ============================================================================
-# Test Data — RuntimeInstance fixtures
-# ============================================================================
 
 def _ri(
     runtime_profile_id: str,
@@ -63,9 +51,7 @@ def _ri(
     context_ui_max: int | None = 32768,
     client_id: str = "internal_2",
 ) -> RuntimeInstance:
-    """Helper to build RuntimeInstance for tests.
-
-    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    """`client_id` defaults to `internal_2` (Spark slot) since Migration 005
     enforces NOT NULL on the column.
     """
     caps = {"openai_chat": True, "tools": worker_capable, "json_mode": worker_capable}
@@ -104,28 +90,17 @@ REGISTRY_INSTANCES = [
 ]
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
 def _make_store(instances=None):
-    """Create a mock RegistryStore."""
     store = MagicMock()
     store.list_instances.return_value = instances or []
     return store
 
 
 def _find(profiles, model_id):
-    """Find profile by model_id in result list."""
     for p in profiles:
         if p.model_id == model_id:
             return p
     return None
-
-
-# ============================================================================
-# Core: build profiles from RuntimeInstance columns
-# ============================================================================
 
 
 class TestBuildProfilesFromColumns:
@@ -159,7 +134,6 @@ class TestBuildProfilesFromColumns:
         store = _make_store(REGISTRY_INSTANCES)
         result = _build_profiles_from_registry(store, s5_online=False)
 
-        # Ollama row in fixture must not appear in output (filtered by runtime).
         p = _find(result, "qwen2.5:32b")
         assert p is None
 
@@ -168,11 +142,6 @@ class TestBuildProfilesFromColumns:
         result = _build_profiles_from_registry(store, s5_online=False)
         ids = [p.model_id for p in result]
         assert ids == sorted(ids)
-
-
-# ============================================================================
-# Capabilities from worker_capable column
-# ============================================================================
 
 
 class TestCapabilitiesFromColumn:
@@ -193,11 +162,6 @@ class TestCapabilitiesFromColumn:
 
         p = _find(result, "nvidia/Llama-3.3-70B-Instruct-NVFP4")
         assert p.capabilities == ["chat"]
-
-
-# ============================================================================
-# Worker readiness
-# ============================================================================
 
 
 class TestWorkerReadiness:
@@ -221,11 +185,6 @@ class TestWorkerReadiness:
         assert p.worker_ready is False
 
 
-# ============================================================================
-# Display name
-# ============================================================================
-
-
 class TestDisplayName:
 
     def test_display_name_from_runtime_instance(self):
@@ -244,11 +203,6 @@ class TestDisplayName:
         result = _build_profiles_from_registry(store, s5_online=False)
         p = _find(result, "nvidia/X")
         assert p.display_name == "nvidia/X"
-
-
-# ============================================================================
-# Edge cases
-# ============================================================================
 
 
 class TestEdgeCases:

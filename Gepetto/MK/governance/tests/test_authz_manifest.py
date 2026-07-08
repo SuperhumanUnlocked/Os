@@ -26,7 +26,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.authz_manifest``."""
 from __future__ import annotations
 
 import json
@@ -83,11 +82,6 @@ def _write(tmp_path: Path, obj) -> Path:
     return p
 
 
-# ==========================================================================
-# Loader / schema validation
-# ==========================================================================
-
-
 class TestLoadManifest:
     def test_shipped_manifest_is_valid(self):
         m = load_manifest()
@@ -126,11 +120,6 @@ class TestLoadManifest:
             "required": True, "worker": True, "governance": True}}}
         with pytest.raises(ManifestError, match="registry"):
             load_manifest(_write(tmp_path, obj))
-
-
-# ==========================================================================
-# Applier
-# ==========================================================================
 
 
 class TestApplyManifest:

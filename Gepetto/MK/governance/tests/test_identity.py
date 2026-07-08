@@ -24,7 +24,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.identity``."""
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError

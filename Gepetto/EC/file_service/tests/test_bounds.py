@@ -25,11 +25,8 @@
 
 """Per-call sanity bounds — constants guard + MCP/HTTP symmetric rejection.
 
-bounds.py is the single source for the five adapter-level per-call bounds.
-These tests lock the constant values (guard against silent drift), verify
-the MCP adapter rejects out-of-bound inputs before routing, confirm the
-HTTP adapter still yields 422 for the same inputs (Pydantic Field bounds),
-and assert per-bound parity between the two transports.
+bounds.py is the single source for the five adapter-level per-call bounds;
+these tests lock the constants and assert per-bound MCP/HTTP parity.
 """
 
 import tempfile
@@ -133,7 +130,7 @@ class TestMCPBounds:
     {status: 'error', message: ...}.
     """
 
-    # --- read_multi: paths length + lines ---
+    # read_multi: paths length + lines
 
     def test_read_multi_paths_over_max(self, mcp_adapter):
         too_many = [f"f{i}.txt" for i in range(BOUNDS.PATHS_LEN[1] + 1)]
@@ -158,7 +155,7 @@ class TestMCPBounds:
         assert result['status'] == 'error'
         assert 'lines' in result['message']
 
-    # --- read_preview / read_tail: lines ---
+    # read_preview / read_tail: lines
 
     def test_read_preview_lines_under_min(self, mcp_adapter):
         result = mcp_adapter.handle_read_preview("test.txt", lines=0)
@@ -184,7 +181,7 @@ class TestMCPBounds:
         assert result['status'] == 'error'
         assert 'lines' in result['message']
 
-    # --- tree: max_depth ---
+    # tree: max_depth
 
     def test_tree_max_depth_under_min(self, mcp_adapter):
         result = mcp_adapter.handle_tree(".", max_depth=BOUNDS.MAX_DEPTH[0] - 1)
@@ -196,7 +193,7 @@ class TestMCPBounds:
         assert result['status'] == 'error'
         assert 'max_depth' in result['message']
 
-    # --- search_content: max_results + context_lines ---
+    # search_content: max_results + context_lines
 
     def test_search_max_results_under_min(self, mcp_adapter):
         result = mcp_adapter.handle_search_content("q", max_results=0)

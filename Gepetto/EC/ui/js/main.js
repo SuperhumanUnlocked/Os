@@ -27,7 +27,6 @@ DependsOn: []
 (async function() {
   'use strict';
   
-  // Verify config loaded
   if (!window.GEPETTO_CONFIG) {
     console.error('[Gepetto UI] FATAL: config.js not loaded');
     return;
@@ -35,11 +34,9 @@ DependsOn: []
   
 
   
-  // Initialize ServiceHub
   const hub = new ServiceHub();
   hub.init('service-tabs', 'service-content');
   
-  // Register panels.
   // ChatPanel is slot-bound (default 'internal_2'); loadDisplayName() must
   // complete before registerPanel() so tabs render with the resolved
   // "Chat — {display_name}" title.
@@ -52,15 +49,11 @@ DependsOn: []
   hub.registerPanel(governancePanel);
   hub.registerPanel(runtimeLaunchPanel);
   
-  // Default to Chat panel
   hub.switchToPanel('chat');
   
-  // Expose for debugging
   window.serviceHub = hub;
   
 
-  
-  // === Global Status Polling ===
   
   // Global AccessClient (reuse, don't instantiate per poll)
   const globalAccessClient = new AccessClient();
@@ -77,7 +70,6 @@ DependsOn: []
     const routerText = document.getElementById('router-text');
     const accessDot = document.getElementById('access-status');
     
-    // Router Health
     try {
       const routerClient = new RouterClient();
       await routerClient.health();
@@ -93,7 +85,6 @@ DependsOn: []
       lastRouterStatus = 'offline';
     }
     
-    // Access Health
     try {
       await ServiceRegistry.accessHealth();
       accessDot.className = 'status-dot online';
@@ -147,20 +138,16 @@ DependsOn: []
     }
   }
   
-  // Start polling intervals
   setInterval(updateHealthStatus, 30000);
   setInterval(updatePendingBadge, 10000);
   
-  // Initial calls.
   // Badge poll must run AFTER the first health check resolves — otherwise it
   // reads an unknown Access status, early-returns, and the badge stays hidden
   // until a later tick (which made it look tab-dependent).
   updateHealthStatus().then(() => updatePendingBadge());
   
-  // Export for panel access
   window.updatePendingBadge = updatePendingBadge;
   
-  // Badge click opens Governance tab
   const pendingBadge = document.getElementById('pending-badge');
   if (pendingBadge) {
     pendingBadge.style.cursor = 'pointer';

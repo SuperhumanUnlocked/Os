@@ -25,16 +25,11 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_poll.
-
-Test scope is the router-internal dispatch + outcome mapping; the
-MCP-Adapter fast-path UX is tested separately in
-Gepetto/EC/file_service/tests/test_mcp_governance.py.
-
-Mock strategy: AccessService and ConfirmationHub are MagicMock-backed.
-FileOperations is constructed but unused by route_poll (status read,
-no file_ops dispatch). The router is non-blocking, so tests need no
-time.sleep mock.
+"""Behavioral tests for route_poll (router-internal dispatch + outcome
+mapping). MCP-Adapter fast-path UX is tested separately in
+Gepetto/EC/file_service/tests/test_mcp_governance.py. Router is
+non-blocking so no time.sleep mock is needed; file_ops is unused by
+route_poll.
 """
 
 from __future__ import annotations
@@ -58,19 +53,9 @@ def _make_router(
 ) -> tuple[opr.OperationRouter, MagicMock, MagicMock]:
     """Build a router with mocked AccessService + ConfirmationHub.
 
-    Returns (router, access_service_mock, confirmation_hub_mock).
-    FileOperations is mocked too but route_poll does not touch it; the
-    mock exists only to satisfy the constructor contract.
-
-    `session_status_info`: payload that check_session_request_status
-    returns. Pass `None` to simulate "no row exists" (the wrapper
-    returns None in that case). Pass a dict like {"status": "pending"}
-    for normal cases.
-
-    `hub_result`: OperationResult that confirmation_hub.get_request
-    returns. Pass a not_found result to simulate unknown request_id;
-    pass a result with details={"client_id": ...} for the owner-check
-    path.
+    session_status_info=None simulates "no row exists"; the hub default
+    is a not_found OperationResult so accidental hub-anchor tests fail
+    loudly rather than silently dispatching.
     """
     access_service = MagicMock()
     confirmation_hub = MagicMock()
@@ -135,7 +120,6 @@ def test_route_poll_session_pending_returns_session_required() -> None:
     assert result.meta["reason"] == "no_active_session"
     # Owner-check already short-circuited the Hub branch.
     hub.get_request.assert_not_called()
-    # AccessService was consulted exactly once.
     access_service.check_session_request_status.assert_called_once_with("c1")
 
 

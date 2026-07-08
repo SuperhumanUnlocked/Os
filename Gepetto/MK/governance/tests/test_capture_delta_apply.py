@@ -26,7 +26,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``capture_delta.apply_delta`` (BL-062 AP-7 Find 2)."""
 from __future__ import annotations
 
 import pytest

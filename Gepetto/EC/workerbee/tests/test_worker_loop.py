@@ -118,7 +118,6 @@ def _preflight_fail(detail: str = "vLLM down") -> PreflightResult:
 
 
 def _llm_tool_call_response(tool_name: str, args: dict, tc_id: str = "tc_1") -> dict:
-    """Simulate a vLLM response with a tool call."""
     return {
         "choices": [{
             "message": {
@@ -377,7 +376,6 @@ class TestStagnation:
     def test_identical_calls_stagnation(self, mock_httpx, mock_llm, mock_preflight):
         """3x identical tool call → stagnation abort."""
         mock_preflight.return_value = _preflight_pass()
-        # Same tool call 3x
         mock_llm.return_value = _llm_tool_call_response("access_list", {"path": "M2/"})
         mock_httpx.return_value = _s1_success_response()
 
@@ -480,7 +478,6 @@ class TestSafetyAbortContract:
 
 
 def _bundle_with_writes(max_turns: int = 15) -> GovernanceBundle:
-    """Bundle with write tools allowed."""
     return GovernanceBundle(
         profile=ProfileInfo(
             model_display_name="Qwen3-8B-FP4",
@@ -633,7 +630,6 @@ def _poll_status_response(status_code: int, body: dict | None = None) -> MagicMo
 
 
 class TestWritePollConstants:
-    """Verify polling constants."""
 
     def test_poll_interval(self):
         assert WRITE_POLL_INTERVAL == 5
@@ -670,7 +666,7 @@ class TestBlockingPollForWrite:
         assert result.total_tool_calls == 1
         assert result.tool_call_log[0]["status"] == "success"
         assert result.tool_call_log[0]["was_error"] is False
-        mock_get.assert_called()  # Poll was invoked
+        mock_get.assert_called()
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
@@ -758,7 +754,7 @@ class TestBlockingPollForWrite:
             _llm_stop_response("Timed out."),
         ]
         mock_post.return_value = _s1_202_response()
-        mock_get.return_value = _poll_pending_response()  # Always pending
+        mock_get.return_value = _poll_pending_response()
 
         result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
 
@@ -777,7 +773,7 @@ class TestBlockingPollForWrite:
         budget as a loop abort. Guards the worker write-timeout typing and the
         projection flow-through via decoded_from_class."""
         from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        mock_get.return_value = _poll_pending_response()  # always pending
+        mock_get.return_value = _poll_pending_response()
         result = _poll_for_write_approval("req-1", "http://s1", "tc-1", 10000)
         assert result["status"] == "error"
         assert result["failure_class"] == "approval_timeout"
@@ -799,7 +795,7 @@ class TestBlockingPollForWrite:
             _llm_stop_response("Server error."),
         ]
         mock_post.return_value = _s1_202_response()
-        mock_get.return_value = _poll_500_response()  # Always 500
+        mock_get.return_value = _poll_500_response()
 
         result = run_worker_task(_request_with_writes(), "http://s1", "http://vllm")
 
@@ -861,7 +857,7 @@ class TestBlockingPollForWrite:
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
-        mock_get.assert_not_called()  # No poll attempted
+        mock_get.assert_not_called()
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
@@ -942,7 +938,6 @@ class TestBlockingPollForWrite:
 
 
 def _bundle_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> GovernanceBundle:
-    """Bundle with configurable write limit for AP-6 tests."""
     return GovernanceBundle(
         profile=ProfileInfo(
             model_display_name="Qwen3-8B-FP4",

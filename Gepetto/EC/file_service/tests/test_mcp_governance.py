@@ -92,7 +92,6 @@ class TestMCPGovernanceInit:
     """Adapter initialization and basic enforcement."""
 
     def test_adapter_initialization(self, mcp_adapter):
-        """Adapter should initialize with valid client_id"""
         assert mcp_adapter.client_id == 'external_1'
         assert mcp_adapter.client_type == 'external'
         assert isinstance(mcp_adapter.client_limits, ClientLimits)
@@ -506,7 +505,7 @@ class TestMCPPolling:
         self, mock_sleep, mcp_adapter,
     ):
         """_fast_path_poll is symmetric — the same helper
-        bedient read-session AND write-pending entry paths.
+        serves read-session AND write-pending entry paths.
 
         Verified by triggering the helper from both call sites with a
         common router mock; the helper's loop is shape-stable regardless
@@ -575,16 +574,7 @@ class TestConsumerPollLoop:
     def test_consumer_loop_read_session_full_cycle(
         self, mock_sleep, mcp_adapter, temp_workspace,
     ):
-        """Full read-session cycle: pending → approve → poll-approved → retry.
-
-        Steps:
-          1. access_read_preview without session → session_required
-             (Pending-Response with meta.request_id='session:<cid>').
-          2. create_session simulates operator approval.
-          3. access_poll(request_id) returns approved with
-             meta.repeat_original_call=True.
-          4. access_read_preview again → success with content.
-        """
+        """Full read-session cycle: pending → approve → poll-approved → retry."""
         # Step 1: initial read without session → Pending-Response.
         result1 = mcp_adapter.handle_read_preview("test.txt")
         assert result1['status'] == 'session_required'
@@ -613,17 +603,7 @@ class TestConsumerPollLoop:
     def test_consumer_loop_write_full_cycle(
         self, mock_sleep, mcp_adapter, temp_workspace,
     ):
-        """Full write cycle: pending → hub-approve → poll-success with data.
-
-        Steps:
-          1. Establish session (write_auto_approve=False; pending path).
-          2. access_write → pending_confirmation (Pending-Response with
-             meta.request_id=<hub-uuid>, meta.request_kind='write_operation').
-          3. confirmation_hub.approve_request simulates operator approval;
-             the Hub executes the write synchronously.
-          4. access_poll(request_id) returns success with the executed
-             OperationResult payload in data.
-        """
+        """Full write cycle: pending → hub-approve → poll-success with executed payload."""
         # Step 1: session prerequisite.
         create_session(mcp_adapter)
 
@@ -829,7 +809,7 @@ class TestMCPResponseDiagnostics:
 
 
 class TestFastPathTerminalApprovalOutcome:
-    """Write fast-path must nachziehen the TERMINAL operator decision onto
+    """Write fast-path must follow the TERMINAL operator decision onto
     approval_outcome. routed.diagnostics carries the 202 snapshot ('pending');
     a terminal reject/approve overrides it so a consumer reading approval_outcome
     (not just status) sees the real outcome. Regression guard for the governance

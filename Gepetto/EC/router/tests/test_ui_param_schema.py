@@ -21,11 +21,8 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""Contract tests for the S2 UI parameter schema constants.
-
-These tests are deliberately strict: drift in either the constants or the
-DTO field names should surface here before it reaches the UI.
-"""
+"""Contract tests for the S2 UI parameter schema constants — strict: drift in the
+constants or the DTO field names must surface here before it reaches the UI."""
 
 import pytest
 
@@ -33,9 +30,7 @@ from Gepetto.EC.router.dtos.ui import RuntimeProfileDTO
 from Gepetto.EC.router.ui_param_schema import UI_PARAM_STEPS, get_step
 
 
-# ============================================
 # Constant values
-# ============================================
 
 class TestUiParamSteps:
     """Pin the published step values."""
@@ -63,9 +58,7 @@ class TestUiParamSteps:
         assert isinstance(UI_PARAM_STEPS["worker_context"], int)
 
 
-# ============================================
 # get_step helper
-# ============================================
 
 class TestGetStep:
     """Pin the lookup helper behaviour."""
@@ -90,9 +83,7 @@ class TestGetStep:
         assert "kv_cache_budget" in msg
 
 
-# ============================================
 # Reflection: constant keys vs RuntimeProfileDTO field names
-# ============================================
 
 class TestConstantKeysReflectDtoFields:
     """Each UI_PARAM_STEPS key must match a `*_step` field on RuntimeProfileDTO.

@@ -25,7 +25,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``topology_apply`` + the ``apply-topology`` CLI command."""
 from __future__ import annotations
 
 import json
@@ -112,11 +111,6 @@ def db_path(tmp_path):
     return provision_test_governance_db(
         tmp_path, clients=["internal_2", "external_1"]
     )
-
-
-# ==========================================================================
-# Apply-step behaviour
-# ==========================================================================
 
 
 class TestApplyStep:
@@ -208,11 +202,6 @@ class TestIdempotency:
             _wsroot(db_path, "internal_2"),
         )
         assert before == after
-
-
-# ==========================================================================
-# CLI: apply-topology
-# ==========================================================================
 
 
 class TestApplyTopologyCli:

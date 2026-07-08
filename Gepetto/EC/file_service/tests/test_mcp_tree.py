@@ -102,7 +102,7 @@ class TestMCPTree:
         assert '__pycache__' in names
 
     def test_tree_truncation(self, mcp_adapter, temp_workspace):
-        """max_entries truncates tree output and sets the truncated flag."""
+        """Sets the truncated flag."""
         for i in range(5):
             (temp_workspace['workspace'] / f"file_{i}.txt").write_text(f"content {i}")
 

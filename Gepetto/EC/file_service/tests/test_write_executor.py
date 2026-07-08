@@ -28,15 +28,6 @@
 """
 WriteExecutor Unit Tests
 
-Tests:
-1. execute write → calls file_ops.write_file with a ResolvedPath
-2. execute append → calls file_ops.append_file
-3. boundary-escaping path → domain error from the resolver, no mutation
-4. file_ops error propagation
-5. UTF-8 content handling
-6. delete branch, payload-None hard error, edit, unknown action
-7. auto adapter (execute_from_content) + typed reason_code production
-
 The executor takes only file_ops; it resolves the target via
 the real PathResolver against event['current_client_root']. file_ops
 methods receive a ResolvedPath (not a raw path string). Tests drive both
@@ -52,11 +43,9 @@ from Gepetto.EC.file_service.file_ops import FileOperations
 
 @pytest.fixture
 def temp_dir(tmp_path):
-    """Create temporary workspace structure"""
     workspace_root = tmp_path / "workspace"
     workspace_root.mkdir(parents=True, exist_ok=True)
     
-    # Create payload directory
     payload_dir = tmp_path / "payloads"
     payload_dir.mkdir(parents=True, exist_ok=True)
     
@@ -81,7 +70,6 @@ def mock_file_ops(temp_dir):
     file_ops.write_file = Mock(return_value={"status": "success"})
     file_ops.append_file = Mock(return_value={"status": "success"})
 
-    # delete_file emulates the real delete semantics on a ResolvedPath.
     def delete_file_side_effect(resolved):
         abs_path = resolved.absolute
         if not abs_path.exists():
@@ -99,20 +87,14 @@ def mock_file_ops(temp_dir):
 
 @pytest.fixture
 def write_executor(mock_file_ops):
-    """Create WriteExecutor instance for testing (stateless: file_ops only)."""
     return WriteExecutor(file_ops=mock_file_ops)
 
 
-# Test 1: execute write → calls file_ops.write_file
-
 def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
-    """Test that execute write operation calls file_ops.write_file"""
     
-    # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_test123.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Create request dict
     request = {
         "action": "write",
         "path": "test.txt",
@@ -121,31 +103,23 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
         "payload_hash": "sha256:abc123"
     }
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify result
     assert result["status"] == "success"
     assert result["bytes_written"] == len("Test Content".encode('utf-8'))
     
-    # Verify file_ops.write_file was called with a ResolvedPath + content.
     assert mock_file_ops.write_file.called
     call_args = mock_file_ops.write_file.call_args[0]
     assert call_args[0].relative == "test.txt"
     assert call_args[1] == "Test Content"
 
 
-# Test 2: execute append → calls file_ops.append_file
-
 def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
-    """Test that execute append operation calls file_ops.append_file"""
     
-    # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_test456.txt"
     payload_file.write_text("Append Content", encoding='utf-8')
     
-    # Create request dict. target_pre_hash is recorded but the target does
-    # not exist on disk -> pre-hash check is skipped (race-window tolerance).
+    # target does not exist on disk -> pre-hash check skipped (race-window tolerance).
     request = {
         "action": "append",
         "path": "test.txt",
@@ -155,31 +129,24 @@ def test_execute_append_calls_file_ops(write_executor, mock_file_ops, temp_dir):
         "target_pre_hash": "sha256:original123"
     }
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify result
     assert result["status"] == "success"
     assert result["bytes_written"] == len("Append Content".encode('utf-8'))
     
-    # Verify file_ops.append_file was called with a ResolvedPath + content.
     assert mock_file_ops.append_file.called
     call_args = mock_file_ops.append_file.call_args[0]
     assert call_args[0].relative == "test.txt"
     assert call_args[1] == "Append Content"
 
 
-# Test 3: boundary-escaping path → domain error from resolver, no mutation
-
 def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, temp_dir):
     """A path escaping the client root is rejected by the PathResolver before
     any mutation; the executor surfaces it as a domain failure."""
     
-    # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_test789.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Request with path traversal attempt; the real resolver rejects it.
     request = {
         "action": "write",
         "path": "../../../etc/passwd",
@@ -188,26 +155,20 @@ def test_path_resolution_failure_domain_error(write_executor, mock_file_ops, tem
         "payload_hash": "sha256:abc123"
     }
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify domain failure, no mutation attempted.
     assert result["status"] == "error"
     assert result["failure_class"] == "domain"
     assert "Path validation failed" in result["error"]
     assert not mock_file_ops.write_file.called
 
 
-# Test 4: file_ops error propagation
-
 def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
-    """Test that errors from file_ops are propagated as a domain failure."""
+    """file_ops error -> failure_class=domain."""
     
-    # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_error123.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Create request
     request = {
         "action": "write",
         "path": "test.txt",
@@ -216,29 +177,21 @@ def test_file_ops_error_propagation(write_executor, mock_file_ops, temp_dir):
         "payload_hash": "sha256:abc123"
     }
     
-    # Mock file_ops.write_file to raise exception
     mock_file_ops.write_file.side_effect = Exception("Disk full")
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify error propagation
     assert result["status"] == "error"
     assert result["failure_class"] == "domain"
     assert "Disk full" in result["error"]
 
 
-# Test 5: UTF-8 content handling
-
 def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
-    """Test that UTF-8 content with special characters is handled correctly"""
     
-    # Create payload with UTF-8 special chars
     content_utf8 = "Hello 世界 🌍 Ümläüt"
     payload_file = temp_dir["payload_dir"] / "req_utf8.txt"
     payload_file.write_text(content_utf8, encoding='utf-8')
     
-    # Create request
     request = {
         "action": "write",
         "path": "utf8_test.txt",
@@ -247,31 +200,22 @@ def test_utf8_content_handling(write_executor, mock_file_ops, temp_dir):
         "payload_hash": "sha256:abc123"
     }
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify success
     assert result["status"] == "success"
     
-    # Verify correct byte count (UTF-8 encoded)
     expected_bytes = len(content_utf8.encode('utf-8'))
     assert result["bytes_written"] == expected_bytes
     
-    # Verify file_ops received correct UTF-8 content
     call_args = mock_file_ops.write_file.call_args[0]
     assert call_args[1] == content_utf8
 
 
-# Additional Test: Unknown action type
-
 def test_unknown_action_type(write_executor, temp_dir):
-    """Test that unknown action type returns error"""
     
-    # Create payload file
     payload_file = temp_dir["payload_dir"] / "req_unknown.txt"
     payload_file.write_text("Test Content", encoding='utf-8')
     
-    # Create request with truly unknown action
     request = {
         "action": "rename",  # Not supported
         "path": "test.txt",
@@ -280,10 +224,8 @@ def test_unknown_action_type(write_executor, temp_dir):
         "payload_hash": "sha256:abc123"
     }
     
-    # Execute
     result = write_executor.execute_from_event(request)
     
-    # Verify error
     assert result["status"] == "error"
     assert "Unknown action" in result["error"]
 
@@ -292,7 +234,6 @@ def test_unknown_action_type(write_executor, temp_dir):
 
 def test_execute_delete_removes_file(write_executor, temp_dir):
     """Execute with action=delete removes file and returns bytes_deleted."""
-    # Create target file
     target_file = temp_dir["workspace_root"] / "to_delete.txt"
     target_file.write_text("delete me", encoding='utf-8')
     file_size = target_file.stat().st_size

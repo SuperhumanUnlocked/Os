@@ -22,8 +22,6 @@
 #   - "pip:pytest"
 # ---
 
-"""WireResult DTO contract tests."""
-
 from __future__ import annotations
 
 import pytest

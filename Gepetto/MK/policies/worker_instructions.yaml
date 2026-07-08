@@ -21,7 +21,6 @@
 # DependsOn: []
 # ---
 
-# ============================================================================
 # Worker Instructions — Approved Instruction Bundle (MK-owned)
 #
 # This is NOT governance in the narrow sense (permissions, limits).
@@ -36,7 +35,6 @@
 # S5 injects into LLM messages array.
 #
 # Content changes require MK approval (Mirko).
-# ============================================================================
 
 worker_instructions:
   version: "1.0.0"
@@ -79,7 +77,7 @@ worker_instructions:
     - Application code lives under Gepetto/ — always use this prefix (not bare M2/ or EC/).
     - Gepetto/EC/ — Execution: file_service(S1), router(S2), workerbee(S5), ui, caddy
     - Gepetto/M2/ — Governance: policy_engine, session_manager, confirmation_hub, HTTP service
-    - Gepetto/MK/policies/ — Policy YAML: clients, zones, worker_policy, worker_models
+    - Gepetto/MK/policies/ — Policy YAML: worker_policy, resilience_policy, worker_instructions
     - Gepetto/config/ — runtime.json, loader.py
     - workspace/ — Specs, concepts, master.md (documents, not application code)
     - Spark/ is a separate repository, not part of the main code tree.

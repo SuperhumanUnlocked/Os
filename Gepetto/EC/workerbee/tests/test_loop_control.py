@@ -43,11 +43,6 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 from Gepetto.EC.workerbee.result_envelope import Termination
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
-
 def _full_policy() -> dict:
     """A complete, valid failure_class_actions covering every non-task class —
     boundary on same_failure_class N=2, transient on transient N=3, everything
@@ -94,9 +89,7 @@ def _ok(state, signature="t({})"):
     )
 
 
-# ============================================================================
 # Policy validation
-# ============================================================================
 
 
 def test_empty_policy_disables_control():
@@ -140,9 +133,7 @@ def test_incomplete_policy_raises():
         LoopControlState.from_policy(p)
 
 
-# ============================================================================
 # Budgets
-# ============================================================================
 
 
 def test_boundary_same_failure_class_aborts_at_n():
@@ -254,9 +245,7 @@ def test_untyped_error_is_ignored():
     assert not d.should_abort
 
 
-# ============================================================================
 # Real-policy guard — the shipped worker_policy.yaml must pass from_policy
-# ============================================================================
 
 
 def test_real_worker_policy_is_complete_and_valid():
@@ -274,9 +263,7 @@ def test_real_worker_policy_is_complete_and_valid():
     assert state._actions["write_integrity_error"].budget_n == 3
 
 
-# ============================================================================
 # invalid_tool_args (HTTP 422) -- recoverable, capped, never the n=1 sentinel
-# ============================================================================
 
 
 def test_invalid_tool_args_recoverable_then_capped():

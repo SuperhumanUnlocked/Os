@@ -23,8 +23,6 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""Tests for the tool-failure decode layer (anti-corruption)."""
-
 import logging
 
 import pytest
@@ -45,9 +43,7 @@ from Gepetto.EC.workerbee.tool_decode import (
 )
 
 
-# ============================================================================
 # Denied branch — reason-prefix mapping
-# ============================================================================
 
 
 @pytest.mark.parametrize("reason,exp_class,exp_outcome,exp_scope", [
@@ -79,9 +75,7 @@ def test_decode_missing_reason_is_unknown():
     assert decoded.failure_class == FailureClass.UNKNOWN.value
 
 
-# ============================================================================
 # Error branch — body failure_class wins
-# ============================================================================
 
 
 def test_decode_prefers_body_failure_class_over_reason():
@@ -127,9 +121,7 @@ def test_decode_non_dict_body_is_unknown():
     assert decode_tool_failure(500, None).failure_class == FailureClass.UNKNOWN.value
 
 
-# ============================================================================
 # Outcome / scope are always the canonical projection of the class
-# ============================================================================
 
 
 def test_decoded_outcome_and_scope_are_canonical():
@@ -138,9 +130,7 @@ def test_decoded_outcome_and_scope_are_canonical():
     assert decoded.terminal_scope == canonical_terminal_scope(decoded.failure_class)
 
 
-# ============================================================================
 # Decode is pure; audit is a separate side-effect
-# ============================================================================
 
 
 def test_decode_is_pure_no_logging(caplog):
@@ -171,9 +161,7 @@ def test_audit_silent_on_plain_call_error(caplog):
     assert "pre_epoptis_audit" not in caplog.text
 
 
-# ============================================================================
 # Governed reason_map override (§3.4 — AP-3)
-# ============================================================================
 
 
 def test_override_maps_new_reason():
@@ -212,9 +200,7 @@ def test_no_override_uses_base():
     assert base.failure_class == empty.failure_class == FailureClass.INVALID_PATH.value
 
 
-# ============================================================================
 # Write-domain Hub tokens (AP-5) — pending-poll failed path
-# ============================================================================
 
 
 @pytest.mark.parametrize("hub_class,exp_class,exp_outcome,exp_scope", [
@@ -247,9 +233,7 @@ def test_decode_sync_write_denied_reasons(reason, exp_class):
     assert decoded.terminal_scope == TerminalScope.CALL.value
 
 
-# ============================================================================
 # decoded_from_class — body-less path parity (AP-5)
-# ============================================================================
 
 
 @pytest.mark.parametrize("fc", [
@@ -280,9 +264,7 @@ def test_decoded_from_class_parity_with_wire():
            (codeside.failure_class, codeside.outcome, codeside.terminal_scope)
 
 
-# ============================================================================
 # HTTP 422 -- request-model validation -> invalid_tool_args (BL-064)
-# ============================================================================
 
 
 def test_decode_422_with_detail_is_invalid_tool_args():
@@ -327,9 +309,7 @@ def test_decode_422_with_explicit_failure_class_is_not_overridden():
     assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
 
 
-# ============================================================================
 # AP-5: classification / failure_class structural separation
-# ============================================================================
 
 
 def test_classification_prefers_wire_issue_code_when_present():

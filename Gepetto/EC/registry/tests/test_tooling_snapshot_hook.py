@@ -113,7 +113,7 @@ class TestRegistryToolingSnapshotHook:
 
     def test_no_hook_is_a_clean_noop(self, tmp_path):
         with _store(tmp_path) as store:
-            RegistryTooling(store).add_instance(_inst(0))  # no snapshot_hook
+            RegistryTooling(store).add_instance(_inst(0))
             assert store.get_instance("vllm-test-0") is not None
 
     def test_hook_failure_does_not_block_write(self, tmp_path):

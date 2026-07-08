@@ -23,10 +23,6 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""
-Tests for Governance Bundle Assembly (S0 + MK merge)
-"""
-
 import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
@@ -39,10 +35,6 @@ from Gepetto.M2.policy.worker_policy import (
     evaluate_permissions,
 )
 
-
-# ============================================================================
-# Fixtures
-# ============================================================================
 
 def _ri_worker(**overrides) -> RuntimeInstance:
     """RuntimeInstance: worker-capable vllm Heavy."""
@@ -118,11 +110,6 @@ WORKER_POLICY = {
 }
 
 
-# ============================================================================
-# Worker Policy Evaluation
-# ============================================================================
-
-
 class TestEvaluatePermissions:
 
     def test_known_client(self):
@@ -169,11 +156,6 @@ class TestEvaluateLoopPolicy:
             "max_identical_signature": 3,
             "max_empty_turns": 2,
         }
-
-
-# ============================================================================
-# Governance Bundle Assembly (S0 + MK merge)
-# ============================================================================
 
 
 class TestAssembleBundle:

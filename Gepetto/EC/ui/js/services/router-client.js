@@ -1,5 +1,4 @@
-// Gepetto/EC/ui/js/services/router-client.js
-// Router API client — single router, no fallback
+// Router client — single router, no fallback
 
 class RouterClient extends GepettoApiClient {
   constructor() {

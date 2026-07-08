@@ -25,20 +25,10 @@
 #   - "pip:pytest@9.1.1"
 # ---
 
-"""
-Unit Tests for File Operations
-
-Tests cover:
-- UTF-8 safe truncation
-- List directory
-- Read whole-file / preview / tail / range with limits
-- Hash, delete, edit-purity
-
-Workspace-statelessness: every path-taking file_ops method
-takes a ResolvedPath. Tests resolve through the real PathResolver via the
-_rp() helper, so they exercise the same boundary contract as production.
-Boundary-escape rejection is covered by test_path_resolver.py.
-"""
+"""Unit tests for file_ops. Workspace-stateless: every path-taking method
+takes a ResolvedPath resolved through the real PathResolver via _rp(), so
+tests exercise the production boundary contract. Boundary-escape rejection
+is covered by test_path_resolver.py, not here."""
 
 import pytest
 import tempfile
@@ -69,14 +59,10 @@ except ImportError:
 
 
 def _rp(workspace, rel: str) -> ResolvedPath:
-    """Test helper: build a ResolvedPath via the real PathResolver.
-
-    file_ops is workspace-stateless — every path-taking method
-    consumes a ResolvedPath. Tests resolve through the real resolver so they
-    exercise the same boundary contract production uses. The resolver checks
-    the boundary only (not target existence), so non-existent targets still
-    yield a ResolvedPath and the operational FileNotFoundError surfaces from
-    the file_ops method, exactly as in production.
+    """Build a ResolvedPath via the real PathResolver. The resolver checks the
+    boundary only (not existence), so non-existent in-jail targets still yield a
+    ResolvedPath and the operational FileNotFoundError surfaces from the file_ops
+    method, exactly as in production.
     """
     result = _resolve_path(workspace, rel)
     assert isinstance(result, ResolvedPath), f"unexpected resolution: {result}"
@@ -84,10 +70,8 @@ def _rp(workspace, rel: str) -> ResolvedPath:
 
 
 class TestTruncation:
-    """Test UTF-8 safe byte truncation"""
-    
+
     def test_no_truncation_needed(self):
-        """Content under limit should not be truncated"""
         content = "Hello World"
         result, truncated = truncate_to_bytes_safe(content, 100)
         
@@ -95,7 +79,6 @@ class TestTruncation:
         assert truncated is False
     
     def test_ascii_truncation(self):
-        """ASCII content should truncate cleanly"""
         content = "Hello World" * 10
         result, truncated = truncate_to_bytes_safe(content, 50)
         
@@ -105,22 +88,18 @@ class TestTruncation:
     
     def test_utf8_safe_truncation(self):
         """Truncation should not break UTF-8 encoding"""
-        # Use multi-byte UTF-8 characters
         content = "🔒" * 100  # Each emoji is 4 bytes
         result, truncated = truncate_to_bytes_safe(content, 50)
-        
-        # Should not raise encoding errors
+
         result.encode('utf-8')
         
         assert len(result.encode('utf-8')) <= 50
         assert truncated is True
     
     def test_mixed_utf8_truncation(self):
-        """Mixed ASCII and UTF-8 should truncate safely"""
         content = "Hello 🌍 World 🚀" * 20
         result, truncated = truncate_to_bytes_safe(content, 100)
-        
-        # Should decode without errors
+
         result.encode('utf-8')
         
         assert len(result.encode('utf-8')) <= 100
@@ -128,31 +107,25 @@ class TestTruncation:
 
 
 class TestFileOperations:
-    """Test FileOperations class"""
-    
+
     def setup_method(self):
-        """Create temporary workspace with test files"""
         self.temp_dir = tempfile.mkdtemp()
         self.workspace = Path(self.temp_dir)
         self.file_ops = FileOperations()
-        
-        # Create test files
+
         self.test_file = self.workspace / "test.txt"
         self.test_file.write_text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\n")
-        
+
         self.large_file = self.workspace / "large.txt"
         self.large_file.write_text("".join(f"Line {i}\n" for i in range(1, 101)))
-        
-        # Create subdirectory
+
         (self.workspace / "subdir").mkdir()
         (self.workspace / "subdir" / "nested.txt").write_text("Nested content")
-    
+
     def teardown_method(self):
-        """Cleanup temporary workspace"""
         shutil.rmtree(self.temp_dir)
     
     def test_list_directory_root(self):
-        """List root directory"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "."), limits)
         
@@ -162,7 +135,6 @@ class TestFileOperations:
         assert len(result["directories"]) == 1
     
     def test_list_directory_subdirectory(self):
-        """List subdirectory"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.list_directory(_rp(self.workspace, "subdir"), limits)
         
@@ -171,14 +143,12 @@ class TestFileOperations:
         assert result["files"][0]["name"] == "nested.txt"
     
     def test_list_nonexistent_directory(self):
-        """List nonexistent directory should raise error"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.list_directory(_rp(self.workspace, "nonexistent"), limits)
     
     def test_read_preview_no_limit(self):
-        """Read preview without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=3, limits=limits)
         
@@ -190,11 +160,9 @@ class TestFileOperations:
         assert "Line 4" not in result.content
     
     def test_read_preview_with_line_limit(self):
-        """Read preview with max_lines limit"""
         limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
-        
-        # Should enforce max_lines=2
+
         assert result.lines_returned == 2
         assert result.truncated is True
         assert "Line 1" in result.content
@@ -202,16 +170,13 @@ class TestFileOperations:
         assert "Line 3" not in result.content
     
     def test_read_preview_with_byte_limit(self):
-        """Read preview with max_bytes limit"""
         limits = ClientLimits(max_lines=100, max_bytes=20)
         result = self.file_ops.read_preview(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
-        
-        # Should enforce max_bytes=20
+
         assert len(result.content.encode('utf-8')) <= 20
         assert result.truncated is True
     
     def test_read_file_no_limit(self):
-        """read_file returns the whole file without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_file(_rp(self.workspace, "test.txt"), limits=limits)
 
@@ -239,7 +204,6 @@ class TestFileOperations:
         assert result.truncated is True
 
     def test_read_tail_no_limit(self):
-        """Read tail without limits"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=2, limits=limits)
         
@@ -251,17 +215,14 @@ class TestFileOperations:
         assert "Line 1" not in result.content
     
     def test_read_tail_with_line_limit(self):
-        """Read tail with max_lines limit"""
         limits = ClientLimits(max_lines=1, max_bytes=0)
         result = self.file_ops.read_tail(_rp(self.workspace, "test.txt"), lines=10, limits=limits)
-        
-        # Should enforce max_lines=1
+
         assert result.lines_returned == 1
         assert result.truncated is True
         assert "Line 5" in result.content
     
     def test_read_range_valid(self):
-        """Read valid line range"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=2, end=4, limits=limits)
         
@@ -272,16 +233,13 @@ class TestFileOperations:
         assert "Line 5" not in result.content
     
     def test_read_range_with_limit(self):
-        """Read range with max_lines limit"""
         limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=1, end=10, limits=limits)
-        
-        # Should enforce max_lines=2
+
         assert result.lines_returned == 2
         assert result.truncated is True
     
     def test_read_range_invalid(self):
-        """Invalid line range should raise error"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(ValueError):
@@ -291,14 +249,12 @@ class TestFileOperations:
             self.file_ops.read_range(_rp(self.workspace, "test.txt"), start=5, end=2, limits=limits)
     
     def test_read_nonexistent_file(self):
-        """Reading nonexistent file should raise error"""
         limits = ClientLimits(max_lines=0, max_bytes=0)
         
         with pytest.raises(FileNotFoundError):
             self.file_ops.read_preview(_rp(self.workspace, "nonexistent.txt"), lines=10, limits=limits)
     
     def test_truncation_marker(self):
-        """Truncation marker should be generated correctly"""
         limits = ClientLimits(max_lines=2, max_bytes=0)
         result = self.file_ops.read_preview(_rp(self.workspace, "large.txt"), lines=10, limits=limits)
         
@@ -621,7 +577,6 @@ class TestSearchContentEnrichment:
 
 
 class TestCalculateFileHash:
-    """Test FileOperations.calculate_file_hash."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -631,7 +586,6 @@ class TestCalculateFileHash:
         shutil.rmtree(self.temp_dir)
 
     def test_hash_known_content(self):
-        """Hash of known content matches precomputed SHA256."""
         target = self.workspace / "hello.txt"
         target.write_text("hello", encoding="utf-8")
         # SHA256(b"hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
@@ -639,7 +593,6 @@ class TestCalculateFileHash:
         assert result == "sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
 
     def test_hash_empty_file(self):
-        """Empty file hashes to SHA256 of empty bytes."""
         target = self.workspace / "empty.txt"
         target.write_bytes(b"")
         # SHA256(b"") = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
@@ -647,14 +600,12 @@ class TestCalculateFileHash:
         assert result == "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
     def test_hash_missing_file_raises(self):
-        """Hash of missing file raises FileNotFoundError."""
         target = self.workspace / "nonexistent.txt"
         with pytest.raises(FileNotFoundError):
             FileOperations.calculate_file_hash(target)
 
 
 class TestDeleteFile:
-    """Test FileOperations.delete_file (actually deletes)."""
 
     def setup_method(self):
         self.temp_dir = tempfile.mkdtemp()
@@ -665,7 +616,6 @@ class TestDeleteFile:
         shutil.rmtree(self.temp_dir)
 
     def test_delete_existing_file_removes_target(self):
-        """delete_file removes the file from disk and returns metadata."""
         target = self.workspace / "victim.txt"
         target.write_text("goodbye", encoding="utf-8")
         assert target.exists()
@@ -686,11 +636,10 @@ class TestDeleteFile:
         assert set(result.keys()) == {"path", "bytes_deleted"}
 
     def test_delete_missing_file_raises_and_no_side_effect(self):
-        """Missing file raises FileNotFoundError without touching anything."""
+        """Missing-file raise has no side effect: sibling files stay untouched."""
         (self.workspace / "sibling.txt").write_text("untouched", encoding="utf-8")
         with pytest.raises(FileNotFoundError):
             self.file_ops.delete_file(_rp(self.workspace, "nonexistent.txt"))
-        # Sibling must remain untouched.
         assert (self.workspace / "sibling.txt").exists()
 
     def test_delete_directory_raises(self):
@@ -706,7 +655,6 @@ class TestDeleteFile:
         assert (target_dir / "keep.txt").exists()
 
     def test_delete_empty_file(self):
-        """Empty file deletes cleanly with bytes_deleted=0."""
         target = self.workspace / "empty.txt"
         target.write_bytes(b"")
 
@@ -733,7 +681,6 @@ class TestEditFilePurity:
         shutil.rmtree(self.temp_dir)
 
     def test_edit_file_does_not_mutate_disk(self):
-        """After successful edit_file, the target file still contains the original."""
         from Gepetto.EC.file_service.file_ops import EditOperation
 
         target = self.workspace / "sample.txt"
