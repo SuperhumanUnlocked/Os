@@ -701,6 +701,19 @@ class TestEditFilePurity:
         # mtime unchanged (no write occurred).
         assert target.stat().st_mtime_ns == original_mtime
 
+    def test_edit_file_absent_target_raises_not_found(self):
+        """BL-099 retry-harmlessness: after a target_gone failure, a worker
+        retry re-enters materialization here; an absent target raises
+        FileNotFoundError (no content_after, no write), which the router maps
+        to file_not_found/denied. A retry can therefore never recreate."""
+        from Gepetto.EC.file_service.file_ops import EditOperation
+
+        with pytest.raises(FileNotFoundError):
+            self.file_ops.edit_file(
+                _rp(self.workspace, "gone.txt"),
+                [EditOperation("a", "b")],
+            )
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
