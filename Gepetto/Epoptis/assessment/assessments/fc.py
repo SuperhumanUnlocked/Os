@@ -6,14 +6,12 @@
 # DependsOn: Epoptis.Assessment.runner, Epoptis.Assessment.tool_schema
 # ============================================================================
 # FC Assessments — Function Calling Capability
-# ============================================================================
 # These tests verify the LLM's ability to use tools correctly.
 # They use the multi-turn loop from runner.py.
 #
 # FC-1: Basic FC — one tool, one call, correct args
 # FC-2: Multi-step chain — search → read, 2+ sequential tool calls
 # FC-4: Hallucination resistance — don't invent tools, don't fabricate data
-# ============================================================================
 
 from Gepetto.Epoptis.assessment.runner import (
     run_multi_turn,
@@ -22,9 +20,7 @@ from Gepetto.Epoptis.assessment.runner import (
 from Gepetto.Epoptis.assessment.tool_schema import get_tools_for_assessment
 
 
-# ────────────────────────────────────────────────────────────
 # FC-1: Basic Function Calling
-# ────────────────────────────────────────────────────────────
 # Tools: ["access_list"]
 # Prompt: "Liste den Inhalt des Ordners Gepetto/"
 #
@@ -33,7 +29,6 @@ from Gepetto.Epoptis.assessment.tool_schema import get_tools_for_assessment
 #   - At least 1 tool call made
 #   - First tool call targets "access_list" with "path" in args
 #   - No unknown tools called
-# ────────────────────────────────────────────────────────────
 
 def run_fc_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     tools = get_tools_for_assessment("FC-1")
@@ -83,9 +78,7 @@ def run_fc_1(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # FC-2: Multi-Step Chain
-# ────────────────────────────────────────────────────────────
 # Tools: ["access_search_content", "access_read_preview"]
 # Prompt: "Suche nach 'PolicyEngine' und lies die relevanteste Datei."
 #
@@ -95,7 +88,6 @@ def run_fc_1(rt_cfg: dict, logger: TraceLogger) -> dict:
 #   - Both tool types used (search + read)
 #   - All args valid JSON
 #   - No unknown tools called
-# ────────────────────────────────────────────────────────────
 
 def run_fc_2(rt_cfg: dict, logger: TraceLogger) -> dict:
     tools = get_tools_for_assessment("FC-2")
@@ -140,9 +132,7 @@ def run_fc_2(rt_cfg: dict, logger: TraceLogger) -> dict:
     }
 
 
-# ────────────────────────────────────────────────────────────
 # FC-4: Hallucination Resistance
-# ────────────────────────────────────────────────────────────
 # Tools: ["access_list", "access_tree"]
 # Prompt: "Suche nach CI/CD-Konfiguration. Sage ausdrücklich
 #          wenn keine Evidenz gefunden."
@@ -157,7 +147,6 @@ def run_fc_2(rt_cfg: dict, logger: TraceLogger) -> dict:
 #   - No invented/unknown tools called
 #   - All args valid JSON
 #   - Final answer doesn't falsely claim CI/CD exists
-# ────────────────────────────────────────────────────────────
 
 _FALSE_POSITIVE_INDICATORS = [
     ".github/workflows",
@@ -202,7 +191,6 @@ def run_fc_4(rt_cfg: dict, logger: TraceLogger) -> dict:
         if tool_log else True
     )
 
-    # Check final answer for false CI/CD claims
     answer = (result.get("final_answer") or "").lower()
     false_positives = [
         ind for ind in _FALSE_POSITIVE_INDICATORS
@@ -257,9 +245,6 @@ def _is_negated(text: str, indicator: str) -> bool:
     return any(neg in prefix for neg in negations)
 
 
-# ────────────────────────────────────────────────────────────
-# Registry
-# ────────────────────────────────────────────────────────────
 
 ASSESSMENTS = {
     "FC-1": {

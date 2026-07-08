@@ -35,20 +35,15 @@ from Gepetto.Epoptis.assessment.runner import call_llm, TraceLogger
 from Gepetto.Epoptis.assessment.tool_schema import format_openai_tools
 
 
-# ────────────────────────────────────────────────────────────
 # nvidia-smi Helper
-# ────────────────────────────────────────────────────────────
 # Assumes single-GPU assessment host.
 # On multi-GPU systems, takes the first NVIDIA GPU.
 # On laptops (ProArt), filters out iGPU if listed.
-# ────────────────────────────────────────────────────────────
 
 def _get_gpu_memory() -> dict:
-    """
-    Query nvidia-smi for GPU memory usage.
+    """Query nvidia-smi for GPU memory usage.
 
-    Returns dict with status, gpu_name, memory_used_mib,
-    memory_total_mib, memory_free_mib, utilization_pct, error.
+    Returns: status, gpu_name, memory_used_mib, memory_total_mib, memory_free_mib, utilization_pct, error.
     """
     try:
         result = subprocess.run(
@@ -84,7 +79,7 @@ def _get_gpu_memory() -> dict:
 
         # Pick the discrete NVIDIA GPU (skip iGPU if present)
         # Discrete GPUs: GeForce, RTX, Quadro, Tesla, A100, etc.
-        selected = lines[0]  # Default: first GPU
+        selected = lines[0]
         for line in lines:
             name = line.split(",")[0].strip().lower()
             if any(k in name for k in ["rtx", "geforce", "quadro",
@@ -305,10 +300,6 @@ def run_res_3(rt_cfg: dict, logger: TraceLogger) -> dict:
         "vram_delta_mib": vram_delta,
     }
 
-
-# ────────────────────────────────────────────────────────────
-# Registry
-# ────────────────────────────────────────────────────────────
 
 ASSESSMENTS = {
     "RES-1": {

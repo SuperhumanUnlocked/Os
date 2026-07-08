@@ -6,7 +6,7 @@
 # DependsOn: Epoptis.Assessment.config, Epoptis.Assessment.tool_schema
 # ============================================================================
 # Assessment Center — Preflight Checks
-# ============================================================================
+#
 # Every check must pass before the assessment runner starts.
 # If a check fails: STOP. Isolate the problem. Don't blame the LLM
 # when infrastructure is broken.
@@ -20,7 +20,6 @@
 #       --device proart --runtime ollama --model qwen3:8b --fc-only
 #
 # Also callable from runner.py via run_preflight().
-# ============================================================================
 
 import sys
 import json
@@ -39,12 +38,7 @@ from Gepetto.Epoptis.assessment.config import (
 from Gepetto.Epoptis.assessment.tool_schema import format_openai_tools
 
 
-# ============================================================================
-# Helpers
-# ============================================================================
-
 def check(name: str, passed: bool, detail: str = "") -> bool:
-    """Print check result and return pass/fail."""
     icon = "✅" if passed else "❌"
     msg = f"  {icon} {name}"
     if detail:
@@ -73,9 +67,7 @@ def http_post(url: str, json_body: dict, headers: dict = None,
         return None
 
 
-# ============================================================================
 # Check 1: Access Service Reachability
-# ============================================================================
 
 def check_access_health(access_url: str) -> bool:
     url = f"{access_url}{ACCESS_HEALTH_ENDPOINT}"
@@ -89,9 +81,7 @@ def check_access_health(access_url: str) -> bool:
     return check("Access Service reachable", healthy, json.dumps(data, indent=None))
 
 
-# ============================================================================
 # Check 2: access_list works (proves client_id + IP binding)
-# ============================================================================
 
 def check_access_list(access_url: str) -> bool:
     url = f"{access_url}/access_list"
@@ -107,9 +97,7 @@ def check_access_list(access_url: str) -> bool:
     return check("access_list (Gepetto/)", ok, f"status={data.get('status')}")
 
 
-# ============================================================================
 # Check 3: access_tree works
-# ============================================================================
 
 def check_access_tree(access_url: str) -> bool:
     url = f"{access_url}/access_tree"
@@ -125,9 +113,7 @@ def check_access_tree(access_url: str) -> bool:
     return check("access_tree", ok, f"status={data.get('status')}")
 
 
-# ============================================================================
 # Check 4: access_search_content works
-# ============================================================================
 
 def check_access_search(access_url: str) -> bool:
     url = f"{access_url}/access_search_content"
@@ -145,9 +131,7 @@ def check_access_search(access_url: str) -> bool:
                   f"status={data.get('status')}, matches={count}")
 
 
-# ============================================================================
 # Check 5: access_read_multi works
-# ============================================================================
 
 def check_access_read_multi(access_url: str) -> bool:
     url = f"{access_url}/access_read_multi"
@@ -167,9 +151,7 @@ def check_access_read_multi(access_url: str) -> bool:
     return check("access_read_multi", ok, f"status={data.get('status')}")
 
 
-# ============================================================================
 # Check 6: Gepetto repo structure readable (known dirs exist)
-# ============================================================================
 
 def check_repo_structure(access_url: str) -> bool:
     url = f"{access_url}/access_list"
@@ -190,9 +172,7 @@ def check_repo_structure(access_url: str) -> bool:
                   f"Expected {expected}, found {found}")
 
 
-# ============================================================================
 # Check 7: LLM Runtime reachable (/v1/models)
-# ============================================================================
 
 def check_llm_reachable(rt_cfg: dict) -> bool:
     label = f"LLM ({rt_cfg['runtime']})"
@@ -210,9 +190,7 @@ def check_llm_reachable(rt_cfg: dict) -> bool:
                   f"models={models}, expected={expected}")
 
 
-# ============================================================================
 # Check 8: LLM FC-capable (minimal tool call — the real gate)
-# ============================================================================
 
 def check_llm_fc(rt_cfg: dict) -> bool:
     label = f"LLM FC-capable ({rt_cfg['runtime']})"
@@ -274,12 +252,10 @@ def check_llm_fc(rt_cfg: dict) -> bool:
             fc_ok = False
             detail_parts.append(f"INVALID JSON: {args_raw[:100]}")
 
-    # Note think block presence
     content = message.get("content", "") or ""
     if "<think>" in content:
         detail_parts.append(f"<think>={len(content)} chars")
 
-    # Token usage
     usage = data.get("usage", {})
     if usage:
         detail_parts.append(
@@ -290,24 +266,12 @@ def check_llm_fc(rt_cfg: dict) -> bool:
     return check(label, fc_ok, ", ".join(detail_parts))
 
 
-# ============================================================================
-# Public API: run_preflight()
-# ============================================================================
-
 def run_preflight(rt_cfg: dict, fc_only: bool = False) -> dict:
     """
     Run all preflight checks for a given runtime configuration.
 
-    Args:
-        rt_cfg: Runtime config dict from config.get_runtime_config()
-        fc_only: If True, skip infrastructure checks (Access Service)
-
-    Returns:
-        {
-            "infra_ok": bool,  # Infrastructure checks passed
-            "fc_ok": bool,     # FC capability check passed
-            "all_ok": bool,    # All checks passed
-        }
+    fc_only: skip infrastructure (Access Service) checks.
+    Returns dict: infra_ok / fc_ok / all_ok.
     """
     access_url = rt_cfg["access_service"]
 
@@ -358,10 +322,6 @@ def run_preflight(rt_cfg: dict, fc_only: bool = False) -> dict:
 
     return {"infra_ok": infra_ok, "fc_ok": fc_ok, "all_ok": all_ok}
 
-
-# ============================================================================
-# CLI Entry Point
-# ============================================================================
 
 def main():
     parser = argparse.ArgumentParser(

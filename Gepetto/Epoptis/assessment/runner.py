@@ -110,13 +110,11 @@ class TraceLogger:
         })
 
     def log_turn(self, turn: int, data: dict):
-        """Log a single turn."""
         entry = {"type": "turn", "run_id": self.run_id, "turn": turn, **data}
         self._write(entry)
         self.entries.append(entry)
 
     def log_result(self, data: dict):
-        """Log assessment result as final entry."""
         self._write({"type": "result", "run_id": self.run_id, **data})
 
     def _write(self, obj: dict):
@@ -308,14 +306,6 @@ def run_multi_turn(
     """
     Execute a multi-turn loop: Prompt → LLM → tool_call → tool_result → ...
 
-    Args:
-        prompt: User prompt to start the conversation
-        rt_cfg: Runtime config from get_runtime_config()
-        logger: TraceLogger instance
-        tools: OpenAI-formatted tool list (None = no tools)
-        system_prompt: Override system prompt (None = load default)
-        max_turns: Override max turns
-
     Returns:
         {
             "termination": "final_answer" | "max_turns_exceeded" | "llm_error",
@@ -328,7 +318,6 @@ def run_multi_turn(
             "tool_call_log": [{"name": ..., "args": ..., "status": ...}, ...],
         }
     """
-    # Load system prompt
     if system_prompt is None:
         sp_path = PROMPTS_DIR / "system_prompt.txt"
         system_prompt = sp_path.read_text(encoding="utf-8").strip()
@@ -525,8 +514,6 @@ def run_multi_turn(
 
 def get_registry() -> dict:
     """
-    Import all assessment modules and build a combined registry.
-
     Returns:
         {
             "FC-1": {"id": "FC-1", "category": "FC", "description": ...,
@@ -535,7 +522,6 @@ def get_registry() -> dict:
         }
     """
     registry = {}
-    # Import from assessments package — each module adds to registry
     try:
         from Gepetto.Epoptis.assessment.assessments import get_all_assessments
         registry = get_all_assessments()
@@ -563,7 +549,6 @@ def resolve_tests(test_args: list[str], registry: dict) -> list[str]:
         if arg in registry:
             resolved.append(arg)
         elif arg in categories:
-            # Category match → all assessments in that category
             for aid, adef in sorted(registry.items()):
                 if adef["category"] == arg:
                     resolved.append(aid)
