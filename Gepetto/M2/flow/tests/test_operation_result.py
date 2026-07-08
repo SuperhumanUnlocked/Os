@@ -21,18 +21,9 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""OperationResult Contract Unit Tests.
-
-Tests:
-1. Construction with minimal + full field set
-2. Frozen discipline: attribute reassignment raises
-3. MappingProxyType: top-level details mutation raises (after __post_init__)
-4. __post_init__ copies source dict (no reach-through mutation)
-5. is_terminal() against every PendingStatus value + None
-6. is_terminal() ignores outcome (the not_pending race-lost case)
-7. as_dict() shape + datetime ISO serialization
-8. as_dict() returns fresh dict (top-level mutation isolation)
-9. Literal vocabulary: all expected names/outcomes/statuses/classes accepted
+"""Unit tests for the OperationResult contract: frozen+slots discipline,
+MappingProxy immutability, is_terminal() vs current_status, as_dict()
+shape + datetime serialization, and Literal-vocabulary acceptance.
 """
 
 from __future__ import annotations
@@ -53,7 +44,6 @@ from Gepetto.M2.flow.operation_result import (
 # ---------------------------------------------------------------------------
 
 def test_construct_minimal():
-    """Minimal construction: only required fields."""
     result = OperationResult(
         operation="create",
         outcome="created",
@@ -71,7 +61,6 @@ def test_construct_minimal():
 
 
 def test_construct_full():
-    """Full construction: all fields populated."""
     ts = datetime(2026, 5, 24, 12, 0, 0, tzinfo=timezone.utc)
     result = OperationResult(
         operation="approve",
@@ -170,12 +159,9 @@ def test_details_default_factory_independent():
     """Two default-constructed results must not share the same details dict."""
     a = OperationResult(operation="get", outcome="pending", request_id="a")
     b = OperationResult(operation="get", outcome="pending", request_id="b")
-    # Both are MappingProxyType wrapping different underlying dicts.
-    # Underlying dict identity check via repr-distinct dict copies:
     assert dict(a.details) == {} and dict(b.details) == {}
-    # Even if both are empty, mutating one source must not affect the other.
-    # (MappingProxyType blocks mutation anyway, but the test asserts isolation
-    # at the underlying-dict level.)
+    # Isolation asserted at the underlying-dict level (MappingProxy blocks
+    # mutation regardless).
 
 
 # ---------------------------------------------------------------------------
@@ -191,10 +177,8 @@ def test_post_init_copies_source_dict():
         request_id="req-008",
         details=source,
     )
-    # Mutate source after construction
     source["k2"] = "v2"
     source["k1"] = "modified"
-    # Result must be unaffected
     assert dict(result.details) == {"k1": "v1"}
 
 
@@ -307,7 +291,7 @@ def test_as_dict_datetime_none_omitted():
 
 
 def test_as_dict_minimal_shape():
-    """as_dict() with minimal construction: only Pflicht fields emitted."""
+    """as_dict() with minimal construction: only mandatory fields emitted."""
     result = OperationResult(
         operation="get",
         outcome="not_found",
@@ -334,10 +318,8 @@ def test_as_dict_top_level_mutation_isolated():
         details={"x": 1},
     )
     d = result.as_dict()
-    # Top-level mutation on the returned dict
     d["new_key"] = "leak"
     d["details"]["new_nested"] = "also leak"
-    # Original result unchanged at top level
     assert "new_key" not in result.as_dict()
     # details top-level unchanged (MappingProxy guarantees this)
     assert "new_nested" not in result.details

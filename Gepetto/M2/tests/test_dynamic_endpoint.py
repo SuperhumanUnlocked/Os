@@ -27,17 +27,6 @@
 """
 Tests for AP-5: Dynamic LLM Endpoint (M2 side).
 
-Key verifications:
-  - _resolve_llm_endpoint: running Heavy → endpoint + /v1
-  - _resolve_llm_endpoint: no running Heavy → None
-  - _resolve_llm_endpoint: no store → None
-  - _resolve_llm_endpoint: exception → None (fire-and-forget)
-  - _resolve_llm_endpoint: endpoint with trailing slash → normalized
-  - forward_to_s5: llm_endpoint included in payload when provided
-  - forward_to_s5: llm_endpoint absent when None
-  - Multi-active per device: deterministic first running
-    Heavy by runtime_profile_id is returned
-
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).
 """
@@ -52,10 +41,6 @@ from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
 
 
-# =====================================================================
-# Fixtures
-# =====================================================================
-
 TS = "2026-03-22T12:00:00+00:00"
 
 
@@ -69,9 +54,7 @@ def store(tmp_path):
 
 
 def _add_instance(store, pid, model_id, runtime="vllm", endpoint="http://127.0.0.1:8001", **kw):
-    """Insert a RuntimeInstance row with sensible test defaults.
-
-    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
+    """`client_id` defaults to `internal_2` (Spark slot) since Migration 005
     enforces NOT NULL on the column.
     """
     kw.setdefault("client_id", "internal_2")
@@ -97,12 +80,7 @@ def _seed(store):
                   runtime="ollama", endpoint=None)
 
 
-# =====================================================================
-# _resolve_llm_endpoint
-# =====================================================================
-
 class TestResolveLlmEndpoint:
-    """Core endpoint resolution from Registry."""
 
     @patch("Gepetto.M2.service._get_spark_host", return_value=None)
     def test_running_vllm_no_spark_host(self, _mock, store):
@@ -172,7 +150,6 @@ class TestResolveLlmEndpoint:
         last. Per-client routing is a future architectural step.
         """
         _seed(store)
-        # Bring vllm RUNNING first — single-heavy steady state.
         store.update_status("vllm-qwen32b-nvfp4", "LOADING")
         store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
@@ -184,7 +161,6 @@ class TestResolveLlmEndpoint:
         assert store.get_instance("vllm-qwen32b-nvfp4").runtime_status == "RUNNING"
         assert store.get_instance("trt-qwen32b-nvfp4").runtime_status == "RUNNING"
 
-        # M² deterministically picks trt (alphabetically first).
         assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
 
     def test_exception_returns_none(self, store):
@@ -203,12 +179,7 @@ class TestResolveLlmEndpoint:
         assert ep is None
 
 
-# =====================================================================
-# _get_spark_host
-# =====================================================================
-
 class TestGetSparkHost:
-    """Spark host resolution from ENV and runtime.json."""
 
     def test_env_override_takes_priority(self):
         with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": "10.0.0.1"}):
@@ -231,12 +202,7 @@ class TestGetSparkHost:
             assert result != ""
 
 
-# =====================================================================
-# forward_to_s5 payload
-# =====================================================================
-
 class TestForwardToS5Payload:
-    """forward_to_s5 includes llm_endpoint in payload when provided."""
 
     @patch("Gepetto.M2.flow.execution_router.httpx.post")
     def test_payload_includes_llm_endpoint(self, mock_post):

@@ -68,7 +68,6 @@ OTHER_CLIENT_ROOT = "/clients/other_client"
 
 @pytest.fixture
 def temp_dir(tmp_path):
-    """Create temporary directory structure for tests"""
     data_dir = tmp_path / "data"
     payload_dir = data_dir / "pending_payloads"
     workspace_root = tmp_path / "workspace"
@@ -93,7 +92,6 @@ def temp_dir(tmp_path):
 
 @pytest.fixture
 def mock_config():
-    """Mock configuration"""
     return {
         "confirmations": {
             "default_timeout_minutes": 60
@@ -103,7 +101,6 @@ def mock_config():
 
 @pytest.fixture
 def mock_write_executor():
-    """Mock WriteExecutor"""
     executor = Mock(spec=WriteExecutor)
     executor.execute_from_event = Mock(return_value={"status": "success", "bytes_written": 100})
     return executor
@@ -111,7 +108,6 @@ def mock_write_executor():
 
 @pytest.fixture
 def confirmation_hub(temp_dir, mock_config, mock_write_executor):
-    """Create ConfirmationHub instance for testing (SQLite-backed)."""
     return ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
@@ -138,7 +134,6 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     assert request_id.startswith("req_")
     assert len(request_id) == 16  # req_ + 12 hex chars
 
-    # Store row exists and is pending
     record = confirmation_hub.store.get(request_id)
     assert record is not None
     assert record.status == "pending"
@@ -150,7 +145,6 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
     assert record.payload_hash is not None
     assert record.payload_hash.startswith("sha256:")
 
-    # Payload file created
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert payload_file.exists()
     assert payload_file.read_text(encoding='utf-8') == "Hello World"
@@ -159,8 +153,6 @@ def test_create_request_creates_row_and_payload(confirmation_hub, temp_dir):
 # Test 2: approve_request success → executes, cleans payload
 
 def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir, mock_write_executor):
-    """Successful approval executes the operation and cleans the payload."""
-
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -183,7 +175,6 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     assert result.details["written_bytes"] == 12
     assert mock_write_executor.execute_from_event.called
 
-    # Store state transitioned to executed
     record = confirmation_hub.store.get(request_id)
     assert record.status == "executed"
     assert record.resolved_by == "admin"
@@ -192,7 +183,6 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
     rj = json.loads(record.result_json)
     assert rj["written_bytes"] == 12
 
-    # Payload cleaned on success
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
 
@@ -200,14 +190,9 @@ def test_approve_request_success_executes_and_cleans(confirmation_hub, temp_dir,
 def test_approve_request_propagates_approved_by_to_result(
     confirmation_hub, temp_dir, mock_write_executor
 ):
-    """approve_request passes approved_by to the store and back through the result.
-
-    Pin-test for Hub-API truth-flow symmetry:
-    the approve_request success path re-reads the record after mark_executed
-    so OperationResult.resolved_by reflects the actual approving actor rather
-    than being silently dropped. Without this, HTTP/MCP callers cannot tell
-    who approved a write.
-    """
+    """Pin: approve success path re-reads the record after mark_executed so
+    result.resolved_by reflects the approving actor (else HTTP/MCP callers
+    cannot tell who approved). Mirrors reject_request."""
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -235,8 +220,6 @@ def test_approve_request_propagates_approved_by_to_result(
 # Test 3: approve_request with payload_hash mismatch → rejects, cleans payload
 
 def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_dir):
-    """Payload hash mismatch causes rejection and payload cleanup."""
-
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -245,7 +228,6 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
         client_root_at_request=CLIENT_ROOT,
     )
 
-    # Modify payload file to break hash
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     payload_file.write_text("Modified Content", encoding='utf-8')
 
@@ -264,7 +246,6 @@ def test_approve_request_payload_hash_mismatch_rejects(confirmation_hub, temp_di
     rj = json.loads(record.result_json)
     assert "hash mismatch" in rj["error"].lower()
 
-    # Payload cleaned
     assert not payload_file.exists()
 
 
@@ -314,7 +295,6 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
     rj = json.loads(record.result_json)
     assert "target file changed" in rj["error"].lower()
 
-    # Payload cleaned on failure.
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
 
@@ -322,8 +302,6 @@ def test_approve_request_target_hash_mismatch_rejects_and_cleans(
 # Test 5: reject_request → updates state, cleans payload
 
 def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
-    """reject_request transitions to rejected, persists reason, cleans payload."""
-
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -344,7 +322,6 @@ def test_reject_request_updates_state_and_cleans(confirmation_hub, temp_dir):
     rj = json.loads(record.result_json)
     assert rj["reason"] == "manual rejection"
 
-    # Payload cleaned
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
 
@@ -411,8 +388,6 @@ def test_reject_request_propagates_rejected_by(
 # Test 6: cleanup_expired_requests → marks expired, cleans payloads
 
 def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
-    """Expired requests are transitioned to expired and their payloads removed."""
-
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="write",
@@ -421,7 +396,6 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
         client_root_at_request=CLIENT_ROOT,
     )
 
-    # Force expiry directly in the DB
     past_iso = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
     import sqlite3
     conn = sqlite3.connect(temp_dir["db_file"])
@@ -442,7 +416,6 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
     assert record.resolved_by == "system"
     assert record.resolved_at is not None
 
-    # Payload cleaned
     payload_file = temp_dir["payload_dir"] / f"{request_id}.txt"
     assert not payload_file.exists()
 
@@ -450,7 +423,6 @@ def test_cleanup_expired_marks_and_cleans(confirmation_hub, temp_dir):
 # content=None (delete) infrastructure
 
 def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir):
-    """create_request with content=None creates no payload file on disk."""
     request_id = confirmation_hub.create_request(
         client_id="test_client",
         action="delete",
@@ -460,7 +432,6 @@ def test_create_request_content_none_no_payload_file(confirmation_hub, temp_dir)
         client_root_at_request=CLIENT_ROOT,
     )
 
-    # No payload file
     payload_files = list(temp_dir["payload_dir"].iterdir())
     assert len(payload_files) == 0
 
@@ -521,7 +492,6 @@ def test_approve_request_content_none_skips_payload_hash(confirmation_hub, temp_
 # get_pending_requests() — shape, pending filter, client_id filter
 
 def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
-    """get_pending_requests() returns required fields and filters non-pending out."""
     confirmation_hub.create_request(
         client_id="claude_desktop",
         action="write",
@@ -559,7 +529,6 @@ def test_get_pending_requests_shape_and_pending_filter(confirmation_hub):
 
 
 def test_get_pending_requests_client_id_filter(confirmation_hub):
-    """get_pending_requests(client_id=...) filters by client."""
     confirmation_hub.create_request(
         client_id="claude_desktop",
         action="write",
@@ -593,7 +562,6 @@ def test_get_pending_requests_client_id_filter(confirmation_hub):
 # result_json into the returned OperationResult.
 
 def test_get_request_rejected_reconstructs_reason(confirmation_hub):
-    """get_request on a rejected record surfaces the operator reason."""
     request_id = confirmation_hub.create_request(
         client_id="external_1",
         action="write",
@@ -1055,7 +1023,6 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
 
 
 def _hub_with_grace(temp_dir, mock_config, grace_seconds):
-    """Build a ConfirmationHub with an injected stale-approved grace."""
     return ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],

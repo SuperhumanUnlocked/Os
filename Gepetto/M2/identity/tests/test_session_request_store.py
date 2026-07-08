@@ -20,17 +20,6 @@
 #   - "pip:pytest@7.4.3"
 # ---
 
-"""
-Session Request Store Unit Tests
-
-Tests:
-- upsert() - idempotent create/update
-- cleanup_expired() - remove old requests
-- clear() - remove all requests
-- count() - pending request count
-- approve/deny workflow
-"""
-
 import pytest
 from pathlib import Path
 import tempfile
@@ -46,7 +35,6 @@ from Gepetto.EC.file_service.test_support import apply_access_migrations
 
 @pytest.fixture
 def store():
-    """Fixture: SQLiteSessionRequestStore with temp DB (schema via MigrationRunner)."""
     with tempfile.NamedTemporaryFile(delete=False, suffix='.db') as tmp:
         db_path = Path(tmp.name)
     
@@ -58,13 +46,11 @@ def store():
     store = SQLiteSessionRequestStore(db_path)
     yield store
     
-    # Cleanup
     if db_path.exists():
         db_path.unlink()
 
 
 def test_upsert_creates_new_request(store):
-    """upsert() creates new request if not exists"""
     req = store.upsert(
         client_id="test_client",
         source_ip="192.168.1.100",
@@ -81,38 +67,30 @@ def test_upsert_creates_new_request(store):
 
 def test_upsert_updates_existing_request(store):
     """upsert() updates timestamp on existing request (idempotent)"""
-    # First upsert
     req1 = store.upsert(
         client_id="test_client",
         source_ip="192.168.1.100"
     )
     
-    # Wait a bit
     import time
     time.sleep(0.1)
     
-    # Second upsert - should update timestamp
     req2 = store.upsert(
         client_id="test_client",
         source_ip="192.168.1.101"  # Different IP
     )
     
-    # Same client_id
     assert req2.client_id == req1.client_id
     
-    # Updated IP
     assert req2.source_ip == "192.168.1.101"
     
-    # Timestamp should be newer
     assert req2.requested_at > req1.requested_at
     
-    # Should only be one request in DB
     pending = store.list_pending()
     assert len(pending) == 1
 
 
 def test_upsert_defaults(store):
-    """upsert() uses default values for scopes and reason"""
     req = store.upsert(
         client_id="test_client",
         source_ip="192.168.1.100"
@@ -123,7 +101,6 @@ def test_upsert_defaults(store):
 
 
 def test_count_pending_requests(store):
-    """count() returns number of pending requests"""
     assert store.count() == 0
     
     store.upsert("client1", "192.168.1.1")
@@ -132,13 +109,11 @@ def test_count_pending_requests(store):
     store.upsert("client2", "192.168.1.2")
     assert store.count() == 2
     
-    # Approve one - should decrease count
     store.approve("client1")
     assert store.count() == 1
 
 
 def test_clear_removes_all(store):
-    """clear() removes all pending requests"""
     store.upsert("client1", "192.168.1.1")
     store.upsert("client2", "192.168.1.2")
     
@@ -150,8 +125,7 @@ def test_clear_removes_all(store):
 
 
 def test_cleanup_expired_removes_old(store):
-    """cleanup_expired() removes requests older than max_age"""
-    # Create old request (simulate by manual SQL insert)
+    # old row via raw SQL (upsert can't backdate requested_at)
     old_time = (datetime.now(timezone.utc) - timedelta(minutes=65)).isoformat()
     
     with store._connect() as conn:
@@ -169,27 +143,21 @@ def test_cleanup_expired_removes_old(store):
         ))
         conn.commit()
     
-    # Create recent request
     store.upsert("new_client", "192.168.1.2")
     
-    # Should have 2 requests
     assert store.count() == 2
     
-    # Cleanup with 60min threshold
     cleaned = store.cleanup_expired(max_age_minutes=60)
     
-    # Should remove 1 old request
     assert cleaned == 1
     assert store.count() == 1
     
-    # Verify only new request remains
     pending = store.list_pending()
     assert len(pending) == 1
     assert pending[0].client_id == "new_client"
 
 
 def test_approve_removes_and_returns_request(store):
-    """approve() removes request and returns it"""
     store.upsert("test_client", "192.168.1.100")
     
     assert store.count() == 1
@@ -200,12 +168,10 @@ def test_approve_removes_and_returns_request(store):
     assert req.client_id == "test_client"
     assert req.status == "approved"
     
-    # Should be removed from pending
     assert store.count() == 0
 
 
 def test_deny_removes_request(store):
-    """deny() removes request"""
     store.upsert("test_client", "192.168.1.100")
     
     assert store.count() == 1
@@ -218,13 +184,10 @@ def test_deny_removes_request(store):
 
 def test_upsert_does_not_reset_denied_to_pending(store):
     """upsert() must NOT silently reset a denied request back to pending.
-    
-    Regression test for F2 (deny -> re-pend infinite loop). The SQL upsert
-    in SQLiteSessionRequestStore.upsert is guarded by
-    `WHERE session_requests.status != 'denied'` so a repeated check_access
-    polling cannot overwrite an explicit operator denial. The grace period
-    and eventual cleanup of stale denied rows is the responsibility of
-    AccessService.check_access, not this store method.
+
+    Regression (F2 deny->re-pend loop): the upsert is guarded by
+    `WHERE session_requests.status != 'denied'`, so poll-driven upsert cannot
+    overwrite an operator denial.
     """
     # Create and deny request
     store.upsert("test_client", "192.168.1.100")
@@ -247,10 +210,7 @@ def test_upsert_does_not_reset_denied_to_pending(store):
 
 
 def test_get_latest_denial_returns_executed_at(store):
-    """get_latest_denial() returns the executed_at timestamp of the most
-    recent denied session_request from the executed_requests log.
-    Returns None if no denial exists.
-    """
+    """Returns executed_at of the most recent denial (from executed_requests log); None if none."""
     # No denial yet
     assert store.get_latest_denial("test_client") is None
     

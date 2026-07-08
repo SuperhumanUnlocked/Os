@@ -25,15 +25,8 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Tests for the M2 UI DTO layer."""
-
 import pytest
 from pydantic import ValidationError
-
-
-# ============================================================================
-# Public-import surface
-# ============================================================================
 
 
 class TestPublicImports:
@@ -61,15 +54,9 @@ class TestPublicImports:
         }
 
 
-# ============================================================================
-# UnifiedProfileDTO — field discipline
-# ============================================================================
-
-
 class TestUnifiedProfileDTOConstruction:
 
     def _all_fields(self) -> dict:
-        """Helper: minimal but complete payload for UnifiedProfileDTO."""
         return {
             "model_id": "nvidia/Qwen3-8B-NVFP4",
             "display_name": "Qwen3-8B-NVFP4",
@@ -150,15 +137,9 @@ class TestUnifiedProfileDTOConstruction:
         assert len(schema["examples"]) == 2
 
 
-# ============================================================================
-# WorkerModelDTO — field discipline
-# ============================================================================
-
-
 class TestWorkerModelDTOConstruction:
 
     def _all_fields(self) -> dict:
-        """Helper: minimal but complete payload for WorkerModelDTO."""
         return {
             "model_id": "nvidia/Qwen3-8B-NVFP4",
             "status": "recommended",

@@ -23,8 +23,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Behavioral tests for route_read."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -50,7 +48,6 @@ from Gepetto.M2.flow.wire_renderers import read_to_wire
 
 
 def _make_decision(status: str, **overrides: Any) -> AccessDecision:
-    """Build an AccessDecision with sane defaults plus overrides."""
     defaults: dict[str, Any] = {
         "status": status,
         "client_id": "c1",
@@ -88,11 +85,7 @@ def _make_router(
     file_ops_return: Any = None,
     file_ops_raises: Exception | None = None,
 ) -> tuple[op_router.OperationRouter, MagicMock, MagicMock]:
-    """Build a router with mocked access_service + file_ops.
-
-    Returns (router, access_service_mock, file_ops_mock) so tests can
-    assert call counts/args.
-    """
+    """Returns (router, access_service_mock, file_ops_mock) for call-count/arg asserts."""
     access_service = MagicMock()
     # spec=FileOperations enforces signature compatibility on every
     # dispatched call. Catches positional/keyword mismatches that a
@@ -113,7 +106,6 @@ def _make_router(
     else:
         access_service.get_client_limits.return_value = Mock(name="ClientLimits")
 
-    # Configure all file_ops read methods uniformly.
     read_methods = (
         "list_directory", "read_file", "read_preview", "read_tail", "read_range",
         "search_content", "directory_tree",
@@ -171,7 +163,6 @@ def test_route_read_success_dispatch(action, params, fileops_method) -> None:
     assert result.outcome == "success"
     assert result.data == {"data": "payload"}
     access_service.check_access.assert_called_once_with("c1", action, "/x")
-    # Verify the right file_ops method was hit (and only that one).
     getattr(file_ops, fileops_method).assert_called_once()
 
 

@@ -23,18 +23,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""
-Tests for Phase 3.1 — Worker Discovery API
-
-The endpoint /api/worker/models reads worker-eligible RuntimeInstances
-from the Registry DB. Filter: worker_capable=True AND runtime != 'ollama'.
-worker_ready reflects S5 reachability (rows are already filtered to
-worker-capable, so the per-row check collapses to s5_online).
-
-Obsolete (removed in Phase 3.1):
-  - app.state.worker_governance dict (no YAML overlay anymore)
-  - WORKER_GOVERNANCE fixture (governance lives in DB columns)
-"""
+"""GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability."""
 
 import json
 from unittest.mock import MagicMock, patch
@@ -45,10 +34,6 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app
 
-
-# ============================================================================
-# Test Data — RuntimeInstance fixtures
-# ============================================================================
 
 TS = "2026-03-22T12:00:00+00:00"
 
@@ -64,11 +49,7 @@ def _ri(
     worker_context_limit: int | None = 32768,
     client_id: str = "internal_2",
 ) -> RuntimeInstance:
-    """Helper to build RuntimeInstance for discovery tests.
-
-    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
-    enforces NOT NULL on the column.
-    """
+    """client_id defaults to internal_2 (Spark slot): Migration 005 enforces NOT NULL."""
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
         model_id=model_id,
@@ -103,14 +84,8 @@ WORKER_INSTANCES = [
 ]
 
 
-# ============================================================================
-# Fixtures
-# ============================================================================
-
-
 @pytest.fixture
 def client():
-    """TestClient with minimal app state. Registry is patched per test."""
     app.state.worker_policy = {}
     app.state.s5_base_url = "http://127.0.0.1:8300"
     app.state.s2_base_url = "http://127.0.0.1:8000"
@@ -127,9 +102,7 @@ def _patched_store(instances: list[RuntimeInstance]) -> MagicMock:
     return cm
 
 
-# ============================================================================
 # Discovery with S5 online
-# ============================================================================
 
 
 class TestDiscoveryS5Online:
@@ -200,9 +173,7 @@ class TestDiscoveryS5Online:
         assert qwen8b["context_limit"] == 32768
 
 
-# ============================================================================
 # Discovery with S5 offline
-# ============================================================================
 
 
 class TestDiscoveryS5Offline:
@@ -223,9 +194,7 @@ class TestDiscoveryS5Offline:
             assert model["worker_ready"] is False
 
 
-# ============================================================================
 # Edge cases
-# ============================================================================
 
 
 class TestDiscoveryEdgeCases:

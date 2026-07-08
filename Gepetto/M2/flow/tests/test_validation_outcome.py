@@ -21,17 +21,8 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""ValidationOutcome Contract Unit Tests.
-
-Tests:
-1. Construction with minimal + full field set + failure-shape
-2. Frozen discipline: attribute reassignment raises
-3. slots discipline: new attribute raises
-4. MappingProxyType: top-level details mutation raises
-5. __post_init__ copies source dict (no reach-through mutation)
-6. `ok` property: True iff status == "ok"
-7. Literal vocabulary: all expected statuses + failure_classes accepted
-"""
+"""ValidationOutcome contract: frozen+slots discipline, MappingProxy details
+immutability, source-dict isolation, `ok` semantics, Literal value-domain."""
 
 from __future__ import annotations
 
@@ -42,9 +33,7 @@ import pytest
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 
 
-# ---------------------------------------------------------------------------
-# 1. Construction
-# ---------------------------------------------------------------------------
+# Construction
 
 def test_construct_ok_minimal():
     """Minimal ok-construction: only status."""
@@ -81,9 +70,7 @@ def test_construct_domain_failure():
     assert outcome.reason == "Path outside workspace"
 
 
-# ---------------------------------------------------------------------------
-# 2. Frozen discipline
-# ---------------------------------------------------------------------------
+# Frozen discipline
 
 def test_frozen_blocks_reassignment():
     """frozen=True must block attribute reassignment."""
@@ -106,9 +93,7 @@ def test_frozen_blocks_new_attribute():
         outcome.extra = "leak"  # type: ignore[attr-defined]
 
 
-# ---------------------------------------------------------------------------
-# 3. MappingProxyType — top-level immutability
-# ---------------------------------------------------------------------------
+# MappingProxyType — top-level immutability
 
 def test_details_is_mapping_proxy():
     """__post_init__ wraps details in MappingProxyType."""
@@ -140,9 +125,7 @@ def test_details_default_factory_independent():
     assert dict(a.details) == {} and dict(b.details) == {}
 
 
-# ---------------------------------------------------------------------------
-# 4. __post_init__ source-dict isolation
-# ---------------------------------------------------------------------------
+# __post_init__ source-dict isolation
 
 def test_post_init_copies_source_dict():
     """Mutating source dict after construction must not affect details."""
@@ -157,9 +140,7 @@ def test_post_init_copies_source_dict():
     assert dict(outcome.details) == {"k1": "v1"}
 
 
-# ---------------------------------------------------------------------------
-# 5. `ok` property semantics
-# ---------------------------------------------------------------------------
+# `ok` property semantics
 
 def test_ok_property_true_when_status_ok():
     """ok property: True iff status == 'ok'."""
@@ -178,9 +159,7 @@ def test_ok_property_false_for_failure_statuses(status):
     assert outcome.ok is False
 
 
-# ---------------------------------------------------------------------------
-# 6. Literal vocabulary acceptance
-# ---------------------------------------------------------------------------
+# Literal vocabulary acceptance
 
 @pytest.mark.parametrize("status", [
     "ok", "payload_modified", "target_modified", "path_invalid",

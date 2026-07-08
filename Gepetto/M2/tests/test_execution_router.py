@@ -159,7 +159,7 @@ class TestDecideRouteWorker:
         assert decision.bundle["limits"]["max_turns"] == 15
 
     def test_bundle_assembly_none_is_error(self):
-        """Bundle assembly returning None → error (guards the L156 reason path)."""
+        """Bundle assembly returning None → error."""
         inst = _ri_worker()
         with patch(
             "Gepetto.M2.flow.execution_router.assemble_governance_bundle",
@@ -345,7 +345,6 @@ class TestExecuteEndpoint:
             "max_tokens": 99999,
         })
         assert resp.status_code == 200
-        # Verify the bundle was capped
         call_kwargs = mock_fwd.call_args
         bundle = call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")
         assert bundle["profile"]["max_tokens"] == 32768  # capped at context_limit
@@ -686,5 +685,4 @@ class TestWorkerInstructionsLoading:
         assert result == {}
 
 
-# Phase 3.1: TestWorkerGovernanceLoading removed — worker_governance.yaml retired,
-# worker-governance fields are columns on runtime_instances.
+# worker-governance fields are columns on runtime_instances

@@ -25,8 +25,6 @@
 #   - "pip:pytest"
 # ---
 
-"""Whole-file multi-read fail-fast batch pre-flight (AP-4)."""
-
 from __future__ import annotations
 
 from unittest.mock import MagicMock
@@ -65,7 +63,7 @@ def _wire_stat(router, sizes):
     router.route_read = MagicMock(side_effect=fake)
 
 
-# --- OperationRouter.preflight_whole_read_multi -----------------------------
+# OperationRouter.preflight_whole_read_multi
 
 
 def test_within_ceiling_fits_and_sums_sizes():
@@ -109,9 +107,8 @@ def test_missing_file_counts_zero():
 
 
 def test_no_allow_full_file_gate():
-    """Whole-read has no permission gate, only the byte ceiling. The former
-    allow_full_file flag (inert) was fully removed in BL-062 AP-2; a plain
-    ClientLimits still proceeds and the verdict carries no 'allowed' key."""
+    """Whole-read has no permission gate, only the byte ceiling; the verdict
+    carries no 'allowed' key."""
     router = _router(ClientLimits(max_lines=0, max_bytes=0))
     _wire_stat(router, {"a.txt": 100})
     pre = router.preflight_whole_read_multi("c1", ["a.txt"])
@@ -120,7 +117,7 @@ def test_no_allow_full_file_gate():
     assert pre["requested_bytes_total"] == 100
 
 
-# --- batch_preflight_body (shared rejection-shape helper) --------------------
+# batch_preflight_body (shared rejection-shape helper)
 
 
 def _verdict(fits=True):
