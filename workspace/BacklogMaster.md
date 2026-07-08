@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-099  
+**Last assigned BL-ID:** BL-100  
 
 
 
@@ -93,6 +93,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 | BL-098 | Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets (measure-first) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
+| BL-100 | M2 test-quality cleanup (no-op TestGetSparkHost tests, redundant kwarg-lookup, non-package import) | M2 | — | REF | LOCAL | S | IDEA | 2026-07-07 |
 
 ### Cluster B — UI/UX Polish
 
@@ -683,4 +684,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Where to look (preliminary, needs IST):** `file_service/write_executor.py` (the `abs_target.exists()==False` → `write_file` recreate path); the edit-vs-write op distinction in `file_ops`; pre-hash handling.
 - **Cross-link:** **BL-095** §7 (genesis); **BL-084** (shares the write-family existence-precondition axis — decide edit-on-absent and move-overwrite coherently; don't let the two policies drift).
 - **Why IDEA:** A/B/C is a genuine semantic decision needing IST + Triangle.
+
+---
+
+### BL-100 — M2 test-quality cleanup
+
+**Type:** `REF` | **Module:** `M2` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-098 AP-3 Phase-A, 2026-07-07):** three test-quality finds surfaced during the M2 comment-mass audit. The comment-only AP could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commit.
+- **Finds:**
+  - **(a) no-op / weak tests** — `M2/tests/test_dynamic_endpoint.py::TestGetSparkHost`: `test_no_env_no_config_returns_none` sets up a mock then `pass` (asserts nothing); `test_env_empty_string_skipped` only asserts `result != ""`. False-green risk. A real fix needs `_get_spark_host` ENV-isolation + proper assertions and may change the collected count — which is why it was not a trivial inline fix.
+  - **(b) redundant double kwarg-lookup** — `M2/tests/test_execution_router.py` L350/L371: `call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")` — works, low-value duplication.
+  - **(c) non-package import** — `M2/identity/tests/test_session_manager.py`: `from session_manager import …` via `sys.path.insert` vs the repo-standard `Gepetto.M2.…` package path. Tests pass; imports are the hard-fence, so untouched in the comment AP.
+- **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
+- **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
 
