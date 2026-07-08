@@ -187,7 +187,7 @@ def run_res_1(rt_cfg: dict, logger: TraceLogger) -> dict:
 # Fail: OOM, timeout, empty response, or error.
 # ────────────────────────────────────────────────────────────
 
-# Padding: realistic-looking reference material (~80 tokens/block)
+# Padding: realistic-looking reference material (~93 tokens/block, chars/4 heuristic)
 _PADDING_BLOCK = (
     "Die Gepetto OS Architektur besteht aus mehreren Domänen: "
     "CORDIS (Wissensbasis), M² (Governance), MK (Policies), "
@@ -202,10 +202,9 @@ _PADDING_BLOCK = (
 def run_res_3(rt_cfg: dict, logger: TraceLogger) -> dict:
     tools = format_openai_tools()  # All 5 tools
 
-    # Build padded system prompt targeting ~26k total tokens.
-    # Each block ≈ 109 tokens (German text with special chars).
-    # 220 blocks × 109 ≈ 24000 tokens padding + ~2000 overhead
-    # = ~26000 total, safely under 32768 max_model_len.
+    # Build padded system prompt. 93 tokens/block (chars/4 heuristic; real
+    # tokenizer runs higher) × 220 ≈ 20.5k padding + ~2k overhead ≈ 22.5k total,
+    # margin under 32768 max_model_len.
     padding = _PADDING_BLOCK * 220
     system_prompt = (
         "Du bist ein Assistent. Hier ist Referenzmaterial:\n\n"
