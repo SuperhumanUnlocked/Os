@@ -67,10 +67,7 @@ CREATE TABLE permissions (
 
 
 def _setup_db_at_v1(tmp_path: Path) -> tuple[Path, Path]:
-    """Create DB migrated to v1 with domain schema, plus empty seeds dir.
-
-    Returns ``(db_path, seeds_dir)``.
-    """
+    """Create DB migrated to v1 with domain schema + empty seeds dir; returns (db_path, seeds_dir)."""
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()
     (migrations_dir / "001_schema.sql").write_text(
@@ -224,7 +221,6 @@ class TestNonEmptyRefusal:
 
     def test_non_empty_domain_table_refuses(self, tmp_path):
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
-        # Pre-populate a row.
         with closing(sqlite3.connect(str(db_path))) as conn:
             conn.execute(
                 "INSERT INTO clients VALUES ('existing', 'X')"
@@ -271,7 +267,6 @@ class TestFrameworkTableExclusion:
         """_schema_version always has a row after migrate_up (version 1).
         That must not count as a non-empty domain table."""
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
-        # Verify _schema_version has exactly 1 row.
         with closing(sqlite3.connect(str(db_path))) as conn:
             sv_count = conn.execute(
                 "SELECT COUNT(*) FROM _schema_version"
@@ -295,7 +290,6 @@ class TestFrameworkTableExclusion:
         explicitly whitelisted framework table, so its rows count as
         non-empty domain data. Documented behavior."""
         db_path, seeds_dir = _setup_db_at_v1(tmp_path)
-        # Add a legacy _schema_meta table with a row.
         with closing(sqlite3.connect(str(db_path))) as conn:
             conn.execute(
                 "CREATE TABLE _schema_meta ("

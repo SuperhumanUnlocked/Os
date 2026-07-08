@@ -91,9 +91,7 @@ def _write_policy(path: Path, raw: dict) -> Path:
     return path
 
 
-# ==========================================================================
 # Shipped YAML + clean file load
-# ==========================================================================
 
 
 class TestFileLoad:
@@ -124,9 +122,7 @@ class TestFileLoad:
         )
 
 
-# ==========================================================================
 # Boot tri-state
-# ==========================================================================
 
 
 class TestBootTriState:
@@ -144,9 +140,7 @@ class TestBootTriState:
             parse_policy(raw)
 
 
-# ==========================================================================
 # Fallback: each fault path + shared validation
-# ==========================================================================
 
 
 class TestFallback:
@@ -207,9 +201,7 @@ class TestFallbackPolicyShape:
             assert rule.boot is BootDecision.NO
 
 
-# ==========================================================================
 # Validation rejects malformed circuit breaker / vocabulary
-# ==========================================================================
 
 
 class TestValidation:
@@ -232,9 +224,7 @@ class TestValidation:
             parse_policy(raw)
 
 
-# ==========================================================================
 # CLI: exit-code contract (0 clean file, 3 fallback)
-# ==========================================================================
 
 
 class TestCli:

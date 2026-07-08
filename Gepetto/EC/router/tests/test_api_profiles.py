@@ -22,8 +22,6 @@ DependsOn:
   - "pip:pytest"
   - "pip:fastapi@0.104.1"
 ---
-
-Tests for GET /api/profiles.
 """
 
 from __future__ import annotations
@@ -45,7 +43,7 @@ from Gepetto.EC.router.api import profiles as profiles_module
 # ---------------------------------------------------------------------------
 
 class _FakeStore:
-    """Minimal stand-in for RegistryStore exposing only list_instances()."""
+    """Minimal RegistryStore stand-in (list_instances / get_instance / update_runtime_ui_values)."""
 
     def __init__(self, instances: List[RuntimeInstance]) -> None:
         self._instances = instances
@@ -482,7 +480,7 @@ class TestPutProfileDtypeValidation:
 
 
 class TestPutProfileIdempotency:
-    """Diff-vor-Write: identical body → 200, no DB write."""
+    """diff-before-write: identical body → 200, no DB write."""
 
     def test_identical_payload_no_write(self):
         store = _FakeStore([_make_instance(
@@ -501,7 +499,7 @@ class TestPutProfileIdempotency:
         )
 
         assert resp.status_code == 200
-        assert store.write_calls == []  # no-op
+        assert store.write_calls == []
 
     def test_partial_diff_writes_only_changed_field(self):
         store = _FakeStore([_make_instance(

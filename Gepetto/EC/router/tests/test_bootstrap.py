@@ -21,8 +21,6 @@ Visibility: "Visible"
 DependsOn:
   - "pip:pytest"
 ---
-
-Tests for cleanup_stale_runtime_state.
 """
 
 from __future__ import annotations
@@ -166,7 +164,6 @@ class TestCleanupStaleRuntimeState:
         registry = _FakeRegistryStore([inst])
         lifecycle = _FakeLifecycleStore()
 
-        # If probe is called for an OFF row, this raises.
         async def boom(agent_url, container_name, timeout=10.0):
             raise AssertionError("probe must not be called for OFF status")
 

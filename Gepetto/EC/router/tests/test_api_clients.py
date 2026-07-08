@@ -22,8 +22,6 @@ DependsOn:
   - "pip:pytest"
   - "pip:fastapi@0.104.1"
 ---
-
-Tests for GET /api/clients/{slot_id}/status.
 """
 
 from __future__ import annotations
@@ -40,9 +38,7 @@ from Gepetto.EC.router.api import clients as clients_module
 from Gepetto.MK.governance.models import Client
 
 
-# ---------------------------------------------------------------------------
 # Fakes
-# ---------------------------------------------------------------------------
 
 class _FakeRegistryStore:
 
@@ -131,9 +127,7 @@ def _reset_module_di():
     clients_module.set_mk_store(None)
 
 
-# ---------------------------------------------------------------------------
 # 1. Basic shape
-# ---------------------------------------------------------------------------
 
 class TestEndpointShape:
 
@@ -161,9 +155,7 @@ class TestEndpointShape:
         assert body["active_profiles"][0]["runtime_status"] == "RUNNING"
 
 
-# ---------------------------------------------------------------------------
 # 2. Filtering
-# ---------------------------------------------------------------------------
 
 class TestFiltering:
 
@@ -228,9 +220,7 @@ class TestFiltering:
         assert ids == ["a-profile", "z-profile"]
 
 
-# ---------------------------------------------------------------------------
 # 3. MK lookup behaviour
-# ---------------------------------------------------------------------------
 
 class TestMKLookup:
 
@@ -238,7 +228,7 @@ class TestMKLookup:
         # MK doesn't know the slot — endpoint must NOT 404, returns DTO
         # with display_name=null and empty active_profiles.
         clients_module.set_registry_store(_FakeRegistryStore([]))
-        clients_module.set_mk_store(_FakeMKStore({}))  # no client rows
+        clients_module.set_mk_store(_FakeMKStore({}))
 
         client = TestClient(_make_app())
         resp = client.get("/api/clients/internal_5/status")
@@ -261,14 +251,11 @@ class TestMKLookup:
         assert resp.json()["display_name"] == "Spark"
 
 
-# ---------------------------------------------------------------------------
 # 4. Module DI isolation
-# ---------------------------------------------------------------------------
 
 class TestModuleDIIsolation:
 
     def test_503_when_registry_store_not_set(self):
-        # MKStore set but RegistryStore missing.
         clients_module.set_mk_store(_FakeMKStore({}))
 
         client = TestClient(_make_app())
@@ -278,7 +265,6 @@ class TestModuleDIIsolation:
         assert "RegistryStore not initialized" in resp.json()["detail"]
 
     def test_503_when_mk_store_not_set(self):
-        # RegistryStore set but MKStore missing.
         clients_module.set_registry_store(_FakeRegistryStore([]))
 
         client = TestClient(_make_app())

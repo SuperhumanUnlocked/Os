@@ -64,10 +64,7 @@ from Gepetto.persistence.runner import MigrationRunner
 
 
 def _write_sql_file(directory: Path, version: int, desc: str, sql: str) -> Path:
-    """Write a ``NNN_<desc>.sql`` file under ``directory`` and return its path.
-
-    Used for both migrations and seeds (they share the filename convention).
-    """
+    """Write a ``NNN_<desc>.sql`` file; migrations and seeds share this filename convention."""
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{version:03d}_{desc}.sql"
     path.write_text(sql, encoding="utf-8")
@@ -82,7 +79,6 @@ def _spec(
     db_role: str = "test_role",
     schema_owner: str = "TEST",
 ) -> DbSpec:
-    """Construct a single ``DbSpec``."""
     return DbSpec(
         name=name,
         db_path=db_path,
@@ -94,36 +90,23 @@ def _spec(
 
 
 def _registry(*specs: DbSpec) -> dict[str, DbSpec]:
-    """Build a ``db_registry`` dict from a list of ``DbSpec`` values."""
     return {s.name: s for s in specs}
 
 
 def _apply_all_migrations(db_path: Path, migrations_dir: Path) -> None:
-    """Run all discovered migrations against ``db_path`` via the runner.
-
-    Leaves the DB in an "under framework control" state with a populated
-    ``_schema_version`` table.
-    """
+    """Migrate up: leaves the DB under framework control with a populated ``_schema_version``."""
     MigrationRunner(db_path, migrations_dir).migrate_up()
 
 
 def _drop_schema_version(db_path: Path) -> None:
-    """Drop the framework metadata table to simulate a pre-framework DB.
-
-    The domain tables remain, matching what a legacy registry.db looks
-    like prior to the adoption ritual.
-    """
+    """Drop ``_schema_version`` to simulate a pre-framework/legacy DB (domain tables remain)."""
     with closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute("DROP TABLE IF EXISTS _schema_version")
         conn.commit()
 
 
 def _create_legacy_db(db_path: Path, sql: str) -> None:
-    """Create a DB by executing arbitrary DDL, without running the runner.
-
-    Used to simulate a DB whose schema was NOT produced by migration 001,
-    so that fingerprint verification fails.
-    """
+    """Create a DB from arbitrary DDL (no runner) - schema NOT from migration 001, so fingerprint verification fails."""
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(str(db_path))) as conn:
         conn.executescript(sql)
@@ -317,14 +300,7 @@ class TestMigrateUpCommand:
         assert "no pending migrations" in out
 
     def test_migration_error_exits_one_on_stderr(self, tmp_path, capsys):
-        """A migration that fails at execution time -> exit 1 on stderr.
-
-        Note: SQLite is permissive about column-type identifiers, so
-        something like ``CREATE TABLE t (X Y)`` is actually valid DDL
-        (column ``X`` with arbitrary affinity ``Y``). We use a DROP on
-        a non-existent table instead: syntactically clean, runtime
-        failure, wrapped by the runner into a ``MigrationError``.
-        """
+        """Runtime migration failure -> exit 1 on stderr. DROP of a non-existent table gives a clean runtime (not syntax) failure wrapped as MigrationError."""
         db_path = tmp_path / "registry.db"
         mig_dir = tmp_path / "migrations"
         _write_sql_file(

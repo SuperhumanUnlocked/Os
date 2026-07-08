@@ -22,10 +22,7 @@
 #   - "pip:httpx@0.25.0"
 # ---
 
-"""
-Ollama Lifecycle Endpoint Tests.
-
-Tests the S2 thin proxy endpoints that delegate to Agent2:
+"""S2 thin proxy endpoints that delegate to Agent2:
   - POST /api/ollama/start  -> Agent2 /runtime/ollama/start
   - POST /api/ollama/stop   -> Agent2 /runtime/ollama/stop
   - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status
@@ -47,27 +44,22 @@ from Gepetto.EC.router.api.ollama import (
 from fastapi import HTTPException
 
 
-# =============================================================================
 # Helpers
-# =============================================================================
 
 
 def _mock_request(agent_url="http://192.168.50.151:8000"):
-    """Create a mock Request with app.state.agent_url set."""
     req = MagicMock()
     req.app.state.agent_url = agent_url
     return req
 
 
 def _mock_request_no_agent():
-    """Create a mock Request without agent_url (simulates missing config)."""
     req = MagicMock()
     req.app.state = MagicMock(spec=[])  # no agent_url attribute
     return req
 
 
 def _mock_httpx_response(status_code=200, json_data=None):
-    """Create a mock httpx Response."""
     resp = MagicMock()
     resp.status_code = status_code
     resp.json.return_value = json_data or {}
@@ -82,9 +74,7 @@ def _mock_httpx_response(status_code=200, json_data=None):
     return resp
 
 
-# =============================================================================
 # _get_agent_url Tests
-# =============================================================================
 
 
 def test_get_agent_url_success():
@@ -101,9 +91,7 @@ def test_get_agent_url_missing_raises_503():
     assert exc_info.value.status_code == 503
 
 
-# =============================================================================
 # POST /api/ollama/start
-# =============================================================================
 
 
 @pytest.mark.asyncio
@@ -125,9 +113,7 @@ async def test_start_ollama_success():
     )
 
 
-# =============================================================================
 # POST /api/ollama/stop
-# =============================================================================
 
 
 @pytest.mark.asyncio
@@ -149,9 +135,7 @@ async def test_stop_ollama_success():
     )
 
 
-# =============================================================================
 # GET /api/ollama/status
-# =============================================================================
 
 
 @pytest.mark.asyncio
@@ -218,9 +202,7 @@ async def test_ollama_status_invalid_shape_502(agent_data):
     assert exc_info.value.detail["error"] == "invalid_agent_status_response"
 
 
-# =============================================================================
 # Agent2 Unreachable -> 503
-# =============================================================================
 
 
 @pytest.mark.asyncio
@@ -240,9 +222,7 @@ async def test_start_ollama_agent_unreachable():
     assert "unreachable" in exc_info.value.detail.lower()
 
 
-# =============================================================================
-# GET /api/ollama/models (AP-11: Agent2 proxy)
-# =============================================================================
+# GET /api/ollama/models
 
 
 @pytest.mark.asyncio

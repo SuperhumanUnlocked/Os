@@ -22,12 +22,9 @@
 #   - "pip:pydantic@>=2.0,<3.0"
 # ---
 
-"""Contract tests for S2 UI DTOs.
-
-These tests pin the public shape of each DTO. They check field presence,
-type stability, sub-DTO composition, and the example payloads that ride
-along in ``json_schema_extra``. Drift in any of these surfaces will fail
-the test rather than silently break the UI contract.
+"""Contract tests pinning the public shape of S2 UI DTOs. Drift in field
+presence, type stability, sub-DTO composition, or json_schema_extra examples
+fails the test rather than silently breaking the UI contract.
 """
 
 from typing import get_args, get_type_hints
@@ -43,19 +40,14 @@ from Gepetto.EC.router.dtos.ui import (
 )
 
 
-# ============================================
 # Helpers
-# ============================================
 
 def _examples(dto_cls) -> list[dict]:
-    """Pull the ``json_schema_extra.examples`` list for a DTO class."""
     schema_extra = dto_cls.model_config.get("json_schema_extra", {})
     return schema_extra.get("examples", [])
 
 
-# ============================================
 # ActiveProfileDTO
-# ============================================
 
 class TestActiveProfileDTO:
     """Sub-DTO carried inside ClientRuntimeStatusDTO.active_profiles."""
@@ -103,9 +95,7 @@ class TestActiveProfileDTO:
             assert dto.model_dump() == example
 
 
-# ============================================
 # RuntimeProfileDTO
-# ============================================
 
 class TestRuntimeProfileDTO:
     """Per-profile UI projection."""
@@ -173,7 +163,6 @@ class TestRuntimeProfileDTO:
         """Per-profile status uses the AP-2 canonical uppercase set."""
         with pytest.raises(ValidationError):
             self._build(runtime_status="running")
-        # Sanity: uppercase succeeds.
         dto = self._build(runtime_status="RUNNING")
         assert dto.runtime_status == "RUNNING"
 
@@ -221,9 +210,7 @@ class TestRuntimeProfileDTO:
         return RuntimeProfileDTO(**defaults)
 
 
-# ============================================
 # ClientRuntimeStatusDTO
-# ============================================
 
 class TestClientRuntimeStatusDTO:
     """Per-client read-only view."""
@@ -310,9 +297,7 @@ class TestClientRuntimeStatusDTO:
         assert any(s > 0 for s in sizes), "Expected at least one populated example"
 
 
-# ============================================
 # RuntimeStatusUiDTO
-# ============================================
 
 class TestRuntimeStatusUiDTO:
     """Response model for /router/api/heavy/status."""

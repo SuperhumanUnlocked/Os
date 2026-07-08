@@ -56,7 +56,6 @@ VALID_MIGRATION_3_SQL = "CREATE TABLE baz (id INTEGER PRIMARY KEY);"
 
 
 def _mk_migration(migrations_dir: Path, name: str, sql: str) -> Path:
-    """Write a migration file and return its path."""
     migrations_dir.mkdir(parents=True, exist_ok=True)
     p = migrations_dir / name
     p.write_text(sql, encoding="utf-8")
@@ -64,7 +63,6 @@ def _mk_migration(migrations_dir: Path, name: str, sql: str) -> Path:
 
 
 def _runner(tmp_path: Path, *, db_name: str = "test.db") -> MigrationRunner:
-    """Create a runner rooted at tmp_path with standard subdirs."""
     db_path = tmp_path / "data" / db_name
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +170,7 @@ class TestDiscovery:
 
 class TestCurrentVersion:
     def test_missing_db_file_returns_0_and_stays_missing(self, tmp_path):
-        """ChatGPT mandatory: read-only must be filesystem-read-only."""
+        """Read-only: current_version() must be filesystem-read-only."""
         runner = _runner(tmp_path)
         assert not runner.db_path.exists()
         assert runner.current_version() == 0
@@ -183,7 +181,7 @@ class TestCurrentVersion:
     def test_missing_schema_version_table_returns_0_and_stays_missing(
         self, tmp_path
     ):
-        """ChatGPT mandatory: no _schema_version table -> 0; table NOT created."""
+        """No _schema_version table -> 0; table NOT created."""
         runner = _runner(tmp_path)
         # Create the DB file manually with some unrelated table.
         runner.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -250,7 +248,7 @@ class TestPendingMigrations:
         assert [m.version for m in runner.pending_migrations()] == [1, 2, 3]
 
     def test_target_below_current_returns_empty(self, tmp_path):
-        """ChatGPT mandatory: target < current is a no-op, not an error."""
+        """target < current is a no-op, not an error."""
         runner = self._setup_three(tmp_path)
         runner.migrate_up()
         assert runner.current_version() == 3
@@ -258,20 +256,20 @@ class TestPendingMigrations:
         assert runner.pending_migrations(target=0) == []
 
     def test_target_equals_current_returns_empty(self, tmp_path):
-        """ChatGPT mandatory: target == current is a no-op."""
+        """target == current is a no-op."""
         runner = self._setup_three(tmp_path)
         runner.migrate_up(target=2)
         assert runner.current_version() == 2
         assert runner.pending_migrations(target=2) == []
 
     def test_target_exceeds_highest_raises(self, tmp_path):
-        """ChatGPT mandatory: target > max available is a hard error."""
+        """target > max available is a hard error."""
         runner = self._setup_three(tmp_path)
         with pytest.raises(MigrationError, match="exceeds highest available"):
             runner.pending_migrations(target=99)
 
     def test_non_contiguous_gap_raises(self, tmp_path):
-        """ChatGPT mandatory: gap between versions is a hard error."""
+        """Gap between versions is a hard error."""
         runner = _runner(tmp_path)
         _mk_migration(runner.migrations_dir, "001_a.sql", VALID_MIGRATION_SQL)
         _mk_migration(runner.migrations_dir, "003_c.sql", VALID_MIGRATION_3_SQL)
@@ -301,7 +299,7 @@ class TestMigrateUp:
         assert {"foo", "bar", "_schema_version"} <= tables
 
     def test_dry_run_no_side_effects(self, tmp_path):
-        """ChatGPT mandatory: dry-run leaves filesystem and DB untouched."""
+        """dry-run leaves filesystem and DB untouched."""
         runner = _runner(tmp_path)
         _mk_migration(runner.migrations_dir, "001_a.sql", VALID_MIGRATION_SQL)
 
@@ -314,7 +312,7 @@ class TestMigrateUp:
         )
 
     def test_idempotent(self, tmp_path):
-        """ChatGPT mandatory: second migrate_up is no-op, no duplicate rows."""
+        """Idempotent: second migrate_up is no-op, no duplicate rows."""
         runner = _runner(tmp_path)
         _mk_migration(runner.migrations_dir, "001_a.sql", VALID_MIGRATION_SQL)
 
@@ -376,7 +374,7 @@ class TestMigrateUp:
 
 class TestRollback:
     def test_failing_migration_rolls_back_domain_tables(self, tmp_path):
-        """ChatGPT mandatory: failed migration leaves no half-applied tables."""
+        """Failed migration leaves no half-applied tables."""
         runner = _runner(tmp_path)
         # A migration with valid first statement and invalid second statement:
         # the CREATE should be rolled back when the syntax error hits.
@@ -408,7 +406,6 @@ class TestRollback:
             "Change B: _schema_version creation must roll back with the "
             "failed migration"
         )
-        # And the read-only current_version still correctly reports 0.
         assert runner.current_version() == 0
 
     def test_failure_stops_subsequent_migrations(self, tmp_path):

@@ -1,14 +1,4 @@
-"""
-Ollama Adapter Tests
-
-Tests the Ollama backend adapter for message-to-prompt conversion,
-HTTP communication with Ollama /api/generate, and error handling.
-
-Author: Claude (Gepetto Router vNext Sprint 2)
-Created: 2026-01-06
-Phase: 2.8
-Sprint: 2
-"""
+"""Ollama adapter — message->prompt conversion, /api/generate HTTP, error handling."""
 
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
@@ -20,9 +10,7 @@ from Gepetto.EC.router.adapters.ollama import (
 )
 
 
-# ============================================================================
-# Prompt Conversion Tests (Deterministic Logic)
-# ============================================================================
+# Prompt Conversion (Deterministic Logic)
 
 
 def test_messages_to_prompt_simple():
@@ -71,15 +59,12 @@ def test_messages_to_prompt_no_user_message_raises():
         messages_to_prompt(messages)
 
 
-# ============================================================================
-# HTTP Communication Tests (Async Mocking)
-# ============================================================================
+# HTTP Communication (Async Mocking)
 
 
 @pytest.mark.asyncio
 async def test_generate_success():
     """Successful /api/generate call → returns parsed response."""
-    # Mock Ollama response
     mock_response = MagicMock()
     mock_response.status_code = 200
     mock_response.json.return_value = {
@@ -89,14 +74,12 @@ async def test_generate_success():
         "eval_count": 8,
         "total_duration": 1234567890
     }
-    
-    # Mock httpx.AsyncClient with context manager
+
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_response
     mock_client.__aenter__.return_value = mock_client
     mock_client.__aexit__.return_value = None
-    
-    # Mock health prober (not called on success)
+
     mock_prober = MagicMock()
     
     with patch("httpx.AsyncClient", return_value=mock_client):
@@ -111,7 +94,6 @@ async def test_generate_success():
             model="qwen2.5-coder:7b"
         )
     
-    # Verify response parsing
     assert result["content"] == "Hello! How can I help?"
     assert result["model"] == "qwen2.5-coder:7b"
     assert result["tokens"]["prompt"] == 15
@@ -125,13 +107,11 @@ async def test_generate_success():
 @pytest.mark.asyncio
 async def test_generate_timeout_forces_unhealthy():
     """Timeout during /api/generate → force_unhealthy + raise."""
-    # Mock httpx.AsyncClient with context manager + raise on post
     mock_client = AsyncMock()
     mock_client.post.side_effect = httpx.TimeoutException("Request timeout")
     mock_client.__aenter__.return_value = mock_client
     mock_client.__aexit__.return_value = None
-    
-    # Mock health prober
+
     mock_prober = MagicMock()
     
     with patch("httpx.AsyncClient", return_value=mock_client):
@@ -147,7 +127,6 @@ async def test_generate_timeout_forces_unhealthy():
                 model="qwen2.5-coder:7b"
             )
     
-    # Verify force_unhealthy was called
     mock_prober.force_unhealthy.assert_called_once_with(
         backend_id="test-ollama",
         reason="timeout",
@@ -158,13 +137,11 @@ async def test_generate_timeout_forces_unhealthy():
 @pytest.mark.asyncio
 async def test_generate_connection_error_forces_unhealthy():
     """Connection error during /api/generate → force_unhealthy + raise."""
-    # Mock httpx.AsyncClient with context manager + raise on post
     mock_client = AsyncMock()
     mock_client.post.side_effect = httpx.ConnectError("Connection refused")
     mock_client.__aenter__.return_value = mock_client
     mock_client.__aexit__.return_value = None
-    
-    # Mock health prober
+
     mock_prober = MagicMock()
     
     with patch("httpx.AsyncClient", return_value=mock_client):
@@ -180,7 +157,6 @@ async def test_generate_connection_error_forces_unhealthy():
                 model="qwen2.5-coder:7b"
             )
     
-    # Verify force_unhealthy was called
     mock_prober.force_unhealthy.assert_called_once_with(
         backend_id="test-ollama",
         reason="connection_error",
@@ -191,14 +167,12 @@ async def test_generate_connection_error_forces_unhealthy():
 @pytest.mark.asyncio
 async def test_generate_model_not_found_returns_404():
     """Ollama 404 'model not found' → returns dict with error info (no exception)."""
-    # Mock Ollama 404 response
     mock_response = MagicMock()
     mock_response.status_code = 404
     mock_response.json.return_value = {
         "error": "model 'invalid:7b' not found"
     }
-    
-    # Mock httpx.AsyncClient with context manager
+
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_response
     mock_client.__aenter__.return_value = mock_client

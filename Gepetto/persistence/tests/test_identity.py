@@ -49,7 +49,7 @@ from Gepetto.persistence.identity import (
 
 
 def _make_db(path: Path) -> Path:
-    """Create a valid SQLite DB with one domain table. Returns the path."""
+    """A valid SQLite DB with one domain (widgets) table."""
     with closing(sqlite3.connect(str(path))) as conn:
         conn.execute("CREATE TABLE widgets (id INTEGER PRIMARY KEY, name TEXT)")
         conn.commit()
@@ -61,9 +61,7 @@ def db(tmp_path):
     return _make_db(tmp_path / "thing.db")
 
 
-# ==========================================================================
 # Stamp + verify happy path
-# ==========================================================================
 
 
 class TestStampVerifyOk:
@@ -86,9 +84,7 @@ class TestStampVerifyOk:
         assert row[0] == "adopt"
 
 
-# ==========================================================================
 # Unstamped + divergent
-# ==========================================================================
 
 
 class TestVerifyClassification:
@@ -113,9 +109,7 @@ class TestVerifyClassification:
         assert result.observed_owner == "MK"
 
 
-# ==========================================================================
 # Idempotence + refuse-overwrite (validate-before-overwrite)
-# ==========================================================================
 
 
 class TestStampOverwrite:
@@ -161,9 +155,7 @@ class TestStampOverwrite:
         assert result.ok
 
 
-# ==========================================================================
 # Error surfaces: missing file, corrupt file, single-row invariant
-# ==========================================================================
 
 
 class TestErrorSurfaces:
@@ -197,9 +189,7 @@ class TestErrorSurfaces:
                 )
 
 
-# ==========================================================================
 # No fingerprint break: adopt's domain dump ignores the stamp table
-# ==========================================================================
 
 
 class TestFingerprintNeutral:

@@ -22,8 +22,6 @@ DependsOn:
   - "pip:pytest"
   - "pip:fastapi@0.104.1"
 ---
-
-Endpoint smoke test for GET /api/heavy/status post-mediator-switch.
 """
 
 from __future__ import annotations

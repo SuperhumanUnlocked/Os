@@ -40,15 +40,14 @@ async def test_probe_returns_healthy_on_http_200():
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
     
     with patch('httpx.AsyncClient') as mock_client_class:
-        # Mock AsyncClient context manager
         mock_client = AsyncMock()
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_client.get = AsyncMock(return_value=mock_response)
         mock_client_class.return_value.__aenter__.return_value = mock_client
-        
+
         result = await prober.probe_backend("test-backend", "http://localhost:11434", "/api/tags")
-        
+
         assert result.healthy is True
         assert result.latency_ms is not None
         assert result.latency_ms >= 0  # Mock can be 0ms (no real network latency)
@@ -147,17 +146,16 @@ async def test_probe_cache_ttl():
         mock_client.get = AsyncMock(return_value=mock_response)
         mock_client_class.return_value.__aenter__.return_value = mock_client
         
-        # First probe
         result1 = await prober.probe_backend("test-backend", "http://localhost:11434", "/api/tags")
         assert result1.healthy is True
         assert mock_client.get.call_count == 1
-        
+
         # Second probe immediately (within TTL) - should use cache
         result2 = await prober.probe_backend("test-backend", "http://localhost:11434", "/api/tags")
         assert result2.healthy is True
         assert mock_client.get.call_count == 1  # No additional HTTP call
         
-        # Verify results are same (cached)
+        # same last_check => cached
         assert result1.last_check == result2.last_check
 
 
@@ -173,10 +171,9 @@ async def test_probe_cache_expires_after_ttl():
         mock_client.get = AsyncMock(return_value=mock_response)
         mock_client_class.return_value.__aenter__.return_value = mock_client
         
-        # First probe
         result1 = await prober.probe_backend("test-backend", "http://localhost:11434", "/api/tags")
         assert mock_client.get.call_count == 1
-        
+
         # Manually expire cache by modifying timestamp
         prober._cache["test-backend"].last_check = datetime.now(UTC) - timedelta(seconds=2)
         
