@@ -4,7 +4,7 @@
 **Date:** 2026-06-30  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-100  
+**Last assigned BL-ID:** BL-101  
 
 
 
@@ -94,6 +94,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 | BL-098 | Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets (measure-first) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 | BL-100 | Test-quality cleanup (BL-098 finds: no-op tests, redundant markers/lookups, import hygiene) | CROSS | — | REF | LOCAL | S | IDEA | 2026-07-07 |
+| BL-101 | Epoptis assessment code finds (BL-098 AP-6): runner display + latent turn-count NameError + resources padding-comment conflict | EPOPTIS | — | BUG | LOCAL | S | IDEA | 2026-07-07 |
 
 ### Cluster B — UI/UX Polish
 
@@ -701,4 +702,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - **(f) stray import** — `MK/governance/tests/test_authz_manifest.py` L49: `import sqlite3` sits after the grouped imports. Imports = hard-fence, so backlogged.
 - **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
 - **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
+
+---
+
+### BL-101 — Epoptis assessment code finds (BL-098 AP-6)
+
+**Type:** `BUG` | **Module:** `EPOPTIS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+
+- **Genesis (BL-098 AP-6 Phase-A, 2026-07-07):** three code finds surfaced during the Epoptis comment-mass audit; the comment-only AP could not fix them (AST-changing, or needs verification), so they were backlogged here. (BL-096's flagged dead f-strings were NOT found in Epoptis — already clean or false-positive.)
+- **Finds:**
+  - **(a) dead ellipsis in preview** — `Gepetto/Epoptis/assessment/runner.py` L461-465: `preview += "..."` then `print(…{preview[:80]})` truncates before the appended ellipsis (~pos 203), so it never renders. Ambiguous fix (intent = show truncation ⇒ the slice is the real bug). Cosmetic.
+  - **(b) latent NameError** — `runner.py` L506: `"total_turns": turn if termination else max_turns` — `turn` is the loop variable, undefined if `max_turns == 0` (loop never runs). Config-guarded today (default >0), so latent not live. Decide the intended value when 0 turns ran.
+  - **(c) padding-block comment conflict** — `resources.py` L195 vs L211: two comments disagree on `_PADDING_BLOCK` size (~80 vs ≈109 tokens/block); one is stale. Needs the actual measured token size to correct — not fixable blind.
+- **Why IDEA:** (a)/(b) need a small semantic decision (display intent / total_turns-on-zero); (c) needs an empirical token measurement. None burns.
+- **Cross-link:** **BL-052** (Phase 4.1.1 reactivation reworks the Epoptis Assessment Center; may absorb these if it runs first); **BL-001** (Epoptis Observer — the future subsystem, not these current-assessment bugs).
 
