@@ -9,7 +9,7 @@ backends:
     health_endpoint: "/api/tags"
     health_interval_sec: 30
     timeout_sec: 300
-    required: true  # Required for healthy status
+    required: false  # stop-gap (BL-102): Ollama UI-stoppable now → benign degraded not error when stopped
 
   # Local Ollama on Windows PC (x86) - OPTIONAL (not yet installed)
   - id: windows-ollama
