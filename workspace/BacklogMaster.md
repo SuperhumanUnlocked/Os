@@ -646,7 +646,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `EC/workerbee/worker_loop.py` — 1219 raw / 852 eff (post-pass; was 1258). BL-096 enrichment: heavy in-function step-narration inside the ~350-line loop body — pure navigation removed by the pass; the narration density itself was a symptom of oversize, residual mass is logic.
   - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
   - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
-- **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` (1000 raw; test file, was not in BL-096 scope).
+  - `EC/ui/js/panels/runtime-launch-panel.js` — 1139 raw / 860 eff (JS; docked from BL-098 AP-8; comment mass ~13% is banners, bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
+  - `EC/ui/js/panels/governance-panel.js` — 1010 raw / 762 eff (JS; docked from BL-098 AP-8; single-flight/reconcile WHY dense). Same UI/S3 caveat.
+- **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` — 1396 raw / 1000 eff (post-BL-098 AP-2 comment pass; still at the ~1000-eff trigger; test file, not in BL-096 scope).
 - **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
 - **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
 - **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.

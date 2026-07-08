@@ -199,7 +199,7 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
 | `D:\Lab\Gepetto\EC\caddy\` | Caddy proxy + Caddyfile (S4) |
 | `D:\Lab\Gepetto\M2\` | Governance — session_manager, policy_engine, confirmation_hub, service.py |
-| `D:\Lab\Gepetto\MK\policies\` | Policy configs (zones.yaml, worker_policy.yaml, worker_governance.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). `worker_governance.yaml` slated for retirement (data → `runtime_instances` columns). |
+| `D:\Lab\Gepetto\MK\policies\` | Policy configs (worker_policy.yaml, resilience_policy.yaml, worker_instructions.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
 | `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
