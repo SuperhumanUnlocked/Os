@@ -22,7 +22,6 @@
 # DependsOn: []
 # ---
 
-# ============================================================================
 # Resilience Policy (MK-owned, BL-054)
 #
 # MK decides (severity gradient, thresholds, vocabulary); persistence
@@ -31,12 +30,7 @@
 # (safe defaults: only `ok` and `missing_empty` boot) and surfaces the
 # policy-load failure as its own fault.
 #
-# AP-1a scope = scaffolding only: version, severity gradient, circuit breaker,
-# classification vocabulary. Owner table/column manifests are NOT here
-# (AP-1b); threshold consumption / recovery execution is NOT here (AP-5/6).
-#
 # Changes require MK approval (Mirko).
-# ============================================================================
 
 resilience_policy:
   policy_version: 1

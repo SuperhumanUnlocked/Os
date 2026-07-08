@@ -21,7 +21,6 @@
 # DependsOn: []
 # ---
 
-# ============================================================================
 # Worker Instructions — Approved Instruction Bundle (MK-owned)
 #
 # This is NOT governance in the narrow sense (permissions, limits).
@@ -36,7 +35,6 @@
 # S5 injects into LLM messages array.
 #
 # Content changes require MK approval (Mirko).
-# ============================================================================
 
 worker_instructions:
   version: "1.0.0"
