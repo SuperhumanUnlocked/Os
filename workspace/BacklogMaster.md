@@ -93,7 +93,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
 | BL-098 | Comment-Mass Reduction Phase 2: test files + Epoptis + UI assets (measure-first) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
-| BL-100 | M2 test-quality cleanup (no-op TestGetSparkHost tests, redundant kwarg-lookup, non-package import) | M2 | — | REF | LOCAL | S | IDEA | 2026-07-07 |
+| BL-100 | Test-quality cleanup (BL-098 finds: no-op tests, redundant markers/lookups, import hygiene) | CROSS | — | REF | LOCAL | S | IDEA | 2026-07-07 |
 
 ### Cluster B — UI/UX Polish
 
@@ -687,15 +687,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-100 — M2 test-quality cleanup
+### BL-100 — Test-quality cleanup (BL-098 finds)
 
-**Type:** `REF` | **Module:** `M2` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
+**Type:** `REF` | **Module:** `CROSS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
 
-- **Genesis (BL-098 AP-3 Phase-A, 2026-07-07):** three test-quality finds surfaced during the M2 comment-mass audit. The comment-only AP could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commit.
+- **Genesis (BL-098 AP-3 + AP-4 Phase-A, 2026-07-07):** test-quality finds surfaced during the M2 (AP-3) and persistence/router (AP-4) comment-mass audits. The comment-only APs could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commits. Home for all BL-098 test-quality finds across clusters.
 - **Finds:**
   - **(a) no-op / weak tests** — `M2/tests/test_dynamic_endpoint.py::TestGetSparkHost`: `test_no_env_no_config_returns_none` sets up a mock then `pass` (asserts nothing); `test_env_empty_string_skipped` only asserts `result != ""`. False-green risk. A real fix needs `_get_spark_host` ENV-isolation + proper assertions and may change the collected count — which is why it was not a trivial inline fix.
   - **(b) redundant double kwarg-lookup** — `M2/tests/test_execution_router.py` L350/L371: `call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")` — works, low-value duplication.
   - **(c) non-package import** — `M2/identity/tests/test_session_manager.py`: `from session_manager import …` via `sys.path.insert` vs the repo-standard `Gepetto.M2.…` package path. Tests pass; imports are the hard-fence, so untouched in the comment AP.
+  - **(d) redundant async markers** — `EC/router/tests/test_bootstrap.py`: explicit `@pytest.mark.asyncio` markers are redundant (`pytest.ini` sets `asyncio_mode = auto`). Markers are code (hard-fence), so backlogged rather than stripped in the comment AP.
 - **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
 - **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
 
