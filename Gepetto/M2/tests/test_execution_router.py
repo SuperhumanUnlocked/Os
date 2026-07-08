@@ -346,7 +346,7 @@ class TestExecuteEndpoint:
         })
         assert resp.status_code == 200
         call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")
+        bundle = call_kwargs.kwargs.get("bundle")
         assert bundle["profile"]["max_tokens"] == 32768  # capped at context_limit
 
     @patch("Gepetto.M2.service.forward_to_s5")
@@ -367,7 +367,7 @@ class TestExecuteEndpoint:
         })
         assert resp.status_code == 200
         call_kwargs = mock_fwd.call_args
-        bundle = call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")
+        bundle = call_kwargs.kwargs.get("bundle")
         assert bundle["profile"]["max_tokens"] == 8192
 
 

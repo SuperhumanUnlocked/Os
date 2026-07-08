@@ -92,8 +92,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
-| BL-100 | Test-quality cleanup (BL-098 finds: no-op tests, redundant markers/lookups, import hygiene) | CROSS | — | REF | LOCAL | S | IDEA | 2026-07-07 |
-| BL-101 | Epoptis assessment code finds (BL-098 AP-6): runner display + latent turn-count NameError + resources padding-comment conflict | EPOPTIS | — | BUG | LOCAL | S | IDEA | 2026-07-07 |
 
 ### Cluster B — UI/UX Polish
 
@@ -669,37 +667,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Where to look (preliminary, needs IST):** `file_service/write_executor.py` (the `abs_target.exists()==False` → `write_file` recreate path); the edit-vs-write op distinction in `file_ops`; pre-hash handling.
 - **Cross-link:** **BL-095** §7 (genesis); **BL-084** (shares the write-family existence-precondition axis — decide edit-on-absent and move-overwrite coherently; don't let the two policies drift).
 - **Why IDEA:** A/B/C is a genuine semantic decision needing IST + Triangle.
-
----
-
-### BL-100 — Test-quality cleanup (BL-098 finds)
-
-**Type:** `REF` | **Module:** `CROSS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
-
-- **Genesis (BL-098 AP-3 + AP-4 + AP-5a Phase-A, 2026-07-07):** test-quality finds surfaced during the M2 (AP-3), persistence/router (AP-4), and MK/workerbee (AP-5a) comment-mass audits. The comment-only APs could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commits. Home for all BL-098 test-quality finds across clusters.
-- **Finds:**
-  - **(a) no-op / weak tests** — `M2/tests/test_dynamic_endpoint.py::TestGetSparkHost`: `test_no_env_no_config_returns_none` sets up a mock then `pass` (asserts nothing); `test_env_empty_string_skipped` only asserts `result != ""`. False-green risk. A real fix needs `_get_spark_host` ENV-isolation + proper assertions and may change the collected count — which is why it was not a trivial inline fix.
-  - **(b) redundant double kwarg-lookup** — `M2/tests/test_execution_router.py` L350/L371: `call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")` — works, low-value duplication.
-  - **(c) non-package import** — `M2/identity/tests/test_session_manager.py`: `from session_manager import …` via `sys.path.insert` vs the repo-standard `Gepetto.M2.…` package path. Tests pass; imports are the hard-fence, so untouched in the comment AP.
-  - **(d) redundant async markers** — `EC/router/tests/test_bootstrap.py`: explicit `@pytest.mark.asyncio` markers are redundant (`pytest.ini` sets `asyncio_mode = auto`). Markers are code (hard-fence), so backlogged rather than stripped in the comment AP.
-  - **(e) magic-number assertion** — `EC/workerbee/tests/test_worker_loop.py` L791 (`test_202_poll_persistent_500_fails_fast`): hard-codes `call_count == 3` instead of `WRITE_POLL_MAX_SERVER_ERRORS` (the sibling test uses the constant) — divergence risk if the constant changes. Assertion = hard-fence, so backlogged.
-  - **(f) stray import** — `MK/governance/tests/test_authz_manifest.py` L49: `import sqlite3` sits after the grouped imports. Imports = hard-fence, so backlogged.
-- **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
-- **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
-
----
-
-### BL-101 — Epoptis assessment code finds (BL-098 AP-6)
-
-**Type:** `BUG` | **Module:** `EPOPTIS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
-
-- **Genesis (BL-098 AP-6 Phase-A, 2026-07-07):** three code finds surfaced during the Epoptis comment-mass audit; the comment-only AP could not fix them (AST-changing, or needs verification), so they were backlogged here. (BL-096's flagged dead f-strings were NOT found in Epoptis — already clean or false-positive.)
-- **Finds:**
-  - **(a) dead ellipsis in preview** — `Gepetto/Epoptis/assessment/runner.py` L461-465: `preview += "..."` then `print(…{preview[:80]})` truncates before the appended ellipsis (~pos 203), so it never renders. Ambiguous fix (intent = show truncation ⇒ the slice is the real bug). Cosmetic.
-  - **(b) latent NameError** — `runner.py` L506: `"total_turns": turn if termination else max_turns` — `turn` is the loop variable, undefined if `max_turns == 0` (loop never runs). Config-guarded today (default >0), so latent not live. Decide the intended value when 0 turns ran.
-  - **(c) padding-block comment conflict** — `resources.py` L195 vs L211: two comments disagree on `_PADDING_BLOCK` size (~80 vs ≈109 tokens/block); one is stale. Needs the actual measured token size to correct — not fixable blind.
-- **Why IDEA:** (a)/(b) need a small semantic decision (display intent / total_turns-on-zero); (c) needs an empirical token measurement. None burns.
-- **Cross-link:** **BL-052** (Phase 4.1.1 reactivation reworks the Epoptis Assessment Center; may absorb these if it runs first); **BL-001** (Epoptis Observer — the future subsystem, not these current-assessment bugs).
 
 ---
 

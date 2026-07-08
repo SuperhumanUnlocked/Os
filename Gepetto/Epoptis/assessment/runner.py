@@ -333,6 +333,7 @@ def run_multi_turn(
     termination = None
     final_answer = None
     tool_call_log = []
+    turn = 0  # bound even when max_turns == 0 (loop never runs → total_turns = 0)
 
     for turn in range(1, max_turns + 1):
         msgs_tokens = estimate_tokens(messages)
@@ -447,11 +448,11 @@ def run_multi_turn(
         elif finish_reason == "stop":
             final_answer = remaining_content or content
             termination = "final_answer"
-            preview = final_answer[:200]
-            if len(final_answer) > 200:
+            preview = final_answer[:80]
+            if len(final_answer) > 80:
                 preview += "..."
             print(f"  📝 Final answer ({len(final_answer)} chars): "
-                  f"{preview[:80]}")
+                  f"{preview}")
 
             logger.log_turn(turn, {
                 "role": "assistant",

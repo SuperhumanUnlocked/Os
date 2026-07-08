@@ -22,13 +22,9 @@
 
 import pytest
 from datetime import datetime, timedelta, timezone
-import sys
-import os
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
-
-from session_manager import SessionManager
-from stores.in_memory_store import InMemorySessionStore
+from Gepetto.M2.identity.session_manager import SessionManager
+from Gepetto.M2.identity.stores.in_memory_store import InMemorySessionStore
 
 
 @pytest.fixture

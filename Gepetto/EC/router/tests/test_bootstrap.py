@@ -136,7 +136,6 @@ def _patch_probe(monkeypatch, *, returns=None, side_effect=None):
 class TestCleanupStaleRuntimeState:
     """cleanup_stale_runtime_state probe + counter contract."""
 
-    @pytest.mark.asyncio
     async def test_empty_registry_returns_zero_counters(self, monkeypatch):
         """No instances → all counters zero, probe never called."""
         registry = _FakeRegistryStore([])
@@ -157,7 +156,6 @@ class TestCleanupStaleRuntimeState:
         }
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_off_status_is_skipped_not_probed(self, monkeypatch):
         """OFF rows count as skipped_status; probe is not invoked."""
         inst = _make_instance(runtime_status="OFF")
@@ -177,7 +175,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["checked"] == 0
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_error_status_is_skipped_not_probed(self, monkeypatch):
         """ERROR rows count as skipped_status; probe is not invoked."""
         inst = _make_instance(runtime_status="ERROR")
@@ -196,7 +193,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["skipped_status"] == 1
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_loading_dead_container_is_demoted(self, monkeypatch):
         """LOADING + probe False → mark_runtime_off + marked_off counter."""
         inst = _make_instance(runtime_status="LOADING")
@@ -214,7 +210,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["probe_failed"] == 0
         assert lifecycle.mark_calls == [inst.runtime_profile_id]
 
-    @pytest.mark.asyncio
     async def test_running_dead_container_is_demoted(self, monkeypatch):
         """RUNNING + probe False → mark_runtime_off."""
         inst = _make_instance(runtime_status="RUNNING")
@@ -229,7 +224,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["marked_off"] == 1
         assert lifecycle.mark_calls == [inst.runtime_profile_id]
 
-    @pytest.mark.asyncio
     async def test_running_live_container_is_left_alone(self, monkeypatch):
         """RUNNING + probe True → left_running, no demote."""
         inst = _make_instance(runtime_status="RUNNING")
@@ -246,7 +240,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["marked_off"] == 0
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_probe_returns_none_is_left_alone(self, monkeypatch):
         """Probe None (indeterminate) → probe_failed, no demote."""
         inst = _make_instance(runtime_status="RUNNING")
@@ -262,7 +255,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["marked_off"] == 0
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_probe_raises_is_left_alone(self, monkeypatch):
         """Probe raising any Exception → probe_failed, loop continues, no demote."""
         inst = _make_instance(runtime_status="RUNNING")
@@ -278,7 +270,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["marked_off"] == 0
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_missing_container_name_is_left_alone(self, monkeypatch):
         """RUNNING + container_name=None → missing_container_name, no probe call."""
         inst = _make_instance(runtime_status="RUNNING", container_name=None)
@@ -299,7 +290,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["marked_off"] == 0
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_empty_container_name_treated_as_missing(self, monkeypatch):
         """Empty-string container_name behaves like None."""
         inst = _make_instance(runtime_status="RUNNING", container_name="")
@@ -318,7 +308,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["missing_container_name"] == 1
         assert lifecycle.mark_calls == []
 
-    @pytest.mark.asyncio
     async def test_mark_off_failure_counts_as_probe_failed(self, monkeypatch):
         """If mark_runtime_off raises, the row is counted as probe_failed,
         not marked_off, and the loop continues."""
@@ -355,7 +344,6 @@ class TestCleanupStaleRuntimeState:
         assert counters["probe_failed"] == 1
         assert marks == ["vllm-b"]
 
-    @pytest.mark.asyncio
     async def test_mixed_population_counters_are_accurate(self, monkeypatch):
         """Six instances in five different states → counter sums match contract."""
         inst_off = _make_instance(
@@ -408,7 +396,6 @@ class TestCleanupStaleRuntimeState:
         assert total == 6
         assert lifecycle.mark_calls == ["dead-1"]
 
-    @pytest.mark.asyncio
     async def test_probe_timeout_is_passed_through(self, monkeypatch):
         """The probe_timeout argument is forwarded to is_container_running."""
         inst = _make_instance(runtime_status="RUNNING")
@@ -429,7 +416,6 @@ class TestCleanupStaleRuntimeState:
 
         assert captured["timeout"] == 2.5
 
-    @pytest.mark.asyncio
     async def test_default_probe_timeout_is_three_seconds(self, monkeypatch):
         """Without an explicit probe_timeout, the 3.0s default is used."""
         inst = _make_instance(runtime_status="RUNNING")
