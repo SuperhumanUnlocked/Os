@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.95.0
-**Date:** 2026-07-07
+**Version:** v1.96.0
+**Date:** 2026-07-08
 **Maintainer:** Mirko Kubin
 
 ---
