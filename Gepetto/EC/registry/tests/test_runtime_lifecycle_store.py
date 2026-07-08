@@ -17,13 +17,9 @@
 # DependsOn: ["pip:pytest@8.0.0"]
 # ---
 """
-Tests for RuntimeLifecycleStore.
-
-The store is a facade over RegistryStore.update_status. Tests verify:
-  - Delegation (lifecycle write goes through RegistryStore).
-  - Idempotency (same status preserves runtime_status_since).
-  - Public surface allow-list (only 3 methods).
-  - read_lifecycle_for_client filtering and shape.
+Facade over RegistryStore.update_status: tests pin delegation, same-status
+idempotency (preserves runtime_status_since), the 3-method public surface,
+and read_lifecycle_for_client shape.
 """
 from __future__ import annotations
 
@@ -70,9 +66,7 @@ def _seed(store, profile_id: str, client_id: str = "internal_2",
     store.add_instance(inst)
 
 
-# =====================================================================
 # Delegation + write behaviour
-# =====================================================================
 
 class TestUpdateRuntimeLifecycle:
 
@@ -133,9 +127,7 @@ class TestIdempotency:
         assert store.get_instance("p1").runtime_status_since is None
 
 
-# =====================================================================
 # mark_runtime_off
-# =====================================================================
 
 class TestMarkRuntimeOff:
 
@@ -163,9 +155,7 @@ class TestMarkRuntimeOff:
         assert lifecycle.mark_runtime_off("nope") is False
 
 
-# =====================================================================
 # read_lifecycle_for_client
-# =====================================================================
 
 class TestReadLifecycleForClient:
 
@@ -212,9 +202,7 @@ class TestReadLifecycleForClient:
         assert all(r[1] == "OFF" for r in result)
 
 
-# =====================================================================
-# Public surface allow-list (Methoden-Kapselung-Test)
-# =====================================================================
+# Public surface allow-list (method-encapsulation test)
 
 class TestPublicSurface:
     """RuntimeLifecycleStore exposes exactly the three documented methods.

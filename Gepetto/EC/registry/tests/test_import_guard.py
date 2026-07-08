@@ -48,9 +48,7 @@ _FORBIDDEN_PARENT = "Gepetto.EC.registry"
 _FORBIDDEN_SUBMODULE_NAME = "runtime_lifecycle_store"
 
 
-# ==========================================================================
 # Helpers
-# ==========================================================================
 
 
 def _iter_python_files(root: Path) -> list[Path]:
@@ -104,9 +102,7 @@ def _find_forbidden_imports(py_file: Path) -> list[str]:
     return offenders
 
 
-# ==========================================================================
 # MK guard
-# ==========================================================================
 
 
 class TestMKDoesNotImportRuntimeLifecycleStore:
@@ -141,9 +137,7 @@ class TestMKDoesNotImportRuntimeLifecycleStore:
         )
 
 
-# ==========================================================================
 # S1 guard
-# ==========================================================================
 
 
 class TestS1DoesNotImportRuntimeLifecycleStore:
@@ -178,9 +172,7 @@ class TestS1DoesNotImportRuntimeLifecycleStore:
         )
 
 
-# ==========================================================================
 # Self-check
-# ==========================================================================
 
 
 class TestGuardSelfCheck:

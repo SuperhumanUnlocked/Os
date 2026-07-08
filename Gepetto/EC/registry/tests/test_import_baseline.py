@@ -107,9 +107,7 @@ def _ns(db: Path, src: Path) -> argparse.Namespace:
     return argparse.Namespace(db=db, source=src)
 
 
-# ==========================================================================
 # Roundtrip
-# ==========================================================================
 
 
 class TestRoundtrip:
@@ -146,9 +144,7 @@ class TestRoundtrip:
         assert inst.last_updated == inst.registered_at  # one value per run
 
 
-# ==========================================================================
 # Pre-restore guards
-# ==========================================================================
 
 
 class TestGuards:
@@ -203,9 +199,7 @@ class TestGuards:
         assert cmd_import_baseline(_ns(db, tmp_path / "nope.json")) == 1
 
 
-# ==========================================================================
 # Write-surface guard + seed-refresh contract (BL-054 AP-2b)
-# ==========================================================================
 
 
 class TestWriteSurfaceGuard:

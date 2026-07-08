@@ -52,13 +52,11 @@ from Gepetto.EC.registry.test_support import apply_registry_migrations
 
 @pytest.fixture
 def db_path(tmp_path):
-    """Return a temporary DB path."""
     return tmp_path / "test_registry.db"
 
 
 @pytest.fixture
 def store(db_path):
-    """Return a RegistryStore on a migration-prepared DB."""
     apply_registry_migrations(db_path)
     s = RegistryStore(db_path)
     yield s
@@ -67,7 +65,6 @@ def store(db_path):
 
 @pytest.fixture
 def ts():
-    """Return a fixed timestamp for deterministic tests."""
     return "2026-03-22T10:00:00+00:00"
 
 
@@ -81,11 +78,8 @@ def _make_instance(
     client_id="internal_2",
     **kw,
 ) -> RuntimeInstance:
-    """Build a RuntimeInstance with reasonable defaults.
-
-    `client_id` defaults to `internal_2` (Spark slot) since Migration 005
-    enforces NOT NULL on the column. Tests that need a different slot
-    pass it explicitly.
+    """client_id defaults to internal_2 (Spark slot): Migration 005 enforces
+    NOT NULL; tests needing a different slot pass it explicitly.
     """
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
@@ -152,7 +146,6 @@ class TestInstanceAdd:
         assert result is None
 
     def test_add_with_all_new_phase1_fields(self, store, ts):
-        """Validate that all dataclass fields can be set."""
         caps = json.dumps({"openai_chat": True, "tools": True})
         cli_flags = json.dumps({"--tensor-parallel-size": 1})
         quirks = json.dumps({"thinking_default": True})
@@ -477,7 +470,6 @@ class TestStatusTransitions:
         """Same-status update is idempotent; runtime_status_since unchanged."""
         store.add_instance(_make_instance(ts=ts))
         # Initial OFF state has no since (NULL on insert).
-        # Transition to LOADING to populate since.
         store.update_status("vllm-qwen32b-fp4", "LOADING")
         first_since = store.get_instance("vllm-qwen32b-fp4").runtime_status_since
         assert first_since is not None
@@ -551,7 +543,6 @@ class TestStatusWriteIsolation:
         store.update_status("vllm-a", "RUNNING")
         store.update_status("trt-a", "LOADING")
         store.update_status("trt-a", "RUNNING")
-        # Both stay RUNNING.
         assert store.get_instance("vllm-a").runtime_status == "RUNNING"
         assert store.get_instance("trt-a").runtime_status == "RUNNING"
 
@@ -574,7 +565,6 @@ class TestStatusWriteIsolation:
         snap_last_updated = store.get_instance("vllm-a").last_updated
         snap_status = store.get_instance("vllm-a").runtime_status
 
-        # Now drive trt-a through to RUNNING. vllm-a must not be touched.
         store.update_status("trt-a", "LOADING")
         store.update_status("trt-a", "RUNNING")
 
@@ -659,7 +649,6 @@ class TestRunningHeavyQuery:
         assert got.runtime_profile_id == "vllm-qwen32b-fp4"
 
     def test_returns_runtime_instance_type(self, store, ts):
-        """get_running_heavy_instance returns RuntimeInstance."""
         store.add_instance(_make_instance(ts=ts))
         store.update_status("vllm-qwen32b-fp4", "LOADING")
         store.update_status("vllm-qwen32b-fp4", "RUNNING")

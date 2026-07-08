@@ -36,8 +36,6 @@ from Gepetto.EC.registry.spec_generator import (
 
 
 class TestSpecGeneratorDeferred:
-    """The three public functions must raise NotImplementedError pending BL-050."""
-
     def test_generate_spec_raises(self):
         with pytest.raises(NotImplementedError, match="BL-050"):
             generate_spec(None)  # type: ignore[arg-type]

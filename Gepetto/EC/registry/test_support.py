@@ -39,7 +39,6 @@ _MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 
 
 def apply_registry_migrations(db_path) -> None:
-    """Apply all currently present registry migrations to prepare a DB.
-    Idempotent: a second call on an already-prepared DB is a no-op (the runner
-    returns an empty plan when no migrations are pending)."""
+    """Idempotent: a second call on an already-prepared DB is a no-op — runner
+    returns an empty plan when no migrations pending."""
     MigrationRunner(db_path, _MIGRATIONS_DIR).migrate_up()

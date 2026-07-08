@@ -78,7 +78,6 @@ def _make_instance(
     client_id="internal_2",
     **kw,
 ) -> RuntimeInstance:
-    """Build a RuntimeInstance with reasonable defaults for tests."""
     ts = _now()
     return RuntimeInstance(
         runtime_profile_id=runtime_profile_id,
@@ -174,7 +173,7 @@ class TestListShow:
         assert "not found" in out
 
     def test_show_renders_all_sections(self, store):
-        """show output must include the 9 declared sections."""
+        """show output must include the 10 declared sections."""
         _seed_two_instances(store)
         out = _format_show(store, "vllm-qwen32b-fp4")
         assert "-- Identity & Provider --" in out
@@ -458,7 +457,6 @@ class TestDeleteInstance:
 
     def test_delete_writes_pre_backup(self, store, tmp_path, monkeypatch):
         """Auto-backup must fire before delete."""
-        # Redirect backup dir into tmp
         import Gepetto.EC.registry.tooling as tooling_mod
         backup_dir = tmp_path / "backups"
         monkeypatch.setattr(tooling_mod, "_BACKUP_DIR", backup_dir)
@@ -522,7 +520,6 @@ class TestExportImport:
             "export", "--output", str(export_file),
         ])
 
-        # Fresh DB
         new_db = tmp_path / "imported.db"
         apply_registry_migrations(new_db)
         rc = main([
@@ -540,12 +537,10 @@ class TestExportImport:
 
     def test_import_clears_existing(self, store, tmp_path):
         """Import with default clear_first=True replaces existing rows."""
-        # Pre-populate target DB
         store.add_instance(_make_instance(runtime_profile_id="old1"))
         store.add_instance(_make_instance(runtime_profile_id="old2"))
         assert store.count_instances() == 2
 
-        # Build a single-row export from another tmp DB
         other_db = tmp_path / "source.db"
         apply_registry_migrations(other_db)
         s2 = RegistryStore(other_db)

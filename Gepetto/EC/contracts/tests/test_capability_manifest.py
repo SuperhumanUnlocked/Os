@@ -64,9 +64,7 @@ ACTION_ONLY_PARAMS = {
 }
 
 
-# ============================================================================
 # Manifest content
-# ============================================================================
 
 
 def test_manifest_covers_every_catalog_tool() -> None:
@@ -112,9 +110,7 @@ def test_meta_tool_has_no_http_route() -> None:
     assert poll.http_method is None
 
 
-# ============================================================================
 # JSON-Schema Phase-1 profile conformance (repo-wide)
-# ============================================================================
 
 
 def _walk_keywords(node):
@@ -139,9 +135,7 @@ def test_all_param_schemas_within_phase1_profile() -> None:
             assert not forbidden, f"{name}.{param} uses forbidden keyword(s): {forbidden}"
 
 
-# ============================================================================
 # Builder validation (malformed record -> ValueError at construction)
-# ============================================================================
 
 
 def _cap(**overrides) -> ToolCapability:
@@ -250,9 +244,7 @@ def test_validate_rejects_malformed_poll_binding() -> None:
         _validate(_cap(poll_binding=PollBinding(contract_name="", http_bindings=(("GET", "/p"),))))
 
 
-# ============================================================================
-# AP-2 topology axes: exposure-kind, bounds_keys, poll_binding (content)
-# ============================================================================
+# AP-2 topology axes: exposure-kind, bounds_keys, poll_binding
 
 
 def test_exposure_kind_uniform_for_access_tools() -> None:
@@ -301,14 +293,11 @@ def test_poll_binding_only_on_access_poll_and_sourced_from_catalog() -> None:
     assert poll.http_bindings == tuple((m, p) for m, p in spec["http_bindings"])
 
 
-# ============================================================================
-# Cross-layer: catalog manifest <-> M2 action_registry (moved from
-# test_adapter_parity, repointed at the production manifest).
+# Cross-layer: catalog manifest <-> M2 action_registry
 #
 # §8c cross-layer-binding trigger: agreement here is a TEST assertion, not a
 # runtime import (the leaf must not import M2). If a runtime "action not found
 # in registry" mismatch ever appears, evaluate a stronger binding than this.
-# ============================================================================
 
 
 def test_manifest_and_registry_cover_same_actions() -> None:
@@ -329,9 +318,7 @@ def test_manifest_parameters_match_registry_params() -> None:
             assert param_fields - parameters == action_only_params, (name, action)
 
 
-# ============================================================================
 # mcp_hint <-> ActionCategory consistency (§3.4, load-bearing governance guard)
-# ============================================================================
 
 
 def test_mcp_hint_agrees_with_action_category() -> None:
