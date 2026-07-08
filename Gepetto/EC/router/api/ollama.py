@@ -32,8 +32,14 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 import httpx
 
+from Gepetto.EC.registry.ollama_desired_state_store import (
+    OLLAMA_RUNTIME_ID,
+    OllamaDesiredStateStore,
+)
+
 from ..config.runtimes_schema import RuntimesConfig
 from ..dtos.ui import (
+    DesiredStateWarning,
     OllamaDaemonStartResponse,
     OllamaDaemonStatusResponse,
     OllamaDaemonStopResponse,
@@ -46,6 +52,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ollama", tags=["ollama"])
 
 _config: Optional[RuntimesConfig] = None
+_desired_state_store: Optional[OllamaDesiredStateStore] = None
 
 
 def set_config(config: RuntimesConfig) -> None:
@@ -55,6 +62,13 @@ def set_config(config: RuntimesConfig) -> None:
     logger.info("Config injected into Ollama API")
 
 
+def set_ollama_desired_state_store(store: OllamaDesiredStateStore) -> None:
+    """Inject the desired-state accessor; called from service.py at startup."""
+    global _desired_state_store
+    _desired_state_store = store
+    logger.info("Desired-state store injected into Ollama API")
+
+
 def _get_config() -> RuntimesConfig:
     if _config is None:
         raise HTTPException(
@@ -62,6 +76,15 @@ def _get_config() -> RuntimesConfig:
             detail="Ollama config not initialized"
         )
     return _config
+
+
+def _get_desired_state_store() -> OllamaDesiredStateStore:
+    if _desired_state_store is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Ollama desired-state store not initialized",
+        )
+    return _desired_state_store
 
 
 class OllamaChatRequest(BaseModel):
@@ -173,7 +196,7 @@ async def chat(request: OllamaChatRequest):
         raise HTTPException(status_code=502, detail=f"Ollama error: {type(e).__name__}")
 
 
-# Thin proxies to Agent2 /runtime/ollama/*; S0 stays "registered" (not updated here).
+# Ollama lifecycle: Agent2 daemon proxy + S2-owned desired-state persistence.
 
 
 def _get_agent_url(request: Request) -> str:
@@ -190,8 +213,29 @@ def _get_agent_url(request: Request) -> str:
 async def start_ollama(request: Request):
     """Start Ollama daemon via Agent2 (systemctl start ollama).
 
-    Thin proxy, no S0 status change.
+    Persists desired='running' and proxies the start to Agent2.
     """
+    # Masking-proof ordering (START): persist desired='running' FIRST, before
+    # any Agent2 call. If the persist fails we abort with a typed error and
+    # never touch Agent2 — an unrecordable start must not run silently, or a
+    # later probe-gate would read stale 'stopped' and mask the running daemon.
+    # A persist success followed by an Agent2 failure is fine: 'running' stands,
+    # which at worst yields a benign probe attempt (noise, never masking).
+    store = _get_desired_state_store()
+    try:
+        store.write_desired_state(OLLAMA_RUNTIME_ID, "running")
+    except Exception:
+        logger.error(
+            "Ollama start aborted: desired-state persist failed", exc_info=True
+        )
+        raise HTTPException(
+            status_code=500,
+            detail={
+                "code": "desired_state_persist_failed",
+                "message": "Could not persist desired state; start aborted.",
+            },
+        )
+
     agent_url = _get_agent_url(request)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -217,15 +261,16 @@ async def start_ollama(request: Request):
 async def stop_ollama(request: Request):
     """Stop Ollama daemon via Agent2 (systemctl stop ollama).
 
-    Thin proxy, no S0 status change.
+    Proxies the stop to Agent2, then persists desired='stopped'.
     """
+    # Masking-proof ordering (STOP): Agent2 stop must succeed FIRST, THEN
+    # persist desired='stopped'. A stop that never happened is never recorded.
+    store = _get_desired_state_store()
     agent_url = _get_agent_url(request)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{agent_url}/runtime/ollama/stop")
             resp.raise_for_status()
-        logger.info("Ollama daemon stopped via Agent2")
-        return OllamaDaemonStopResponse(status="stopped")
     except httpx.HTTPStatusError as e:
         logger.warning("Agent2 Ollama stop failed: %s", e.response.status_code)
         raise HTTPException(
@@ -238,6 +283,29 @@ async def stop_ollama(request: Request):
     except httpx.TimeoutException:
         logger.warning("Agent2 timeout for Ollama stop")
         raise HTTPException(status_code=504, detail="Agent2 timeout")
+
+    logger.info("Ollama daemon stopped via Agent2")
+
+    # The daemon IS stopped. If persisting desired='stopped' fails we still
+    # return 200 (the stop succeeded) but flag it: desired stays 'running',
+    # which at worst yields a benign probe attempt — never masks a real down
+    # state. Degrade to noise, never to masking.
+    try:
+        store.write_desired_state(OLLAMA_RUNTIME_ID, "stopped")
+    except Exception:
+        logger.error(
+            "Ollama stopped but desired-state persist failed; "
+            "desired stays 'running'",
+            exc_info=True,
+        )
+        return OllamaDaemonStopResponse(
+            status="stopped",
+            desired_state_warning=DesiredStateWarning(
+                code="desired_state_persist_failed"
+            ),
+        )
+
+    return OllamaDaemonStopResponse(status="stopped")
 
 
 @router.get("/status", response_model=OllamaDaemonStatusResponse)

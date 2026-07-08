@@ -31,8 +31,14 @@
 # Class vocabulary is the MK resilience policy's classification_vocabulary;
 # this file assigns columns to those names, it does not define them.
 #
-# Partition (55 columns): 44 seedable-public, 6 seedable-local,
-# 5 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
+# Partition (58 columns): 44 seedable-public, 6 seedable-local,
+# 8 runtime-never-seed, 0 secret-never-seed. registry.db holds no secrets.
+#
+# Two tables: runtime_instances (durable-curated, seeded) and
+# runtime_desired_state (transient-runtime, BL-102 AP-1). The latter is
+# deliberately NOT seeded — its three columns are runtime-never-seed so it
+# never enters the curated baseline; a reconstructed DB has an empty table and
+# the accessor defaults an absent row to 'running'.
 # ============================================================================
 
 classification_manifest:
@@ -101,3 +107,12 @@ classification_manifest:
         - { column: last_updated,                  column_class: runtime-never-seed }
         - { column: registered_at,                 column_class: runtime-never-seed }
         - { column: created_at,                    column_class: runtime-never-seed }
+
+    # BL-102 AP-1: operator's desired Ollama lifecycle intent. S2 sole writer.
+    # transient-runtime -> never seeded; absent row => accessor default 'running'.
+    - table: runtime_desired_state
+      table_class: transient-runtime
+      columns:
+        - { column: runtime_id,                    column_class: runtime-never-seed }
+        - { column: desired,                       column_class: runtime-never-seed }
+        - { column: updated_at,                    column_class: runtime-never-seed }

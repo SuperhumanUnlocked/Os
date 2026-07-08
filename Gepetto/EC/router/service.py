@@ -58,6 +58,7 @@ from .api import (
     clients_router,
     set_runtime_manager,
     set_ollama_config,
+    set_ollama_desired_state_store,
     set_profiles_registry_store,
     set_clients_registry_store,
     set_clients_mk_store,
@@ -177,6 +178,14 @@ async def lifespan(app: FastAPI):
 
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
+
+    # BL-102 AP-1: S2 is the sole writer of Ollama desired-state. Shares the
+    # RegistryStore connection (single connection per process).
+    from Gepetto.EC.registry.ollama_desired_state_store import (
+        OllamaDesiredStateStore,
+    )
+    set_ollama_desired_state_store(OllamaDesiredStateStore(registry_store))
+
     set_profiles_registry_store(registry_store)
 
     # Clients endpoint reads RegistryStore (active profiles) + MKStore

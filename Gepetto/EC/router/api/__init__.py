@@ -25,7 +25,11 @@ DependsOn:
 
 from .routes import router
 from .heavy import router as heavy_router, set_runtime_manager
-from .ollama import router as ollama_router, set_config as set_ollama_config
+from .ollama import (
+    router as ollama_router,
+    set_config as set_ollama_config,
+    set_ollama_desired_state_store,
+)
 from .profiles import router as profiles_router, set_registry_store as set_profiles_registry_store
 from .clients import (
     router as clients_router,
@@ -39,6 +43,7 @@ __all__ = [
     "set_runtime_manager",
     "ollama_router",
     "set_ollama_config",
+    "set_ollama_desired_state_store",
     "profiles_router",
     "set_profiles_registry_store",
     "clients_router",

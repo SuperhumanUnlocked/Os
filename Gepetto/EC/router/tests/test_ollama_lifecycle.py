@@ -22,18 +22,24 @@
 #   - "pip:httpx@0.25.0"
 # ---
 
-"""S2 thin proxy endpoints that delegate to Agent2:
-  - POST /api/ollama/start  -> Agent2 /runtime/ollama/start
-  - POST /api/ollama/stop   -> Agent2 /runtime/ollama/stop
-  - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status
+"""S2 Ollama lifecycle endpoints:
+  - POST /api/ollama/start  -> persist desired='running' (S2-owned), then
+                               Agent2 /runtime/ollama/start
+  - POST /api/ollama/stop   -> Agent2 /runtime/ollama/stop, then persist
+                               desired='stopped' (S2-owned)
+  - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status (pure proxy)
 
-All endpoints are pure proxies — no S0 interaction.
+start/stop persist Ollama desired-state to registry.db (BL-102 AP-1) with
+masking-proof write ordering: start persists 'running' BEFORE Agent2 (abort on
+persist failure); stop persists 'stopped' AFTER a successful Agent2 stop (200 +
+warning on persist failure). status/models remain pure Agent2 proxies.
 """
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 
+import Gepetto.EC.router.api.ollama as ollama_module
 from Gepetto.EC.router.api.ollama import (
     start_ollama,
     stop_ollama,
@@ -45,6 +51,17 @@ from fastapi import HTTPException
 
 
 # Helpers
+
+
+@pytest.fixture
+def desired_store():
+    """Inject a working desired-state store into the ollama module for the
+    duration of one test. Individual tests override .write_desired_state
+    (e.g. .side_effect) to exercise the persist-failure paths."""
+    store = MagicMock()
+    store.write_desired_state.return_value = None
+    with patch.object(ollama_module, "_desired_state_store", store):
+        yield store
 
 
 def _mock_request(agent_url="http://192.168.50.151:8000"):
@@ -95,41 +112,102 @@ def test_get_agent_url_missing_raises_503():
 
 
 @pytest.mark.asyncio
-async def test_start_ollama_success():
-    """POST /api/ollama/start -> Agent2 called, returns 200 with status."""
+async def test_start_ollama_success(desired_store):
+    """POST /api/ollama/start -> persists desired='running' BEFORE Agent2,
+    then Agent2 called, returns 200 with status."""
     req = _mock_request()
     mock_resp = _mock_httpx_response(200)
 
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_resp
 
+    # attach_mock records call order across the two collaborators so we can pin
+    # "persist before Agent2" (the masking-proof invariant), not just "both ran".
+    order = MagicMock()
+    order.attach_mock(desired_store.write_desired_state, "persist")
+
     with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
+        order.attach_mock(mock_client.post, "agent_post")
         result = await start_ollama(req)
 
     assert result.status == "started"
+    desired_store.write_desired_state.assert_called_once_with("ollama", "running")
     mock_client.post.assert_called_once_with(
         "http://192.168.50.151:8000/runtime/ollama/start"
     )
+    # persist must precede the Agent2 call (ignore chained child calls)
+    names = [c[0] for c in order.mock_calls if c[0] in ("persist", "agent_post")]
+    assert names == ["persist", "agent_post"]
 
 
 # POST /api/ollama/stop
 
 
 @pytest.mark.asyncio
-async def test_stop_ollama_success():
-    """POST /api/ollama/stop -> Agent2 called, returns 200 with status."""
+async def test_stop_ollama_success(desired_store):
+    """POST /api/ollama/stop -> Agent2 called FIRST, then persists
+    desired='stopped', returns 200 with status and no warning."""
     req = _mock_request()
     mock_resp = _mock_httpx_response(200)
 
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_resp
 
+    order = MagicMock()
+    order.attach_mock(desired_store.write_desired_state, "persist")
+
+    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+        MockClient.return_value.__aenter__.return_value = mock_client
+        order.attach_mock(mock_client.post, "agent_post")
+        result = await stop_ollama(req)
+
+    assert result.status == "stopped"
+    assert result.desired_state_warning is None
+    desired_store.write_desired_state.assert_called_once_with("ollama", "stopped")
+    mock_client.post.assert_called_once_with(
+        "http://192.168.50.151:8000/runtime/ollama/stop"
+    )
+    # Agent2 stop must precede the persist (ignore chained child calls)
+    names = [c[0] for c in order.mock_calls if c[0] in ("persist", "agent_post")]
+    assert names == ["agent_post", "persist"]
+
+
+@pytest.mark.asyncio
+async def test_start_persist_failure_aborts_before_agent(desired_store):
+    """Start with desired-state persist failure -> typed 500, Agent2 NOT called."""
+    req = _mock_request()
+    desired_store.write_desired_state.side_effect = RuntimeError("disk full")
+
+    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+        with pytest.raises(HTTPException) as exc_info:
+            await start_ollama(req)
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail["code"] == "desired_state_persist_failed"
+    # Masking-proof: no Agent2 client is ever constructed / called.
+    MockClient.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_stop_persist_failure_returns_200_with_warning(desired_store):
+    """Stop succeeds on Agent2 but persist fails -> 200, warning code set,
+    desired stays 'running' (never masks a real down state)."""
+    req = _mock_request()
+    mock_resp = _mock_httpx_response(200)
+
+    mock_client = AsyncMock()
+    mock_client.post.return_value = mock_resp
+    desired_store.write_desired_state.side_effect = RuntimeError("disk full")
+
     with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await stop_ollama(req)
 
     assert result.status == "stopped"
+    assert result.desired_state_warning is not None
+    assert result.desired_state_warning.code == "desired_state_persist_failed"
+    # The stop itself did reach Agent2 (stop happened before the failed persist).
     mock_client.post.assert_called_once_with(
         "http://192.168.50.151:8000/runtime/ollama/stop"
     )
@@ -206,8 +284,8 @@ async def test_ollama_status_invalid_shape_502(agent_data):
 
 
 @pytest.mark.asyncio
-async def test_start_ollama_agent_unreachable():
-    """POST /api/ollama/start with Agent2 down -> 503."""
+async def test_start_ollama_agent_unreachable(desired_store):
+    """POST /api/ollama/start with Agent2 down -> 503 (persist already done)."""
     req = _mock_request()
 
     mock_client = AsyncMock()
