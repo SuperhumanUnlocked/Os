@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from contextlib import closing
 from pathlib import Path
 
@@ -44,8 +45,6 @@ from Gepetto.MK.governance.authz_manifest import (
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.testing import provision_test_governance_db
-
-import sqlite3
 
 
 @pytest.fixture

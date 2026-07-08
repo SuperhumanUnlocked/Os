@@ -789,6 +789,8 @@ class TestBlockingPollForWrite:
         WRITE_POLL_MAX_SERVER_ERRORS (3) consecutive errors, not a 45s
         timeout. Mirrors the delete detail-GET incident where a persistent
         500 was masked as WRITE_APPROVAL_TIMEOUT for the full 9 polls."""
+        from Gepetto.EC.workerbee.worker_loop import WRITE_POLL_MAX_SERVER_ERRORS
+
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -802,8 +804,8 @@ class TestBlockingPollForWrite:
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
-        # Fail fast after 3 consecutive 5xx, not the full 9-poll timeout.
-        assert mock_get.call_count == 3
+        # Fail fast after WRITE_POLL_MAX_SERVER_ERRORS consecutive 5xx, not the full 9-poll timeout.
+        assert mock_get.call_count == WRITE_POLL_MAX_SERVER_ERRORS
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")

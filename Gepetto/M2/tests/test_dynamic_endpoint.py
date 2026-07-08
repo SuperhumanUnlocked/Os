@@ -185,21 +185,18 @@ class TestGetSparkHost:
         with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": "10.0.0.1"}):
             assert _get_spark_host() == "10.0.0.1"
 
-    def test_no_env_no_config_returns_none(self, tmp_path):
-        with patch.dict("os.environ", {}, clear=True):
-            # Patch Path to avoid reading real runtime.json
-            with patch("Gepetto.M2.service.Path") as mock_path:
-                mock_path.return_value.parent.parent.__truediv__ = lambda *a: tmp_path / "nope.json"
-                mock_path.__truediv__ = lambda *a: tmp_path / "nope.json"
-                # Can't easily isolate — just verify ENV path
-                pass
+    def test_no_env_no_config_returns_none(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
+        # Point the runtime.json lookup at a non-existent path so the config
+        # fallback is skipped and the function returns None deterministically.
+        monkeypatch.setattr("Gepetto.M2.service.Path", lambda *a, **k: tmp_path / "runtime.json")
+        assert _get_spark_host() is None
 
-    def test_env_empty_string_skipped(self):
-        with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": ""}):
-            # Empty string is falsy → falls through to runtime.json
-            # Just verify it doesn't return empty string
-            result = _get_spark_host()
-            assert result != ""
+    def test_env_empty_string_skipped(self, monkeypatch, tmp_path):
+        # Empty string is falsy → env override skipped → config fallback → None.
+        monkeypatch.setenv("GEPETTO_SPARK_HOST", "")
+        monkeypatch.setattr("Gepetto.M2.service.Path", lambda *a, **k: tmp_path / "runtime.json")
+        assert _get_spark_host() is None
 
 
 class TestForwardToS5Payload:
