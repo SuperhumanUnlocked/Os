@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.96.0
+**Version:** v1.97.0
 **Date:** 2026-07-08
 **Maintainer:** Mirko Kubin
 
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-098 merged 2026-07-08, v1.96.0).
+**Active WP:** none (BL-100 + BL-101 merged 2026-07-08, v1.97.0).
 **Next:** **BL-097** (over-1000-line refactor candidates — now also holds the two BL-098 UI panels + `test_worker_loop.py`).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-101 | 2026-07-08 | Epoptis assessment BUG fixes (BL-098 AP-6 finds): preview ellipsis now renders (slice-80-then-append), `turn = 0` pre-loop init removes latent NameError at `max_turns == 0` (→ `total_turns = 0`), `_PADDING_BLOCK` comments corrected to measured 93 tokens/block (chars/4 heuristic, declared as such; derived arithmetic reconciled ≈22.5k < 32768). Off-suite behavior verified; baseline 2791 unchanged. Sammelbranch with BL-100, single `--no-ff` merge. |
+| BL-100 | 2026-07-08 | Test-quality cleanup (BL-098 finds a–f): TestGetSparkHost no-op tests → ENV+config-isolated real assertions; redundant kwargs double-lookup dropped (execution_router tests); session-manager tests moved to `Gepetto.M2.…` package imports (sys.path hack removed); 14 redundant `@pytest.mark.asyncio` markers stripped (asyncio_mode=auto); magic `== 3` → `WRITE_POLL_MAX_SERVER_ERRORS`; stray sqlite3 import grouped. Baseline 2791 unchanged. |
 | BL-098 | 2026-07-08 | Comment-Mass Reduction Phase 2 (tests + Epoptis + policy-YAML + UI-JS). **≈−1.850 raw lines** across 8 edit APs (tests −1.491, Epoptis −182, YAML −14, UI-JS −163), comment-only, effective LOC ±0 per file, each batch mechanically proven (Python triple / YAML `safe_load` / acorn token-stream). Baseline held 2791 (2788+3) throughout; AP-final live smoke green (restart + governed MCP read + Epoptis CLI + UI). UI edit go/no-go was data-first at AP-8: CSS + the two >1000 panels deferred to BL-097. Findings spun out: BL-100 (test-quality), BL-101 (Epoptis prod bugs). Doc-truth: master.md §3 + `worker_instructions.yaml` stale YAML-file refs corrected. |
-| BL-095 | 2026-07-07 | Governance approval concurrency BUG fixed. IST relocated the fault off the storage core — Class-1 (slot displacement) dissolved. AP-1/1b: terminal-on-exception + no-txn-over-I/O + lazy stale-approved recovery (DD-2; D4 collapsed in). AP-2: worker-poll treats governance 403/409/422 as terminal, delete-404=success, only 5xx escalates (3a). AP-3: UI reconcile-by-request-id + single-flight, keyed survive-in-place render (DD-1 — the BL-087 genesis; +first repo `node:test`). AP-4: auto-approve flip keeps pendings manual + UI live-N / CLI hint (DD-3). Plus display-name fix + comment hygiene. Concurrency now safe; sequential-only restriction lifted. Baseline 2762→2791 (2788 + 3 skip). Findings → BL-099. |
-| BL-093 | 2026-07-07 | denied_tools axis retired (transported MK→M²→S5 end-to-end, never enforced) — exposure is allowlist-only, stated in workerbee FACT_SHEET; authz doc-truth: three flags, all ollama references removed, count-free CLI text. Triangle unanimous (Retire, no Enforce/Restore); deny-axis reintro rule in concept §Deferred. Tests unchanged 2762. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
