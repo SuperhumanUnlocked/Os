@@ -9,7 +9,9 @@ backends:
     health_endpoint: "/api/tags"
     health_interval_sec: 30
     timeout_sec: 300
-    required: false  # stop-gap (BL-102): Ollama UI-stoppable now → benign degraded not error when stopped
+    required: true
+    lifecycle: managed      # BL-102 AP-2: desired-state probe gating
+    runtime_id: ollama      # OllamaDesiredStateStore key
 
   # Local Ollama on Windows PC (x86) - OPTIONAL (not yet installed)
   - id: windows-ollama

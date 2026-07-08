@@ -51,6 +51,9 @@ class HealthProbe:
     error: Optional[str]
     last_check: Optional[datetime]
     checked_via: Literal["health_endpoint", "tags_endpoint", "tcp_connect"]
+    # BL-102 AP-2: benign "operator stopped it" state. Distinct from healthy=None
+    # (not yet probed): the probe was deliberately skipped, not pending.
+    stopped: bool = False
 
 
 class HealthProber:
@@ -118,17 +121,46 @@ class HealthProber:
         age = (datetime.now(UTC) - cached.last_check).total_seconds()
         return age >= ttl
     
-    async def refresh_backend_health(self, backend_id: str, base_url: str, health_endpoint: str, required: bool = True) -> None:
+    async def refresh_backend_health(
+        self,
+        backend_id: str,
+        base_url: str,
+        health_endpoint: str,
+        required: bool = True,
+        desired_state: Optional[str] = None,
+    ) -> None:
         """
         Refresh backend health in background (fire-and-forget, updates cache).
 
         Called asynchronously when cache is stale.
         Log level by criticality: required=True -> ERROR, required=False -> WARNING.
+
+        desired_state (BL-102 AP-2): resolved by the caller from the desired-state
+        store. Only the value "stopped" gates the probe — the caller's accessor
+        collapses an absent row or a read error to "running", so a probe is
+        skipped ONLY on a successful read of "stopped" (fail-loud invariant).
+        None = unmanaged backend, behaviour unchanged.
         """
+        # Lifecycle gate: operator deliberately stopped this runtime. Skip the
+        # probe entirely, publish a benign "stopped" state, and reset backoff so
+        # the backend re-probes at base cadence the moment desired flips back.
+        if desired_state == "stopped":
+            self._cache[backend_id] = HealthProbe(
+                healthy=None,
+                latency_ms=None,
+                error=None,
+                last_check=datetime.now(UTC),
+                checked_via="health_endpoint",
+                stopped=True,
+            )
+            self._consecutive_failures[backend_id] = 0
+            logger.debug(f"Health probe {backend_id}: skipped (desired=stopped)")
+            return
+
         if self._in_flight.get(backend_id, False):
             logger.debug(f"Probe already in-flight for {backend_id}, skipping")
             return
-        
+
         self._in_flight[backend_id] = True
         try:
             logger.debug(f"Background refresh for {backend_id} at {base_url}{health_endpoint}")

@@ -24,20 +24,24 @@ DependsOn:
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any, Literal
+from typing import List, Optional, Dict, Any, Literal, Union
 
 
 class HealthResponse(BaseModel):
     """Response model for /api/health.
 
     degraded = some backends down but still usable; backend value None =
-    not yet probed (cold start).
+    not yet probed (cold start). "stopped" (BL-102 AP-2) is benign: the operator
+    deliberately stopped a lifecycle-managed backend, so the probe was skipped.
+    It is downgrade-neutral — the aggregate reads "stopped" only when ALL
+    required backends are stopped and nothing else is unhealthy/degraded.
     """
-    status: Literal["starting", "healthy", "degraded", "unhealthy"] = Field(
+    status: Literal["starting", "healthy", "degraded", "unhealthy", "stopped"] = Field(
         ..., description="Service status"
     )
-    backends: Dict[str, Optional[bool]] = Field(
-        default_factory=dict, description="Backend health status (True/False/None)"
+    backends: Dict[str, Union[bool, Literal["stopped"], None]] = Field(
+        default_factory=dict,
+        description="Backend health status (True/False/None, or 'stopped')",
     )
 
 

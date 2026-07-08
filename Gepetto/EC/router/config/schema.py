@@ -39,6 +39,12 @@ class BackendConfig(BaseModel):
     health_interval_sec: int = Field(default=30, description="Health probe interval")
     timeout_sec: int = Field(default=300, description="Request timeout")
     required: bool = Field(default=True, description="Required for healthy status (False = optional)")
+    # BL-102 AP-2: lifecycle-aware probe gating. Both absent => unmanaged
+    # backend, behavior unchanged. lifecycle='managed' + runtime_id ties the
+    # backend to a desired-state row (OllamaDesiredStateStore key) so the prober
+    # can skip probes when the operator deliberately stopped the runtime.
+    lifecycle: Optional[str] = Field(default=None, description="'managed' to enable desired-state probe gating; None = unmanaged")
+    runtime_id: Optional[str] = Field(default=None, description="Desired-state key for managed backends (e.g. 'ollama')")
 
 
 class EngineConfig(BaseModel):
