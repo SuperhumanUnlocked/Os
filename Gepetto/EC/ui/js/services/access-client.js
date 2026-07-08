@@ -1,7 +1,3 @@
-// Gepetto/EC/ui/js/services/access-client.js
-// Access Service API client for filesystem operations and pending approvals
-// Uses ServiceRegistry for base URL
-
 /**
  * Structured error for the per-client workspace_root apply path.
  * Carries the HTTP status, the backend reason code (`error`), and the
@@ -175,7 +171,7 @@ class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // === Ops Endpoints (WP-2.7.2) ===
+  // Ops Endpoints (WP-2.7.2)
 
   /**
    * Get current workspace root
@@ -229,7 +225,7 @@ class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // === Session Request Endpoints (WP-2.7.3) ===
+  // Session Request Endpoints (WP-2.7.3)
 
   /**
    * List pending session requests
@@ -271,7 +267,7 @@ class AccessClient extends GepettoApiClient {
     return await response.json();
   }
 
-  // === Client Settings Endpoints (AD-3.15) ===
+  // Client Settings Endpoints (AD-3.15)
 
   /**
    * Get all client approval settings

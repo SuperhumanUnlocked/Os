@@ -29,10 +29,6 @@ DependsOn: []
 
 const ChatViewRenderer = {
 
-  /**
-   * Render view HTML (called by ChatPanel)
-   * @returns {string} HTML content
-   */
   render() {
     return `
       <div id="chat-view" class="chat-view">
@@ -105,7 +101,6 @@ const ChatViewRenderer = {
       healthChecks = this.lastStatus?.health_checks;
     }
 
-    // Lamp icons
     const lamps = {
       'STOPPED': '\u26AA', 'OFF': '\u26AA',
       'STARTING': '\u{1F7E1}', 'CHECKING': '\u{1F7E1}', 'WARMING': '\u{1F7E1}', 'STOPPING': '\u{1F7E1}',
@@ -114,7 +109,6 @@ const ChatViewRenderer = {
     };
     lamp.textContent = lamps[state] || '\u26AA';
 
-    // Status text + clickable state
     let statusText = '';
     let isClickable = true;
 
@@ -228,7 +222,6 @@ const ChatViewRenderer = {
     const container = document.getElementById('chat-messages');
     if (!container) return;
 
-    // Remove empty state
     const emptyState = container.querySelector('.empty-state');
     if (emptyState) emptyState.remove();
 
@@ -258,7 +251,6 @@ const ChatViewRenderer = {
         </div>
       `;
 
-      // Render collapsible think block if present
       if (think) {
         html += `
           <details class="think-block">
@@ -268,7 +260,6 @@ const ChatViewRenderer = {
         `;
       }
 
-      // Render main content
       html += `<div class="message-content">${this.escapeHtml(rest)}</div>`;
 
       // Telemetry for assistant (ephemeral), Copy button for user and assistant
@@ -317,7 +308,6 @@ const ChatViewRenderer = {
     const container = document.getElementById('chat-system-messages');
     if (!container) return;
 
-    // Create message element
     const div = document.createElement('div');
     div.className = 'system-message';
 
@@ -328,7 +318,6 @@ const ChatViewRenderer = {
       <button class="system-message-dismiss" title="Dismiss">\u2715</button>
     `;
 
-    // Bind dismiss button
     const dismissBtn = div.querySelector('.system-message-dismiss');
     if (dismissBtn) {
       dismissBtn.addEventListener('click', () => {
@@ -337,7 +326,6 @@ const ChatViewRenderer = {
       });
     }
 
-    // Append
     container.appendChild(div);
 
     // FIFO: Max 5 messages
@@ -346,7 +334,6 @@ const ChatViewRenderer = {
       if (first) first.remove();
     }
 
-    // Update "Clear all" visibility
     this.updateClearAllButton('chat-system-messages');
   },
 
@@ -362,7 +349,6 @@ const ChatViewRenderer = {
     let clearBtn = container.querySelector('.system-messages-clear');
 
     if (messageCount >= 2) {
-      // Add button if not exists
       if (!clearBtn) {
         clearBtn = document.createElement('button');
         clearBtn.className = 'system-messages-clear';
@@ -374,7 +360,6 @@ const ChatViewRenderer = {
         container.appendChild(clearBtn);
       }
     } else {
-      // Remove button if exists
       if (clearBtn) clearBtn.remove();
     }
   },

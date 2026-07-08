@@ -77,8 +77,6 @@ const RuntimeLaunchOverrides = {
     return overrides;
   },
 
-  // === Override Event Handlers ===
-
   /**
    * Attach input/change listeners for the canonical override params on
    * each slot+runtime that has an overrideState bucket. DOM ids follow
@@ -145,8 +143,6 @@ const RuntimeLaunchOverrides = {
     }
   },
 
-  // === Persistence ===
-
   persistOverrides(slot, runtimeId) {
     const state = this.overrideState[slot]?.[runtimeId];
     if (!state) return;
@@ -160,8 +156,6 @@ const RuntimeLaunchOverrides = {
       localStorage.removeItem(`gepetto.rtl.${slot}.overrides.${runtimeId}`);
     }
   },
-
-  // === Resolve Preview + PUT (shared debounce) ===
 
   /**
    * Shared debounced action. One UI change — one timer — runs both
@@ -288,8 +282,6 @@ const RuntimeLaunchOverrides = {
     }
   },
 
-  // === UI Updates after Resolve ===
-
   updateResolvingUI(slot, runtimeId, isResolving) {
     const group = document.getElementById(`param-group-${slot}-${runtimeId}`);
     if (group) {
@@ -346,7 +338,6 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Warnings
     const existingWarnings = accordion.querySelector('.warnings-container');
     const newWarningsHtml = this.renderWarnings(slot, runtimeId);
 
@@ -363,7 +354,6 @@ const RuntimeLaunchOverrides = {
       }
     }
 
-    // Effective launch
     const elId = `effective-launch-${slot}-${runtimeId}`;
     const existingEffective = document.getElementById(elId);
     const newEffectiveHtml = this.renderEffectiveLaunch(slot, runtimeId, runtimeSpec);

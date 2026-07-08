@@ -23,7 +23,7 @@ DependsOn: []
 // - Mixin for ChatView (Object.assign pattern)
 // - Worker-specific display logic only
 // - All methods have access to ChatView instance via `this`
-// - Content-Typ: WorkerResult final_answer always String() (Gemini Leitplanke)
+// - Content-type: WorkerResult final_answer always String() (Gemini guardrail)
 // - History-Sanitization: only {role, content} stored — telemetry is ephemeral
 
 const ChatViewWorker = {
@@ -34,7 +34,7 @@ const ChatViewWorker = {
    * @param {object} result - WorkerResult object
    */
   handleWorkerResult(result) {
-    // Content-Typ Leitplanke: always String (Gemini Review)
+    // Content-type guardrail: always String (Gemini review)
     const content = String(result.final_answer || '(no answer)');
 
     // Store in panel state — only {role, content}, no telemetry (History-Sanitization)
@@ -68,7 +68,6 @@ const ChatViewWorker = {
       </div>
     `;
 
-    // Think blocks (collapsible)
     if (result.diagnostics?.think_block_count > 0) {
       const thinkContent = result.diagnostics.think_blocks?.length
         ? result.diagnostics.think_blocks.map(b => this.escapeHtml(b)).join('\n---\n')
@@ -108,7 +107,6 @@ const ChatViewWorker = {
       `;
     }
 
-    // Final answer or error
     if (result.final_answer) {
       const { think, rest } = this.extractThinkBlock(result.final_answer);
       if (think && result.diagnostics?.think_block_count === 0) {
@@ -141,7 +139,6 @@ const ChatViewWorker = {
 
     div.innerHTML = html;
 
-    // Bind copy button
     const copyBtn = div.querySelector('.copy-btn');
     if (copyBtn) {
       const copyContent = result.final_answer || result.error || '';
@@ -182,7 +179,6 @@ const ChatViewWorker = {
     container.appendChild(div);
     container.scrollTop = container.scrollHeight;
 
-    // Update elapsed timer every second
     this.loadingTimerInterval = setInterval(() => {
       const elapsed = Math.floor((Date.now() - startTime) / 1000);
       const el = document.getElementById('worker-elapsed');

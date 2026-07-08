@@ -32,11 +32,7 @@ class ServiceHub {
     this.contentContainer = null;
   }
 
-  /**
-   * Initialize hub (call after DOM ready)
-   * @param {string} tabsContainerId - ID of tabs container element
-   * @param {string} contentContainerId - ID of content container element
-   */
+  // Call after DOM ready.
   init(tabsContainerId, contentContainerId) {
     this.tabsContainer = document.getElementById(tabsContainerId);
     this.contentContainer = document.getElementById(contentContainerId);
@@ -59,7 +55,6 @@ class ServiceHub {
       return;
     }
     
-    // Validate panel interface
     const required = ['init', 'activate', 'deactivate', 'render'];
     for (const method of required) {
       if (typeof panel[method] !== 'function') {
@@ -70,28 +65,18 @@ class ServiceHub {
     
     this.panelsById.set(panel.id, panel);
     
-    // Call init once
     panel.init();
     
     console.log(`[ServiceHub] Registered panel: ${panel.id}`);
     
-    // Re-render tabs
     this._renderTabs();
   }
 
-  /**
-   * Get panel by ID (safe public API)
-   * @param {string} panelId - Panel ID
-   * @returns {object|null} Panel object or null if not found
-   */
+  // Returns the panel, or null if the id is unknown.
   getPanel(panelId) {
     return this.panelsById.get(panelId) || null;
   }
 
-  /**
-   * Switch to a different panel
-   * @param {string} panelId - Panel ID to switch to
-   */
   switchToPanel(panelId) {
     const panel = this.panelsById.get(panelId);
     
@@ -112,14 +97,12 @@ class ServiceHub {
       }
     }
     
-    // Update active panel
     this.activePanelId = panelId;
     
     // Get or create panel element (cache on first render)
     let panelEl = this._panelElements.get(panelId);
     
     if (!panelEl) {
-      // First render: create wrapper, render content, cache
       panelEl = document.createElement('div');
       panelEl.className = 'panel-wrapper';
       panelEl.dataset.panelId = panelId;
@@ -134,23 +117,16 @@ class ServiceHub {
       this.contentContainer.appendChild(panelEl);
       this._panelElements.set(panelId, panelEl);
     } else {
-      // Show cached content
       panelEl.style.display = '';
     }
     
-    // Activate panel (after DOM is ready)
     panel.activate();
     
-    // Update tab highlighting
     this._updateTabHighlight();
     
     console.log(`[ServiceHub] Switched to panel: ${panelId}`);
   }
 
-  /**
-   * Render tabs into container
-   * @private
-   */
   _renderTabs() {
     if (!this.tabsContainer) return;
     
@@ -170,10 +146,6 @@ class ServiceHub {
     }
   }
 
-  /**
-   * Update tab highlighting (mark active tab)
-   * @private
-   */
   _updateTabHighlight() {
     if (!this.tabsContainer) return;
     

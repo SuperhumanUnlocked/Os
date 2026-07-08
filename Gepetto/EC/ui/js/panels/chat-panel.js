@@ -58,10 +58,8 @@ class ChatPanel {
     // calls; no per-call instantiation.
     this.accessClient = new AccessClient();
 
-    // Unified state
     this.state = { messages: [] };
 
-    // View (instantiated in init)
     this.chatView = null;
   }
 
@@ -78,10 +76,6 @@ class ChatPanel {
     const kind = m[1] === 'internal' ? 'I' : 'E';
     return `${kind}${m[2]}`;
   }
-
-  // ==========================================================================
-  // ServiceHub Lifecycle
-  // ==========================================================================
 
   /**
    * Load this slot's display name from the governance backend and update
@@ -132,10 +126,6 @@ class ChatPanel {
     `;
   }
 
-  // ==========================================================================
-  // Public API (for ChatView)
-  // ==========================================================================
-
   /**
    * Get current chat state
    * @returns {{ messages: Array<{role: string, content: string}> }}
@@ -170,10 +160,6 @@ class ChatPanel {
       this.chatView.renderMessages();
     }
   }
-
-  // ==========================================================================
-  // Storage
-  // ==========================================================================
 
   loadState() {
     try {

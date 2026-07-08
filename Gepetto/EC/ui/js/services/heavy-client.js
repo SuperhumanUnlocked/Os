@@ -1,7 +1,3 @@
-// Gepetto/EC/ui/js/services/heavy-client.js
-// Heavy Runtime API client for /api/heavy/* endpoints
-// Version: 1.1.0
-
 class HeavyClient extends GepettoApiClient {
   constructor() {
     const cfg = window.GEPETTO_CONFIG || {};
@@ -89,8 +85,6 @@ class HeavyClient extends GepettoApiClient {
     }
     return await response.json();
   }
-
-  // === Ollama Lifecycle ===
 
   /**
    * Start Ollama daemon via Agent2
