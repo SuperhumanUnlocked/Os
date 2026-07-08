@@ -160,8 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-100 + BL-101 merged 2026-07-08, v1.97.0).
-**Next:** **BL-097** (over-1000-line refactor candidates — now also holds the two BL-098 UI panels + `test_worker_loop.py`).
+**Active WP:** **BL-099** — Edit-on-absent create semantics (delete-intent bypass; Triangle-Pflicht, options A/B/C, pre-stance C). Phase A IST audit via Claude Code Work Order. Detail card: `BacklogMaster.md`.
+**Next:** **BL-102** (lifecycle-aware Ollama health — desired-state ownership + benign probe status; stop-gap applied, residual probe-level ERROR open).
 
 ### Last Completed (3)
 
