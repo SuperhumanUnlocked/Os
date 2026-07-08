@@ -23,14 +23,10 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""Tests for the turn-degeneration tracker (AP-5)."""
-
 from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
 
-# ============================================================================
 # Identical successful signature
-# ============================================================================
 
 
 class TestIdenticalSignature:
@@ -90,9 +86,7 @@ class TestIdenticalSignature:
         assert t.check() is not None
 
 
-# ============================================================================
 # Errors belong to loop_control, not here
-# ============================================================================
 
 
 class TestErrorsNotCounted:
@@ -118,9 +112,7 @@ class TestErrorsNotCounted:
         assert result.reason == "identical_signature"
 
 
-# ============================================================================
 # Empty turns
-# ============================================================================
 
 
 class TestEmptyTurns:
@@ -153,9 +145,7 @@ class TestEmptyTurns:
         assert t.check() is None
 
 
-# ============================================================================
 # Normal flow + thresholds + reset
-# ============================================================================
 
 
 class TestNormalFlowAndConfig:

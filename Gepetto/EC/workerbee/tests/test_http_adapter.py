@@ -25,11 +25,7 @@
 # ---
 
 """
-Tests for S5 HTTP Adapter
-
-Coverage:
-  - S5 /run returns valid WorkerResult JSON
-  - S5 /health returns healthy
+S5 HTTP adapter coverage: /run returns valid WorkerResult JSON; /health returns healthy.
 """
 
 from unittest.mock import patch
@@ -42,11 +38,6 @@ from Gepetto.EC.workerbee.result_envelope import (
     Termination,
     WorkerResult,
 )
-
-
-# ============================================================================
-# Helpers
-# ============================================================================
 
 
 def _run_payload(
@@ -106,9 +97,7 @@ def client():
     return TestClient(app)
 
 
-# ============================================================================
 # Test #17: GET /health
-# ============================================================================
 
 
 class TestHealth:
@@ -126,9 +115,7 @@ class TestHealth:
         assert resp.json()["profiles_loaded"] == 2
 
 
-# ============================================================================
 # Test #16: POST /run returns valid WorkerResult JSON
-# ============================================================================
 
 
 class TestRunEndpoint:
@@ -166,18 +153,12 @@ class TestRunEndpoint:
         mock_run.return_value = _mock_worker_result()
         payload = _run_payload()
         client.post("/run", json=payload)
-        # Verify the domain request received by worker_loop
         call_args = mock_run.call_args
         domain_req = call_args.kwargs.get("request") or call_args[0][0]
         assert domain_req.task == "Read M2 and explain"
         assert domain_req.governance_bundle.profile.model_id == "nvidia/Qwen3-8B-FP4"
         assert "access_list" in domain_req.governance_bundle.permissions.allowed_tools
         assert domain_req.governance_bundle.limits.max_turns == 15
-
-
-# ============================================================================
-# Validation errors
-# ============================================================================
 
 
 class TestValidation:
@@ -198,11 +179,6 @@ class TestValidation:
         assert resp.status_code == 422
 
 
-# ============================================================================
-# Internal error handling
-# ============================================================================
-
-
 class TestErrorHandling:
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
@@ -213,11 +189,6 @@ class TestErrorHandling:
         data = resp.json()
         assert data["error"] == "internal_error"
         assert "unexpected crash" in data["detail"]
-
-
-# ============================================================================
-# Default bootstrap
-# ============================================================================
 
 
 class TestBootstrapDefaults:

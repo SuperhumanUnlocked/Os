@@ -24,7 +24,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``Gepetto.MK.governance.topology_local``."""
 from __future__ import annotations
 
 import json
@@ -64,11 +63,6 @@ def _write(path: Path, obj) -> Path:
     return path
 
 
-# ==========================================================================
-# Shipped template
-# ==========================================================================
-
-
 class TestShippedTemplate:
     def test_template_exists_and_tracked_path(self):
         assert TEMPLATE_TOPOLOGY_PATH.name == "client_topology.local.template.json"
@@ -98,11 +92,6 @@ class TestShippedTemplate:
         assert topo.template_only is True
         assert topo.source_path == TEMPLATE_TOPOLOGY_PATH
         assert [c.client_id for c in topo.clients] == ["internal_0"]
-
-
-# ==========================================================================
-# Load semantics
-# ==========================================================================
 
 
 class TestLoadSemantics:
@@ -144,9 +133,7 @@ class TestLoadSemantics:
             )
 
 
-# ==========================================================================
-# Structural validation (shape + types only)
-# ==========================================================================
+# Structural validation: shape + types only
 
 
 class TestStructuralValidation:

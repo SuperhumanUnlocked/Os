@@ -177,7 +177,6 @@ class TestSetApproval:
             tooling.set_approval("not_a_slot", read=True, actor="op")
 
     def test_partial_update_preserves_other_field(self, tooling, read_row):
-        # Set both to 1 first
         tooling.set_approval("external_1", read=True, write=True, actor="op")
         # Now only toggle write off — read must stay at 1
         tooling.set_approval("external_1", write=False, actor="op")
@@ -262,13 +261,9 @@ class TestSetWorkspaceRoot:
             )
 
     def test_persists_arbitrary_string_unchanged(self, tooling, read_row):
-        """No path-level validation in this layer.
-
-        Path semantics live in S1's ``check_access`` Step 0. The setter
-        accepts any non-empty string — absolute paths, relative paths,
-        Linux paths on Windows, non-existent paths, and even semantically
-        nonsensical strings. The boundary check happens at access time,
-        not at write time.
+        """No path validation here — path semantics live in S1's
+        ``check_access`` Step 0; this setter persists any non-empty string
+        verbatim, boundary check happens at access time, not write time.
         """
         # Mix of formats the setter must accept verbatim.
         cases = [
@@ -424,7 +419,6 @@ class TestSetAuthzFlag:
 class TestClearSlot:
 
     def test_resets_all_occupant_columns(self, tooling, read_row):
-        # Populate external_1 fully first
         tooling.set_display_name("external_1", "Claude", actor="op")
         tooling.set_approval(
             "external_1", read=True, write=True, actor="op"
@@ -438,7 +432,6 @@ class TestClearSlot:
         tooling.set_workspace_root(
             "external_1", "D:\\Lab\\workspace", actor="op"
         )
-        # Clear
         tooling.clear_slot("external_1", actor="clearer")
         row = read_row("external_1")
         # Occupant columns reset to seed defaults
@@ -453,9 +446,7 @@ class TestClearSlot:
         assert row["updated_by"] == "clearer"
 
     def test_preserves_structural_columns(self, tooling, read_row):
-        # Capture structural state before doing anything
         before = read_row("external_1")
-        # Populate, then clear
         tooling.set_display_name("external_1", "Claude", actor="op")
         tooling.clear_slot("external_1", actor="op")
         after = read_row("external_1")
@@ -492,8 +483,6 @@ class TestClearSlot:
         boundary, so a cleared slot is correctly inaccessible until
         re-configured.
         """
-        # Set workspace_root explicitly, then populate other occupant data,
-        # then clear.
         tooling.set_workspace_root(
             "external_1", "D:\\Lab\\workspace", actor="op"
         )
@@ -515,14 +504,11 @@ class TestClearSlot:
         NULL after the clear; occupant B's slot is correctly
         inaccessible until ``set_workspace_root`` is called explicitly.
         """
-        # Occupant A.
         tooling.set_workspace_root(
             "external_1", "D:\\Lab\\occupant_A_root", actor="op"
         )
         tooling.set_display_name("external_1", "Occupant_A", actor="op")
-        # Slot cleared.
         tooling.clear_slot("external_1", actor="op")
-        # Occupant B re-populates only display_name.
         tooling.set_display_name("external_1", "Occupant_B", actor="op")
         row = read_row("external_1")
         # Occupant B's slot has no inherited boundary.
@@ -640,8 +626,6 @@ class TestGovernanceToolingSnapshotHook:
     """Injection contract for the curation-snapshot hook: the four policy
     setters fire the injected hook post-success; cosmetic (set_display_name)
     and clear_slot do not; a failing hook never blocks the governance write.
-    Spy hook -> pure in-memory, no real snapshots (producer mechanics are
-    covered in persistence/tests/test_snapshot.py).
     """
 
     def test_policy_setters_fire_hook(self, seeded_db_path):

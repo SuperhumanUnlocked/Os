@@ -21,14 +21,7 @@
 #   - "pip:pytest@8.0.0"
 # ---
 
-"""
-Tests for Tool Schema Contract
-
-Coverage:
-  - format_openai_tools → valid JSON Schema
-  - Subset filtering excludes denied tools
-  - Governance fields not in LLM output
-"""
+"""Tests for the tool-schema contract: OpenAI format, subset filtering, governance-field exclusion."""
 
 import hashlib
 import json
@@ -64,7 +57,6 @@ from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
 
 
 class TestFormatOpenAITools:
-    """Verify OpenAI Function Calling format compliance."""
 
     def test_all_tools_formatted(self):
         """All canonical tools appear in output when no filter given."""
@@ -110,7 +102,6 @@ class TestFormatOpenAITools:
                     )
 
     def test_output_is_json_serializable(self):
-        """Full output can be serialized to JSON without error."""
         tools = format_openai_tools()
         serialized = json.dumps(tools)
         assert len(serialized) > 100
@@ -125,14 +116,12 @@ class TestSubsetFiltering:
     """Verify tool subset filtering for permission-based exposure."""
 
     def test_subset_returns_only_requested(self):
-        """Only requested tools appear in output."""
         subset = ["access_list", "access_tree"]
         tools = format_openai_tools(tool_names=subset)
         names = [t["function"]["name"] for t in tools]
         assert sorted(names) == sorted(subset)
 
     def test_subset_excludes_others(self):
-        """Tools not in subset are excluded."""
         subset = ["access_list"]
         tools = format_openai_tools(tool_names=subset)
         names = [t["function"]["name"] for t in tools]
@@ -199,7 +188,6 @@ class TestGovernanceFieldExclusion:
 
 
 class TestHTTPEndpointLookup:
-    """Verify HTTP endpoint resolution for tool execution."""
 
     def test_known_tool_returns_endpoint(self):
         endpoint, method = get_http_endpoint("access_list")
@@ -226,7 +214,6 @@ class TestHTTPEndpointLookup:
 
 
 class TestEnhancedDescriptions:
-    """Verify enriched tool descriptions."""
 
     def test_all_14_tools_have_descriptions(self):
         """All 14 canonical tools have non-empty descriptions."""
@@ -359,7 +346,6 @@ class TestWriteToolNames:
 
 
 class TestAccessEditTool:
-    """Verify access_edit tool definition."""
 
     def test_endpoint(self):
         endpoint, method = get_http_endpoint("access_edit")
@@ -392,7 +378,6 @@ class TestAccessEditTool:
         assert "dry_run" in desc.lower() or "preview" in desc.lower()
 
     def test_openai_format_includes_edit(self):
-        """access_edit appears in OpenAI formatted output."""
         tools = format_openai_tools()
         names = [t["function"]["name"] for t in tools]
         assert "access_edit" in names
@@ -405,7 +390,6 @@ class TestAccessEditTool:
 
 
 class TestAccessDeleteTool:
-    """Verify access_delete tool definition."""
 
     def test_endpoint(self):
         endpoint, method = get_http_endpoint("access_delete")
@@ -423,7 +407,6 @@ class TestAccessDeleteTool:
         assert list(defn["parameters"].keys()) == ["path"]
 
     def test_openai_format_includes_delete(self):
-        """access_delete appears in OpenAI formatted output."""
         tools = format_openai_tools()
         names = [t["function"]["name"] for t in tools]
         assert "access_delete" in names
@@ -463,7 +446,6 @@ class TestAccessReadTool:
         assert method == "POST"
 
     def test_openai_format_includes_read(self):
-        """access_read appears in OpenAI formatted output."""
         tools = format_openai_tools()
         names = [t["function"]["name"] for t in tools]
         assert "access_read" in names

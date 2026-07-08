@@ -82,17 +82,8 @@ _ROUTER_ROOT = _REPO_ROOT / "Gepetto" / "EC" / "router"
 _FORBIDDEN_MODULE = "Gepetto.MK.governance.tooling"
 
 
-# ==========================================================================
-# Helpers
-# ==========================================================================
-
-
 def _iter_router_python_files() -> list[Path]:
-    """Return every ``.py`` file under ``Gepetto/EC/router/`` recursively.
-
-    Skips ``__pycache__`` directories. Returns absolute paths so test
-    failure messages name the offending file precisely.
-    """
+    """Every .py under router/ recursively; skips __pycache__; absolute paths so failures name the offending file."""
     return sorted(
         p for p in _ROUTER_ROOT.rglob("*.py")
         if "__pycache__" not in p.parts
@@ -160,11 +151,6 @@ def _find_forbidden_imports(py_file: Path) -> list[str]:
     return offenders
 
 
-# ==========================================================================
-# TestRouterDoesNotImportGovernanceTooling
-# ==========================================================================
-
-
 class TestRouterDoesNotImportGovernanceTooling:
     """``Gepetto/EC/router/**`` may not import GovernanceTooling.
 
@@ -217,11 +203,6 @@ class TestRouterDoesNotImportGovernanceTooling:
             "state — that flows through S1/Ops endpoints. Offenders:\n"
             + "\n".join(f"  {v}" for v in violations)
         )
-
-
-# ==========================================================================
-# TestGuardSelfCheck
-# ==========================================================================
 
 
 class TestGuardSelfCheck:

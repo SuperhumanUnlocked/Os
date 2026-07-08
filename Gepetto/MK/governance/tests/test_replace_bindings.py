@@ -26,7 +26,6 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Unit tests for ``replace_active_client_bindings``."""
 from __future__ import annotations
 
 import pytest

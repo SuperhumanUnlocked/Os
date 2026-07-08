@@ -26,8 +26,6 @@
 # ---
 
 """
-Integration Tests — M2 -> S5/S2 Routing Flow
-
 Testing:
   - Config layer loads correctly (runtime.json + worker_policy.yaml)
   - All workerbee/M2 modules import cleanly
@@ -50,13 +48,7 @@ from Gepetto.M2.service import app as m2_app
 from Gepetto.M2.service import load_worker_policy
 
 
-# ============================================================================
-# Config + Policy loading
-# ============================================================================
-
-
 class TestConfigIntegration:
-    """Verify config layer and MK policies load correctly."""
 
     def test_runtime_json_has_m2_and_workerbee(self):
         config_path = Path(__file__).parent.parent.parent.parent.parent / "config" / "runtime.json"
@@ -76,13 +68,7 @@ class TestConfigIntegration:
         assert policy["safety_limits"]["max_turns"] == 15
 
 
-# ============================================================================
-# Module import integrity
-# ============================================================================
-
-
 class TestModuleImports:
-    """All workerbee and M2 modules import without error."""
 
     def test_result_envelope(self):
         from Gepetto.EC.workerbee.result_envelope import WorkerResult, GovernanceBundle
@@ -119,9 +105,7 @@ class TestModuleImports:
         from Gepetto.M2.policy.worker_policy import evaluate_permissions, evaluate_limits
 
 
-# ============================================================================
 # M2 -> S5/S2 Integration Flow (Phase 3.1+ schema)
-# ============================================================================
 
 
 WORKER_POLICY_INTEG = {
@@ -267,9 +251,7 @@ class TestM2WorkerUnavailable:
         assert "worker_unavailable" in resp.json()["reason"]
 
 
-# ============================================================================
-# Thin router boundary (AD-3.8) — comprehensive scan
-# ============================================================================
+# Thin router boundary (AD-3.8)
 
 
 class TestThinRouterBoundaryComprehensive:
