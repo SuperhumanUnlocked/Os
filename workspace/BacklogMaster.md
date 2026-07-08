@@ -644,7 +644,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - `persistence/cli.py` — 1237 raw / 851 eff (post-pass; was 1340).
   - `EC/workerbee/worker_loop.py` — 1219 raw / 852 eff (post-pass; was 1258). BL-096 enrichment: heavy in-function step-narration inside the ~350-line loop body — pure navigation removed by the pass; the narration density itself was a symptom of oversize, residual mass is logic.
   - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
-  - `EC/workerbee/tests/test_worker_loop.py` — 1204 raw / 852 eff (29.3%, not in BL-096 scope). Genuinely logic-heavy test file.
+  - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
 - **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` (1000 raw; test file, was not in BL-096 scope).
 - **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
 - **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
@@ -691,12 +691,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `REF` | **Module:** `CROSS` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-07
 
-- **Genesis (BL-098 AP-3 + AP-4 Phase-A, 2026-07-07):** test-quality finds surfaced during the M2 (AP-3) and persistence/router (AP-4) comment-mass audits. The comment-only APs could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commits. Home for all BL-098 test-quality finds across clusters.
+- **Genesis (BL-098 AP-3 + AP-4 + AP-5a Phase-A, 2026-07-07):** test-quality finds surfaced during the M2 (AP-3), persistence/router (AP-4), and MK/workerbee (AP-5a) comment-mass audits. The comment-only APs could not fix them (code changes = different disease, separate commit), so they were backlogged here rather than folded into the reduction commits. Home for all BL-098 test-quality finds across clusters.
 - **Finds:**
   - **(a) no-op / weak tests** — `M2/tests/test_dynamic_endpoint.py::TestGetSparkHost`: `test_no_env_no_config_returns_none` sets up a mock then `pass` (asserts nothing); `test_env_empty_string_skipped` only asserts `result != ""`. False-green risk. A real fix needs `_get_spark_host` ENV-isolation + proper assertions and may change the collected count — which is why it was not a trivial inline fix.
   - **(b) redundant double kwarg-lookup** — `M2/tests/test_execution_router.py` L350/L371: `call_kwargs.kwargs.get("bundle") or call_kwargs[1].get("bundle")` — works, low-value duplication.
   - **(c) non-package import** — `M2/identity/tests/test_session_manager.py`: `from session_manager import …` via `sys.path.insert` vs the repo-standard `Gepetto.M2.…` package path. Tests pass; imports are the hard-fence, so untouched in the comment AP.
   - **(d) redundant async markers** — `EC/router/tests/test_bootstrap.py`: explicit `@pytest.mark.asyncio` markers are redundant (`pytest.ini` sets `asyncio_mode = auto`). Markers are code (hard-fence), so backlogged rather than stripped in the comment AP.
+  - **(e) magic-number assertion** — `EC/workerbee/tests/test_worker_loop.py` L791 (`test_202_poll_persistent_500_fails_fast`): hard-codes `call_count == 3` instead of `WRITE_POLL_MAX_SERVER_ERRORS` (the sibling test uses the constant) — divergence risk if the constant changes. Assertion = hard-fence, so backlogged.
+  - **(f) stray import** — `MK/governance/tests/test_authz_manifest.py` L49: `import sqlite3` sits after the grouped imports. Imports = hard-fence, so backlogged.
 - **Why IDEA:** (a) needs ENV-isolation design + a collected-count check; (b)/(c) are trivial but code-touching, so they ride here, not the comment commit.
 - **Cross-link:** **BL-085** — (a)'s `_get_spark_host` ENV handling adjoins the `GEPETTO_*` empty=unset override semantics decided in BL-085's andock; check coherence when either is pulled.
 
