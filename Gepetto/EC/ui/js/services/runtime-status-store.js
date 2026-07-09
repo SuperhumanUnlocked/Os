@@ -45,11 +45,30 @@ const RSS_RUNTIMES = ['vllm', 'tensorrt', 'ollama'];
 const RSS_HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
 
 // Lifecycle states that mean "up or coming up" — used for isRunning /
-// isSelectorLocked and for the reconcile target. RECOVERY_RUNNING is the store's
-// own sentinel for "S2/Heavy manager is idle but the registry still lists this
-// runtime RUNNING" (cold backend after an S2 restart).
+// isSelectorLocked. Superset of the legacy panel lock condition
+// ({READY,STARTING,CHECKING,WARMING}) by two store-owned D4 sentinels:
+//   RECOVERY_RUNNING       — Heavy manager idle but the registry still lists
+//                            this runtime RUNNING (cold backend after S2 restart)
+//   UNKNOWN_RUNNING_PROFILE — Heavy reports active but the running runtime can
+//                            not be attributed to a (slot, profile) (BL-073 D4)
+// This is an intentional, documented widening of the selector lock.
 const RSS_ACTIVE_STATES = new Set([
+  'READY', 'STARTING', 'CHECKING', 'WARMING',
+  'RECOVERY_RUNNING', 'UNKNOWN_RUNNING_PROFILE',
+]);
+
+// Runtimes a slot may reconcile TO — a runtime whose actual (attributed)
+// runtime is known. Excludes UNKNOWN_RUNNING_PROFILE (the runtime is unknown by
+// definition, so the selector must not be repointed at a phantom).
+const RSS_RECONCILE_STATES = new Set([
   'READY', 'STARTING', 'CHECKING', 'WARMING', 'RECOVERY_RUNNING',
+]);
+
+// Heavy-attributed live states — the Heavy lane genuinely owns the runtime, so a
+// registry seed must not override it. STOPPING is included (still heavy-owned)
+// but is deliberately NOT in RSS_ACTIVE_STATES (legacy never locked on STOPPING).
+const RSS_HEAVY_ATTRIBUTED_STATES = new Set([
+  'READY', 'STARTING', 'CHECKING', 'WARMING', 'STOPPING',
 ]);
 
 // Heavy lane is "idle" (no runtime owning it) for these DTO states.
@@ -110,6 +129,11 @@ class RuntimeStatusStore {
     this._pollTimer = null;
     this._pollGeneration = 0;          // monotone request-issue counter
     this._appliedGeneration = 0;       // highest generation already applied
+
+    // One-shot retry latch for UNKNOWN_RUNNING_PROFILE. Re-armed (set false)
+    // whenever the Heavy lane resolves cleanly or goes idle, so each distinct
+    // unattributable episode gets exactly one profiles reload — never a loop.
+    this._unknownProfileRetryDone = false;
   }
 
   // ==========================================================================
@@ -547,20 +571,70 @@ class RuntimeStatusStore {
       lastError: status.last_error || null,
     };
 
-    const heavyIdle = RSS_HEAVY_IDLE_STATES.has(state);
-    if (heavyIdle || !activeRuntime || !RSS_HEAVY_RUNTIMES.includes(activeRuntime)) {
-      return; // idle → leave runtimes OFF; registry seed may set RECOVERY_RUNNING
+    // Affirmed idle → leave runtimes OFF; the registry seed may still recover a
+    // RECOVERY_RUNNING. A fresh idle re-arms the one-shot unknown-profile retry.
+    if (RSS_HEAVY_IDLE_STATES.has(state)) {
+      this._unknownProfileRetryDone = false;
+      return;
     }
 
-    const slot = this._owningSlotForProfile(activeProfileId);
-    if (!slot || !this._runtimeStates[slot]) return;
+    // Heavy is ACTIVE. Resolve it to a (slot, heavy-runtime).
+    const runtimeOk = activeRuntime && RSS_HEAVY_RUNTIMES.includes(activeRuntime);
+    const slot = runtimeOk ? this._owningSlotForProfile(activeProfileId) : null;
 
+    if (!runtimeOk || !slot || !this._runtimeStates[slot]) {
+      // Backend reports a running heavy runtime we cannot attribute to a
+      // (slot, runtime). Emit UNKNOWN_RUNNING_PROFILE (never silently OFF, the
+      // old force-OFF disease one level deeper) so the operator keeps a
+      // recovery-stop control; trigger ONE profiles reload to try to resolve it.
+      this._markUnknownRunningProfile();
+      return;
+    }
+
+    // Clean attribution — a future unattributable episode may retry again.
+    this._unknownProfileRetryDone = false;
     this._runtimeStates[slot][activeRuntime] = {
       state,
       profile: activeProfileId || '(loading...)',
       healthChecks: status.health_checks || null,
       last_error: status.last_error || null,
     };
+  }
+
+  /**
+   * Mark every heavy runtime UNKNOWN_RUNNING_PROFILE (the running runtime is
+   * unattributable), then kick the one-shot profiles reload. Applied across all
+   * slots — attribution failed precisely because we cannot pin the slot.
+   */
+  _markUnknownRunningProfile() {
+    for (const { slot_id: slot } of this._slots) {
+      for (const rt of RSS_HEAVY_RUNTIMES) {
+        this._runtimeStates[slot][rt] = {
+          state: 'UNKNOWN_RUNNING_PROFILE',
+          profile: this._heavy.activeProfileId || null,
+          healthChecks: null,
+          last_error: null,
+        };
+      }
+    }
+    this._maybeRetryUnknownProfiles();
+  }
+
+  /**
+   * Exactly ONE forced profiles reload per unattributable episode (not the lazy
+   * ensureProfiles — the cache may be non-empty yet stale). On success, re-poll
+   * so the next apply can attribute. No loop, no backoff; the latch is re-armed
+   * only when the Heavy lane later resolves or goes idle.
+   */
+  _maybeRetryUnknownProfiles() {
+    if (this._unknownProfileRetryDone) return;
+    this._unknownProfileRetryDone = true;
+    this._safe(() => this._runtimeClient.getProfiles(), 4000).then(r => {
+      if (r.ok && Array.isArray(r.value)) {
+        this._profiles = r.value;
+        this._poll();
+      }
+    });
   }
 
   _applyOllama(active, models) {
@@ -586,9 +660,11 @@ class RuntimeStatusStore {
       if (!rt || !RSS_HEAVY_RUNTIMES.includes(rt)) continue;
 
       const current = this._runtimeStates[slot]?.[rt];
-      const heavyOwnsIt = current && !RSS_HEAVY_IDLE_STATES.has(current.state)
-        && current.state !== 'OFF';
-      if (heavyOwnsIt) continue; // (1) heavy wins live
+      // (1) Heavy wins only where it genuinely attributed the runtime. An
+      // UNKNOWN_RUNNING_PROFILE mark is NOT ownership — registry may resolve it
+      // to a concrete RECOVERY_RUNNING, which is strictly better.
+      const heavyOwnsIt = current && RSS_HEAVY_ATTRIBUTED_STATES.has(current.state);
+      if (heavyOwnsIt) continue;
 
       const mapped = seedState[entry.runtime_status];
       if (!mapped) continue;
@@ -614,7 +690,9 @@ class RuntimeStatusStore {
   }
 
   _reconcile(slot) {
-    const runningRt = RSS_HEAVY_RUNTIMES.find(rt => this.isRunning(slot, rt));
+    const runningRt = RSS_HEAVY_RUNTIMES.find(
+      rt => RSS_RECONCILE_STATES.has(this.getRuntimeState(slot, rt).state)
+    );
     if (!runningRt) return;
     if (this._effectiveRuntime[slot] !== runningRt) {
       this._effectiveRuntime[slot] = runningRt; // in-memory only — never persisted
