@@ -13,8 +13,8 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  FastAPI routes and models for Router service. Implements /api/models,
-  /api/health, /api/chat endpoints with UI compatibility.
+  FastAPI routes and models for Router service. Implements /api/models
+  and /api/health with UI compatibility.
 DocID: "90abcdef1234567890a1b2c3d4e5f6789"
 Visibility: "Visible"
 Calls: []

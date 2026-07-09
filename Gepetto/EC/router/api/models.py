@@ -13,8 +13,8 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Pydantic models for Router API requests/responses. Defines /api/models,
-  /api/health, /api/chat schemas with UI compatibility.
+  Pydantic models for Router API responses. Defines the /api/health schema
+  and the standard error response.
 DocID: "0abcdef1234567890a1b2c3d4e5f67890"
 Visibility: "Visible"
 Calls: []
@@ -24,7 +24,7 @@ DependsOn:
 """
 
 from pydantic import BaseModel, Field
-from typing import List, Optional, Dict, Any, Literal, Union
+from typing import Dict, Any, Literal, Union
 
 
 class HealthResponse(BaseModel):
@@ -43,37 +43,6 @@ class HealthResponse(BaseModel):
         default_factory=dict,
         description="Backend health status (True/False/None, or 'stopped')",
     )
-
-
-class Message(BaseModel):
-    """Single message in chat conversation (OpenAI-style)."""
-    role: str = Field(..., description="Message role (user/assistant/system)")
-    content: str = Field(..., description="Message content")
-
-
-class ChatRequest(BaseModel):
-    """Request model for /api/chat.
-
-    OpenAI-style messages[], NOT a prompt string; v1 non-streaming only
-    (stream=False); engine falls back to default_engine; messages flattened
-    to prompt by OllamaAdapter.
-    """
-    messages: List[Message] = Field(..., description="Conversation messages (OpenAI-style)")
-    engine: Optional[str] = Field(default=None, description="Engine ID to use")
-    stream: bool = Field(default=False, description="Stream responses (v1: must be false)")
-    temperature: Optional[float] = Field(default=None, description="Temperature override")
-    max_tokens: Optional[int] = Field(default=None, description="Max tokens override")
-
-
-class ChatResponse(BaseModel):
-    """Response model for /api/chat (non-streaming).
-
-    content is the required completion text (OpenAI-compatible key).
-    """
-    content: str = Field(..., description="Model completion")
-    model: Optional[str] = Field(default=None, description="Model identifier")
-    engine: Optional[str] = Field(default=None, description="Engine used")
-    tokens: Optional[Dict[str, int]] = Field(default=None, description="Token usage")
 
 
 class ErrorResponse(BaseModel):

@@ -19,7 +19,6 @@ engines:
 runtime:
   host: "127.0.0.1"
   port: 8000
-  default_engine: "test-engine"
   cors_origins:
     - "http://127.0.0.1:8100"
   log_level: "debug"

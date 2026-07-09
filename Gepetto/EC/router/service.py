@@ -289,7 +289,6 @@ def create_app() -> FastAPI:
             "config": {
                 "backends": len(config.backends),
                 "engines": len(config.engines),
-                "default_engine": config.runtime.default_engine,
             },
             "runtimes": {
                 "ollama_models": len(runtimes.runtimes.ollama.models),

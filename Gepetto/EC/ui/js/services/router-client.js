@@ -47,32 +47,4 @@ class RouterClient extends GepettoApiClient {
     }
     return await response.json();
   }
-
-  /**
-   * Send chat message
-   * @param {string} engine - Model ID or preset name
-   * @param {string} message - User prompt
-   * @param {boolean} stream - Stream response (default: false)
-   * @param {string} correlationId - Optional correlation ID for tracking
-   * @returns {Promise<object>} Chat response with content, timing, tokens
-   */
-  async chat(engine, message, stream = false, correlationId = null) {
-    // Build payload (vnext contract: OpenAI-style messages[])
-    const payload = {
-      engine,
-      messages: [
-        { role: "user", content: message }
-      ],
-      stream
-    };
-
-    const response = await this.request('POST', '/api/chat', payload, { correlationId });
-
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.detail || 'Unknown error');
-    }
-
-    return await response.json();
-  }
 }

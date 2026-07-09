@@ -57,7 +57,6 @@ class EngineConfig(BaseModel):
     enabled: bool = Field(default=True, description="Engine enabled status")
     max_context: Optional[int] = Field(default=None, description="Max context window")
     description: Optional[str] = Field(default=None, description="Engine description")
-    fallback_engine: Optional[str] = Field(default=None, description="Fallback engine ID")
     tags: List[str] = Field(default_factory=list, description="Tags for filtering")
     role: Optional[str] = Field(default=None, description="Role descriptor")
 
@@ -73,7 +72,6 @@ class RuntimeConfig(BaseModel):
     """Router service runtime settings."""
     host: str = Field(default="127.0.0.1", description="Host to bind to")
     port: int = Field(default=8000, description="Port to bind to")
-    default_engine: str = Field(..., description="Default engine ID")
     cors_origins: List[str] = Field(default_factory=list, description="Allowed CORS origins")
     log_level: str = Field(default="info", description="Logging level")
 

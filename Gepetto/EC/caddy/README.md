@@ -62,7 +62,6 @@ certutil -hashfile caddy.exe SHA256
 | List Files | `/access/fs/list` | `/fs/list` (Access:8100) |
 | Health Check | `/access/health` | `/health` (Access:8100) |
 | List Models | `/router/api/models` | `/api/models` (Router:8000) |
-| Chat Request | `/router/api/chat` | `/api/chat` (Router:8000) |
 
 **Note:** `handle_path` strips the prefix before forwarding (e.g., `/access/health` → `/health`).
 

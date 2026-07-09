@@ -210,30 +210,7 @@ class HealthProber:
         
         self._cache[backend_id] = unhealthy_probe
         logger.warning(f"Forced {backend_id} to unhealthy (reason={reason}, cooldown={cooldown_s}s)")
-    
-    async def probe_backend(self, backend_id: str, base_url: str, health_endpoint: str) -> HealthProbe:
-        """
-        Probe backend health with timeout, retry, and caching.
 
-        DEPRECATED: use get_cached_health() + refresh_backend_health() instead.
-        Kept for backward compatibility; must not be used in /api/health
-        (blocks on network I/O).
-        """
-        if backend_id in self._cache:
-            cached = self._cache[backend_id]
-            if cached.last_check is not None:
-                age = (datetime.now(UTC) - cached.last_check).total_seconds()
-                if age < self.cache_ttl_s:
-                    logger.debug(f"Using cached health for {backend_id} (age={age:.1f}s)")
-                    return cached
-        
-        logger.debug(f"Probing {backend_id} at {base_url}{health_endpoint}")
-        result = await self._do_probe(base_url, health_endpoint)
-
-        self._cache[backend_id] = result
-        logger.info(f"Health probe {backend_id}: healthy={result.healthy}, latency={result.latency_ms}ms, error={result.error}")
-        return result
-    
     async def _do_probe(self, base_url: str, health_endpoint: str) -> HealthProbe:
         """
         Actual HTTP probe with timeout and retry logic.
