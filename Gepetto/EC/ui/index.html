@@ -49,7 +49,10 @@
   <script src="js/services/m2-client.js"></script>
   <script src="js/services/access-client.js"></script>
   <script src="js/services/service-registry.js"></script>
-  
+  <!-- BL-073: single backend-fed runtime-status snapshot store (after the -->
+  <!-- clients it consumes, before the hub + main bootstrap that wire it). -->
+  <script src="js/services/runtime-status-store.js"></script>
+
   <!-- 3. Service Hub -->
   <script src="js/service-hub.js"></script>
   

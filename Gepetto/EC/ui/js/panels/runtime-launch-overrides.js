@@ -134,7 +134,7 @@ const RuntimeLaunchOverrides = {
   handleProfileChange(slot, runtimeId, event) {
     const newValue = event.target.value;
     this.selectedProfiles[slot][runtimeId] = newValue;
-    localStorage.setItem(`gepetto.rtl.${slot}.selected.${runtimeId}`, newValue);
+    if (this.store) this.store.setSelectedProfile(slot, runtimeId, newValue);
     console.log(`[RuntimeLaunchPanel] Profile selected for ${slot}/${runtimeId}:`, newValue);
 
     if (this.overrideState[slot]?.[runtimeId]) {
@@ -150,11 +150,8 @@ const RuntimeLaunchOverrides = {
     for (const k of PERSISTABLE_OVERRIDE_KEYS) {
       if (state[k] !== null && state[k] !== undefined) toSave[k] = state[k];
     }
-    if (Object.keys(toSave).length > 0) {
-      localStorage.setItem(`gepetto.rtl.${slot}.overrides.${runtimeId}`, JSON.stringify(toSave));
-    } else {
-      localStorage.removeItem(`gepetto.rtl.${slot}.overrides.${runtimeId}`);
-    }
+    // Store owns persistence: setOverrides writes on non-empty, removes on empty.
+    if (this.store) this.store.setOverrides(slot, runtimeId, toSave);
   },
 
   /**
@@ -267,14 +264,9 @@ const RuntimeLaunchOverrides = {
 
     try {
       const updated = await this.runtimeClient.updateProfile(profileId, body);
-      const idx = this.profiles.findIndex(p => p.profile_id === profileId);
-      if (idx >= 0) {
-        this.profiles[idx] = {
-          ...updated,
-          id: updated.profile_id,
-          display: updated.model_display_name || updated.profile_id,
-        };
-      }
+      // Store is the single source of profile truth — patch it and let the
+      // snapshot fully reflect into this.profiles (BL-073 AP-2, Approach S).
+      if (this.store) this.store.patchProfile(updated);
       console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
     } catch (e) {
       console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (corr=${e.correlationId}):`, e.message, e.detail);
@@ -369,7 +361,7 @@ const RuntimeLaunchOverrides = {
           delete this.boundCollapseHandlers[handlerKey];
         }
         const elHandler = () => {
-          localStorage.setItem(`gepetto.rtl.${slot}.effectivelaunch.${runtimeId}`, newEl.open ? 'open' : 'closed');
+          if (this.store) this.store.setEffectiveLaunchOpen(slot, runtimeId, newEl.open);
         };
         newEl.addEventListener('toggle', elHandler);
         if (!this.boundCollapseHandlers) this.boundCollapseHandlers = {};

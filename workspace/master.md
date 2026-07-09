@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.99.0
-**Date:** 2026-07-08
+**Version:** v2.0.0
+**Date:** 2026-07-09
 **Maintainer:** Mirko Kubin
 
 ---
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-073** (RuntimeStatusStore — backend-derived UI runtime control; concept v3 Triangle-approved 2026-07-09: `workspace/BL-073_Concept_RuntimeStatusStore.md`; branch `feature/bl-073`; AP-1 in execution).
-**Next:** — (decided at BL-073 close; BL-089 dissolved 2026-07-09, residual findings andocked at BL-001).
+**Active WP:** none (BL-073 merged 2026-07-09, v2.0.0).
+**Next:** open — candidates: BL-103 (reload-survivable chat execution, spawned from BL-073, needs IST + concept + Triangle), BL-097 (refactor audit), BL-085 (Bootstrapper), BL-084 (move/rename).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-073 | 2026-07-09 | RuntimeStatusStore (`EC/ui/js/services/runtime-status-store.js`, ServiceHub singleton): owns UI runtime-status snapshot + refresh lifecycle + `gepetto.rtl.*` preference bundle; backend/registry stay authoritative. Non-blocking bootstrap hydrate (profiles + heavy/ollama status + per-slot registry cross-check, merge priority, `RECOVERY_RUNNING` conflict state), single 2s poll (`pollGeneration` race guard), store-driven selector lock, reconcile safety net, D4 `UNKNOWN_RUNNING_PROFILE`/`UNKNOWN_STATUS_STALE` replace the silent force-OFF; panels pure consumers (ChatView cross-panel reads + bl-071 tactical fixes retired; `patchProfile` full reflection). Deliberately revises the UI invariant "NO state store beyond panels". Smoke PASS a/i/g/h + F-3; F-1/1b/2/4/7 fixed on branch; **b/c/d/e/f operator-skipped — orphan-stop after S2 restart UNVERIFIED** (concept §9). Spawned BL-103 (reload-survivable execution). Baseline 2786 unchanged. Concept: `Finished/BL-073_Concept_RuntimeStatusStore.md`. |
 | BL-102 | 2026-07-08 | Lifecycle-aware Ollama health + legacy chat retirement. Operator desired-state persisted (`runtime_desired_state` in registry.db; S2-owned, EC/Operational; masking-proof asymmetric write ordering — every failure degrades to noise, never masking; NOT in curated baseline, transient intent). Probe gate skips deliberately-stopped managed backends (`lifecycle: managed` + `runtime_id` in `router.yaml`; benign `stopped` status; aggregate `stopped` iff all required stopped); stop-gap reverted (`required: true` — crashed should-be-up Ollama errors again). Retired in the same arc: `POST /api/chat`, `EngineSelector`, `probe_backend`, Chat DTOs, `fallback/default_engine`, `windows-ollama`, dead `RouterClient.chat()`, orphaned `OllamaAdapter`/`force_unhealthy` cascade. Live smoke 5/5 incl. restart persistence; live deploy requires `migrate up --db registry` (preflight blocks on schema_drift). Baseline 2795 → **2786** (+18 additive, −27 retired). |
 | BL-099 | 2026-07-08 | Edit-on-absent delete-intent bypass fixed (Option C, Triangle 2 rounds): any write-family execution carrying `target_pre_hash` fails typed on an absent target (`failure_class=integrity`, `reason_code=target_gone`, reason prefix `target_gone:`) instead of silently recreating stale content — guard in `write_executor.py` P1, before any mutate; `pre_hash=None` upsert (write-new/auto) unchanged. Bounded integrity retry accepted as harmless (retry re-materializes → `file_not_found`, cannot write — test-pinned). Prefix asserted at executor + MCP projection + hub e2e (D4 test flipped — it had pinned the old recreate as the parked BL-095-§7 finding). Router/DTO/worker taxonomy untouched. First-class drift taxonomy + approval-time warning deferred in concept §9, deliberately without backlog entries. Baseline 2791 → **2795**. |
-| BL-101 | 2026-07-08 | Epoptis assessment BUG fixes (BL-098 AP-6 finds): preview ellipsis now renders (slice-80-then-append), `turn = 0` pre-loop init removes latent NameError at `max_turns == 0` (→ `total_turns = 0`), `_PADDING_BLOCK` comments corrected to measured 93 tokens/block (chars/4 heuristic, declared as such; derived arithmetic reconciled ≈22.5k < 32768). Off-suite behavior verified; baseline 2791 unchanged. Sammelbranch with BL-100, single `--no-ff` merge. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---

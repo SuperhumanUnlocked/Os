@@ -29,35 +29,25 @@ DependsOn: []
 // - Worker-Isolation: messages[] NOT sent to S5
 // - Content-type: WorkerResult final_answer always String() (Gemini guardrail)
 //
-// STATUS LANES:
-// Two parallel status lanes, consumed independently:
-//   (1) Heavy lane: typed RuntimeStatusUiDTO via runtimeClient.getHeavyStatus().
-//       state values are HeavyState uppercase (STOPPED, STARTING, CHECKING,
-//       WARMING, READY, STOPPING, ERROR).
-//   (2) Ollama lane: thin Agent2 daemon proxy via heavyClient.ollamaStatus()
-//       returning {active: bool}. Ollama is NOT modeled in runtime_instances
-//       lifecycle. Daemon status comes from Agent2, not from the typed DTO
-//       surface. The synthetic wrapper {state:'READY', runtime:'ollama'} is
-//       built explicitly here, not inherited from a defensive fallback chain.
+// STATUS (BL-073 AP-2): ChatView is a PURE CONSUMER of the ServiceHub
+// RuntimeStatusStore. It subscribes to snapshots and derives its status view —
+// no own poll loop, no per-slot registry calls, no cross-panel reads:
+//   - Heavy lane: store.getActiveHeavy() → {state (HeavyState uppercase:
+//     STOPPED/STARTING/CHECKING/WARMING/READY/STOPPING/ERROR), activeRuntime,
+//     activeProfileId}. READY gates send.
+//   - Ollama lane: store.getOllama() → {active}. When heavy is idle and Ollama
+//     is active, the synthetic {state:'READY', active_runtime:'ollama'} view is
+//     built here. Ollama is not modeled in runtime_instances.
 //
-// PER-CLIENT STATE:
-// Per-client multi-profile state from ClientRuntimeStatusDTO via
-// runtimeClient.getClientStatus(slotId). This panel is bound to a single
-// client slot — sourced from parent ChatPanel.
+// MULTI-PROFILE WARN (defensive, not a gate): the backend allows multiple
+// profiles RUNNING per client. ChatView warns when >1 of THIS slot's profiles
+// report runtime_status==='RUNNING', derived from store.getProfiles() (same
+// registry source as clients/{slot}/status; snapshot freshness rationale in
+// _onStoreStatus).
 //
-// MULTI-PROFILE GATING (defensive):
-// Backend allows multiple profiles RUNNING per client. ChatView picks the
-// first RUNNING profile from active_profiles[] and renders a warn indicator
-// if more than one is active. Cross-card start-button lock for single-active
-// enforcement is a separate concern of the runtime-launch per-client card model.
-//
-// PANEL-API COUPLING:
-// ChatView does not call rtPanel.getWorkerInfo(). Worker capability and
-// canonical model_id are read directly from RuntimeProfileDTO via the
-// runtime-launch panel's profiles cache (window.serviceHub.getPanel
-// ('runtime-launch').profiles). Ollama model selection still comes from
-// rtPanel.getActiveModelId() — Ollama models are not RuntimeProfileDTO
-// citizens.
+// MODEL RESOLUTION: heavy model_id from store.getProfiles().find(profile_id)
+// .model_id; Ollama model id from store.getSelectedProfile(slot,'ollama') or the
+// first store.getOllama().models entry.
 //
 // MIXINS (Object.assign pattern, loaded via separate script tags):
 // - ChatViewRenderer: render(), renderStatus(), renderMessages(), appendMessageBubble(), ...
@@ -72,24 +62,32 @@ class ChatView {
    */
   constructor(panel) {
     this.panel = panel;
-    this.heavyClient = new HeavyClient();
-    this.runtimeClient = new RuntimeClient();
     this.m2Client = new M2Client();
 
     // Slot this chat panel is bound to. Sourced from parent ChatPanel.
     // Each ChatPanel instance is bound to exactly one client; ChatView
-    // mirrors that binding for runtime status polling.
+    // mirrors that binding for runtime status.
     this.slotId = panel.slotId;
+
+    // The single backend-fed snapshot store (BL-073 AP-2). ChatView is a pure
+    // consumer — no own status polling, no cross-panel reads.
+    this.store = null;
+    this._unsubscribe = null;
+    // Defensive store-subscribe retry (BL-073 AP-3 F-4). If activate() runs
+    // before the hub has registered the store (bootstrap ordering), the
+    // subscribe is retried on later ticks instead of silently giving up.
+    this._storeRetryTimer = null;
+    this._storeRetryAttempts = 0;
 
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;
     this.boundKeyHandler = null;
     this.boundStatusClickHandler = null;
 
-    this.pollInterval = null;
+    // Status snapshot cached from the store (READY gate + active_runtime).
     this.lastStatus = null;
-    // Per-client active profiles (ClientRuntimeStatusDTO.active_profiles).
-    // Refreshed alongside lastStatus; used for multi-profile warn indicator.
+    // Per-client RUNNING profiles, derived from the store's profiles snapshot;
+    // used for the multi-profile warn indicator.
     this.activeProfiles = [];
     this.multipleProfilesActive = false;
 
@@ -131,8 +129,45 @@ class ChatView {
       this._activated = true;
     }
 
-    // Start status polling
-    this.startStatusPolling();
+    // BL-073 AP-2: consume the store instead of polling. Subscribe (paired
+    // unsubscribe in deactivate), paint the current snapshot, then poke for a
+    // fresh one. F-4: bootstrap ordering must not be load-bearing — if the store
+    // is not registered yet, retry on later ticks instead of silently giving up.
+    this._storeRetryAttempts = 0;
+    this._subscribeToStore();
+  }
+
+  /**
+   * Subscribe to the runtime-status store, painting the current snapshot and
+   * poking a fresh poll. Idempotent (no double-subscribe). If the store is not
+   * yet resolvable — activate() ran before the hub registered it during
+   * bootstrap — schedule a bounded retry on the next tick so a chat-first hard
+   * reload still lands its subscription without a manual tab switch (F-4).
+   */
+  _subscribeToStore() {
+    if (this._unsubscribe) return;                 // already subscribed
+    const store = this._getStore();
+    if (store) {
+      this.store = store;
+      this._unsubscribe = store.subscribe(() => this._onStoreStatus());
+      this._onStoreStatus();
+      store.pokePoll();
+      if (this._storeRetryTimer) {
+        clearTimeout(this._storeRetryTimer);
+        this._storeRetryTimer = null;
+      }
+      return;
+    }
+    // Store absent (bootstrap race). Retry briefly; deactivate() clears the
+    // timer, so a backgrounded view never keeps retrying. Bounded so a truly
+    // missing store cannot spin forever.
+    if (this._storeRetryAttempts >= 40) return;    // ~2s ceiling
+    this._storeRetryAttempts += 1;
+    if (this._storeRetryTimer) clearTimeout(this._storeRetryTimer);
+    this._storeRetryTimer = setTimeout(() => {
+      this._storeRetryTimer = null;
+      this._subscribeToStore();
+    }, 50);
   }
 
   /**
@@ -140,8 +175,17 @@ class ChatView {
    * Remove all event listeners, stop polling
    */
   deactivate() {
-    // Stop polling FIRST (safe stop)
-    this.stopStatusPolling();
+    // Pure consumer: drop the store subscription (paired with activate).
+    if (this._unsubscribe) {
+      this._unsubscribe();
+      this._unsubscribe = null;
+    }
+    // Cancel any pending store-subscribe retry (F-4) so a backgrounded view
+    // stops trying to attach.
+    if (this._storeRetryTimer) {
+      clearTimeout(this._storeRetryTimer);
+      this._storeRetryTimer = null;
+    }
 
     const sendBtn = document.getElementById('chat-send');
     const input = document.getElementById('chat-input');
@@ -162,92 +206,74 @@ class ChatView {
     this.boundStatusClickHandler = null;
   }
 
-  // Status Polling
+  // Status (store-driven)
 
-  /**
-   * Start status polling (2s interval)
-   */
-  startStatusPolling() {
-    // Safety: stop any existing interval first
-    this.stopStatusPolling();
-
-    this.pollStatus();
-
-    this.pollInterval = setInterval(() => this.pollStatus(), 2000);
+  /** Resolve the hub-owned RuntimeStatusStore. */
+  _getStore() {
+    return this.store
+      || (window.serviceHub && window.serviceHub.runtimeStatusStore)
+      || window.runtimeStatusStore
+      || null;
   }
 
   /**
-   * Stop status polling (safe)
+   * Store snapshot handler (replaces the retired 2s poll). Derives the status
+   * view and the multi-profile warn from the snapshot, emits transition
+   * messages, and repaints. Called on every store notify + once on activate.
    */
-  stopStatusPolling() {
-    if (this.pollInterval !== null) {
-      clearInterval(this.pollInterval);
-      this.pollInterval = null;
-    }
-  }
+  _onStoreStatus() {
+    const store = this._getStore();
+    if (!store) return;
 
-  /**
-   * Poll status from API.
-   *
-   * Two lanes consumed in parallel (see ARCHITECTURE block):
-   *   Heavy lane:  runtimeClient.getHeavyStatus() → RuntimeStatusUiDTO
-   *   Ollama lane: heavyClient.ollamaStatus() → {active: bool}
-   *
-   * Per-client multi-profile view (ClientRuntimeStatusDTO) is fetched
-   * alongside Heavy. Used only for the multi-profile warn indicator;
-   * gating still keys on RuntimeStatusUiDTO.state (Heavy lane).
-   *
-   * The Heavy DTO is consumed as-is (active_runtime, active_profile_id).
-   * The Ollama wrapper is built explicitly when
-   * the Heavy lane reports the daemon is not active.
-   */
-  async pollStatus() {
-    // Heavy lane (vLLM / TRT) — typed DTO via runtimeClient.
-    let heavyStatus = null;
-    try {
-      heavyStatus = await this.runtimeClient.getHeavyStatus();
-    } catch (e) { /* silent */ }
-
-    // Per-client lane — multi-profile view for this slot. Used purely
-    // for the warn indicator; failures here must not block gating.
-    let clientStatus = null;
-    try {
-      clientStatus = await this.runtimeClient.getClientStatus(this.slotId);
-    } catch (e) { /* silent */ }
-    this.activeProfiles = clientStatus?.active_profiles || [];
-    const runningProfiles = this.activeProfiles.filter(
-      p => p.runtime_status === 'RUNNING'
+    // Multi-profile warn (defensive): count THIS slot's RUNNING profiles from
+    // the profiles snapshot. runtime_status comes from the same registry
+    // (runtime_instances) as clients/{slot}/status, so this is congruent.
+    // Snapshot freshness (bootstrap + edge refreshes, NOT the 2s loop) is
+    // sufficient here: the warn is a defensive indicator for a persistent
+    // backend anomaly, not a send-gate, so an at-most-one-edge-stale count
+    // cannot cause a wrong send (BL-073 AP-2, VERIFY ruling a).
+    const running = store.getProfiles().filter(
+      p => p.client_id === this.slotId && p.runtime_status === 'RUNNING'
     );
-    this.multipleProfilesActive = runningProfiles.length > 1;
+    this.activeProfiles = running;
+    this.multipleProfilesActive = running.length > 1;
 
-    // Heavy active = anything other than the off-states. We compare the
-    // canonical HeavyState enum (uppercase). The DTO carries `state` as
-    // a free-form str on purpose (mediator), so unknown values are
-    // treated as "active" to fail safe rather than silently drop.
-    const heavyActive = heavyStatus
-      && heavyStatus.state !== 'STOPPED'
-      && heavyStatus.state !== 'OFF';
-
-    let newStatus;
-    if (heavyActive) {
-      newStatus = heavyStatus;
-    } else {
-      // Heavy idle — check Ollama daemon independently. Ollama is the
-      // Agent2-proxied lane, not part of the runtime_instances lifecycle.
-      let ollamaActive = false;
-      try {
-        const ollamaData = await this.heavyClient.ollamaStatus();
-        ollamaActive = ollamaData.active === true;
-      } catch (e) { /* silent */ }
-
-      newStatus = ollamaActive
-        ? { state: 'READY', active_runtime: 'ollama' }
-        : (heavyStatus || { state: 'STOPPED' });
-    }
-
+    const newStatus = this._deriveStatus();
     this.handleStatusChange(this.lastStatus, newStatus);
     this.lastStatus = newStatus;
     this.renderStatus();
+  }
+
+  /**
+   * Derive the ChatView status view from the store snapshot.
+   *   Heavy active (non-off, non-unknown) → heavy view.
+   *   else Ollama active → synthetic {state:'READY', active_runtime:'ollama'}.
+   *   else → 'STOPPED' (UNKNOWN, i.e. no heavy data, maps to STOPPED to match
+   *   the retired pollStatus fallback).
+   * Any non-STOPPED/OFF/UNKNOWN heavy state counts as active (fail-safe for an
+   * unexpected mediator string), mirroring the old heavyActive test.
+   */
+  _deriveStatus() {
+    const store = this._getStore();
+    if (!store) return { state: 'STOPPED' };
+
+    const heavy = store.getActiveHeavy();
+    const heavyActive = heavy && heavy.state
+      && !['STOPPED', 'OFF', 'UNKNOWN'].includes(heavy.state);
+    if (heavyActive) {
+      return {
+        state: heavy.state,
+        active_runtime: heavy.activeRuntime,
+        active_profile_id: heavy.activeProfileId,
+        last_error: heavy.lastError,
+      };
+    }
+
+    if (store.getOllama().active) {
+      return { state: 'READY', active_runtime: 'ollama' };
+    }
+
+    return { state: (heavy && heavy.state && heavy.state !== 'UNKNOWN') ? heavy.state : 'STOPPED' };
   }
 
   /**
@@ -305,8 +331,8 @@ class ChatView {
     if (this.lastStatus?.active_runtime === 'ollama') return null;
     const profileId = this.lastStatus?.active_profile_id;
     if (!profileId) return null;
-    const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-    const profiles = rtPanel?.profiles;
+    const store = this._getStore();
+    const profiles = store?.getProfiles();
     if (!Array.isArray(profiles) || profiles.length === 0) return null;
     return profiles.find(p => p.profile_id === profileId) || null;
   }
@@ -361,22 +387,23 @@ class ChatView {
       );
     }
 
-    // Resolve canonical model_id.
-    //   Heavy: from RuntimeProfileDTO cache via _getActiveProfileDto().
-    //   Ollama: rtPanel.getActiveModelId() — Ollama is not in the DTO surface.
+    // Resolve canonical model_id from the store snapshot (BL-073 AP-2).
+    //   Heavy: RuntimeProfileDTO via _getActiveProfileDto() (store profiles).
+    //   Ollama: selected model or first installed (store Ollama lane).
+    const store = this._getStore();
     const isOllama = this.lastStatus?.active_runtime === 'ollama';
     let modelId;
     if (isOllama) {
-      const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-      modelId = rtPanel?.getActiveModelId?.(this.panel.slotId) || 'Ollama';
+      const models = (store && store.getOllama().models) || [];
+      const first = models[0] ? (models[0].id || models[0].display) : null;
+      modelId = (store && store.getSelectedProfile(this.slotId, 'ollama')) || first || 'Ollama';
     } else {
       let dto = this._getActiveProfileDto();
-      if (!dto && this.lastStatus?.active_profile_id) {
-        // Cold profiles cache (chat-first session after a hard reload):
-        // hydrate on demand instead of depending on RuntimeLaunch having
-        // been activated this session.
-        const rtPanel = window.serviceHub?.getPanel?.('runtime-launch');
-        await rtPanel?.ensureProfilesLoaded?.();
+      if (!dto && this.lastStatus?.active_profile_id && store) {
+        // Cold profiles snapshot (chat-first after a hard reload): hydrate the
+        // store's own profile lane on demand — store-native, not a cross-panel
+        // read (retires the bl-071 cross-panel profiles-hydration tactical fix).
+        await store.ensureProfiles();
         dto = this._getActiveProfileDto();
       }
       // profile_id is NOT a valid model_id for /execute (registry matches on

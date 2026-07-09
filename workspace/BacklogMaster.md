@@ -97,7 +97,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-073 | RuntimeStatusStore: backend-derived UI runtime control + rehydration nach Reload | EC | UI | BUG | CROSS | M | CONCEPT | 2026-07-09 |
 
 ### Cluster C — Governance & Security
 
@@ -138,6 +137,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
+| BL-103 | Reload-survivable chat execution (server-side result persistence + UI rehydrate) | CROSS | M2+S5+UI | FEAT | CROSS | M | IDEA | 2026-07-09 |
 
 ### Cluster G — Research & Spikes
 
@@ -437,39 +437,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-073 — Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel)
-
-**Type:** `BUG` | **Maturity:** `CONCEPT` | **Last verified:** 2026-07-09
-
-- **Concept (Triangle-approved v3, 2026-07-09):** `workspace/BL-073_Concept_RuntimeStatusStore.md` — SSOT for design, decisions D1-D6, AP-Schnitt, smoke plan. IST: `workspace/BL-073_IST.md`. Type reclassified REF→BUG per Triangle (live reproducible control loss). Card details below are pre-concept genesis; the concept supersedes where they diverge.
-
-- **Trigger:** Aufgedeckt beim Write-Workflow-Re-Test (Hard-Reload). Chat löste die kanonische `model_id` nur über `rtPanel.profiles` auf — ein Cache, der ausschließlich als Seiteneffekt von `RuntimeLaunchPanel.activate() → loadProfiles()` befüllt wird. Nach einem Hard-Reload (chat-first, RuntimeLaunch nie aktiviert) blieb der Cache leer; der alte `|| active_profile_id`-Fallback schickte dann die profile_id als model_id an `/execute` → `404 model_not_found` ("No instance found for model_id 'vllm-…'"). Der `chat-view.js`-Header markiert die Kopplung selbst als Smell ("PANEL-API COUPLING").
-
-- **Bereits behoben (taktisch, in `feature/bl-071` mitgenommen, commit-getrennt):**
-  - Fix (1): `chat-view.js` Heavy-Pfad ohne `|| active_profile_id`-Fallback — eine profile_id geht nie mehr als model_id raus; der bestehende Guard ("Check RuntimeLaunch") feuert sauber.
-  - Fix A: `chat-view.js` hydriert den Cache beim Senden on-demand via neuer `RuntimeLaunchPanel.ensureProfilesLoaded()` (lädt nur, wenn leer). Chat ist nicht mehr auf eine vorherige RuntimeLaunch-Aktivierung angewiesen.
-  - Der akute Profile-Bug ist damit zu. **Aber (Operator-Report 2026-07-09): ein zweiter Live-Bug derselben Krankheit ist offen** — siehe nächster Punkt.
-
-- **Zweiter Trigger (2026-07-09, Operator):** Hard-Reload während eine lokale LLM-Instanz auf der Spark läuft → die UI setzt die RuntimeLaunch-Buttons auf den Default zurück; die laufende Instanz ist aus der UI **nicht mehr stoppbar** (Zustand "instance running" lebt nur im Panel-Memory, wird nach Reload nicht aus dem Backend rekonstruiert). Funktionale Einschränkung, kein Hygiene-Item: das Backend läuft weiter, die UI hat die Kontrolle verloren. Gleiche Root-Cause-Klasse wie der Profile-Bug: UI-State als Aktivierungs-Seiteneffekt statt backend-abgeleitet.
-
-- **Current State:** `RuntimeProfileDTO[]` lebt als `this.profiles` im `RuntimeLaunchPanel`, gefüllt durch `loadProfiles()` (nur in dessen `activate()`). `ChatView._getActiveProfileDto()` greift über `window.serviceHub.getPanel('runtime-launch').profiles` quer in den fremden Panel-State — Cross-Panel-Kopplung über einen Aktivierungs-Seiteneffekt.
-
-- **Target State:** (a) `RuntimeProfileDTO[]` in einen geteilten Store/Service am `serviceHub` heben, einmal beim App-Bootstrap geladen, von ChatView **und** RuntimeLaunchPanel als gemeinsamer SSOT konsumiert (kein Panel greift mehr in fremden Panel-State); beseitigt die im Header markierte "PANEL-API COUPLING". (b) **Live-Instanz-Zustand backend-abgeleitet:** beim Bootstrap (und damit nach jedem Reload) wird der tatsächliche Instanz-Status vom Backend abgefragt und die Button-/Panel-Zustände daraus rekonstruiert — eine laufende Instanz bleibt nach Hard-Reload stopp- und steuerbar.
-
-- **Affected Files (preliminary):**
-  - `Gepetto/EC/ui/js/panels/chat-view.js` — Auflösung auf den Shared-Store umstellen (`_getActiveProfileDto` + on-demand-Hydrate entfällt zugunsten des Stores).
-  - `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` — `loadProfiles()`/`this.profiles`/`ensureProfilesLoaded()` auf den Shared-Store umstellen (Konsument statt Owner).
-  - `Gepetto/EC/ui/js/services/` — neuer Profile-Store/Service (Verortung in der Concept-Phase).
-  - serviceHub-Bootstrap — einmaliger Initial-Load + Invalidation-Strategie.
-
-- **Triangle-Pflicht:** JA (Operator-Entscheidung beim BL-071-Close) — Cross-Panel-Vertrag + Bootstrap-Reihenfolge, konzept-würdig.
-
-- **Verifikation:** UI-only (pytest-blind). Smoke: (a) Hard-Reload chat-first → senden ohne RuntimeLaunch-Besuch; (b) Instanz starten → Hard-Reload → Panel zeigt "running", Stop funktioniert; RuntimeLaunch-Start/Stop weiterhin korrekt.
-
-- **Why CONCEPT:** concept v3 Triangle-approved 2026-07-09; execution next (AP-0 branch → AP-1 store + panel migration → AP-2 ChatView → AP-3 smoke → AP-4 merge).
-
----
-
 ### BL-077 — Worker context resilience: pre-call token guard + history compaction
 
 **Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-25 (Mini-IST gegen master)
@@ -604,6 +571,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
+
+---
+
+### BL-103 — Reload-survivable chat execution (server-side result persistence + UI rehydrate)
+
+**Type:** `FEAT` | **Module:** `CROSS` | **Component:** `M2+S5+UI` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
+
+- **Genesis / trigger (2026-07-09, BL-073 AP-3 smoke, findings F-5 + F-6-rehydrate):** a hard reload mid-generation loses the LLM answer irrecoverably — traced (BL-073 F-5, read-only): the ONLY delivery channel is the awaited `M2Client.execute()` fetch (no signal/AbortController, api-client.js:31 / m2-client.js:74); no SSE/WS/poll; the assistant answer is written to localStorage only AFTER arrival (chat-view.js:446), the user turn on send (:382). Reload destroys the page-local pending fetch; no client or server channel rehydrates a mid-flight answer. NOT a BL-073 regression — inherent since ever; earlier "answer survived reload" observations were fast generations landing in the pre-navigation race window. Backend has no result store: worker explicitly non-persistent (workerbee/loop_control.py:162), no cancel-on-disconnect handling in M2/router.
+- **Goal:** a mid-flight chat/worker execution survives a UI reload — persist the result server-side keyed by the existing `X-Correlation-Id`; UI stores the pending correlation id (localStorage) at send and, on activate, rehydrates via a new GET (pending → restore "Worker executing task" indicator; completed → render + persist answer, clear pending).
+- **Also restores (F-6 rehydrate half):** the worker-executing indicator after reload. Blocked in BL-073 because `clients/{slot}/status` exposes only runtime lifecycle (runtime.py:41 — no task-execution field) and a rehydrated spinner could never clear without result delivery — both solved by the pending/complete GET here. (F-6 local half — indicator during send from ChatView's own knowledge — already works, shipped in BL-073.)
+- **Scope sketch:** result store (owner + retention TBD — likely M2-side, small table or TTL cache; registry vs new store is a concept question), write-on-completion in the execute path, GET by correlation id, UI pending-id persistence + activate-time rehydrate. Retention/cleanup policy needed (answers may contain sensitive content — governance touchpoint).
+- **Dependencies / cross-links:** **BL-063** (Correlation ID Discipline — this BL leans on the id as the key; align format/propagation, do not fork it); BL-073 (genesis, UI store consumer patterns to reuse).
+- **Triangle-Pflicht:** YES — new persistence surface + cross-boundary contract (M2/S5/UI) + retention semantics.
+- **Why IDEA:** owner/retention/store-form open; needs a short IST of the execute path's completion points + a concept.
 
 ---
 

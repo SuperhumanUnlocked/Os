@@ -68,21 +68,21 @@ const RuntimeLaunchRenderer = {
     const prefix = this.toSlotPrefix(slot);
     const initialTitle = `${prefix} ${displayName}`;
 
-    // Open by default unless explicitly closed before.
-    const savedAccordion = localStorage.getItem(`gepetto.rtl.${slot}.accordion`);
-    const isOpen = savedAccordion !== 'closed';
+    // Open by default unless explicitly closed before (store-owned preference).
+    const isOpen = this.store ? this.store.getAccordionOpen(slot) : true;
 
-    // Lamp tracks the currently selected runtime's state.
-    const rt = this.selectedRuntime[slot] || 'vllm';
-    const state = this.runtimeStates[slot]?.[rt] || { state: 'OFF' };
+    // Lamp tracks the currently effective runtime's state (store snapshot).
+    const rt = this.store ? this.store.getEffectiveRuntime(slot) : 'vllm';
+    const state = this.store ? this.store.getRuntimeState(slot, rt) : { state: 'OFF' };
     const lampClass = this.getLampClass(state.state);
+    const recovery = state.state === 'UNKNOWN_RUNNING_PROFILE';
 
     const buttonsSection = this.renderButtons(slot, rt, state.state);
     const runtimeSelector = this.renderRuntimeSelector(slot);
     const runtimeBody = this.renderRuntimeBody(slot, rt);
 
     return `
-      <div class="runtime-card" data-slot="${slot}">
+      <div class="runtime-card${recovery ? ' recovery-unknown' : ''}" data-slot="${slot}">
         ${buttonsSection}
         <details class="runtime-card-details"
                  id="rtl-accordion-${slot}"
@@ -106,7 +106,7 @@ const RuntimeLaunchRenderer = {
    * BL-036 will replace this with a DTO-driven list per slot.
    */
   renderRuntimeSelector(slot) {
-    const selected = this.selectedRuntime[slot] || 'vllm';
+    const selected = this.store ? this.store.getEffectiveRuntime(slot) : 'vllm';
     const labels = { vllm: 'vLLM', tensorrt: 'TensorRT', ollama: 'Ollama' };
     const options = RUNTIME_OPTIONS.map(rt => {
       const sel = rt === selected ? 'selected' : '';
@@ -137,7 +137,7 @@ const RuntimeLaunchRenderer = {
     }
 
     const isOllama = runtimeId === 'ollama';
-    const state = this.runtimeStates[slot]?.[runtimeId] || { state: 'OFF' };
+    const state = this.store ? this.store.getRuntimeState(slot, runtimeId) : { state: 'OFF' };
 
     const activeDto = state.profile
       ? this.profiles.find(p => p.profile_id === state.profile)
@@ -175,12 +175,21 @@ const RuntimeLaunchRenderer = {
   },
 
   renderProfileDropdown(slot, runtimeId) {
-    const filteredProfiles = this.profiles.filter(
-      p => p.runtime === runtimeId && p.client_id === slot
-    );
+    const dropdownOllama = runtimeId === 'ollama';
+    // Heavy profiles from the mirrored DTO cache; Ollama models from the store's
+    // Ollama lane (Ollama models are not RuntimeProfileDTO citizens).
+    const filteredProfiles = dropdownOllama
+      ? ((this.store ? this.store.getOllama().models : []) || []).map(m => ({
+          id: m.id || m.display,
+          profile_id: m.id || m.display,
+          display: m.display || m.id,
+          runtime: 'ollama',
+          client_id: slot,
+        }))
+      : this.profiles.filter(p => p.runtime === runtimeId && p.client_id === slot);
     const selectedProfile = this.selectedProfiles[slot]?.[runtimeId];
-    const label = runtimeId === 'ollama' ? 'Model:' : 'Profile:';
-    const emptyText = runtimeId === 'ollama' ? 'No models installed' : 'No profiles available';
+    const label = dropdownOllama ? 'Model:' : 'Profile:';
+    const emptyText = dropdownOllama ? 'No models installed' : 'No profiles available';
     const selectorId = `profile-select-${slot}-${runtimeId}`;
 
     if (filteredProfiles.length === 0) {
@@ -218,13 +227,32 @@ const RuntimeLaunchRenderer = {
   },
 
   renderButtons(slot, runtimeId, state) {
-    const startDisabled = ['STARTING', 'CHECKING', 'WARMING', 'READY'].includes(state);
-    const stopDisabled = ['OFF', 'STOPPED', 'STOPPING'].includes(state);
+    // Initial D4-aware paint; updateButtonStates() keeps these in sync live.
+    const stale = this.store && this.store.getStatusQuality
+      ? this.store.getStatusQuality() === 'UNKNOWN_STATUS_STALE'
+      : false;
+    const recovery = state === 'UNKNOWN_RUNNING_PROFILE';
+
+    let startDisabled = ['STARTING', 'CHECKING', 'WARMING', 'READY',
+                         'RECOVERY_RUNNING', 'UNKNOWN_RUNNING_PROFILE'].includes(state);
+    let stopDisabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
+    let stopLabel = 'Stop';
+
+    if (stale) {
+      startDisabled = true;
+      stopDisabled = true;
+    } else if (recovery) {
+      startDisabled = true;
+      stopDisabled = false;
+      stopLabel = 'Recovery stop';
+    } else if (state === 'RECOVERY_RUNNING') {
+      stopDisabled = false;
+    }
 
     return `
       <div class="runtime-buttons">
         <button id="btn-start-${slot}-${runtimeId}" class="btn-start" ${startDisabled ? 'disabled' : ''}>Start</button>
-        <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>Stop</button>
+        <button id="btn-stop-${slot}-${runtimeId}" class="btn-stop" ${stopDisabled ? 'disabled' : ''}>${stopLabel}</button>
       </div>
     `;
   },
@@ -248,7 +276,7 @@ const RuntimeLaunchRenderer = {
     const resolvingClass = this.overrideState[slot]?.[runtimeId]?.resolving ? 'resolving' : '';
 
     const groupId = `param-group-${slot}-${runtimeId}`;
-    const savedParamGroup = localStorage.getItem(`gepetto.rtl.${slot}.paramgroup.${runtimeId}`);
+    const savedParamGroup = this.store ? this.store.getParamGroupOpen(slot, runtimeId) : null;
     const paramGroupOpen = savedParamGroup !== null ? savedParamGroup !== 'closed' : !group.collapsed;
 
     return `
@@ -402,7 +430,7 @@ const RuntimeLaunchRenderer = {
     const state = this.overrideState[slot]?.[runtimeId];
     const lastResolved = state?.lastResolved;
     const preview = lastResolved?.effective_launch?.preview;
-    const runtimeState = this.runtimeStates[slot]?.[runtimeId];
+    const runtimeState = this.store ? this.store.getRuntimeState(slot, runtimeId) : { state: 'OFF' };
     const templateId = runtimeSpec.template;
     const template = this.specs.runtime_templates?.[templateId];
 
@@ -499,7 +527,7 @@ const RuntimeLaunchRenderer = {
     }
 
     const elId = `effective-launch-${slot}-${runtimeId}`;
-    const savedEL = localStorage.getItem(`gepetto.rtl.${slot}.effectivelaunch.${runtimeId}`);
+    const savedEL = this.store ? this.store.getEffectiveLaunchOpen(slot, runtimeId) : null;
     const elOpen = savedEL !== null ? savedEL !== 'closed' : true;
 
     return `

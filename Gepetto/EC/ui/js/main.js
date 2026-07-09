@@ -48,11 +48,28 @@ DependsOn: []
   hub.registerPanel(chatPanel);
   hub.registerPanel(governancePanel);
   hub.registerPanel(runtimeLaunchPanel);
-  
-  hub.switchToPanel('chat');
-  
+
   window.serviceHub = hub;
-  
+
+  // BL-073 AP-1a: one backend-fed runtime-status snapshot store, owned by the
+  // hub. Registered synchronously (so consumers can resolve it) BEFORE the first
+  // switchToPanel — the default panel's view activates on that call, and a
+  // store-consuming view (ChatView) must find the store already registered or it
+  // never subscribes (BL-073 AP-3 F-4). Bootstrap ordering must not be
+  // load-bearing, so the view also retries defensively; this ordering makes the
+  // happy path deterministic. Hydrate runs WITHOUT blocking first paint — a
+  // hanging status endpoint must never blank the workbench. Polling starts in
+  // .finally(), regardless of hydrate outcome.
+  const runtimeStatusStore = new RuntimeStatusStore();
+  hub.runtimeStatusStore = runtimeStatusStore;
+  window.runtimeStatusStore = runtimeStatusStore;
+
+  hub.switchToPanel('chat');
+
+  runtimeStatusStore
+    .hydrate({ timeoutMs: 4000 })
+    .finally(() => runtimeStatusStore.startPolling(2000));
+
 
   
   // Global AccessClient (reuse, don't instantiate per poll)
