@@ -47,6 +47,7 @@ Invariants:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -463,7 +464,10 @@ async def execute(req: ExecuteRequest):
 
     # --- Step 5: Forward (store closed, only HTTP calls from here) ---
     if decision.target == "s5":
-        result = forward_to_s5(
+        # forward_to_s5 blocks (sync httpx up to S5_RUN_TIMEOUT); off-thread it so
+        # a worker run never freezes the M2 event loop for other requests.
+        result = await asyncio.to_thread(
+            forward_to_s5,
             s5_base_url=app.state.s5_base_url,
             task=req.message,
             model_id=instance.model_id,
