@@ -138,6 +138,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
+| BL-103 | Reload-survivable chat execution (server-side result persistence + UI rehydrate) | CROSS | M2+S5+UI | FEAT | CROSS | M | IDEA | 2026-07-09 |
 
 ### Cluster G — Research & Spikes
 
@@ -604,6 +605,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
+
+---
+
+### BL-103 — Reload-survivable chat execution (server-side result persistence + UI rehydrate)
+
+**Type:** `FEAT` | **Module:** `CROSS` | **Component:** `M2+S5+UI` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
+
+- **Genesis / trigger (2026-07-09, BL-073 AP-3 smoke, findings F-5 + F-6-rehydrate):** a hard reload mid-generation loses the LLM answer irrecoverably — traced (BL-073 F-5, read-only): the ONLY delivery channel is the awaited `M2Client.execute()` fetch (no signal/AbortController, api-client.js:31 / m2-client.js:74); no SSE/WS/poll; the assistant answer is written to localStorage only AFTER arrival (chat-view.js:446), the user turn on send (:382). Reload destroys the page-local pending fetch; no client or server channel rehydrates a mid-flight answer. NOT a BL-073 regression — inherent since ever; earlier "answer survived reload" observations were fast generations landing in the pre-navigation race window. Backend has no result store: worker explicitly non-persistent (workerbee/loop_control.py:162), no cancel-on-disconnect handling in M2/router.
+- **Goal:** a mid-flight chat/worker execution survives a UI reload — persist the result server-side keyed by the existing `X-Correlation-Id`; UI stores the pending correlation id (localStorage) at send and, on activate, rehydrates via a new GET (pending → restore "Worker executing task" indicator; completed → render + persist answer, clear pending).
+- **Also restores (F-6 rehydrate half):** the worker-executing indicator after reload. Blocked in BL-073 because `clients/{slot}/status` exposes only runtime lifecycle (runtime.py:41 — no task-execution field) and a rehydrated spinner could never clear without result delivery — both solved by the pending/complete GET here. (F-6 local half — indicator during send from ChatView's own knowledge — already works, shipped in BL-073.)
+- **Scope sketch:** result store (owner + retention TBD — likely M2-side, small table or TTL cache; registry vs new store is a concept question), write-on-completion in the execute path, GET by correlation id, UI pending-id persistence + activate-time rehydrate. Retention/cleanup policy needed (answers may contain sensitive content — governance touchpoint).
+- **Dependencies / cross-links:** **BL-063** (Correlation ID Discipline — this BL leans on the id as the key; align format/propagation, do not fork it); BL-073 (genesis, UI store consumer patterns to reuse).
+- **Triangle-Pflicht:** YES — new persistence surface + cross-boundary contract (M2/S5/UI) + retention semantics.
+- **Why IDEA:** owner/retention/store-form open; needs a short IST of the execute path's completion points + a concept.
 
 ---
 
