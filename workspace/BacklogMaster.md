@@ -140,7 +140,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-102 | Lifecycle-aware Ollama health (benign "stopped" when not desired-running) | EC | S2 | BUG | CROSS | M | IDEA | 2026-07-08 |
 
 ### Cluster G — Research & Spikes
 
@@ -653,21 +652,4 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
 - **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
 
----
-
-### BL-102 — Lifecycle-aware Ollama health (benign "stopped" when not desired-running)
-
-**Type:** `BUG` | **Module:** `EC` | **Component:** `S2` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-08
-
-- **Genesis (2026-07-08, operator-flagged during BL-098 AP-final smoke):** the Ollama health-checks were written when Ollama always ran (no UI start/stop). Now Ollama is stopped via the UI; the legacy prober still fires every cycle and reports ERROR + aggregate `unhealthy` — a stopped Ollama is treated as a failure, not a benign state.
-- **IST (read-only analysis, 2026-07-08) — two independent status paths:**
-  - **Legacy backends prober (the erroring path):** `EC/router/api/routes.py` `GET /api/health` → `EC/router/core/health.py` `HealthProber._do_probe` → async GET `{base_url}/api/tags`. `router.yaml` `backends[]`: `spark-ollama` (`required: true`) + `windows-ollama` (`required: false`). Stopped → ConnectError → `healthy=False` → ERROR log each cycle + aggregate `unhealthy`. **Lifecycle-blind: never consults whether Ollama is supposed to run.**
-  - **Lifecycle-aware path (already correct, separate):** `EC/router/api/ollama.py` `GET /api/ollama/status` → Agent2 `{active}` — benign active/inactive, used by the ChatView chat lamp. Not the problem.
-- **The decisive gap — no persisted desired-state exists.** Start/stop (`/api/ollama/start|stop`) are thin proxies that write nothing; Ollama was removed from `runtime_instances` (migration 008); `chat-view.js` documents "Ollama is NOT modeled in runtime_instances lifecycle." Agent2's `{active}` is *actual* state, not *desired* — it cannot tell "user stopped it" from "crashed while it should be up."
-- **Fix requires (why M + Triangle):** (1) a new persisted desired-state (running|stopped) written by start/stop — plus an **ownership decision** (S2 in-memory? a new S0 field? S0 excludes Ollama by design, so not free); (2) health-path wiring: skip/benign-ify the spark-ollama probe when `desired=stopped`, error only when `desired=running` but probe fails — needs a new benign status value `HealthResponse` doesn't model; (3) **architectural question:** with lifecycle-aware `/api/ollama/status` + M2/S2 runtime selection doing the real work, is the legacy `backends[]` prober still warranted for Ollama, or a dead path? (4) confirm which config path the gate belongs in — `router.yaml backends[]` (erroring) vs the distinct `runtimes.yaml runtimes.ollama.health_url` (S2 registry).
-- **Blast radius (from IST):** UI Router lamp only flips on non-200; `/api/health` returns 200 even when unhealthy → lamp does NOT go red; visible harm = `status:unhealthy` JSON + ERROR log spam. Chat routing keys off per-backend health, not the aggregate string → a reporting-only fix won't change routing. `router.yaml` is NOT on the test path; no test asserts `.required` or `unhealthy`-on-down-Ollama → a fix here likely ADDS tests, doesn't break 2791. `test_ollama_lifecycle.py` pins today's no-desired-state reality.
-- **Interim stop-gap (APPLIED 2026-07-08, `fix(router)` commit):** `spark-ollama required: false` → aggregation reads `degraded`+WARNING not `unhealthy`+ERROR; `/api/health` stays 200; backoff throttles (60→120→240s). **Residual the flip does NOT reach:** `health.py` `_do_probe` still logs `ERROR "Health probe failed after retry"` at the probe level, independent of the required flag (the probe doesn't know it's optional). BL-102's real fix must make probe-level logging respect optional/desired-state — a blanket ERROR→WARNING demote would be another lifecycle-blind band-aid (it would also silence a genuinely-crashed *required* backend). Flip caveat: lifecycle-blind — a crashed Ollama that *should* be up also reads only degraded, never error.
-- **Triangle-Pflicht:** YES (desired-state ownership + the "is the legacy prober dead?" call are cross-domain decisions).
-- **Why IDEA:** needs the ownership decision + benign-status design before plannable.
-- **Cross-link:** **BL-087/ClientLauncher** (Ollama start/stop + health-poll live there); operator UI start/stop of Ollama surfaced this.
 

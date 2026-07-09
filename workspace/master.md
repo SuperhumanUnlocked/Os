@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v1.98.0
+**Version:** v1.99.0
 **Date:** 2026-07-08
 **Maintainer:** Mirko Kubin
 
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-099 merged 2026-07-08, v1.98.0).
-**Next:** **BL-102** (lifecycle-aware Ollama health — desired-state ownership + benign probe status; stop-gap applied, residual probe-level ERROR open).
+**Active WP:** none (BL-102 merged 2026-07-08, v1.99.0).
+**Next:** **BL-086** (governance value-set enumization: `approval_mode` / `approval_outcome` / `requested_path_kind` — wire-form-preserving typing; Triangle already ran 2026-07-04, spawned BL-089 which builds on these enums).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-102 | 2026-07-08 | Lifecycle-aware Ollama health + legacy chat retirement. Operator desired-state persisted (`runtime_desired_state` in registry.db; S2-owned, EC/Operational; masking-proof asymmetric write ordering — every failure degrades to noise, never masking; NOT in curated baseline, transient intent). Probe gate skips deliberately-stopped managed backends (`lifecycle: managed` + `runtime_id` in `router.yaml`; benign `stopped` status; aggregate `stopped` iff all required stopped); stop-gap reverted (`required: true` — crashed should-be-up Ollama errors again). Retired in the same arc: `POST /api/chat`, `EngineSelector`, `probe_backend`, Chat DTOs, `fallback/default_engine`, `windows-ollama`, dead `RouterClient.chat()`, orphaned `OllamaAdapter`/`force_unhealthy` cascade. Live smoke 5/5 incl. restart persistence; live deploy requires `migrate up --db registry` (preflight blocks on schema_drift). Baseline 2795 → **2786** (+18 additive, −27 retired). |
 | BL-099 | 2026-07-08 | Edit-on-absent delete-intent bypass fixed (Option C, Triangle 2 rounds): any write-family execution carrying `target_pre_hash` fails typed on an absent target (`failure_class=integrity`, `reason_code=target_gone`, reason prefix `target_gone:`) instead of silently recreating stale content — guard in `write_executor.py` P1, before any mutate; `pre_hash=None` upsert (write-new/auto) unchanged. Bounded integrity retry accepted as harmless (retry re-materializes → `file_not_found`, cannot write — test-pinned). Prefix asserted at executor + MCP projection + hub e2e (D4 test flipped — it had pinned the old recreate as the parked BL-095-§7 finding). Router/DTO/worker taxonomy untouched. First-class drift taxonomy + approval-time warning deferred in concept §9, deliberately without backlog entries. Baseline 2791 → **2795**. |
 | BL-101 | 2026-07-08 | Epoptis assessment BUG fixes (BL-098 AP-6 finds): preview ellipsis now renders (slice-80-then-append), `turn = 0` pre-loop init removes latent NameError at `max_turns == 0` (→ `total_turns = 0`), `_PADDING_BLOCK` comments corrected to measured 93 tokens/block (chars/4 heuristic, declared as such; derived arithmetic reconciled ≈22.5k < 32768). Off-suite behavior verified; baseline 2791 unchanged. Sammelbranch with BL-100, single `--no-ff` merge. |
-| BL-100 | 2026-07-08 | Test-quality cleanup (BL-098 finds a–f): TestGetSparkHost no-op tests → ENV+config-isolated real assertions; redundant kwargs double-lookup dropped (execution_router tests); session-manager tests moved to `Gepetto.M2.…` package imports (sys.path hack removed); 14 redundant `@pytest.mark.asyncio` markers stripped (asyncio_mode=auto); magic `== 3` → `WRITE_POLL_MAX_SERVER_ERRORS`; stray sqlite3 import grouped. Baseline 2791 unchanged. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -476,7 +476,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2795 Tests grün** (2792 passed + 3 skipped auf Standard-Umgebung; Stand BL-099 Close, 2026-07-08) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (+4 aus BL-099 AP-1). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2786 Tests grün** (2783 passed + 3 skipped auf Standard-Umgebung; Stand BL-102 Close, 2026-07-08) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (BL-102: +18 additive, −27 Legacy-Retirement). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog
