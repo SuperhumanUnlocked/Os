@@ -134,6 +134,10 @@ class RuntimeStatusStore {
     // whenever the Heavy lane resolves cleanly or goes idle, so each distinct
     // unattributable episode gets exactly one profiles reload — never a loop.
     this._unknownProfileRetryDone = false;
+
+    // Previous Heavy-lane state, for ERROR-EDGE detection: a transition INTO
+    // ERROR (not every poll while in ERROR) fires exactly one profiles refresh.
+    this._prevHeavyState = 'UNKNOWN';
   }
 
   // ==========================================================================
@@ -551,6 +555,7 @@ class RuntimeStatusStore {
         state: 'UNKNOWN', activeRuntime: null, activeProfileId: null,
         healthChecks: null, lastError: null,
       };
+      this._prevHeavyState = 'UNKNOWN';
       return;
     }
 
@@ -570,6 +575,10 @@ class RuntimeStatusStore {
       healthChecks: status.health_checks || null,
       lastError: status.last_error || null,
     };
+
+    // ERROR edge → one profiles refresh (metadata may have shifted). Independent
+    // of attribution, so it fires whether or not the runtime is resolvable.
+    this._maybeErrorEdgeRefresh(state);
 
     // Affirmed idle → leave runtimes OFF; the registry seed may still recover a
     // RECOVERY_RUNNING. A fresh idle re-arms the one-shot unknown-profile retry.
@@ -633,6 +642,25 @@ class RuntimeStatusStore {
       if (r.ok && Array.isArray(r.value)) {
         this._profiles = r.value;
         this._poll();
+      }
+    });
+  }
+
+  /**
+   * ERROR-edge profiles refresh — exactly ONE forced reload when the Heavy lane
+   * transitions INTO ERROR (never repeated while it stays ERROR). Symmetric to
+   * the UNKNOWN_RUNNING_PROFILE one-shot; store-owned so the panel just
+   * re-renders on the resulting notify. The old panel _errorRefreshRetries
+   * intent, relocated here.
+   */
+  _maybeErrorEdgeRefresh(state) {
+    const wasError = this._prevHeavyState === 'ERROR';
+    this._prevHeavyState = state;
+    if (state !== 'ERROR' || wasError) return; // edge only
+    this._safe(() => this._runtimeClient.getProfiles(), 4000).then(r => {
+      if (r.ok && Array.isArray(r.value)) {
+        this._profiles = r.value;
+        this._notify();
       }
     });
   }
