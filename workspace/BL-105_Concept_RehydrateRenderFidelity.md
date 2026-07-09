@@ -35,4 +35,6 @@ Pytest: GET returns top-level `created_at` for pending and completed (extend `te
 Full telemetry persistence on reloaded turns (own design decision, erodes BL-103 §4.3 if done naively). Rich worker bubble (header/details) on reloaded turns.
 
 ## 10. Handoff
-Decided D1–D3; IST §3 frozen. Signed off 2026-07-09 incl. no-branch ruling. Next: single WO (AP-1). Baseline 2812.
+Decided D1–D3; IST §3 frozen. Signed off 2026-07-09 incl. no-branch ruling. Baseline 2812.
+
+**STATUS: CLOSED 2026-07-09 (direct-to-master).** Smoke: (i) worker color survives reload — PASS; (ii) true elapsed on rehydrated indicator — PASS (after M2 restart; server-half needs the new process — recurring lesson, now a standing WO report-back rule: "service restart before smoke" reminder whenever server code changes); (iii) backward compat — code-guarded (absent `kind` → no class; sanitize tolerates missing fields), not separately operator-run. Follow-on findings from the post-close analysis (BL-105-F): F-B (hardcoded boot panel) + F-C (no button press affordance, pre-existing since BL-073) — fixed same day direct-to-master by operator ruling (~35 LOC, no cards).
