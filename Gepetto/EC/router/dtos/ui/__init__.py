@@ -34,6 +34,7 @@
 from Gepetto.EC.router.dtos.ui.runtime import (
     ActiveProfileDTO,
     ClientRuntimeStatusDTO,
+    DesiredStateWarning,
     EngineInfo,
     HeavyLoadResponse,
     HeavyProfileResponse,
@@ -53,6 +54,7 @@ from Gepetto.EC.router.dtos.ui.runtime import (
 __all__ = [
     "ActiveProfileDTO",
     "ClientRuntimeStatusDTO",
+    "DesiredStateWarning",
     "EngineInfo",
     "HeavyLoadResponse",
     "HeavyProfileResponse",

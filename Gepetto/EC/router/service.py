@@ -58,6 +58,7 @@ from .api import (
     clients_router,
     set_runtime_manager,
     set_ollama_config,
+    set_ollama_desired_state_store,
     set_profiles_registry_store,
     set_clients_registry_store,
     set_clients_mk_store,
@@ -75,6 +76,7 @@ _runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes co
 _health_prober = None
 _runtime_manager: Optional[RuntimeManager] = None
 _registry_store = None                      # RegistryStore (lifecycle managed)
+_ollama_desired_state_store = None          # BL-102: S2-owned desired-state accessor
 
 
 def get_config():
@@ -117,6 +119,14 @@ def get_runtime_manager() -> Optional[RuntimeManager]:
     return _runtime_manager
 
 
+def get_ollama_desired_state_store():
+    """Get the Ollama desired-state accessor (may be None before startup).
+
+    Set by lifespan(). /api/health reads it to gate lifecycle-managed probes.
+    """
+    return _ollama_desired_state_store
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler.
@@ -126,6 +136,7 @@ async def lifespan(app: FastAPI):
     Shutdown: stop Heavy profile, close Registry store.
     """
     global _runtime_manager, _runtimes_config, _registry_store
+    global _ollama_desired_state_store
 
     logger.info("Router service starting...")
 
@@ -177,6 +188,15 @@ async def lifespan(app: FastAPI):
 
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
+
+    # BL-102 AP-1: S2 is the sole writer of Ollama desired-state. Shares the
+    # RegistryStore connection (single connection per process).
+    from Gepetto.EC.registry.ollama_desired_state_store import (
+        OllamaDesiredStateStore,
+    )
+    _ollama_desired_state_store = OllamaDesiredStateStore(registry_store)
+    set_ollama_desired_state_store(_ollama_desired_state_store)
+
     set_profiles_registry_store(registry_store)
 
     # Clients endpoint reads RegistryStore (active profiles) + MKStore
@@ -269,7 +289,6 @@ def create_app() -> FastAPI:
             "config": {
                 "backends": len(config.backends),
                 "engines": len(config.engines),
-                "default_engine": config.runtime.default_engine,
             },
             "runtimes": {
                 "ollama_models": len(runtimes.runtimes.ollama.models),

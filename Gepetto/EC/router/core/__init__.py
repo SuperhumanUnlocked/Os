@@ -13,8 +13,7 @@ Owner: "Mirko Kubin"
 Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
-  Core routing logic for engine selection, health probing, and failover.
-  Implements behavioral rules for engine selection and error handling.
+  Core routing logic for health probing and runtime management.
   Spark transport: Agent2 HTTP (no SSH).
 DocID: "e5f67890abcdef1234567890a1b2c3d4"
 Visibility: "Visible"
@@ -23,14 +22,10 @@ DependsOn: []
 ---
 """
 
-from .engine import EngineSelector, EngineNotFoundError, BackendUnhealthyError
 from .health import HealthProbe, HealthProber
 from .runtime_manager import RuntimeManager
 
 __all__ = [
-    "EngineSelector",
-    "EngineNotFoundError",
-    "BackendUnhealthyError",
     "HealthProbe",
     "HealthProber",
     "RuntimeManager",

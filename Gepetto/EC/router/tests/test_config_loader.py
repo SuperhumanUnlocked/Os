@@ -48,7 +48,6 @@ engines:
 runtime:
   host: "127.0.0.1"
   port: 8000
-  default_engine: "test-engine"
   cors_origins: ["http://127.0.0.1:8100"]
   log_level: "info"
 """
@@ -73,9 +72,8 @@ def test_env_overrides_yaml_over_defaults(test_config_path, monkeypatch, clean_e
     config = load_config(test_config_path)
     
     assert config.runtime.port == 9999, "Env var must override YAML value"
-    
+
     assert config.runtime.host == "127.0.0.1"
-    assert config.runtime.default_engine == "test-engine"
 
 
 # JSON parsing: whitelisted keys only
@@ -121,7 +119,6 @@ def test_config_loads_from_yaml(test_config_path, clean_env):
     # runtime
     assert config.runtime.host == "127.0.0.1"
     assert config.runtime.port == 8000
-    assert config.runtime.default_engine == "test-engine"
 
 
 def test_config_raises_on_missing_file(clean_env):
@@ -159,7 +156,7 @@ backends:
     health_endpoint: "/api/tags"
     required: true
 
-  - id: windows-ollama
+  - id: other-ollama
     type: ollama
     base_url: "http://127.0.0.1:11434"
     health_endpoint: "/api/tags"
@@ -174,7 +171,6 @@ engines:
 runtime:
   host: "127.0.0.1"
   port: 8000
-  default_engine: "test-engine"
   cors_origins: ["http://127.0.0.1:8100"]
   log_level: "info"
 """
@@ -213,14 +209,14 @@ def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clea
 
 def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, clean_env):
     """
-    GEPETTO_SPARK_HOST must NOT affect windows-ollama (explicit ID match).
+    GEPETTO_SPARK_HOST must NOT affect non-spark backends (explicit ID match).
     """
     monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
-    
+
     config = load_config(spark_config_path)
-    
-    windows_backend = [b for b in config.backends if b.id == "windows-ollama"][0]
-    assert windows_backend.base_url == "http://127.0.0.1:11434"
+
+    other_backend = [b for b in config.backends if b.id == "other-ollama"][0]
+    assert other_backend.base_url == "http://127.0.0.1:11434"
 
 
 def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):

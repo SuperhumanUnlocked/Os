@@ -39,6 +39,12 @@ class BackendConfig(BaseModel):
     health_interval_sec: int = Field(default=30, description="Health probe interval")
     timeout_sec: int = Field(default=300, description="Request timeout")
     required: bool = Field(default=True, description="Required for healthy status (False = optional)")
+    # BL-102 AP-2: lifecycle-aware probe gating. Both absent => unmanaged
+    # backend, behavior unchanged. lifecycle='managed' + runtime_id ties the
+    # backend to a desired-state row (OllamaDesiredStateStore key) so the prober
+    # can skip probes when the operator deliberately stopped the runtime.
+    lifecycle: Optional[str] = Field(default=None, description="'managed' to enable desired-state probe gating; None = unmanaged")
+    runtime_id: Optional[str] = Field(default=None, description="Desired-state key for managed backends (e.g. 'ollama')")
 
 
 class EngineConfig(BaseModel):
@@ -51,7 +57,6 @@ class EngineConfig(BaseModel):
     enabled: bool = Field(default=True, description="Engine enabled status")
     max_context: Optional[int] = Field(default=None, description="Max context window")
     description: Optional[str] = Field(default=None, description="Engine description")
-    fallback_engine: Optional[str] = Field(default=None, description="Fallback engine ID")
     tags: List[str] = Field(default_factory=list, description="Tags for filtering")
     role: Optional[str] = Field(default=None, description="Role descriptor")
 
@@ -67,7 +72,6 @@ class RuntimeConfig(BaseModel):
     """Router service runtime settings."""
     host: str = Field(default="127.0.0.1", description="Host to bind to")
     port: int = Field(default=8000, description="Port to bind to")
-    default_engine: str = Field(..., description="Default engine ID")
     cors_origins: List[str] = Field(default_factory=list, description="Allowed CORS origins")
     log_level: str = Field(default="info", description="Logging level")
 

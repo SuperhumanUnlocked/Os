@@ -16,8 +16,7 @@
 | Endpoint | Method | Purpose | Response |
 |----------|--------|---------|----------|
 | `/api/models` | GET | List configured engines | `{"engines": [{"id", "display_name", "available", ...}]}` |
-| `/api/health` | GET | Service + backend health (cached) | `{"status": "starting|healthy|degraded|unhealthy", "backends": {...}}` |
-| `/api/chat` | POST | Chat completion (non-streaming) | `{"content", "model", "engine", "tokens"}` |
+| `/api/health` | GET | Service + backend health (cached) | `{"status": "starting|healthy|degraded|unhealthy|stopped", "backends": {...}}` |
 
 ### Heavy Slot Endpoints (`/api/heavy/*`)
 
@@ -83,9 +82,8 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 | Key | Purpose |
 |-----|---------|
-| `backends[]` | Backend definitions (id, base_url, health_endpoint, required) |
-| `engines[]` | Engine definitions (id, backend, model, fallback_engine) |
-| `runtime.default_engine` | Fallback when no engine specified |
+| `backends[]` | Backend definitions (id, base_url, health_endpoint, required, lifecycle, runtime_id) |
+| `engines[]` | Engine definitions (id, backend, model) |
 | `health.*` | cache_ttl_s, http_timeout_s, retry_backoff_s |
 
 ### Registry DB (Heavy + Ollama — primary source)
@@ -149,7 +147,7 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 Gepetto/EC/router/
 ├── service.py                          # FastAPI app, lifespan
 ├── api/
-│   ├── routes.py                       # /api/models, /api/health, /api/chat
+│   ├── routes.py                       # /api/models, /api/health
 │   ├── heavy.py                        # /api/heavy/* (6 endpoints)
 │   ├── ollama.py                       # /api/ollama/* (5 endpoints)
 │   └── models.py                       # Shared Pydantic models
@@ -163,9 +161,7 @@ Gepetto/EC/router/
 │   ├── router.yaml                     # Legacy engine config
 │   ├── loader.py, schema.py            # router.yaml loader + schema
 │   └── runtimes_loader.py, runtimes_schema.py  # Registry mapping + Pydantic
-├── adapters/
-│   └── ollama.py                       # Ollama API adapter
-└── tests/                              # 51+ tests (7 files)
+└── tests/
 ```
 
 ---
