@@ -161,7 +161,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 ## Current Status & Strategic Sequence
 
 **Active WP:** none (BL-102 merged 2026-07-08, v1.99.0).
-**Next:** **BL-089** (diagnostic absence-state enumization: explicit absence members — not-run / resolver-failed / not-applicable — instead of bare `None` on the governance-diagnostic fields; wire-form + semantics change; builds on BL-086's enums, merged 2026-07-04, dependency satisfied; Triangle-Pflicht likely YES; needs short IST + concept).
+**Next:** open — BL-089 dissolved 2026-07-09 after IST audit (premise phantom: approval fields never `None` in production; residual absence-taxonomy findings andocked at BL-001, IST archived to `Finished/BL-089_IST.md`). Candidates: BL-097 (refactor audit), BL-085, BL-084, BL-091.
 
 ### Last Completed (3)
 

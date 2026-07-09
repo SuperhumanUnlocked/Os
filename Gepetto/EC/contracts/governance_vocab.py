@@ -39,10 +39,12 @@ the rationale of each access decision. Plain ``Enum`` string-valued members:
   ``outcome``, confirmation/session ``status``); False-on-string-compare makes
   cross-axis contamination impossible and fails loud on a forgotten ``.value``.
 
-``None`` is NOT a member of any set: a field is legitimately ``None`` when the
-approval axis / resolver never ran (identity-only failure). ``ApprovalMode.NONE``
-(the literal ``"none"`` = "no approval logic applicable") is a distinct concept
-from Python ``None`` (field absent) -- do not conflate them (D3).
+``None`` is NOT a member of any set. ``ApprovalMode.NONE`` (the literal
+``"none"`` = "no approval logic applicable") is a distinct concept from Python
+``None`` (field absent) -- do not conflate them (D3). Live production emits
+``None`` only for ``requested_path_kind`` on identity-only failures (resolver
+never ran); the approval fields always carry an enum member -- identity-only
+denials set ``NONE``/``DENIED``, not ``None`` (BL-089 IST).
 """
 from __future__ import annotations
 

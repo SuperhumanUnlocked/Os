@@ -161,7 +161,11 @@ class AccessDecision:
                           (REJECTED is ConfirmationHub-only — set by the MCP
                           adapter after a poll resolves to a rejected request)
     Both None where the approval axis is not yet meaningful (identity-only
-    failures) — None is distinct from ApprovalMode.NONE.
+    failures) -- None is distinct from ApprovalMode.NONE. In practice
+    check_access never leaves them None: every return path (incl. identity-only
+    denials) sets NONE/DENIED enum members; only requested_path_kind is truly
+    None there (BL-089 IST). The Optional typing exists for partial
+    construction (tests, future producers), not a live production state.
     """
     status: DecisionStatus
     client_id: str
