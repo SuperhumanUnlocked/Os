@@ -170,15 +170,18 @@ class SQLiteResultStore:
         client_slot: str,
         correlation_id: str,
         payload_json: Optional[str],
+        kind: Optional[str] = None,
         now_utc: Optional[datetime] = None,
     ) -> None:
         """Mark the composite key completed with its payload (idempotent, LWW).
 
         On an existing (pending or completed) row: status=completed + payload,
-        kind/created_at/expires_at preserved. With NO prior row: fail-open (D8)
-        — the pending insert may have failed at send, so completion still
-        captures by inserting a completed row (kind unknown -> NULL, fresh
-        created_at/expires_at). payload_json is opaque to the store.
+        created_at preserved; kind is set when given (else the prior kind is
+        kept). With NO prior row: fail-open (D8) — the pending insert may have
+        failed at send, so completion still captures by inserting a completed
+        row with the given kind. expires_at is REFRESHED to now + TTL either way:
+        the TTL counts from result availability (matches the 1h "result expired"
+        UX). payload_json is opaque to the store.
         """
         now = now_utc if now_utc is not None else _utc_now()
         created = _iso(now)
@@ -188,10 +191,12 @@ class SQLiteResultStore:
                 "INSERT INTO execution_results "
                 "(client_slot, correlation_id, kind, status, payload_json, "
                 "created_at, expires_at) "
-                "VALUES (?, ?, NULL, 'completed', ?, ?, ?) "
+                "VALUES (?, ?, ?, 'completed', ?, ?, ?) "
                 "ON CONFLICT(client_slot, correlation_id) DO UPDATE SET "
-                "status='completed', payload_json=excluded.payload_json",
-                (client_slot, correlation_id, payload_json, created, expires),
+                "status='completed', payload_json=excluded.payload_json, "
+                "kind=COALESCE(excluded.kind, execution_results.kind), "
+                "expires_at=excluded.expires_at",
+                (client_slot, correlation_id, kind, payload_json, created, expires),
             )
 
     # ------------------------------------------------------------------

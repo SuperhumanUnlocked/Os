@@ -160,6 +160,29 @@ def test_expire_overdue_db_failure_does_not_raise(tmp_path, monkeypatch):
     assert store.expire_overdue(now_utc=T0) == []       # no exception propagates
 
 
+def test_complete_kind_pass_through_on_fail_open_insert(tmp_path):
+    """complete(kind=...) sets kind on the fail-open insert (AP-2 flag fixed)."""
+    store = _make_store(tmp_path)
+    store.complete("internal_2", "corr-1", '{"content": "x"}', kind="chat", now_utc=T0)
+
+    row = store.get("internal_2", "corr-1", now_utc=T0)
+    assert row is not None
+    assert row.status == "completed"
+    assert row.kind == "chat"
+
+
+def test_complete_refreshes_expires_at_from_availability(tmp_path):
+    """complete() refreshes expires_at = complete-instant + TTL (TTL from availability)."""
+    store = _make_store(tmp_path)
+    store.upsert_pending("internal_2", "corr-1", "worker", now_utc=T0)   # expires T0+1h
+    done_at = T0 + timedelta(minutes=40)
+    store.complete("internal_2", "corr-1", '{"final_answer": "hi"}', kind="worker", now_utc=done_at)
+
+    row = store.get("internal_2", "corr-1", now_utc=done_at)
+    assert row.expires_at == (done_at + timedelta(seconds=RESULT_TTL_SECONDS)).isoformat()
+    assert row.created_at == T0.isoformat()   # created_at still preserved from pending
+
+
 def test_utc_iso8601_round_trip(tmp_path):
     """created_at/expires_at round-trip as UTC ISO-8601 strings, tz-independent."""
     store = _make_store(tmp_path)
