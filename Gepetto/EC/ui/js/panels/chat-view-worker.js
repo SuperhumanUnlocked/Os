@@ -33,13 +33,14 @@ const ChatViewWorker = {
    * Rich rendering with tool call log, termination badge, worker telemetry.
    * @param {object} result - WorkerResult object
    */
-  handleWorkerResult(result, correlationId) {
+  handleWorkerResult(result, correlationId, kind) {
     // Content-type guardrail: always String (Gemini review)
     const content = String(result.final_answer || '(no answer)');
 
-    // Store in panel state — {role, content} + optional correlation_id (BL-103
-    // rehydrate dedupe key); telemetry stays display-only (History-Sanitization)
-    this.panel.addMessage('assistant', content, correlationId);
+    // Store {role, content} + correlation_id (BL-103 dedupe) + kind (BL-105
+    // reload-stable worker color; defaults 'worker'). Telemetry stays
+    // display-only (History-Sanitization).
+    this.panel.addMessage('assistant', content, correlationId, kind || 'worker');
 
     // Render worker-specific bubble (telemetry is display-only)
     this.appendWorkerResultBubble(result);
@@ -157,8 +158,10 @@ const ChatViewWorker = {
 
   /**
    * Show loading indicator with elapsed timer.
+   * @param {number} [startedAtMs] - epoch ms the run actually started; the
+   *   elapsed counter counts up from it. Omitted (live send) → now (BL-105).
    */
-  showWorkerLoading() {
+  showWorkerLoading(startedAtMs) {
     this.removeLoadingMessage();  // idempotent: never two indicator nodes / orphaned timers (BL-103 smoke F-A)
     const container = document.getElementById('chat-messages');
     if (!container) return;
@@ -170,7 +173,7 @@ const ChatViewWorker = {
     div.className = 'message assistant';
     div.id = 'chat-loading-message';
 
-    const startTime = Date.now();
+    const startTime = startedAtMs || Date.now();
     div.innerHTML = `
       <div class="loading worker-loading">
         <div class="spinner"></div>

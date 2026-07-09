@@ -260,6 +260,19 @@ class ChatView {
     );
   }
 
+  /**
+   * Parse the store's UTC ISO-8601 created_at to epoch ms (BL-105). The store
+   * writes an aware offset (…+00:00) which Date.parse reads as UTC; a bare/naive
+   * form (no Z or offset) is coerced to UTC by appending 'Z'. Returns null on
+   * absent/unparseable so the caller falls back to now.
+   */
+  _parseCreatedAtMs(iso) {
+    if (!iso || typeof iso !== 'string') return null;
+    const hasTz = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso);
+    const ms = Date.parse(hasTz ? iso : iso + 'Z');
+    return Number.isNaN(ms) ? null : ms;
+  }
+
   /** One poll cycle: GET, dispatch on status, reschedule while still pending. */
   async _rehydrateTick(correlationId, ts) {
     this._rehydrateTimer = null;
@@ -292,7 +305,9 @@ class ChatView {
 
     if (dto.status === 'pending') {
       if (!this._rehydrateIndicatorShown) {
-        this.showWorkerLoading();                          // reuse the F-6 indicator
+        // True elapsed from the server's created_at (BL-105); NaN/absent falls
+        // back to now inside showWorkerLoading (timer restarts at 0).
+        this.showWorkerLoading(this._parseCreatedAtMs(dto.created_at));
         this._rehydrateIndicatorShown = true;
       }
       this._scheduleRehydrateTick(correlationId, ts);
@@ -326,11 +341,11 @@ class ChatView {
     //   error       -> the live error system line (ephemeral, not persisted)
     //   else        -> chat bubble
     if (result.termination) {
-      this.handleWorkerResult(result, cid);
+      this.handleWorkerResult(result, cid, result.kind);
     } else if (result.error) {
       this.showSystemMessage(`❌ ${result.error}: Unknown error`);
     } else {
-      this.handleChatResponse(result, cid);
+      this.handleChatResponse(result, cid, result.kind);
     }
     this.panel.clearPending();
     this._rehydrateActive = false;
@@ -627,7 +642,7 @@ class ChatView {
    * Content always String() (Gemini guardrail).
    * @param {object} response - S2 chat response
    */
-  handleChatResponse(response, correlationId) {
+  handleChatResponse(response, correlationId, kind) {
     if (response.context_trimmed) {
       const dropped = response.messages_dropped || '?';
       this.showSystemMessage(`\u26A0\uFE0F Context trimmed \u2014 ${dropped} message${dropped !== 1 ? 's' : ''} dropped`);
@@ -636,9 +651,9 @@ class ChatView {
     const telemetry = this.formatTelemetry(response);
     // Content-type guardrail: always String (Gemini review)
     const content = String(response.content || response.final_answer || '(empty response)');
-    // Store {role, content} + optional correlation_id (rehydrate dedupe key);
-    // telemetry stays ephemeral (History-Sanitization).
-    this.panel.addMessage('assistant', content, correlationId);
+    // Store {role, content} + correlation_id (dedupe) + kind (BL-105; defaults
+    // 'chat', no render class mapped). Telemetry stays ephemeral.
+    this.panel.addMessage('assistant', content, correlationId, kind || 'chat');
     this.appendMessageBubble('assistant', content, { telemetry });
   }
 

@@ -212,6 +212,9 @@ async def test_get_pending(capture):
     capture.upsert_pending("internal_2", "corr-p")
     dto = await execute_result_status("corr-p", client_slot="internal_2")
     assert dto.status == "pending" and dto.result is None
+    # BL-105: created_at is echoed top-level while pending (result is null then)
+    # so the UI can render true elapsed on a rehydrated worker indicator.
+    assert isinstance(dto.created_at, str) and dto.created_at
 
 
 async def test_get_completed_with_payload(capture):
@@ -219,6 +222,7 @@ async def test_get_completed_with_payload(capture):
     dto = await execute_result_status("corr-c", client_slot="internal_2")
     assert dto.status == "completed"
     assert dto.result == {"content": "hi", "kind": "chat"}
+    assert isinstance(dto.created_at, str) and dto.created_at   # BL-105: present when completed
 
 
 async def test_get_expired(capture):
@@ -234,4 +238,5 @@ async def test_get_unknown_absent_and_foreign_are_byte_identical(capture):
     foreign = await execute_result_status("corr-real", client_slot="internal_9")
     assert absent.status == "unknown" and absent.result is None
     assert foreign.status == "unknown" and foreign.result is None
+    assert absent.created_at is None                     # BL-105: no row -> no created_at
     assert absent.model_dump() == foreign.model_dump()   # anti-IDOR: indistinguishable

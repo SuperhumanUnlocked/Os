@@ -659,8 +659,10 @@ async def execute_result_status(
 
     if row is None:
         return ExecuteResultStatusDTO(status="unknown", result=None)
+    # created_at is echoed whenever a row exists (BL-105: needed while pending so
+    # the UI can render true elapsed; harmless on completed/expired).
     if row.is_expired:
-        return ExecuteResultStatusDTO(status="expired", result=None)
+        return ExecuteResultStatusDTO(status="expired", result=None, created_at=row.created_at)
     if row.status == "completed":
         result = None
         if row.payload_json:
@@ -668,8 +670,10 @@ async def execute_result_status(
                 result = json.loads(row.payload_json)
             except Exception:
                 result = None
-        return ExecuteResultStatusDTO(status="completed", result=result)
-    return ExecuteResultStatusDTO(status="pending", result=None)
+        return ExecuteResultStatusDTO(
+            status="completed", result=result, created_at=row.created_at,
+        )
+    return ExecuteResultStatusDTO(status="pending", result=None, created_at=row.created_at)
 
 
 @app.get("/api/worker/models", response_model=list[WorkerModelDTO])

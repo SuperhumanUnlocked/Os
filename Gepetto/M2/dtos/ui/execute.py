@@ -221,3 +221,7 @@ class ExecuteResultStatusDTO(BaseModel):
 
     status: Literal["pending", "completed", "expired", "unknown"]
     result: Optional[dict[str, Any]] = None
+    # Row creation time (UTC ISO-8601), top-level so it is available while
+    # `pending` (result is null then). Lets the UI show true elapsed on a
+    # rehydrated worker indicator (BL-105). None when there is no row (unknown).
+    created_at: Optional[str] = None

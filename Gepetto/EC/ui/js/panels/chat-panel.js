@@ -144,11 +144,13 @@ class ChatPanel {
    * @param {string} role - 'user' | 'assistant'
    * @param {string} content - Message content (always String)
    */
-  addMessage(role, content, correlationId) {
-    // History-Sanitization: only role + content (+ optional correlation_id, an
-    // opaque dedupe key for BL-103 rehydrate — never rendered, never sent to S5).
+  addMessage(role, content, correlationId, kind) {
+    // History-Sanitization: only role + content (+ optional correlation_id, the
+    // BL-103 rehydrate dedupe key, and optional kind, the BL-105 reload-stable
+    // render class). Both are opaque — never sent to S5.
     const msg = { role: String(role), content: String(content) };
     if (correlationId) msg.correlation_id = String(correlationId);
+    if (kind) msg.kind = String(kind);
     this.state.messages.push(msg);
     this.saveState();
   }
@@ -222,6 +224,7 @@ class ChatPanel {
         .map(m => {
           const out = { role: String(m.role), content: String(m.content) };
           if (m.correlation_id) out.correlation_id = String(m.correlation_id);
+          if (m.kind) out.kind = String(m.kind);   // BL-105 reload-stable render class
           return out;
         });
 
