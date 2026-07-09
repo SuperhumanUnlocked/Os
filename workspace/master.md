@@ -160,8 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-102 merged 2026-07-08, v1.99.0).
-**Next:** open — BL-089 dissolved 2026-07-09 after IST audit (premise phantom: approval fields never `None` in production; residual absence-taxonomy findings andocked at BL-001, IST archived to `Finished/BL-089_IST.md`). Candidates: BL-097 (refactor audit), BL-085, BL-084, BL-091.
+**Active WP:** **BL-073** (RuntimeStatusStore — backend-derived UI runtime control; concept v3 Triangle-approved 2026-07-09: `workspace/BL-073_Concept_RuntimeStatusStore.md`; branch `feature/bl-073`; AP-1 in execution).
+**Next:** — (decided at BL-073 close; BL-089 dissolved 2026-07-09, residual findings andocked at BL-001).
 
 ### Last Completed (3)
 
