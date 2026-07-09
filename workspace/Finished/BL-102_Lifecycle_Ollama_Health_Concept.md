@@ -1,5 +1,6 @@
 # BL-102 — Lifecycle-aware Ollama Health + Legacy Chat-Path Retirement
 **Concept v1.0 (APPROVED — Triangle: ChatGPT approved v0.2 w/ wire-shape clarification, integrated; Gemini approved round 1 [round-2 relay was stale v0.1 text, no delta objection possible — D1 only tightened]. 4b/4c adjustments folded in.)**
+**EXECUTED 2026-07-08 — AP-1..4 committed, live smoke PASSED (5/5 incl. restart persistence), merged v1.99.0. Final baseline 2786 collected (2783 passed + 3 skipped). Execution deltas: §3/§8 addenda.**
 Date: 2026-07-08 · Author: Claude (Architect) · Baseline: 2795 tests green · master @ v1.98.0
 
 ---
@@ -33,6 +34,8 @@ Gepetto OS: distributed AI system. S2 = Router (FastAPI, port 8000), M² = gover
 **windows-ollama backend (`router.yaml:15`):** no engine maps to it → never selectable; probed every stale cycle → WARNING noise + degraded downgrade; consumers besides aggregation: test mocks only (`test_engine.py:132,143,166`, `test_config_loader.py:162,216,222`). Observes nothing routable.
 
 **Retirement blast radius (verified):** tests: `test_chat_integration.py` (6) + `test_engine.py` (8) = 14 → 2795−14=2781 before additions. Orphaned on retire: `ChatRequest`/`ChatResponse`/`Message` (`models.py:50,64,44`, no other consumer); `probe_backend` (`health.py:182`, already DEPRECATED, sole prod caller `engine.py:128`); config keys `fallback_engine` (`schema.py:54`) and `default_engine` (`schema.py:70`; cosmetic echo `service.py:272`). Still needed by prober/`/api/models`: backend `base_url`/`health_endpoint`/`required`, `health:` block, `engines[]` minus `fallback_engine`. Doc surfaces: `EC/router/FACT_SHEET.md:20,152`, `EC/caddy/README.md:65`, `api/__init__.py:17`, header/docstrings `models.py:17,51,65`, `routes.py:17`. Caddyfile: generic `/router/*` strip only, no chat rule.
+
+**Execution addendum (blast radius undercounted — house pattern confirmed):** +8 legacy `test_health.py` tests were coupled to `probe_backend` (5 deleted, 3 rewritten against `refresh_backend_health` to preserve unique `_do_probe` timeout/4xx/5xx coverage); +2 `test_config_loader.py` asserts died with `default_engine`; AP-4 cascade removed the then-orphaned `adapters/` package (`OllamaAdapter`), `force_unhealthy` (sole callers/pins died with it), and its 8 tests. Net arithmetic: 2795 → +8 (AP-1) → +10 (AP-2) → −19 (AP-3) → −8 (AP-4) = **2786 collected**. The dead `RouterClient.chat()` (`router-client.js`) was deleted inline in AP-3 (Toter Code sofort), not allowlisted.
 
 **`test_ollama_lifecycle.py`:** pins start/stop as pure proxies (module docstring `:30`) — those assertions flip when the desired-state write lands. No probe-related test in that file.
 
@@ -96,12 +99,13 @@ Full suite (Golden Path §3, admin PowerShell) green = commit gate for every AP.
 
 ## 8. Testing
 - Baseline arithmetic: 2795 → −14 (AP-3) +N additive (AP-1/2); final number recorded at AP-5.
-- **Live smoke (merge gate):** (1) stop Ollama via UI → `/api/health` benign (`stopped` backend, aggregate healthy), zero ERROR across ≥2 poll cycles; (2) crash-sim while desired=running (kill Ollama on Spark without UI stop) → unhealthy + ERROR restored; (3) UI start → healthy again; (4) chat lamp behavior unchanged throughout; (5) **restart smoke:** restart Workbench/S2 while `desired=stopped` is persisted → `/api/health` stays benign, zero ERROR (proves persistence over process lifetime — the core argument against in-memory).
+- **Live smoke (merge gate) — PASSED 2026-07-08, 5/5:** (0) precondition: `migrate up --db registry` on the live machine first — preflight blocks boot on `schema_drift` otherwise (encountered + resolved; this step is part of the merge ritual for any BL carrying a registry migration); (1) stop Ollama via UI → `/api/health` aggregate `stopped` + `spark-ollama: "stopped"` (single-required-backend case; the v1.0 phrasing 'aggregate healthy' assumed ≥2 required backends — corrected), zero ERROR across ≥2 poll cycles; (2) crash-sim while desired=running (systemctl stop on Spark) → unhealthy + ERROR restored; (3) UI start → healthy again; (4) chat lamp unchanged (lifecycle-aware path locked chat correctly while daemon down); (5) restart smoke: Workbench restart with persisted `desired=stopped` → still `stopped`, zero ERROR.
 
 ## 9. Deferred (deliberate, no backlog entries unless pulled)
 - Chat-lane fail-fast at desired=stopped (502 today is honest; lamp warns — revisit only on operator pain).
 - `Spark/tools/benchmark_engines.py`: broken since 2025-12 (400s), will hit 404 after AP-3 — no functional regression. No backlog entry; **andock at the next Spark/tools housekeeping touch.**
 - Generalizing desired-state to other runtimes (single-row table generalizes trivially if needed).
+- Health staleness without an `/api/health` poller: no background loop exists (pre-existing IST, not BL-102); observed live — the cache freezes on the last value when the active UI view doesn't poll `/api/health`. Revisit only on operator pain.
 
 ## 10. Handoff (cold-start contract)
 Decided (don't reopen): §5 Closed list + T1/T2 (Triangle unanimous; D1 adjustment + wire shape integrated; 4b/4c passed with adjustments folded in). Frozen (don't re-scan): §3 IST. Open: none. Next: persist this version → AP-0 (branch) → AP-1 work order. Baseline 2795. Reference: this doc; `workspace/BacklogMaster.md` BL-102 card (stale on `required` flag — this doc supersedes); cross-link BL-087/ClientLauncher (start/stop + health-poll UI live there).
