@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.0.0
+**Version:** v2.1.0
 **Date:** 2026-07-09
 **Maintainer:** Mirko Kubin
 
@@ -160,16 +160,17 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-073 merged 2026-07-09, v2.0.0).
-**Next:** open — candidates: BL-103 (reload-survivable chat execution, spawned from BL-073, needs IST + concept + Triangle), BL-097 (refactor audit), BL-085 (Bootstrapper), BL-084 (move/rename).
+**Active WP:** none (BL-103 + BL-104 merged 2026-07-09, v2.1.0).
+**Next:** open — candidates: BL-097 (refactor audit), BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity Discipline — unparked: first productive consumer + documented client-asserted-slot deviation).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-103 + BL-104 | 2026-07-09 | Reload-survivable chat execution (capture + rehydrate, deliberately NOT cancellation). BL-104 as prereq AP-0.5: M2 event loop unblocked — S5 worker hop via `asyncio.to_thread` (was blocking `httpx.post` up to 900s; per-call client = thread-safe by construction). Correlation: UI UUIDv4 now in execute **body** (first shared UI↔server key; header path coexists — BL-063 andock placed, incl. identity finding: M2 UI rail has NO server-side slot resolution → `ExecuteRequest.client_slot` client-asserted + GET param, Workbench-only fence, concept §4.5; BL-063 scope expanded to "Correlation & Caller-Identity"). Result store: `execution_results` in access.db (physical substrate) / M2-Flow-owned (semantic), composite PK `(client_slot, correlation_id)`, pending→completed upsert, TTL 1h from completion, UTC ISO-8601, fail-open capture (D8) behind a readiness gate (no-op until migration 005; preflight blocks schema drift anyway). Hooks on ALL terminals incl. 5xx + exception wrapper, capture-before-return; `GET /ui/execute/result/{cid}?client_slot=` 4-status, `unknown` collapses absent/foreign (anti-probing, D9). UI: slot-keyed pending map, activate-rehydrate poll (2s, 5-min cap, ts zombie guard, single-flight, deactivate-abort), dedupe via optional `correlation_id` on persisted messages, system lines session-only. Live smoke a/b/d/e/f green (b via runtime-stop path; smoke finding F-A fixed: `showWorkerLoading` idempotent — kills zombie indicator on re-activate); c/g test-covered. Known Degradation: rehydrated/reloaded turns render content-only (pre-existing, §4.3). Baseline 2786 → **2812**. Deploy: `migrate up --db access` required. Concept: `Finished/BL-103_Concept_ReloadSurvivableExecution.md`. |
 | BL-073 | 2026-07-09 | RuntimeStatusStore (`EC/ui/js/services/runtime-status-store.js`, ServiceHub singleton): owns UI runtime-status snapshot + refresh lifecycle + `gepetto.rtl.*` preference bundle; backend/registry stay authoritative. Non-blocking bootstrap hydrate (profiles + heavy/ollama status + per-slot registry cross-check, merge priority, `RECOVERY_RUNNING` conflict state), single 2s poll (`pollGeneration` race guard), store-driven selector lock, reconcile safety net, D4 `UNKNOWN_RUNNING_PROFILE`/`UNKNOWN_STATUS_STALE` replace the silent force-OFF; panels pure consumers (ChatView cross-panel reads + bl-071 tactical fixes retired; `patchProfile` full reflection). Deliberately revises the UI invariant "NO state store beyond panels". Smoke PASS a/i/g/h + F-3; F-1/1b/2/4/7 fixed on branch; **b/c/d/e/f operator-skipped — orphan-stop after S2 restart UNVERIFIED** (concept §9). Spawned BL-103 (reload-survivable execution). Baseline 2786 unchanged. Concept: `Finished/BL-073_Concept_RuntimeStatusStore.md`. |
 | BL-102 | 2026-07-08 | Lifecycle-aware Ollama health + legacy chat retirement. Operator desired-state persisted (`runtime_desired_state` in registry.db; S2-owned, EC/Operational; masking-proof asymmetric write ordering — every failure degrades to noise, never masking; NOT in curated baseline, transient intent). Probe gate skips deliberately-stopped managed backends (`lifecycle: managed` + `runtime_id` in `router.yaml`; benign `stopped` status; aggregate `stopped` iff all required stopped); stop-gap reverted (`required: true` — crashed should-be-up Ollama errors again). Retired in the same arc: `POST /api/chat`, `EngineSelector`, `probe_backend`, Chat DTOs, `fallback/default_engine`, `windows-ollama`, dead `RouterClient.chat()`, orphaned `OllamaAdapter`/`force_unhealthy` cascade. Live smoke 5/5 incl. restart persistence; live deploy requires `migrate up --db registry` (preflight blocks on schema_drift). Baseline 2795 → **2786** (+18 additive, −27 retired). |
-| BL-099 | 2026-07-08 | Edit-on-absent delete-intent bypass fixed (Option C, Triangle 2 rounds): any write-family execution carrying `target_pre_hash` fails typed on an absent target (`failure_class=integrity`, `reason_code=target_gone`, reason prefix `target_gone:`) instead of silently recreating stale content — guard in `write_executor.py` P1, before any mutate; `pre_hash=None` upsert (write-new/auto) unchanged. Bounded integrity retry accepted as harmless (retry re-materializes → `file_not_found`, cannot write — test-pinned). Prefix asserted at executor + MCP projection + hub e2e (D4 test flipped — it had pinned the old recreate as the parked BL-095-§7 finding). Router/DTO/worker taxonomy untouched. First-class drift taxonomy + approval-time warning deferred in concept §9, deliberately without backlog entries. Baseline 2791 → **2795**. |
+
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -476,7 +477,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2786 Tests grün** (2783 passed + 3 skipped auf Standard-Umgebung; Stand BL-102 Close, 2026-07-08) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (BL-102: +18 additive, −27 Legacy-Retirement). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2812 Tests grün** (2809 passed + 3 skipped auf Standard-Umgebung; Stand BL-103 Close, 2026-07-09) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (BL-103/104: +26 additiv). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog

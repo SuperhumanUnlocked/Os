@@ -35,6 +35,10 @@ DependsOn: []
 
 const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 const CHAT_MAX_MESSAGES = 200;
+// Slot-keyed in-flight execution map for reload-survivable chat (BL-103 AP-4):
+// { [slot]: { correlation_id, ts } }. Written before the execute fetch, cleared
+// after the assistant message is persisted (or on rehydrate resolution).
+const CHAT_PENDING_KEY = 'gepetto.chat.pending';
 
 class ChatPanel {
   /**
@@ -140,13 +144,57 @@ class ChatPanel {
    * @param {string} role - 'user' | 'assistant'
    * @param {string} content - Message content (always String)
    */
-  addMessage(role, content) {
-    // History-Sanitization: only role + content, no UI artifacts
-    this.state.messages.push({
-      role: String(role),
-      content: String(content)
-    });
+  addMessage(role, content, correlationId) {
+    // History-Sanitization: only role + content (+ optional correlation_id, an
+    // opaque dedupe key for BL-103 rehydrate — never rendered, never sent to S5).
+    const msg = { role: String(role), content: String(content) };
+    if (correlationId) msg.correlation_id = String(correlationId);
+    this.state.messages.push(msg);
     this.saveState();
+  }
+
+  /** True if any stored message carries this correlation_id (rehydrate dedupe). */
+  hasMessageWithCorrelation(correlationId) {
+    if (!correlationId) return false;
+    return (this.state.messages || []).some(m => m.correlation_id === correlationId);
+  }
+
+  // --- Pending-execution map (slot-keyed, BL-103 AP-4) ---
+
+  _readPendingMap() {
+    try {
+      return JSON.parse(localStorage.getItem(CHAT_PENDING_KEY)) || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  _writePendingMap(map) {
+    try {
+      localStorage.setItem(CHAT_PENDING_KEY, JSON.stringify(map));
+    } catch (e) { /* best-effort */ }
+  }
+
+  /** Record an in-flight execution for THIS slot (preserves other slots' entries). */
+  setPending(correlationId, ts) {
+    const map = this._readPendingMap();
+    map[this.slotId] = { correlation_id: String(correlationId), ts: ts };
+    this._writePendingMap(map);
+  }
+
+  /** In-flight entry for THIS slot, or null. */
+  getPending() {
+    const entry = this._readPendingMap()[this.slotId];
+    return (entry && entry.correlation_id) ? entry : null;
+  }
+
+  /** Clear THIS slot's in-flight entry (leaves other slots untouched). */
+  clearPending() {
+    const map = this._readPendingMap();
+    if (this.slotId in map) {
+      delete map[this.slotId];
+      this._writePendingMap(map);
+    }
   }
 
   /**
@@ -167,10 +215,15 @@ class ChatPanel {
       if (!raw) return;
 
       const data = JSON.parse(raw);
-      // Re-sanitize on load: only keep {role, content}
+      // Re-sanitize on load: keep {role, content} + the optional correlation_id
+      // (dedupe key for BL-103 rehydrate; old entries without it stay valid).
       this.state.messages = (data.messages || [])
         .filter(m => m && m.role && m.content)
-        .map(m => ({ role: String(m.role), content: String(m.content) }));
+        .map(m => {
+          const out = { role: String(m.role), content: String(m.content) };
+          if (m.correlation_id) out.correlation_id = String(m.correlation_id);
+          return out;
+        });
 
       if (this.state.messages.length > CHAT_MAX_MESSAGES) {
         this.state.messages = this.state.messages.slice(-CHAT_MAX_MESSAGES);

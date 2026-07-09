@@ -32,6 +32,7 @@ from Gepetto.M2.dtos.ui.execute import (
     ExecuteChatResultDTO,
     ExecuteErrorDTO,
     ExecuteResponse,
+    ExecuteResultStatusDTO,
     ExecuteWorkerResultDTO,
     WorkerDiagnosticsDTO,
 )
@@ -43,5 +44,6 @@ __all__ = [
     "ExecuteWorkerResultDTO",
     "ExecuteChatResultDTO",
     "ExecuteErrorDTO",
+    "ExecuteResultStatusDTO",
     "WorkerDiagnosticsDTO",
 ]

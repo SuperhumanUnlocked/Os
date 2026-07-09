@@ -47,8 +47,10 @@ Invariants:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import sqlite3
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -78,11 +80,13 @@ from Gepetto.M2.dtos.ui import (
     ExecuteChatResultDTO,
     ExecuteErrorDTO,
     ExecuteResponse,
+    ExecuteResultStatusDTO,
     ExecuteWorkerResultDTO,
     UnifiedProfileDTO,
     WorkerModelDTO,
 )
 from Gepetto.M2.dtos.ui.execute import transport_error_status
+from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 
 logging.basicConfig(
     level=logging.INFO,
@@ -230,6 +234,88 @@ def _get_fresh_store() -> "RegistryStore | None":
 
 
 # ============================================================================
+# Execution result capture (BL-103 AP-3) — reload-survivable rehydrate.
+# Every store touch is fail-open (D8): capture must NEVER block, delay, or
+# alter the /execute response. Physical DB = access.db (shared with S1 via WAL).
+# ============================================================================
+
+# access.db is code-relative to the file_service package (same deployment;
+# mirrors RegistryStore's _DEFAULT_DB_PATH pattern). Persistence bootstrap owns
+# its WAL mode + migration 005 (the execution_results table).
+_ACCESS_DB_PATH = Path(__file__).parent.parent / "EC" / "file_service" / "data" / "access.db"
+
+# Render subset persisted for rehydrate (concept §4.3): identity + answer/content
+# + model + error only. Diagnostics, think_blocks, and tokens are NEVER stored.
+_CAPTURE_KEYS = (
+    "kind", "correlation_id", "termination",
+    "final_answer", "content", "model_id", "model", "error",
+)
+
+
+# Cache: is the execution_results table (migration 005) provisioned? None until
+# first checked. Capture is disabled (returns None) until it is, so an unmigrated
+# or absent access.db cleanly no-ops instead of fail-open-logging every request.
+_RESULT_CAPTURE_READY: "bool | None" = None
+
+
+def _get_result_store() -> "SQLiteResultStore | None":
+    """Fresh result store over access.db, or None when capture is not provisioned.
+
+    None when the DB file is absent OR migration 005 (execution_results) has not
+    been applied — capture then cleanly no-ops (a dev DB, or a workbench predating
+    the table). Production applies 005 at deploy. Readiness is cached; the capture
+    tests patch this function to a tmp store, bypassing the check.
+    """
+    global _RESULT_CAPTURE_READY
+    if not _ACCESS_DB_PATH.exists():
+        return None
+    if _RESULT_CAPTURE_READY is None:
+        try:
+            with sqlite3.connect(_ACCESS_DB_PATH, timeout=5.0) as conn:
+                _RESULT_CAPTURE_READY = conn.execute(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type='table' AND name='execution_results'"
+                ).fetchone() is not None
+        except Exception:
+            _RESULT_CAPTURE_READY = False
+    return SQLiteResultStore(_ACCESS_DB_PATH) if _RESULT_CAPTURE_READY else None
+
+
+def _capture_payload(dto) -> str:
+    """Render-subset JSON for a worker/chat/error DTO — diagnostics/tokens dropped."""
+    data = dto.model_dump() if hasattr(dto, "model_dump") else dict(dto)
+    subset = {k: data[k] for k in _CAPTURE_KEYS if k in data}
+    return json.dumps(subset, ensure_ascii=False)
+
+
+def _safe_arm_pending(store, client_slot: str, correlation_id: str) -> None:
+    """Receipt hook: arm the pending row + opportunistic TTL sweep. Fail-open (D8)."""
+    if store is None:
+        return
+    try:
+        store.upsert_pending(client_slot, correlation_id)
+        store.expire_overdue()
+    except Exception:
+        logger.error(
+            "execution-result arm-pending failed (non-fatal) slot=%s corr=%s",
+            client_slot, correlation_id, exc_info=True,
+        )
+
+
+def _safe_capture(store, client_slot: str, correlation_id: str, dto, kind) -> None:
+    """Completion hook: capture the render subset. Fail-open (D8) — never propagates."""
+    if store is None:
+        return
+    try:
+        store.complete(client_slot, correlation_id, _capture_payload(dto), kind=kind)
+    except Exception:
+        logger.error(
+            "execution-result capture failed (non-fatal) slot=%s corr=%s kind=%s",
+            client_slot, correlation_id, kind, exc_info=True,
+        )
+
+
+# ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
 
@@ -246,6 +332,7 @@ class ExecuteRequest(BaseModel):
     runtime: str                    # "ollama" | "vllm" | "trt" | "tensorrt" | "sglang"
     model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-NVFP4" or "qwen2.5:32b"
     correlation_id: str = ""
+    client_slot: str = ""           # UI ChatPanel slot; client-asserted result-store key (BL-103 AP-3)
     max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
     messages: list[dict] | None = None  # Conversation history for S2 chat (NOT forwarded to S5)
 
@@ -359,160 +446,230 @@ async def execute(req: ExecuteRequest):
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
+    client_slot = req.client_slot  # client-asserted result-store key (BL-103 AP-3)
 
-    # --- Ollama: pass-through, no DB, no governance ---
-    if req.runtime == "ollama":
-        if not req.model_id:
-            return JSONResponse(
-                status_code=400,
-                content=ExecuteErrorDTO(
+    # Receipt hook: arm the pending row + opportunistic TTL sweep (fail-open, D8).
+    result_store = _get_result_store()
+    _safe_arm_pending(result_store, client_slot, correlation_id)
+
+    # All capture hooks are fail-open (never block/alter the response). The outer
+    # try mirrors an unhandled exception into a captured error result, then
+    # re-raises so the response contract stays byte-identical.
+    try:
+        # --- Ollama: pass-through, no DB, no governance ---
+        if req.runtime == "ollama":
+            if not req.model_id:
+                err = ExecuteErrorDTO(
                     error="missing_model_id",
                     reason="Ollama execution requires model_id",
                     correlation_id=correlation_id,
-                ).model_dump(),
+                )
+                _safe_capture(result_store, client_slot, correlation_id, err, "chat")
+                return JSONResponse(status_code=400, content=err.model_dump())
+            logger.info(
+                "POST /execute (ollama pass-through) — model=%s corr=%s msg=%s",
+                req.model_id, correlation_id, req.message[:80],
             )
-        logger.info(
-            "POST /execute (ollama pass-through) — model=%s corr=%s msg=%s",
-            req.model_id, correlation_id, req.message[:80],
-        )
-        result = await forward_to_s2_ollama(
-            s2_base_url=app.state.s2_base_url,
-            message=req.message,
-            model_id=req.model_id,
-            correlation_id=correlation_id,
-            max_tokens=req.max_tokens,
-            messages=req.messages,
-        )
-        normalized = normalize_s2_response(result, "ollama", correlation_id)
-        if "error_category" in normalized:
-            err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
-            return JSONResponse(
-                status_code=transport_error_status(normalized.get("error_category")),
-                content=err.model_dump(),
+            result = await forward_to_s2_ollama(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                model_id=req.model_id,
+                correlation_id=correlation_id,
+                max_tokens=req.max_tokens,
+                messages=req.messages,
             )
-        return ExecuteChatResultDTO.from_normalized(normalized)
+            normalized = normalize_s2_response(result, "ollama", correlation_id)
+            if "error_category" in normalized:
+                err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
+                _safe_capture(result_store, client_slot, correlation_id, err, "chat")
+                return JSONResponse(
+                    status_code=transport_error_status(normalized.get("error_category")),
+                    content=err.model_dump(),
+                )
+            dto = ExecuteChatResultDTO.from_normalized(normalized)
+            _safe_capture(result_store, client_slot, correlation_id, dto, "chat")
+            return dto
 
-    # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
-    # Registry access: fresh connection per request (WAL snapshot)
-    store = _get_fresh_store()
-    if store is None:
-        return JSONResponse(
-            status_code=503,
-            content=ExecuteErrorDTO(
+        # --- Heavy (vllm/trt/sglang): DB lookup + governance ---
+        # Registry access: fresh connection per request (WAL snapshot)
+        store = _get_fresh_store()
+        if store is None:
+            err = ExecuteErrorDTO(
                 error="registry_unavailable",
                 reason="Registry DB not available",
                 correlation_id=correlation_id,
-            ).model_dump(),
-        )
+            )
+            _safe_capture(result_store, client_slot, correlation_id, err, None)
+            return JSONResponse(status_code=503, content=err.model_dump())
 
-    with store:
-        # UI always passes model_id; routing on req.runtime+model_id pair.
-        if not req.model_id:
-            return JSONResponse(
-                status_code=400,
-                content=ExecuteErrorDTO(
+        with store:
+            # UI always passes model_id; routing on req.runtime+model_id pair.
+            if not req.model_id:
+                err = ExecuteErrorDTO(
                     error="missing_model_id",
                     reason=f"runtime '{req.runtime}' execution requires model_id",
                     correlation_id=correlation_id,
-                ).model_dump(),
-            )
+                )
+                _safe_capture(result_store, client_slot, correlation_id, err, None)
+                return JSONResponse(status_code=400, content=err.model_dump())
 
-        # Sort: running-first, then runtime priority, then runtime_profile_id.
-        _runtime_priority = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
-        instances = sorted(
-            store.list_instances_for_model(req.model_id),
-            key=lambda i: (
-                0 if i.runtime_status == "running" else 1,
-                _runtime_priority.get(i.runtime, 99),
-                i.runtime_profile_id,
-            ),
-        )
-        if not instances:
-            return JSONResponse(
-                status_code=404,
-                content=ExecuteErrorDTO(
+            # Sort: running-first, then runtime priority, then runtime_profile_id.
+            _runtime_priority = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
+            instances = sorted(
+                store.list_instances_for_model(req.model_id),
+                key=lambda i: (
+                    0 if i.runtime_status == "running" else 1,
+                    _runtime_priority.get(i.runtime, 99),
+                    i.runtime_profile_id,
+                ),
+            )
+            if not instances:
+                err = ExecuteErrorDTO(
                     error="model_not_found",
                     reason=f"No instance found for model_id '{req.model_id}'",
                     correlation_id=correlation_id,
-                ).model_dump(),
+                )
+                _safe_capture(result_store, client_slot, correlation_id, err, None)
+                return JSONResponse(status_code=404, content=err.model_dump())
+            instance = instances[0]
+
+            logger.info(
+                "POST /execute — model=%s runtime=%s corr=%s msg=%s",
+                instance.model_id, instance.runtime, correlation_id, req.message[:80],
             )
-        instance = instances[0]
 
-        logger.info(
-            "POST /execute — model=%s runtime=%s corr=%s msg=%s",
-            instance.model_id, instance.runtime, correlation_id, req.message[:80],
-        )
+            s5_online = await check_s5_available(app.state.s5_base_url)
+            decision = decide_route(
+                s0_instance=instance,
+                worker_policy=app.state.worker_policy,
+                s5_online=s5_online,
+            )
 
-        s5_online = await check_s5_available(app.state.s5_base_url)
-        decision = decide_route(
-            s0_instance=instance,
-            worker_policy=app.state.worker_policy,
-            s5_online=s5_online,
-        )
+            # Prepare S5 data (store still needed to resolve LLM endpoint)
+            llm_endpoint = None
+            if decision.target == "s5":
+                # UI max_tokens override, capped at context_limit
+                if req.max_tokens and decision.bundle:
+                    gov_context = decision.bundle["profile"].get("context_limit", 32768)
+                    decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
+                llm_endpoint = _resolve_llm_endpoint(store)
+                if llm_endpoint:
+                    logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
 
-        # Prepare S5 data (store still needed to resolve LLM endpoint)
-        llm_endpoint = None
+        # --- Step 5: Forward (store closed, only HTTP calls from here) ---
         if decision.target == "s5":
-            # UI max_tokens override, capped at context_limit
-            if req.max_tokens and decision.bundle:
-                gov_context = decision.bundle["profile"].get("context_limit", 32768)
-                decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
-            llm_endpoint = _resolve_llm_endpoint(store)
-            if llm_endpoint:
-                logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)
-
-    # --- Step 5: Forward (store closed, only HTTP calls from here) ---
-    if decision.target == "s5":
-        result = forward_to_s5(
-            s5_base_url=app.state.s5_base_url,
-            task=req.message,
-            model_id=instance.model_id,
-            correlation_id=correlation_id,
-            bundle=decision.bundle,
-            worker_instructions=getattr(app.state, "worker_instructions", None),
-            llm_endpoint=llm_endpoint,
-        )
-        # Transport errors are marked by `error_category` (set only by the
-        # forward_* helpers). A WorkerResult ALWAYS carries its own `error`
-        # field (None on success, a diagnostic string on safety-abort), so
-        # testing for the "error" key would misroute every worker result to 5xx.
-        if "error_category" in result:
-            err = ExecuteErrorDTO.from_transport(result, correlation_id)
-            return JSONResponse(
-                status_code=transport_error_status(result.get("error_category")),
-                content=err.model_dump(),
+            # forward_to_s5 blocks (sync httpx up to S5_RUN_TIMEOUT); off-thread it so
+            # a worker run never freezes the M2 event loop for other requests.
+            result = await asyncio.to_thread(
+                forward_to_s5,
+                s5_base_url=app.state.s5_base_url,
+                task=req.message,
+                model_id=instance.model_id,
+                correlation_id=correlation_id,
+                bundle=decision.bundle,
+                worker_instructions=getattr(app.state, "worker_instructions", None),
+                llm_endpoint=llm_endpoint,
             )
-        return ExecuteWorkerResultDTO.from_payload(result, correlation_id)
+            # Transport errors are marked by `error_category` (set only by the
+            # forward_* helpers). A WorkerResult ALWAYS carries its own `error`
+            # field (None on success, a diagnostic string on safety-abort), so
+            # testing for the "error" key would misroute every worker result to 5xx.
+            if "error_category" in result:
+                err = ExecuteErrorDTO.from_transport(result, correlation_id)
+                _safe_capture(result_store, client_slot, correlation_id, err, "worker")
+                return JSONResponse(
+                    status_code=transport_error_status(result.get("error_category")),
+                    content=err.model_dump(),
+                )
+            dto = ExecuteWorkerResultDTO.from_payload(result, correlation_id)
+            _safe_capture(result_store, client_slot, correlation_id, dto, "worker")
+            return dto
 
-    elif decision.target == "s2":
-        # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
-        # pass-through branch above and never reaches this point.
-        result = await forward_to_s2(
-            s2_base_url=app.state.s2_base_url,
-            message=req.message,
-            correlation_id=correlation_id,
-            max_tokens=req.max_tokens,
-            messages=req.messages,
-        )
-        normalized = normalize_s2_response(result, instance.runtime, correlation_id)
-        if "error_category" in normalized:
-            err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
-            return JSONResponse(
-                status_code=transport_error_status(normalized.get("error_category")),
-                content=err.model_dump(),
+        elif decision.target == "s2":
+            # Heavy chat (vllm/trt/sglang). Ollama is handled in the early
+            # pass-through branch above and never reaches this point.
+            result = await forward_to_s2(
+                s2_base_url=app.state.s2_base_url,
+                message=req.message,
+                correlation_id=correlation_id,
+                max_tokens=req.max_tokens,
+                messages=req.messages,
             )
-        return ExecuteChatResultDTO.from_normalized(normalized)
+            normalized = normalize_s2_response(result, instance.runtime, correlation_id)
+            if "error_category" in normalized:
+                err = ExecuteErrorDTO.from_transport(normalized, correlation_id)
+                _safe_capture(result_store, client_slot, correlation_id, err, "chat")
+                return JSONResponse(
+                    status_code=transport_error_status(normalized.get("error_category")),
+                    content=err.model_dump(),
+                )
+            dto = ExecuteChatResultDTO.from_normalized(normalized)
+            _safe_capture(result_store, client_slot, correlation_id, dto, "chat")
+            return dto
 
-    else:
-        logger.warning("Execution routing failed: %s", decision.reason)
-        return JSONResponse(
-            status_code=503 if "unavailable" in decision.reason else 400,
-            content=ExecuteErrorDTO(
+        else:
+            logger.warning("Execution routing failed: %s", decision.reason)
+            err = ExecuteErrorDTO(
                 error="execution_routing_failed",
                 reason=decision.reason,
                 correlation_id=correlation_id,
-            ).model_dump(),
+            )
+            _safe_capture(result_store, client_slot, correlation_id, err, None)
+            return JSONResponse(
+                status_code=503 if "unavailable" in decision.reason else 400,
+                content=err.model_dump(),
+            )
+
+    except Exception as exc:
+        # Unhandled path: capture an error result so a reload still resolves,
+        # then re-raise unchanged (response contract preserved, D8).
+        err = ExecuteErrorDTO(
+            error="internal_error", reason=str(exc), correlation_id=correlation_id,
         )
+        _safe_capture(result_store, client_slot, correlation_id, err, None)
+        raise
+
+
+@app.get("/ui/execute/result/{correlation_id}", response_model=ExecuteResultStatusDTO)
+async def execute_result_status(
+    correlation_id: str, client_slot: str = ""
+) -> ExecuteResultStatusDTO:
+    """Rehydrate a captured /execute result by (client_slot, correlation_id) (BL-103).
+
+    WHY client-asserted: client_slot is taken verbatim from the query param, not
+    server-resolved. The M2 UI rail is Workbench-only via Caddy and externals are
+    fenced at S1/MCP (never reach M2 REST), so server-side slot resolution =
+    identity territory, deferred (concept §4.5 amended).
+
+    Mapping (D9 anti-IDOR): a foreign-slot assertion and an absent row are BOTH
+    'unknown' — byte-identical, indistinguishable by design. is_expired wins over
+    the stored status; a completed row carries its render subset in `result`.
+    """
+    store = _get_result_store()
+    row = None
+    if store is not None:
+        try:
+            row = store.get(client_slot, correlation_id)
+        except Exception:
+            logger.error(
+                "execution-result lookup failed (non-fatal) slot=%s corr=%s",
+                client_slot, correlation_id, exc_info=True,
+            )
+            row = None
+
+    if row is None:
+        return ExecuteResultStatusDTO(status="unknown", result=None)
+    if row.is_expired:
+        return ExecuteResultStatusDTO(status="expired", result=None)
+    if row.status == "completed":
+        result = None
+        if row.payload_json:
+            try:
+                result = json.loads(row.payload_json)
+            except Exception:
+                result = None
+        return ExecuteResultStatusDTO(status="completed", result=result)
+    return ExecuteResultStatusDTO(status="pending", result=None)
 
 
 @app.get("/api/worker/models", response_model=list[WorkerModelDTO])

@@ -137,8 +137,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-103 | Reload-survivable chat execution (server-side result persistence + UI rehydrate) | CROSS | M2+S5+UI | FEAT | CROSS | M | IDEA | 2026-07-09 |
-| BL-104 | M² event-loop blocked by sync worker forwarding (blocking httpx.post without await) | M2 | — | BUG | LOCAL | S | IDEA | 2026-07-09 |
 
 ### Cluster G — Research & Spikes
 
@@ -155,7 +153,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-063 | Correlation ID Discipline (Owner: Format + Feld + Propagation) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-06-19 |
+| BL-063 | Correlation & Caller-Identity Discipline (Owner: Format + Feld + Propagation + server-resolved Slot) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-07-09 |
 
 ---
 
@@ -362,14 +360,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-063 — Correlation ID Discipline
+### BL-063 — Correlation & Caller-Identity Discipline
 
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-06-19
+**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
 
-- **Owner-Klärung (2026-06-19, Backlog-Triage):** BL-063 ist der **alleinige Owner des Correlation-Themas** — Format, Feld und Cross-Service-Propagation als ein kohärentes Ganzes. Das `correlation_id`-Feld wird **hier** definiert, nicht vorläufig in BL-075: BL-075 nutzt nur das bestehende lokale `trace_ref`. Grund für die Bündelung: ein Feld ohne Propagation ist ein halbes Feature, und zwei Orte (Feld hier, Propagation dort) riskieren divergierende Formate. Scope: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container. Im Solo-Operator-Setup ohne aktiven End-to-End-Tracing-Bedarf vermutlich Vorrats-Arbeit → **Park-Kandidat**, nicht vor konkretem Tracing-/Debug-Bedarf ziehen.
+- **Owner-Klärung (2026-06-19, Backlog-Triage):** BL-063 ist der **alleinige Owner des Correlation-Themas** — Format, Feld und Cross-Service-Propagation als ein kohärentes Ganzes. Das `correlation_id`-Feld wird **hier** definiert, nicht vorläufig in BL-075: BL-075 nutzt nur das bestehende lokale `trace_ref`. Grund für die Bündelung: ein Feld ohne Propagation ist ein halbes Feature, und zwei Orte (Feld hier, Propagation dort) riskieren divergierende Formate. Scope: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container.
+- **Scope-Erweiterung (2026-07-09, Operator-Ruling nach BL-103 AP-3):** BL-063 ownt jetzt das Thema **in seiner Gesamtheit**: „welcher Request ist es“ (Correlation-Hälfte) UND „welcher Client ruft an“ (**Caller-Identity-Hälfte**). Genesis der zweiten Hälfte: BL-103 AP-3 Phase-1 fand, dass M²s UI-Rail KEINE server-seitige Client-Slot-Resolution hat — `execute()` und der Result-GET nehmen den Slot **client-asserted** (dokumentierte Deviation, BL-103-Konzept §4.5). Ziel der Hälfte: server-resolved Caller-Slot auf M²s UI-Endpoints (Mechanik-Kandidaten: S1-Gate-Muster/ip_allowlist übertragen, leichtes Session-Token — Konzeptfrage). Begründung der Bündelung statt eigenem BL: beide Hälften berühren dieselben Request-Contracts und Propagationswege; getrennt vereinheitlicht = zwei Halblösungen. BL-062 (geschlossen) lieferte Resolution nur am S1-Gate; die M²-Rail war nie in dessen Scope. **Fürs spätere AP-Cutting bleiben die Hälften getrennt schneidbar.**
+- **Priorität (aktualisiert 2026-07-09):** Park-Status aufgeweicht. Vorher „Vorrats-Arbeit ohne Konsument“; jetzt existiert mit dem BL-103 Result Store der **erste produktive Konsument** der Correlation-Id (Store-Key), und die Identity-Hälfte trägt eine dokumentierte Security-Deviation (client-asserted slot). Ziehbar, sobald Kapazität — nicht mehr „nicht vor konkretem Tracing-Bedarf“. Kein Brand: der heutige Zustand funktioniert und ist als Deviation sauber dokumentiert.
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
-- **Goal:** Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären. Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück.
+- **Goal:** (Correlation-Hälfte) Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären; Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück. (Identity-Hälfte) M²s UI-Endpoints resolven den Caller-Slot server-seitig statt client-asserted; Deviation aus BL-103 §4.5 wird damit aufgelöst.
 - **Risk Axis:** R (Resilience/Reconstructability), K (Konsistenz über Service-Boundary).
 - **Affected Files (preliminary):**
   - EDIT: `Gepetto/EC/file_service/*` (S1 hat schon partielle Implementation; Vereinheitlichung)
@@ -385,6 +385,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
 - **Andock BL-075 (2026-06-19):** Der Tool-Result-Envelope (BL-075) braucht ein Korrelations-Feld, nutzt dafür aber das bestehende lokale `trace_ref`. Das system-weite `correlation_id` definiert BL-063 als Owner; falls BL-063 nach BL-075 läuft, bindet es `trace_ref` ins durchgängige Format ein. Ein Format, nicht zwei.
+- **Andock BL-103 (2026-07-09, AP-1/AP-3):** Zwei IST-Änderungen auf der /execute-Rail, die BL-063 einsammeln muss: **(1)** `/execute` trägt seit BL-103 AP-1 client-supplied UUIDv4 im Body-Feld `correlation_id` (UI generiert, M2s `or`-Mint akzeptiert unverändert; der Header-Weg aus `api-client.js` existiert parallel weiter — Header- und Body-Id sind bewusst NICHT vereinheitlicht, zwei Formate koexistieren: UUIDv4 client-seitig, `corr-<12hex>` Mint-Fallback). Die Id ist jetzt Store-Key des BL-103 Result Store — Formatänderungen müssen den Store-Key-Pfad mitziehen. **(2)** Identity-Befund (BL-103 AP-3 Phase-1): M2s UI-Rail hat KEINE server-seitige Client-Slot-Resolution — `execute()` empfängt keine Caller-Identität; seit BL-103 ist der Slot **client-asserted** (`ExecuteRequest.client_slot` additiv + GET-Query-Param). Dokumentierte Deviation (Konzept §4.5): akzeptabel weil Workbench-only-Rail, Externals an S1/MCP gefenced. Server-seitige Resolution auf dieser Rail = **seit Scope-Erweiterung 2026-07-09 hier geownt (Identity-Hälfte)**.
 
 ---
 
@@ -572,33 +573,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
-
----
-
-### BL-103 — Reload-survivable chat execution (server-side result persistence + UI rehydrate)
-
-**Type:** `FEAT` | **Module:** `CROSS` | **Component:** `M2+S5+UI` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
-
-- **Genesis / trigger (2026-07-09, BL-073 AP-3 smoke, findings F-5 + F-6-rehydrate):** a hard reload mid-generation loses the LLM answer irrecoverably — traced (BL-073 F-5, read-only): the ONLY delivery channel is the awaited `M2Client.execute()` fetch (no signal/AbortController, api-client.js:31 / m2-client.js:74); no SSE/WS/poll; the assistant answer is written to localStorage only AFTER arrival (chat-view.js:446), the user turn on send (:382). Reload destroys the page-local pending fetch; no client or server channel rehydrates a mid-flight answer. NOT a BL-073 regression — inherent since ever; earlier "answer survived reload" observations were fast generations landing in the pre-navigation race window. Backend has no result store: worker explicitly non-persistent (workerbee/loop_control.py:162), no cancel-on-disconnect handling in M2/router.
-- **Goal:** a mid-flight chat/worker execution survives a UI reload — persist the result server-side keyed by the existing `X-Correlation-Id`; UI stores the pending correlation id (localStorage) at send and, on activate, rehydrates via a new GET (pending → restore "Worker executing task" indicator; completed → render + persist answer, clear pending).
-- **Also restores (F-6 rehydrate half):** the worker-executing indicator after reload. Blocked in BL-073 because `clients/{slot}/status` exposes only runtime lifecycle (runtime.py:41 — no task-execution field) and a rehydrated spinner could never clear without result delivery — both solved by the pending/complete GET here. (F-6 local half — indicator during send from ChatView's own knowledge — already works, shipped in BL-073.)
-- **Scope sketch:** result store (owner + retention TBD — likely M2-side, small table or TTL cache; registry vs new store is a concept question), write-on-completion in the execute path, GET by correlation id, UI pending-id persistence + activate-time rehydrate. Retention/cleanup policy needed (answers may contain sensitive content — governance touchpoint).
-- **Dependencies / cross-links:** **BL-063** (Correlation ID Discipline — this BL leans on the id as the key; align format/propagation, do not fork it); BL-073 (genesis, UI store consumer patterns to reuse).
-- **Triangle-Pflicht:** YES — new persistence surface + cross-boundary contract (M2/S5/UI) + retention semantics.
-- **Why IDEA:** owner/retention/store-form open; needs a short IST of the execute path's completion points + a concept.
-
----
-
-### BL-104 — M² event-loop blocked by synchronous worker forwarding (blocking httpx.post without await)
-
-**Type:** `BUG` | **Module:** `M2` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
-
-- **Genesis / trigger (2026-07-09, BL-103 IST, read-only):** M2's `execute()` is `async`, but `forward_to_s5()` performs a **blocking** `httpx.post` (`M2/flow/execution_router.py:213`) invoked without `await` (`M2/service.py:466`); S5's run is sync end-to-end. A worker run therefore blocks the M2 event-loop thread for up to `S5_RUN_TIMEOUT=900s` with **no suspension point** — every other M2 request (health, approvals, chat execute) stalls behind it, and asyncio cannot inject cancellation. The chat rail (S2) already has an await point (`execution_router.py:306`) — the worker rail is the odd one out.
-- **Impact:** one worker execution makes M2 unresponsive service-wide for its whole duration; also forecloses any future cancel-on-disconnect on the worker rail (no await point to cancel at).
-- **Fix sketch:** make the S5 hop awaitable — `httpx.AsyncClient` or `asyncio.to_thread` around the blocking call. Small, but on the execute hot path → full suite + live smoke (worker run with a parallel M2 request during the run) mandatory.
-- **Cross-links:** BL-103 (genesis; its capture hook sits in this exact path — coordinate merge order if both in flight).
-- **Triangle-Pflicht:** NO — mechanical async-correctness fix, no contract change. Escalate only if the fix mutates DTOs or observable behavior.
-- **Why IDEA:** ~~fix approach undecided~~ **PULLED 2026-07-09:** runs as **AP-0.5 on `feature/bl-103-reload-survivable-execution`** — design closed in BL-103 concept (D7: `asyncio.to_thread`, httpx thread-safety check, micro-IST grep for further sync httpx in M2 async paths). No separate concept (mechanical fix, Triangle-covered via BL-103 review). Closed together with BL-103 at its AP-6. Ceiling: if the grep reveals a broader sync-call landscape needing real redesign → residual spins off as own BL.
 
 ---
 

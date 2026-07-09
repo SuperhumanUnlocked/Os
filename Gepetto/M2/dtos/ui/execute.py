@@ -205,3 +205,19 @@ ExecuteResponse = Annotated[
     Union[ExecuteWorkerResultDTO, ExecuteChatResultDTO],
     Field(discriminator="kind"),
 ]
+
+
+class ExecuteResultStatusDTO(BaseModel):
+    """Rehydrate response for GET /ui/execute/result/{correlation_id} (BL-103).
+
+    status:
+      - pending    — a run is in flight for the (client_slot, correlation_id) key
+      - completed  — a captured result is available (see `result`)
+      - expired    — a row exists but is past its TTL
+      - unknown    — no row for the asserted slot (absent OR foreign-slot; the two
+                     are indistinguishable by design — anti-IDOR, D9)
+    `result` is the captured render subset, populated ONLY when completed.
+    """
+
+    status: Literal["pending", "completed", "expired", "unknown"]
+    result: Optional[dict[str, Any]] = None

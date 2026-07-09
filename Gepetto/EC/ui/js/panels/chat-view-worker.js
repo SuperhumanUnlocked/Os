@@ -33,12 +33,13 @@ const ChatViewWorker = {
    * Rich rendering with tool call log, termination badge, worker telemetry.
    * @param {object} result - WorkerResult object
    */
-  handleWorkerResult(result) {
+  handleWorkerResult(result, correlationId) {
     // Content-type guardrail: always String (Gemini review)
     const content = String(result.final_answer || '(no answer)');
 
-    // Store in panel state — only {role, content}, no telemetry (History-Sanitization)
-    this.panel.addMessage('assistant', content);
+    // Store in panel state — {role, content} + optional correlation_id (BL-103
+    // rehydrate dedupe key); telemetry stays display-only (History-Sanitization)
+    this.panel.addMessage('assistant', content, correlationId);
 
     // Render worker-specific bubble (telemetry is display-only)
     this.appendWorkerResultBubble(result);
@@ -158,6 +159,7 @@ const ChatViewWorker = {
    * Show loading indicator with elapsed timer.
    */
   showWorkerLoading() {
+    this.removeLoadingMessage();  // idempotent: never two indicator nodes / orphaned timers (BL-103 smoke F-A)
     const container = document.getElementById('chat-messages');
     if (!container) return;
 
