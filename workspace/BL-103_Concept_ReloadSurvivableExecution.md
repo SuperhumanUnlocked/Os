@@ -81,7 +81,7 @@ New `M2/flow/stores/sqlite_result_store.py` mirroring `sqlite_pending_store.py` 
 - **Lifecycle (R1.4.4):** store class + GET endpoint + UI rehydrate logic = **Productive** from AP-3/AP-4 (named consumer ships in the same WP — σ-pivot satisfied). Migration = **one-shot-completed** at apply.
 
 ### 4.5 GET endpoint
-`GET /ui/execute/result/{correlation_id}` on M2, through the existing client-resolution gate. Anti-IDOR: resolved client slot must match row's `client_slot`. Response: `{status: pending|completed|expired|unknown, result?: <render subset>}` — `expired` = row present but past `expires_at`. **`unknown` deliberately collapses absent, expired-deleted, and foreign-slot rows into one indistinguishable answer to prevent correlation-id probing (D9). Executors must NOT "improve" this into differentiated errors.**
+`GET /ui/execute/result/{correlation_id}` on M2. **Amendment (AP-3 Phase-1 finding, operator-ratified):** the assumed "existing client-resolution gate" does not exist on M2's UI rail — `execute()` receives no caller identity. Slot is therefore **client-asserted**: additive `ExecuteRequest.client_slot: str = ""` (capture key) + GET query param `?client_slot=` (read key); the UI sends its ChatPanel-bound slot (AP-4). Anti-IDOR consequently reduces to knowledge of BOTH slot AND correlation UUID — acceptable because the M2 UI rail is consumed only by the local Workbench via Caddy; external clients are fenced at the S1/MCP projection and never reach M2 REST. Server-side slot resolution on this rail = identity territory, deferred (BL-062/063 neighborhood). Composite identity (D9) unchanged. Anti-IDOR: asserted slot must match row's `client_slot`. Response: `{status: pending|completed|expired|unknown, result?: <render subset>}` — `expired` = row present but past `expires_at`. **`unknown` deliberately collapses absent, expired-deleted, and foreign-slot rows into one indistinguishable answer to prevent correlation-id probing (D9). Executors must NOT "improve" this into differentiated errors.**
 
 ## 5. Decisions (closed — do not reopen)
 
@@ -120,7 +120,7 @@ New `M2/flow/stores/sqlite_result_store.py` mirroring `sqlite_pending_store.py` 
 | AP-3 | M2 hooks per §4.2/3 ordering (pending upsert, both completion rails, error terminals, exception wrapper, fail-open paths tested) + GET endpoint (anti-IDOR + 4-status tests) + AP-0.5 smoke (ii) | full suite |
 | AP-4 | UI: pending map, activate-rehydrate + poll contract, dedupe, indicator, system lines (`expired` vs `unknown` wording §4.2/5, current-session visibility only). **Plus audit (read-only):** do system/error lines persist in `gepetto.chat.unified` or vanish on reload? **Fence:** audit is read-only; a fix only if ≤20 LOC AND directly affects BL-103-visible rehydrate messages — else AP-5 finding/backlog | full suite + manual smoke |
 | AP-5 | Findings collector (grab-bag) | full suite |
-| AP-6 | Live smoke (§8) → docs (master.md §6, BacklogMaster: close BL-103 + BL-104, andock note to BL-063) → merge `--no-ff` + tag | all pass |
+| AP-6 | Live smoke (§8) → docs (master.md §6, BacklogMaster: close BL-103 + BL-104; ~~andock note to BL-063~~ **done early 2026-07-09**, incl. the §4.5 client-asserted-slot finding) → merge `--no-ff` + tag | all pass |
 
 ## 8. Testing
 
@@ -130,7 +130,7 @@ Unit/integration per AP (store TTL, 4-status GET, anti-IDOR, composite-PK, upser
 
 - Starlette cancel-on-disconnect on S2 await path (runtime question; moot for capture design).
 - Secret audit of per-tool `arguments` (moot under D4).
-- Correlation format unification + trace_ref/task_id fork → **BL-063** (andock note at close: /execute now carries client-supplied UUIDs).
+- Correlation format unification + trace_ref/task_id fork → **BL-063** (andock note placed 2026-07-09, incl. §4.5 client-asserted-slot finding).
 - Cross-tab same-slot pending race (D6).
 - CoT/tool-trace rendering on rehydrated turns (Known Degradation §4.3 — consistent with existing reload behavior; a future "persist diagnostics" BL would need the deferred secret audit first).
 
