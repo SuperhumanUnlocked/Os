@@ -1,0 +1,662 @@
+/*
+---
+Header_Standard: "V1.4"
+Title: "Runtime Status Store"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.UI.RuntimeStatusStore"
+FilePath: "Gepetto/EC/ui/js/services/runtime-status-store.js"
+Layer: "Presentation"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "2 - Draft"
+Status: "Active"
+Summary: "Single backend-fed UI runtime-status snapshot store at the ServiceHub (BL-073 AP-1a). Owns the status snapshot, its refresh lifecycle, subscriber notification, and the gepetto.rtl.* preference bundle. A projection of backend truth, never a second truth."
+DocID: "bl073-runtime-status-store-001"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.UI.RuntimeClient"
+  - "Gepetto.UI.HeavyClient"
+  - "Gepetto.UI.AccessClient"
+DependsOn: []
+---
+*/
+// Design (BL-073 AP-1a):
+// - ONE snapshot store, registered at the ServiceHub. Backend + registry stay
+//   authoritative; this store is a projection that the UI reads instead of each
+//   panel polling and caching its own copy.
+// - Snapshot: profiles[], per-slot/per-runtime runtime state, the Heavy lane
+//   (active_runtime / active_profile_id / state / health), and the Ollama lane
+//   {active, models}.
+// - Sole owner of the `gepetto.rtl.*` localStorage preference bundle (schema
+//   unchanged). `preferredRuntime` is written ONLY by setManualRuntime().
+//   _reconcile() NEVER writes localStorage — it is a live safety net that points
+//   effectiveRuntime at whatever Heavy runtime is actually running.
+// - Race guard: a monotone _pollGeneration; an out-of-order (stale) response can
+//   never overwrite a snapshot produced by a newer request.
+//
+// Consumer in AP-1a = the main.js bootstrap wiring only. Panel/renderer
+// migration onto this store is AP-1b.
+
+// File-unique constants (script-tag globals share one scope — do NOT reuse the
+// panel's `RUNTIME_OPTIONS` identifier, that would be a redeclaration error).
+const RSS_RUNTIMES = ['vllm', 'tensorrt', 'ollama'];
+const RSS_HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
+
+// Lifecycle states that mean "up or coming up" — used for isRunning /
+// isSelectorLocked and for the reconcile target. RECOVERY_RUNNING is the store's
+// own sentinel for "S2/Heavy manager is idle but the registry still lists this
+// runtime RUNNING" (cold backend after an S2 restart).
+const RSS_ACTIVE_STATES = new Set([
+  'READY', 'STARTING', 'CHECKING', 'WARMING', 'RECOVERY_RUNNING',
+]);
+
+// Heavy lane is "idle" (no runtime owning it) for these DTO states.
+const RSS_HEAVY_IDLE_STATES = new Set(['STOPPED', 'OFF', '', 'UNKNOWN']);
+
+// Snapshot quality markers.
+const RSS_QUALITY_INIT = 'INIT';
+const RSS_QUALITY_LIVE = 'LIVE';
+const RSS_QUALITY_STALE = 'UNKNOWN_STATUS_STALE';
+
+const RSS_LS_PREFIX = 'gepetto.rtl.';
+
+const RSS_DEFAULT_RUNTIME_STATE = Object.freeze({
+  state: 'UNKNOWN',
+  profile: null,
+  healthChecks: null,
+  last_error: null,
+});
+
+
+class RuntimeStatusStore {
+  /**
+   * @param {object} [opts]
+   * @param {RuntimeClient} [opts.runtimeClient] - typed profile + heavy + client status
+   * @param {HeavyClient}   [opts.heavyClient]   - ollama daemon lane (status/models)
+   * @param {AccessClient}  [opts.accessClient]  - slot discovery (getClientSettings)
+   */
+  constructor(opts = {}) {
+    this._runtimeClient = opts.runtimeClient || new RuntimeClient();
+    this._heavyClient = opts.heavyClient || new HeavyClient();
+    this._accessClient = opts.accessClient || new AccessClient();
+
+    // Slot list: [{ slot_id, display_name }]. Discovered at hydrate().
+    this._slots = [];
+
+    // === Snapshot ===
+    this._profiles = [];               // RuntimeProfileDTO[] (metadata lane)
+    this._runtimeStates = {};          // { [slot]: { vllm, tensorrt, ollama } }
+    this._heavy = {                    // Heavy lane (global single slot)
+      state: 'UNKNOWN',
+      activeRuntime: null,
+      activeProfileId: null,
+      healthChecks: null,
+      lastError: null,
+    };
+    this._ollama = { active: false, models: [] };
+    this._statusQuality = RSS_QUALITY_INIT;
+
+    // effectiveRuntime is in-memory only. Seeded from the persisted preference
+    // at hydrate; diverged by _reconcile to track the actually-running runtime.
+    // NEVER persisted by _reconcile — only setManualRuntime writes the pref.
+    this._effectiveRuntime = {};       // { [slot]: 'vllm'|'tensorrt'|'ollama' }
+
+    // === Observers ===
+    this._listeners = new Set();
+
+    // === Polling / race guard ===
+    this._pollTimer = null;
+    this._pollGeneration = 0;          // monotone request-issue counter
+    this._appliedGeneration = 0;       // highest generation already applied
+  }
+
+  // ==========================================================================
+  // Snapshot readers
+  // ==========================================================================
+
+  /** RuntimeProfileDTO[] (defensive copy of the metadata lane). */
+  getProfiles() {
+    return this._profiles.slice();
+  }
+
+  /**
+   * Runtime state for one slot+runtime.
+   * @returns {{state, profile, healthChecks, last_error}}
+   */
+  getRuntimeState(slot, runtime) {
+    const s = this._runtimeStates[slot];
+    if (!s || !s[runtime]) return { ...RSS_DEFAULT_RUNTIME_STATE };
+    return { ...s[runtime] };
+  }
+
+  /** Heavy lane snapshot (active_runtime / active_profile_id / state / health). */
+  getActiveHeavy() {
+    return { ...this._heavy };
+  }
+
+  /** Ollama lane snapshot { active, models }. */
+  getOllama() {
+    return { active: this._ollama.active, models: this._ollama.models.slice() };
+  }
+
+  /** Snapshot quality: INIT | LIVE | UNKNOWN_STATUS_STALE. */
+  getStatusQuality() {
+    return this._statusQuality;
+  }
+
+  /** Slot list [{slot_id, display_name}] (defensive copy). */
+  getSlots() {
+    return this._slots.map(s => ({ ...s }));
+  }
+
+  /**
+   * The runtime the UI should currently show/control for a slot: the reconciled
+   * effective runtime (manual preference unless a different Heavy runtime is
+   * actually running). Falls back to persisted preference, then first runtime
+   * with a profile, then 'vllm'.
+   */
+  getEffectiveRuntime(slot) {
+    if (this._effectiveRuntime[slot]) return this._effectiveRuntime[slot];
+    const pref = this.getPreference(slot);
+    if (pref) return pref;
+    const firstWithProfile = RSS_RUNTIMES.find(rt =>
+      this._profiles.some(p => p.runtime === rt && p.client_id === slot)
+    );
+    return firstWithProfile || 'vllm';
+  }
+
+  /** Is this slot+runtime up or coming up? */
+  isRunning(slot, runtime) {
+    return RSS_ACTIVE_STATES.has(this.getRuntimeState(slot, runtime).state);
+  }
+
+  /** Single-active-per-client: is any runtime in the slot busy (selector locked)? */
+  isSelectorLocked(slot) {
+    return RSS_RUNTIMES.some(rt => this.isRunning(slot, rt));
+  }
+
+  // ==========================================================================
+  // Preference bundle — sole owner of gepetto.rtl.* (schema unchanged)
+  // ==========================================================================
+
+  _lsGet(key) {
+    try {
+      return localStorage.getItem(RSS_LS_PREFIX + key);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  _lsSet(key, value) {
+    try {
+      localStorage.setItem(RSS_LS_PREFIX + key, value);
+    } catch (e) {
+      // storage full / disabled — preferences are best-effort, never fatal.
+    }
+  }
+
+  _lsRemove(key) {
+    try {
+      localStorage.removeItem(RSS_LS_PREFIX + key);
+    } catch (e) { /* best-effort */ }
+  }
+
+  /** Persisted manual runtime preference for a slot, or null. */
+  getPreference(slot) {
+    const v = this._lsGet(`${slot}.runtime`);
+    return (v && RSS_RUNTIMES.includes(v)) ? v : null;
+  }
+
+  /**
+   * Record an explicit operator runtime choice. The ONLY writer of the
+   * preferredRuntime key. Also sets the live effectiveRuntime and notifies.
+   */
+  setManualRuntime(slot, runtime) {
+    if (!RSS_RUNTIMES.includes(runtime)) return;
+    this._lsSet(`${slot}.runtime`, runtime);
+    this._effectiveRuntime[slot] = runtime;
+    this._notify();
+  }
+
+  /** Selected profile id for a slot+runtime, or null. */
+  getSelectedProfile(slot, runtime) {
+    return this._lsGet(`${slot}.selected.${runtime}`);
+  }
+
+  setSelectedProfile(slot, runtime, profileId) {
+    if (profileId) this._lsSet(`${slot}.selected.${runtime}`, profileId);
+    else this._lsRemove(`${slot}.selected.${runtime}`);
+  }
+
+  /** Parsed override bundle for a slot+runtime, or null (corrupt → cleared). */
+  getOverrides(slot, runtime) {
+    const raw = this._lsGet(`${slot}.overrides.${runtime}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      this._lsRemove(`${slot}.overrides.${runtime}`);
+      return null;
+    }
+  }
+
+  setOverrides(slot, runtime, overrides) {
+    if (overrides && Object.keys(overrides).length > 0) {
+      this._lsSet(`${slot}.overrides.${runtime}`, JSON.stringify(overrides));
+    } else {
+      this._lsRemove(`${slot}.overrides.${runtime}`);
+    }
+  }
+
+  /** Parsed last-success bundle {profileId, overrides, timestamp} or null. */
+  getLastSuccess(slot, runtime) {
+    const raw = this._lsGet(`${slot}.lastSuccess.${runtime}`);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  setLastSuccess(slot, runtime, bundle) {
+    this._lsSet(`${slot}.lastSuccess.${runtime}`, JSON.stringify(bundle));
+  }
+
+  /** Accordion open-state ('open' default unless explicitly 'closed'). */
+  getAccordionOpen(slot) {
+    return this._lsGet(`${slot}.accordion`) !== 'closed';
+  }
+
+  setAccordionOpen(slot, isOpen) {
+    this._lsSet(`${slot}.accordion`, isOpen ? 'open' : 'closed');
+  }
+
+  /** Param-group open-state, or null when never set (caller applies default). */
+  getParamGroupOpen(slot, runtime) {
+    return this._lsGet(`${slot}.paramgroup.${runtime}`);
+  }
+
+  setParamGroupOpen(slot, runtime, isOpen) {
+    this._lsSet(`${slot}.paramgroup.${runtime}`, isOpen ? 'open' : 'closed');
+  }
+
+  /** Effective-launch open-state, or null when never set. */
+  getEffectiveLaunchOpen(slot, runtime) {
+    return this._lsGet(`${slot}.effectivelaunch.${runtime}`);
+  }
+
+  setEffectiveLaunchOpen(slot, runtime, isOpen) {
+    this._lsSet(`${slot}.effectivelaunch.${runtime}`, isOpen ? 'open' : 'closed');
+  }
+
+  // ==========================================================================
+  // Observers
+  // ==========================================================================
+
+  /**
+   * Subscribe to snapshot changes.
+   * @param {(snapshot: object) => void} fn
+   * @returns {() => void} unsubscribe
+   */
+  subscribe(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  /** A defensive, read-only view handed to subscribers. */
+  getSnapshot() {
+    const runtimeStates = {};
+    for (const slot of Object.keys(this._runtimeStates)) {
+      runtimeStates[slot] = {};
+      for (const rt of Object.keys(this._runtimeStates[slot])) {
+        runtimeStates[slot][rt] = { ...this._runtimeStates[slot][rt] };
+      }
+    }
+    return {
+      profiles: this._profiles.slice(),
+      runtimeStates,
+      heavy: { ...this._heavy },
+      ollama: { active: this._ollama.active, models: this._ollama.models.slice() },
+      effectiveRuntime: { ...this._effectiveRuntime },
+      statusQuality: this._statusQuality,
+    };
+  }
+
+  _notify() {
+    const snapshot = this.getSnapshot();
+    for (const fn of this._listeners) {
+      try {
+        fn(snapshot);
+      } catch (e) {
+        console.warn('[RuntimeStatusStore] subscriber threw:', e);
+      }
+    }
+  }
+
+  // ==========================================================================
+  // Hydration (bootstrap) + polling
+  // ==========================================================================
+
+  /**
+   * Bootstrap the snapshot from the backend. NON-BLOCKING contract: never
+   * throws. On soft failure (endpoints hang/error) the snapshot is marked
+   * UNKNOWN_STATUS_STALE and subscribers are still notified — the workbench
+   * must never blank because a status endpoint is slow.
+   *
+   * Merge priority:
+   *   (1) heavy/status  → wins live active_runtime / state / health_checks
+   *   (2) clients/{slot}/status → seeds bootstrap only (cold backend after S2 restart)
+   *   (3) profiles.runtime_status → metadata, never overrides live
+   *   (4) heavy idle + registry RUNNING → state RECOVERY_RUNNING
+   *
+   * @param {object} [opts]
+   * @param {number} [opts.timeoutMs=4000] per-request soft timeout
+   */
+  async hydrate(opts = {}) {
+    const timeoutMs = opts.timeoutMs || 4000;
+    const gen = ++this._pollGeneration;
+
+    // Slot discovery (mirrors the panel filter: bound, visible, internal only).
+    const slotsResult = await this._safe(
+      () => this._accessClient.getClientSettings(), timeoutMs,
+    );
+    if (slotsResult.ok) {
+      const clients = slotsResult.value?.clients || [];
+      this._slots = clients
+        .filter(c => c.is_bound && c.visible_in_ui)
+        .filter(c => typeof c.client_id === 'string' && c.client_id.startsWith('internal_'))
+        .map(c => ({ slot_id: c.client_id, display_name: c.display_name }));
+    }
+    this._ensureSlotStates();
+
+    // Seed effectiveRuntime from persisted preference (pre-reconcile).
+    for (const { slot_id: slot } of this._slots) {
+      if (!this._effectiveRuntime[slot]) {
+        this._effectiveRuntime[slot] = this.getPreference(slot)
+          || this.getEffectiveRuntime(slot);
+      }
+    }
+
+    // Fetch the four bootstrap sources concurrently, each soft-guarded.
+    const [profilesR, heavyR, ollamaR] = await Promise.all([
+      this._safe(() => this._runtimeClient.getProfiles(), timeoutMs),
+      this._safe(() => this._runtimeClient.getHeavyStatus(), timeoutMs),
+      this._safe(() => this._heavyClient.ollamaStatus(), timeoutMs),
+    ]);
+    const clientStatusR = await Promise.all(
+      this._slots.map(({ slot_id }) =>
+        this._safe(() => this._runtimeClient.getClientStatus(slot_id), timeoutMs)
+      )
+    );
+
+    // Race guard: a newer request already landed → drop this stale hydrate.
+    if (!this._canApply(gen)) return;
+
+    if (profilesR.ok) this._profiles = profilesR.value || [];
+
+    // (1) Heavy lane wins live state.
+    this._applyHeavy(heavyR.ok ? heavyR.value : null);
+
+    // Ollama lane; fetch models only when the daemon is active (bootstrap).
+    let ollamaModels = [];
+    const ollamaActive = ollamaR.ok && ollamaR.value?.active === true;
+    if (ollamaActive) {
+      const modelsR = await this._safe(() => this._heavyClient.ollamaModels(), timeoutMs);
+      ollamaModels = (modelsR.ok && modelsR.value?.models) || [];
+    }
+    this._applyOllama(ollamaActive, ollamaModels);
+
+    // (2)+(4) Registry seed — only where the Heavy lane left the runtime idle.
+    this._slots.forEach(({ slot_id }, i) => {
+      const r = clientStatusR[i];
+      if (r && r.ok) this._seedFromRegistry(slot_id, r.value?.active_profiles || []);
+    });
+
+    // Quality: LIVE if the Heavy lane or any registry seed answered; else stale.
+    const anyLive = heavyR.ok || clientStatusR.some(r => r && r.ok) || ollamaR.ok;
+    this._statusQuality = anyLive ? RSS_QUALITY_LIVE : RSS_QUALITY_STALE;
+
+    this._reconcileAll();
+    this._notify();
+  }
+
+  /** Start the 2s poll loop (heavy/status + ollama/status only). Idempotent. */
+  startPolling(ms = 2000) {
+    this.stopPolling();
+    this._pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') this._poll();
+    }, ms);
+    this._poll();
+  }
+
+  stopPolling() {
+    if (this._pollTimer) {
+      clearInterval(this._pollTimer);
+      this._pollTimer = null;
+    }
+  }
+
+  /** Force an immediate off-cycle poll (e.g. right after a start/stop click). */
+  pokePoll() {
+    this._poll();
+  }
+
+  /**
+   * One poll cycle: heavy/status + ollama/status only (profiles/clients are
+   * bootstrap/on-demand). Soft-guarded and race-guarded like hydrate.
+   */
+  async _poll() {
+    const gen = ++this._pollGeneration;
+    const [heavyR, ollamaR] = await Promise.all([
+      this._safe(() => this._runtimeClient.getHeavyStatus(), 2000),
+      this._safe(() => this._heavyClient.ollamaStatus(), 2000),
+    ]);
+
+    if (!this._canApply(gen)) return;   // out-of-order response → drop stale
+
+    this._applyHeavy(heavyR.ok ? heavyR.value : null);
+    this._applyOllama(
+      ollamaR.ok && ollamaR.value?.active === true,
+      this._ollama.models,               // poll does not refetch models
+    );
+
+    if (heavyR.ok || ollamaR.ok) this._statusQuality = RSS_QUALITY_LIVE;
+    else this._statusQuality = RSS_QUALITY_STALE;
+
+    this._reconcileAll();
+    this._notify();
+  }
+
+  /**
+   * Lazily load the profile metadata lane if it is empty. Lets a consumer
+   * (AP-1b) hydrate profiles on demand without depending on a full hydrate().
+   */
+  async ensureProfiles() {
+    if (Array.isArray(this._profiles) && this._profiles.length > 0) return;
+    const r = await this._safe(() => this._runtimeClient.getProfiles(), 4000);
+    if (r.ok) {
+      this._profiles = r.value || [];
+      this._notify();
+    }
+  }
+
+  // ==========================================================================
+  // Internal — snapshot construction
+  // ==========================================================================
+
+  _ensureSlotStates() {
+    for (const { slot_id: slot } of this._slots) {
+      if (!this._runtimeStates[slot]) {
+        this._runtimeStates[slot] = {
+          vllm: { ...RSS_DEFAULT_RUNTIME_STATE },
+          tensorrt: { ...RSS_DEFAULT_RUNTIME_STATE },
+          ollama: { ...RSS_DEFAULT_RUNTIME_STATE },
+        };
+      }
+    }
+  }
+
+  /** Owning slot for a running profile id, via the profiles cache; else n=1 fallback. */
+  _owningSlotForProfile(profileId) {
+    if (profileId) {
+      const dto = this._profiles.find(p => p.profile_id === profileId);
+      if (dto && dto.client_id) return dto.client_id;
+    }
+    return this._slots.length === 1 ? this._slots[0].slot_id : null;
+  }
+
+  /**
+   * Apply the Heavy lane (global single slot). Clears any prior heavy runtime
+   * state, then, if active, writes the owning slot+runtime as the live truth.
+   */
+  _applyHeavy(status) {
+    // Reset heavy runtimes to OFF before re-attributing (a stop must not leave
+    // a stale READY on the previously-owning runtime).
+    for (const { slot_id: slot } of this._slots) {
+      for (const rt of RSS_HEAVY_RUNTIMES) {
+        this._runtimeStates[slot][rt] = { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
+      }
+    }
+
+    if (!status) {
+      this._heavy = {
+        state: 'UNKNOWN', activeRuntime: null, activeProfileId: null,
+        healthChecks: null, lastError: null,
+      };
+      return;
+    }
+
+    const state = status.state || 'UNKNOWN';
+    const activeProfileId = status.active_profile_id || null;
+    // Runtime comes from the DTO directly; fall back to the profile's runtime.
+    let activeRuntime = status.active_runtime || null;
+    if (!activeRuntime && activeProfileId) {
+      const dto = this._profiles.find(p => p.profile_id === activeProfileId);
+      activeRuntime = dto?.runtime || null;
+    }
+
+    this._heavy = {
+      state,
+      activeRuntime,
+      activeProfileId,
+      healthChecks: status.health_checks || null,
+      lastError: status.last_error || null,
+    };
+
+    const heavyIdle = RSS_HEAVY_IDLE_STATES.has(state);
+    if (heavyIdle || !activeRuntime || !RSS_HEAVY_RUNTIMES.includes(activeRuntime)) {
+      return; // idle → leave runtimes OFF; registry seed may set RECOVERY_RUNNING
+    }
+
+    const slot = this._owningSlotForProfile(activeProfileId);
+    if (!slot || !this._runtimeStates[slot]) return;
+
+    this._runtimeStates[slot][activeRuntime] = {
+      state,
+      profile: activeProfileId || '(loading...)',
+      healthChecks: status.health_checks || null,
+      last_error: status.last_error || null,
+    };
+  }
+
+  _applyOllama(active, models) {
+    this._ollama = { active: !!active, models: Array.isArray(models) ? models : [] };
+    for (const { slot_id: slot } of this._slots) {
+      this._runtimeStates[slot].ollama = active
+        ? { state: 'READY', profile: 'daemon', healthChecks: null, last_error: null }
+        : { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
+    }
+  }
+
+  /**
+   * Seed a slot's runtimes from the registry (clients/{slot}/status), bootstrap
+   * only. Applies ONLY where the Heavy lane left the runtime idle (heavy wins).
+   * heavy-idle + registry RUNNING → RECOVERY_RUNNING (priority rule 4).
+   */
+  _seedFromRegistry(slot, activeProfiles) {
+    const seedState = { RUNNING: 'RECOVERY_RUNNING', LOADING: 'STARTING', ERROR: 'ERROR' };
+    for (const entry of activeProfiles) {
+      const profileId = entry.profile_id;
+      const dto = this._profiles.find(p => p.profile_id === profileId);
+      const rt = dto?.runtime;
+      if (!rt || !RSS_HEAVY_RUNTIMES.includes(rt)) continue;
+
+      const current = this._runtimeStates[slot]?.[rt];
+      const heavyOwnsIt = current && !RSS_HEAVY_IDLE_STATES.has(current.state)
+        && current.state !== 'OFF';
+      if (heavyOwnsIt) continue; // (1) heavy wins live
+
+      const mapped = seedState[entry.runtime_status];
+      if (!mapped) continue;
+      this._runtimeStates[slot][rt] = {
+        state: mapped,
+        profile: profileId,
+        healthChecks: null,
+        last_error: null,
+      };
+    }
+  }
+
+  /**
+   * Safety net (never writes localStorage): if a Heavy runtime is actually
+   * running and differs from the current effectiveRuntime, repoint
+   * effectiveRuntime at it so the UI controls the running runtime. Happy path
+   * (preference == running) is a no-op.
+   */
+  _reconcileAll() {
+    for (const { slot_id: slot } of this._slots) {
+      this._reconcile(slot);
+    }
+  }
+
+  _reconcile(slot) {
+    const runningRt = RSS_HEAVY_RUNTIMES.find(rt => this.isRunning(slot, rt));
+    if (!runningRt) return;
+    if (this._effectiveRuntime[slot] !== runningRt) {
+      this._effectiveRuntime[slot] = runningRt; // in-memory only — never persisted
+    }
+  }
+
+  // ==========================================================================
+  // Internal — soft request + race guard
+  // ==========================================================================
+
+  /**
+   * Await a request but never throw: resolves to {ok:true,value} on success,
+   * {ok:false} on rejection, {ok:false,timedOut:true} on timeout.
+   */
+  async _safe(promiseFactory, ms) {
+    let timer = null;
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => resolve({ ok: false, timedOut: true }), ms);
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve()
+          .then(promiseFactory)
+          .then(value => ({ ok: true, value }))
+          .catch(() => ({ ok: false })),
+        timeout,
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Monotone generation gate. Returns true if `gen` may be applied (it is the
+   * newest seen); false if a newer generation was already applied (stale).
+   */
+  _canApply(gen) {
+    if (gen < this._appliedGeneration) return false;
+    this._appliedGeneration = gen;
+    return true;
+  }
+}
+
+// Global (no ES modules / no build — loaded via ordered <script> tags).
+window.RuntimeStatusStore = RuntimeStatusStore;

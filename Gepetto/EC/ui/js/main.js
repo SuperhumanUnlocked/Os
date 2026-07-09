@@ -50,9 +50,20 @@ DependsOn: []
   hub.registerPanel(runtimeLaunchPanel);
   
   hub.switchToPanel('chat');
-  
+
   window.serviceHub = hub;
-  
+
+  // BL-073 AP-1a: one backend-fed runtime-status snapshot store, owned by the
+  // hub. Registered synchronously (so consumers can resolve it), then hydrated
+  // WITHOUT blocking first paint — a hanging status endpoint must never blank
+  // the workbench. Polling starts in .finally(), regardless of hydrate outcome.
+  const runtimeStatusStore = new RuntimeStatusStore();
+  hub.runtimeStatusStore = runtimeStatusStore;
+  window.runtimeStatusStore = runtimeStatusStore;
+  runtimeStatusStore
+    .hydrate({ timeoutMs: 4000 })
+    .finally(() => runtimeStatusStore.startPolling(2000));
+
 
   
   // Global AccessClient (reuse, don't instantiate per poll)

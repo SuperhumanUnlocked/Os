@@ -19,7 +19,7 @@ Calls: []
 DependsOn: []
 ---
 */
-// NO routing, NO event bus, NO state store beyond panels
+// NO routing, NO event bus, exactly ONE snapshot store, at the hub, backend-fed (BL-073)
 
 class ServiceHub {
   constructor() {
