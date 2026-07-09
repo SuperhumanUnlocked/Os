@@ -136,7 +136,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
-| BL-086 | Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind) | EC | S1 | FEAT | CROSS | S | IDEA | 2026-07-03 |
 | BL-089 | Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable vs bare None) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-04 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
@@ -566,20 +565,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-086 — Governance value-set enumization (approval_mode / approval_outcome / requested_path_kind)
-
-**Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
-
-- **Genesis / trigger (2026-07-03):** Surfaced during BL-062 AP-5. The `GovernanceWrapper` DTO typed the field *list* (SSoT via `field_names()`), but the field *values* — `approval_mode`, `approval_outcome`, `requested_path_kind` — stayed `Optional[str]` because no enums exist for them today and enumizing balloons across ~10 bare-string construction sites in `access_service.py` (`approval_mode="none"`, `approval_outcome="denied"`, …) plus downstream string comparisons. Deliberately deferred out of AP-5 (the typed field-list was the core gain); this is the remaining half.
-- **Goal:** enumize the three governance value-sets so the DTO is typed end-to-end (values, not just field names) — the §0 "no stringly-typed" discipline applied to the last governance-vocabulary holdout.
-- **Scope:** define enums for the three value-sets (membership from a quick IST of the live strings); migrate `access_service.py` construction sites + downstream comparisons; DTO consumes the enums.
-- **Dependencies:** builds on BL-062's `GovernanceWrapper` DTO (done). No hard deps.
-- **Affected (preliminary):** `EC/contracts/governance_diagnostics.py` (DTO field types), `EC/file_service/access_service.py` (`AccessDecision` construction), downstream comparison sites.
-- **Why IDEA:** mechanical but multi-site + downstream comparisons (>1 AP, so not a BL-062 AP-7 closeout item); exact enum membership needs a short IST of the live string values.
-- **Spawned BL-089 (2026-07-04, BL-086 Triangle):** the `None` vs `ApprovalMode.NONE` absence ambiguity (Gemini #2) is a separate wire-form + semantics change → split to BL-089, which builds on this BL's enums. Not in BL-086 scope.
-
----
-
 ### BL-089 — Diagnostic absence-state enumization (not-run / resolver-failed / not-applicable)
 
 **Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-04
@@ -590,7 +575,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Scope:** define the absence-state members (membership from a short IST of every place these fields are legitimately `None` and why); retype the DTO fields from `Optional[Enum]` toward a total enum where appropriate; migrate producers to emit the explicit member; update every downstream consumer (audit, M2 surface projection, external wrapper) that currently None-flattens; define the wire contract for the new value(s).
 - **Risk Axis:** K (consistency of meaning across the service boundary), R (auditability — a non-evaluation must stay recoverable as such).
 - **Affected (preliminary):** `EC/contracts/governance_vocab.py` (new members, from BL-086), `EC/contracts/governance_diagnostics.py` (field types), `EC/file_service/access_service.py` + `adapters/mcp_adapter.py` (producers), governance-wrapper projection + any None-flattening consumers, external-client wire contract.
-- **Dependencies:** **BL-086 merged** (the enums it extends). Relates to the observability / diagnostics-quality line (cf. BL-001).
+- **Dependencies:** BL-086 merged 2026-07-04 (`governance_vocab.py` enums — the foundation this extends) — **satisfied**. Relates to the observability / diagnostics-quality line (cf. BL-001).
 - **Triangle-Pflicht:** likely YES — wire-form change + semantics + external-client contract. Heavier than BL-086, which was value-only typing.
 - **Why IDEA:** semantics + wire-contract change with an open membership question (which absence causes are worth distinguishing) → needs a short IST + a concept before it is plannable.
 
