@@ -138,6 +138,12 @@ class RuntimeStatusStore {
     // Previous Heavy-lane state, for ERROR-EDGE detection: a transition INTO
     // ERROR (not every poll while in ERROR) fires exactly one profiles refresh.
     this._prevHeavyState = 'UNKNOWN';
+
+    // One-shot latch for the Ollama models fetch, per active-episode. The 2s
+    // poll reads ollama/status only, so models must be (re)fetched on the
+    // inactive->active edge (daemon started after boot) — set true once fetched,
+    // re-armed when the daemon leaves active. Never loops (BL-073 AP-3 F-1).
+    this._ollamaModelsFetched = false;
   }
 
   // ==========================================================================
@@ -437,6 +443,10 @@ class RuntimeStatusStore {
       ollamaModels = (modelsR.ok && modelsR.value?.models) || [];
     }
     this._applyOllama(ollamaActive, ollamaModels);
+    // Latch the models fetch as done only if we actually got a non-empty set;
+    // an active-but-empty result (models call raced/failed) leaves it re-armed
+    // so the next poll retries exactly once (F-1 hydrate-empty case).
+    this._ollamaModelsFetched = ollamaActive && ollamaModels.length > 0;
 
     // (2)+(4) Registry seed — only where the Heavy lane left the runtime idle.
     this._slots.forEach(({ slot_id }, i) => {
@@ -489,8 +499,11 @@ class RuntimeStatusStore {
     this._applyHeavy(heavyR.ok ? heavyR.value : null);
     this._applyOllama(
       ollamaR.ok && ollamaR.value?.active === true,
-      this._ollama.models,               // poll does not refetch models
+      this._ollama.models,               // status poll does not carry models
     );
+    // Refetch models exactly once per active-episode (daemon started after boot
+    // -> inactive->active edge; or a raced-empty hydrate). Store-owned one-shot.
+    this._ensureOllamaModels();
 
     if (heavyR.ok || ollamaR.ok) this._statusQuality = RSS_QUALITY_LIVE;
     else this._statusQuality = RSS_QUALITY_STALE;
@@ -687,6 +700,27 @@ class RuntimeStatusStore {
         ? { state: 'READY', profile: 'daemon', healthChecks: null, last_error: null }
         : { ...RSS_DEFAULT_RUNTIME_STATE, state: 'OFF' };
     }
+  }
+
+  /**
+   * Fetch the installed Ollama models exactly ONCE per active-episode (F-1). The
+   * 2s poll carries only daemon status, so on the inactive->active edge (or a
+   * raced-empty hydrate) the model list must be pulled here. Re-armed when the
+   * daemon leaves active; never loops while active. On success, updates the
+   * models and notifies so consumers re-render the model dropdown.
+   */
+  _ensureOllamaModels() {
+    if (!this._ollama.active) {
+      this._ollamaModelsFetched = false;   // re-arm for the next active-episode
+      return;
+    }
+    if (this._ollamaModelsFetched) return;
+    this._ollamaModelsFetched = true;      // one-shot latch (set on attempt)
+    this._safe(() => this._heavyClient.ollamaModels(), 4000).then(r => {
+      const models = (r.ok && r.value && r.value.models) || [];
+      this._ollama = { active: this._ollama.active, models };
+      this._notify();
+    });
   }
 
   /**
