@@ -159,6 +159,7 @@ const ChatViewWorker = {
    * Show loading indicator with elapsed timer.
    */
   showWorkerLoading() {
+    this.removeLoadingMessage();  // idempotent: never two indicator nodes / orphaned timers (BL-103 smoke F-A)
     const container = document.getElementById('chat-messages');
     if (!container) return;
 
