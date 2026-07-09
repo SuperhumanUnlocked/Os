@@ -234,8 +234,8 @@ def _get_fresh_store() -> "RegistryStore | None":
 
 
 # ============================================================================
-# Execution result capture (BL-103 AP-3) — reload-survivable rehydrate.
-# Every store touch is fail-open (D8): capture must NEVER block, delay, or
+# Execution result capture — reload-survivable rehydrate.
+# Every store touch is fail-open: capture must NEVER block, delay, or
 # alter the /execute response. Physical DB = access.db (shared with S1 via WAL).
 # ============================================================================
 
@@ -244,7 +244,7 @@ def _get_fresh_store() -> "RegistryStore | None":
 # its WAL mode + migration 005 (the execution_results table).
 _ACCESS_DB_PATH = Path(__file__).parent.parent / "EC" / "file_service" / "data" / "access.db"
 
-# Render subset persisted for rehydrate (concept §4.3): identity + answer/content
+# Render subset persisted for rehydrate: identity + answer/content
 # + model + error only. Diagnostics, think_blocks, and tokens are NEVER stored.
 _CAPTURE_KEYS = (
     "kind", "correlation_id", "termination",
@@ -289,7 +289,7 @@ def _capture_payload(dto) -> str:
 
 
 def _safe_arm_pending(store, client_slot: str, correlation_id: str) -> None:
-    """Receipt hook: arm the pending row + opportunistic TTL sweep. Fail-open (D8)."""
+    """Receipt hook: arm the pending row + opportunistic TTL sweep. Fail-open."""
     if store is None:
         return
     try:
@@ -303,7 +303,7 @@ def _safe_arm_pending(store, client_slot: str, correlation_id: str) -> None:
 
 
 def _safe_capture(store, client_slot: str, correlation_id: str, dto, kind) -> None:
-    """Completion hook: capture the render subset. Fail-open (D8) — never propagates."""
+    """Completion hook: capture the render subset. Fail-open — never propagates."""
     if store is None:
         return
     try:
@@ -332,7 +332,7 @@ class ExecuteRequest(BaseModel):
     runtime: str                    # "ollama" | "vllm" | "trt" | "tensorrt" | "sglang"
     model_id: str = ""              # Canonical: "nvidia/Qwen3-8B-NVFP4" or "qwen2.5:32b"
     correlation_id: str = ""
-    client_slot: str = ""           # UI ChatPanel slot; client-asserted result-store key (BL-103 AP-3)
+    client_slot: str = ""           # UI ChatPanel slot; client-asserted result-store key
     max_tokens: int | None = None   # UI override for worker max_tokens, None = governance default
     messages: list[dict] | None = None  # Conversation history for S2 chat (NOT forwarded to S5)
 
@@ -446,9 +446,9 @@ async def execute(req: ExecuteRequest):
     """
     import uuid as _uuid
     correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
-    client_slot = req.client_slot  # client-asserted result-store key (BL-103 AP-3)
+    client_slot = req.client_slot  # client-asserted result-store key
 
-    # Receipt hook: arm the pending row + opportunistic TTL sweep (fail-open, D8).
+    # Receipt hook: arm the pending row + opportunistic TTL sweep (fail-open).
     result_store = _get_result_store()
     _safe_arm_pending(result_store, client_slot, correlation_id)
 
@@ -622,7 +622,7 @@ async def execute(req: ExecuteRequest):
 
     except Exception as exc:
         # Unhandled path: capture an error result so a reload still resolves,
-        # then re-raise unchanged (response contract preserved, D8).
+        # then re-raise unchanged (response contract preserved).
         err = ExecuteErrorDTO(
             error="internal_error", reason=str(exc), correlation_id=correlation_id,
         )
@@ -634,14 +634,14 @@ async def execute(req: ExecuteRequest):
 async def execute_result_status(
     correlation_id: str, client_slot: str = ""
 ) -> ExecuteResultStatusDTO:
-    """Rehydrate a captured /execute result by (client_slot, correlation_id) (BL-103).
+    """Rehydrate a captured /execute result by (client_slot, correlation_id).
 
     WHY client-asserted: client_slot is taken verbatim from the query param, not
     server-resolved. The M2 UI rail is Workbench-only via Caddy and externals are
     fenced at S1/MCP (never reach M2 REST), so server-side slot resolution =
-    identity territory, deferred (concept §4.5 amended).
+    identity territory, deferred.
 
-    Mapping (D9 anti-IDOR): a foreign-slot assertion and an absent row are BOTH
+    Mapping (anti-IDOR): a foreign-slot assertion and an absent row are BOTH
     'unknown' — byte-identical, indistinguishable by design. is_expired wins over
     the stored status; a completed row carries its render subset in `result`.
     """
@@ -659,7 +659,7 @@ async def execute_result_status(
 
     if row is None:
         return ExecuteResultStatusDTO(status="unknown", result=None)
-    # created_at is echoed whenever a row exists (BL-105: needed while pending so
+    # created_at is echoed whenever a row exists (needed while pending so
     # the UI can render true elapsed; harmless on completed/expired).
     if row.is_expired:
         return ExecuteResultStatusDTO(status="expired", result=None, created_at=row.created_at)

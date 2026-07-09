@@ -31,7 +31,7 @@ DependsOn: []
 // - Preview is display only; Start always uses server truth (no cached resolved)
 // - UI uses canonical names: kv_cache_budget, max_context, kv_cache_dtype
 //
-// BL-073 AP-1b — the panel is a PURE CONSUMER of the RuntimeStatusStore:
+// The panel is a PURE CONSUMER of the RuntimeStatusStore:
 //   * runtime STATUS comes from store snapshots (getRuntimeState / getActiveHeavy
 //     / getOllama), never from a panel-owned poll loop (deleted).
 //   * the effective runtime per slot is store.getEffectiveRuntime(slot); an
@@ -40,7 +40,7 @@ DependsOn: []
 //     legacy {READY,STARTING,CHECKING,WARMING} condition, widened by the store
 //     to also lock on RECOVERY_RUNNING / UNKNOWN_RUNNING_PROFILE).
 //   * ALL runtime-launch localStorage lives behind the store's preference API.
-//   * D4 states (UNKNOWN_RUNNING_PROFILE / UNKNOWN_STATUS_STALE /
+//   * recovery/stale states (UNKNOWN_RUNNING_PROFILE / UNKNOWN_STATUS_STALE /
 //     RECOVERY_RUNNING / OFF) replace the old silent force-OFF branch.
 // activate() = render + subscribe; deactivate() = unsubscribe (pairing is
 // mandatory — a leaked subscription breeds a renderer per tab switch).
@@ -50,7 +50,7 @@ DependsOn: []
 //   runtime-launch-overrides.js → RuntimeLaunchOverrides (override/resolve logic)
 //   runtime-launch-panel.js     → RuntimeLaunchPanel class (this file, loaded last)
 
-// Module-level constant: the runtimes a client can run. BL-036 will
+// Module-level constant: the runtimes a client can run. A later change will
 // replace this with a DTO-driven list per slot.
 const RUNTIME_OPTIONS = ['vllm', 'tensorrt', 'ollama'];
 
@@ -61,7 +61,7 @@ class RuntimeLaunchPanel {
 
     this.specs = null;
     // Heavy RuntimeProfileDTO[] mirrored from the store (mapped to add id/display
-    // for the renderer). Kept as a property for the ChatView coupling (AP-2).
+    // for the renderer). Kept as a property for the ChatView coupling.
     this.profiles = [];
 
     // Slot list, populated in activate() via _loadClientSlots().
@@ -125,7 +125,7 @@ class RuntimeLaunchPanel {
     this._ensureSlotState();
     await this.loadSpecs();
     // Hydrate the profile mirror from the store (was the panel hydrate helper,
-    // retired in AP-2 — the store is the single source of profile truth).
+    // retired — the store is the single source of profile truth).
     if (this.store) {
       await this.store.ensureProfiles();
       this.profiles = this._mapProfiles(this.store.getProfiles());
@@ -182,7 +182,7 @@ class RuntimeLaunchPanel {
   _onSnapshot() {
     const store = this._getStore();
     if (!store) return;
-    // Full reflection: the store is the single source of profile truth (AP-2).
+    // Full reflection: the store is the single source of profile truth.
     // A PUT patches the store via patchProfile(), so unconditional mirroring can
     // no longer revert an edit — the count-delta guard is gone.
     this.profiles = this._mapProfiles(store.getProfiles());
@@ -652,15 +652,15 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Sync the Ollama model <select> from the store snapshot (F-1b). renderContent
+   * Sync the Ollama model <select> from the store snapshot. renderContent
    * builds the options only at activate/runtime-switch; the model list arrives
-   * asynchronously on the daemon active-edge (F-1) and clears on stop (F-2), so
+   * asynchronously on the daemon active-edge and clears on stop, so
    * the dropdown must be refreshed on every repaint. Called from updateUI (runs
    * on the initial paint AND every snapshot), guarded by a signature so it never
    * flickers or clobbers an unchanged select. The select exists only when Ollama
    * is the shown runtime, so this no-ops otherwise.
    *
-   * Placeholders reproduce the pre-AP-1b behavior verbatim:
+   * Placeholders reproduce the prior behavior verbatim:
    *   daemon down            -> "Ollama stopped" (was retired loadOllamaModels)
    *   daemon up, zero models -> "No models installed" (renderer empty-branch)
    * Selection restore: keep the remembered model if it reappears, else first.
@@ -830,9 +830,9 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Single-active-per-client UI rule + D4 states. Selector lock and per-runtime
+   * Single-active-per-client UI rule + recovery/stale states. Selector lock and per-runtime
    * running indication come from the store (isSelectorLocked / getRuntimeState).
-   * D4 overrides sit on top of the legacy button conditions:
+   * Recovery/stale overrides sit on top of the legacy button conditions:
    *   UNKNOWN_STATUS_STALE    → Start+Stop disabled
    *   UNKNOWN_RUNNING_PROFILE → Start disabled, Stop enabled "Recovery stop"
    *   RECOVERY_RUNNING        → Stop enabled
@@ -856,12 +856,12 @@ class RuntimeLaunchPanel {
         ].includes(state);
         const otherActive = locked && !thisActive;
 
-        // Legacy base conditions (congruent with the pre-BL-073 panel).
+        // Legacy base conditions (congruent with the pre-store panel).
         let startDisabled = thisActive || state === 'UNKNOWN' || otherActive;
         let stopDisabled = ['OFF', 'STOPPED', 'STOPPING', 'UNKNOWN'].includes(state);
         let stopLabel = 'Stop';
 
-        // D4 overrides.
+        // Recovery/stale overrides.
         if (stale) {
           startDisabled = true;
           stopDisabled = true;
@@ -898,7 +898,7 @@ class RuntimeLaunchPanel {
   }
 
   /**
-   * Inline per-card notices: D4 conditions + reconcile UX. Priority:
+   * Inline per-card notices: recovery/stale conditions + reconcile UX. Priority:
    * stale > unattributable-running > recovered-from-registry > reconcile-restored
    * > "other runtime still running" hint.
    */

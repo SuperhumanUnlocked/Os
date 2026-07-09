@@ -22,7 +22,7 @@ Calls:
 DependsOn: []
 ---
 */
-// Design (BL-073 AP-1a):
+// Design:
 // - ONE snapshot store, registered at the ServiceHub. Backend + registry stay
 //   authoritative; this store is a projection that the UI reads instead of each
 //   panel polling and caching its own copy.
@@ -35,9 +35,6 @@ DependsOn: []
 //   effectiveRuntime at whatever Heavy runtime is actually running.
 // - Race guard: a monotone _pollGeneration; an out-of-order (stale) response can
 //   never overwrite a snapshot produced by a newer request.
-//
-// Consumer in AP-1a = the main.js bootstrap wiring only. Panel/renderer
-// migration onto this store is AP-1b.
 
 // File-unique constants (script-tag globals share one scope — do NOT reuse the
 // panel's `RUNTIME_OPTIONS` identifier, that would be a redeclaration error).
@@ -46,11 +43,11 @@ const RSS_HEAVY_RUNTIMES = ['vllm', 'tensorrt'];
 
 // Lifecycle states that mean "up or coming up" — used for isRunning /
 // isSelectorLocked. Superset of the legacy panel lock condition
-// ({READY,STARTING,CHECKING,WARMING}) by two store-owned D4 sentinels:
+// ({READY,STARTING,CHECKING,WARMING}) by two store-owned sentinels:
 //   RECOVERY_RUNNING       — Heavy manager idle but the registry still lists
 //                            this runtime RUNNING (cold backend after S2 restart)
 //   UNKNOWN_RUNNING_PROFILE — Heavy reports active but the running runtime can
-//                            not be attributed to a (slot, profile) (BL-073 D4)
+//                            not be attributed to a (slot, profile)
 // This is an intentional, documented widening of the selector lock.
 const RSS_ACTIVE_STATES = new Set([
   'READY', 'STARTING', 'CHECKING', 'WARMING',
@@ -104,7 +101,6 @@ class RuntimeStatusStore {
     // Slot list: [{ slot_id, display_name }]. Discovered at hydrate().
     this._slots = [];
 
-    // === Snapshot ===
     this._profiles = [];               // RuntimeProfileDTO[] (metadata lane)
     this._runtimeStates = {};          // { [slot]: { vllm, tensorrt, ollama } }
     this._heavy = {                    // Heavy lane (global single slot)
@@ -122,10 +118,8 @@ class RuntimeStatusStore {
     // NEVER persisted by _reconcile — only setManualRuntime writes the pref.
     this._effectiveRuntime = {};       // { [slot]: 'vllm'|'tensorrt'|'ollama' }
 
-    // === Observers ===
     this._listeners = new Set();
 
-    // === Polling / race guard ===
     this._pollTimer = null;
     this._pollGeneration = 0;          // monotone request-issue counter
     this._appliedGeneration = 0;       // highest generation already applied
@@ -142,7 +136,7 @@ class RuntimeStatusStore {
     // One-shot latch for the Ollama models fetch, per active-episode. The 2s
     // poll reads ollama/status only, so models must be (re)fetched on the
     // inactive->active edge (daemon started after boot) — set true once fetched,
-    // re-armed when the daemon leaves active. Never loops (BL-073 AP-3 F-1).
+    // re-armed when the daemon leaves active. Never loops.
     this._ollamaModelsFetched = false;
   }
 
@@ -412,7 +406,7 @@ class RuntimeStatusStore {
     // computes the fallback dynamically once the profile lane is populated. The
     // profiles fetch happens below (still empty here), so memoizing a computed
     // fallback now would freeze a 'vllm' guess and defeat the real first-with-
-    // profile resolution — never memoize a guess (BL-073 AP-3 F-7).
+    // profile resolution — never memoize a guess.
     for (const { slot_id: slot } of this._slots) {
       if (!this._effectiveRuntime[slot]) {
         const pref = this.getPreference(slot);
@@ -450,7 +444,7 @@ class RuntimeStatusStore {
     this._applyOllama(ollamaActive, ollamaModels);
     // Latch the models fetch as done only if we actually got a non-empty set;
     // an active-but-empty result (models call raced/failed) leaves it re-armed
-    // so the next poll retries exactly once (F-1 hydrate-empty case).
+    // so the next poll retries exactly once (hydrate-empty case).
     this._ollamaModelsFetched = ollamaActive && ollamaModels.length > 0;
 
     // (2)+(4) Registry seed — only where the Heavy lane left the runtime idle.
@@ -519,7 +513,7 @@ class RuntimeStatusStore {
 
   /**
    * Lazily load the profile metadata lane if it is empty. Lets a consumer
-   * (AP-1b) hydrate profiles on demand without depending on a full hydrate().
+   * hydrate profiles on demand without depending on a full hydrate().
    */
   async ensureProfiles() {
     if (Array.isArray(this._profiles) && this._profiles.length > 0) return;
@@ -533,7 +527,7 @@ class RuntimeStatusStore {
   /**
    * Replace one profile in the metadata lane by profile_id — e.g. after a PUT
    * to /api/profiles/{id}. The store is the single source of profile truth, so
-   * consumers reflect the update on the resulting notify (BL-073 AP-2). No-op
+   * consumers reflect the update on the resulting notify. No-op
    * if the id is absent (never inserts a phantom).
    */
   patchProfile(dto) {
@@ -699,9 +693,9 @@ class RuntimeStatusStore {
   }
 
   _applyOllama(active, models) {
-    // F-2: a model list with the daemon DOWN is unverifiable shadow state — the
+    // A model list with the daemon DOWN is unverifiable shadow state — the
     // daemon reports models only while running. Clear on inactive so nothing
-    // stale survives the active->inactive edge; the re-armed F-1 latch refetches
+    // stale survives the active->inactive edge; the re-armed latch refetches
     // on the next active edge. Models are never persisted across downtime.
     this._ollama = {
       active: !!active,
@@ -715,7 +709,7 @@ class RuntimeStatusStore {
   }
 
   /**
-   * Fetch the installed Ollama models exactly ONCE per active-episode (F-1). The
+   * Fetch the installed Ollama models exactly ONCE per active-episode. The
    * 2s poll carries only daemon status, so on the inactive->active edge (or a
    * raced-empty hydrate) the model list must be pulled here. Re-armed when the
    * daemon leaves active; never loops while active. On success, updates the
