@@ -407,11 +407,16 @@ class RuntimeStatusStore {
     }
     this._ensureSlotStates();
 
-    // Seed effectiveRuntime from persisted preference (pre-reconcile).
+    // Seed effectiveRuntime ONLY from the persisted preference (pre-reconcile).
+    // When no preference exists, leave the slot UNSET so getEffectiveRuntime()
+    // computes the fallback dynamically once the profile lane is populated. The
+    // profiles fetch happens below (still empty here), so memoizing a computed
+    // fallback now would freeze a 'vllm' guess and defeat the real first-with-
+    // profile resolution — never memoize a guess (BL-073 AP-3 F-7).
     for (const { slot_id: slot } of this._slots) {
       if (!this._effectiveRuntime[slot]) {
-        this._effectiveRuntime[slot] = this.getPreference(slot)
-          || this.getEffectiveRuntime(slot);
+        const pref = this.getPreference(slot);
+        if (pref) this._effectiveRuntime[slot] = pref;
       }
     }
 
