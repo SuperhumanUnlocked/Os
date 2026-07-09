@@ -97,7 +97,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-073 | RuntimeStatusStore: backend-derived UI runtime control + rehydration nach Reload | EC | UI | BUG | CROSS | M | CONCEPT | 2026-07-09 |
 
 ### Cluster C — Governance & Security
 
@@ -435,39 +434,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Migrations-Runner-Erweiterung (BL-046 hat den; bleibt unberührt).
   - Code-Generation außerhalb des Schema-Änderungs-Use-Cases.
   - Pydantic-Schema-Validierung in API-Boundaries (das ist DTO-Disziplin, BL-05Y-Territorium).
-
----
-
-### BL-073 — Shared RuntimeProfile cache/service (decouple ChatView from RuntimeLaunch panel)
-
-**Type:** `BUG` | **Maturity:** `CONCEPT` | **Last verified:** 2026-07-09
-
-- **Concept (Triangle-approved v3, 2026-07-09):** `workspace/BL-073_Concept_RuntimeStatusStore.md` — SSOT for design, decisions D1-D6, AP-Schnitt, smoke plan. IST: `workspace/BL-073_IST.md`. Type reclassified REF→BUG per Triangle (live reproducible control loss). Card details below are pre-concept genesis; the concept supersedes where they diverge.
-
-- **Trigger:** Aufgedeckt beim Write-Workflow-Re-Test (Hard-Reload). Chat löste die kanonische `model_id` nur über `rtPanel.profiles` auf — ein Cache, der ausschließlich als Seiteneffekt von `RuntimeLaunchPanel.activate() → loadProfiles()` befüllt wird. Nach einem Hard-Reload (chat-first, RuntimeLaunch nie aktiviert) blieb der Cache leer; der alte `|| active_profile_id`-Fallback schickte dann die profile_id als model_id an `/execute` → `404 model_not_found` ("No instance found for model_id 'vllm-…'"). Der `chat-view.js`-Header markiert die Kopplung selbst als Smell ("PANEL-API COUPLING").
-
-- **Bereits behoben (taktisch, in `feature/bl-071` mitgenommen, commit-getrennt):**
-  - Fix (1): `chat-view.js` Heavy-Pfad ohne `|| active_profile_id`-Fallback — eine profile_id geht nie mehr als model_id raus; der bestehende Guard ("Check RuntimeLaunch") feuert sauber.
-  - Fix A: `chat-view.js` hydriert den Cache beim Senden on-demand via neuer `RuntimeLaunchPanel.ensureProfilesLoaded()` (lädt nur, wenn leer). Chat ist nicht mehr auf eine vorherige RuntimeLaunch-Aktivierung angewiesen.
-  - Der akute Profile-Bug ist damit zu. **Aber (Operator-Report 2026-07-09): ein zweiter Live-Bug derselben Krankheit ist offen** — siehe nächster Punkt.
-
-- **Zweiter Trigger (2026-07-09, Operator):** Hard-Reload während eine lokale LLM-Instanz auf der Spark läuft → die UI setzt die RuntimeLaunch-Buttons auf den Default zurück; die laufende Instanz ist aus der UI **nicht mehr stoppbar** (Zustand "instance running" lebt nur im Panel-Memory, wird nach Reload nicht aus dem Backend rekonstruiert). Funktionale Einschränkung, kein Hygiene-Item: das Backend läuft weiter, die UI hat die Kontrolle verloren. Gleiche Root-Cause-Klasse wie der Profile-Bug: UI-State als Aktivierungs-Seiteneffekt statt backend-abgeleitet.
-
-- **Current State:** `RuntimeProfileDTO[]` lebt als `this.profiles` im `RuntimeLaunchPanel`, gefüllt durch `loadProfiles()` (nur in dessen `activate()`). `ChatView._getActiveProfileDto()` greift über `window.serviceHub.getPanel('runtime-launch').profiles` quer in den fremden Panel-State — Cross-Panel-Kopplung über einen Aktivierungs-Seiteneffekt.
-
-- **Target State:** (a) `RuntimeProfileDTO[]` in einen geteilten Store/Service am `serviceHub` heben, einmal beim App-Bootstrap geladen, von ChatView **und** RuntimeLaunchPanel als gemeinsamer SSOT konsumiert (kein Panel greift mehr in fremden Panel-State); beseitigt die im Header markierte "PANEL-API COUPLING". (b) **Live-Instanz-Zustand backend-abgeleitet:** beim Bootstrap (und damit nach jedem Reload) wird der tatsächliche Instanz-Status vom Backend abgefragt und die Button-/Panel-Zustände daraus rekonstruiert — eine laufende Instanz bleibt nach Hard-Reload stopp- und steuerbar.
-
-- **Affected Files (preliminary):**
-  - `Gepetto/EC/ui/js/panels/chat-view.js` — Auflösung auf den Shared-Store umstellen (`_getActiveProfileDto` + on-demand-Hydrate entfällt zugunsten des Stores).
-  - `Gepetto/EC/ui/js/panels/runtime-launch-panel.js` — `loadProfiles()`/`this.profiles`/`ensureProfilesLoaded()` auf den Shared-Store umstellen (Konsument statt Owner).
-  - `Gepetto/EC/ui/js/services/` — neuer Profile-Store/Service (Verortung in der Concept-Phase).
-  - serviceHub-Bootstrap — einmaliger Initial-Load + Invalidation-Strategie.
-
-- **Triangle-Pflicht:** JA (Operator-Entscheidung beim BL-071-Close) — Cross-Panel-Vertrag + Bootstrap-Reihenfolge, konzept-würdig.
-
-- **Verifikation:** UI-only (pytest-blind). Smoke: (a) Hard-Reload chat-first → senden ohne RuntimeLaunch-Besuch; (b) Instanz starten → Hard-Reload → Panel zeigt "running", Stop funktioniert; RuntimeLaunch-Start/Stop weiterhin korrekt.
-
-- **Why CONCEPT:** concept v3 Triangle-approved 2026-07-09; execution next (AP-0 branch → AP-1 store + panel migration → AP-2 ChatView → AP-3 smoke → AP-4 merge).
 
 ---
 
