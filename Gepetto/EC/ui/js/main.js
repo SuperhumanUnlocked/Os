@@ -64,7 +64,11 @@ DependsOn: []
   hub.runtimeStatusStore = runtimeStatusStore;
   window.runtimeStatusStore = runtimeStatusStore;
 
-  hub.switchToPanel('chat');
+  // Restore the last-active panel (F-B); fall back to 'chat' when the stored id
+  // is absent or no longer registered.
+  let savedPanel = null;
+  try { savedPanel = localStorage.getItem('gepetto.ui.activePanel'); } catch (e) { /* ignore */ }
+  hub.switchToPanel(savedPanel && hub.getPanel(savedPanel) ? savedPanel : 'chat');
 
   runtimeStatusStore
     .hydrate({ timeoutMs: 4000 })

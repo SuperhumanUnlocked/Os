@@ -98,7 +98,9 @@ class ServiceHub {
     }
     
     this.activePanelId = panelId;
-    
+    // Persist for boot restore (F-B); best-effort, never fatal.
+    try { localStorage.setItem('gepetto.ui.activePanel', panelId); } catch (e) { /* ignore */ }
+
     // Get or create panel element (cache on first render)
     let panelEl = this._panelElements.get(panelId);
     

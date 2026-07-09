@@ -492,6 +492,19 @@ class RuntimeLaunchPanel {
   // store for an immediate status refresh — no optimistic local state writes
   // (the store is the single source of runtime status).
 
+  /**
+   * Transient "request in progress" affordance on the pressed button (F-C).
+   * NOT a status write — the store stays authoritative; the next
+   * updateButtonStates repaint (snapshot-driven) reconciles it from store truth.
+   */
+  _markButtonBusy(btnId) {
+    const btn = document.getElementById(btnId);
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '…';
+    }
+  }
+
   async handleStart(slot, runtimeId) {
     if (runtimeId === 'ollama') {
       return this.handleOllamaStart(slot);
@@ -516,6 +529,7 @@ class RuntimeLaunchPanel {
 
     console.log(`[RuntimeLaunchPanel] Starting ${slot}/${runtimeId}:`, profileId, 'overrides:', overrides);
 
+    this._markButtonBusy(`btn-start-${slot}-${runtimeId}`);
     try {
       await this.heavyClient.load(profileId, hasOverrides ? overrides : null);
 
@@ -546,6 +560,7 @@ class RuntimeLaunchPanel {
     const store = this._getStore();
     console.log(`[RuntimeLaunchPanel] Stopping ${slot}/${runtimeId}`);
 
+    this._markButtonBusy(`btn-stop-${slot}-${runtimeId}`);
     try {
       // POST /api/heavy/stop takes no id — stops the singleton heavy runtime.
       // This is also the Recovery-stop path for UNKNOWN_RUNNING_PROFILE.
@@ -565,6 +580,7 @@ class RuntimeLaunchPanel {
   async handleOllamaStart(slot) {
     const store = this._getStore();
     console.log(`[RuntimeLaunchPanel] Starting Ollama daemon for ${slot} via Agent2`);
+    this._markButtonBusy(`btn-start-${slot}-ollama`);
     try {
       await this.heavyClient.ollamaStart();
       this.showFeedback(slot, 'ollama', 'info', 'Ollama daemon starting...');
@@ -579,6 +595,7 @@ class RuntimeLaunchPanel {
   async handleOllamaStop(slot) {
     const store = this._getStore();
     console.log(`[RuntimeLaunchPanel] Stopping Ollama daemon for ${slot} via Agent2`);
+    this._markButtonBusy(`btn-stop-${slot}-ollama`);
     try {
       await this.heavyClient.ollamaStop();
       this.showFeedback(slot, 'ollama', 'info', 'Ollama daemon stopping...');
@@ -857,12 +874,15 @@ class RuntimeLaunchPanel {
         }
 
         const startBtn = document.getElementById(`btn-start-${slot}-${rt}`);
-        if (startBtn) startBtn.disabled = startDisabled;
+        if (startBtn) {
+          startBtn.disabled = startDisabled;
+          startBtn.textContent = 'Start';   // reconcile from truth; clears the F-C press affordance
+        }
 
         const stopBtn = document.getElementById(`btn-stop-${slot}-${rt}`);
         if (stopBtn) {
           stopBtn.disabled = stopDisabled;
-          stopBtn.textContent = stopLabel;
+          stopBtn.textContent = stopLabel;   // already reconciled each repaint (clears '…')
         }
 
         const profileSel = document.getElementById(`profile-select-${slot}-${rt}`);
