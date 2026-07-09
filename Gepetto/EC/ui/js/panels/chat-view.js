@@ -56,6 +56,10 @@ DependsOn: []
 // Slot binding for this chat panel. slotId is a property on the parent
 // ChatPanel (constructor parameter, default 'internal_2').
 
+// Rehydrate poll (BL-103 AP-4). File-unique names — script-tag global scope.
+const CV_REHYDRATE_POLL_MS = 2000;         // interval between pending polls
+const CV_REHYDRATE_MAX_MS = 5 * 60 * 1000; // UI cap + zombie-pending override
+
 class ChatView {
   /**
    * @param {ChatPanel} panel - Parent panel for state access and callbacks
@@ -90,6 +94,15 @@ class ChatView {
     // used for the multi-profile warn indicator.
     this.activeProfiles = [];
     this.multipleProfilesActive = false;
+
+    // Rehydrate state (BL-103 AP-4). _activeCorrelationId is the id of the
+    // in-flight send; the rest drive the activate-time rehydrate poll.
+    this._activeCorrelationId = null;
+    this._rehydrateTimer = null;
+    this._rehydrateActive = false;
+    this._rehydrateStartMs = 0;
+    this._rehydrateRetried = false;
+    this._rehydrateIndicatorShown = false;
 
     // Loading state (local, not persisted)
     this.isLoading = false;
@@ -135,6 +148,10 @@ class ChatView {
     // is not registered yet, retry on later ticks instead of silently giving up.
     this._storeRetryAttempts = 0;
     this._subscribeToStore();
+
+    // BL-103 AP-4: if a send was in flight when the view last closed / the page
+    // reloaded, recover its result from the server-side capture.
+    this._startRehydrate();
   }
 
   /**
@@ -186,6 +203,9 @@ class ChatView {
       clearTimeout(this._storeRetryTimer);
       this._storeRetryTimer = null;
     }
+    // Abort any in-progress rehydrate poll (BL-103 AP-4). The pending
+    // localStorage entry deliberately STAYS so the next activate() retries.
+    this._stopRehydrate();
 
     const sendBtn = document.getElementById('chat-send');
     const input = document.getElementById('chat-input');
@@ -204,6 +224,125 @@ class ChatView {
     this.boundSendHandler = null;
     this.boundKeyHandler = null;
     this.boundStatusClickHandler = null;
+  }
+
+  // Rehydrate (BL-103 AP-4) — recover an in-flight send's result after reload.
+
+  /**
+   * If this slot has a pending in-flight send, poll the server-side capture
+   * until it resolves. Single-flight (guarded by _rehydrateActive); skipped
+   * while a live send owns the view (isLoading). The pending localStorage entry
+   * is cleared only on a definitive resolution or after its result is persisted.
+   */
+  _startRehydrate() {
+    if (this._rehydrateActive || this.isLoading) return;   // single-flight / live send owns it
+    const pending = this.panel.getPending();
+    if (!pending || !pending.correlation_id) return;
+    this._rehydrateActive = true;
+    this._rehydrateStartMs = Date.now();
+    this._rehydrateRetried = false;
+    this._rehydrateIndicatorShown = false;
+    this._rehydrateTick(pending.correlation_id, pending.ts || 0);
+  }
+
+  /** Abort the poll (pending entry STAYS for the next activate). */
+  _stopRehydrate() {
+    this._rehydrateActive = false;
+    if (this._rehydrateTimer) {
+      clearTimeout(this._rehydrateTimer);
+      this._rehydrateTimer = null;
+    }
+  }
+
+  _scheduleRehydrateTick(correlationId, ts) {
+    this._rehydrateTimer = setTimeout(
+      () => this._rehydrateTick(correlationId, ts), CV_REHYDRATE_POLL_MS,
+    );
+  }
+
+  /** One poll cycle: GET, dispatch on status, reschedule while still pending. */
+  async _rehydrateTick(correlationId, ts) {
+    this._rehydrateTimer = null;
+    if (!this._rehydrateActive) return;                    // deactivated
+
+    const now = Date.now();
+    // (b) UI cap + (c) zombie guard: too long polling, or a pending entry older
+    // than the cap, is locally overridden to 'expired' (override of server pending).
+    if (now - this._rehydrateStartMs > CV_REHYDRATE_MAX_MS
+        || now - ts > CV_REHYDRATE_MAX_MS) {
+      this._finishRehydrate('⏱️ Result expired (1h TTL)');
+      return;
+    }
+
+    let dto;
+    try {
+      dto = await this.m2Client.getExecuteResult(correlationId, this.slotId);
+    } catch (e) {
+      if (!this._rehydrateActive) return;
+      if (!this._rehydrateRetried) {                       // ONE retry, then give up
+        this._rehydrateRetried = true;
+        this._scheduleRehydrateTick(correlationId, ts);
+        return;
+      }
+      this._finishRehydrate('⚠️ Result unavailable or expired');
+      return;
+    }
+    if (!this._rehydrateActive) return;                    // deactivated during await
+    this._rehydrateRetried = false;
+
+    if (dto.status === 'pending') {
+      if (!this._rehydrateIndicatorShown) {
+        this.showWorkerLoading();                          // reuse the F-6 indicator
+        this._rehydrateIndicatorShown = true;
+      }
+      this._scheduleRehydrateTick(correlationId, ts);
+    } else if (dto.status === 'completed') {
+      this._renderRehydratedResult(correlationId, dto.result || {});
+    } else if (dto.status === 'expired') {
+      this._finishRehydrate('⏱️ Result expired (1h TTL)');
+    } else {                                               // 'unknown' (or anything unexpected)
+      this._finishRehydrate('⚠️ Result unavailable or expired');
+    }
+  }
+
+  /**
+   * Render a completed rehydrated result via the SAME path a live arrival uses,
+   * then persist (with correlation_id) and clear pending. Dedupe FIRST: if the
+   * result is already in history (persisted before the reload), render nothing.
+   */
+  _renderRehydratedResult(correlationId, result) {
+    this.removeLoadingMessage();
+    this._rehydrateIndicatorShown = false;
+
+    const cid = result.correlation_id || correlationId;
+    if (this.panel.hasMessageWithCorrelation(cid)) {       // dedupe
+      this.panel.clearPending();
+      this._rehydrateActive = false;
+      return;
+    }
+
+    // Route by DTO shape, mirroring the live send discrimination:
+    //   termination -> worker bubble (success or worker-error)
+    //   error       -> the live error system line (ephemeral, not persisted)
+    //   else        -> chat bubble
+    if (result.termination) {
+      this.handleWorkerResult(result, cid);
+    } else if (result.error) {
+      this.showSystemMessage(`❌ ${result.error}: Unknown error`);
+    } else {
+      this.handleChatResponse(result, cid);
+    }
+    this.panel.clearPending();
+    this._rehydrateActive = false;
+  }
+
+  /** Terminal rehydrate: drop the indicator, clear pending, show a system line. */
+  _finishRehydrate(systemLine) {
+    this.removeLoadingMessage();
+    this._rehydrateIndicatorShown = false;
+    this.panel.clearPending();
+    this._rehydrateActive = false;
+    if (systemLine) this.showSystemMessage(systemLine);
   }
 
   // Status (store-driven)
@@ -433,6 +572,13 @@ class ChatView {
       this.appendMessageBubble('assistant', 'Thinking...', { isLoading: true });
     }
 
+    // Reload-survivable execution (BL-103 AP-4): mint the correlation id here so
+    // we know the key before the response, and record the in-flight send BEFORE
+    // the fetch so a reload can rehydrate the result.
+    const correlationId = this.m2Client._generateCorrelationId();
+    this._activeCorrelationId = correlationId;
+    this.panel.setPending(correlationId, Date.now());
+
     try {
       // Unified execution via M2 (AD-3.2)
       // runtime is mandatory: UI is the single source of truth for runtime selection.
@@ -440,21 +586,28 @@ class ChatView {
       const maxTokens = maxTokensEl ? parseInt(maxTokensEl.value) : null;
       const history = this.truncateHistory();
       const runtime = this.lastStatus?.active_runtime;
-      const response = await this.m2Client.execute(message, modelId, { runtime, maxTokens, messages: history });
+      const response = await this.m2Client.execute(message, modelId, {
+        runtime, maxTokens, messages: history,
+        correlationId, clientSlot: this.slotId,
+      });
 
       this.removeLoadingMessage();
 
       // Response-type discrimination: termination → WorkerResult, else → Chat
       // (rendering, not routing)
       if (response.termination) {
-        this.handleWorkerResult(response);
+        this.handleWorkerResult(response, correlationId);
       } else if (response.error) {
         this.showSystemMessage(`\u274C ${response.error}: ${response.detail || 'Unknown error'}`);
       } else {
-        this.handleChatResponse(response);
+        this.handleChatResponse(response, correlationId);
       }
+      // Definitive response received — the send no longer needs rehydrate.
+      this.panel.clearPending();
 
     } catch (e) {
+      // Fetch failed / a reload aborted it: leave the pending entry so activate()
+      // can rehydrate the result the server is still capturing (BL-103 AP-4).
       this.removeLoadingMessage();
 
       if (e.status === 503) {
@@ -474,7 +627,7 @@ class ChatView {
    * Content always String() (Gemini guardrail).
    * @param {object} response - S2 chat response
    */
-  handleChatResponse(response) {
+  handleChatResponse(response, correlationId) {
     if (response.context_trimmed) {
       const dropped = response.messages_dropped || '?';
       this.showSystemMessage(`\u26A0\uFE0F Context trimmed \u2014 ${dropped} message${dropped !== 1 ? 's' : ''} dropped`);
@@ -483,8 +636,9 @@ class ChatView {
     const telemetry = this.formatTelemetry(response);
     // Content-type guardrail: always String (Gemini review)
     const content = String(response.content || response.final_answer || '(empty response)');
-    // Store only {role, content} — telemetry is ephemeral (History-Sanitization)
-    this.panel.addMessage('assistant', content);
+    // Store {role, content} + optional correlation_id (rehydrate dedupe key);
+    // telemetry stays ephemeral (History-Sanitization).
+    this.panel.addMessage('assistant', content, correlationId);
     this.appendMessageBubble('assistant', content, { telemetry });
   }
 

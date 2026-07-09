@@ -74,6 +74,7 @@ class M2Client extends GepettoApiClient {
       runtime: options.runtime,
       model_id: modelId,
       correlation_id: correlationId,
+      client_slot: options.clientSlot || "",  // result-store key (BL-103 AP-3)
     };
     if (options.maxTokens) body.max_tokens = options.maxTokens;
     if (options.messages) body.messages = options.messages;  // conversation history
@@ -96,6 +97,27 @@ class M2Client extends GepettoApiClient {
       throw error;
     }
 
+    return await response.json();
+  }
+
+  /**
+   * Rehydrate a captured execution result by correlation id (BL-103 AP-4).
+   * GET /ui/execute/result/{correlation_id}?client_slot=<slot>.
+   * @param {string} correlationId
+   * @param {string} clientSlot - asserted panel slot (composite key half)
+   * @returns {Promise<{status: string, result: object|null}>}
+   * @throws {Error} On network failure or non-2xx.
+   */
+  async getExecuteResult(correlationId, clientSlot) {
+    const qs = `?client_slot=${encodeURIComponent(clientSlot || "")}`;
+    const response = await this.request(
+      'GET', `/ui/execute/result/${encodeURIComponent(correlationId)}${qs}`,
+    );
+    if (!response.ok) {
+      const error = new Error(`Rehydrate failed (HTTP ${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
     return await response.json();
   }
 }
