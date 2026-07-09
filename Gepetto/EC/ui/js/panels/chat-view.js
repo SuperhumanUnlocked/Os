@@ -73,6 +73,11 @@ class ChatView {
     // consumer — no own status polling, no cross-panel reads.
     this.store = null;
     this._unsubscribe = null;
+    // Defensive store-subscribe retry (BL-073 AP-3 F-4). If activate() runs
+    // before the hub has registered the store (bootstrap ordering), the
+    // subscribe is retried on later ticks instead of silently giving up.
+    this._storeRetryTimer = null;
+    this._storeRetryAttempts = 0;
 
     // Bound handlers (for clean removal)
     this.boundSendHandler = null;
@@ -126,13 +131,43 @@ class ChatView {
 
     // BL-073 AP-2: consume the store instead of polling. Subscribe (paired
     // unsubscribe in deactivate), paint the current snapshot, then poke for a
-    // fresh one.
-    this.store = this._getStore();
-    if (this.store) {
-      this._unsubscribe = this.store.subscribe(() => this._onStoreStatus());
+    // fresh one. F-4: bootstrap ordering must not be load-bearing — if the store
+    // is not registered yet, retry on later ticks instead of silently giving up.
+    this._storeRetryAttempts = 0;
+    this._subscribeToStore();
+  }
+
+  /**
+   * Subscribe to the runtime-status store, painting the current snapshot and
+   * poking a fresh poll. Idempotent (no double-subscribe). If the store is not
+   * yet resolvable — activate() ran before the hub registered it during
+   * bootstrap — schedule a bounded retry on the next tick so a chat-first hard
+   * reload still lands its subscription without a manual tab switch (F-4).
+   */
+  _subscribeToStore() {
+    if (this._unsubscribe) return;                 // already subscribed
+    const store = this._getStore();
+    if (store) {
+      this.store = store;
+      this._unsubscribe = store.subscribe(() => this._onStoreStatus());
       this._onStoreStatus();
-      this.store.pokePoll();
+      store.pokePoll();
+      if (this._storeRetryTimer) {
+        clearTimeout(this._storeRetryTimer);
+        this._storeRetryTimer = null;
+      }
+      return;
     }
+    // Store absent (bootstrap race). Retry briefly; deactivate() clears the
+    // timer, so a backgrounded view never keeps retrying. Bounded so a truly
+    // missing store cannot spin forever.
+    if (this._storeRetryAttempts >= 40) return;    // ~2s ceiling
+    this._storeRetryAttempts += 1;
+    if (this._storeRetryTimer) clearTimeout(this._storeRetryTimer);
+    this._storeRetryTimer = setTimeout(() => {
+      this._storeRetryTimer = null;
+      this._subscribeToStore();
+    }, 50);
   }
 
   /**
@@ -144,6 +179,12 @@ class ChatView {
     if (this._unsubscribe) {
       this._unsubscribe();
       this._unsubscribe = null;
+    }
+    // Cancel any pending store-subscribe retry (F-4) so a backgrounded view
+    // stops trying to attach.
+    if (this._storeRetryTimer) {
+      clearTimeout(this._storeRetryTimer);
+      this._storeRetryTimer = null;
     }
 
     const sendBtn = document.getElementById('chat-send');
