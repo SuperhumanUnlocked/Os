@@ -631,6 +631,70 @@ class RuntimeLaunchPanel {
     this.updateButtonStates();
     this.updateAccordionTitles();
     this.updateCardNotices();
+    this.updateOllamaDropdown();
+  }
+
+  /**
+   * Sync the Ollama model <select> from the store snapshot (F-1b). renderContent
+   * builds the options only at activate/runtime-switch; the model list arrives
+   * asynchronously on the daemon active-edge (F-1) and clears on stop (F-2), so
+   * the dropdown must be refreshed on every repaint. Called from updateUI (runs
+   * on the initial paint AND every snapshot), guarded by a signature so it never
+   * flickers or clobbers an unchanged select. The select exists only when Ollama
+   * is the shown runtime, so this no-ops otherwise.
+   *
+   * Placeholders reproduce the pre-AP-1b behavior verbatim:
+   *   daemon down            -> "Ollama stopped" (was retired loadOllamaModels)
+   *   daemon up, zero models -> "No models installed" (renderer empty-branch)
+   * Selection restore: keep the remembered model if it reappears, else first.
+   */
+  updateOllamaDropdown() {
+    const store = this._getStore();
+    if (!store) return;
+    for (const { slot_id: slot } of this._clientSlots) {
+      const select = document.getElementById(`profile-select-${slot}-ollama`);
+      if (!select) continue;   // Ollama not the shown runtime — nothing to sync.
+
+      const ollama = store.getOllama();
+      let html;
+      let disabled;
+      let value = '';
+
+      if (!ollama.active) {
+        html = '<option value="">Ollama stopped</option>';
+        disabled = true;
+      } else {
+        const models = ollama.models || [];
+        if (models.length === 0) {
+          html = '<option value="">No models installed</option>';
+          disabled = true;
+        } else {
+          const ids = models.map(m => m.id || m.display);
+          const remembered = this.selectedProfiles[slot]?.ollama
+            || store.getSelectedProfile(slot, 'ollama');
+          const chosen = (remembered && ids.includes(remembered)) ? remembered : ids[0];
+          this.selectedProfiles[slot].ollama = chosen;
+          value = chosen;
+          disabled = false;
+          html = models.map(m => {
+            const id = m.id || m.display;
+            const labelText = m.display || m.id;
+            const sel = id === chosen ? 'selected' : '';
+            return `<option value="${id}" ${sel}>${this.escapeHtml(labelText)}</option>`;
+          }).join('');
+        }
+      }
+
+      // Only rewrite on a real change — avoids flicker and never clobbers an
+      // unchanged (possibly open) select.
+      const signature = `${disabled ? 'd' : 'e'}|${value}|${html}`;
+      if (select.dataset.ollamaSig !== signature) {
+        select.innerHTML = html;
+        select.disabled = disabled;
+        if (value) select.value = value;
+        select.dataset.ollamaSig = signature;
+      }
+    }
   }
 
   updateLamps() {

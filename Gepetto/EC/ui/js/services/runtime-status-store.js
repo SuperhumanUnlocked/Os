@@ -694,7 +694,14 @@ class RuntimeStatusStore {
   }
 
   _applyOllama(active, models) {
-    this._ollama = { active: !!active, models: Array.isArray(models) ? models : [] };
+    // F-2: a model list with the daemon DOWN is unverifiable shadow state — the
+    // daemon reports models only while running. Clear on inactive so nothing
+    // stale survives the active->inactive edge; the re-armed F-1 latch refetches
+    // on the next active edge. Models are never persisted across downtime.
+    this._ollama = {
+      active: !!active,
+      models: active && Array.isArray(models) ? models : [],
+    };
     for (const { slot_id: slot } of this._slots) {
       this._runtimeStates[slot].ollama = active
         ? { state: 'READY', profile: 'daemon', healthChecks: null, last_error: null }
