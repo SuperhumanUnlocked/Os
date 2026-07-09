@@ -56,6 +56,8 @@ class M2Client extends GepettoApiClient {
    * @param {string} options.runtime - Active runtime: "ollama" | "vllm" | "trt" | "tensorrt" | "sglang"
    * @param {number} [options.maxTokens]
    * @param {Array}  [options.messages] - Conversation history
+   * @param {string} [options.correlationId] - Authoritative body correlation id;
+   *   pass to know the key at send time (BL-103), else one is minted here.
    * @returns {Promise<object>} WorkerResult (if worker) or chat response (if S2)
    * @throws {Error} On network failure or M2 unavailable
    */
@@ -63,10 +65,15 @@ class M2Client extends GepettoApiClient {
     if (!options.runtime) {
       throw new Error("M2Client.execute: options.runtime is required");
     }
+    // Authoritative body correlation id (BL-103): the caller may pass one so it
+    // knows the key BEFORE the response arrives (pending-map write at send);
+    // otherwise we mint one here. Distinct from api-client's header id by design.
+    const correlationId = options.correlationId || this._generateCorrelationId();
     const body = {
       message: message,
       runtime: options.runtime,
       model_id: modelId,
+      correlation_id: correlationId,
     };
     if (options.maxTokens) body.max_tokens = options.maxTokens;
     if (options.messages) body.messages = options.messages;  // conversation history
