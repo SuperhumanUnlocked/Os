@@ -138,6 +138,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-103 | Reload-survivable chat execution (server-side result persistence + UI rehydrate) | CROSS | M2+S5+UI | FEAT | CROSS | M | IDEA | 2026-07-09 |
+| BL-104 | M² event-loop blocked by sync worker forwarding (blocking httpx.post without await) | M2 | — | BUG | LOCAL | S | IDEA | 2026-07-09 |
 
 ### Cluster G — Research & Spikes
 
@@ -585,6 +586,19 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies / cross-links:** **BL-063** (Correlation ID Discipline — this BL leans on the id as the key; align format/propagation, do not fork it); BL-073 (genesis, UI store consumer patterns to reuse).
 - **Triangle-Pflicht:** YES — new persistence surface + cross-boundary contract (M2/S5/UI) + retention semantics.
 - **Why IDEA:** owner/retention/store-form open; needs a short IST of the execute path's completion points + a concept.
+
+---
+
+### BL-104 — M² event-loop blocked by synchronous worker forwarding (blocking httpx.post without await)
+
+**Type:** `BUG` | **Module:** `M2` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
+
+- **Genesis / trigger (2026-07-09, BL-103 IST, read-only):** M2's `execute()` is `async`, but `forward_to_s5()` performs a **blocking** `httpx.post` (`M2/flow/execution_router.py:213`) invoked without `await` (`M2/service.py:466`); S5's run is sync end-to-end. A worker run therefore blocks the M2 event-loop thread for up to `S5_RUN_TIMEOUT=900s` with **no suspension point** — every other M2 request (health, approvals, chat execute) stalls behind it, and asyncio cannot inject cancellation. The chat rail (S2) already has an await point (`execution_router.py:306`) — the worker rail is the odd one out.
+- **Impact:** one worker execution makes M2 unresponsive service-wide for its whole duration; also forecloses any future cancel-on-disconnect on the worker rail (no await point to cancel at).
+- **Fix sketch:** make the S5 hop awaitable — `httpx.AsyncClient` or `asyncio.to_thread` around the blocking call. Small, but on the execute hot path → full suite + live smoke (worker run with a parallel M2 request during the run) mandatory.
+- **Cross-links:** BL-103 (genesis; its capture hook sits in this exact path — coordinate merge order if both in flight).
+- **Triangle-Pflicht:** NO — mechanical async-correctness fix, no contract change. Escalate only if the fix mutates DTOs or observable behavior.
+- **Why IDEA:** ~~fix approach undecided~~ **PULLED 2026-07-09:** runs as **AP-0.5 on `feature/bl-103-reload-survivable-execution`** — design closed in BL-103 concept (D7: `asyncio.to_thread`, httpx thread-safety check, micro-IST grep for further sync httpx in M2 async paths). No separate concept (mechanical fix, Triangle-covered via BL-103 review). Closed together with BL-103 at its AP-6. Ceiling: if the grep reveals a broader sync-call landscape needing real redesign → residual spins off as own BL.
 
 ---
 
