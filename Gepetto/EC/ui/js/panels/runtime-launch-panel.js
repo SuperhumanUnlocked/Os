@@ -124,7 +124,12 @@ class RuntimeLaunchPanel {
     await this._loadClientSlots();
     this._ensureSlotState();
     await this.loadSpecs();
-    await this.ensureProfilesLoaded();
+    // Hydrate the profile mirror from the store (was the panel hydrate helper,
+    // retired in AP-2 — the store is the single source of profile truth).
+    if (this.store) {
+      await this.store.ensureProfiles();
+      this.profiles = this._mapProfiles(this.store.getProfiles());
+    }
     this.restorePersistedState();
     this._initProfileSelections();
     this.renderContent();
@@ -177,12 +182,10 @@ class RuntimeLaunchPanel {
   _onSnapshot() {
     const store = this._getStore();
     if (!store) return;
-    const sp = store.getProfiles();
-    // Re-mirror only on a real reload (size delta) — a same-size snapshot
-    // preserves local PUT reflections in this.profiles (overrides path).
-    if (!this.profiles || sp.length !== this.profiles.length) {
-      this.profiles = this._mapProfiles(sp);
-    }
+    // Full reflection: the store is the single source of profile truth (AP-2).
+    // A PUT patches the store via patchProfile(), so unconditional mirroring can
+    // no longer revert an edit — the count-delta guard is gone.
+    this.profiles = this._mapProfiles(store.getProfiles());
     this._syncSelectionsFromSnapshot();
     this._persistLastSuccessFromSnapshot();
     this.updateUI();
@@ -346,18 +349,6 @@ class RuntimeLaunchPanel {
       console.error('[RuntimeLaunchPanel] Failed to load specs:', e);
       this.specs = { version: 'error', runtimes: [], runtime_templates: {} };
     }
-  }
-
-  /**
-   * Hydrate the heavy-profile mirror from the store. STAYS as a Panel-API method
-   * because ChatView still calls it (removal is AP-2). Resolves the store
-   * independently so a chat-first session (RuntimeLaunch never activated) works.
-   */
-  async ensureProfilesLoaded() {
-    const store = this._getStore();
-    if (!store) return;
-    await store.ensureProfiles();
-    this.profiles = this._mapProfiles(store.getProfiles());
   }
 
   /**

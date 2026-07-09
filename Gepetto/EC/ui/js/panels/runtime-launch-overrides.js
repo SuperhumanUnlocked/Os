@@ -264,14 +264,9 @@ const RuntimeLaunchOverrides = {
 
     try {
       const updated = await this.runtimeClient.updateProfile(profileId, body);
-      const idx = this.profiles.findIndex(p => p.profile_id === profileId);
-      if (idx >= 0) {
-        this.profiles[idx] = {
-          ...updated,
-          id: updated.profile_id,
-          display: updated.model_display_name || updated.profile_id,
-        };
-      }
+      // Store is the single source of profile truth — patch it and let the
+      // snapshot fully reflect into this.profiles (BL-073 AP-2, Approach S).
+      if (this.store) this.store.patchProfile(updated);
       console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
     } catch (e) {
       console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (corr=${e.correlationId}):`, e.message, e.detail);

@@ -512,6 +512,21 @@ class RuntimeStatusStore {
     }
   }
 
+  /**
+   * Replace one profile in the metadata lane by profile_id — e.g. after a PUT
+   * to /api/profiles/{id}. The store is the single source of profile truth, so
+   * consumers reflect the update on the resulting notify (BL-073 AP-2). No-op
+   * if the id is absent (never inserts a phantom).
+   */
+  patchProfile(dto) {
+    if (!dto || !dto.profile_id) return;
+    const idx = this._profiles.findIndex(p => p.profile_id === dto.profile_id);
+    if (idx < 0) return;
+    this._profiles = this._profiles.slice();
+    this._profiles[idx] = dto;
+    this._notify();
+  }
+
   // ==========================================================================
   // Internal — snapshot construction
   // ==========================================================================
