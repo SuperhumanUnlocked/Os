@@ -29,7 +29,7 @@ DependsOn:
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, UTC
+from datetime import datetime, UTC
 from typing import Literal, Dict, Optional
 import httpx
 import asyncio
@@ -188,28 +188,6 @@ class HealthProber:
             logger.error(f"Background refresh failed for {backend_id}: {e}")
         finally:
             self._in_flight[backend_id] = False
-    
-    def force_unhealthy(self, backend_id: str, reason: str, cooldown_s: int = 30) -> None:
-        """
-        Force backend to unhealthy state with cooldown.
-
-        Used when chat requests fail (timeout/connection error) so failover works
-        immediately without waiting for cache TTL to expire.
-        """
-        # Subtract (cache_ttl - cooldown) to expire after cooldown_s instead of cache_ttl_s
-        age_adjustment = self.cache_ttl_s - cooldown_s
-        forced_last_check = datetime.now(UTC) - timedelta(seconds=age_adjustment)
-        
-        unhealthy_probe = HealthProbe(
-            healthy=False,
-            latency_ms=None,
-            error=f"Forced unhealthy: {reason}",
-            last_check=forced_last_check,
-            checked_via="health_endpoint"
-        )
-        
-        self._cache[backend_id] = unhealthy_probe
-        logger.warning(f"Forced {backend_id} to unhealthy (reason={reason}, cooldown={cooldown_s}s)")
 
     async def _do_probe(self, base_url: str, health_endpoint: str) -> HealthProbe:
         """

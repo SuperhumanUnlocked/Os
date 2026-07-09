@@ -161,9 +161,7 @@ Gepetto/EC/router/
 │   ├── router.yaml                     # Legacy engine config
 │   ├── loader.py, schema.py            # router.yaml loader + schema
 │   └── runtimes_loader.py, runtimes_schema.py  # Registry mapping + Pydantic
-├── adapters/
-│   └── ollama.py                       # Ollama API adapter
-└── tests/                              # 51+ tests (7 files)
+└── tests/
 ```
 
 ---
