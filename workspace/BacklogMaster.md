@@ -97,6 +97,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-105 | Reload/rehydrate render fidelity (persist `kind` for color; real elapsed via `created_at`) | EC | UI | FEAT | LOCAL | S | IDEA | 2026-07-09 |
 
 ### Cluster C — Governance & Security
 
@@ -573,6 +574,21 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
+
+---
+
+### BL-105 — Reload/rehydrate render fidelity (kind color + real elapsed)
+
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `UI` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
+
+- **Genesis (BL-103 close, operator smoke 2026-07-09):** reloaded/rehydrated turns render content-only — the BL-103 Known Degradation (§4.3, pre-existing behavior): worker turns lose their kind styling (green worker → blue chat box), telemetry counters (tokens/time/calls) vanish; the rehydrated worker indicator's elapsed timer restarts at 0 instead of showing true runtime.
+- **Goal — two small cuts, deliberately cosmetic:**
+  - **(a)** persist optional `kind` alongside the (BL-103-introduced) optional `correlation_id` on assistant messages in `gepetto.chat.unified` (~5 LOC UI) → reload-stable color/styling. Backward-compatible like `correlation_id` (old `{role,content}` entries stay valid).
+  - **(b)** add `created_at` to the result-GET DTO (`ExecuteResultStatusDTO`, additive) and let the UI compute real elapsed for the rehydrated indicator (~15–20 LOC server+UI).
+- **NOT in scope:** full telemetry persistence (token/turn counters on reloaded turns) — would grow localStorage metadata and thereby erode BL-103's §4.3 retention rationale ("nothing in the server store that isn't already in localStorage"); needs its own design decision if ever wanted.
+- **Cross-links:** BL-103 (genesis; `Finished/BL-103_Concept_ReloadSurvivableExecution.md` §4.3 Known Degradation + §10 post-close deferrals).
+- **Triangle-Pflicht:** NO — additive DTO field + UI-local rendering, no contract/ownership change.
+- **Why IDEA:** pure polish, no functional pain — pull opportunistically or bundle onto the next UI-touching Sammel-Branch.
 
 ---
 
