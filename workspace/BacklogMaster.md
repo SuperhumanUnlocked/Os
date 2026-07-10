@@ -578,20 +578,23 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-097 — Over-1000-line refactor candidates (collection)
 
-**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-06
+**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-10
 
 - **Genesis / trigger (2026-07-06, BL-092 scan):** the system-wide LOC scan identified all files over the ~1000-raw-line refactor trigger (master.md §2 Refactor Rule) and separated comment-heavy (fixable by BL-096) from logic-heavy (needing structural work).
 - **Candidates (logic-heavy — a comment pass will NOT clear them; raw = post-BL-096 pass, confirmed 2026-07-06):**
   - `persistence/cli.py` — 1237 raw / 851 eff (post-pass; was 1340).
-  - `EC/workerbee/worker_loop.py` — 1219 raw / 852 eff (post-pass; was 1258). BL-096 enrichment: heavy in-function step-narration inside the ~350-line loop body — pure navigation removed by the pass; the narration density itself was a symptom of oversize, residual mass is logic.
+  - `EC/workerbee/worker_loop.py` — **1351 raw / 948 eff (2026-07-10 scan; +132 raw / +96 eff since 07-06 — logic growth, not comments)**. BL-096 enrichment: narration density was a symptom of oversize; residual mass is logic. **Escalated: first pull candidate — grows with every worker feature while already over trigger.**
   - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
   - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
-  - `EC/ui/js/panels/runtime-launch-panel.js` — 1139 raw / 860 eff (JS; docked from BL-098 AP-8; comment mass ~13% is banners, bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
+  - `EC/ui/js/panels/runtime-launch-panel.js` — 1150 raw / 828 eff (2026-07-10; +11 from BL-073/F-C; docked from BL-098 AP-8; bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
   - `EC/ui/js/panels/governance-panel.js` — 1010 raw / 762 eff (JS; docked from BL-098 AP-8; single-flight/reconcile WHY dense). Same UI/S3 caveat.
 - **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` — 1396 raw / 1000 eff (post-BL-098 AP-2 comment pass; still at the ~1000-eff trigger; test file, not in BL-096 scope).
 - **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
 - **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
 - **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
 - **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
+- **Phase 0 (2026-07-10, merged, tag `bl-097-phase0`):** repo-wide re-scan + comment hygiene — 3 fresh feature files pruned, inline provenance tags stripped repo-wide (129 files), Comment Rule anchored in CLAUDE.md/AGENTS.md (machine-local; git-durable source remains master.md §2). Suite 2812 green + UI smoke clean. **Comment lever is now exhausted repo-wide — structural split is the only remaining lever.**
+- **Scan findings (2026-07-10):** `M2/service.py` (828 raw post-prune) and `runtime-status-store.js` (822) stay under trigger — NOT candidates. chat-view.js suspicion (stale master.md note) resolved: <800 raw. `test_worker_loop.py` 1877 raw.
+- **Pull-order hypothesis:** 1. `worker_loop.py` (own WP, concept + Triangle). Then per Justification Gate: `test_worker_loop.py` / `cli.py` / UI panels.
 
 
