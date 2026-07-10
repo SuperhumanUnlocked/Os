@@ -69,10 +69,16 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 
 | Component | Purpose |
 |-----------|---------|
-| `worker_loop.py` | Core multi-turn cycle: LLM calls, tool execution, stagnation check, write-approval polling |
+| `worker_loop.py` | Orchestration only: turn loop, mutable turn state, terminations, think tracking (transport extracted 2026-07-10, BL-097 slice) |
+| `llm_client.py` | One OpenAI-compatible LLM HTTP request (`call_llm`, injectable `post_fn`) |
+| `tool_executor.py` | Tool HTTP execution: endpoint resolve, 200/202 dispatch, one-time read reissue |
+| `approval_polling.py` | Write/read approval polling → typed `ApprovalDecision`; owns poll constants + `ACCESS_CLIENT_ID` |
+| `tool_result_projection.py` | Pure projection: envelope conversion, governance stripping, lean LLM content, read affordance |
+| `tool_decode.py` | Failure decode funnel (`decode_tool_failure`, `decode_poll_failure` → FailureClass) |
+| `loop_control.py` | Loop budgets / strike logic (`LoopControlState` + decision DTO) |
 | `preflight.py` | S1 health, vLLM health + model loaded, execution profile match, context budget (AD-3.4), bootstrap budget (AD-3.10) |
 | `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (11 tools, write-tool set) |
-| `stagnation.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
+| `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
 | `execution_profiles.py` | Per-model execution config loader (parser, vllm_flags, quantization, quirks) |
 | `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion, lifespan profile loading |
@@ -137,10 +143,16 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 ```
 Gepetto/EC/workerbee/
 ├── http_adapter.py           # FastAPI (port 8300)
-├── worker_loop.py            # Core agentic loop
+├── worker_loop.py            # Orchestration (turn loop + state)
+├── llm_client.py             # LLM HTTP call
+├── tool_executor.py          # Tool HTTP execution + reissue
+├── approval_polling.py       # Approval polling → ApprovalDecision
+├── tool_result_projection.py # Result/LLM projection (pure)
+├── tool_decode.py            # Failure decode funnel
+├── loop_control.py           # Loop budgets / strikes
 ├── preflight.py              # S1/vLLM health, profile match, budget checks
 ├── tool_schema.py            # Canonical defs + OpenAI formatter
-├── stagnation.py             # Stuck loop detection
+├── turn_degeneration.py      # Stuck loop detection
 ├── result_envelope.py        # WorkerResult, envelopes, error taxonomy
 ├── execution_profiles.py     # Per-model config loader
 ├── profiles/
