@@ -58,7 +58,6 @@ import httpx
 from .execution_profiles import ExecutionProfile
 from .preflight import check_bootstrap_budget, run_preflight
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
-from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from .result_envelope import (
     GovernanceBundle,
     Termination,
@@ -75,8 +74,13 @@ from .loop_control import LoopControlState
 from .tool_decode import (
     decode_poll_failure,
     decode_tool_failure,
-    decoded_from_class,
     maybe_emit_pre_epoptis_audit,
+)
+from .tool_result_projection import (
+    envelope_to_result,
+    llm_tool_content,
+    success_envelope_from_200,
+    typed_error_result,
 )
 from .tool_schema import (
     ALL_TOOL_NAMES,
@@ -172,7 +176,7 @@ def execute_tool_call(
     endpoint, method = get_http_endpoint(tool_name)
 
     if endpoint is None:
-        return _typed_error_result(
+        return typed_error_result(
             trace_ref=trace_ref,
             error_type=ToolErrorType.UNKNOWN_TOOL.value,
             message=f"Tool '{tool_name}' not found. Available: {ALL_TOOL_NAMES}",
@@ -188,10 +192,10 @@ def execute_tool_call(
     try:
         resp = post_fn(url, json=body, headers=headers, timeout=TOOL_REQUEST_TIMEOUT)
         if resp.status_code == 200:
-            envelope = _success_envelope_from_200(
+            envelope = success_envelope_from_200(
                 resp.text, tool_name, trace_ref, max_result_chars,
             )
-            return _envelope_to_result(envelope)
+            return envelope_to_result(envelope)
         elif resp.status_code == 202:
             # A 202 carries one of two governance waits, discriminated on the
             # body `status`:
@@ -212,7 +216,7 @@ def execute_tool_call(
                     # session_required again (store race / instant re-expiry).
                     # Never re-enter a fresh poll window -- surface the honest
                     # approval timeout instead of recursing.
-                    return _typed_error_result(
+                    return typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
                         message="Read session re-required after approval; not re-polling",
@@ -227,7 +231,7 @@ def execute_tool_call(
                 )
 
             if not request_id:
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="HTTP 202 but no request_id in response",
@@ -262,247 +266,21 @@ def execute_tool_call(
                 terminal_scope=decoded.terminal_scope,
                 remediation=decoded.remediation,
             )
-            return _envelope_to_result(envelope)
+            return envelope_to_result(envelope)
     except httpx.TimeoutException:
-        return _typed_error_result(
+        return typed_error_result(
             trace_ref=trace_ref,
             error_type=ToolErrorType.TOOL_TIMEOUT.value,
             message=f"Tool call timed out after {TOOL_REQUEST_TIMEOUT}s",
             failure_class=FailureClass.TOOL_TIMEOUT.value,
         )
     except Exception as e:
-        return _typed_error_result(
+        return typed_error_result(
             trace_ref=trace_ref,
             error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
             message=str(e)[:500],
             failure_class=FailureClass.S1_UNAVAILABLE.value,
         )
-
-
-def _envelope_to_result(envelope) -> dict[str, Any]:
-    d: dict[str, Any] = {"status": envelope.status, "trace_ref": envelope.trace_ref}
-    if envelope.status == "success":
-        d["data"] = envelope.data
-        d["processing_stage"] = envelope.processing_stage
-        d["original_chars"] = envelope.original_chars
-        d["delivered_chars"] = envelope.delivered_chars
-        if envelope.lines_returned is not None:
-            d["lines_returned"] = envelope.lines_returned
-            d["total_lines"] = envelope.total_lines
-            d["line_truncated"] = envelope.line_truncated
-            d["continuation_hint"] = envelope.continuation_hint
-            d["content_char_truncated"] = envelope.content_char_truncated
-    if envelope.error_type:
-        d["error_type"] = envelope.error_type
-    if envelope.message:
-        d["message"] = envelope.message
-    if envelope.outcome:
-        d["outcome"] = envelope.outcome
-    if envelope.failure_class:
-        d["failure_class"] = envelope.failure_class
-    if envelope.terminal_scope:
-        d["terminal_scope"] = envelope.terminal_scope
-    if envelope.remediation:
-        d["remediation"] = envelope.remediation
-    return d
-
-
-def _typed_error_result(
-    trace_ref: str,
-    error_type: str,
-    message: str,
-    failure_class: str,
-) -> dict[str, Any]:
-    """Body-less error result: name the failure_class, let decoded_from_class
-    supply outcome/terminal_scope/remediation from the SSOT, then serialize.
-    The single funnel for every worker-side error with no S1 wire body to
-    decode (local timeouts, unknown tool, poll-state anomalies). Keeps the
-    typed contract uniform across wire and code-side failures."""
-    decoded = decoded_from_class(failure_class)
-    return _envelope_to_result(make_error_envelope(
-        trace_ref=trace_ref,
-        error_type=error_type,
-        message=message,
-        failure_class=decoded.failure_class,
-        outcome=decoded.outcome,
-        terminal_scope=decoded.terminal_scope,
-        remediation=decoded.remediation,
-    ))
-
-
-# Governance diagnostics injected by S1 onto every response. They
-# serve operators/adapters and must not enter the LLM context — the worker
-# strips this known wrapper, the inverse of the S1 injection. The field set is
-# the typed GovernanceWrapper SSoT: the worker depends on the
-# contract leaf's field list, not the access_service. Adding a field is a
-# deliberate edit to the DTO; the leaf guard test pins membership.
-_GOVERNANCE_DIAGNOSTIC_FIELDS = GovernanceWrapper.field_names()
-
-
-def _strip_governance_fields(data: str | None) -> str | None:
-    """Remove the S1 governance wrapper from a tool result body. The tool-
-    specific payload (read/list/search/tree) is left untouched. Returns the
-    input unchanged if it is not a JSON object."""
-    if not data:
-        return data
-    try:
-        body = json.loads(data)
-    except (json.JSONDecodeError, ValueError):
-        return data
-    if not isinstance(body, dict) or not any(k in body for k in _GOVERNANCE_DIAGNOSTIC_FIELDS):
-        return data
-    cleaned = {k: v for k, v in body.items() if k not in _GOVERNANCE_DIAGNOSTIC_FIELDS}
-    return json.dumps(cleaned, ensure_ascii=False)
-
-
-def _lean_error_message(message: str | None) -> str | None:
-    """Compact an error message for the model: if it carries a raw S1 response
-    body, drop the governance wrapper and keep the reason, so the model is not
-    fed diagnostics it then confabulates over. The full message stays in the
-    log. Messages without an embedded JSON body pass through unchanged."""
-    if not message:
-        return message
-    start = message.find("{")
-    if start == -1:
-        return message
-    prefix, blob = message[:start], message[start:]
-    try:
-        body = json.loads(blob)
-    except (json.JSONDecodeError, ValueError):
-        return message
-    if not isinstance(body, dict):
-        return message
-    reason = body.get("reason")
-    if reason:
-        return f"{prefix}{reason}".rstrip()
-    cleaned = {k: v for k, v in body.items() if k not in _GOVERNANCE_DIAGNOSTIC_FIELDS}
-    return f"{prefix}{json.dumps(cleaned, ensure_ascii=False)}"
-
-
-# Single-file read tools: the affordance below lifts S1 line metadata only for
-# these. A renamed/new read tool simply falls back to the whole-body path until
-# added here (degraded, never misread) -- the shape check is the real guard.
-_SINGLE_READ_TOOLS = frozenset({
-    "access_read", "access_read_preview", "access_read_range", "access_read_tail",
-})
-
-# Whole-file reads take no line-range parameter, so a char-cut continuation
-# hint must NOT tell the model to "read a smaller line range": on
-# access_read that wording sent a weak worker into a retry loop trying to add a
-# range arg the tool does not accept. These reads get a rangeless hint instead.
-_RANGELESS_READ_TOOLS = frozenset({"access_read"})
-
-
-def _is_single_read_result(payload: object) -> bool:
-    """True for a single-file read body: content + line metadata at top level.
-    Shape, not name -- paired with a tool-name guard at the call site so a
-    field-name collision in another tool's body cannot be read as a file."""
-    return (
-        isinstance(payload, dict)
-        and isinstance(payload.get("content"), str)
-        and isinstance(payload.get("lines_returned"), int)
-        and isinstance(payload.get("total_lines"), int)
-        and isinstance(payload.get("truncated"), bool)
-    )
-
-
-def _success_envelope_from_200(
-    body_text: str,
-    tool_name: str,
-    trace_ref: str,
-    max_result_chars: int,
-):
-    """Build a success envelope from an S1 200 body, parsing BEFORE truncation.
-    Single-file reads project their content as model data with line metadata
-    lifted to envelope fields (so a char cut cannot eat the continuation info);
-    other JSON has the governance wrapper stripped before the cut (a truncated
-    JSON can no longer be stripped at projection time)."""
-    try:
-        payload = json.loads(body_text)
-    except (json.JSONDecodeError, ValueError):
-        payload = None
-
-    if tool_name in _SINGLE_READ_TOOLS and _is_single_read_result(payload):
-        content = payload["content"]
-        original_chars = len(content)
-        char_cut = original_chars > max_result_chars
-        # S1's per-mode continuation marker is accurate only if the worker did
-        # not further char-cut the shown content; otherwise it would promise
-        # lines the model never saw, so report the worker's own cut instead.
-        # Op-aware: range-capable reads advise a smaller line
-        # range; whole-file access_read (no range param) redirects to a
-        # bounded read tool instead.
-        if char_cut:
-            if tool_name in _RANGELESS_READ_TOOLS:
-                hint = (
-                    "Output was capped at the result limit; use "
-                    "access_read_range or access_read_preview to read a "
-                    "bounded section."
-                )
-            else:
-                hint = (
-                    "Shown content was further truncated to fit the result limit; "
-                    "read a smaller line range to see the rest."
-                )
-        else:
-            hint = payload.get("truncation_marker")
-        return make_success_envelope(
-            trace_ref=trace_ref,
-            data=content,
-            original_chars=original_chars,
-            truncated=char_cut,
-            max_chars=max_result_chars,
-            lines_returned=payload["lines_returned"],
-            total_lines=payload["total_lines"],
-            line_truncated=payload["truncated"],
-            continuation_hint=hint,
-            content_char_truncated=char_cut,
-        )
-
-    data = _strip_governance_fields(body_text) if isinstance(payload, dict) else body_text
-    original_chars = len(data)
-    return make_success_envelope(
-        trace_ref=trace_ref,
-        data=data,
-        original_chars=original_chars,
-        truncated=original_chars > max_result_chars,
-        max_chars=max_result_chars,
-    )
-
-
-def _llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
-    """Lean projection of a tool result for the LLM messages array. The model
-    sees only decision-relevant fields: status, payload (success), and a compact
-    error/reject signal with a structured ``retryable`` hint. Telemetry
-    (trace_ref, processing_stage, char counts) and the S1 governance wrapper stay
-    in the full result for the log, not re-sent to the model each turn."""
-    status = result["status"]
-    lean: dict[str, Any] = {"status": status}
-    if "data" in result:
-        lean["data"] = _strip_governance_fields(result["data"])
-    for _read_field in (
-        "lines_returned", "total_lines", "line_truncated",
-        "continuation_hint", "content_char_truncated",
-    ):
-        if result.get(_read_field) is not None:
-            lean[_read_field] = result[_read_field]
-    if "error_type" in result:
-        lean["error_type"] = result["error_type"]
-    if "message" in result:
-        lean["message"] = _lean_error_message(result["message"])
-    if "outcome" in result:
-        lean["outcome"] = result["outcome"]
-    if "failure_class" in result:
-        lean["failure_class"] = result["failure_class"]
-    if "terminal_scope" in result:
-        lean["terminal_scope"] = result["terminal_scope"]
-    if "remediation" in result:
-        lean["remediation"] = result["remediation"]
-    if status == "rejected":
-        lean["retryable"] = False
-    elif status == "error":
-        lean["retryable"] = result.get("error_type") == ToolErrorType.TOOL_TIMEOUT.value
-    return lean
 
 
 # ============================================================================
@@ -600,9 +378,9 @@ def _poll_for_write_approval(
                         truncated=False,
                         max_chars=max_result_chars,
                     )
-                    return _envelope_to_result(envelope)
+                    return envelope_to_result(envelope)
                 logger.warning("Write poll: request not found (404) after %ds", elapsed)
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write request {request_id} not found during poll",
@@ -635,7 +413,7 @@ def _poll_for_write_approval(
                         truncated=False,
                         max_chars=max_result_chars,
                     )
-                    return _envelope_to_result(envelope)
+                    return envelope_to_result(envelope)
 
                 if outcome == "rejected":
                     logger.info("Write poll: rejected after %ds: %s", elapsed, reason or "no reason")
@@ -644,7 +422,7 @@ def _poll_for_write_approval(
                         message=f"Write rejected: {reason or 'governance refusal'}",
                         reason_token=reason,
                     )
-                    return _envelope_to_result(envelope)
+                    return envelope_to_result(envelope)
 
                 if outcome == "failed":
                     detail = reason or "unknown failure"
@@ -672,7 +450,7 @@ def _poll_for_write_approval(
                         terminal_scope=decoded.terminal_scope,
                         remediation=decoded.remediation,
                     )
-                    return _envelope_to_result(envelope)
+                    return envelope_to_result(envelope)
 
                 if outcome == "expired":
                     logger.info("Write poll: expired after %ds", elapsed)
@@ -682,7 +460,7 @@ def _poll_for_write_approval(
                         poll_outcome="expired",
                         reason_map_override=reason_map_override,
                     )
-                    return _typed_error_result(
+                    return typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message="Write request expired before approval",
@@ -694,7 +472,7 @@ def _poll_for_write_approval(
                     "Write poll: unexpected terminal current_status=%s outcome=%s after %ds",
                     current_status, outcome, elapsed,
                 )
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write request terminal status: {current_status}",
@@ -723,7 +501,7 @@ def _poll_for_write_approval(
                     "Write poll: ownership violation (403) after %ds for request %s",
                     elapsed, request_id,
                 )
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="Write poll denied: ownership violation (403)",
@@ -749,7 +527,7 @@ def _poll_for_write_approval(
                     "Write poll: validation failure (422, %s) after %ds",
                     decoded.failure_class, elapsed,
                 )
-                return _envelope_to_result(make_error_envelope(
+                return envelope_to_result(make_error_envelope(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=decoded.detail or "Write poll: request validation failed (422)",
@@ -785,7 +563,7 @@ def _poll_for_write_approval(
                         "Write poll: race-lost (409, no body class -> fail-closed) "
                         "after %ds", elapsed,
                     )
-                return _envelope_to_result(make_error_envelope(
+                return envelope_to_result(make_error_envelope(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="Write poll: request superseded / race lost (409)",
@@ -813,7 +591,7 @@ def _poll_for_write_approval(
                         poll_outcome=None,
                         reason_map_override=reason_map_override,
                     )
-                    return _typed_error_result(
+                    return typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message=f"Poll endpoint returned HTTP {resp.status_code} repeatedly — server error, not a timeout",
@@ -834,7 +612,7 @@ def _poll_for_write_approval(
                     poll_outcome=None,
                     reason_map_override=reason_map_override,
                 )
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write poll: unexpected HTTP {resp.status_code}",
@@ -848,7 +626,7 @@ def _poll_for_write_approval(
 
     # Timeout — no approval received
     logger.warning("Write poll: timed out after %ds for request %s", elapsed, request_id)
-    return _typed_error_result(
+    return typed_error_result(
         trace_ref=trace_ref,
         error_type=ToolErrorType.WRITE_APPROVAL_TIMEOUT.value,
         message=f"Write approval timed out after {WRITE_POLL_MAX}s",
@@ -953,7 +731,7 @@ def _poll_for_read_session(
                         message="Read rejected by the operator",
                         reason_token=FailureClass.OPERATOR_REJECTED.value,
                     )
-                    return _envelope_to_result(envelope)
+                    return envelope_to_result(envelope)
 
                 if outcome == "expired":
                     logger.info("Read session: expired after %ds", elapsed)
@@ -963,7 +741,7 @@ def _poll_for_read_session(
                         poll_outcome="expired",
                         reason_map_override=reason_map_override,
                     )
-                    return _typed_error_result(
+                    return typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
                         message="Read session expired before approval",
@@ -973,7 +751,7 @@ def _poll_for_read_session(
                 # Unknown 200 outcome -- defensive (the poll contract is closed).
                 logger.warning("Read session: unexpected outcome=%s after %ds",
                                outcome, elapsed)
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Read session poll: unexpected outcome {outcome}",
@@ -990,7 +768,7 @@ def _poll_for_read_session(
                     poll_outcome=None,
                     reason_map_override=reason_map_override,
                 )
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="Read session poll rejected (ownership_violation)",
@@ -1004,7 +782,7 @@ def _poll_for_read_session(
             logger.warning("Read session: poll HTTP %d after %ds (%d consecutive)",
                            resp.status_code, elapsed, server_errors)
             if server_errors >= READ_SESSION_POLL_MAX_SERVER_ERRORS:
-                return _typed_error_result(
+                return typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Read session poll returned HTTP {resp.status_code} repeatedly — server error",
@@ -1018,7 +796,7 @@ def _poll_for_read_session(
 
     # Poll window exhausted -- approval not granted in time.
     logger.warning("Read session: timed out after %ds for %s", elapsed, tool_name)
-    return _typed_error_result(
+    return typed_error_result(
         trace_ref=trace_ref,
         error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
         message=f"Read session approval timed out after {READ_SESSION_POLL_MAX}s",
@@ -1234,7 +1012,7 @@ def run_worker_task(
                     args = None
 
                 if args is None:
-                    result_dict = _typed_error_result(
+                    result_dict = typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.INVALID_JSON.value,
                         message=f"Invalid JSON arguments: {args_raw[:200]}",
@@ -1255,7 +1033,7 @@ def run_worker_task(
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc_id,
-                    "content": json.dumps(_llm_tool_content(result_dict), ensure_ascii=False),
+                    "content": json.dumps(llm_tool_content(result_dict), ensure_ascii=False),
                 })
 
                 total_tool_calls += 1
@@ -1271,7 +1049,7 @@ def run_worker_task(
                     "delivered_chars": result_dict.get("delivered_chars"),
                     "was_error": was_error,
                     # Operator-facing reason: same message+remediation the model
-                    # gets via _llm_tool_content; without this the UI shows bare status.
+                    # gets via llm_tool_content; without this the UI shows bare status.
                     "message": result_dict.get("message"),
                     "remediation": result_dict.get("remediation"),
                 })
