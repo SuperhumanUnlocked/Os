@@ -160,7 +160,7 @@ class TestRuntimeProfileDTO:
         assert hints["worker_capable"] is bool
 
     def test_runtime_status_uses_uppercase_literal(self):
-        """Per-profile status uses the AP-2 canonical uppercase set."""
+        """Per-profile status uses the canonical uppercase set."""
         with pytest.raises(ValidationError):
             self._build(runtime_status="running")
         dto = self._build(runtime_status="RUNNING")

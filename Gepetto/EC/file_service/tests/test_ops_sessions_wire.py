@@ -128,7 +128,7 @@ logging:
         ],
         filename="governance_ops_sessions.db",
     )
-    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # resolver reads IP bindings from governance.db, not service.yaml.
     # internal callers bind to loopback; external_1 stays MCP-only (unbound).
     seed_ip_bindings(
         governance_db,

@@ -265,7 +265,7 @@ const RuntimeLaunchOverrides = {
     try {
       const updated = await this.runtimeClient.updateProfile(profileId, body);
       // Store is the single source of profile truth — patch it and let the
-      // snapshot fully reflect into this.profiles (BL-073 AP-2, Approach S).
+      // snapshot fully reflect into this.profiles.
       if (this.store) this.store.patchProfile(updated);
       console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
     } catch (e) {

@@ -1,4 +1,4 @@
-// BL-095 AP-3 — pure reconcile unit (the AP-3 gate).
+// Pure reconcile unit.
 //
 // Runtime: Node's built-in test runner + assert. No npm, no package.json, no
 // build. Run from the repo root:

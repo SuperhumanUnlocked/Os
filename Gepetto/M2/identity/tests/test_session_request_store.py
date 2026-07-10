@@ -38,7 +38,7 @@ def store():
     with tempfile.NamedTemporaryFile(delete=False, suffix='.db') as tmp:
         db_path = Path(tmp.name)
     
-    # BL-05X AP-2: stores no longer create schema in _init_db().
+    # stores no longer create schema in _init_db().
     # Tests must apply the access migrations against the tmp DB
     # before constructing the store.
     apply_access_migrations(db_path)

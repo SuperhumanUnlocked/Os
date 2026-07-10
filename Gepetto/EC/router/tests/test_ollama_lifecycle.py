@@ -29,7 +29,7 @@
                                desired='stopped' (S2-owned)
   - GET  /api/ollama/status  -> Agent2 /runtime/ollama/status (pure proxy)
 
-start/stop persist Ollama desired-state to registry.db (BL-102 AP-1) with
+start/stop persist Ollama desired-state to registry.db with
 masking-proof write ordering: start persists 'running' BEFORE Agent2 (abort on
 persist failure); stop persists 'stopped' AFTER a successful Agent2 stop (200 +
 warning on persist failure). status/models remain pure Agent2 proxies.

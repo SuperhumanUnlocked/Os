@@ -62,7 +62,7 @@ from Gepetto.MK.governance.tooling import (
 @pytest.fixture
 def seeded_db_path(tmp_path):
     """Bootstrap-only DB (internal_0) + external_1 / internal_2 provisioned via
-    create_client. BL-088: these tooling tests exercise setter/lifecycle
+    create_client. These tooling tests exercise setter/lifecycle
     BEHAVIOUR on existing clients, not seed shape, so they route through the
     seed-independent helper (the 7-slot seed is gone)."""
     return provision_test_governance_db(
@@ -186,7 +186,7 @@ class TestSetApproval:
 
 
 # ==========================================================================
-# TestSetVisible (BL-087 S2-1)
+# TestSetVisible
 # ==========================================================================
 
 
@@ -209,7 +209,7 @@ class TestSetVisible:
 
 
 # ==========================================================================
-# TestSetWorkspaceRoot (BL-051 AP-1)
+# TestSetWorkspaceRoot
 # ==========================================================================
 
 
@@ -252,7 +252,7 @@ class TestSetWorkspaceRoot:
         """Migration 003 is schema-only + create_client sets no workspace_root:
         every provisioned client starts at NULL. Pre-fill happens via
         ``bootstrap.pre_fill_workspace_root_bl051`` (operator CLI), not here.
-        (BL-088: the provisioned roster is internal_0 + external_1 + internal_2.)
+        (the provisioned roster is internal_0 + external_1 + internal_2.)
         """
         for slot in ("internal_0", "external_1", "internal_2"):
             assert read_row(slot)["workspace_root"] is None, (
@@ -310,7 +310,7 @@ class TestSetWorkspaceRoot:
             read_row("internal_2")["workspace_root"]
             == "D:\\Lab\\internal_2_root"
         )
-        # Other provisioned slots remain at NULL (BL-088: roster is
+        # Other provisioned slots remain at NULL (roster is
         # internal_0 + external_1 + internal_2).
         for slot in ("internal_0",):
             assert read_row(slot)["workspace_root"] is None
@@ -473,7 +473,7 @@ class TestClearSlot:
             tooling.clear_slot("not_a_slot", actor="op")
 
     def test_resets_workspace_root(self, tooling, read_row):
-        """BL-051 AP-1 regression guard: clear_slot resets workspace_root.
+        """Regression guard: clear_slot resets workspace_root.
 
         ``workspace_root`` is occupant-boundary state, not structural.
         It must not survive a slot clear, otherwise a re-populated slot
@@ -497,7 +497,7 @@ class TestClearSlot:
     def test_clear_then_repopulate_does_not_inherit_old_root(
         self, tooling, read_row
     ):
-        """BL-051 AP-1: re-populated slot must not inherit prior root.
+        """re-populated slot must not inherit prior root.
 
         Sequence: occupant A sets root → slot cleared → occupant B
         re-populates display_name only. ``workspace_root`` MUST be
@@ -618,7 +618,7 @@ class TestRowcountIdempotent:
 
 
 # ==========================================================================
-# TestGovernanceToolingSnapshotHook (BL-054 B3-3b)
+# TestGovernanceToolingSnapshotHook
 # ==========================================================================
 
 
@@ -666,7 +666,7 @@ class TestGovernanceToolingSnapshotHook:
 
 
 # ==========================================================================
-# TestCreateClient (BL-062 AP-3)
+# TestCreateClient
 # ==========================================================================
 
 
@@ -792,7 +792,7 @@ class TestCreateClient:
 
 
 # ==========================================================================
-# TestDeactivateClient + existence gate + status filter (BL-062 AP-3)
+# TestDeactivateClient + existence gate + status filter
 # ==========================================================================
 
 
@@ -839,7 +839,7 @@ class TestStatusFilter:
         inactive = {c.client_id for c in store.list_clients(status="inactive")}
         assert "internal_2" in inactive
         assert "internal_2" not in active
-        # BL-088: provisioned roster = internal_0 + external_1 + internal_2;
+        # provisioned roster = internal_0 + external_1 + internal_2;
         # deactivating internal_2 leaves 2 active, 1 inactive.
         assert active == {"internal_0", "external_1"}
         assert inactive == {"internal_2"}

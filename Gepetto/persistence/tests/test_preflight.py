@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Tests for ``cmd_preflight`` (BL-054 B2) — the unattended boot-time automaton the
+Tests for ``cmd_preflight`` — the unattended boot-time automaton the
 Workbench launcher runs before any service starts.
 
 Preflight adds no repair logic of its own: it loops ``recover_database`` over

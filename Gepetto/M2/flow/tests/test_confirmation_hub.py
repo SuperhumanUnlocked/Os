@@ -807,7 +807,7 @@ def test_approve_carries_current_client_root_to_executor_event(
 
 
 # ============================================================================
-# BL-095 AP-1 (DD-2) — terminal-on-exception + no-txn-over-I/O
+# terminal-on-exception + no-txn-over-I/O
 #
 # Scope note: DD-2's "lazy stale-approved recovery" is NOT implemented here.
 # Phase B surfaced a pre-existing stable reaper
@@ -815,7 +815,7 @@ def test_approve_carries_current_client_root_to_executor_event(
 # wired flag-gated single-owner into AccessService). Building a parallel M2
 # recovery collided with that discipline (IST-first: code wins) and was
 # deferred to Mirko's ruling. These tests cover only the mandatory
-# terminal-on-exception net + the no-txn-over-I/O rule + the D4 collapse.
+# terminal-on-exception net + the no-txn-over-I/O rule + the collapse.
 # ============================================================================
 
 
@@ -824,7 +824,7 @@ def test_approve_executor_raises_lands_terminal_failed(
 ):
     """Executor raising mid-approve => terminal 'failed', never stuck 'approved'.
 
-    D6: the row is already 'approved' when the executor raises. Without the
+    The row is already 'approved' when the executor raises. Without the
     terminal-on-exception net the exception would propagate and strand the row,
     hanging every consumer. Assert: outcome failed,
     failure_class=EXECUTOR_EXCEPTION_AFTER_APPROVAL, effect_unknown set, DB row
@@ -862,7 +862,7 @@ def test_approve_executor_prehash_oserror_lands_terminal_failed(
 ):
     """Explicit throw-path: OSError/PermissionError on the pre-hash read => failed.
 
-    Phase A pinned the sole residual D4 throw: OSError/PermissionError while
+    Phase A pinned the sole residual throw: OSError/PermissionError while
     reading the target pre-hash of an existing file propagates out of the
     executor (outside its P2 try). The terminal-on-exception net must catch it
     just like any other executor raise and land 'failed', not 'approved'.
@@ -895,7 +895,7 @@ def test_approve_stranded_row_is_readable_terminal_no_hang(
 ):
     """A consumer polling get_request after an executor raise sees a terminal.
 
-    Closes the D6 'hangs any consumer' loop: the post-exception row is terminal
+    Closes the 'hangs any consumer' loop: the post-exception row is terminal
     'failed', so get_request returns an outcome (not None), so a poll loop stops.
     """
     request_id = confirmation_hub.create_request(
@@ -955,12 +955,12 @@ def test_no_db_transaction_spans_executor_call(
 
 
 def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_config):
-    """D4: concurrent edit+delete on one target => deterministic terminals, no crash.
+    """Concurrent edit+delete on one target => deterministic terminals, no crash.
 
     Uses a REAL WriteExecutor (file_ops emulated) so the actual P0/P1/P2 path
     runs. delete commits first (target removed -> executed). The edit then hits
     a vanished target: pre_hash present + absent -> target_gone (integrity),
-    BEFORE any write (BL-099 guard; the former recreate-on-edit bug). Both
+    BEFORE any write (guard; the former recreate-on-edit bug). Both
     requests reach a terminal outcome, neither raises/hangs.
     """
     workspace_root = temp_dir["workspace_root"]
@@ -1005,7 +1005,7 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
     assert not target.exists()
 
     # Edit hits the vanished target: pre_hash present + absent -> target_gone,
-    # no recreate (BL-099). No crash/hang; deterministic terminal.
+    # no recreate. No crash/hang; deterministic terminal.
     edit_result = hub.approve_request(edit_id, current_client_root=root)
     assert edit_result.outcome == "failed"
     assert edit_result.failure_class == "integrity"
@@ -1019,7 +1019,7 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
 
 
 # ============================================================================
-# BL-095 AP-1b — read-path stale-approved projection (no-write)
+# read-path stale-approved projection (no-write)
 #
 # get_request presents a row stranded at 'approved' past the INJECTED grace as
 # terminal 'failed' WITHOUT mutating the DB (physical terminalization is the EC

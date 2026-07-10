@@ -24,7 +24,7 @@
 # DependsOn: []
 # ---
 
-"""GovernanceWrapper DTO — the governance diagnostic SSoT (BL-062 AP-5).
+"""GovernanceWrapper DTO — the governance diagnostic SSoT.
 
 S1 injects a fixed governance wrapper onto every response `diagnostics` dict:
 `resolved_path`, `client_workspace_root`, `requested_path_kind`, `approval_mode`,
@@ -46,7 +46,7 @@ Two derived consumers, related by a deliberate subset invariant:
 per-edit dry-run correction feedback the model needs, not audit. Everything in
 `diagnostics` NOT in `AUDIT_DIAGNOSTIC_KEYS` is functional and always survives.
 
-Field VALUES are typed enums (BL-086, completing the BL-062 AP-5 deferral):
+Field VALUES are typed enums:
 `requested_path_kind` / `approval_mode` / `approval_outcome` are
 `Optional[<Enum>]` from `governance_vocab` (plain Enum, isolated from the
 colliding vocabularies). Producers pass enum members; `to_diagnostics` is the
@@ -115,8 +115,8 @@ class GovernanceWrapper:
         client_id does not surface a null key (behaviour preserved from the
         retired ``_diagnostics_from_decision``).
 
-        **This is the sole governance-vocabulary `.value` chokepoint (BL-086
-        D5).** The three enum-typed fields are converted to their wire literal
+        **This is the sole governance-vocabulary `.value` chokepoint.** The
+        three enum-typed fields are converted to their wire literal
         here and nowhere else; producers pass enum members, this projection
         re-emits the exact current strings. ``None`` (approval axis / resolver
         never ran) stays ``None`` — it is not a member and must not become one.

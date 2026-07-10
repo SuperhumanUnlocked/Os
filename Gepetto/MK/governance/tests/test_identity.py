@@ -249,7 +249,7 @@ def test_ip_allowlist_value_valid(value):
     [
         "not-an-ip", "", "999.1.1.1", "192.168.50.197/999", "hello",
         "256.256.256.256",
-        # BL-062 AP-3: strict=True rejects CIDRs with host bits set.
+        # strict=True rejects CIDRs with host bits set.
         "192.168.50.197/24", "10.0.0.5/8", "2001:db8::1/32",
     ],
 )

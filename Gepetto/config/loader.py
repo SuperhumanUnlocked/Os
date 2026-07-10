@@ -228,7 +228,7 @@ def load_config(
 
 
 # ---------------------------------------------------------------------------
-# Spark endpoint provisioning check (BL-062 AP-3.5d-warn)
+# Spark endpoint provisioning check
 # ---------------------------------------------------------------------------
 #
 # AP-3.5d scrubbed the committed Spark IP to the 127.0.0.1 safe default; the

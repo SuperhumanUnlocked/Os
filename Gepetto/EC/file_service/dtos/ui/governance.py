@@ -202,7 +202,7 @@ class GovernanceClientListResponse(BaseModel):
 class GovernanceClientUpdateResponse(BaseModel):
     """Response shape for PUT /ops/clients/{slot_id}.
 
-    ``pending_remaining_manual`` (BL-095 AP-4 / DD-3): the count of that
+    ``pending_remaining_manual``: the count of that
     client's still-pending write requests at the moment of the flip. Populated
     ONLY when the update flips ``write_auto_approve`` ON — it exists to close
     the "feels inert" gap by telling the operator that flipping auto-approve on

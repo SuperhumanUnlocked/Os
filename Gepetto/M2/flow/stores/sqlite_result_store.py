@@ -23,7 +23,7 @@
 # DependsOn: []
 # ---
 
-"""SQLiteResultStore — SQLite backend for execution result capture (BL-103).
+"""SQLiteResultStore — SQLite backend for execution result capture.
 
 Schema ownership: the execution_results table is created by Persistence
 Framework migration 005_execution_results.sql against access.db. This module
@@ -56,7 +56,7 @@ from typing import Iterator, Optional
 # from SQLite 3.35 (2021-03). Python 3.11+ ships SQLite >= 3.37.
 _MIN_SQLITE = (3, 35, 0)
 
-# TTL for a captured result, pending or completed (concept D4: 1 hour).
+# TTL for a captured result, pending or completed (1 hour).
 RESULT_TTL_SECONDS = 3600
 
 logger = logging.getLogger(__name__)
@@ -92,7 +92,7 @@ class ExecutionResultRecord:
 
 
 class SQLiteResultStore:
-    """SQLite backend for execution result capture (BL-103 AP-2)."""
+    """SQLite backend for execution result capture."""
 
     def __init__(self, db_file: Path | str):
         """Initialise against an existing access.db (execution_results table
@@ -147,7 +147,7 @@ class SQLiteResultStore:
 
         Upsert on (client_slot, correlation_id): a fresh send re-arms
         status=pending with new created_at/expires_at and clears any prior
-        payload (D5, retry-safe — never a PK collision). A completed row is
+        payload (retry-safe — never a PK collision). A completed row is
         reset back to pending by a re-send with the same key.
         """
         now = now_utc if now_utc is not None else _utc_now()
@@ -177,7 +177,7 @@ class SQLiteResultStore:
 
         On an existing (pending or completed) row: status=completed + payload,
         created_at preserved; kind is set when given (else the prior kind is
-        kept). With NO prior row: fail-open (D8) — the pending insert may have
+        kept). With NO prior row: fail-open — the pending insert may have
         failed at send, so completion still captures by inserting a completed
         row with the given kind. expires_at is REFRESHED to now + TTL either way:
         the TTL counts from result availability (matches the 1h "result expired"
@@ -209,7 +209,7 @@ class SQLiteResultStore:
         correlation_id: str,
         now_utc: Optional[datetime] = None,
     ) -> Optional[ExecutionResultRecord]:
-        """Composite lookup ONLY (D9 — never by correlation_id alone).
+        """Composite lookup ONLY (never by correlation_id alone).
 
         Returns the row with a derived is_expired (expires_at < now), or None.
         Expiry is computed, not filtered: an expired-but-not-yet-purged row is

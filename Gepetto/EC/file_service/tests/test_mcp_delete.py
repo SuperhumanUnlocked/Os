@@ -34,7 +34,7 @@ class TestMCPDelete:
 
         result = mcp_adapter.handle_delete("to_delete.txt")
 
-        # Wire status (functional). AP-7: the approval axis (approval_mode/
+        # Wire status (functional). The approval axis (approval_mode/
         # approval_outcome) and resolved_path are audit diagnostics, suppressed
         # on the default body.
         assert result['status'] == 'pending_confirmation'

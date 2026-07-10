@@ -135,7 +135,7 @@ class TestGovernanceMigration:
             assert row is not None
 
     def test_migration_creates_all_columns(self, migrated_db):
-        """All columns from Concept §3.5 + BL-051 AP-1 + BL-05W must exist; this set grows with each schema extension."""
+        """All columns must exist; this set grows with each schema extension."""
         expected = {
             "client_id", "display_name", "client_type", "client_kind",
             "visible_in_ui",
@@ -145,8 +145,8 @@ class TestGovernanceMigration:
             "governance_authorized", "registry_authorized",
             "status",
             "description", "created_at", "updated_at", "updated_by",
-            "workspace_root",  # BL-051 AP-1, Migration 003
-        }  # BL-062 Migration 006: +client_kind +status; -allow_full_file -ollama_authorized
+            "workspace_root",  # Migration 003
+        }  # Migration 006: +client_kind +status; -allow_full_file -ollama_authorized
         with closing(sqlite3.connect(str(migrated_db.db_path))) as conn:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(clients)")}
         assert cols == expected
@@ -269,7 +269,7 @@ class TestBl062Schema:
 
 
 class TestGovernanceSeed:
-    """Seed 001 — internal_0 bootstrap singleton (BL-088). The former 7-slot
+    """Seed 001 — internal_0 bootstrap singleton. The former 7-slot
     roster was retired; the active roster is reconstructed via create_client on
     the apply-topology path, not from this seed."""
 

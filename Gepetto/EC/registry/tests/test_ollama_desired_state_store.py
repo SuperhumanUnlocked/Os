@@ -17,7 +17,7 @@
 # Calls: ["Gepetto.EC.Registry"]
 # DependsOn: ["Gepetto.EC.Registry", "Gepetto.Persistence"]
 # ---
-"""Unit tests for the Ollama desired-state accessor (BL-102 AP-1).
+"""Unit tests for the Ollama desired-state accessor.
 
 The table is transient-runtime (never seeded), so the accessor's fail-loud
 default — absent row / read error => 'running' — is the load-bearing contract:

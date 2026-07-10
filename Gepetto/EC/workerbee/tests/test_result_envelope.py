@@ -641,10 +641,10 @@ def test_make_rejected_sets_outcome():
     env = make_rejected_envelope(trace_ref="toolcall-0008", message="nope")
     assert env.status == "rejected"
     assert env.outcome == Outcome.REJECTED.value
-    # AP-5: a rejection is now task-terminal so loop control short-circuits it.
+    # A rejection is now task-terminal so loop control short-circuits it.
     assert env.terminal_scope == TerminalScope.TASK.value
     assert env.failure_class == FailureClass.OPERATOR_REJECTED.value
-    # BL-026: remediation is the canonical projection of the class, not the
+    # Remediation is the canonical projection of the class, not the
     # message; message stays the path-contextual event description.
     assert env.message == "nope"
     assert env.remediation == canonical_remediation(FailureClass.OPERATOR_REJECTED.value)
@@ -687,11 +687,11 @@ def test_canonical_terminal_scope_projection():
         (FailureClass.UNKNOWN, TerminalScope.CALL),
         (FailureClass.S1_UNAVAILABLE, TerminalScope.NONE),
         (FailureClass.TOOL_TIMEOUT, TerminalScope.NONE),
-        # AP-5 write-domain members
+        # Write-domain members
         (FailureClass.WRITE_FAILED, TerminalScope.CALL),
         (FailureClass.WRITE_INTEGRITY_ERROR, TerminalScope.CALL),
         (FailureClass.OWNERSHIP_VIOLATION, TerminalScope.TASK),
-        # BL-075 repair: approval timeout is task-terminal, but an error
+        # Approval timeout is task-terminal, but an error
         # outcome (not a reject) -- distinct projection path.
         (FailureClass.APPROVAL_TIMEOUT, TerminalScope.TASK),
     ]
@@ -708,7 +708,7 @@ def test_canonical_terminal_scope_covers_every_failure_class():
 
 
 def test_canonical_outcome_write_domain_members():
-    # AP-5: write_failed/write_integrity_error are error/call; ownership_violation
+    # write_failed/write_integrity_error are error/call; ownership_violation
     # is a task-terminal rejection.
     assert canonical_outcome(FailureClass.WRITE_FAILED.value) == Outcome.ERROR.value
     assert canonical_outcome(FailureClass.WRITE_INTEGRITY_ERROR.value) == Outcome.ERROR.value

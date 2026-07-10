@@ -29,7 +29,7 @@ DependsOn: []
 // - Worker-Isolation: messages[] NOT sent to S5
 // - Content-type: WorkerResult final_answer always String() (Gemini guardrail)
 //
-// STATUS (BL-073 AP-2): ChatView is a PURE CONSUMER of the ServiceHub
+// STATUS: ChatView is a PURE CONSUMER of the ServiceHub
 // RuntimeStatusStore. It subscribes to snapshots and derives its status view —
 // no own poll loop, no per-slot registry calls, no cross-panel reads:
 //   - Heavy lane: store.getActiveHeavy() → {state (HeavyState uppercase:
@@ -56,7 +56,7 @@ DependsOn: []
 // Slot binding for this chat panel. slotId is a property on the parent
 // ChatPanel (constructor parameter, default 'internal_2').
 
-// Rehydrate poll (BL-103 AP-4). File-unique names — script-tag global scope.
+// Rehydrate poll. File-unique names — script-tag global scope.
 const CV_REHYDRATE_POLL_MS = 2000;         // interval between pending polls
 const CV_REHYDRATE_MAX_MS = 5 * 60 * 1000; // UI cap + zombie-pending override
 
@@ -73,11 +73,11 @@ class ChatView {
     // mirrors that binding for runtime status.
     this.slotId = panel.slotId;
 
-    // The single backend-fed snapshot store (BL-073 AP-2). ChatView is a pure
+    // The single backend-fed snapshot store. ChatView is a pure
     // consumer — no own status polling, no cross-panel reads.
     this.store = null;
     this._unsubscribe = null;
-    // Defensive store-subscribe retry (BL-073 AP-3 F-4). If activate() runs
+    // Defensive store-subscribe retry. If activate() runs
     // before the hub has registered the store (bootstrap ordering), the
     // subscribe is retried on later ticks instead of silently giving up.
     this._storeRetryTimer = null;
@@ -95,7 +95,7 @@ class ChatView {
     this.activeProfiles = [];
     this.multipleProfilesActive = false;
 
-    // Rehydrate state (BL-103 AP-4). _activeCorrelationId is the id of the
+    // Rehydrate state. _activeCorrelationId is the id of the
     // in-flight send; the rest drive the activate-time rehydrate poll.
     this._activeCorrelationId = null;
     this._rehydrateTimer = null;
@@ -142,14 +142,14 @@ class ChatView {
       this._activated = true;
     }
 
-    // BL-073 AP-2: consume the store instead of polling. Subscribe (paired
+    // Consume the store instead of polling. Subscribe (paired
     // unsubscribe in deactivate), paint the current snapshot, then poke for a
-    // fresh one. F-4: bootstrap ordering must not be load-bearing — if the store
+    // fresh one. Bootstrap ordering must not be load-bearing — if the store
     // is not registered yet, retry on later ticks instead of silently giving up.
     this._storeRetryAttempts = 0;
     this._subscribeToStore();
 
-    // BL-103 AP-4: if a send was in flight when the view last closed / the page
+    // If a send was in flight when the view last closed / the page
     // reloaded, recover its result from the server-side capture.
     this._startRehydrate();
   }
@@ -159,7 +159,7 @@ class ChatView {
    * poking a fresh poll. Idempotent (no double-subscribe). If the store is not
    * yet resolvable — activate() ran before the hub registered it during
    * bootstrap — schedule a bounded retry on the next tick so a chat-first hard
-   * reload still lands its subscription without a manual tab switch (F-4).
+   * reload still lands its subscription without a manual tab switch.
    */
   _subscribeToStore() {
     if (this._unsubscribe) return;                 // already subscribed
@@ -197,13 +197,13 @@ class ChatView {
       this._unsubscribe();
       this._unsubscribe = null;
     }
-    // Cancel any pending store-subscribe retry (F-4) so a backgrounded view
+    // Cancel any pending store-subscribe retry so a backgrounded view
     // stops trying to attach.
     if (this._storeRetryTimer) {
       clearTimeout(this._storeRetryTimer);
       this._storeRetryTimer = null;
     }
-    // Abort any in-progress rehydrate poll (BL-103 AP-4). The pending
+    // Abort any in-progress rehydrate poll. The pending
     // localStorage entry deliberately STAYS so the next activate() retries.
     this._stopRehydrate();
 
@@ -226,7 +226,7 @@ class ChatView {
     this.boundStatusClickHandler = null;
   }
 
-  // Rehydrate (BL-103 AP-4) — recover an in-flight send's result after reload.
+  // Rehydrate — recover an in-flight send's result after reload.
 
   /**
    * If this slot has a pending in-flight send, poll the server-side capture
@@ -261,7 +261,7 @@ class ChatView {
   }
 
   /**
-   * Parse the store's UTC ISO-8601 created_at to epoch ms (BL-105). The store
+   * Parse the store's UTC ISO-8601 created_at to epoch ms. The store
    * writes an aware offset (…+00:00) which Date.parse reads as UTC; a bare/naive
    * form (no Z or offset) is coerced to UTC by appending 'Z'. Returns null on
    * absent/unparseable so the caller falls back to now.
@@ -279,7 +279,7 @@ class ChatView {
     if (!this._rehydrateActive) return;                    // deactivated
 
     const now = Date.now();
-    // (b) UI cap + (c) zombie guard: too long polling, or a pending entry older
+    // UI cap + zombie guard: too long polling, or a pending entry older
     // than the cap, is locally overridden to 'expired' (override of server pending).
     if (now - this._rehydrateStartMs > CV_REHYDRATE_MAX_MS
         || now - ts > CV_REHYDRATE_MAX_MS) {
@@ -305,7 +305,7 @@ class ChatView {
 
     if (dto.status === 'pending') {
       if (!this._rehydrateIndicatorShown) {
-        // True elapsed from the server's created_at (BL-105); NaN/absent falls
+        // True elapsed from the server's created_at; NaN/absent falls
         // back to now inside showWorkerLoading (timer restarts at 0).
         this.showWorkerLoading(this._parseCreatedAtMs(dto.created_at));
         this._rehydrateIndicatorShown = true;
@@ -385,7 +385,7 @@ class ChatView {
     // Snapshot freshness (bootstrap + edge refreshes, NOT the 2s loop) is
     // sufficient here: the warn is a defensive indicator for a persistent
     // backend anomaly, not a send-gate, so an at-most-one-edge-stale count
-    // cannot cause a wrong send (BL-073 AP-2, VERIFY ruling a).
+    // cannot cause a wrong send.
     const running = store.getProfiles().filter(
       p => p.client_id === this.slotId && p.runtime_status === 'RUNNING'
     );
@@ -541,7 +541,7 @@ class ChatView {
       );
     }
 
-    // Resolve canonical model_id from the store snapshot (BL-073 AP-2).
+    // Resolve canonical model_id from the store snapshot.
     //   Heavy: RuntimeProfileDTO via _getActiveProfileDto() (store profiles).
     //   Ollama: selected model or first installed (store Ollama lane).
     const store = this._getStore();
@@ -556,7 +556,7 @@ class ChatView {
       if (!dto && this.lastStatus?.active_profile_id && store) {
         // Cold profiles snapshot (chat-first after a hard reload): hydrate the
         // store's own profile lane on demand — store-native, not a cross-panel
-        // read (retires the bl-071 cross-panel profiles-hydration tactical fix).
+        // read (retires the cross-panel profiles-hydration tactical fix).
         await store.ensureProfiles();
         dto = this._getActiveProfileDto();
       }
@@ -587,7 +587,7 @@ class ChatView {
       this.appendMessageBubble('assistant', 'Thinking...', { isLoading: true });
     }
 
-    // Reload-survivable execution (BL-103 AP-4): mint the correlation id here so
+    // Reload-survivable execution: mint the correlation id here so
     // we know the key before the response, and record the in-flight send BEFORE
     // the fetch so a reload can rehydrate the result.
     const correlationId = this.m2Client._generateCorrelationId();
@@ -622,7 +622,7 @@ class ChatView {
 
     } catch (e) {
       // Fetch failed / a reload aborted it: leave the pending entry so activate()
-      // can rehydrate the result the server is still capturing (BL-103 AP-4).
+      // can rehydrate the result the server is still capturing.
       this.removeLoadingMessage();
 
       if (e.status === 503) {
@@ -651,7 +651,7 @@ class ChatView {
     const telemetry = this.formatTelemetry(response);
     // Content-type guardrail: always String (Gemini review)
     const content = String(response.content || response.final_answer || '(empty response)');
-    // Store {role, content} + correlation_id (dedupe) + kind (BL-105; defaults
+    // Store {role, content} + correlation_id (dedupe) + kind (defaults
     // 'chat', no render class mapped). Telemetry stays ephemeral.
     this.panel.addMessage('assistant', content, correlationId, kind || 'chat');
     this.appendMessageBubble('assistant', content, { telemetry });

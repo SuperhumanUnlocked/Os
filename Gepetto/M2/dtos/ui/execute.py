@@ -175,7 +175,7 @@ class ExecuteErrorDTO(BaseModel):
     unreachable, upstream-non-200). `error` is a stable machine code, `reason`
     a human-readable string; the HTTP status conveys the category (see
     transport_error_status). EC's tool-failure taxonomy is intentionally NOT
-    imported here -- different layer (BL-064 Q1).
+    imported here -- different layer.
     """
 
     kind: Literal["error"] = "error"
@@ -208,14 +208,14 @@ ExecuteResponse = Annotated[
 
 
 class ExecuteResultStatusDTO(BaseModel):
-    """Rehydrate response for GET /ui/execute/result/{correlation_id} (BL-103).
+    """Rehydrate response for GET /ui/execute/result/{correlation_id}.
 
     status:
       - pending    — a run is in flight for the (client_slot, correlation_id) key
       - completed  — a captured result is available (see `result`)
       - expired    — a row exists but is past its TTL
       - unknown    — no row for the asserted slot (absent OR foreign-slot; the two
-                     are indistinguishable by design — anti-IDOR, D9)
+                     are indistinguishable by design — anti-IDOR)
     `result` is the captured render subset, populated ONLY when completed.
     """
 
@@ -223,5 +223,5 @@ class ExecuteResultStatusDTO(BaseModel):
     result: Optional[dict[str, Any]] = None
     # Row creation time (UTC ISO-8601), top-level so it is available while
     # `pending` (result is null then). Lets the UI show true elapsed on a
-    # rehydrated worker indicator (BL-105). None when there is no row (unknown).
+    # rehydrated worker indicator. None when there is no row (unknown).
     created_at: Optional[str] = None

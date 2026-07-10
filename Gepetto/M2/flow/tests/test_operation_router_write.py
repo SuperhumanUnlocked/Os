@@ -313,7 +313,7 @@ def test_route_write_auto_approve_success(action, params, fileops_method) -> Non
 # Auto-approve error paths
 # ----------------------------------------------------------------------
 
-# §3.4 Core-error -> RoutedWriteResult mapping. The three "race" reason_codes
+# Core-error -> RoutedWriteResult mapping. The three "race" reason_codes
 # collapse to denied/<reason>/race_after_access_check; operation_failed to
 # error/operation_failed. This tests the router's mapping (L3); the reason_code
 # *production* is the executor's job (test_write_executor.py, L-EC).

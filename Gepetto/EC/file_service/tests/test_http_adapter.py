@@ -107,7 +107,7 @@ class TestHTTPAdapter:
             filename="governance.db",
         )
         
-        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        # resolver reads IP bindings from governance.db, not service.yaml.
         seed_ip_bindings(
             self.governance_db,
             {"internal_0": ["127.0.0.1"], "internal_2": ["127.0.0.1"]},
@@ -463,7 +463,7 @@ class TestHTTPAdapter:
         assert len(data["results"]) == 1
         assert data["results"][0]["status"] == "success"
         assert data["results"][0]["content"].startswith("Line 1")
-        # AP-7: per-file entries omit audit diagnostics on the default body.
+        # per-file entries omit audit diagnostics on the default body.
         assert "resolved_path" not in data["results"][0]
         assert "approval_mode" not in data["results"][0]
         assert data["total_success"] == 1
@@ -487,7 +487,7 @@ class TestHTTPAdapter:
         assert failed["status"] == "denied"
         assert failed["failure_class"] == "file_not_found"
         assert failed["reason"] == "file_not_found"
-        # AP-7: resolved_path is audit-only, omitted from the default body.
+        # resolved_path is audit-only, omitted from the default body.
         assert "resolved_path" not in failed
 
     def test_access_tree_wrong_client_rejected(self):
@@ -729,7 +729,7 @@ logging:
                     display_name="Spark",
                     read_auto_approve=True,
                     write_auto_approve=False,
-                    # BL-088: seed used to grant internal_2 worker_authorized;
+                    # seed used to grant internal_2 worker_authorized;
                     # set it explicitly now that the roster is create_client'd.
                     worker_authorized=True,
                 ),
@@ -748,7 +748,7 @@ logging:
             ],
             filename="governance_ops_read.db",
         )
-        # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+        # resolver reads IP bindings from governance.db, not service.yaml.
         # internal_1 replaces external_1 as the first pending source (externals
         # cannot authenticate over HTTP).
         seed_ip_bindings(governance_db, {
@@ -1113,7 +1113,7 @@ logging:
                 read_auto_approve=True,
                 write_auto_approve=False,
             ),
-            # internal_1: occupied but NOT governance_authorized -- the AP-4
+            # internal_1: occupied but NOT governance_authorized -- the
             # replacement for the external_2 non-governance approve/reject
             # caller (externals cannot authenticate over HTTP).
             SlotActivation(
@@ -1125,7 +1125,7 @@ logging:
         ],
         filename="governance_ops_action.db",
     )
-    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # resolver reads IP bindings from governance.db, not service.yaml.
     seed_ip_bindings(governance_db, {
         "internal_0": ["127.0.0.1"], "internal_1": ["127.0.0.1"],
         "internal_2": ["127.0.0.1"],
@@ -1197,7 +1197,7 @@ class TestOpsActionEndpoints:
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
-        # internal_1 is occupied but not governance_authorized (AP-4: externals
+        # internal_1 is occupied but not governance_authorized (externals
         # cannot authenticate over HTTP, so the non-gov caller is an internal).
         response = client.post(
             f"/ops/pending/{request_ids[0]}/approve",
@@ -1353,7 +1353,7 @@ class TestOpsActionEndpoints:
         """Client without governance_authorized returns 403 (Layer 3 authz)."""
         app, client, request_ids = app_with_pending
         
-        # internal_1 is occupied but not governance_authorized (AP-4: externals
+        # internal_1 is occupied but not governance_authorized (externals
         # cannot authenticate over HTTP, so the non-gov caller is an internal).
         response = client.post(
             f"/ops/pending/{request_ids[0]}/reject",
@@ -1442,8 +1442,8 @@ class TestOpsActionEndpoints:
 # ============================================
 
 
-# Audit diagnostic keys suppressed from the default requester body (AP-7),
-# sourced from the EC/contracts SSoT (AP-11): now 7 = the 6 S1 wrapper fields +
+# Audit diagnostic keys suppressed from the default requester body,
+# sourced from the EC/contracts SSoT: now 7 = the 6 S1 wrapper fields +
 # race_after_access_check. race is absent on the success/pending bodies asserted
 # below, so asserting it absent is vacuously true (behaviour-neutral).
 from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
@@ -1452,7 +1452,7 @@ from Gepetto.EC.contracts.governance_diagnostics import (  # noqa: E402
 
 
 class TestHttpDefaultOmitsDiagnostics(TestHTTPAdapter):
-    """AP-7: the default HTTP requester body OMITS the audit diagnostic fields
+    """The default HTTP requester body OMITS the audit diagnostic fields
     (HTTP has no debug surface). The functional `meta` poll/pending contract
     STAYS. Inherits TestHTTPAdapter's internal_2 fixture (read_auto_approve=True,
     write_auto_approve=False).

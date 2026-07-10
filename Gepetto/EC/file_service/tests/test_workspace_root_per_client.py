@@ -162,7 +162,7 @@ def _make_app(
                  "external_1", "external_2"],
         activate=list(activations),
     )
-    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # resolver reads IP bindings from governance.db, not service.yaml.
     # Bind every internal slot to loopback so any internal caller resolves.
     seed_ip_bindings(governance_db, {
         "internal_0": ["127.0.0.1"], "internal_1": ["127.0.0.1"],
@@ -804,7 +804,7 @@ class TestEndpointsHttpContract:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "success"
-        # BL-088 AP-2a: bootstrap base + provisioned internal_1/2/3 +
+        # bootstrap base + provisioned internal_1/2/3 +
         # external_1/external_2 = 6.
         assert len(body["clients"]) == 6
         first = body["clients"][0]

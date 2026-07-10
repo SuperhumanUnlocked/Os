@@ -52,7 +52,7 @@ ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 
 # Write/mutating tool names (for write-ops counter, INV-2). Derived from the
 # capability manifest's mcp_hint (write | destructive) -- no longer hardcoded.
-# The derived set is pinned to the pre-BL-090 hardcode by an equality guard in
+# The derived set is pinned to the hardcode by an equality guard in
 # the worker tests; a divergence there is real drift (a finding), not a bug.
 WRITE_TOOL_NAMES: frozenset[str] = write_tool_names()
 

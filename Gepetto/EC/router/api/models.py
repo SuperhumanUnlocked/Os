@@ -31,7 +31,7 @@ class HealthResponse(BaseModel):
     """Response model for /api/health.
 
     degraded = some backends down but still usable; backend value None =
-    not yet probed (cold start). "stopped" (BL-102 AP-2) is benign: the operator
+    not yet probed (cold start). "stopped" is benign: the operator
     deliberately stopped a lifecycle-managed backend, so the probe was skipped.
     It is downgrade-neutral — the aggregate reads "stopped" only when ALL
     required backends are stopped and nothing else is unhealthy/degraded.

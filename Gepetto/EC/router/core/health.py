@@ -51,7 +51,7 @@ class HealthProbe:
     error: Optional[str]
     last_check: Optional[datetime]
     checked_via: Literal["health_endpoint", "tags_endpoint", "tcp_connect"]
-    # BL-102 AP-2: benign "operator stopped it" state. Distinct from healthy=None
+    # benign "operator stopped it" state. Distinct from healthy=None
     # (not yet probed): the probe was deliberately skipped, not pending.
     stopped: bool = False
 
@@ -135,7 +135,7 @@ class HealthProber:
         Called asynchronously when cache is stale.
         Log level by criticality: required=True -> ERROR, required=False -> WARNING.
 
-        desired_state (BL-102 AP-2): resolved by the caller from the desired-state
+        desired_state: resolved by the caller from the desired-state
         store. Only the value "stopped" gates the probe — the caller's accessor
         collapses an absent row or a read error to "running", so a probe is
         skipped ONLY on a successful read of "stopped" (fail-loud invariant).

@@ -249,7 +249,7 @@ def is_valid_binding_value(binding_kind: BindingKind, binding_value: str) -> boo
     ip_allowlist  — a bare IP (v4/v6) OR a *clean* CIDR network via stdlib
                     ``ipaddress`` with ``strict=True``: host bits must be zero,
                     so ``192.168.50.0/24`` is accepted but ``192.168.50.197/24``
-                    is rejected (BL-062 AP-3, §4). Bare IP still required for the
+                    is rejected. Bare IP still required for the
                     live ``internal_2`` = ``192.168.50.197`` case.
     process_anchor— non-empty, printable non-space ASCII identifier.
     """
@@ -311,7 +311,7 @@ def check_atomic_create_invariant(
     binding. Returns the first ``IdentityFailure`` that applies, or ``None``
     when the create is admissible.
 
-    Logic only — AP-3's ``create_client()`` calls this before writing the row
+    Logic only — ``create_client()`` calls this before writing the row
     + binding(s) in one transaction. Reject mapping (concept 3.2 / 7):
       malformed id / prefix!=kind          -> INVALID_CLIENT_ID_FORMAT
       no active binding at all             -> MISSING_BINDING

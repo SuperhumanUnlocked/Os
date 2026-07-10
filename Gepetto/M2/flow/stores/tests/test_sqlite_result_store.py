@@ -23,7 +23,7 @@
 #   - "pip:pytest@7.4.0"
 # ---
 
-"""SQLiteResultStore unit tests (BL-103 AP-2)."""
+"""SQLiteResultStore unit tests."""
 
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -92,7 +92,7 @@ def test_complete_on_existing_pending_preserves_kind(tmp_path):
 
 
 def test_complete_without_prior_row_fail_open(tmp_path):
-    """complete() with no prior row still captures (D8 fail-open insert)."""
+    """complete() with no prior row still captures (fail-open insert)."""
     store = _make_store(tmp_path)
     store.complete("internal_2", "corr-orphan", '{"content": "x"}', now_utc=T0)
 
@@ -117,7 +117,7 @@ def test_complete_idempotent_last_write_wins(tmp_path):
 
 
 def test_get_foreign_slot_returns_none(tmp_path):
-    """Composite lookup: the correct slot returns the row, a foreign slot None (D9)."""
+    """Composite lookup: the correct slot returns the row, a foreign slot None."""
     store = _make_store(tmp_path)
     store.upsert_pending("internal_2", "corr-1", "worker", now_utc=T0)
 
@@ -161,7 +161,7 @@ def test_expire_overdue_db_failure_does_not_raise(tmp_path, monkeypatch):
 
 
 def test_complete_kind_pass_through_on_fail_open_insert(tmp_path):
-    """complete(kind=...) sets kind on the fail-open insert (AP-2 flag fixed)."""
+    """complete(kind=...) sets kind on the fail-open insert."""
     store = _make_store(tmp_path)
     store.complete("internal_2", "corr-1", '{"content": "x"}', kind="chat", now_utc=T0)
 

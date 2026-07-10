@@ -35,7 +35,7 @@ DependsOn: []
 
 const CHAT_STORAGE_KEY = 'gepetto.chat.unified';
 const CHAT_MAX_MESSAGES = 200;
-// Slot-keyed in-flight execution map for reload-survivable chat (BL-103 AP-4):
+// Slot-keyed in-flight execution map for reload-survivable chat:
 // { [slot]: { correlation_id, ts } }. Written before the execute fetch, cleared
 // after the assistant message is persisted (or on rehydrate resolution).
 const CHAT_PENDING_KEY = 'gepetto.chat.pending';
@@ -146,7 +146,7 @@ class ChatPanel {
    */
   addMessage(role, content, correlationId, kind) {
     // History-Sanitization: only role + content (+ optional correlation_id, the
-    // BL-103 rehydrate dedupe key, and optional kind, the BL-105 reload-stable
+    // rehydrate dedupe key, and optional kind, the reload-stable
     // render class). Both are opaque — never sent to S5.
     const msg = { role: String(role), content: String(content) };
     if (correlationId) msg.correlation_id = String(correlationId);
@@ -161,7 +161,7 @@ class ChatPanel {
     return (this.state.messages || []).some(m => m.correlation_id === correlationId);
   }
 
-  // --- Pending-execution map (slot-keyed, BL-103 AP-4) ---
+  // --- Pending-execution map (slot-keyed) ---
 
   _readPendingMap() {
     try {
@@ -218,13 +218,13 @@ class ChatPanel {
 
       const data = JSON.parse(raw);
       // Re-sanitize on load: keep {role, content} + the optional correlation_id
-      // (dedupe key for BL-103 rehydrate; old entries without it stay valid).
+      // (dedupe key for rehydrate; old entries without it stay valid).
       this.state.messages = (data.messages || [])
         .filter(m => m && m.role && m.content)
         .map(m => {
           const out = { role: String(m.role), content: String(m.content) };
           if (m.correlation_id) out.correlation_id = String(m.correlation_id);
-          if (m.kind) out.kind = String(m.kind);   // BL-105 reload-stable render class
+          if (m.kind) out.kind = String(m.kind);   // reload-stable render class
           return out;
         });
 

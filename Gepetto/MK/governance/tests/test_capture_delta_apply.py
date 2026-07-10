@@ -50,7 +50,7 @@ def _values(store, cid):
 
 @pytest.fixture
 def db(tmp_path):
-    # BL-088 AP-2a: bootstrap-only base + internal_2 / external_1 via
+    # bootstrap-only base + internal_2 / external_1 via
     # create_client so apply_delta's replace_active_client_bindings route has
     # existing clients to rebind (delete+insert supersedes the dummy binding).
     return provision_test_governance_db(
@@ -74,7 +74,7 @@ def test_apply_delta_writes_bindings_and_workspace_root(db):
 
 def test_apply_delta_carries_external_ip_allowlist(db):
     """The transitional case: an EXTERNAL client bound by ip_allowlist. This is
-    exactly what the AP-3.5a kind-check bug would have rejected on this route
+    exactly what the kind-check bug would have rejected on this route
     while staying pytest-green -- the regression guard Find 2 exists for."""
     delta = {
         "workspace_root": {},

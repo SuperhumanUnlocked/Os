@@ -29,8 +29,8 @@ can never re-acquire a cross-domain cycle. Consumers import top-down from here
 map absorbed in AP2).
 
 Owns ONLY the failure vocabulary (enums), the static section-3.5 projections
-(outcome, terminal_scope, and -- BL-026 -- the canonical model-facing
-remediation), and -- from AP2 -- the denied-reason map. NOT envelope factories,
+(outcome, terminal_scope, and the canonical model-facing
+remediation), and the denied-reason map. NOT envelope factories,
 loop-control budgets, RetryPolicy, or M2's domain/integrity recovery-hint
 literal.
 """
@@ -179,7 +179,7 @@ def canonical_terminal_scope(failure_class: str) -> str:
     return TerminalScope.CALL.value
 
 
-# Canonical model-facing remediation per FailureClass (BL-026): the prose twin
+# Canonical model-facing remediation per FailureClass: the prose twin
 # of the outcome/terminal_scope projection. Short, ASCII, action-guiding -- the
 # model sees it on every failed turn. Co-located with the projection it must
 # agree with, so retry/stop wording cannot drift from terminal_scope (the bug
@@ -263,8 +263,8 @@ _REMEDIATION: dict[str, str] = {
 
 
 def canonical_remediation(failure_class: str) -> str:
-    """Single-source failure_class -> model-facing remediation projection
-    (BL-026). Total over the closed taxonomy; an unmapped class falls back to
+    """Single-source failure_class -> model-facing remediation projection.
+    Total over the closed taxonomy; an unmapped class falls back to
     the UNKNOWN guidance (fail-closed, never empty), matching the decode
     layer's UNKNOWN resolution. Both render paths (reject + wire-decode)
     consume this; neither holds its own prose."""
@@ -378,5 +378,5 @@ def issue_code_and_class(token: str) -> tuple[str, str]:
     raw failure_class/reason on the wire. Unmapped tokens fall back to a stable
     namespaced ("system.<token>", "system"), never empty (fail-open, mirroring
     canonical_remediation's UNKNOWN fallback). Covers the router non-enum edit_*
-    classes and the Hub domain/integrity leak explicitly (BL-083 AP-4)."""
+    classes and the Hub domain/integrity leak explicitly."""
     return _ISSUE_TAXONOMY.get(token, (f"system.{token}", "system"))

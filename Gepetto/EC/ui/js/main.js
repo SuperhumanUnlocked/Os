@@ -51,11 +51,11 @@ DependsOn: []
 
   window.serviceHub = hub;
 
-  // BL-073 AP-1a: one backend-fed runtime-status snapshot store, owned by the
+  // One backend-fed runtime-status snapshot store, owned by the
   // hub. Registered synchronously (so consumers can resolve it) BEFORE the first
   // switchToPanel — the default panel's view activates on that call, and a
   // store-consuming view (ChatView) must find the store already registered or it
-  // never subscribes (BL-073 AP-3 F-4). Bootstrap ordering must not be
+  // never subscribes. Bootstrap ordering must not be
   // load-bearing, so the view also retries defensively; this ordering makes the
   // happy path deterministic. Hydrate runs WITHOUT blocking first paint — a
   // hanging status endpoint must never blank the workbench. Polling starts in

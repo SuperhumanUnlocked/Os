@@ -37,8 +37,8 @@ const ChatViewWorker = {
     // Content-type guardrail: always String (Gemini review)
     const content = String(result.final_answer || '(no answer)');
 
-    // Store {role, content} + correlation_id (BL-103 dedupe) + kind (BL-105
-    // reload-stable worker color; defaults 'worker'). Telemetry stays
+    // Store {role, content} + correlation_id (dedupe) + kind
+    // (reload-stable worker color; defaults 'worker'). Telemetry stays
     // display-only (History-Sanitization).
     this.panel.addMessage('assistant', content, correlationId, kind || 'worker');
 
@@ -159,10 +159,10 @@ const ChatViewWorker = {
   /**
    * Show loading indicator with elapsed timer.
    * @param {number} [startedAtMs] - epoch ms the run actually started; the
-   *   elapsed counter counts up from it. Omitted (live send) → now (BL-105).
+   *   elapsed counter counts up from it. Omitted (live send) → now.
    */
   showWorkerLoading(startedAtMs) {
-    this.removeLoadingMessage();  // idempotent: never two indicator nodes / orphaned timers (BL-103 smoke F-A)
+    this.removeLoadingMessage();  // idempotent: never two indicator nodes / orphaned timers
     const container = document.getElementById('chat-messages');
     if (!container) return;
 

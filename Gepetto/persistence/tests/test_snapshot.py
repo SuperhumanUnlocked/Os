@@ -19,7 +19,7 @@
 # ---
 """
 Tests for ``Gepetto.persistence.snapshot`` + the runner pre-migration hook +
-the ``migrate`` CLI wiring (BL-054 AP-3).
+the ``migrate`` CLI wiring.
 
 Covers: snapshot creates a restorable copy; missing/empty DB -> None; a
 non-SQLite file -> SnapshotError (not None); name-based retention prunes to
@@ -271,7 +271,7 @@ def _manual_snaps(spec):
 
 
 class TestCliSnapshotCommand:
-    """``snapshot --db`` (BL-054 A3): the manual current-version producer.
+    """``snapshot --db``: the manual current-version producer.
 
     Distinct from ``TestCliSnapshot`` above, which covers the *migrate*-time
     pre-migration hook. These cover the on-demand producer: it snapshots only
@@ -357,7 +357,7 @@ def _snaps(spec, tag):
 
 
 class TestProduceValidatedSnapshot:
-    """``produce_validated_snapshot`` (BL-054 B3-1): the shared, classify-gated
+    """``produce_validated_snapshot``: the shared, classify-gated
     producer that both the manual CLI (tag="manual") and the B3-3 curation-event
     hooks (tag="auto") call. Takes primitives (not a DbSpec) so the EC/MK
     write-facade hooks can call it without importing the CLI module. Returns the
@@ -423,7 +423,7 @@ class TestProduceValidatedSnapshot:
 
 
 class TestProduceAutoSnapshot:
-    """``produce_auto_snapshot`` (BL-054 B3-3): tag="auto" with a stateless
+    """``produce_auto_snapshot``: tag="auto" with a stateless
     leading-skip coalesce. A burst of curation writes inside the window yields
     one snapshot at the leading edge; non-OK DBs are refused (delegates to the
     classify-gated producer).

@@ -280,7 +280,7 @@ class GovernancePanel {
     // Single-flight: never run two refreshes in parallel. A trigger that fires
     // while a refresh is in flight sets _pendingQueued; the in-flight refresh
     // runs one more round afterwards so the LATEST state always wins last (no
-    // out-of-order commit — the BL-087 defect). Only the committed round, which
+    // out-of-order commit). Only the committed round, which
     // is a fully-completed fetch, drives reconciliation.
     if (this._pendingInFlight) {
       this._pendingQueued = true;
@@ -684,10 +684,10 @@ class GovernancePanel {
         const readChecked = client.read_auto_approve ? 'checked' : '';
         const writeChecked = client.write_auto_approve ? 'checked' : '';
         const displayName = client.display_name || client.client_id;
-        // Warn on an empty/null/whitespace workspace_root (BL-062 AP-3.5e / §7):
+        // Warn on an empty/null/whitespace workspace_root:
         // the DB is the SoT; the UI must make a lost/unset root VISIBLE, never
         // silently wrong. Keys on workspace_root emptiness ONLY — NOT is_bound,
-        // which derives from display_name (a different concept, IST F2.3).
+        // which derives from display_name (a different concept).
         const wsRootEmpty = !client.workspace_root ||
                             !String(client.workspace_root).trim();
         const wsRoot = wsRootEmpty ? '(not set)' : client.workspace_root;
@@ -764,7 +764,7 @@ class GovernancePanel {
         [field]: newValue
       });
       let msg = `${clientId}: ${field === 'read_auto_approve' ? 'Read' : 'Write'} → ${newValue ? 'Auto' : 'Requires approval'}`;
-      // BL-095 AP-4 (DD-3): on a write->Auto flip the backend reports how many
+      // On a write->Auto flip the backend reports how many
       // of this client's requests are still pending. Surface it so the operator
       // knows auto-approve applies to NEW requests only — the flip did not
       // bulk-execute the queue. Field is present (and > 0) only on write-ON.

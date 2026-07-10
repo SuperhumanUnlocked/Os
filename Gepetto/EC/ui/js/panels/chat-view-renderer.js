@@ -208,7 +208,7 @@ const ChatViewRenderer = {
     }
 
     messages.forEach(msg => {
-      // Forward the persisted kind so worker turns keep their color on reload (BL-105).
+      // Forward the persisted kind so worker turns keep their color on reload.
       this.appendMessageBubble(msg.role, msg.content, { kind: msg.kind });
     });
   },
@@ -227,8 +227,8 @@ const ChatViewRenderer = {
     if (emptyState) emptyState.remove();
 
     const div = document.createElement('div');
-    // BL-105: reload-stable worker color. COLOR CLASS ONLY — the rich worker
-    // bubble (header/telemetry/details) is deliberately NOT reconstructed (D1).
+    // Reload-stable worker color. COLOR CLASS ONLY — the rich worker
+    // bubble (header/telemetry/details) is deliberately NOT reconstructed.
     div.className = `message ${role}${options.kind === 'worker' ? ' worker-result' : ''}`;
 
     if (options.isLoading) {

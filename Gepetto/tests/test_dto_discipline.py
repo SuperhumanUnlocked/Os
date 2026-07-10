@@ -61,7 +61,7 @@ ALLOWED_DTO_PREFIXES = (
 # `path` is a documentation field. The hook does not currently validate
 # the effective HTTP path against the decorator+APIRouter prefix; that
 # would require modelling app.include_router mounts in service.py and
-# is out of scope for AP-4.
+# is out of scope.
 
 UI_STABLE_ENDPOINTS = {
     # =========================================================

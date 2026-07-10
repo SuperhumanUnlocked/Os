@@ -77,7 +77,7 @@ EXPECTED_OPS_HTTP_ROUTES = {
     ("POST", "/ops/pending/{request_id}/reject"),
 }
 
-# AP-9 (B1): the requester-own-poll capability (`pending_poll_own`, the MCP
+# the requester-own-poll capability (`pending_poll_own`, the MCP
 # `access_poll` tool) is realized on HTTP by these two Ops GET bindings. They
 # live inside EXPECTED_OPS_HTTP_ROUTES (they ARE ops routes) but are carved out
 # of the operator-only remainder.
@@ -148,7 +148,7 @@ def test_ops_http_surface_is_explicit_and_catalog_disjoint() -> None:
 
 
 def test_requester_poll_capability_named_and_bound() -> None:
-    # AP-9 (B1): access_poll carries the documented contract-name +
+    # access_poll carries the documented contract-name +
     # HTTP transport bindings for the requester-own-poll capability.
     poll = CATALOG["access_poll"]
     assert poll["contract_name"] == "pending_poll_own"
@@ -174,7 +174,7 @@ def test_requester_poll_capability_named_and_bound() -> None:
     assert REQUESTER_POLL_HTTP_BINDINGS.isdisjoint(operator_only)
 
 
-# AP-2: manifest exposure_kind / bounds_keys pinned to live adapter+route reality (declared topology == what adapters register/route + real bounds.py constants).
+# manifest exposure_kind / bounds_keys pinned to live adapter+route reality (declared topology == what adapters register/route + real bounds.py constants).
 
 
 def test_exposure_kind_matches_live_transports() -> None:
@@ -204,7 +204,7 @@ def test_exposure_kind_matches_live_transports() -> None:
             assert spec["http_endpoint"] is None and not spec.get("http_bindings"), name
 
         # Worker: `tool` iff in the WORKER channel; the poll meta capability is
-        # the only `internal-loop` (hidden worker blocking loops, §2.5).
+        # the only `internal-loop` (hidden worker blocking loops).
         assert (exp["worker"] == "tool") == (WORKER in spec["channels"]), name
         if exp["worker"] == "internal-loop":
             assert WORKER not in spec["channels"], name

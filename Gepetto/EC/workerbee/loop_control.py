@@ -27,12 +27,12 @@
 # ---
 
 """
-Semantic Loop Control (BL-075 AP-4)
+Semantic Loop Control
 
 The worker drives three budgets, one in-memory LoopControlState per task:
 
   - same_failure_class : counts failures of the same canonical failure_class,
-    NOT reset by an interleaved success. This is the BL-060 fix — a model that
+    NOT reset by an interleaved success. This is the fix — a model that
     varies the path but keeps hitting workspace_boundary_violation is capped.
   - same_call_signature: counts failures of the same tool+args signature;
     a success on that signature clears its counter (partial reset).
@@ -76,7 +76,7 @@ logger = logging.getLogger(__name__)
 class BudgetKind(str, Enum):
     """Which counter a failure_class is charged against. The reset rule is a
     fixed property of the kind, never a YAML field:
-      - same_failure_class : never reset by success (BL-060 core)
+      - same_failure_class : never reset by success
       - same_call_signature: success on the signature clears it (partial)
       - transient          : not healed by an arbitrary success
     """
@@ -173,7 +173,7 @@ class LoopControlState:
     def from_policy(cls, failure_class_actions: dict | None) -> "LoopControlState":
         """Build from the governed failure_class_actions. An empty/absent policy
         disables semantic control (turn-degeneration-tracker-only behavior — the
-        pre-AP-4 status quo); a non-empty policy is validated for completeness
+        status quo); a non-empty policy is validated for completeness
         and enables full enforcement."""
         if not failure_class_actions:
             return cls(actions={}, enabled=False)
@@ -204,7 +204,7 @@ class LoopControlState:
         if is_success:
             # Partial reset: a working call clears its signature counter. The
             # same_failure_class and transient counters are deliberately NOT
-            # reset by success (BL-060 core).
+            # reset by success.
             self._same_call_signature_counts.pop(call_signature, None)
             return _NO_ABORT
 

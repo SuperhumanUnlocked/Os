@@ -39,7 +39,7 @@ from Gepetto.MK.governance.testing import (
     seed_unbound_client_for_resolver_test,
 )
 
-# AP-4: the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
+# the anchor an external MCP client presents (ACCESS_ADAPTER_ANCHOR),
 # matched against its seeded process_anchor binding.
 _EXTERNAL_1_ANCHOR = "test-anchor-external-1"
 
@@ -102,7 +102,7 @@ def temp_workspace(tmp_path):
             ),
         ],
     )
-    # BL-088 AP-2a: create_client gives external_1 a dummy process_anchor, but
+    # create_client gives external_1 a dummy process_anchor, but
     # test_mcp_governance::test_external_without_anchor_binding_denied needs it
     # genuinely UNBOUND (asserts the MISSING_BINDING resolver path). Strip it
     # back to unbound; the mcp_adapter fixture / anchor tests re-bind via
@@ -123,7 +123,7 @@ def mcp_adapter(temp_workspace):
         'ACCESS_CLIENT_ID': 'external_1',
         'ACCESS_ADAPTER_ANCHOR': _EXTERNAL_1_ANCHOR,
     }
-    # AP-4: an external client resolves via a process_anchor binding matching
+    # an external client resolves via a process_anchor binding matching
     # ACCESS_ADAPTER_ANCHOR (sourced from client_bindings, not service.yaml).
     seed_anchor_binding(
         temp_workspace['governance_db'], 'external_1', _EXTERNAL_1_ANCHOR,

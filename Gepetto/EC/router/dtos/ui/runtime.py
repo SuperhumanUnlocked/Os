@@ -345,7 +345,7 @@ class HeavyResolvePreviewResponse(BaseModel):
     are Spark-Agent third-party payloads passed through opaquely: the UI
     reaches into them (effective_launch.preview.effective.*,
     ui_schema.constraints.<key>.allowed). S2 deliberately does NOT model the
-    Spark-Agent schema here (third-party contract; BL-064 R3) — hence `dict`,
+    Spark-Agent schema here (third-party contract) — hence `dict`,
     not a nested DTO, and no extra="allow".
     """
 
@@ -412,7 +412,7 @@ class OllamaModelsResponse(BaseModel):
 
 
 class DesiredStateWarning(BaseModel):
-    """Non-fatal desired-state persistence warning (BL-102 AP-1).
+    """Non-fatal desired-state persistence warning.
 
     Emitted on the stop path when Agent2 stopped the daemon but the desired
     state could not be persisted: the operation succeeded (200) yet desired
@@ -426,7 +426,7 @@ class OllamaDaemonStartResponse(BaseModel):
     """Response model for POST /api/ollama/start."""
     model_config = ConfigDict(extra="forbid")
     status: Literal["started"]
-    # Additive-optional (BL-102 AP-1). Start persists desired='running' BEFORE
+    # Additive-optional. Start persists desired='running' BEFORE
     # any Agent2 call and aborts with a typed error on failure, so a successful
     # start never carries a warning; the field exists for response-shape
     # symmetry with stop.
@@ -437,7 +437,7 @@ class OllamaDaemonStopResponse(BaseModel):
     """Response model for POST /api/ollama/stop."""
     model_config = ConfigDict(extra="forbid")
     status: Literal["stopped"]
-    # Additive-optional (BL-102 AP-1). Set when the daemon stopped but
+    # Additive-optional. Set when the daemon stopped but
     # desired='stopped' could not be persisted (desired stays 'running').
     desired_state_warning: Optional[DesiredStateWarning] = None
 

@@ -130,7 +130,7 @@ class GovernanceTooling:
         self._snapshot_hook = snapshot_hook
 
     def _fire_snapshot_hook(self, operation: str) -> None:
-        """Best-effort post-success curation snapshot (BL-054 B3). Never raises:
+        """Best-effort post-success curation snapshot. Never raises:
         a snapshot failure must not fail the governance write that triggered it.
 
         The hook is injected by the composition site (governance CLI / S1
@@ -412,7 +412,7 @@ class GovernanceTooling:
         )
 
     # ------------------------------------------------------------------
-    # Topology (BL-062 AP-3) — dynamic create / soft-delete
+    # Topology — dynamic create / soft-delete
     # ------------------------------------------------------------------
 
     def create_client(
@@ -430,7 +430,7 @@ class GovernanceTooling:
         or nothing does. Rejection order (each raises ``TopologyError``):
 
           1. malformed ``binding_value`` -> its OWN explicit error (NOT folded
-             into MISSING_BINDING), validated via the AP-1 contract (§4).
+             into MISSING_BINDING), validated via the identity contract.
           2. structural invariant (format / prefix<->kind / kind<->binding /
              at least one active valid binding) -> ``check_atomic_create_invariant``,
              ``TopologyError.failure`` carries the ``IdentityFailure``.
@@ -445,7 +445,7 @@ class GovernanceTooling:
                     f"{b.binding_kind.value}"
                 )
 
-        # Structural invariant (invariant-in-store, not the CLI; §3.2).
+        # Structural invariant (invariant-in-store, not the CLI).
         failure = check_atomic_create_invariant(client_id, client_kind, bindings)
         if failure is not None:
             raise TopologyError(
@@ -488,11 +488,11 @@ class GovernanceTooling:
 
     def deactivate_client(self, client_id: str, *, actor: str) -> None:
         """Soft-delete: flip ``status`` to ``inactive``. Never removes the row
-        (§3.2 soft-delete only; ``registry.runtime_instances`` FK).
+        (soft-delete only; ``registry.runtime_instances`` FK).
 
         ``internal_0`` (Bootstrap-Admin) is protected -- deactivating the sole
         governance+registry singleton is a self-lockout, rejected with
-        ``BOOTSTRAP_PROTECTED`` (§3.3).
+        ``BOOTSTRAP_PROTECTED``.
         """
         self._require_nonempty_actor(actor)
         if client_id == "internal_0":
@@ -520,7 +520,7 @@ class GovernanceTooling:
     ) -> None:
         """Replace an existing client's bindings with ``bindings`` (delete+insert).
 
-        The durable binding-writer that AP-2's capture stub deferred. One
+        The durable binding-writer that the capture stub deferred. One
         transaction deletes every existing ``client_bindings`` row for the
         client and inserts exactly the passed set, all ``status='active'`` --
         NOT a status-flip. Re-applying the same set is a clean no-op (idempotent).
@@ -531,19 +531,19 @@ class GovernanceTooling:
              NEVER creates a client; ``create_client`` stays the only creator.
           2. empty-set guard: refuse ``replace(active_client, [])`` -- an active
              client must not be left with zero bindings (it would be unreachable).
-          3. every ``binding_value`` valid per the AP-1 contract
+          3. every ``binding_value`` valid per the identity contract
              (``is_valid_binding_value``; CIDR ``strict=True`` inside).
           4. ``internal_0`` loopback guard: refuse if the call would drop an
              existing active loopback binding of the bootstrap slot.
 
-        NOTE (BL-062 AP-3.5 resolution -- flagged for Mirko): this writer does
+        NOTE (flagged for Mirko): this writer does
         NOT enforce a ``client_kind`` <-> ``binding_kind`` consistency check.
-        The frozen concept (§4) and migration 006 place that constraint with
-        the resolver (AP-4), not the schema or this writer, precisely so the
+        The frozen concept and migration 006 place that constraint with
+        the resolver, not the schema or this writer, precisely so the
         transitional live topology -- external clients (``external_1`` /
-        ``external_2``) still bound by ``ip_allowlist`` (``::1``) until AP-4
-        migrates them to ``process_anchor`` -- is carried losslessly. Enforcing
-        kind-consistency here would reject those rows and break the AP-2 rebuild
+        ``external_2``) still bound by ``ip_allowlist`` (``::1``) until they are
+        migrated to ``process_anchor`` -- is carried losslessly. Enforcing
+        kind-consistency here would reject those rows and break the rebuild
         path routed through this writer (``capture_delta.apply_delta``).
 
         The whole delete+insert runs under an explicit ``BEGIN`` with FK

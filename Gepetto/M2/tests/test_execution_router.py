@@ -372,7 +372,7 @@ class TestExecuteEndpoint:
 
 
 # ============================================================================
-# BL-064 AP-3: transport-error unification + HTTP status correction
+# transport-error unification + HTTP status correction
 # ============================================================================
 
 

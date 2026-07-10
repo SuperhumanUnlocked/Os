@@ -527,7 +527,7 @@ def _poll_detail_response(
     request_id: str = "req-abc123",
 ) -> MagicMock:
     """Build a 200 poll response mirroring ``PendingRequestDetailDTO``
-    (BL-05Y AP-4b Revision F wire shape: current_status always populated,
+    (wire shape: current_status always populated,
     outcome terminal-only, failure_class/reason/resolved_by/resolved_at
     populated for terminal records). Optional fields default to None so
     the Hub-side ``response_model_exclude_none=False`` discipline is
@@ -583,7 +583,7 @@ def _poll_failed_response(
     reason: str = "hash mismatch",
     failure_class: str = "integrity",
 ) -> MagicMock:
-    """Simulate poll endpoint returning failed terminal record (AP-6)."""
+    """Simulate poll endpoint returning failed terminal record."""
     return _poll_detail_response(
         current_status="failed",
         outcome="failed",
@@ -595,7 +595,7 @@ def _poll_failed_response(
 
 
 def _poll_expired_response() -> MagicMock:
-    """Simulate poll endpoint returning expired terminal record (AP-6)."""
+    """Simulate poll endpoint returning expired terminal record."""
     return _poll_detail_response(
         current_status="expired",
         outcome="expired",
@@ -621,7 +621,7 @@ def _poll_500_response() -> MagicMock:
 def _poll_status_response(status_code: int, body: dict | None = None) -> MagicMock:
     """Simulate a poll GET returning an arbitrary HTTP status + JSON body.
 
-    Used by BL-095 AP-2 governance-status tests (403/409/422 and stray codes).
+    Used by governance-status tests (403/409/422 and stray codes).
     """
     resp = MagicMock()
     resp.status_code = status_code
@@ -767,7 +767,7 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
     def test_write_poll_timeout_failure_class_is_approval_timeout(self, mock_get, mock_sleep):
-        """BL-075 repair: a write-approval poll that never resolves yields
+        """A write-approval poll that never resolves yields
         failure_class=approval_timeout + terminal_scope=task (task-terminal),
         NOT the old `unknown` sentinel that mis-fired the n=1 same_failure_class
         budget as a loop abort. Guards the worker write-timeout typing and the
@@ -868,7 +868,7 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_202_poll_failed_integrity(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
         """HTTP 202 → poll → outcome=failed + failure_class=integrity →
-        error envelope carries the failure class + reason (BL-05Y AP-6)."""
+        error envelope carries the failure class + reason."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -893,7 +893,7 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_202_poll_failed_domain(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
         """HTTP 202 → poll → outcome=failed + failure_class=domain →
-        error envelope distinguishable from integrity failure (BL-05Y AP-6)."""
+        error envelope distinguishable from integrity failure."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -917,8 +917,7 @@ class TestBlockingPollForWrite:
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     def test_202_poll_expired(self, mock_pf, mock_llm, mock_post, mock_get, mock_sleep):
-        """HTTP 202 → poll → outcome=expired → dedicated error envelope
-        (BL-05Y AP-6)."""
+        """HTTP 202 → poll → outcome=expired → dedicated error envelope."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
             _llm_tool_call_response("access_write", {"path": "test.txt", "content": "hello"}),
@@ -935,7 +934,7 @@ class TestBlockingPollForWrite:
 
 
 # ============================================================================
-# AP-6: Write-Ops Counter (INV-2)
+# Write-Ops Counter (INV-2)
 # ============================================================================
 
 
@@ -972,7 +971,7 @@ def _request_write_limit(max_write_ops: int = 3, max_turns: int = 15) -> WorkerT
 
 
 # ============================================================================
-# Read-Session Approval Poll (BL-075 AP-3)
+# Read-Session Approval Poll
 # ============================================================================
 
 
@@ -1037,7 +1036,7 @@ def _session_poll_http(status_code: int) -> MagicMock:
 
 
 class TestReadSessionPoll:
-    """BL-075 AP-3: worker read-session poll-and-repeat over HTTP.
+    """Worker read-session poll-and-repeat over HTTP.
 
     The original bug: a read that triggered a session approval 202'd with
     status=session_required (no request_id) and was mis-typed UNKNOWN -> the
@@ -1248,7 +1247,7 @@ class TestReadSessionPoll:
 
 
 class TestWriteOpsCounter:
-    """AP-6: Write-ops counter with WRITE_LIMIT_EXCEEDED."""
+    """Write-ops counter with WRITE_LIMIT_EXCEEDED."""
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
@@ -1399,7 +1398,7 @@ class TestWriteOpsCounter:
 
 
 # ============================================================================
-# AP-9 Ebene 1: LLM-Facing Payload Projection
+# LLM-Facing Payload Projection
 # ============================================================================
 
 
@@ -1436,7 +1435,7 @@ class TestLLMToolContentProjection:
 
 
 # ============================================================================
-# AP-9 Ebene 2: Governance-Wrapper Stripping (LLM body) + Reject Messages
+# Governance-Wrapper Stripping (LLM body) + Reject Messages
 # ============================================================================
 
 
@@ -1454,7 +1453,7 @@ class TestGovernanceFieldStripping:
     }
 
     def test_denylist_is_exactly_the_governance_wrapper(self):
-        # BL-062 AP-5: the worker strips exactly the GovernanceWrapper SSoT.
+        # The worker strips exactly the GovernanceWrapper SSoT.
         # Membership is pinned at the leaf (test_governance_diagnostics); here
         # we assert the worker sources that SSoT, not a divergent local copy.
         assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(
@@ -1573,7 +1572,7 @@ class TestLeanErrorMessageAndRetryable:
         assert lean["remediation"] == "Use a path inside the workspace root."
 
     def test_no_budget_state_in_projection(self):
-        # Budget is AP-4: the projection must not leak strike counts the model
+        # The projection must not leak strike counts the model
         # could game.
         full = {
             "status": "error", "trace_ref": "tc-nb",
@@ -1647,7 +1646,7 @@ class TestReadAffordance:
         assert env.continuation_hint == marker
 
     def test_char_cut_whole_file_read_gets_rangeless_hint(self):
-        # AP-6 Fund-2: access_read (whole-file) has no line-range param, so the
+        # access_read (whole-file) has no line-range param, so the
         # char-cut hint must NOT tell the model to read a smaller line range
         # (that looped a weak worker); it redirects to a bounded read tool.
         env = _success_envelope_from_200(
@@ -1721,7 +1720,7 @@ class TestReadAffordance:
 
 
 # ============================================================================
-# BL-095 AP-2 — worker poll governance outcome vocabulary (3a)
+# Worker poll governance outcome vocabulary (3a)
 #
 # 403/409/422 are STRUCTURED TERMINALS, not server errors: they must not feed
 # the consecutive-error counter / S1_UNAVAILABLE freeze. Only 5xx escalates.
@@ -1731,7 +1730,7 @@ class TestReadAffordance:
 
 
 class TestWritePollGovernanceVocabulary:
-    """AP-2: governance/validation statuses at the write-approval poll."""
+    """Governance/validation statuses at the write-approval poll."""
 
     @patch("Gepetto.EC.workerbee.worker_loop.time.sleep")
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
@@ -1852,7 +1851,7 @@ class TestWritePollGovernanceVocabulary:
     @patch("Gepetto.EC.workerbee.worker_loop.httpx.get")
     def test_transport_timeout_loops_does_not_escalate(self, mock_get, mock_sleep):
         """Transport (timeout) keeps looping to WRITE_APPROVAL_TIMEOUT, never
-        S1_UNAVAILABLE -- the transport path is unchanged (BL-095 AP-2, IST)."""
+        S1_UNAVAILABLE -- the transport path is unchanged."""
         import httpx
         from Gepetto.EC.workerbee.worker_loop import (
             _poll_for_write_approval, WRITE_POLL_MAX, WRITE_POLL_INTERVAL,

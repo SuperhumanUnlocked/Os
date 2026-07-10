@@ -118,7 +118,7 @@ def test_execute_write_calls_file_ops(write_executor, mock_file_ops, temp_dir):
 
 
 def test_execute_append_prehash_absent_target_gone(write_executor, mock_file_ops, temp_dir):
-    """BL-099: append carrying target_pre_hash whose target is absent at exec
+    """append carrying target_pre_hash whose target is absent at exec
     fails target_gone (integrity) BEFORE any mutate — no recreate."""
     payload_file = temp_dir["payload_dir"] / "req_test456.txt"
     payload_file.write_text("Append Content", encoding='utf-8')
@@ -145,7 +145,7 @@ def test_execute_append_prehash_absent_target_gone(write_executor, mock_file_ops
 
 @pytest.mark.parametrize("action", ["edit", "write"])
 def test_prehash_absent_target_gone_per_carrier(action, write_executor, mock_file_ops, temp_dir):
-    """BL-099: any pre-hash carrier whose target vanished before exec fails
+    """any pre-hash carrier whose target vanished before exec fails
     target_gone (integrity) before mutate; nothing is written."""
     payload_file = temp_dir["payload_dir"] / f"req_{action}.txt"
     payload_file.write_text("stale content", encoding="utf-8")

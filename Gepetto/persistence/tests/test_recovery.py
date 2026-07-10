@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Tests for ``Gepetto.persistence.recovery`` (BL-054 AP-6).
+Tests for ``Gepetto.persistence.recovery``.
 
 Exercises the orchestrator against real migrated+stamped DBs and real
 current-version snapshots:
@@ -32,7 +32,7 @@ current-version snapshots:
     a present marker halts auto-recovery; --reset-breaker clears it,
   - the recover CLI wiring (dry-run mutates nothing; exit 0 bootable / 1 not).
 
-Exact-version rule (AP-6 v1): a snapshot restores only if its schema version
+Exact-version rule (v1): a snapshot restores only if its schema version
 equals the current code expectation; restore-then-migrate is a deferred topic.
 """
 from __future__ import annotations

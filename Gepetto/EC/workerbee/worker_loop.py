@@ -97,7 +97,7 @@ WRITE_POLL_INTERVAL = 5   # seconds between polls
 WRITE_POLL_MAX = 45        # max wait time
 WRITE_POLL_MAX_SERVER_ERRORS = 3  # consecutive poll 5xx before failing fast (vs. masking as timeout)
 
-# Read-session approval polling (BL-075 AP-3). A read that triggers a session
+# Read-session approval polling. A read that triggers a session
 # approval gets a longer human window than a write: the operator must notice
 # the request, open the UI, grasp context, and approve. 180s is generous vs.
 # the 45s write window while still bounding the synchronous worker-thread block.
@@ -152,7 +152,7 @@ def execute_tool_call(
 ) -> dict[str, Any]:
     """Execute a tool call against S1 Access Service, returning a result dict.
 
-    allow_session_poll gates the read-session poll-and-repeat (BL-075 AP-3).
+    allow_session_poll gates the read-session poll-and-repeat.
     The default True drives the normal path; the post-approval re-issue calls
     back with False so a second session_required cannot re-enter a poll window
     (single-shot bound).
@@ -182,7 +182,7 @@ def execute_tool_call(
             return _envelope_to_result(envelope)
         elif resp.status_code == 202:
             # A 202 carries one of two governance waits, discriminated on the
-            # body `status` (BL-075 AP-3):
+            # body `status`:
             #   session_required     -> read-session poll-and-repeat (new path)
             #   pending_confirmation -> write-approval poll (unchanged AD-3.17)
             try:
@@ -316,10 +316,10 @@ def _typed_error_result(
     ))
 
 
-# Governance diagnostics injected by S1 (AP-10.5b) onto every response. They
+# Governance diagnostics injected by S1 onto every response. They
 # serve operators/adapters and must not enter the LLM context — the worker
 # strips this known wrapper, the inverse of the S1 injection. The field set is
-# the typed GovernanceWrapper SSoT (BL-062 AP-5): the worker depends on the
+# the typed GovernanceWrapper SSoT: the worker depends on the
 # contract leaf's field list, not the access_service. Adding a field is a
 # deliberate edit to the DTO; the leaf guard test pins membership.
 _GOVERNANCE_DIAGNOSTIC_FIELDS = GovernanceWrapper.field_names()
@@ -373,7 +373,7 @@ _SINGLE_READ_TOOLS = frozenset({
 })
 
 # Whole-file reads take no line-range parameter, so a char-cut continuation
-# hint must NOT tell the model to "read a smaller line range" (AP-6 Fund-2): on
+# hint must NOT tell the model to "read a smaller line range": on
 # access_read that wording sent a weak worker into a retry loop trying to add a
 # range arg the tool does not accept. These reads get a rangeless hint instead.
 _RANGELESS_READ_TOOLS = frozenset({"access_read"})
@@ -415,7 +415,7 @@ def _success_envelope_from_200(
         # S1's per-mode continuation marker is accurate only if the worker did
         # not further char-cut the shown content; otherwise it would promise
         # lines the model never saw, so report the worker's own cut instead.
-        # Op-aware (AP-6 Fund-2): range-capable reads advise a smaller line
+        # Op-aware: range-capable reads advise a smaller line
         # range; whole-file access_read (no range param) redirects to a
         # bounded read tool instead.
         if char_cut:
@@ -510,7 +510,7 @@ def _poll_for_write_approval(
 
     Polls GET /ops/pending/{request_id} every WRITE_POLL_INTERVAL seconds.
 
-    Wire contract (BL-05Y AP-4b + AP-6): ``PendingRequestDetailDTO`` carries
+    Wire contract: ``PendingRequestDetailDTO`` carries
     ``current_status`` (DB row state, always populated) and ``outcome``
     (terminal-only domain outcome: None for pending/approved, populated for
     executed/rejected/expired/failed). Terminal records additionally carry
@@ -531,7 +531,7 @@ def _poll_for_write_approval(
                                                     race-loser); other write
                                                     ops: error envelope
                                                     (request genuinely absent;
-                                                    the pre-BL-05Y
+                                                    the
                                                     "404 = executed" inference
                                                     stays removed for non-delete)
       - HTTP 403                                  → terminal governance failure
@@ -767,8 +767,8 @@ def _poll_for_write_approval(
                 # Genuine server error. A single 5xx may be a transient blip,
                 # but a persistent server error must not be masked as a timeout
                 # (it was: a delete detail-GET 500'd every tick → 45s "timeout").
-                # This is the ONLY status that feeds the freeze counter (BL-095
-                # AP-2). Fail fast after a few consecutive errors with a clear cause.
+                # This is the ONLY status that feeds the freeze counter.
+                # Fail fast after a few consecutive errors with a clear cause.
                 server_errors += 1
                 logger.warning(
                     "Write poll: server error HTTP %d after %ds (%d consecutive)",
@@ -813,7 +813,7 @@ def _poll_for_write_approval(
 
 
 # ============================================================================
-# Read-Session Approval Polling (BL-075 AP-3)
+# Read-Session Approval Polling
 # ============================================================================
 
 
@@ -1220,7 +1220,7 @@ def run_worker_task(
                     is_success=result_dict.get("status") == "success",
                 )
 
-                # Semantic loop control (BL-060 fix) — runs BEFORE the
+                # Semantic loop control — runs BEFORE the
                 # turn-degeneration check. Aborts on an exhausted failure-class budget
                 # or a task-terminal denial; the server builds the final answer
                 # from failure_class + remediation (no extra LLM turn).

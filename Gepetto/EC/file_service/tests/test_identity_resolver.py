@@ -51,10 +51,10 @@ from Gepetto.MK.governance.tooling import GovernanceTooling
 
 @pytest.fixture
 def env(tmp_path):
-    # BL-088 AP-2a: bootstrap-only base (internal_0, unbound) + the roster this
+    # bootstrap-only base (internal_0, unbound) + the roster this
     # suite drives, each left ACTIVE-but-UNBOUND so the MISSING_BINDING /
     # empty-union negatives hold and the tests set their own bindings by hand.
-    # (create_client cannot make an unbound client; this is the AP-2a-locked
+    # (create_client cannot make an unbound client; this is the
     # edge-state fallback, scoped to resolver negatives.)
     db = provision_test_governance_db(tmp_path)
     for cid in ("internal_1", "internal_2", "internal_3", "external_1"):

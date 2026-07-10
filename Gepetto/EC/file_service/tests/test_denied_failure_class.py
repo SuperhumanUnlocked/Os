@@ -66,7 +66,7 @@ def test_routed_read_to_http_denied_without_failure_class_omits_field() -> None:
 
 
 def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics() -> None:
-    # AP-7: the default requester body keeps data, omits audit diagnostics.
+    # the default requester body keeps data, omits audit diagnostics.
     routed = RoutedReadResult(
         outcome="success",
         data={
@@ -90,7 +90,7 @@ def test_routed_read_multi_entry_preserves_full_success_data_omits_diagnostics()
 
 
 def test_routed_read_multi_entry_preserves_denied_failure_class_omits_diagnostics() -> None:
-    # AP-7: failure_class/reason are top-level (kept); diagnostics omitted.
+    # failure_class/reason are top-level (kept); diagnostics omitted.
     routed = RoutedReadResult(
         outcome="denied",
         failure_class="file_not_found",
@@ -109,7 +109,7 @@ def test_routed_read_multi_entry_preserves_denied_failure_class_omits_diagnostic
 
 
 def test_routed_read_multi_entry_preserves_error_data_failure_class_omits_diagnostics() -> None:
-    # AP-7: data + failure_class + reason kept; diagnostics omitted.
+    # data + failure_class + reason kept; diagnostics omitted.
     routed = RoutedReadResult(
         outcome="error",
         data={"partial": True},

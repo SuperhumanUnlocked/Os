@@ -453,7 +453,7 @@ class RegistryTooling:
 
         mk_store exposes get_client(id) → client | None; when None, cross-DB FK
         validation for client_id is skipped. snapshot_hook is an optional
-        best-effort curation-snapshot callback (BL-054 B3) called post-success
+        best-effort curation-snapshot callback called post-success
         with the operation name after a durable-curated write, injected by the
         composition site (the registry CLI); the facade never resolves snapshot
         specs itself.
@@ -463,7 +463,7 @@ class RegistryTooling:
         self._snapshot_hook = snapshot_hook
 
     def _fire_snapshot_hook(self, operation: str) -> None:
-        """Best-effort post-success curation snapshot (BL-054 B3). Never raises:
+        """Best-effort post-success curation snapshot. Never raises:
         a snapshot failure must not fail the curation write that triggered it.
         """
         if self._snapshot_hook is None:

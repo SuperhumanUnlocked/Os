@@ -21,7 +21,7 @@
 #   - "pip:pytest@7.4.3"
 # ---
 
-"""AP-7 audit suppression — projection-layer unit tests.
+"""Audit suppression — projection-layer unit tests.
 
 filter_diagnostics is the single source of the audit/functional split. The
 audit set is exactly the worker's governance denylist (6 keys) plus

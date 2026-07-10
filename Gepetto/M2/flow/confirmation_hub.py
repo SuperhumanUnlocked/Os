@@ -202,7 +202,7 @@ class ConfirmationHub:
                 request_id=request_id,
             )
 
-        # Read-path stale-approved projection (BL-095 AP-1b, no-write): a row
+        # Read-path stale-approved projection (no-write): a row
         # stranded at 'approved' past the injected grace is presented as
         # terminal 'failed' so a polling consumer stops instead of hanging,
         # WITHOUT mutating the DB. Physical terminalization is the EC startup

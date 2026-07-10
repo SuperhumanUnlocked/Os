@@ -20,7 +20,7 @@
 # Visibility: "Visible"
 # ---
 
-"""BL-103 AP-1: a body correlation_id is the shared UI/server key, echoed as-is."""
+"""A body correlation_id is the shared UI/server key, echoed as-is."""
 
 import re
 import uuid

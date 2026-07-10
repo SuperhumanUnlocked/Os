@@ -154,7 +154,7 @@ class AccessDecision:
 
     approval_mode / approval_outcome are an orthogonal HOW axis, separate from
     status (the WHAT) — the same `allow` can be auto / session / workflow. Typed
-    as governance_vocab enums (BL-086):
+    as governance_vocab enums:
         approval_mode:    ApprovalMode {AUTO | SESSION | WORKFLOW | NONE}
                           (NONE = denied before any approval logic ran)
         approval_outcome: ApprovalOutcome {APPROVED | DENIED | PENDING | REJECTED}
@@ -164,7 +164,7 @@ class AccessDecision:
     failures) -- None is distinct from ApprovalMode.NONE. In practice
     check_access never leaves them None: every return path (incl. identity-only
     denials) sets NONE/DENIED enum members; only requested_path_kind is truly
-    None there (BL-089 IST). The Optional typing exists for partial
+    None there. The Optional typing exists for partial
     construction (tests, future producers), not a live production state.
     """
     status: DecisionStatus

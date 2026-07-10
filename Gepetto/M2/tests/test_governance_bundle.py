@@ -222,7 +222,7 @@ class TestAssembleBundle:
         assert set(bundle.keys()) == {"profile", "permissions", "limits", "loop_policy"}
 
     def test_loop_policy_in_bundle(self):
-        """Governed loop policy (§3.4) is transported in the bundle, all three
+        """Governed loop policy is transported in the bundle, all three
         sections, with the governed reason_map override carried verbatim."""
         bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
         lp = bundle["loop_policy"]

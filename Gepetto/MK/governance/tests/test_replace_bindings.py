@@ -38,7 +38,7 @@ from Gepetto.MK.governance.tooling import GovernanceTooling, TopologyError
 
 @pytest.fixture
 def seeded_db_path(tmp_path):
-    # BL-088 AP-1: bootstrap-only base + create_client, NOT the 7-slot seed.
+    # bootstrap-only base + create_client, NOT the 7-slot seed.
     # This suite only needs internal_0 (seeded base) plus internal_2 / external_1
     # as active clients to drive replace_active_client_bindings against — no seed
     # shape assumed, so it proves seed-independence.
@@ -135,8 +135,8 @@ class TestReplaceBindings:
 
     def test_external_ip_allowlist_accepted(self, tooling, store):
         """No client_kind<->binding_kind check: external clients keep their
-        transitional ip_allowlist bindings (AP-2 lossless carry, AP-4 owns the
-        anchor transition)."""
+        transitional ip_allowlist bindings (lossless carry; the resolver owns
+        the anchor transition)."""
         tooling.replace_active_client_bindings(
             "external_1", [_ip("::1")], actor="op"
         )

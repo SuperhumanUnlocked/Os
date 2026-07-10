@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.EC.Registry", "Gepetto.Persistence"]
 # ---
 """
-Tests for ``cmd_import_baseline`` (BL-054 AP-1d).
+Tests for ``cmd_import_baseline``.
 
 Roundtrip fidelity is asserted on the **public payload** only: import
 synthesizes ``last_updated``/``registered_at`` with ``now()``, so the full DB
@@ -199,7 +199,7 @@ class TestGuards:
         assert cmd_import_baseline(_ns(db, tmp_path / "nope.json")) == 1
 
 
-# Write-surface guard + seed-refresh contract (BL-054 AP-2b)
+# Write-surface guard + seed-refresh contract
 
 
 class TestWriteSurfaceGuard:

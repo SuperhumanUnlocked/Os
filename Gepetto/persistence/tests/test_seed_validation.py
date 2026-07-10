@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Tests for ``Gepetto.persistence.seed_validation`` (BL-054).
+Tests for ``Gepetto.persistence.seed_validation``.
 
 The gate's job is the structural floor: stop a broken or massively shrunk
 source DB from overwriting a good seed. These tests pin:
@@ -27,7 +27,7 @@ source DB from overwriting a good seed. These tests pin:
     forceable,
   - min-row-shrink (exported data vs last seed) blocks and IS forceable,
   - the first export (no prior seed) passes,
-  - cross-DB consistency is explicitly NOT part of this gate (AP-5/6).
+  - cross-DB consistency is explicitly NOT part of this gate.
 """
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def test_integrity_fault_is_not_forceable():
 
 
 def test_cross_db_is_not_part_of_the_gate():
-    # Pins the AP-2a known gap: the structural export gate does NOT validate
+    # Pins the known gap: the structural export gate does NOT validate
     # cross-DB references. Cross-DB consistency lives in AP-5/6 and will be
     # re-hooked into this gate there. If a cross-DB code is ever added to this
     # enum, this test fails on purpose to force revisiting the gate contract.

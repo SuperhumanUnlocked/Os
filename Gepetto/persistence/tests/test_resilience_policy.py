@@ -19,7 +19,7 @@
 # ---
 """
 Tests for ``Gepetto.persistence.resilience_policy`` + the CLI command
-``resilience-policy-check`` (BL-054 AP-1a).
+``resilience-policy-check``.
 
 Covers:
   - the shipped YAML loads as source=file with no faults

@@ -20,7 +20,7 @@
 """
 DB classification manifest contract + enforcement.
 
-Three-tier ownership (concept §2): MK policy owns the approved class
+Three-tier ownership: MK policy owns the approved class
 **vocabulary**; DB owners own the factual **classification manifest** of
 their own tables/columns; persistence owns the **mechanics** that enforce
 the two against the live schema and refuse on disagreement.

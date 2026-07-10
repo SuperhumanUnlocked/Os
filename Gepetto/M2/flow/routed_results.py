@@ -32,8 +32,8 @@ The OperationRouter returns one of three transport-neutral DTOs
 holds those DTOs, the outcome literals they are annotated with, the
 module-private failure-class / reason vocabulary, and the two builders
 (_diagnostics_from_decision, _normalize_read_result) that shape upstream
-output into the DTO surface. Split out of operation_router.py in BL-072
-Phase 1 to separate the result contract from the dispatch engine.
+output into the DTO surface. Split out of operation_router.py to separate
+the result contract from the dispatch engine.
 """
 
 from __future__ import annotations
@@ -247,7 +247,7 @@ class RoutedPollResult:
 def _diagnostics_from_decision(decision: AccessDecision) -> dict[str, Any]:
     """Build the adapter-consumable diagnostics dict from an AccessDecision.
 
-    Constructs the typed ``GovernanceWrapper`` (BL-062 AP-5) from the decision
+    Constructs the typed ``GovernanceWrapper`` from the decision
     and serialises it — the wrapper's field list is the SSoT, replacing the
     retired stringly-typed frozenset. This builder is the sole producer of the
     diagnostic surface: the HTTP renderers (http_common.routed_*_to_http)

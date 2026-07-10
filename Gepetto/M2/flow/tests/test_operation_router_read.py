@@ -527,7 +527,7 @@ def test_route_read_denied_decision_identity_reason_failure_class_none() -> None
 def test_route_read_denied_ap2_reasons_produce_structured_issue(
     action, params, reason, expected_fc,
 ) -> None:
-    """AP-2 end-to-end: a denied AccessDecision carrying one of the three
+    """End-to-end: a denied AccessDecision carrying one of the three
     newly-mapped reasons projects (route_read -> read_to_wire, the adapter
     path) to a WireResult with a POPULATED structured Issue -- not merely a
     bare reason in meta. outcome='denied' passes _issue_for's outcome gate
@@ -544,7 +544,7 @@ def test_route_read_denied_ap2_reasons_produce_structured_issue(
     assert wire.issue is not None, (
         "denied + failure_class must yield a structured Issue, not a bare reason"
     )
-    # AP-4 Block B: issue.code is dot-namespaced, issue.class is coarse; the raw
+    # issue.code is dot-namespaced, issue.class is coarse; the raw
     # failure_class is preserved on WireResult.failure_class (unchanged wire).
     expected_code, expected_class = issue_code_and_class(expected_fc)
     assert wire.issue.code == expected_code

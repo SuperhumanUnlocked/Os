@@ -25,14 +25,14 @@
 # DependsOn: []
 # ---
 
-"""Governance value vocabularies (BL-086).
+"""Governance value vocabularies.
 
 Three closed, code-produced value-sets for the diagnostic fields that record
 the rationale of each access decision. Plain ``Enum`` string-valued members:
 
 - The value IS the wire literal (``ApprovalOutcome.DENIED.value == "denied"``),
   so projection re-emits the exact current strings — no wire change.
-- Plain ``Enum`` (not ``str, Enum`` / ``StrEnum``) is deliberate (D1/D2):
+- Plain ``Enum`` (not ``str, Enum`` / ``StrEnum``) is deliberate:
   ``ApprovalOutcome.DENIED == "denied"`` is ``False``. The four
   ``approval_outcome`` tokens collide by string with several unrelated
   vocabularies (overall ``DecisionStatus``, worker ``Outcome``, poll/routed
@@ -41,10 +41,10 @@ the rationale of each access decision. Plain ``Enum`` string-valued members:
 
 ``None`` is NOT a member of any set. ``ApprovalMode.NONE`` (the literal
 ``"none"`` = "no approval logic applicable") is a distinct concept from Python
-``None`` (field absent) -- do not conflate them (D3). Live production emits
+``None`` (field absent) -- do not conflate them. Live production emits
 ``None`` only for ``requested_path_kind`` on identity-only failures (resolver
 never ran); the approval fields always carry an enum member -- identity-only
-denials set ``NONE``/``DENIED``, not ``None`` (BL-089 IST).
+denials set ``NONE``/``DENIED``, not ``None``.
 """
 from __future__ import annotations
 

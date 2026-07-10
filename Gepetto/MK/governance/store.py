@@ -84,7 +84,7 @@ class MKStore:
         self, *, visible_only: bool = False, status: Optional[str] = None
     ) -> list[Client]:
         """Return clients, optionally filtered to ``visible_in_ui = 1`` and/or
-        a lifecycle ``status`` (``'active'`` / ``'inactive'``, BL-062).
+        a lifecycle ``status`` (``'active'`` / ``'inactive'``).
 
         Always sorted by ``client_id`` ASC for deterministic iteration.
         Returns a ``list`` (not a generator) so callers may index or
@@ -131,9 +131,9 @@ class MKStore:
     def list_all_active_bindings(self) -> list[ClientBinding]:
         """Return every ``status='active'`` binding across ALL clients.
 
-        The read behind the AP-4 Layer-1 coarse IP pre-filter (does this IP
-        belong to any bound client at all?). Per-request, no cache (BL-062 §4:
-        an S1-side cache would go stale on a CLI mutation in another process).
+        The read behind the Layer-1 coarse IP pre-filter (does this IP
+        belong to any bound client at all?). Per-request, no cache: an
+        S1-side cache would go stale on a CLI mutation in another process.
         Sorted for deterministic iteration; empty list when nothing is bound.
         """
         with closing(connect_read(self._db_path)) as conn:
