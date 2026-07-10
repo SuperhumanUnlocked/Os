@@ -1,9 +1,10 @@
 # BL-097 — S5 Worker Loop Structural Decomposition — Concept
 
-**Version:** v0.2 (approved) · **Date:** 2026-07-10
+**Version:** v0.2.1 (approved; corrected) · **Date:** 2026-07-10
 **Parent:** BL-097 — Over-1000-line refactor candidates
 **Slice:** `Gepetto/EC/workerbee/worker_loop.py` + `test_worker_loop.py`
-**Status:** APPROVED — Triangle complete, operator sign-off 2026-07-10. Implementation may start with AP-0.
+**Status:** COMPLETE (2026-07-10) — AP-0…AP-8 implemented, Codex review AP-4 APPROVE, live smoke PASS; merged `--no-ff`, tag `bl-097-worker-loop`. Final: worker_loop.py 1351 → 444 raw; suite 2812 → 2838 (2835 passed + 3 skipped).
+**v0.2.1 correction (2026-07-10, found in AP-3):** the architecture builder / `docs/architecture` artifacts referenced since v0.1 do not exist in this repo (verified by the Executor). All builder gates removed; the structural gate is the static rg checks in §7 plus the header conventions in §3.12.
 
 ## 0. Triangle Verdict (v0.2)
 
@@ -463,7 +464,7 @@ Gepetto.EC.WorkerBee.ToolResult
 
 AP-local verification confirms the exact live prefix before creating headers. Do not create two component namespaces for the same S5 package.
 
-For each AP creating/moving modules: (1) update `Calls` to internal Components only; (2) put `httpx` under `DependsOn`, not `Calls`; (3) do not write `CalledBy`; (4) run the architecture builder; (5) require zero build errors; (6) commit generated architecture artifacts with the code that changed the graph.
+For each AP creating/moving modules: (1) update `Calls` to internal Components only; (2) put `httpx` under `DependsOn`, not `Calls`; (3) do not write `CalledBy`. (Builder steps removed in v0.2.1 — no such tooling exists; §7 static checks are the structural gate.)
 
 ---
 
@@ -526,9 +527,6 @@ Estimated lines are directional. Moves count as deletion plus insertion; they ar
 
 | File | Change |
 | --- | --- |
-| `docs/architecture/structurizr.dsl` | Regenerated component graph |
-| `docs/architecture/system-graph.mmd` | Regenerated component graph |
-| `docs/architecture/build_report.json` | Regenerated validation report |
 | `workspace/master.md` | Record slice completion and resulting structure/test baseline |
 | `workspace/BacklogMaster.md` | Mark Worker Loop candidate completed; retain BL-097 collection and other candidates |
 | `Gepetto/EC/workerbee/FACT_SHEET.md` | Update internal module map only if it currently enumerates these responsibilities |
@@ -545,7 +543,7 @@ Estimated lines are directional. Moves count as deletion plus insertion; they ar
 
 ## 6. Work Packages
 
-Each implementation AP is delegated through one Work Order and completed in one or two Executor responses. Each AP includes scoped tests, architecture build where applicable, full-suite gate, review, and Mirko commit.
+Each implementation AP is delegated through one Work Order and completed in one or two Executor responses. Each AP includes scoped tests, full-suite gate, review, and Mirko commit.
 
 | AP | Title | Content | Commit |
 | --- | --- | --- | --- |
@@ -558,7 +556,7 @@ Each implementation AP is delegated through one Work Order and completed in one 
 | **AP-6** | LLM client and loop cleanup | Create `llm_client.py`; move `call_llm`; retain think/token helpers; finish orchestration-only loop/test surface | `refactor(workerbee): extract llm client` |
 | **AP-7** | Live-Smoke | Restart changed services; verify no-tool, read, approved write, rejected write, and delete paths | — |
 | **AP-8** | Findings collector | Triage implementation findings; fix only BL-caused or touched-file issues smaller than one AP; larger findings to backlog | `chore(workerbee): BL-097 findings cleanup` |
-| **AP-9** | Docs + Merge | Update master, BL-097 card, Fact Sheet if applicable; final builder/test gate; `--no-ff` merge and tag | `docs: BL-097 worker-loop slice complete` |
+| **AP-9** | Docs + Merge | Update master, BL-097 card, Fact Sheet if applicable; final test gate; `--no-ff` merge and tag | `docs: BL-097 worker-loop slice complete` |
 
 ### AP-0 — Branch and baseline
 
@@ -582,7 +580,7 @@ Remove-Item -Recurse -Force C:\Temp\pytest-gepetto -ErrorAction SilentlyContinue
   -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
-Record: HEAD commit; collected/passed/skipped count `N`; existing architecture-builder status; existing raw LOC for `worker_loop.py` and `test_worker_loop.py`.
+Record: HEAD commit; collected/passed/skipped count `N`; existing raw LOC for `worker_loop.py` and `test_worker_loop.py`.
 
 Hard stop if: worktree contains unexplained changes in scoped files; full suite is not green; live code materially contradicts §2; `master` HEAD does not contain the `bl-097-phase0` tag state.
 
@@ -710,14 +708,9 @@ Remove-Item -Recurse -Force C:\Temp\pytest-bl097-worker -ErrorAction SilentlyCon
   -v --basetemp=C:\Temp\pytest-bl097-worker
 ```
 
-### Architecture builder
+### Architecture builder — REMOVED (v0.2.1)
 
-```powershell
-cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe .\tools\build_structurizr_map.py
-```
-
-Acceptance: `docs/architecture/build_report.json` contains no errors; no unexpected component cycle; new Components use the established `Gepetto.EC.WorkerBee.*` namespace; `Calls` contains internal components only; `DependsOn` contains external dependencies only.
+No such tooling exists in this repo. Structural verification = the static checks below + the header conventions in §3.12.
 
 ### Automated scenario matrix
 
@@ -782,7 +775,7 @@ Expected: all three commands return no matches in the final state (`get_http_end
 * **Do not re-scan broadly:** function inventory, caller map, patch census, tool topology, and failure-classification map are already complete.
 * **AP-local verification still required:** live signatures, headers, branch HEAD, current test count, current file existence, and exact move locations.
 * **Sequencing:** AP-1 classification → AP-2 test seams → AP-3 projection → AP-4 polling → AP-5 executor → AP-6 LLM client → smoke → findings → docs/merge. AP-4 is the most structurally sensitive package because it simultaneously moves polling and removes recursion.
-* **Per-AP gate:** scoped tests, architecture builder where relevant, full Golden-Path suite, external review, Mirko commit.
+* **Per-AP gate:** scoped tests, full Golden-Path suite, external review, Mirko commit.
 * **Baseline:** master reference 2812 tests; AP-0 records branch-authoritative `N`.
 * **Branch:** fresh `feature/bl-097-worker-loop` from up-to-date `master`. The Phase-0 pruning branch is merged, tagged (`bl-097-phase0`), and closed — do not resurrect it.
 * **Reference files:** this concept; `workspace/DevelopmentconceptMaster.md`; `workspace/master.md` §2/§3/§5/§6; `workspace/BacklogMaster.md` BL-097/BL-077/BL-091/BL-063; `workspace/Coding_Invariants.md`; `workspace/Target_Architecture.md`; `workspace/Header_Template.md`; Worker Loop Structure IST; Worker Loop Classification/Tool-Topology Mini-IST.
@@ -819,7 +812,7 @@ One implementation WO per AP. Each WO is a chat artifact only, maximum 5 KiB, an
 
 ### Standard report-back
 
-Each Executor report must contain: (1) live IST deviations from the concept; (2) files changed; (3) functions/classes moved, added, renamed, deleted; (4) dependency graph effect; (5) tests run with exact totals; (6) architecture-builder result; (7) remaining findings classified (caused by this AP / existing and small / existing BL owner / requires new BL); (8) confirmation that no commit was created; (9) ready-to-run `git add` and `git commit --no-verify` commands.
+Each Executor report must contain: (1) live IST deviations from the concept; (2) files changed; (3) functions/classes moved, added, renamed, deleted; (4) dependency graph effect; (5) tests run with exact totals; (6) remaining findings classified (caused by this AP / existing and small / existing BL owner / requires new BL); (7) confirmation that no commit was created; (8) ready-to-run `git add` and `git commit --no-verify` commands.
 
 ### Standard commit gate
 
