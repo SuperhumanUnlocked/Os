@@ -37,6 +37,7 @@ from Gepetto.EC.contracts.tool_failure_contract import (
 )
 from Gepetto.EC.workerbee.tool_decode import (
     DecodedFailure,
+    decode_poll_failure,
     decode_tool_failure,
     decoded_from_class,
     maybe_emit_pre_epoptis_audit,
@@ -370,3 +371,117 @@ def test_ap2_budget_entries_failure_class_unmoved_by_classification(reason, expe
     decoded = decode_tool_failure(403, {"status": "denied", "reason": reason})
     assert decoded.failure_class == expected_class   # the budget key (loop_control)
     assert decoded.classification == expected_class  # display == class (no issue.code yet)
+
+
+# decode_poll_failure -- terminal approval-poll status/outcome -> class.
+# One helper both pollers delegate to; owns meaning, never poll mechanics.
+
+
+def test_poll_expired_is_approval_timeout():
+    """Row 1 + precedence: outcome==expired wins over any status (here 200) and
+    types as approval_timeout, task-terminal -- the write-poller bug fix (was
+    UNKNOWN) and the class the read poller already used."""
+    decoded = decode_poll_failure(
+        status_code=200, body=None, poll_outcome="expired", reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.APPROVAL_TIMEOUT.value
+    assert decoded.outcome == Outcome.ERROR.value
+    assert decoded.terminal_scope == TerminalScope.TASK.value
+
+
+def test_poll_expired_precedence_over_403():
+    """expired is evaluated before the status ladder: a 403 carrying an expired
+    outcome is still approval_timeout, not ownership_violation."""
+    decoded = decode_poll_failure(
+        status_code=403, body=None, poll_outcome="expired", reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.APPROVAL_TIMEOUT.value
+
+
+def test_poll_403_is_ownership_violation():
+    """Row 2: HTTP 403 -> ownership_violation, task-terminal (reject family)."""
+    decoded = decode_poll_failure(
+        status_code=403, body=None, poll_outcome=None, reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.OWNERSHIP_VIOLATION.value
+    assert decoded.terminal_scope == TerminalScope.TASK.value
+
+
+def test_poll_403_ignores_body_detail():
+    """Row 2 guard: a 403 body carrying a foreign failure_class must NOT leak
+    into the result -- the class is forced to ownership_violation regardless."""
+    decoded = decode_poll_failure(
+        status_code=403,
+        body={"failure_class": "file_not_found", "reason": "some/foreign/path"},
+        poll_outcome=None,
+        reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.OWNERSHIP_VIOLATION.value
+
+
+def test_poll_409_with_body_class_delegates():
+    """Row 3: a 409 that ships a decodable failure_class is decoded by it
+    (delegation to the wire funnel), not fail-closed."""
+    decoded = decode_poll_failure(
+        status_code=409,
+        body={"failure_class": "write_integrity_error"},
+        poll_outcome=None,
+        reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.WRITE_INTEGRITY_ERROR.value
+
+
+def test_poll_409_without_evidence_is_unknown():
+    """Row 4: a 409 with no usable failure evidence fails closed to UNKNOWN --
+    the taxonomy has no dedicated race-lost member."""
+    decoded = decode_poll_failure(
+        status_code=409, body={}, poll_outcome=None, reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.UNKNOWN.value
+    # None body is equally evidence-free.
+    assert decode_poll_failure(
+        status_code=409, body=None, poll_outcome=None, reason_map_override=None,
+    ).failure_class == FailureClass.UNKNOWN.value
+
+
+def test_poll_422_delegates_to_invalid_tool_args():
+    """Row 5: HTTP 422 delegates to the funnel, projecting request-model
+    validation to invalid_tool_args."""
+    decoded = decode_poll_failure(
+        status_code=422,
+        body={"detail": [{"loc": ["body", "path"], "msg": "Field required"}]},
+        poll_outcome=None,
+        reason_map_override=None,
+    )
+    assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
+
+
+def test_poll_5xx_is_s1_unavailable():
+    """Row 6: a 5xx the poller has already ruled terminal -> s1_unavailable
+    (transient class)."""
+    for code in (500, 503):
+        decoded = decode_poll_failure(
+            status_code=code, body=None, poll_outcome=None, reason_map_override=None,
+        )
+        assert decoded.failure_class == FailureClass.S1_UNAVAILABLE.value
+
+
+def test_poll_other_status_is_unknown():
+    """Row 7: any other unexpected terminal status -> UNKNOWN (fail-closed)."""
+    for code in (401, 405, 418):
+        decoded = decode_poll_failure(
+            status_code=code, body=None, poll_outcome=None, reason_map_override=None,
+        )
+        assert decoded.failure_class == FailureClass.UNKNOWN.value
+
+
+def test_poll_422_override_flows_through():
+    """reason_map_override reaches the delegated funnel unchanged (409 body path
+    is the override-bearing route; here a 409 denied-style body)."""
+    decoded = decode_poll_failure(
+        status_code=409,
+        body={"failure_class": "s1_unavailable"},
+        poll_outcome=None,
+        reason_map_override={"ignored": "x"},
+    )
+    assert decoded.failure_class == FailureClass.S1_UNAVAILABLE.value

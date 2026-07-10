@@ -73,6 +73,7 @@ from .result_envelope import (
 from .turn_degeneration import TurnDegenerationTracker
 from .loop_control import LoopControlState
 from .tool_decode import (
+    decode_poll_failure,
     decode_tool_failure,
     decoded_from_class,
     maybe_emit_pre_epoptis_audit,
@@ -660,11 +661,17 @@ def _poll_for_write_approval(
 
                 if outcome == "expired":
                     logger.info("Write poll: expired after %ds", elapsed)
+                    decoded = decode_poll_failure(
+                        status_code=resp.status_code,
+                        body=None,
+                        poll_outcome="expired",
+                        reason_map_override=reason_map_override,
+                    )
                     return _typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message="Write request expired before approval",
-                        failure_class=FailureClass.UNKNOWN.value,
+                        failure_class=decoded.failure_class,
                     )
 
                 # Unknown terminal outcome — record current_status fallback.
@@ -686,7 +693,12 @@ def _poll_for_write_approval(
                 # ownership_violation (no foreign body details are read/leaked);
                 # one structured audit line via the existing pre-Epoptis funnel
                 # (ownership_violation is task-terminal → it emits exactly once).
-                decoded = decoded_from_class(FailureClass.OWNERSHIP_VIOLATION.value)
+                decoded = decode_poll_failure(
+                    status_code=resp.status_code,
+                    body=None,
+                    poll_outcome=None,
+                    reason_map_override=reason_map_override,
+                )
                 maybe_emit_pre_epoptis_audit(
                     decoded,
                     trace_ref=trace_ref,
@@ -700,7 +712,7 @@ def _poll_for_write_approval(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="Write poll denied: ownership violation (403)",
-                    failure_class=FailureClass.OWNERSHIP_VIOLATION.value,
+                    failure_class=decoded.failure_class,
                 )
 
             elif resp.status_code == 422:
@@ -712,8 +724,11 @@ def _poll_for_write_approval(
                     body = resp.json()
                 except (json.JSONDecodeError, ValueError):
                     body = {}
-                decoded = decode_tool_failure(
-                    resp.status_code, body, reason_map_override,
+                decoded = decode_poll_failure(
+                    status_code=resp.status_code,
+                    body=body,
+                    poll_outcome=None,
+                    reason_map_override=reason_map_override,
                 )
                 logger.info(
                     "Write poll: validation failure (422, %s) after %ds",
@@ -738,17 +753,19 @@ def _poll_for_write_approval(
                     body = resp.json()
                 except (json.JSONDecodeError, ValueError):
                     body = {}
+                decoded = decode_poll_failure(
+                    status_code=resp.status_code,
+                    body=body,
+                    poll_outcome=None,
+                    reason_map_override=reason_map_override,
+                )
                 wire_class = body.get("failure_class") if isinstance(body, dict) else None
                 if wire_class:
-                    decoded = decode_tool_failure(
-                        resp.status_code, body, reason_map_override,
-                    )
                     logger.info(
                         "Write poll: race-lost (409, body-classed %s) after %ds",
                         decoded.failure_class, elapsed,
                     )
                 else:
-                    decoded = decoded_from_class(FailureClass.UNKNOWN.value)
                     logger.info(
                         "Write poll: race-lost (409, no body class -> fail-closed) "
                         "after %ds", elapsed,
@@ -775,11 +792,17 @@ def _poll_for_write_approval(
                     resp.status_code, elapsed, server_errors,
                 )
                 if server_errors >= WRITE_POLL_MAX_SERVER_ERRORS:
+                    decoded = decode_poll_failure(
+                        status_code=resp.status_code,
+                        body=None,
+                        poll_outcome=None,
+                        reason_map_override=reason_map_override,
+                    )
                     return _typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                         message=f"Poll endpoint returned HTTP {resp.status_code} repeatedly — server error, not a timeout",
-                        failure_class=FailureClass.S1_UNAVAILABLE.value,
+                        failure_class=decoded.failure_class,
                     )
 
             else:
@@ -790,11 +813,17 @@ def _poll_for_write_approval(
                     "Write poll: unexpected HTTP %d after %ds — terminal (not escalated)",
                     resp.status_code, elapsed,
                 )
+                decoded = decode_poll_failure(
+                    status_code=resp.status_code,
+                    body=None,
+                    poll_outcome=None,
+                    reason_map_override=reason_map_override,
+                )
                 return _typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message=f"Write poll: unexpected HTTP {resp.status_code}",
-                    failure_class=FailureClass.UNKNOWN.value,
+                    failure_class=decoded.failure_class,
                 )
 
         except httpx.TimeoutException:
@@ -908,11 +937,17 @@ def _poll_for_read_session(
 
                 if outcome == "expired":
                     logger.info("Read session: expired after %ds", elapsed)
+                    decoded = decode_poll_failure(
+                        status_code=resp.status_code,
+                        body=None,
+                        poll_outcome="expired",
+                        reason_map_override=reason_map_override,
+                    )
                     return _typed_error_result(
                         trace_ref=trace_ref,
                         error_type=ToolErrorType.READ_SESSION_APPROVAL_TIMEOUT.value,
                         message="Read session expired before approval",
-                        failure_class=FailureClass.APPROVAL_TIMEOUT.value,
+                        failure_class=decoded.failure_class,
                     )
 
                 # Unknown 200 outcome -- defensive (the poll contract is closed).
@@ -929,11 +964,17 @@ def _poll_for_read_session(
                 # Anti-IDOR rejection. For a server-derived self-anchor this
                 # must not happen; if it does the session is unpollable.
                 logger.warning("Read session: poll 403 (ownership) after %ds", elapsed)
+                decoded = decode_poll_failure(
+                    status_code=resp.status_code,
+                    body=None,
+                    poll_outcome=None,
+                    reason_map_override=reason_map_override,
+                )
                 return _typed_error_result(
                     trace_ref=trace_ref,
                     error_type=ToolErrorType.TOOL_HTTP_ERROR.value,
                     message="Read session poll rejected (ownership_violation)",
-                    failure_class=FailureClass.OWNERSHIP_VIOLATION.value,
+                    failure_class=decoded.failure_class,
                 )
 
             # Any other status is a poll-endpoint 5xx (503 transient / 500

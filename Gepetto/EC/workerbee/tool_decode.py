@@ -255,6 +255,52 @@ def decoded_from_class(failure_class: str) -> DecodedFailure:
     )
 
 
+def decode_poll_failure(
+    *,
+    status_code: int,
+    body: dict | None,
+    poll_outcome: str | None,
+    reason_map_override: dict | None = None,
+) -> DecodedFailure:
+    """Type a TERMINAL approval-poll response into a DecodedFailure.
+
+    The read/write approval pollers call this only once they have already
+    decided a response is terminal. It owns the meaning (which FailureClass),
+    never the mechanics (sleep, retry, pending/continue, the consecutive-error
+    counter, the poll window) -- those stay in the poller. Precedence, most-
+    specific evidence first:
+
+      1. poll_outcome == "expired" -> APPROVAL_TIMEOUT. Both pollers route their
+         expired path here so read and write agree on one class (the write path
+         previously mis-typed this as UNKNOWN, mis-firing the loop budget).
+      2. HTTP 403 -> OWNERSHIP_VIOLATION. Body detail is deliberately ignored --
+         a foreign anchor's details must not leak.
+      3. HTTP 409 carrying a decodable body failure_class -> decode_tool_failure
+         (a race-lost response that shipped a typed class).
+      4. HTTP 409 with no usable evidence -> UNKNOWN (fail-closed; the taxonomy
+         has no dedicated race-lost member).
+      5. HTTP 422 -> decode_tool_failure (request-model validation, which the
+         funnel projects to invalid_tool_args).
+      6. 5xx -> S1_UNAVAILABLE (the poller has already ruled this terminal, e.g.
+         its consecutive-error freeze tripped).
+      7. any other terminal status -> UNKNOWN.
+    """
+    if poll_outcome == "expired":
+        return decoded_from_class(FailureClass.APPROVAL_TIMEOUT.value)
+    if status_code == 403:
+        return decoded_from_class(FailureClass.OWNERSHIP_VIOLATION.value)
+    if status_code == 409:
+        wire_class = body.get("failure_class") if isinstance(body, dict) else None
+        if wire_class:
+            return decode_tool_failure(status_code, body, reason_map_override)
+        return decoded_from_class(FailureClass.UNKNOWN.value)
+    if status_code == 422:
+        return decode_tool_failure(status_code, body or {}, reason_map_override)
+    if status_code >= 500:
+        return decoded_from_class(FailureClass.S1_UNAVAILABLE.value)
+    return decoded_from_class(FailureClass.UNKNOWN.value)
+
+
 def maybe_emit_pre_epoptis_audit(
     decoded: DecodedFailure,
     *,
