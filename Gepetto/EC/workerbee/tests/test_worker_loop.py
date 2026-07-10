@@ -827,25 +827,6 @@ class TestExecuteToolCallWritePoll:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
 
-    def test_202_no_request_id(self):
-        """HTTP 202 without request_id → immediate error, no poll. Direct
-        execute_tool_call test: the get_fn seam proves the poll was never
-        entered (call_count 0), exactly as the old mock_get.assert_not_called."""
-        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
-        resp_202_no_id = MagicMock()
-        resp_202_no_id.status_code = 202
-        resp_202_no_id.json.return_value = {"status": "pending_confirmation"}
-        fake_get = _FakeTransport(_poll_pending_response())  # must never be called
-
-        result = execute_tool_call(
-            "access_write", {"path": "test.txt", "content": "hello"},
-            "http://s1", "tc-1", 12000,
-            post_fn=_FakeTransport(resp_202_no_id), get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-
-        assert result["status"] == "error"
-        assert fake_get.call_count == 0  # no poll without request_id
-
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
@@ -1015,54 +996,9 @@ def _session_poll_http(status_code: int) -> MagicMock:
 
 
 class TestExecuteToolCallReadSession:
-    """execute_tool_call's read-session handling: it owns the single bounded
-    re-issue after an approved session (the poller only returns a REISSUE
-    decision, never POSTs). Plus the two full-loop regressions. Poller-internal
-    terminal outcomes are covered in test_approval_polling."""
-
-    def test_approved_session_reissues_once_to_success(self):
-        """Approved session -> execute_tool_call re-issues the original call
-        exactly once (2 POSTs: initial 202 + the re-issue) and returns its
-        success. The poller never POSTs; the executor owns the re-issue."""
-        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
-        fake_post = _FakeTransport(_s1_202_session_required(), _s1_success_response())
-        fake_get = _FakeTransport(_session_poll_response("approved"))
-        result = execute_tool_call(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
-            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "success"
-        assert fake_post.call_count == 2   # original + single re-issue
-        assert fake_get.call_count == 1     # one approved poll
-
-    def test_reissue_second_session_required_fails_closed(self):
-        """The re-issued read hits session_required again -> fail closed to
-        approval_timeout, NOT a second poll window (single-shot bound)."""
-        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
-        fake_post = _FakeTransport(_s1_202_session_required(), _s1_202_session_required())
-        fake_get = _FakeTransport(_session_poll_response("approved"))
-        result = execute_tool_call(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
-            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert fake_post.call_count == 2   # re-issued exactly once
-        assert fake_get.call_count == 1     # the 2nd session_required did NOT re-poll
-
-    def test_reissue_transient_flows_through(self):
-        """The re-issue hits a transient (S1 down) -> a normal transient result
-        flows back (s1_unavailable), not swallowed, not crashed."""
-        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
-        fake_post = _FakeTransport(_s1_202_session_required(), RuntimeError("connection refused"))
-        fake_get = _FakeTransport(_session_poll_response("approved"))
-        result = execute_tool_call(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
-            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "s1_unavailable"
-        assert fake_post.call_count == 2
+    """Full-loop read-session regressions (patching the execute_tool_call
+    collaborator). The executor-owned bounded re-issue itself is unit-tested in
+    test_tool_executor; poller-internal outcomes in test_approval_polling."""
 
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")

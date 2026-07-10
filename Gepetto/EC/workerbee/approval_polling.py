@@ -85,8 +85,9 @@ logger = logging.getLogger(__name__)
 GetFn = Callable[..., httpx.Response]
 SleepFn = Callable[[float], None]
 
-# Transport constants mirroring the executor's (duplicated, not imported, to
-# keep this module free of any loop-module import). Values are byte-identical.
+# Transport constants owned here (single source): the tool executor imports both
+# from this module. ACCESS_CLIENT_ID is BL-063-owned debt -- do not change its
+# value or usage.
 ACCESS_CLIENT_ID = "internal_2"
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
 
