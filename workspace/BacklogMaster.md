@@ -91,7 +91,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-097 | Over-1000-line refactor candidates (collection: cli.py, operation_router.py; worker_loop DONE 2026-07-10; test_worker_loop watch) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-10 |
 
 ### Cluster B — UI/UX Polish
 
@@ -585,29 +584,5 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
-
----
-
-### BL-097 — Over-1000-line refactor candidates (collection)
-
-**Type:** `REF` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-10
-
-- **Genesis / trigger (2026-07-06, BL-092 scan):** the system-wide LOC scan identified all files over the ~1000-raw-line refactor trigger (master.md §2 Refactor Rule) and separated comment-heavy (fixable by BL-096) from logic-heavy (needing structural work).
-- **Candidates (logic-heavy — a comment pass will NOT clear them; raw = post-BL-096 pass, confirmed 2026-07-06):**
-  - `persistence/cli.py` — 1237 raw / 851 eff (post-pass; was 1340).
-  - `EC/workerbee/worker_loop.py` — **DONE (2026-07-10, worker-loop slice):** 1351 → 444 raw, orchestration-only, zero HTTP. Decomposed into `llm_client.py` (98), `tool_executor.py` (236), `approval_polling.py` (657, owns ApprovalDecision + poll constants + ACCESS_CLIENT_ID), `tool_result_projection.py` (289) + `decode_poll_failure` in `tool_decode.py`. Expired-classification bug fixed (write-poll UNKNOWN → APPROVAL_TIMEOUT). Transport test seams: zero `worker_loop.httpx/time` patches. Suite 2812 → 2838. Concept: `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`.
-  - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
-  - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
-  - `EC/ui/js/panels/runtime-launch-panel.js` — 1150 raw / 828 eff (2026-07-10; +11 from BL-073/F-C; docked from BL-098 AP-8; bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
-  - `EC/ui/js/panels/governance-panel.js` — 1010 raw / 762 eff (JS; docked from BL-098 AP-8; single-flight/reconcile WHY dense). Same UI/S3 caveat.
-- **Borderline (post-BL-096):** `EC/file_service/file_ops.py` **RESOLVED** — 965 raw (<1000). `access_service.py` 936 — durably under, as predicted. Remaining watch: `test_workspace_root_per_client.py` — 1396 raw / 1000 eff (post-BL-098 AP-2 comment pass; still at the ~1000-eff trigger; test file, not in BL-096 scope).
-- **Rule (master.md §2):** each refactor is its own WP, never mixed into feature work. This BL is the collection point, not one WP — pulling a candidate spawns a dedicated WP with its own concept.
-- **Triangle-Pflicht:** per pulled candidate (structural decomposition of core loops — worker_loop, operation_router — is ARCH-adjacent).
-- **Why IDEA:** nothing burns; no candidate blocks a downstream WP today. Justification Gate must pass per candidate at pull time.
-- **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
-- **Phase 0 (2026-07-10, merged, tag `bl-097-phase0`):** repo-wide re-scan + comment hygiene — 3 fresh feature files pruned, inline provenance tags stripped repo-wide (129 files), Comment Rule anchored in CLAUDE.md/AGENTS.md (machine-local; git-durable source remains master.md §2). Suite 2812 green + UI smoke clean. **Comment lever is now exhausted repo-wide — structural split is the only remaining lever.**
-- **Scan findings (2026-07-10):** `M2/service.py` (828 raw post-prune) and `runtime-status-store.js` (822) stay under trigger — NOT candidates. chat-view.js suspicion (stale master.md note) resolved: <800 raw. `test_worker_loop.py` 1877 raw.
-- **Worker-loop slice COMPLETE (2026-07-10, merged, tag `bl-097-worker-loop`):** AP-0…AP-8 + live smoke PASS; Codex-Review AP-4 APPROVE. Closed checkpoints: unified-approval-state-machine trigger (§8) assessed NOT MATERIAL — transition ladders genuinely differ, only ~40 LOC poll scaffold overlap; optional `_poll_until_terminal` dedupe assessed and **declined as card** (polish, not debt — reopens itself if a third approval protocol appears). `test_worker_loop.py` re-measured 1026 raw (from 1876) — borderline above trigger, all-live orchestration scenarios, Justification Gate NOT passed → watch only, no split. Remaining candidates: see Gate-Verdikte below.
-- **Gate-Verdikte restliche Kandidaten (2026-07-10, operator-approved):** `M2/flow/operation_router.py` — **HOLD / documented non-split:** residual mass is legitimate cross-component contract (anti-IDOR, fail-closed, pre-hash, wire-compat); splitting security-critical governance logic to duck a threshold is anti-risk-management. Re-gate only on renewed growth. UI panels (`runtime-launch-panel.js` 1150, `governance-panel.js` 1009) — **HOLD:** stable (Δ+11/−1), zero tests, every refactor gates entirely on manual operator smoke. Re-gate when a feature WP touches them anyway or UI tests exist. `persistence/cli.py` (1237 raw / 851 eff, Δ0, last touch BL-096) — **operator ruling 2026-07-10: structure IST commissioned before gate decision;** split feasibility to be assessed on facts, NO-SPLIT is an acceptable outcome.
 
 

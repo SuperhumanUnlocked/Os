@@ -38,7 +38,7 @@ Currently managed:
 | `registry` | `Gepetto/EC/registry/data/registry.db` | `Gepetto/EC/registry/migrations/` | — |
 | `governance` | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` |
 
-DB registry lives in `cli.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]`.
+DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`).
 
 ---
 
@@ -152,7 +152,8 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 | `bootstrap.py` | `check()`, `BootstrapState`, `BootstrapResult`. |
 | `adopt.py` | `adopt()`, `AdoptResult`, `AdoptError`, `AdoptAlreadyError`, `AdoptFingerprintError`. |
 | `seed.py` | `apply_seeds()`, `SeedError`, `SeedVersionMismatchError`, `SeedNonEmptyError`. |
-| `cli.py` | `main()`, `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, per-command handlers. |
+| `db_registry.py` | `DbSpec`, `DEFAULT_DB_REGISTRY`, `expected_version()`, `make_auto_snapshot_hook()` — neutral library seam for domain/EC/MK consumers. |
+| `cli.py` | `main()`, per-command handlers (argparse `set_defaults` dispatch); pure CLI adapter, no library surface. |
 
 ---
 
