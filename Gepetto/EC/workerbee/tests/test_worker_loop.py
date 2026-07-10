@@ -44,12 +44,6 @@ from Gepetto.EC.workerbee.result_envelope import (
     WorkerTaskRequest,
 )
 from Gepetto.EC.workerbee.worker_loop import (
-    READ_SESSION_POLL_INTERVAL,
-    READ_SESSION_POLL_MAX,
-    READ_SESSION_POLL_MAX_SERVER_ERRORS,
-    WRITE_POLL_INTERVAL,
-    WRITE_POLL_MAX,
-    _poll_for_read_session,
     estimate_tokens,
     extract_think_block,
     run_worker_task,
@@ -695,28 +689,17 @@ def _poll_status_response(status_code: int, body: dict | None = None) -> MagicMo
     return resp
 
 
-class TestWritePollConstants:
-
-    def test_poll_interval(self):
-        assert WRITE_POLL_INTERVAL == 5
-
-    def test_poll_max(self):
-        assert WRITE_POLL_MAX == 45
-
-    def test_max_iterations(self):
-        """45s / 5s = 9 poll iterations max."""
-        assert WRITE_POLL_MAX // WRITE_POLL_INTERVAL == 9
-
-
-class TestBlockingPollForWrite:
-    """S5 blocking poll for HTTP 202 pending writes."""
+class TestExecuteToolCallWritePoll:
+    """execute_tool_call handling of an HTTP 202 pending write (full-loop via the
+    faked execute_tool_call collaborator, plus the 202-without-request_id
+    dispatch). The poller itself is covered in test_approval_polling."""
 
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
     def test_202_poll_executed(self, mock_exec, mock_pf, mock_llm):
         """HTTP 202 → poll → executed → success envelope, LLM continues. The
-        poll cadence is pinned by the direct _poll_for_write_approval tests; here
+        poll cadence is pinned by the direct poll tests in test_approval_polling; here
         the collaborator returns the executed=success outcome."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
@@ -820,59 +803,6 @@ class TestBlockingPollForWrite:
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
 
-    def test_write_poll_timeout_failure_class_is_approval_timeout(self):
-        """A write-approval poll that never resolves yields
-        failure_class=approval_timeout + terminal_scope=task (task-terminal),
-        NOT the old `unknown` sentinel that mis-fired the n=1 same_failure_class
-        budget as a loop abort. Guards the worker write-timeout typing and the
-        projection flow-through via decoded_from_class."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_poll_pending_response()), sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert result["terminal_scope"] == "task"
-
-    def test_write_poll_expired_failure_class_is_approval_timeout(self):
-        """BL-097-WL-AP1 bug fix: a write-poll `expired` terminal record types as
-        approval_timeout (task-terminal), NOT the old `unknown` sentinel that
-        mis-fired the loop budget. Both pollers now route expired through
-        decode_poll_failure, so write and read agree on one class."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_poll_expired_response()), sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert result["terminal_scope"] == "task"
-
-    def test_write_poll_executed_is_success(self):
-        """Direct poll: outcome=executed -> success envelope. Preserves real-
-        poller coverage of the executed terminal path (the full-loop test that
-        used to exercise it now fakes the collaborator)."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_executed_response())
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "success"
-        assert fake_get.call_count == 1
-
-    def test_write_poll_rejected_is_rejected_envelope(self):
-        """Direct poll: outcome=rejected -> rejected envelope (governance
-        decision, not a tool error). Preserves real-poller coverage of the
-        rejected terminal path."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_poll_rejected_response("Policy violation")),
-            sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "rejected"
-
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
@@ -896,25 +826,6 @@ class TestBlockingPollForWrite:
         assert result.termination == "final_answer"
         assert result.tool_call_log[0]["status"] == "error"
         assert result.tool_call_log[0]["was_error"] is True
-
-    def test_write_poll_intermittent_500_resets_counter(self):
-        """A healthy 200 between 5xx blips resets the consecutive-error counter:
-        500, 500, pending repeated never reaches 3-in-a-row, so the poll runs to
-        the normal timeout instead of failing fast — transient blips tolerated.
-        Direct poll test (was full-loop) so the exact cadence stays asserted via
-        the injected get_fn seam."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(*([
-            _poll_500_response(), _poll_500_response(), _poll_pending_response(),
-        ] * 3))  # 9 polls, never 3 consecutive 5xx
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        # Each pending-200 resets the counter → no early abort → full 9 polls.
-        assert fake_get.call_count == 9
 
     def test_202_no_request_id(self):
         """HTTP 202 without request_id → immediate error, no poll. Direct
@@ -1103,149 +1014,55 @@ def _session_poll_http(status_code: int) -> MagicMock:
     return resp
 
 
-class TestReadSessionPoll:
-    """Worker read-session poll-and-repeat over HTTP.
+class TestExecuteToolCallReadSession:
+    """execute_tool_call's read-session handling: it owns the single bounded
+    re-issue after an approved session (the poller only returns a REISSUE
+    decision, never POSTs). Plus the two full-loop regressions. Poller-internal
+    terminal outcomes are covered in test_approval_polling."""
 
-    The original bug: a read that triggered a session approval 202'd with
-    status=session_required (no request_id) and was mis-typed UNKNOWN -> the
-    n=1 same_failure_class budget aborted the loop instantly. These cover the
-    new poll path, the typed terminal outcomes, and the bounded re-issue.
-    """
-
-    def test_constants(self):
-        assert READ_SESSION_POLL_INTERVAL == 5
-        assert READ_SESSION_POLL_MAX == 180
-        assert READ_SESSION_POLL_MAX_SERVER_ERRORS == 3
-
-    def test_approved_reissues_original_call_once(self):
-        """Matrix #1: approved -> the original tool call is repeated exactly
-        once (bounded single-shot) and its success result is returned."""
-        fake_post = _FakeTransport(_s1_success_response())
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_session_poll_response(
-                "approved", meta={"repeat_original_call": True})),
-            post_fn=fake_post, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "success"
-        assert fake_post.call_count == 1  # exactly one re-issue
-
-    def test_session_required_until_window_is_approval_timeout(self):
-        """Matrix #2: poll stays session_required past READ_SESSION_POLL_MAX ->
-        approval_timeout (task), NOT unknown, NOT operator_rejected."""
-        fake_get = _FakeTransport(_session_poll_response("session_required"))
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert result["terminal_scope"] == "task"
-        assert fake_get.call_count == 36  # 180s / 5s
-
-    def test_denied_is_operator_rejected(self):
-        """Matrix #3a: denied -> task-terminal operator_rejected (rejected
-        envelope, governance decision)."""
-        fake_get = _FakeTransport(_session_poll_response("denied"))
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "rejected"
-        assert result["failure_class"] == "operator_rejected"
-        assert result["terminal_scope"] == "task"
-        assert fake_get.call_count == 1
-
-    def test_rejected_is_operator_rejected(self):
-        """Matrix #3a: rejected -> task-terminal operator_rejected."""
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_session_poll_response("rejected")), sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "rejected"
-        assert result["failure_class"] == "operator_rejected"
-
-    def test_expired_is_approval_timeout(self):
-        """Matrix #3b: expired -> approval_timeout (error, task-terminal)."""
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_session_poll_response("expired")), sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert result["terminal_scope"] == "task"
-
-    def test_reissue_session_required_does_not_repoll(self):
-        """Matrix #5: approved -> re-issue hits session_required again ->
-        approval_timeout, NOT a nested poll window. The single-shot bound
-        prevents re-entry into _poll_for_read_session."""
+    def test_approved_session_reissues_once_to_success(self):
+        """Approved session -> execute_tool_call re-issues the original call
+        exactly once (2 POSTs: initial 202 + the re-issue) and returns its
+        success. The poller never POSTs; the executor owns the re-issue."""
+        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
+        fake_post = _FakeTransport(_s1_202_session_required(), _s1_success_response())
         fake_get = _FakeTransport(_session_poll_response("approved"))
-        fake_post = _FakeTransport(_s1_202_session_required())
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, post_fn=fake_post, sleep_fn=_no_sleep,
+        result = execute_tool_call(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
+            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
+        )
+        assert result["status"] == "success"
+        assert fake_post.call_count == 2   # original + single re-issue
+        assert fake_get.call_count == 1     # one approved poll
+
+    def test_reissue_second_session_required_fails_closed(self):
+        """The re-issued read hits session_required again -> fail closed to
+        approval_timeout, NOT a second poll window (single-shot bound)."""
+        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
+        fake_post = _FakeTransport(_s1_202_session_required(), _s1_202_session_required())
+        fake_get = _FakeTransport(_session_poll_response("approved"))
+        result = execute_tool_call(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
+            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
         )
         assert result["status"] == "error"
         assert result["failure_class"] == "approval_timeout"
-        assert fake_post.call_count == 1  # re-issued exactly once
-        assert fake_get.call_count == 1   # the 2nd session_required did NOT re-poll
+        assert fake_post.call_count == 2   # re-issued exactly once
+        assert fake_get.call_count == 1     # the 2nd session_required did NOT re-poll
 
-    def test_approved_reissue_transient_flows_through(self):
-        """Matrix #6: approved -> re-issue hits a transient (S1 down) -> a normal
-        transient result flows back (s1_unavailable), NOT swallowed, NOT
-        crashed. The worker loop's transient budget then owns it."""
-        fake_post = _FakeTransport(RuntimeError("connection refused"))
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_session_poll_response("approved")),
-            post_fn=fake_post, sleep_fn=_no_sleep,
+    def test_reissue_transient_flows_through(self):
+        """The re-issue hits a transient (S1 down) -> a normal transient result
+        flows back (s1_unavailable), not swallowed, not crashed."""
+        from Gepetto.EC.workerbee.worker_loop import execute_tool_call
+        fake_post = _FakeTransport(_s1_202_session_required(), RuntimeError("connection refused"))
+        fake_get = _FakeTransport(_session_poll_response("approved"))
+        result = execute_tool_call(
+            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 12000,
+            post_fn=fake_post, get_fn=fake_get, sleep_fn=_no_sleep,
         )
         assert result["status"] == "error"
         assert result["failure_class"] == "s1_unavailable"
-        assert fake_post.call_count == 1
-
-    def test_persistent_5xx_fails_fast_as_s1_unavailable(self):
-        """Matrix #9: consecutive poll 5xx -> fail fast as s1_unavailable
-        (transient) after READ_SESSION_POLL_MAX_SERVER_ERRORS, not a 180s
-        timeout."""
-        fake_get = _FakeTransport(_session_poll_http(503))
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "s1_unavailable"
-        assert fake_get.call_count == READ_SESSION_POLL_MAX_SERVER_ERRORS
-
-    def test_intermittent_5xx_resets_counter(self):
-        """A healthy 200 between 5xx blips resets the consecutive-error counter,
-        so transient blips never reach the fail-fast threshold."""
-        fake_get = _FakeTransport(
-            _session_poll_http(503),
-            _session_poll_http(503),
-            _session_poll_response("session_required"),  # resets the counter
-            _session_poll_http(503),
-            _session_poll_response("approved"),
-        )
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, post_fn=_FakeTransport(_s1_success_response()),
-            sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "success"
-        assert fake_get.call_count == 5
-
-    def test_403_ownership_is_terminal(self):
-        """403 ownership_violation on a self-poll (must not happen for a
-        server-derived anchor) -> terminal, not retried."""
-        fake_get = _FakeTransport(_session_poll_http(403))
-        result = _poll_for_read_session(
-            "access_read_preview", {"path": "a.txt"}, "http://s1", "tc-1", 10000,
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "ownership_violation"
-        assert fake_get.call_count == 1
+        assert fake_post.call_count == 2
 
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
@@ -1382,7 +1199,7 @@ class TestWriteOpsCounter:
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
     def test_polled_success_counts(self, mock_exec, mock_pf, mock_llm):
         """Polled 202→executed counts as a successful write (INV-2). The poll
-        path itself is covered by the direct _poll_for_write_approval tests; here
+        path itself is covered by the direct poll tests in test_approval_polling; here
         the collaborator returns the executed=success outcome it produces."""
         mock_pf.return_value = _preflight_pass()
         mock_llm.side_effect = [
@@ -1436,161 +1253,3 @@ class TestWriteOpsCounter:
 
         assert result.termination == "write_limit_exceeded"
         assert result.final_answer is None
-
-
-
-# ============================================================================
-# Worker poll governance outcome vocabulary (3a)
-#
-# 403/409/422 are STRUCTURED TERMINALS, not server errors: they must not feed
-# the consecutive-error counter / S1_UNAVAILABLE freeze. Only 5xx escalates.
-# 404 is operation-dependent: access_delete -> success (goal reached), other
-# write ops -> error. The transport/timeout path is unchanged.
-# ============================================================================
-
-
-class TestWritePollGovernanceVocabulary:
-    """Governance/validation statuses at the write-approval poll."""
-
-    def test_403_terminal_ownership_not_counted(self, caplog):
-        """403 -> terminal ownership_violation, one structured line, no freeze.
-
-        Three consecutive 403 cannot trip the S1_UNAVAILABLE freeze: a 403 is
-        terminal on the FIRST poll (returns immediately, never accumulates a
-        server-error count).
-        """
-        import logging
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(
-            _poll_status_response(403),
-            _poll_status_response(403),
-            _poll_status_response(403),
-        )
-        with caplog.at_level(logging.WARNING):
-            result = _poll_for_write_approval(
-                "req-1", "http://s1", "tc-1", 10000,
-                get_fn=fake_get, sleep_fn=_no_sleep,
-            )
-
-        assert result["status"] == "error"
-        assert result["failure_class"] == "ownership_violation"
-        # NOT the freeze class, and returned on the first poll (uncounted).
-        assert result["failure_class"] != "s1_unavailable"
-        assert fake_get.call_count == 1
-        # One structured governance/security line was emitted.
-        assert any(
-            "pre_epoptis_audit" in r.message or "ownership violation (403)" in r.message
-            for r in caplog.records
-        )
-
-    def test_three_403_do_not_freeze_via_run_loop(self):
-        """A 403 on every poll never yields S1_UNAVAILABLE (regression guard)."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_poll_status_response(403)), sleep_fn=_no_sleep,
-        )
-        assert result["failure_class"] == "ownership_violation"
-        assert result["failure_class"] != "s1_unavailable"
-
-    def test_422_terminal_invalid_tool_args(self):
-        """Bare 422 -> terminal invalid_tool_args, not counted."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_status_response(422, {}))
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "invalid_tool_args"
-        assert fake_get.call_count == 1
-
-    def test_409_body_classed_mapping_fires(self):
-        """409 WITH a typed body failure_class -> that class is honored."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_status_response(
-            409, {"failure_class": "write_failed"},
-        ))
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "write_failed"
-        assert fake_get.call_count == 1
-
-    def test_409_no_body_class_fail_closed_unknown(self):
-        """409 with no typed body -> fail-closed UNKNOWN terminal, not counted."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_status_response(409, {}))
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "unknown"
-        assert fake_get.call_count == 1
-
-    def test_delete_404_is_success_goal_reached(self):
-        """delete-404 -> success terminal (target absent = goal reached)."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_404_response())
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, tool_name="access_delete",
-            get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "success"
-        assert fake_get.call_count == 1
-
-    def test_edit_404_is_error(self):
-        """Non-delete 404 -> error terminal (existing behavior unregressed)."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, tool_name="access_edit",
-            get_fn=_FakeTransport(_poll_404_response()), sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        # No tool_name (default None) also stays error.
-        result_none = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000,
-            get_fn=_FakeTransport(_poll_404_response()), sleep_fn=_no_sleep,
-        )
-        assert result_none["status"] == "error"
-
-    def test_persistent_500_still_freezes(self):
-        """5xx is STILL the only status that reaches the S1_UNAVAILABLE freeze."""
-        from Gepetto.EC.workerbee.worker_loop import (
-            _poll_for_write_approval, WRITE_POLL_MAX_SERVER_ERRORS,
-        )
-        fake_get = _FakeTransport(_poll_500_response())
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "s1_unavailable"
-        assert fake_get.call_count == WRITE_POLL_MAX_SERVER_ERRORS
-
-    def test_transport_timeout_loops_does_not_escalate(self):
-        """Transport (timeout) keeps looping to WRITE_APPROVAL_TIMEOUT, never
-        S1_UNAVAILABLE -- the transport path is unchanged."""
-        import httpx
-        from Gepetto.EC.workerbee.worker_loop import (
-            _poll_for_write_approval, WRITE_POLL_MAX, WRITE_POLL_INTERVAL,
-        )
-        fake_get = _FakeTransport(httpx.TimeoutException("poll timed out"))
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] == "approval_timeout"
-        assert result["failure_class"] != "s1_unavailable"
-        # Looped the full window rather than failing fast on a server error.
-        assert fake_get.call_count == WRITE_POLL_MAX // WRITE_POLL_INTERVAL
-
-    def test_stray_4xx_is_terminal_not_freeze(self):
-        """A stray 4xx (e.g. 400) is terminal, never the freeze."""
-        from Gepetto.EC.workerbee.worker_loop import _poll_for_write_approval
-        fake_get = _FakeTransport(_poll_status_response(400, {}))
-        result = _poll_for_write_approval(
-            "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
-        )
-        assert result["status"] == "error"
-        assert result["failure_class"] != "s1_unavailable"
-        assert fake_get.call_count == 1
