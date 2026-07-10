@@ -160,8 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-105 closed direct-to-master 2026-07-09; BL-103 + BL-104 merged same day, v2.1.0).
-**Next:** open — candidates: BL-097 structural splits (Phase 0 done; `worker_loop.py` escalated to first pull candidate — 1351 raw, +132 logic growth; Triangle-Pflicht), BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity — unparked).
+**Active WP:** BL-097 worker-loop slice — concept approved (`BL-097_Concept_WorkerLoop_Decomposition.md` v0.2, Triangle complete 2026-07-10); next step AP-0 on fresh branch `feature/bl-097-worker-loop`.
+**Next:** after this slice — candidates: remaining BL-097 candidates (per Justification Gate), BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity — unparked).
 
 ### Last Completed (3)
 
