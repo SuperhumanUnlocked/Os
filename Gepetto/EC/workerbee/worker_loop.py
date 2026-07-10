@@ -51,7 +51,7 @@ import logging
 import re
 import time
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -87,6 +87,13 @@ from .tool_schema import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Injectable transport seams. Production callers use the httpx/time defaults;
+# tests pass fakes as arguments instead of monkey-patching the module globals,
+# so a function move can never silently unbind a patch target.
+PostFn = Callable[..., httpx.Response]
+GetFn = Callable[..., httpx.Response]
+SleepFn = Callable[[float], None]
 
 # Timeouts
 LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_tokens need time
@@ -150,6 +157,10 @@ def execute_tool_call(
     max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
     allow_session_poll: bool = True,
+    *,
+    post_fn: PostFn = httpx.post,
+    get_fn: GetFn = httpx.get,
+    sleep_fn: SleepFn = time.sleep,
 ) -> dict[str, Any]:
     """Execute a tool call against S1 Access Service, returning a result dict.
 
@@ -175,7 +186,7 @@ def execute_tool_call(
     body = {**arguments, "client_id": ACCESS_CLIENT_ID}
 
     try:
-        resp = httpx.post(url, json=body, headers=headers, timeout=TOOL_REQUEST_TIMEOUT)
+        resp = post_fn(url, json=body, headers=headers, timeout=TOOL_REQUEST_TIMEOUT)
         if resp.status_code == 200:
             envelope = _success_envelope_from_200(
                 resp.text, tool_name, trace_ref, max_result_chars,
@@ -212,6 +223,7 @@ def execute_tool_call(
                 return _poll_for_read_session(
                     tool_name, arguments, s1_base_url, trace_ref, max_result_chars,
                     reason_map_override,
+                    get_fn=get_fn, sleep_fn=sleep_fn, post_fn=post_fn,
                 )
 
             if not request_id:
@@ -227,6 +239,7 @@ def execute_tool_call(
                 request_id, s1_base_url, trace_ref, max_result_chars,
                 reason_map_override,
                 tool_name=tool_name,
+                get_fn=get_fn, sleep_fn=sleep_fn,
             )
         else:
             try:
@@ -505,6 +518,8 @@ def _poll_for_write_approval(
     reason_map_override: dict[str, str] | None = None,
     *,
     tool_name: str | None = None,
+    get_fn: GetFn = httpx.get,
+    sleep_fn: SleepFn = time.sleep,
 ) -> dict[str, Any]:
     """
     Poll S1 for write approval after HTTP 202.
@@ -558,11 +573,11 @@ def _poll_for_write_approval(
     elapsed = 0
     server_errors = 0
     while elapsed < WRITE_POLL_MAX:
-        time.sleep(WRITE_POLL_INTERVAL)
+        sleep_fn(WRITE_POLL_INTERVAL)
         elapsed += WRITE_POLL_INTERVAL
 
         try:
-            resp = httpx.get(
+            resp = get_fn(
                 f"{s1_base_url}/ops/pending/{request_id}",
                 headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
                 timeout=TOOL_REQUEST_TIMEOUT,
@@ -853,6 +868,10 @@ def _poll_for_read_session(
     trace_ref: str,
     max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
+    *,
+    get_fn: GetFn = httpx.get,
+    sleep_fn: SleepFn = time.sleep,
+    post_fn: PostFn = httpx.post,
 ) -> dict[str, Any]:
     """
     Poll S1 for a read-session approval after an HTTP 202 `session_required`.
@@ -884,11 +903,11 @@ def _poll_for_read_session(
     elapsed = 0
     server_errors = 0
     while elapsed < READ_SESSION_POLL_MAX:
-        time.sleep(READ_SESSION_POLL_INTERVAL)
+        sleep_fn(READ_SESSION_POLL_INTERVAL)
         elapsed += READ_SESSION_POLL_INTERVAL
 
         try:
-            resp = httpx.get(
+            resp = get_fn(
                 f"{s1_base_url}/ops/sessions/self/poll",
                 headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
                 timeout=TOOL_REQUEST_TIMEOUT,
@@ -921,6 +940,7 @@ def _poll_for_read_session(
                         max_result_chars=max_result_chars,
                         reason_map_override=reason_map_override,
                         allow_session_poll=False,
+                        post_fn=post_fn, get_fn=get_fn, sleep_fn=sleep_fn,
                     )
 
                 if outcome in ("denied", "rejected"):
@@ -1018,6 +1038,8 @@ def call_llm(
     model_id: str,
     temperature: float,
     max_tokens: int,
+    *,
+    post_fn: PostFn = httpx.post,
 ) -> dict[str, Any]:
     """Call the LLM via OpenAI-compatible chat/completions. Returns the raw API
     response dict, or an error dict with 'error': True."""
@@ -1033,7 +1055,7 @@ def call_llm(
 
     start = time.time()
     try:
-        resp = httpx.post(url, json=payload, timeout=LLM_REQUEST_TIMEOUT)
+        resp = post_fn(url, json=payload, timeout=LLM_REQUEST_TIMEOUT)
         elapsed_ms = int((time.time() - start) * 1000)
         if resp.status_code != 200:
             return {
