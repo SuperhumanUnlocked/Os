@@ -244,7 +244,7 @@ def test_validate_rejects_malformed_poll_binding() -> None:
         _validate(_cap(poll_binding=PollBinding(contract_name="", http_bindings=(("GET", "/p"),))))
 
 
-# AP-2 topology axes: exposure-kind, bounds_keys, poll_binding
+# topology axes: exposure-kind, bounds_keys, poll_binding
 
 
 def test_exposure_kind_uniform_for_access_tools() -> None:
@@ -256,7 +256,7 @@ def test_exposure_kind_uniform_for_access_tools() -> None:
 
 
 def test_access_poll_asymmetry_declared_as_data() -> None:
-    # The §2.5 asymmetry: one capability, three physical realizations.
+    # The asymmetry: one capability, three physical realizations.
     poll = MANIFEST["access_poll"]
     assert poll.exposure_kind == {
         "mcp": "tool",
@@ -295,7 +295,7 @@ def test_poll_binding_only_on_access_poll_and_sourced_from_catalog() -> None:
 
 # Cross-layer: catalog manifest <-> M2 action_registry
 #
-# §8c cross-layer-binding trigger: agreement here is a TEST assertion, not a
+# cross-layer-binding trigger: agreement here is a TEST assertion, not a
 # runtime import (the leaf must not import M2). If a runtime "action not found
 # in registry" mismatch ever appears, evaluate a stronger binding than this.
 
@@ -318,7 +318,7 @@ def test_manifest_parameters_match_registry_params() -> None:
             assert param_fields - parameters == action_only_params, (name, action)
 
 
-# mcp_hint <-> ActionCategory consistency (§3.4, load-bearing governance guard)
+# mcp_hint <-> ActionCategory consistency (load-bearing governance guard)
 
 
 def test_mcp_hint_agrees_with_action_category() -> None:

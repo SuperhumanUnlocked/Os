@@ -36,7 +36,7 @@ Architecture:
   - Tool Schema: canonical defs + OpenAI formatter
   - Result Envelope: uniform tool result + pipeline metadata
   - Turn Degeneration: identical-success-signature + empty-turn detection
-  - Loop Control: semantic failure-class budgets (BL-060 fix)
+  - Loop Control: semantic failure-class budgets
   - Tool Decode: anti-corruption S1-failure decode layer
   - Execution Profiles: YAML-based parser/flags per model
   - Preflight: health + FC verify + context budget (AD-3.4)

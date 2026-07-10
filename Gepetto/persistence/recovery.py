@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Recovery orchestration (BL-054 AP-6).
+Recovery orchestration.
 
 The consumer side of the resilience stack: ``startup_integrity.classify``
 says *what* is wrong; this module decides *what to do* and does it, bounded
@@ -40,12 +40,12 @@ So exactly two classes drive a restore: ``missing_empty`` and
 ``file_header_corruption``. Everything else routes to migrate or fail-closed.
 
 **Restore-time revalidation = the definition of "validated snapshot".** There
-is no persisted sidecar manifest (deliberate concept deviation, BL-054 open
+is no persisted sidecar manifest (deliberate concept deviation, open
 topic): a snapshot is restore-eligible iff, *now*, it is readable + valid
 SQLite + ``integrity_check`` ok + L0 role/owner match + schema version ==
 the current code expectation. A stale pre-migration snapshot fails the
 version check and is skipped — this is what makes governance snapshot-restore
-safe across BL-062 schema changes.
+safe across schema changes.
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ class RecoveryAction(StrEnum):
 
 @dataclass(frozen=True)
 class RecoveryCapability:
-    """Which restore arms a DB has (BL-054 v1 capability matrix).
+    """Which restore arms a DB has (v1 capability matrix).
 
     registry: snapshot + seed. governance: snapshot only (no seed in v1,
     awaits BL-062). access / others: neither (identity stamp only) -> a fault

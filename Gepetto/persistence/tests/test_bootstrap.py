@@ -20,8 +20,8 @@
 """
 Unit tests for ``Gepetto.persistence.bootstrap``.
 
-Test classes map onto the 6-state classification from Concept §3.6 plus
-the invariants added during the AP-4 review round:
+Test classes map onto the 6-state classification plus
+the invariants added during the review round:
 
   TestDBMissing          : state 1 (missing file, read-only guarantee)
   TestDBEmpty            : state 2 (empty DB, incl. Patch A: sqlite_% filter)
@@ -406,7 +406,7 @@ class TestStateEnum:
         assert len(values) == len(set(values))
 
     def test_state_completeness(self):
-        """All 6 states from Concept §3.6 plus OK are present."""
+        """All 6 states plus OK are present."""
         expected = {
             "ok",
             "db_missing",

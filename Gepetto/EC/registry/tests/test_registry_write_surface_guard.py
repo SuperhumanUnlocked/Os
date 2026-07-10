@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   BL-054 A2 write-surface guard: each raw RegistryStore write method may be
+#   write-surface guard: each raw RegistryStore write method may be
 #   called in production only from its sanctioned origin(s); the registry write
 #   modules stay decoupled from seed-export (seed-refresh contract).
 # DocID: "28d9e0f1234567890123456789012cde"
@@ -22,7 +22,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Write-surface guard for RegistryStore raw mutators (BL-054 A2).
+"""Write-surface guard for RegistryStore raw mutators.
 
 Static AST drift-sensor with *per-method* sanctioned origins, because the six
 raw write methods do not share one write contract:
@@ -49,7 +49,7 @@ Distinct from test_import_guard.py, which guards the cross-domain *import* axis
 (MK / S1 must not import RuntimeLifecycleStore). This guards the *write-call*
 axis. Two axes, two tests.
 
-Seed-refresh contract (BL-054): the git baseline is a deployment artefact, not a
+Seed-refresh contract: the git baseline is a deployment artefact, not a
 live mirror. A curated write must never auto-refresh it; refresh is an explicit
 operator `export-baseline`. Pinned here structurally -- the registry write
 modules do not import the seed-export machinery, so no write path can touch the

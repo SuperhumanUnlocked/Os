@@ -339,7 +339,7 @@ class TestByteCeilingEnforcement:
 
 
 class TestStat:
-    """access_stat (BL-082 AP-2): O(1) path metadata, no content read, no
+    """access_stat: O(1) path metadata, no content read, no
     directory walk. Boundary (outside-root -> denied) is enforced upstream in
     the router; here we cover the file_ops contract: existence/type/size/mtime
     and the missing-inside-root -> exists=False result (never raises)."""
@@ -392,7 +392,7 @@ class TestStat:
 
 
 class TestFind:
-    """access_find (BL-082 AP-3): name/glob search — iterative os.scandir,
+    """access_find: name/glob search — iterative os.scandir,
     deterministic (per-dir alphabetical), jailed (symlinks not followed), and
     bounded (scan_ceiling / max_depth / max_results). Boundary escape at the
     root -> denied upstream; here we exercise the file_ops walk contract."""
@@ -516,7 +516,7 @@ class TestFind:
 
 
 class TestSearchContentEnrichment:
-    """access_search_content count enrichment (BL-082 AP-5): has_more via N+1,
+    """access_search_content count enrichment: has_more via N+1,
     cost-aware total_matches (free-only), match_count unchanged. The file has 5
     matching lines followed by 5 non-matching lines so the N+1 precision (vs the
     old blind 'stopped scanning' flag) is exercised."""
@@ -702,7 +702,7 @@ class TestEditFilePurity:
         assert target.stat().st_mtime_ns == original_mtime
 
     def test_edit_file_absent_target_raises_not_found(self):
-        """BL-099 retry-harmlessness: after a target_gone failure, a worker
+        """Retry-harmlessness: after a target_gone failure, a worker
         retry re-enters materialization here; an absent target raises
         FileNotFoundError (no content_after, no write), which the router maps
         to file_not_found/denied. A retry can therefore never recreate."""

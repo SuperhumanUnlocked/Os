@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Pre-migration database snapshots (BL-054 AP-3).
+Pre-migration database snapshots.
 
 A *snapshot* is a binary, full-state copy of a DB taken via ``VACUUM INTO``
 immediately before a migration sequence runs. Unlike the curated baseline
@@ -113,7 +113,7 @@ def list_snapshots(dest_dir: str | Path, stem: str) -> list[Path]:
     lexically chronological) — the same basis as retention pruning, NOT
     filesystem mtime (which a copy/checkout/restore can reset). Returns ``[]``
     when the directory is absent. Read-only; the restore candidate scan
-    (BL-054 AP-6) consumes this newest-first to pick the freshest valid one.
+    consumes this newest-first to pick the freshest valid one.
     """
     dest_dir = Path(dest_dir)
     if not dest_dir.is_dir():
@@ -130,7 +130,7 @@ def newest_snapshot_age(
 
     Recency is the embedded UTC timestamp in the name (not filesystem mtime,
     which a copy/checkout/restore can reset) — consistent with retention and
-    ``list_snapshots`` ordering. Used by the BL-054 B3 auto-snapshot coalesce
+    ``list_snapshots`` ordering. Used by the auto-snapshot coalesce
     (leading-skip): a burst of curation writes inside the window yields one
     snapshot at its leading edge.
     """

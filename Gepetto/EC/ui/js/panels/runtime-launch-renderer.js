@@ -103,7 +103,7 @@ const RuntimeLaunchRenderer = {
 
   /**
    * Runtime dropdown — three options, fixed list (RUNTIME_OPTIONS).
-   * BL-036 will replace this with a DTO-driven list per slot.
+   * Will be replaced with a DTO-driven list per slot.
    */
   renderRuntimeSelector(slot) {
     const selected = this.store ? this.store.getEffectiveRuntime(slot) : 'vllm';
@@ -227,7 +227,7 @@ const RuntimeLaunchRenderer = {
   },
 
   renderButtons(slot, runtimeId, state) {
-    // Initial D4-aware paint; updateButtonStates() keeps these in sync live.
+    // Initial recovery-state-aware paint; updateButtonStates() keeps these in sync live.
     const stale = this.store && this.store.getStatusQuality
       ? this.store.getStatusQuality() === 'UNKNOWN_STATUS_STALE'
       : false;

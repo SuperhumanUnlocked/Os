@@ -25,7 +25,7 @@
 #   - "pip:pytest"
 # ---
 
-"""SSoT tests for the typed GovernanceWrapper diagnostic DTO (BL-062 AP-5)."""
+"""SSoT tests for the typed GovernanceWrapper diagnostic DTO."""
 
 from __future__ import annotations
 
@@ -135,7 +135,7 @@ class TestSSoTConsumersUseTheDto:
 class TestResolvedPathNotLeaked:
     """resolved_path must stay stripped from BOTH the worker LLM body and the
     default HTTP/requester body (information-exposure regression guard — the
-    live wrapper is 6 fields incl. resolved_path, per BL-062 AP-5)."""
+    live wrapper is 6 fields incl. resolved_path)."""
 
     def test_resolved_path_in_worker_strip_set(self):
         from Gepetto.EC.workerbee.worker_loop import _GOVERNANCE_DIAGNOSTIC_FIELDS
@@ -198,7 +198,7 @@ class TestTruthAnchorInjection:
 
 
 def _ad(**overrides):
-    """A real AccessDecision for the BL-086 boundary/round-trip tests."""
+    """A real AccessDecision for the boundary/round-trip tests."""
     from Gepetto.EC.file_service.access_service import AccessDecision
     base = dict(
         status="allow", client_id="internal_2", client_type="internal",
@@ -213,18 +213,18 @@ def _ad(**overrides):
 
 
 class TestBl086ValueEnums:
-    """BL-086: the three values are typed enums at the DTO boundary; the single
+    """The three values are typed enums at the DTO boundary; the single
     `.value` chokepoint (`to_diagnostics`) re-emits the exact wire literals."""
 
     def test_dto_fields_are_enum_members_before_projection(self):
-        # Enum-identity at the DTO boundary (D5 before-side).
+        # Enum-identity at the DTO boundary (before-side).
         w = GovernanceWrapper.from_decision(_ad())
         assert w.approval_mode is ApprovalMode.AUTO
         assert w.approval_outcome is ApprovalOutcome.APPROVED
         assert w.requested_path_kind is RequestedPathKind.RELATIVE
 
     def test_projection_emits_wire_literals(self):
-        # D5 after-side: the projection body carries the literal strings.
+        # After-side: the projection body carries the literal strings.
         d = GovernanceWrapper.from_decision(_ad()).to_diagnostics()
         assert d["approval_mode"] == "auto"
         assert d["approval_outcome"] == "approved"
@@ -232,7 +232,7 @@ class TestBl086ValueEnums:
 
     def test_serialization_round_trip_over_real_projection(self):
         # REAL projection path (routed_results._diagnostics_from_decision ->
-        # GovernanceWrapper.to_diagnostics), not a synthetic helper (§7).
+        # GovernanceWrapper.to_diagnostics), not a synthetic helper.
         from Gepetto.M2.flow.routed_results import _diagnostics_from_decision
         d = _diagnostics_from_decision(
             _ad(status="denied", approval_mode=ApprovalMode.NONE,
@@ -246,13 +246,13 @@ class TestBl086ValueEnums:
         assert rt["requested_path_kind"] == "relative"
 
     def test_plain_enum_isolated_from_bare_string(self):
-        # D1/D2: plain Enum -> a member is NOT equal to the bare string, so the
+        # Plain Enum -> a member is NOT equal to the bare string, so the
         # cross-vocabulary string collisions cannot silently cross axes.
         assert (ApprovalOutcome.DENIED == "denied") is False
         assert ApprovalOutcome.DENIED.value == "denied"
 
     def test_none_is_distinct_from_mode_none(self):
-        # D3: absent field (Python None) != ApprovalMode.NONE (the "none" member).
+        # Absent field (Python None) != ApprovalMode.NONE (the "none" member).
         absent = GovernanceWrapper()
         assert absent.approval_mode is None
         assert absent.to_diagnostics()["approval_mode"] is None

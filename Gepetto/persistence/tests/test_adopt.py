@@ -533,7 +533,7 @@ class TestAtomicity:
 
     FIX-1 wraps DDL + INSERT in an explicit ``BEGIN``/``COMMIT``, with
     ``ROLLBACK`` in the exception path — mirroring
-    ``runner._apply_one`` (Patch B from AP-3).
+    ``runner._apply_one``.
     """
 
     def test_record_adoption_rolls_back_ddl_when_insert_fails(

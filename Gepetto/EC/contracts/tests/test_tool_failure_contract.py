@@ -24,7 +24,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Contract tests: denied-reason map helpers (BL-076) + canonical remediation projection (BL-026)."""
+"""Contract tests: denied-reason map helpers + canonical remediation projection."""
 
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ def test_failure_class_for_unmapped_reason_is_none() -> None:
 
 
 def test_failure_class_for_ap2_new_reasons() -> None:
-    """AP-2: the three newly-mapped denied reasons resolve to their new
+    """The three newly-mapped denied reasons resolve to their new
     FailureClass members instead of None. Note the reason token
     'session_request_recently_denied' maps to the shorter class value
     'session_recently_denied' (reason token != class value, as with
@@ -94,14 +94,14 @@ def test_failure_class_for_ap2_new_reasons() -> None:
     )
 
 
-# --- Canonical remediation projection (BL-026) ---
+# --- Canonical remediation projection ---
 
 
-# --- Issue-code taxonomy (BL-083 AP-4 Block B) ---
+# --- Issue-code taxonomy ---
 
 
 def test_issue_code_and_class_pins_rulings() -> None:
-    """The dot-namespaced issue.code + coarse issue.class per the AP-4 rulings."""
+    """The dot-namespaced issue.code + coarse issue.class per the rulings."""
     assert issue_code_and_class("operator_rejected") == ("approval.rejected", "approval")
     assert issue_code_and_class("session_recently_denied") == ("session.recently_denied", "session")
     assert issue_code_and_class("file_not_found") == ("file.not_found", "not_found")
@@ -119,7 +119,7 @@ def test_issue_code_and_class_pins_rulings() -> None:
 def test_issue_code_and_class_fallback_is_system_namespaced() -> None:
     """Unmapped router values (and anything else) fall open to a stable
     ('system.<token>', 'system') -- never empty. operation_failed and the
-    unmapped _FC_ router constants land here by design (AP-4 rulings)."""
+    unmapped _FC_ router constants land here by design."""
     assert issue_code_and_class("operation_failed") == ("system.operation_failed", "system")
     assert issue_code_and_class("action_param_mismatch") == ("system.action_param_mismatch", "system")
     assert issue_code_and_class("access_decision_error") == ("system.access_decision_error", "system")

@@ -53,7 +53,7 @@ class TestChannelMembership:
         assert set(worker_tool_names()) <= set(mcp_tool_names())
 
     def test_mcp_only_tools(self):
-        # AP-1 (BL-082): access_read is now projected onto the worker channel
+        # access_read is now projected onto the worker channel
         # too; access_poll (internal meta-tool) is the only remaining mcp-only.
         mcp_only = set(mcp_tool_names()) - set(worker_tool_names())
         assert mcp_only == {"access_poll"}

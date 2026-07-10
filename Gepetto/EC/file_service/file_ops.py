@@ -498,7 +498,7 @@ class FileOperations:
         directory. Skips binary, oversized, and VCS/build dirs; match paths are
         relativized against resolved.client_root.
 
-        Count enrichment (BL-082 AP-5, additive): the internal search is capped
+        Count enrichment (additive): the internal search is capped
         at ``max_results + 1`` (N+1). ``has_more`` is True iff that probe match
         materialized (>=1 match beyond the returned set). ``total_matches`` is
         the exact total ONLY when the search exhausted the set within the cap
@@ -729,7 +729,7 @@ class FileOperations:
           boundary-resolved upstream (escape -> denied, never reaches here).
 
         ``truncated_reason`` is a single value by priority
-        ``max_depth`` > ``scan_ceiling`` > ``max_results`` (§4.4): the reason
+        ``max_depth`` > ``scan_ceiling`` > ``max_results``: the reason
         reflecting the most structural limit on completeness.
         """
         abs_path = resolved.absolute

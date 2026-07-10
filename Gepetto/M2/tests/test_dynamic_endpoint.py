@@ -25,7 +25,7 @@
 # ---
 
 """
-Tests for AP-5: Dynamic LLM Endpoint (M2 side).
+Tests for Dynamic LLM Endpoint (M2 side).
 
 S5 RunRequest model tests are in EC/workerbee/tests/test_run_request_endpoint.py
 (AD-3.8: M2 must not import EC.workerbee).

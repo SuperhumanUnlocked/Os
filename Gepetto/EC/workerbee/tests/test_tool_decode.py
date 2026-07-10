@@ -101,7 +101,7 @@ def test_decode_unknown_body_failure_class_is_unknown():
 
 
 def test_decode_unknown_failure_class_on_denied_wire_is_unknown():
-    """BL-075 Addendum C drift safety net: the denied wire now carries
+    """Drift safety net: the denied wire now carries
     failure_class, so an unknown value there (a contract/enum drift slipping past
     the membership guard) routes to UNKNOWN -- a known field with an unknown
     value is a compatibility alarm, not a silent fall-back to reason."""
@@ -161,7 +161,7 @@ def test_audit_silent_on_plain_call_error(caplog):
     assert "pre_epoptis_audit" not in caplog.text
 
 
-# Governed reason_map override (§3.4 — AP-3)
+# Governed reason_map override
 
 
 def test_override_maps_new_reason():
@@ -200,7 +200,7 @@ def test_no_override_uses_base():
     assert base.failure_class == empty.failure_class == FailureClass.INVALID_PATH.value
 
 
-# Write-domain Hub tokens (AP-5) — pending-poll failed path
+# Write-domain Hub tokens — pending-poll failed path
 
 
 @pytest.mark.parametrize("hub_class,exp_class,exp_outcome,exp_scope", [
@@ -233,7 +233,7 @@ def test_decode_sync_write_denied_reasons(reason, exp_class):
     assert decoded.terminal_scope == TerminalScope.CALL.value
 
 
-# decoded_from_class — body-less path parity (AP-5)
+# decoded_from_class — body-less path parity
 
 
 @pytest.mark.parametrize("fc", [
@@ -264,7 +264,7 @@ def test_decoded_from_class_parity_with_wire():
            (codeside.failure_class, codeside.outcome, codeside.terminal_scope)
 
 
-# HTTP 422 -- request-model validation -> invalid_tool_args (BL-064)
+# HTTP 422 -- request-model validation -> invalid_tool_args
 
 
 def test_decode_422_with_detail_is_invalid_tool_args():
@@ -276,7 +276,7 @@ def test_decode_422_with_detail_is_invalid_tool_args():
     assert decoded.failure_class == FailureClass.INVALID_TOOL_ARGS.value
     assert decoded.outcome == Outcome.ERROR.value
     assert decoded.terminal_scope == TerminalScope.CALL.value
-    # BL-026: the offending fields are the path-contextual message (detail);
+    # The offending fields are the path-contextual message (detail);
     # remediation is the canonical INVALID_TOOL_ARGS guidance.
     assert "start" in decoded.detail
     assert "end" in decoded.detail
@@ -304,12 +304,12 @@ def test_decode_non_422_unaffected_by_422_branch():
 
 def test_decode_422_with_explicit_failure_class_is_not_overridden():
     # A 422 that carries a typed body failure_class is decoded by that class,
-    # NOT blanket-reclassified to invalid_tool_args (BL-064 precedence guard).
+    # NOT blanket-reclassified to invalid_tool_args (precedence guard).
     decoded = decode_tool_failure(422, {"failure_class": "file_not_found"}, None)
     assert decoded.failure_class == FailureClass.FILE_NOT_FOUND.value
 
 
-# AP-5: classification / failure_class structural separation
+# Classification / failure_class structural separation
 
 
 def test_classification_prefers_wire_issue_code_when_present():
@@ -357,7 +357,7 @@ def test_classification_bodyless_decoded_from_class_equals_class():
 
 
 @pytest.mark.parametrize("reason,expected_class", [
-    # AP-2 classes that carry a worker_policy.yaml loop budget: decode must keep
+    # Classes that carry a worker_policy.yaml loop budget: decode must keep
     # yielding the exact budget key so loop_control charges the right counter.
     ("session_request_recently_denied", "session_recently_denied"),
     ("not_a_file", "not_a_file"),
@@ -365,7 +365,7 @@ def test_classification_bodyless_decoded_from_class_equals_class():
 ])
 def test_ap2_budget_entries_failure_class_unmoved_by_classification(reason, expected_class):
     """Regression: adding classification must not move the raw failure_class that
-    loop_control budget-keys on. The AP-2 cooldown/target classes still decode to
+    loop_control budget-keys on. The cooldown/target classes still decode to
     their exact budget key; classification rides alongside, never replaces it."""
     decoded = decode_tool_failure(403, {"status": "denied", "reason": reason})
     assert decoded.failure_class == expected_class   # the budget key (loop_control)

@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Seed export validation gate (BL-054).
+Seed export validation gate.
 
 Sits between ``export_baseline`` producing the export dict and the CLI
 writing it over the committed git seed. Purpose: stop an obviously broken
@@ -157,7 +157,7 @@ def validate_export(
     ``exported_data`` vs ``last_seed`` at ``min_row_fraction``.
 
     Returns every fault found (the caller decides which are forceable).
-    Cross-DB / owner-semantic invariants are NOT run here (AP-5/6 re-hook).
+    Cross-DB / owner-semantic invariants are NOT run here.
     """
     faults: list[GateFault] = []
     with closing(connect_read(Path(db_path))) as conn:

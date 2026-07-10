@@ -107,7 +107,7 @@ def invoke_with_db_path(seeded_db_path, store, tooling, capsys):
 
 
 class _BootstrapCliBase:
-    """BL-088 cat-B mixin — routes the shared ``seeded_db_path`` (and thus
+    """Mixin — routes the shared ``seeded_db_path`` (and thus
     ``store`` / ``tooling`` / ``invoke``) through the bootstrap-only helper with
     ``external_1`` + ``internal_2`` provisioned via create_client. These
     setter / clear / show / deactivate / status-filter tests only need those
@@ -155,7 +155,7 @@ class TestFormattingHelpers:
 # ==========================================================================
 # TestClientShow
 # ==========================================================================
-# BL-088: roster no longer comes from the seed, so client-list coverage is
+# roster no longer comes from the seed, so client-list coverage is
 # gone; `client show` runs on a bootstrap-only DB (internal_0 + provisioned
 # external_1).
 
@@ -261,7 +261,7 @@ class TestClientSetApproval(_BootstrapCliBase):
         assert "at least one of read/write" in err
 
     def test_write_on_prints_static_manual_hint(self, invoke):
-        """BL-095 AP-4: --write on prints the birth-gate hint (no live count;
+        """--write on prints the birth-gate hint (no live count;
         MK has no access.db visibility)."""
         rc, out, _ = invoke(
             ["client", "set-approval", "external_1", "--write", "on"]
@@ -298,7 +298,7 @@ class TestClientSetApproval(_BootstrapCliBase):
 
 
 # ==========================================================================
-# TestClientSetVisible (BL-087 S2-1)
+# TestClientSetVisible
 # ==========================================================================
 
 
@@ -487,7 +487,7 @@ class TestArgparseErrors:
 
 
 # ==========================================================================
-# BL-051 AP-1: inspect-schema
+# inspect-schema
 # ==========================================================================
 
 
@@ -502,7 +502,7 @@ class TestInspectSchema:
         assert "column | type | not_null | default | pk" in out
 
     def test_output_lists_workspace_root_column(self, invoke_with_db_path):
-        """BL-051 AP-1: workspace_root must appear in the dump."""
+        """workspace_root must appear in the dump."""
         rc, out, _ = invoke_with_db_path(["inspect-schema"])
         assert rc == 0
         assert "workspace_root" in out
@@ -549,7 +549,7 @@ class TestInspectSchema:
 
 
 # ==========================================================================
-# TestCreateDeactivateCli (BL-062 AP-3)
+# TestCreateDeactivateCli
 # ==========================================================================
 
 

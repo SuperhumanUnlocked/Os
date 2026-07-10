@@ -96,7 +96,7 @@ class AccessClient extends GepettoApiClient {
   /**
    * Parse the response body of a failed approve/reject request and throw a
    * `PendingOperationError` whose `message` carries the most informative
-   * backend text available. Body shapes handled (BL-05Y AP-5):
+   * backend text available. Body shapes handled:
    *   - 409/422: `PendingOperationResultDTO` — prefer `reason`, then a
    *     synthesized race-lost line if `outcome === 'not_pending'` and
    *     `resolved_by` is populated, otherwise `outcome` itself.

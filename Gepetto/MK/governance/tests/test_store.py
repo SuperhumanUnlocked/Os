@@ -39,7 +39,7 @@ from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 
-# BL-088: the seed now creates ONLY the internal_0 bootstrap singleton. The
+# the seed now creates ONLY the internal_0 bootstrap singleton. The
 # former 7-slot roster is reconstructed via create_client on the apply-topology
 # path, not from the seed.
 _SEED_SLOTS = frozenset({"internal_0"})
@@ -126,9 +126,9 @@ class TestGetClient:
         assert client.worker_authorized is True
 
     def test_workspace_root_is_null_post_seed(self, mkstore):
-        """BL-051 AP-1: Migration 003 is schema-only, no pre-fill. The seeded
+        """Migration 003 is schema-only, no pre-fill. The seeded
         internal_0 row starts at NULL workspace_root; MKStore projects it as
-        Python ``None`` (BL-088: only internal_0 is seeded)."""
+        Python ``None`` (only internal_0 is seeded)."""
         client = mkstore.get_client("internal_0")
         assert client is not None
         assert client.workspace_root is None
@@ -170,7 +170,7 @@ class TestListClients:
             assert c.visible_in_ui is True
 
     def test_visible_only_matches_spec(self, mkstore):
-        """BL-088: only internal_0 is seeded and it is hidden (visible_in_ui=0),
+        """only internal_0 is seeded and it is hidden (visible_in_ui=0),
         so the visible-only view is empty until the roster is reconstructed."""
         visible = mkstore.list_clients(visible_only=True)
         assert {c.client_id for c in visible} == set()

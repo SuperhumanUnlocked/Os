@@ -41,7 +41,7 @@ from .conftest import approve_session_request, create_session
 
 
 class TestMCPAnchorResolution:
-    """BL-062 AP-4: an external MCP client must present a process_anchor
+    """An external MCP client must present a process_anchor
     (ACCESS_ADAPTER_ANCHOR) matching an active client_bindings row. Internal
     clients over stdio present no IP -> the anchor gate is external-only."""
 
@@ -76,7 +76,7 @@ class TestMCPAnchorResolution:
 
     def test_external_without_anchor_binding_denied(self, temp_workspace):
         # external_1 has NO binding at all -> MISSING_BINDING (not
-        # BINDING_MISMATCH). BL-088 AP-2a: the fixture provisions external_1 via
+        # BINDING_MISMATCH). The fixture provisions external_1 via
         # create_client and strips it back to unbound, so this asserts the
         # genuine unbound path -- matching the failure class guards against a
         # silent flip to BINDING_MISMATCH if a stray binding ever leaks in.
@@ -335,12 +335,12 @@ class TestMCPPolling:
         assert result["status"] == "error"
         assert result["failure_class"] == "operation_failed"
         assert result["reason"] == "executor_failed"
-        # AP-7: diagnostics suppressed on default body; functional meta stays.
+        # diagnostics suppressed on default body; functional meta stays.
         assert "client_id" not in result
         assert result["meta"] == {"request_id": "req-1"}
 
     def test_handle_poll_target_gone_reason_prefix_survives(self, mcp_adapter):
-        """BL-099: a target_gone integrity failure's reason-prefix marker
+        """A target_gone integrity failure's reason-prefix marker
         survives projection to the MCP surface (reason-prefix contract, so the
         operator can tell it from a hash mismatch without an enum change)."""
         mcp_adapter.router = MagicMock()
@@ -383,7 +383,7 @@ class TestMCPPolling:
 
         assert result["status"] == "session_required"
         assert result["reason"] == "no_active_session_pending_approval"
-        # AP-7: original-read diagnostics suppressed; functional meta stays.
+        # original-read diagnostics suppressed; functional meta stays.
         assert "client_id" not in result
         assert "approval_mode" not in result
         assert result["meta"]["request_created"] is True
@@ -395,11 +395,11 @@ class TestMCPPolling:
     def test_session_required_handoff_emits_pending_approval_signal(
         self, mcp_adapter,
     ):
-        """BL-083 AP-6: the fresh session-pending-approval read handoff surfaces
+        """The fresh session-pending-approval read handoff surfaces
         the session.pending_approval Signal in the MCP response body. The still-
         pending path routes through read_to_wire(original) -> project_status_body,
         which serializes wire.signals; original.reason ==
-        no_active_session_pending_approval triggers the AP-4 Part C producer, so
+        no_active_session_pending_approval triggers the Part C producer, so
         the Signal reaches the consumer, not just the renderer."""
         mcp_adapter._fast_path_poll = Mock(return_value=RoutedPollResult(
             outcome="session_required",
@@ -468,7 +468,7 @@ class TestMCPPolling:
         # diagnostics. No status='pending_confirmation', no meta.poll_tool.
         assert result['outcome'] == 'executed'
         assert result['request_id'] == 'req_fast_success'
-        # AP-7: write diagnostics suppressed on the default body.
+        # write diagnostics suppressed on the default body.
         assert 'resolved_path' not in result
         assert 'poll_tool' not in result.get('meta', {})
         # Fast-path slept at least once (one iteration to resolve).
@@ -504,7 +504,7 @@ class TestMCPPolling:
 
         # Consumer-poll Pending-Response surface.
         assert result['status'] == 'pending_confirmation'
-        # AP-7: write diagnostics suppressed; functional meta below stays.
+        # write diagnostics suppressed; functional meta below stays.
         assert 'resolved_path' not in result
 
         # Consumer-poll contract in meta.
@@ -772,7 +772,7 @@ class TestMCPResponseDiagnostics:
     def test_mcp_response_default_omits_diagnostics(
         self, mock_sleep, temp_workspace
     ):
-        """AP-7: an auto-approved read on the default MCP surface (no
+        """An auto-approved read on the default MCP surface (no
         GEPETTO_MCP_DEBUG) keeps the file payload but omits all 6 audit
         diagnostic keys (approval_mode/outcome, client_id, resolver fields).
 
@@ -805,7 +805,7 @@ class TestMCPResponseDiagnostics:
     def test_mcp_response_debug_env_includes_diagnostics(
         self, mock_sleep, temp_workspace
     ):
-        """AP-7: with GEPETTO_MCP_DEBUG set, the same read brings the audit
+        """With GEPETTO_MCP_DEBUG set, the same read brings the audit
         diagnostics back onto the MCP body (server-ENV debug switch, read once
         at adapter init)."""
         env_patch = {
@@ -861,7 +861,7 @@ class TestFastPathTerminalApprovalOutcome:
         # approval_outcome is set explicitly by the adapter (functional terminal
         # decision), so it survives even though audit diagnostics are suppressed.
         assert resp["approval_outcome"] == "rejected"
-        # AP-7: the 202-snapshot diagnostics are suppressed on the default body.
+        # the 202-snapshot diagnostics are suppressed on the default body.
         assert "resolved_path" not in resp
 
     def test_success_overrides_pending_approval_outcome(self, mcp_adapter):
@@ -893,7 +893,7 @@ class TestMCPWireMapping:
     """Wire-mapping helpers: success, error, session_required terminal."""
 
     def test_build_success_response_keeps_data_omits_diagnostics(self, mcp_adapter):
-        """AP-7: success response carries status + data fields; audit
+        """Success response carries status + data fields; audit
         diagnostics are omitted on the default (non-debug) body."""
         assert mcp_adapter._include_audit is False
         routed = RoutedReadResult(
@@ -916,7 +916,7 @@ class TestMCPWireMapping:
         assert "approval_outcome" not in response
 
     def test_build_success_response_includes_diagnostics_in_debug(self, mcp_adapter):
-        """AP-7 debug: with include_audit set, the helper restores diagnostics."""
+        """Debug: with include_audit set, the helper restores diagnostics."""
         mcp_adapter._include_audit = True
         routed = RoutedReadResult(
             outcome="success",
@@ -931,7 +931,7 @@ class TestMCPWireMapping:
 
     def test_build_error_response_surfaces_failure_class(self, mcp_adapter):
         """failure_class is visible on the wire (functional). Audit diagnostics
-        are omitted on the default body (AP-7)."""
+        are omitted on the default body."""
         routed = RoutedReadResult(
             outcome="error",
             failure_class="s1_unavailable",
@@ -948,7 +948,7 @@ class TestMCPWireMapping:
 
     def test_build_denied_response_shape_stable_for_read(self, mcp_adapter):
         """_build_denied_response keeps the read-side denied functional shape
-        (status, reason); audit diagnostics omitted by default (AP-7)."""
+        (status, reason); audit diagnostics omitted by default."""
         routed = RoutedReadResult(
             outcome="denied",
             reason="boundary_violation",
@@ -966,7 +966,7 @@ class TestMCPWireMapping:
 
     def test_build_denied_response_shape_stable_for_write(self, mcp_adapter):
         """The same helper composes the write-side denied wire identically
-        (read+write share); audit diagnostics omitted by default (AP-7)."""
+        (read+write share); audit diagnostics omitted by default."""
         routed = RoutedWriteResult(
             outcome="denied",
             reason="path_validation_error",
@@ -1011,7 +1011,7 @@ class TestMCPWireMapping:
         assert response["status"] == "success"
         assert response["path"] == "x.txt"
         assert response["bytes_written"] == 12
-        assert "resolved_path" not in response  # AP-7: audit omitted by default
+        assert "resolved_path" not in response  # audit omitted by default
 
     def test_routed_write_to_mcp_response_dispatches_denied(self, mcp_adapter):
         """Denied routes through _build_denied_response."""
@@ -1024,7 +1024,7 @@ class TestMCPWireMapping:
 
         assert response["status"] == "denied"
         assert response["reason"] == "boundary_violation"
-        assert "resolved_path" not in response  # AP-7: audit omitted by default
+        assert "resolved_path" not in response  # audit omitted by default
 
     def test_routed_write_to_mcp_response_dispatches_error(self, mcp_adapter):
         """Error routes through _build_error_response."""
@@ -1039,7 +1039,7 @@ class TestMCPWireMapping:
         assert response["failure_class"] == "s1_unavailable"
         assert response["reason"] == "s1_unavailable"
         assert "message" not in response
-        assert "resolved_path" not in response  # AP-7: audit omitted by default
+        assert "resolved_path" not in response  # audit omitted by default
 
 
 class TestF3AccessServiceFailureSmoke:
@@ -1145,7 +1145,7 @@ class TestF3AccessServiceFailureSmoke:
 
 
 class TestMCPWriteUnifiedPath:
-    """BL-071 L4 evidence: auto and pending writes share one WriteExecutor
+    """L4 evidence: auto and pending writes share one WriteExecutor
     core. These full-stack tests (real AccessService / router / hub /
     file_ops, real disk) complement the L3 router units and the L-EC
     executor units.

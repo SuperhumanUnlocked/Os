@@ -24,7 +24,7 @@
 # DependsOn: []
 # ---
 
-"""BL-062 AP-6 anchor-cutover rehearsal (temp copy; never writes the live DB).
+"""Anchor-cutover rehearsal (temp copy; never writes the live DB).
 
 Proves the external ip_allowlist -> process_anchor cutover green on a byte-copy
 of the live governance.db before the operator runs `apply-topology` live:
@@ -34,7 +34,7 @@ of the live governance.db before the operator runs `apply-topology` live:
   * internal_0 keeps BOTH loopbacks, internal_2 keeps BOTH IPs (recovery + Spark
     reachability preserved through the cutover);
   * external_1/external_2 now carry a single process_anchor binding;
-  * the AP-4 resolver resolves external-by-anchor and internal-by-IP, and denies
+  * the resolver resolves external-by-anchor and internal-by-IP, and denies
     a wrong anchor (BINDING_MISMATCH) -- fail-closed.
 
 Exit 0 iff every check passes.
@@ -136,7 +136,7 @@ def rehearse(live_db: Path, topology_path: Path) -> tuple[bool, list[str]]:
             ).fetchone()[0]
             _c("internal_2 keeps worker_authorized", i2w == 1, f"got {i2w}")
 
-        # Resolver smoke against the rebuilt copy (AP-4 live scenarios).
+        # Resolver smoke against the rebuilt copy (live scenarios).
         store = MKStore(tmp)
 
         def _res(cid, val, frm):

@@ -91,7 +91,7 @@ def http_client():
         ],
         filename="governance.db",
     )
-    # AP-4: resolver reads IP bindings from governance.db, not service.yaml.
+    # resolver reads IP bindings from governance.db, not service.yaml.
     seed_ip_bindings(governance_db, {"internal_2": ["127.0.0.1"]})
 
     app = create_app(config_dir, mk_db_path=governance_db)
@@ -227,7 +227,7 @@ CLIENT = "internal_2"
 
 class TestHTTPBounds:
     """HTTP rejects the same out-of-bound inputs with 422 (Pydantic Field
-    bounds, unchanged by AP-8a)."""
+    bounds)."""
 
     def test_http_read_preview_lines_over_max_422(self, http_client):
         resp = http_client.post(

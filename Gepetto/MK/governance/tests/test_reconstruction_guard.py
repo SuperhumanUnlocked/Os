@@ -28,7 +28,7 @@
 #   - "pip:pytest@8.3.3"
 # ---
 
-"""Reconstruction visibility guard (BL-088 AP-2b, concept Testing/D4).
+"""Reconstruction visibility guard.
 
 Exercises the canonical from-scratch chain on a scratch governance.db and
 asserts the *reconstructed* visibility distribution:

@@ -24,7 +24,7 @@
 #   - "pip:pyyaml@6.0"
 # ---
 
-"""Tests for the semantic loop controller (AP-4)."""
+"""Tests for the semantic loop controller."""
 
 from pathlib import Path
 
@@ -137,7 +137,7 @@ def test_incomplete_policy_raises():
 
 
 def test_boundary_same_failure_class_aborts_at_n():
-    """BL-060 core: two boundary denials with *different* signatures still hit
+    """Two boundary denials with *different* signatures still hit
     the same_failure_class cap — varied paths cannot escape."""
     state = LoopControlState.from_policy(_full_policy())
     d1 = _fail(state, FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value, signature="read(/a)")
@@ -207,7 +207,7 @@ def test_task_terminal_stops_immediately():
 def test_reject_family_stops_immediately(fc):
     """Reject-family and ownership_violation are task-terminal: loop control
     short-circuits to TASK_TERMINAL_DENIAL with no budget counting, even though
-    these classes are deliberately absent from failure_class_actions (AP-5)."""
+    these classes are deliberately absent from failure_class_actions."""
     state = LoopControlState.from_policy(_full_policy())
     d = state.record_tool_result(
         failure_class=fc,
@@ -220,7 +220,7 @@ def test_reject_family_stops_immediately(fc):
 
 
 def test_approval_timeout_is_task_terminal_not_unknown_loop():
-    """BL-075 repair: an approval timeout stops the task via APPROVAL_TIMEOUT
+    """An approval timeout stops the task via APPROVAL_TIMEOUT
     (task-terminal, TASK_TERMINAL_DENIAL, no budget counting) -- NOT the `unknown`
     sentinel that previously mis-fired the n=1 same_failure_class budget as a loop
     abort. _fail derives terminal_scope from the real projection, so this also
@@ -257,7 +257,7 @@ def test_real_worker_policy_is_complete_and_valid():
     fca = data["worker_policy"]["loop_policy"]["failure_class_actions"]
     state = LoopControlState.from_policy(fca)  # raises if incomplete/malformed
     assert state._enabled is True
-    # AP-5 write-domain budgets ship in the real policy.
+    # Write-domain budgets ship in the real policy.
     assert state._actions["write_failed"].budget_kind == "same_call_signature"
     assert state._actions["write_failed"].budget_n == 2
     assert state._actions["write_integrity_error"].budget_n == 3
@@ -267,7 +267,7 @@ def test_real_worker_policy_is_complete_and_valid():
 
 
 def test_invalid_tool_args_recoverable_then_capped():
-    """BL-064: a single 422 (invalid_tool_args) must NOT terminate the task --
+    """A single 422 (invalid_tool_args) must NOT terminate the task --
     the model can retry with corrected args. Identical wrong-arg repeats are
     capped at the same_call_signature budget (n=3), never the unknown n=1
     sentinel."""

@@ -18,12 +18,12 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Synthetic tests for ``Gepetto.persistence.classification`` (BL-054 AP-1b).
+Synthetic tests for ``Gepetto.persistence.classification``.
 
 Covers the parser (structure + duplicates), schema introspection (framework
 tables excluded narrowly), and every enforcement fault code in order:
 identity -> vocabulary -> coverage -> staleness, plus the positive pass
-against the real MK resilience policy vocabulary (AP-1a).
+against the real MK resilience policy vocabulary.
 """
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ from Gepetto.persistence.classification import (
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 
-# Real MK vocabulary (AP-1a): table durable-curated/transient-runtime;
+# Real MK vocabulary: table durable-curated/transient-runtime;
 # column seedable-public/seedable-local/secret-never-seed/runtime-never-seed.
 POLICY = load_resilience_policy().policy
 

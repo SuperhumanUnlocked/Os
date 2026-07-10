@@ -150,7 +150,7 @@ _BOUNDS_FIELDS = {
 }
 
 # Raw write-method names on RegistryStore. SSOT for the write-surface guard
-# (tests/test_registry_write_surface_guard.py, BL-054 A2): production code
+# (tests/test_registry_write_surface_guard.py): production code
 # outside the sanctioned facades must not call these directly. The contract is
 # in the class docstring; this list is only its machine-checkable form.
 # B3 (snapshot-trigger) classification of these writes:
@@ -262,7 +262,7 @@ class RegistryStore:
     side-effects. Single-active per device is a UI-state-machine concern,
     not a DB invariant.
 
-    Write-surface contract (BL-054): these write methods are the *raw*
+    Write-surface contract: these write methods are the *raw*
     surface and do NOT run RegistryTooling's validation (Pydantic
     InstanceWriteModel, cross-DB client_id FK, auto-backup). Writes that must
     be validated go through RegistryTooling. The curated git seed is

@@ -131,7 +131,7 @@ def classify(
 
     Order: missing/empty short-circuit -> integrity probe (corruption gate) ->
     raw bootstrap state -> L0 identity -> policy severity lookup. Reusable by both
-    the CLI (today) and AP-6 service-boot wiring (it takes primitives, not DbSpec).
+    the CLI (today) and service-boot wiring (it takes primitives, not DbSpec).
     """
     db_path = Path(db_path)
 

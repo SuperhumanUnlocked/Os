@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Unit tests for ``Gepetto.persistence.identity`` (BL-054 L0).
+Unit tests for ``Gepetto.persistence.identity``.
 
 Covers the identity contract:
   - stamp then verify confirms role + owner (OK)

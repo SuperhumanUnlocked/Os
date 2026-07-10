@@ -118,7 +118,7 @@ async def test_refresh_no_retry_on_http_5xx():
 
 
 # =============================================================================
-# BL-102 AP-2: lifecycle-aware probe gate (prober level, DB-free)
+# lifecycle-aware probe gate (prober level, DB-free)
 # =============================================================================
 
 
@@ -216,7 +216,7 @@ async def test_gate_backoff_reset_on_stopped():
 
 
 # =============================================================================
-# BL-102 AP-2: /api/health aggregation + desired-state threading (routes level)
+# /api/health aggregation + desired-state threading (routes level)
 # =============================================================================
 
 

@@ -27,21 +27,21 @@
 # DependsOn: []
 # ---
 
-"""Topology apply-step (BL-062 AP-3.5c Scope A).
+"""Topology apply-step.
 
-Provisions governance.db from ``client_topology.local.json`` (concept §6):
+Provisions governance.db from ``client_topology.local.json``:
 
   * client missing  -> ``create_client(id, kind, bindings)`` (authz-default-denied)
   * client exists   -> ``replace_active_client_bindings`` (+ ``set_workspace_root``)
   * then the authz manifest is applied via ``set_authz_flag`` -- the ONLY grant step.
 
-**Stage ownership (§6):** this step owns stage 2 (topology) + stage 3 (authz) of the
+**Stage ownership:** this step owns stage 2 (topology) + stage 3 (authz) of the
 four-stage recovery chain. Stage 1 (``seed``, persistence CLI) and stage 4 (registry
 baseline import, persistence CLI) are ADJACENT commands and are NOT called from here --
 the step never reaches into EC/registry. It only *asserts* ``internal_2`` exists after
 its run (an operator warning before the registry FK step), it does not run that step.
 
-Uses ONLY existing writers (AP-3.5a); adds none. Idempotent: ``replace`` is delete+insert
+Uses ONLY existing writers; adds none. Idempotent: ``replace`` is delete+insert
 and the authz flags are set-to-value, so re-running against the same file drifts nothing.
 
 **workspace_root (E7):** applied only when the file carries a non-null value. A ``null``
@@ -152,7 +152,7 @@ def apply_topology(
             )
             report.workspace_roots_set.append(client.client_id)
 
-    # Stage 3: authz manifest -- the ONLY authz grant step (§6).
+    # Stage 3: authz manifest -- the ONLY authz grant step.
     report.authz_warnings = apply_authz_manifest(
         manifest, store=store, tooling=tooling, actor=actor
     )
@@ -176,7 +176,7 @@ def load_and_apply_topology(
     The CLI entry point. Missing live topology file -> template fallback
     (``template_only``); missing DB -> ``GovernanceTooling`` raises with the
     bootstrap hint. ``snapshot_hook`` is passed through to the writer for the
-    post-success curation snapshot (BL-054), matching the ``client`` CLI path.
+    post-success curation snapshot, matching the ``client`` CLI path.
     """
     topology = load_client_topology(topology_path)
     manifest = load_manifest(manifest_path)

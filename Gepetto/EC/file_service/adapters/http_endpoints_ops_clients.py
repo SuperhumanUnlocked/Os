@@ -174,7 +174,7 @@ async def update_client_settings(
         actor=client_id,
     )
 
-    # BL-095 AP-4 (DD-3): on a write->ON flip only, surface how many of this
+    # on a write->ON flip only, surface how many of this
     # client's write requests are STILL pending (manual). The flip is a
     # birth-gate change and deliberately does NOT touch these rows; this count
     # closes the "feels inert" gap without any bulk-execute. In-domain read via

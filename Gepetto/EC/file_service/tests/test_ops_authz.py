@@ -76,7 +76,7 @@ from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActi
 # ============================================
 
 def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
-    """BL-062 AP-4: the resolver sources IP bindings from governance.db, so
+    """The resolver sources IP bindings from governance.db, so
     service.yaml no longer carries allowed_ips / ip_client_binding. Only the
     non-auth http fields remain; ops.enabled = True so all routers mount.
     """
@@ -107,7 +107,7 @@ def _make_app(
     """Each call produces a fresh workspace, fresh config, fresh governance.db
     and a fresh FastAPI app via the canonical create_app factory. Test
     isolation is per-call. The TestClient presents 127.0.0.1 (not the default
-    "testclient" host) so the AP-4 resolver can match an ip_allowlist binding.
+    "testclient" host) so the resolver can match an ip_allowlist binding.
     """
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -120,7 +120,7 @@ def _make_app(
 
     _write_service_yaml(config_dir, workspace)
 
-    # BL-088 AP-2a: bootstrap-only base (internal_0) + the internal roster this
+    # bootstrap-only base (internal_0) + the internal roster this
     # harness binds below, provisioned via create_client. seed_ip_bindings then
     # re-binds them (delete+insert supersedes the create dummy). Provisioning is
     # fixed to internal_1/2/3 so the /ops/clients roster count is deterministic.
@@ -130,7 +130,7 @@ def _make_app(
         clients=["internal_1", "internal_2", "internal_3"],
         activate=list(activations),
     )
-    # AP-4: bind every internal slot to loopback so any internal caller
+    # bind every internal slot to loopback so any internal caller
     # resolves. External slots stay unbound on the HTTP path -- external-over-
     # HTTP is a KIND_MISMATCH by design (externals use the MCP process_anchor
     # path), so they are never HTTP callers here.
@@ -166,10 +166,10 @@ _OCCUPIED_LOCAL_UNAUTHORIZED = SlotActivation(
     display_name="Spark",
     governance_authorized=False,
 )
-# Worker-self poll identities (BL-075 AP-2).
+# Worker-self poll identities.
 # internal_2 is the worker slot (worker_authorized=1, governance=0): it can
 # reach /ops/sessions/self/poll but NOT the governance-gated mgmt routes.
-# BL-088 AP-2a: create_client no longer inherits the seed's worker default, so
+# create_client no longer inherits the seed's worker default, so
 # the flag is set explicitly here.
 _WORKER_SELF = SlotActivation(
     slot="internal_2",
@@ -177,7 +177,7 @@ _WORKER_SELF = SlotActivation(
     worker_authorized=True,
 )
 # internal_1 seeds with zero authz flags: occupied but not worker_authorized.
-# (AP-4: an internal slot -- externals cannot authenticate over HTTP.)
+# (an internal slot -- externals cannot authenticate over HTTP.)
 _OCCUPIED_NON_WORKER = SlotActivation(
     slot="internal_1",
     display_name="Local Non-Worker",
@@ -201,7 +201,7 @@ class TestOpsClientsGetAuthz:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "success"
-        # BL-088 AP-2a: bootstrap-only base + provisioned internal_1/2/3 = 4
+        # bootstrap-only base + provisioned internal_1/2/3 = 4
         # (the harness no longer seeds the 7-slot roster; no filter applied).
         assert len(body["clients"]) == 4
         # GovernanceClientDTO contract: trust + boundary fields only.
@@ -281,7 +281,7 @@ class TestOpsClientsPutAuthz:
         assert resp.status_code == 403, resp.text
         assert resp.json()["reason"] == "not_governance_authorized"
 
-    # ---- BL-095 AP-4 (DD-3): pending-remaining feedback on write->ON flip ----
+    # ---- pending-remaining feedback on write->ON flip ----
 
     def _seed_pending(self, client, slot, path, action="write", content="x"):
         hub = client.app.state.access_service.confirmation_hub
@@ -511,7 +511,7 @@ class TestAllOpsRoutersAuthorized:
 
 
 # ============================================
-# Test 10: GET /ops/sessions/self/poll (BL-075 AP-2)
+# Test 10: GET /ops/sessions/self/poll
 # ============================================
 
 def _poll_stub(outcome, *, failure_class=None, reason=None, meta=None,
@@ -566,7 +566,7 @@ class TestRoutedPollToHttp:
         assert status == 500
 
     def test_error_carries_reason_data_meta_omits_diagnostics(self):
-        # AP-7: poll body keeps reason/data/functional-meta; diagnostics omitted.
+        # poll body keeps reason/data/functional-meta; diagnostics omitted.
         status, body = routed_poll_to_http(
             _poll_stub(
                 "error",
@@ -652,7 +652,7 @@ class TestOpsSessionsSelfPoll:
         assert resp.json().get("reason") == "not_worker_authorized"
 
     def test_external_over_http_is_denied_kind_mismatch(self, tmp_path):
-        """AP-4 sharp cut: an external client cannot authenticate over HTTP.
+        """Sharp cut: an external client cannot authenticate over HTTP.
 
         external_1 is client_kind=external -> the resolver expects a
         process_anchor binding, but an HTTP caller presents an IP -> the

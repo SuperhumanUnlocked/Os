@@ -24,7 +24,7 @@
 # DependsOn: []
 # ---
 
-"""BL-062 AP-2 rebuild rehearsal — prove the rebuild green on a temp DB.
+"""Rebuild rehearsal — prove the rebuild green on a temp DB.
 
 Two modes, both gated on ``capture_delta.verify_delta`` (integrity_check +
 foreign_key_check + schema version + workspace_root/binding reconciliation):

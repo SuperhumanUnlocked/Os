@@ -104,7 +104,7 @@ _EXTERNAL_1 = {
 
 @pytest.fixture
 def db_path(tmp_path):
-    # BL-088 AP-2a: bootstrap-only base + internal_2 / external_1 via
+    # bootstrap-only base + internal_2 / external_1 via
     # create_client so apply-topology takes the *replace* path on them (not
     # create); internal_4 stays absent for the create-missing test. Dummy
     # bindings are wiped by replace_active_client_bindings (delete+insert).

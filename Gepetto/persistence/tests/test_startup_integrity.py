@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.Persistence"]
 # ---
 """
-Tests for ``Gepetto.persistence.startup_integrity.classify`` (BL-054 AP-5).
+Tests for ``Gepetto.persistence.startup_integrity.classify``.
 
 Pins the observation -> classification mapping on the real MK policy:
   - stamped + migrated + integrity ok -> ok,

@@ -20,7 +20,7 @@
 # Visibility: "Visible"
 # ---
 
-"""Unit tests for the BL-064 /execute response contract (AP-2 success + AP-3 error)."""
+"""Unit tests for the /execute response contract."""
 
 from pydantic import TypeAdapter
 

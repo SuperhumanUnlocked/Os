@@ -29,7 +29,7 @@
 #   - "pip:mcp@1.28.1"
 # ---
 
-"""AP-3a: canonical MCP baseline (all 15) + manifest-driven access_read pilot."""
+"""Canonical MCP baseline (all 15) + manifest-driven access_read pilot."""
 
 from __future__ import annotations
 
@@ -50,13 +50,13 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
 )
 
 # Canonical MCP registration yardstick, captured from the live registration
-# (§3.5). Preserves pydantic specifics verbatim -- absent param descriptions,
+# Preserves pydantic specifics verbatim -- absent param descriptions,
 # injected per-property + top-level titles, and default entries. This is the
 # byte-identical baseline the manifest-driven seam must reproduce for every
 # tool. Do NOT edit to make a test pass: a diff here is a real declaration
 # change (a finding). One DECLARED change lives here: access_edit.edits.items
-# was enriched in AP-3d (list[dict] additionalProperties flattening -> explicit
-# old_text/new_text object schema); every other tool stays as AP-3c froze it.
+# was enriched (list[dict] additionalProperties flattening -> explicit
+# old_text/new_text object schema); every other tool stays frozen.
 _BASELINE_JSON = r"""
 {
   "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to an existing file.", "inputSchema": {"properties": {"content": {"title": "Content", "type": "string"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "content"], "title": "access_appendArguments", "type": "object"}},
@@ -252,7 +252,7 @@ def test_mcp_signature_tool_fn_regenerates_access_read_signature() -> None:
 
 
 # ============================================================================
-# AP-3c: _DISPATCH bidirectional guard (Grant-Gap discipline)
+# _DISPATCH bidirectional guard (Grant-Gap discipline)
 # ============================================================================
 
 
@@ -269,12 +269,12 @@ def test_dispatch_map_has_no_orphan_entries() -> None:
 
 
 # ============================================================================
-# AP-3b: signature source completion -- regenerate all 15 from mcp_signature
+# signature source completion -- regenerate all 15 from mcp_signature
 # ============================================================================
 
 
 def _regenerated_tools():
-    """Register all 15 tools from cap.mcp_signature via the AP-3c seam."""
+    """Register all 15 tools from cap.mcp_signature via the seam."""
     mcp = FastMCP("Gepetto Access Service")
     for name, cap in MANIFEST.items():
         mcp.tool(**_catalog_meta(name))(_mcp_signature_tool_fn(cap, lambda **kw: {}))
@@ -283,7 +283,7 @@ def _regenerated_tools():
 
 def test_guard2_regeneration_byte_identical_all_15() -> None:
     # GUARD #2: a signature rebuilt from mcp_signature regenerates a canonical
-    # snapshot byte-identical to the frozen AP-3a baseline, for ALL 15 tools.
+    # snapshot byte-identical to the frozen baseline, for ALL 15 tools.
     # Any failure => a field is missing from the manifest source.
     tools = _regenerated_tools()
     assert set(tools) == set(BASELINE)
@@ -337,15 +337,15 @@ def test_mcp_only_params_present_and_never_in_worker() -> None:
 
 
 # ============================================================================
-# AP-3d: declared MCP array-item enrichment (access_edit only)
+# declared MCP array-item enrichment (access_edit only)
 # ============================================================================
 
-# The AP-3c live form of access_edit.edits.items (list[dict] flattening).
+# The live form of access_edit.edits.items (list[dict] flattening).
 _AP3C_EDIT_ITEMS_BEFORE = {"additionalProperties": True, "type": "object"}
 
 
 def test_only_access_edit_changed_vs_ap3c() -> None:
-    # AP-3d changes exactly ONE tool. Every other tool is byte-identical to the
+    # Exactly ONE tool changes. Every other tool is byte-identical to the
     # frozen baseline, and access_edit differs ONLY in edits.items.
     tools = _registered_tools()
     for name in BASELINE:
@@ -381,7 +381,7 @@ def test_access_edit_items_enriched_not_flattened() -> None:
 
 
 def test_access_read_multi_paths_unchanged_noop() -> None:
-    # read_multi.paths was already list[str] == catalog rich form: AP-3d no-op.
+    # read_multi.paths was already list[str] == catalog rich form: no-op.
     tools = _registered_tools()
     assert tools["access_read_multi"].parameters["properties"]["paths"]["items"] == {
         "type": "string"

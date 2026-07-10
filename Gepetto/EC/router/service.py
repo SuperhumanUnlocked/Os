@@ -76,7 +76,7 @@ _runtimes_config: Optional[RuntimesConfig] = None  # Registry-backed runtimes co
 _health_prober = None
 _runtime_manager: Optional[RuntimeManager] = None
 _registry_store = None                      # RegistryStore (lifecycle managed)
-_ollama_desired_state_store = None          # BL-102: S2-owned desired-state accessor
+_ollama_desired_state_store = None          # S2-owned desired-state accessor
 
 
 def get_config():
@@ -189,7 +189,7 @@ async def lifespan(app: FastAPI):
     set_runtime_manager(_runtime_manager)
     set_ollama_config(runtimes_config)
 
-    # BL-102 AP-1: S2 is the sole writer of Ollama desired-state. Shares the
+    # S2 is the sole writer of Ollama desired-state. Shares the
     # RegistryStore connection (single connection per process).
     from Gepetto.EC.registry.ollama_desired_state_store import (
         OllamaDesiredStateStore,

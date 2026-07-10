@@ -49,7 +49,7 @@ from Gepetto.MK.governance.testing import provision_test_governance_db
 
 @pytest.fixture
 def db_path(tmp_path):
-    # BL-088 AP-2a: bootstrap-only base (internal_0, the manifest's required
+    # bootstrap-only base (internal_0, the manifest's required
     # client) + internal_2 (its optional client) via create_client. The manifest
     # applier only touches these two; authz is granted by apply, not the seed.
     return provision_test_governance_db(tmp_path, clients=["internal_2"])

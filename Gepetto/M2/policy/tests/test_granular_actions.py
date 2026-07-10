@@ -78,7 +78,7 @@ logging:
         ],
     )
     
-    # BL-05X AP-2: stores no longer self-create schema; apply migrations to access.db first (materialise data/ so the runner has a parent dir).
+    # stores no longer self-create schema; apply migrations to access.db first (materialise data/ so the runner has a parent dir).
     data_dir = temp_workspace / "data"
     data_dir.mkdir(exist_ok=True)
     apply_access_migrations(data_dir / "access.db")

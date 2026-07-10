@@ -430,7 +430,7 @@ def _minimal_instance() -> RuntimeInstance:
 
 
 # =====================================================================
-# Baseline restore (BL-054 AP-1d)
+# Baseline restore
 # =====================================================================
 
 
@@ -450,7 +450,7 @@ def _check_baseline_envelope(data: Any, source: Path) -> str | None:
 
     Return None if the baseline is a well-formed registry/EC baseline carrying
     only seedable-public columns; else a sachliche refusal reason (no UX
-    prefix — the caller frames it). The counter-check to the AP-1c export:
+    prefix — the caller frames it). The counter-check to the export:
     only a legitimate baseline format is accepted, never arbitrary JSON.
     """
     if not isinstance(data, dict):
@@ -489,7 +489,7 @@ class BaselineRestoreResult:
 
     ``ok`` True on success; otherwise ``detail`` carries a sachliche refusal/
     error reason (no UX prefix). ``fk_error`` flags a cross-DB client FK
-    violation, which the CLI maps to a distinct exit code and the AP-6
+    violation, which the CLI maps to a distinct exit code and the
     recovery orchestrator records in its panic marker. ``backup`` is the
     pre-restore backup path when one was written (the fail-closed pre-clear
     backup ran).
@@ -507,8 +507,8 @@ def restore_baseline_into(
 ) -> BaselineRestoreResult:
     """Restore the curated public baseline at ``source`` into the registry DB.
 
-    The owner-validated registry seed-restore mechanic (BL-054 AP-1d), reused
-    both by the operator CLI (``cmd_import_baseline``) and by the BL-054 AP-6
+    The owner-validated registry seed-restore mechanic, reused
+    both by the operator CLI (``cmd_import_baseline``) and by the
     recovery orchestrator's seed-fallback. ``persistence`` never imports this;
     the CLI layer injects it as the registry seed-restore callback.
 
@@ -608,7 +608,7 @@ def restore_baseline_into(
 
 
 def cmd_import_baseline(args: argparse.Namespace) -> int:
-    """CLI wrapper over ``restore_baseline_into`` (BL-054 AP-1d).
+    """CLI wrapper over ``restore_baseline_into``.
 
     Maps the structured result onto operator output + exit codes: 0 success,
     2 cross-DB client FK violation, 1 any other refusal/error.

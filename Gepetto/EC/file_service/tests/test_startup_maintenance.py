@@ -156,7 +156,7 @@ def test_reconcile_stale_approved_no_op_on_pending(temp_workspace):
 def test_reconcile_respects_custom_grace_seconds(temp_workspace):
     """grace_seconds is honored: a row young for the default is stale for a smaller grace.
 
-    BL-095 AP-1b: the reaper reads exactly ONE grace source (the passed
+    The reaper reads exactly ONE grace source (the passed
     grace_seconds). A record approved 120 s ago is WITHIN the 300 s default
     (untouched) but PAST a 60 s grace (reconciled).
     """

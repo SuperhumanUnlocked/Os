@@ -258,15 +258,15 @@ class TestEnhancedDescriptions:
 
 
 class TestWorkerProjectionByteIdentical:
-    """BL-090 AP-3b STOP guard: the worker OpenAI projection is byte-identical
+    """STOP guard: the worker OpenAI projection is byte-identical
     to the pre-AP-3b baseline. AP-3b added `default` keys to catalog params for
     MCP signature regeneration; format_openai_tools reads only type/description/
     items (NOT default), so the worker wire must not change. If a future change
     ever made the worker read `default`, this fails -> a finding, never a silent
     worker-schema change."""
 
-    # sha256 of json.dumps(format_openai_tools(), sort_keys=True). AP-3b froze
-    # it (defaults are worker-invisible); AP-5 moved it by exactly the declared
+    # sha256 of json.dumps(format_openai_tools(), sort_keys=True). The hash was
+    # frozen (defaults are worker-invisible), then moved by exactly the declared
     # access_read_tail text fix (stale "default 50" -> operative "default 80",
     # in worker_description + the lines param description). A diff beyond that is
     # a finding, not a re-baseline.
@@ -304,9 +304,9 @@ class TestWriteToolNames:
     def test_contains_all_write_tools(self):
         """All 4 mutating tools are in WRITE_TOOL_NAMES.
 
-        BL-090 AP-1 equality guard: WRITE_TOOL_NAMES is now DERIVED from the
+        Equality guard: WRITE_TOOL_NAMES is now DERIVED from the
         capability manifest's mcp_hint. This pins the derivation to the
-        pre-BL-090 hardcoded set. A divergence here means the hardcode had
+        hardcoded set. A divergence here means the hardcode had
         drifted from mcp_hint -> STOP and report as a finding, do not "fix".
         """
         expected = {"access_write", "access_append", "access_edit", "access_delete"}
@@ -412,14 +412,14 @@ class TestAccessDeleteTool:
         assert "access_delete" in names
 
     def test_total_tool_count_is_14(self):
-        """AP-1 whole-file read; AP-2 access_stat; AP-3 access_find -> total = 14."""
+        """Whole-file read; access_stat; access_find -> total = 14."""
         assert len(CANONICAL_TOOLS) == 14
         tools = format_openai_tools()
         assert len(tools) == 14
 
 
 class TestAccessReadTool:
-    """BL-082 AP-1: whole-file read (access_read) is now projected onto the
+    """Whole-file read (access_read) is now projected onto the
     worker channel, so the worker LLM can select it. The byte-cap governance
     (max_bytes==0 -> DEFAULT_BYTE_CEILING) is proven transport-neutrally in
     file_service/tests/test_file_ops.py (read_file byte-ceiling tests); here we
@@ -430,7 +430,7 @@ class TestAccessReadTool:
         assert "access_read" in CANONICAL_TOOLS
 
     def test_has_non_empty_description(self):
-        """The worker_description was populated (was None pre-AP-1)."""
+        """The worker_description was populated (was None)."""
         defn = CANONICAL_TOOLS["access_read"]
         assert isinstance(defn["description"], str) and len(defn["description"]) > 20
 
@@ -452,7 +452,7 @@ class TestAccessReadTool:
 
 
 # ============================================================================
-# Contract: worker tool-schema params <-> HTTP request DTOs (BL-064, all tools)
+# Contract: worker tool-schema params <-> HTTP request DTOs (all tools)
 # ============================================================================
 # Guards the whole tool-schema <-> endpoint drift class. For every canonical
 # tool two failure modes are pinned: (1) a tool must not advertise a param its
@@ -507,7 +507,7 @@ def _dto_required(model):
 
 class TestToolSchemaEndpointContract:
     """Every worker-advertised param must be accepted by its endpoint DTO, and
-    every required DTO field must be advertised as required (BL-064)."""
+    every required DTO field must be advertised as required."""
 
     def test_every_tool_has_a_registered_endpoint(self):
         for name, defn in CANONICAL_TOOLS.items():

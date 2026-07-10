@@ -18,9 +18,9 @@
 # DependsOn: []
 # ---
 """
-OllamaDesiredStateStore — accessor over the ``runtime_desired_state`` table
-(BL-102 AP-1). Records whether the operator wants the Ollama daemon running or
-stopped, so a later probe-gate (AP-2) can suppress benign health noise when the
+OllamaDesiredStateStore — accessor over the ``runtime_desired_state`` table.
+Records whether the operator wants the Ollama daemon running or
+stopped, so a later probe-gate can suppress benign health noise when the
 operator deliberately stopped it.
 
 Ownership: EC Registry owns the table; S2 (router) is the sole writer, via this

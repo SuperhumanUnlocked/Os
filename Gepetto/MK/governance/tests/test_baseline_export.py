@@ -18,7 +18,7 @@
 # DependsOn: ["Gepetto.MK.Governance", "Gepetto.Persistence"]
 # ---
 """
-Tests for the governance baseline export (BL-054 AP-4).
+Tests for the governance baseline export.
 
 The central test runs ``export_baseline`` against a DB built from the real
 governance migrations + seeds. Because export runs the full classification
@@ -81,7 +81,7 @@ class TestGovernanceBaseline:
 
     def test_seeded_slots_exported(self, tmp_path):
         data = _export(tmp_path)
-        # BL-088: Seed 001 creates only the internal_0 bootstrap singleton.
+        # Seed 001 creates only the internal_0 bootstrap singleton.
         rows = data["tables"]["clients"]["rows"]
         assert len(rows) == 1
         assert rows[0]["client_id"] == "internal_0"

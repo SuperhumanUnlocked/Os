@@ -20,7 +20,7 @@
 # Visibility: "Visible"
 # ---
 
-"""BL-104: the S5 worker hop must not block the M2 event loop."""
+"""The S5 worker hop must not block the M2 event loop."""
 
 import asyncio
 import time

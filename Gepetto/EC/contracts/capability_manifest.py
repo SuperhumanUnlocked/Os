@@ -36,7 +36,7 @@ plus the `toolset` namespace and `action` name(s) as STRINGS. The M2-side
 classification (ActionCategory / params_type) is NOT imported here -- that would
 invert layering (contracts -> M2); cross-layer agreement lives in the tests.
 
-Phase-1 scope (BL-090 AP-1): the record + builder + build-time validation. The
+Phase-1 scope: the record + builder + build-time validation. The
 per-transport exposure-kind / bounds_key / poll_binding topology axes arrive in
 AP-2; MCP store-driven param registration in AP-3.
 """
@@ -49,10 +49,10 @@ from typing import Any
 from Gepetto.EC.contracts import tool_catalog
 
 # Thin capability-group namespace. One value in Phase 1; projections/grants may
-# filter by it. No lifecycle machinery (§3.2).
+# filter by it. No lifecycle machinery.
 TOOLSET_FILE_ACCESS = "file_access"
 
-# Phase-1 JSON-Schema profile (§3.2.1): the param subset every live Axis-A
+# Phase-1 JSON-Schema profile: the param subset every live Axis-A
 # format can express AND the hand-written Pydantic (Axis B) can validate.
 # Composition/reference keywords ($ref, anyOf, ...) are forbidden until the
 # git/SQL ToolSet BL defines the richer subset + a static meta-model.
@@ -62,7 +62,7 @@ _ALLOWED_SCHEMA_KEYWORDS = frozenset(
 
 # Leaf-side tool -> action-name derivation. Rule: strip the "access_" prefix;
 # the two exceptions below are the only non-1:1 tools. These action-name STRINGS
-# are agreed against M2 action_registry.REGISTRY in the tests (§2.9, §3.4) --
+# are agreed against M2 action_registry.REGISTRY in the tests --
 # never by importing M2 here.
 _MULTI_ACTION_TOOLS: dict[str, tuple[str, ...]] = {
     "access_edit": ("edit", "edit_dry_run"),
@@ -73,7 +73,7 @@ _MULTI_ACTION_TOOLS: dict[str, tuple[str, ...]] = {
 # tuple is non-empty).
 _META_TOOLS: frozenset[str] = frozenset({"access_poll"})
 
-# --- AP-2 topology axes (§3.2, §2.5): declarative DATA, no execution change ---
+# --- topology axes: declarative DATA, no execution change ---
 
 # How a capability surfaces on a given transport. `tool` = first-class,
 # model-selectable tool (an HTTP fileops route is the HTTP realization of a
@@ -92,12 +92,12 @@ _EXPOSURE_VALUES = frozenset(
 _EXPOSURE_TRANSPORTS: tuple[str, ...] = ("mcp", "http", "worker")
 
 # Per-call adapter INPUT bounds each capability enforces, by bounds.py constant
-# name. REFERENCE ONLY -- enforcement is not relocated (§4). DEFAULT_BYTE_CEILING
+# name. REFERENCE ONLY -- enforcement is not relocated. DEFAULT_BYTE_CEILING
 # is intentionally absent: bounds.py flags it as a file_ops OUTPUT safety cap,
 # not a per-call adapter input bound. Tools absent here are unbounded (()).
 # Every key is verified to resolve to a real bounds.py attribute in the tests
 # (the leaf must not import file_service).
-# §8c bounds-relocation trigger: if MCP/HTTP bounds enforcement ever drifts,
+# bounds-relocation trigger: if MCP/HTTP bounds enforcement ever drifts,
 # relocate enforcement to the capability keyed by these references.
 _BOUNDS_KEYS: dict[str, tuple[str, ...]] = {
     "access_read_preview": ("LINES",),
@@ -109,14 +109,14 @@ _BOUNDS_KEYS: dict[str, tuple[str, ...]] = {
 }
 
 
-# --- AP-3b MCP signature source: the data to regenerate each tool's current
+# --- MCP signature source: the data to regenerate each tool's current
 # MCP function signature byte-identically (bundled mcp 1.x derives inputSchema
 # from the signature). `kind` is the annotation KIND for MCP reproduction --
 # SEPARATE from the canonical rich `parameters.items` (which serves Worker and
-# future clients and stays untouched). `additionalProperties` is pydantic output
-# for AP-3c, never a manifest keyword.
-# list[object] (AP-3d) = an array of objects with an explicit per-field item
-# schema (access_edit.edits: old_text/new_text). It replaces the AP-3c
+# future clients and stays untouched). `additionalProperties` is pydantic output,
+# never a manifest keyword.
+# list[object] = an array of objects with an explicit per-field item
+# schema (access_edit.edits: old_text/new_text). It replaces the
 # list[dict] flattening: the MCP schema enumerates the item's properties (no
 # additionalProperties). str/int/bool/list[str] carry no item_schema.
 _MCP_PARAM_KINDS = frozenset({"str", "int", "bool", "list[str]", "list[object]"})
@@ -139,7 +139,7 @@ class McpParam:
     kind: str
     required: bool
     default: Any = None
-    # AP-3d: the explicit item object schema for a `list[object]` param
+    # the explicit item object schema for a `list[object]` param
     # (catalog-sourced: {type:object, properties, required}). None otherwise.
     # The MCP seam emits it inline via pydantic WithJsonSchema.
     item_schema: dict[str, Any] | None = None
@@ -185,7 +185,7 @@ def _mcp_signature_for(name: str, spec: dict[str, Any]) -> tuple[McpParam, ...]:
 
 def _mcp_param(tool: str, pname: str, schema: dict[str, Any], required: bool) -> McpParam:
     kind = _param_kind(pname, schema)
-    # AP-3d: a list[object] param carries its explicit item object schema
+    # a list[object] param carries its explicit item object schema
     # (catalog-sourced), which the MCP seam emits inline.
     item_schema = dict(schema["items"]) if kind == "list[object]" else None
     if required:
@@ -221,7 +221,7 @@ class ToolCapability:
     MCP-only meta tools (access_poll), which bind HTTP transport differently
     (catalog contract_name/http_bindings) -- tolerated, not required.
 
-    §8c record-versioning trigger: this record is in-process only. If it is ever
+    record-versioning trigger: this record is in-process only. If it is ever
     serialized/persisted or read cross-process, add a `schema_version` field.
     """
 
@@ -233,7 +233,7 @@ class ToolCapability:
     governance_fields: tuple[str, ...]
     worker_description: str | None
     mcp_docstring: str
-    # §8c effect-promotion trigger: `mcp_hint` is a transport-named field used
+    # effect-promotion trigger: `mcp_hint` is a transport-named field used
     # here as the risk classifier (read_only|write|destructive). If an API-line
     # or governance consumer needs a transport-neutral read/write/destructive
     # effect, promote it to `effect` and project `mcp_hint` from that.
@@ -242,13 +242,13 @@ class ToolCapability:
     parameters: dict[str, Any]
     required: tuple[str, ...]
     actions: tuple[str, ...]
-    # AP-2 topology axes (declarative data; no execution change).
+    # topology axes (declarative data; no execution change).
     exposure_kind: dict[str, str]
     bounds_keys: tuple[str, ...]
     poll_binding: PollBinding | None
-    # AP-3b: ordered MCP-signature source (params + kind + defaults) sufficient
+    # ordered MCP-signature source (params + kind + defaults) sufficient
     # to regenerate the current MCP function signature byte-identically. The
-    # AP-3c registration seam consumes this; the worker projection does not.
+    # The registration seam consumes this; the worker projection does not.
     mcp_signature: tuple[McpParam, ...]
 
 
@@ -262,7 +262,7 @@ def _actions_for_tool(name: str) -> tuple[str, ...]:
 
 
 def _exposure_for(name: str, spec: dict[str, Any]) -> dict[str, str]:
-    """Derive per-transport exposure-kind from catalog data (§2.5, §3.2).
+    """Derive per-transport exposure-kind from catalog data.
 
     Data-driven, not hand-invented per tool:
       - mcp: `tool` if the MCP channel exposes it, else not-exposed.

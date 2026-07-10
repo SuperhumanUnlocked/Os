@@ -70,7 +70,7 @@ class TestMCPReadMulti:
         assert errors[0]['path'] == 'nonexistent.txt'
         assert errors[0]['failure_class'] == 'file_not_found'
         assert errors[0]['reason'] == 'file_not_found'
-        # AP-7: resolved_path is audit-only, suppressed on the default body.
+        # resolved_path is audit-only, suppressed on the default body.
         assert 'resolved_path' not in errors[0]
 
     def test_read_multi_lines_limit(self, mcp_adapter, temp_workspace):
@@ -121,7 +121,7 @@ class TestMCPReadMulti:
 class TestMCPReadMultiFull:
     """Whole-file mode (full=True): fail-fast batch pre-flight + per-file whole
     reads. Gates on the batch byte ceiling only (the allow_full_file permission
-    gate was retired in AP-6)."""
+    gate was retired)."""
 
     def test_full_reads_whole_files(self, mcp_adapter, temp_workspace):
         (temp_workspace['workspace'] / "second.txt").write_text("Alpha\nBeta\nGamma\n")

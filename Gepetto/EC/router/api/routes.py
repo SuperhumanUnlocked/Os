@@ -90,7 +90,7 @@ async def get_health():
     - "healthy": All required backends up
     - "degraded": Some backends up, some down
     - "unhealthy": All required backends down
-    - "stopped": All required backends deliberately stopped (BL-102, benign)
+    - "stopped": All required backends deliberately stopped (benign)
 
     Returns:
         HealthResponse with status and backend health

@@ -23,7 +23,7 @@
 # DependsOn: []
 # ---
 
-"""Machine-local client-topology loader (BL-062 AP-3.5b Scope B).
+"""Machine-local client-topology loader.
 
 Parses ``client_topology.local.json`` -- the gitignored, per-machine active
 roster (client existence + kind + bindings + workspace_root). This module is a
@@ -31,22 +31,22 @@ roster (client existence + kind + bindings + workspace_root). This module is a
 
   * Missing live file is NON-FATAL: it falls back to the git-tracked
     bootstrap-only template and flags ``template_only=True`` so a later consumer
-    (the AP-3.5c apply step / status marker) can surface
+    (the apply step / status marker) can surface
     ``LOCAL_TOPOLOGY_TEMPLATE_ONLY``. Mirrors ``config/loader.py``'s
     optional-local-override semantics.
   * A present-but-corrupt file (bad JSON / wrong shape) RAISES
     ``TopologyFileError`` -- corruption is loud, distinct from absence.
   * Validation is STRUCTURAL ONLY (shape + types). Binding values are NOT
-    validated here (``is_valid_binding_value`` is the writer's job, AP-3.5a) and
-    ``client_kind`` <-> ``binding_kind`` is NOT checked (resolver concern, AP-4,
-    concept §5). The loader parses; it does not decide admissibility.
+    validated here (``is_valid_binding_value`` is the writer's job) and
+    ``client_kind`` <-> ``binding_kind`` is NOT checked (resolver concern).
+    The loader parses; it does not decide admissibility.
 
-Active-only (concept §3 / E5): the file declares only active clients; there is
+Active-only: the file declares only active clients; there is
 no client-level ``status`` field. A client absent from the file is *absent*,
 not deactivated -- the loader never infers deactivation.
 
 No DB access, no ``GovernanceTooling`` import: applying the parsed topology is
-AP-3.5c, out of scope here.
+out of scope here.
 """
 from __future__ import annotations
 

@@ -49,7 +49,7 @@ from Gepetto.EC.file_service.path_resolver import (
 
 # Exact technical marker (never reworded/localized): projected verbatim through
 # the free-text `reason` field so the pending/MCP surface can tell a target-gone
-# integrity failure from a hash mismatch. (BL-099)
+# integrity failure from a hash mismatch.
 TARGET_GONE_REASON_PREFIX = "target_gone:"
 
 
@@ -176,7 +176,7 @@ class WriteExecutor:
             else:
                 # pre_hash asserts a known prior state; an absent target is drift,
                 # not a create opportunity. Fail before any mutate so no stale
-                # content is (re)written. (BL-099)
+                # content is (re)written.
                 target_gone_reason = (
                     TARGET_GONE_REASON_PREFIX
                     + " target existed at approval/materialization time,"

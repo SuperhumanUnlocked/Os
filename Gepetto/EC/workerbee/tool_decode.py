@@ -36,13 +36,13 @@ domain failure. Two wire shapes are handled, in priority order:
      FailureClass, else UNKNOWN (a known field with an unknown value is a
      compatibility alarm, not a silent pass).
   2. The denied branch (HTTP 403): mapped reasons now also carry an explicit
-     ``failure_class`` (BL-075 Addendum C), consumed via path 1. When absent
+     ``failure_class``, consumed via path 1. When absent
      (unmapped or identity reasons), the ``reason`` prefix -- sometimes
      ``"<class>: <detail>"`` -- is mapped through the shared denied-reason base
      map. An unmapped reason -> UNKNOWN.
 
 ``outcome`` and ``terminal_scope`` are then derived from the failure_class via
-the static §3.5 projections (canonical_outcome / canonical_terminal_scope) — no
+the static projections (canonical_outcome / canonical_terminal_scope) — no
 free fields. The decode function is pure; emitting a pre-Epoptis audit event is
 a separate side-effect (``maybe_emit_pre_epoptis_audit``) so the decode stays
 trivially testable.
@@ -73,13 +73,13 @@ logger = logging.getLogger(__name__)
 
 # The denied-branch reason base map (_REASON_MAP) is imported above from the
 # file_service contract -- one source shared with the M2 OperationRouter
-# producer (BL-075 Addendum C); BL-076 relocates the taxonomy to a neutral home.
+# producer; the taxonomy is being relocated to a neutral home.
 
 # Error-branch failure_class tokens that S1/M2 emit verbatim but the closed
 # taxonomy has no exact member for. edit_invalid / edit_validation_failed are
 # edit-argument validation failures (call-scope, recoverable by fixing the
 # args) -> mapped to the error-family PATH_VALIDATION_ERROR; the exact
-# edit-content nuance has no §3.5 home (approximation, candidate for a later
+# edit-content nuance has no home (approximation, candidate for a later
 # enum refinement). Tokens that already match a FailureClass (s1_unavailable,
 # unsupported_action, hub/limits/hash_unavailable, ...) are used verbatim and
 # need no entry here.
@@ -101,13 +101,13 @@ _VALID_FAILURE_CLASSES: frozenset[str] = frozenset(fc.value for fc in FailureCla
 @dataclass(frozen=True)
 class DecodedFailure:
     """Typed result of decoding an S1 tool-failure response. outcome and
-    terminal_scope are the static §3.5 projections of failure_class;
-    remediation is the canonical model-facing projection (BL-026). detail is an
+    terminal_scope are the static projections of failure_class;
+    remediation is the canonical model-facing projection. detail is an
     optional path-contextual event description (e.g. the 422 failing fields)
     that the renderer surfaces in the envelope message -- never the action.
 
-    BL-083 AP-5 structural separation of two fields that used to be one:
-      - failure_class: the raw, budget-keying field. Unchanged. BL-075 loop
+    Structural separation of two fields that used to be one:
+      - failure_class: the raw, budget-keying field. Unchanged. Loop
         budgets key strictly on this; a varied surface form cannot escape a
         class-keyed cap.
       - classification: the display/LLM-facing label. Fallback chain, most-
@@ -165,13 +165,13 @@ def _message_from_422_detail(body: object) -> str:
 
 
 def _classification_for_wire(body: object, failure_class: str) -> str:
-    """Display/LLM-facing classification (AP-5). Fallback chain, most-precise
+    """Display/LLM-facing classification. Fallback chain, most-precise
     first: the (consumer-gated) structured issue.code on the wire, else the
     resolved failure_class, else the raw reason, else UNKNOWN. Deliberately
     separate from `.failure_class` (the budget-keying field): today it equals
     failure_class (issue.code is not yet surfaced on the flattened wire), and it
     will diverge to the dot-namespaced issue.code once that surfacing is enabled
-    -- never moving the BL-075 budget key."""
+    -- never moving the budget key."""
     if isinstance(body, dict):
         issue = body.get("issue")
         if isinstance(issue, dict) and issue.get("code"):
@@ -194,7 +194,7 @@ def decode_tool_failure(
     authoritative regardless of status; absent one, a bare HTTP 422 (request-
     model validation, cause in ``detail``) -> invalid_tool_args; otherwise the
     denied-branch ``reason`` is mapped. ``reason_map_override`` is the governed
-    denied-branch override/extension from worker_policy.yaml (§3.4), layered
+    denied-branch override/extension from worker_policy.yaml, layered
     over the shared _REASON_MAP base.
     """
     wire_class = body.get("failure_class") if isinstance(body, dict) else None
@@ -209,7 +209,7 @@ def decode_tool_failure(
         # HTTP 422 with no typed body signal -- a FastAPI request-model
         # validation error. The cause lives in ``detail`` (not failure_class/
         # reason), so it never matched the typed paths and fell to the fail-
-        # closed UNKNOWN sentinel (BL-064). Project a compact, machine-facing
+        # closed UNKNOWN sentinel. Project a compact, machine-facing
         # remediation from the detail so the model can self-correct. An explicit
         # body failure_class on a 422 (e.g. edit_invalid) is honored above --
         # status alone never overrides a typed signal.

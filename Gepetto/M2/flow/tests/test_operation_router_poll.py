@@ -157,7 +157,7 @@ def test_route_poll_session_denied_returns_denied() -> None:
 
 
 def test_route_poll_session_denied_carries_reason_and_failure_class() -> None:
-    """AP-1: a denied read-session poll is no longer groundless -- it carries a
+    """A denied read-session poll is no longer groundless -- it carries a
     non-empty reason and the operator_rejected failure_class (the operator's
     final refusal), so the consumer learns WHY, not just "denied"."""
     router, _, _ = _make_router(

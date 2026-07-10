@@ -43,7 +43,7 @@ def _read_workspace_root(db_path: Path, slot: str) -> str | None:
 
 
 class TestDefaultWorkspaceRoot:
-    """BL-051 AP-6 default_workspace_root resolution heuristic (beta)."""
+    """default_workspace_root resolution heuristic (beta)."""
 
     def test_default_applied_to_bound_slots(self, tmp_path):
         """Bound slot (display_name set) without explicit workspace_root
@@ -125,7 +125,7 @@ class TestDefaultWorkspaceRoot:
         (no explicit display_name) must still trigger the default workspace
         root, because the slot IS bound at the DB level.
 
-        Regression guard for BL-051 AP-6 fixture migration: many test
+        Regression guard for fixture migration: many test
         fixtures activate internal_0 only via approval flags and rely on
         this heuristic to receive a workspace boundary.
         """
@@ -146,7 +146,7 @@ class TestDefaultWorkspaceRoot:
 
 
 class TestProvisionBootstrapOnly:
-    """BL-088 AP-1 shared helper: bootstrap-only base + create_client roster.
+    """Shared helper: bootstrap-only base + create_client roster.
 
     Proves the helper does NOT apply the 7-slot production seed — a DB built
     this way contains only internal_0 plus the explicitly requested roster,

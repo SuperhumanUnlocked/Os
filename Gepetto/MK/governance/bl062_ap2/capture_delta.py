@@ -27,7 +27,7 @@
 #   - "pip:pyyaml"
 # ---
 
-"""BL-062 AP-2 live-delta capture + apply (Path X, operational one-shot).
+"""Live-delta capture + apply (Path X, operational one-shot).
 
 Captures the two seedable-local values that migrate+seed+baseline do NOT
 reproduce:
@@ -89,7 +89,7 @@ def capture(
 
     Read-only: the DB is opened ``mode=ro&immutable=1`` and service.yaml is
     only read. Raises ``ValueError`` (emitting nothing) if any IP binding
-    value fails the AP-1 contract.
+    value fails the contract.
     """
     governance_db = Path(governance_db)
     service_yaml = Path(service_yaml)
@@ -154,7 +154,7 @@ def apply_delta(db_path: Path, delta: dict, *, actor: str = _CAPTURE_ACTOR) -> N
 
     ``workspace_root`` is written through the validated ``GovernanceTooling``
     setter; ``client_bindings`` through ``replace_active_client_bindings``
-    (BL-062 AP-3.5), which owns binding_value validation and the all-or-nothing
+    which owns binding_value validation and the all-or-nothing
     delete+insert transaction. The delta targets already-existing clients, so
     the writer's existing-client gate is satisfied. Bindings are grouped per
     client so each client's full set lands in one replace call (delete+insert),

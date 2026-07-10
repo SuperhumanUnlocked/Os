@@ -67,7 +67,7 @@ class Termination(str, Enum):
     CONTEXT_BUDGET_MISMATCH = "context_budget_mismatch"
     FINISH_LENGTH = "finish_length"
     WRITE_LIMIT_EXCEEDED = "write_limit_exceeded"
-    TERMINAL_DENIAL_LOOP = "terminal_denial_loop"  # budget exhausted (BL-060 fix)
+    TERMINAL_DENIAL_LOOP = "terminal_denial_loop"  # budget exhausted
     TASK_TERMINAL_DENIAL = "task_terminal_denial"  # terminal_scope=task, turn-1 stop
 
 
@@ -274,7 +274,7 @@ def make_rejected_envelope(
     verbatim (the poll reason IS the class string); an unknown/absent token
     falls back to the generic operator_rejected. message is the path-contextual
     event description; remediation is the canonical projection of the
-    failure_class (BL-026), not the message."""
+    failure_class, not the message."""
     failure_class = (
         reason_token if reason_token in _REJECTED_CLASSES
         else FailureClass.OPERATOR_REJECTED.value
@@ -320,7 +320,7 @@ class Limits:
 
 @dataclass(frozen=True)
 class TurnDegeneration:
-    """Non-semantic loop-degeneration thresholds (§3.4), fed to the
+    """Non-semantic loop-degeneration thresholds, fed to the
     TurnDegenerationTracker. max_identical_signature caps identical *successful*
     calls (the model hanging on the same read); max_empty_turns caps turns with
     no tool call and no answer. Error repetition is owned by the semantic
@@ -331,12 +331,12 @@ class TurnDegeneration:
 
 @dataclass(frozen=True)
 class LoopPolicy:
-    """Governed loop-control policy, transported inline from M2 (§3.4) as one
+    """Governed loop-control policy, transported inline from M2 as one
     surface with three sections:
       - reason_map: governed override/extension of the code-level
         tool_decode._REASON_MAP base (consumed by the decode layer).
       - failure_class_actions: failure_class -> {retry, budget}; transported
-        here, consumed in AP-4 (kept opaque until the consumer types it).
+        here, consumed later (kept opaque until the consumer types it).
       - turn_degeneration: TurnDegenerationTracker thresholds.
     """
     reason_map: dict[str, str] = field(default_factory=dict)

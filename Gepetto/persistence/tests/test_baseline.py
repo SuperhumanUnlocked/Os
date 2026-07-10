@@ -19,7 +19,7 @@
 # ---
 """
 Tests for ``Gepetto.persistence.baseline`` + ``load_manifest`` + the
-``export-baseline`` CLI (BL-054 AP-1c).
+``export-baseline`` CLI.
 
 Covers:
   - load_manifest parses a YAML manifest; missing key -> ManifestParseError
