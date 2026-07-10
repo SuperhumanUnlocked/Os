@@ -32,7 +32,7 @@ Coverage:
 """
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
@@ -150,13 +150,6 @@ def _llm_length_response() -> dict:
 
 def _llm_error_response() -> dict:
     return {"error": True, "message": "HTTP 503", "wall_clock_ms": 100}
-
-
-def _s1_success_response() -> MagicMock:
-    resp = MagicMock()
-    resp.status_code = 200
-    resp.text = json.dumps({"status": "success", "data": "file listing..."})
-    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -564,131 +557,6 @@ def _request_with_writes(max_turns: int = 15) -> WorkerTaskRequest:
     )
 
 
-def _s1_202_response(request_id: str = "req-abc123") -> MagicMock:
-    """Simulate S1 returning 202 for a pending write."""
-    resp = MagicMock()
-    resp.status_code = 202
-    resp.json.return_value = {
-        "status": "pending_confirmation",
-        "request_id": request_id,
-        "message": "Write requires confirmation."
-    }
-    return resp
-
-
-def _poll_detail_response(
-    *,
-    current_status: str,
-    outcome: str | None = None,
-    reason: str | None = None,
-    failure_class: str | None = None,
-    resolved_by: str | None = None,
-    resolved_at: str | None = None,
-    request_id: str = "req-abc123",
-) -> MagicMock:
-    """Build a 200 poll response mirroring ``PendingRequestDetailDTO``
-    (wire shape: current_status always populated,
-    outcome terminal-only, failure_class/reason/resolved_by/resolved_at
-    populated for terminal records). Optional fields default to None so
-    the Hub-side ``response_model_exclude_none=False`` discipline is
-    preserved in the mock.
-    """
-    resp = MagicMock()
-    resp.status_code = 200
-    resp.json.return_value = {
-        "status": "success",
-        "request": {
-            "request_id": request_id,
-            "current_status": current_status,
-            "outcome": outcome,
-            "reason": reason,
-            "failure_class": failure_class,
-            "resolved_by": resolved_by,
-            "resolved_at": resolved_at,
-        },
-    }
-    return resp
-
-
-def _poll_executed_response() -> MagicMock:
-    """Simulate poll endpoint returning executed terminal record."""
-    return _poll_detail_response(
-        current_status="executed",
-        outcome="executed",
-        resolved_by="operator_test",
-        resolved_at="2026-05-24T22:00:00Z",
-    )
-
-
-def _poll_rejected_response(reason: str = "Not approved") -> MagicMock:
-    """Simulate poll endpoint returning rejected terminal record."""
-    return _poll_detail_response(
-        current_status="rejected",
-        outcome="rejected",
-        reason=reason,
-        resolved_by="operator_test",
-        resolved_at="2026-05-24T22:00:00Z",
-    )
-
-
-def _poll_pending_response() -> MagicMock:
-    """Simulate poll endpoint returning still-pending record."""
-    return _poll_detail_response(
-        current_status="pending",
-        outcome=None,
-    )
-
-
-def _poll_failed_response(
-    reason: str = "hash mismatch",
-    failure_class: str = "integrity",
-) -> MagicMock:
-    """Simulate poll endpoint returning failed terminal record."""
-    return _poll_detail_response(
-        current_status="failed",
-        outcome="failed",
-        reason=reason,
-        failure_class=failure_class,
-        resolved_by="operator_test",
-        resolved_at="2026-05-24T22:00:00Z",
-    )
-
-
-def _poll_expired_response() -> MagicMock:
-    """Simulate poll endpoint returning expired terminal record."""
-    return _poll_detail_response(
-        current_status="expired",
-        outcome="expired",
-    )
-
-
-def _poll_404_response() -> MagicMock:
-    """Simulate poll returning 404 (request truly not found; the
-    pre-BL-05Y inference "404 = executed" is removed by AP-6)."""
-    resp = MagicMock()
-    resp.status_code = 404
-    return resp
-
-
-def _poll_500_response() -> MagicMock:
-    """Simulate poll endpoint returning a server error (5xx), used to verify
-    consecutive-error fail-fast vs. masking a persistent 500 as a timeout."""
-    resp = MagicMock()
-    resp.status_code = 500
-    return resp
-
-
-def _poll_status_response(status_code: int, body: dict | None = None) -> MagicMock:
-    """Simulate a poll GET returning an arbitrary HTTP status + JSON body.
-
-    Used by governance-status tests (403/409/422 and stray codes).
-    """
-    resp = MagicMock()
-    resp.status_code = status_code
-    resp.json.return_value = body if body is not None else {}
-    return resp
-
-
 class TestExecuteToolCallWritePoll:
     """execute_tool_call handling of an HTTP 202 pending write (full-loop via the
     faked execute_tool_call collaborator, plus the 202-without-request_id
@@ -961,38 +829,6 @@ def _request_with_reads(max_turns: int = 15) -> WorkerTaskRequest:
         governance_bundle=_bundle_with_reads(max_turns),
         correlation_id="corr-test-read",
     )
-
-
-def _s1_202_session_required() -> MagicMock:
-    """S1 returns 202 session_required (read approval); NO top-level
-    request_id -- the asymmetry that the original bug mis-handled."""
-    resp = MagicMock()
-    resp.status_code = 202
-    resp.json.return_value = {
-        "status": "session_required",
-        "meta": {"reason": "read approval required"},
-    }
-    return resp
-
-
-def _session_poll_response(outcome: str, *, meta: dict | None = None) -> MagicMock:
-    """A 200 read-session poll response (routed_poll_to_http shape: the
-    governance state lives in `outcome`)."""
-    resp = MagicMock()
-    resp.status_code = 200
-    body: dict = {"outcome": outcome}
-    if meta is not None:
-        body["meta"] = meta
-    resp.json.return_value = body
-    return resp
-
-
-def _session_poll_http(status_code: int) -> MagicMock:
-    """A non-200 read-session poll response (403 ownership / 5xx transient)."""
-    resp = MagicMock()
-    resp.status_code = status_code
-    resp.json.return_value = {"outcome": "error"}
-    return resp
 
 
 class TestExecuteToolCallReadSession:

@@ -28,8 +28,7 @@
 #   - "Gepetto.EC.WorkerBee.Preflight"
 #   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 #   - "Gepetto.EC.FileService.HttpAdapter"
-# DependsOn:
-#   - "pip:httpx@0.27.0"
+# DependsOn: []
 # ---
 
 """
@@ -51,13 +50,12 @@ import logging
 import re
 import time
 import uuid
-from typing import Any, Callable
-
-import httpx
+from typing import Any
 
 from .execution_profiles import ExecutionProfile
 from .preflight import check_bootstrap_budget, run_preflight
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+from .llm_client import call_llm
 from .result_envelope import (
     GovernanceBundle,
     Termination,
@@ -80,13 +78,6 @@ from .tool_schema import (
 
 logger = logging.getLogger(__name__)
 
-# Injectable transport seams. Production callers use the httpx/time defaults;
-# tests pass fakes as arguments instead of monkey-patching the module globals,
-# so a function move can never silently unbind a patch target.
-PostFn = Callable[..., httpx.Response]
-
-# Timeouts
-LLM_REQUEST_TIMEOUT = 600  # seconds — large models (32B+) with high max_tokens need time
 
 
 # ============================================================================
@@ -117,60 +108,6 @@ def estimate_tokens(messages: list[dict]) -> int:
     """Rough token estimate: ~4 chars per token (Phase 1 heuristic)."""
     total_chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
     return total_chars // 4
-
-
-# ============================================================================
-# LLM Call
-# ============================================================================
-
-
-def call_llm(
-    messages: list[dict],
-    tools: list[dict],
-    vllm_base_url: str,
-    model_id: str,
-    temperature: float,
-    max_tokens: int,
-    *,
-    post_fn: PostFn = httpx.post,
-) -> dict[str, Any]:
-    """Call the LLM via OpenAI-compatible chat/completions. Returns the raw API
-    response dict, or an error dict with 'error': True."""
-    url = f"{vllm_base_url}/chat/completions"
-    payload = {
-        "model": model_id,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "messages": messages,
-        "tools": tools,
-        "tool_choice": "auto",
-    }
-
-    start = time.time()
-    try:
-        resp = post_fn(url, json=payload, timeout=LLM_REQUEST_TIMEOUT)
-        elapsed_ms = int((time.time() - start) * 1000)
-        if resp.status_code != 200:
-            return {
-                "error": True,
-                "message": f"HTTP {resp.status_code}: {resp.text[:500]}",
-                "wall_clock_ms": elapsed_ms,
-            }
-        data = resp.json()
-        data["_wall_clock_ms"] = elapsed_ms
-        return data
-    except httpx.TimeoutException:
-        return {
-            "error": True,
-            "message": f"LLM timeout after {LLM_REQUEST_TIMEOUT}s",
-            "wall_clock_ms": int((time.time() - start) * 1000),
-        }
-    except Exception as e:
-        return {
-            "error": True,
-            "message": str(e)[:500],
-            "wall_clock_ms": int((time.time() - start) * 1000),
-        }
 
 
 # ============================================================================
