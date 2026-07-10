@@ -73,7 +73,7 @@ from Gepetto.MK.governance.topology_local import (
     DEFAULT_TOPOLOGY_PATH,
     load_client_topology,
 )
-from Gepetto.persistence.cli import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 _MODULE_DIR = Path(__file__).resolve().parent
 _DEFAULT_DB_PATH = _MODULE_DIR / "data" / "governance.db"

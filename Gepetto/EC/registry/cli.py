@@ -61,7 +61,7 @@ from Gepetto.EC.registry.tooling import (
 from Gepetto.persistence._db import applied_schema_version
 from Gepetto.persistence.classification import ManifestParseError, load_manifest
 from Gepetto.persistence.identity import verify_identity
-from Gepetto.persistence.cli import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 logger = logging.getLogger(__name__)
 

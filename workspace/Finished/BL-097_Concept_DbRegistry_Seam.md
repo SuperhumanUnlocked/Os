@@ -2,7 +2,7 @@
 
 **Version:** v0.2 (approved) · **Date:** 2026-07-10 · **Parent:** BL-097 (collection)
 **Slice:** `Gepetto/persistence/cli.py` + its library consumers
-**Status:** APPROVED — Triangle complete (ChatGPT + Gemini: APPROVE WITH AMENDMENTS, all five integrated), operator sign-off 2026-07-10. Implementation starts with AP-0.
+**Status:** COMPLETE (2026-07-10) — AP-0…AP-3 implemented, live smoke PASS (Golden-Path start + `status`); merged `--no-ff`, tag `bl-097-db-registry`. Final: cli.py 1237 → 1076 raw (pure adapter); AST dual guard permanent; suite 2838 passed + 3 skipped.
 
 ## 0. Triangle Verdict
 - **All three v0.1 overrulings CONFIRMED by both partners:** hard repoints (no transitional re-exports), `cli_handlers.py` rejected, name `db_registry.py`.

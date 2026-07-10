@@ -46,7 +46,8 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import DbSpec, cmd_preflight, main
+from Gepetto.persistence.db_registry import DbSpec
+from Gepetto.persistence.cli import cmd_preflight, main
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 from Gepetto.persistence.runner import MigrationRunner
