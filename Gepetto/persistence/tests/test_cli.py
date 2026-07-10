@@ -584,6 +584,19 @@ class TestArgparse:
             main(["no_such_command"], db_registry=registry)
         assert exc_info.value.code == 2
 
+    def test_bare_migrate_without_subcommand_exits_two(self, tmp_path):
+        """`migrate` with no leaf subcommand is a usage error (the required
+        migrate_command subparser), SystemExit 2 — never an AttributeError from
+        a missing dispatch func on the migrate group parent."""
+        db_path = tmp_path / "registry.db"
+        mig_dir = tmp_path / "migrations"
+        _write_sql_file(mig_dir, 1, "initial", _MIGRATION_001)
+
+        registry = _registry(_spec("registry", db_path, mig_dir))
+        with pytest.raises(SystemExit) as exc_info:
+            main(["migrate"], db_registry=registry)
+        assert exc_info.value.code == 2
+
     def test_unknown_db_choice_exits_two(self, tmp_path):
         db_path = tmp_path / "registry.db"
         mig_dir = tmp_path / "migrations"

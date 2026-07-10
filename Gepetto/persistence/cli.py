@@ -1028,6 +1028,23 @@ def _build_parser(db_registry: dict[str, DbSpec]) -> argparse.ArgumentParser:
         help="Which configured DB to snapshot.",
     )
 
+    # Dispatch binding: each leaf carries its handler as ``func``; main() calls
+    # args.func(args, db_registry). migrate binds on the ``up`` LEAF, never on
+    # the ``migrate`` group parent -- bare ``migrate`` must still fail via the
+    # required-subparser error, not an AttributeError on a missing func.
+    # resilience-policy-check's handler takes no db_registry, so an adapter
+    # absorbs it (the handler signature is unchanged).
+    p_status.set_defaults(func=cmd_status)
+    p_up.set_defaults(func=cmd_migrate_up)
+    p_adopt.set_defaults(func=cmd_adopt)
+    p_seed.set_defaults(func=cmd_seed)
+    p_stamp.set_defaults(func=cmd_stamp)
+    p_rpc.set_defaults(func=lambda args, db_registry: cmd_resilience_policy_check(args))
+    p_export.set_defaults(func=cmd_export_baseline)
+    p_recover.set_defaults(func=cmd_recover)
+    p_preflight.set_defaults(func=cmd_preflight)
+    p_snapshot.set_defaults(func=cmd_snapshot)
+
     return parser
 
 
@@ -1052,30 +1069,8 @@ def main(
     parser = _build_parser(db_registry)
     args = parser.parse_args(argv)
 
-    if args.command == "status":
-        return cmd_status(args, db_registry)
-    if args.command == "migrate":
-        if args.migrate_command == "up":
-            return cmd_migrate_up(args, db_registry)
-        # Unreachable: migrate_subs is required=True.
-        parser.error(f"unknown migrate subcommand: {args.migrate_command}")
-    if args.command == "adopt":
-        return cmd_adopt(args, db_registry)
-    if args.command == "seed":
-        return cmd_seed(args, db_registry)
-    if args.command == "stamp":
-        return cmd_stamp(args, db_registry)
-    if args.command == "resilience-policy-check":
-        return cmd_resilience_policy_check(args)
-    if args.command == "export-baseline":
-        return cmd_export_baseline(args, db_registry)
-    if args.command == "recover":
-        return cmd_recover(args, db_registry)
-    if args.command == "preflight":
-        return cmd_preflight(args, db_registry)
-    if args.command == "snapshot":
-        return cmd_snapshot(args, db_registry)
-
-    # Unreachable: subparsers is required=True.
-    parser.print_help(sys.stderr)
-    return 2
+    # Every leaf parser bound its handler as ``func`` in _build_parser; the
+    # required command/migrate_command subparsers guarantee a leaf (and thus a
+    # func) is always selected, so argparse errors out (exit 2) on a bare/unknown
+    # command before we get here.
+    return args.func(args, db_registry)
