@@ -127,7 +127,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2025-xx-xx |
+| BL-006 | Git Service (Phase 2.9.5) | EC | — | NEW | CROSS | L | INSUFFICIENT | 2026-07-10 |
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
@@ -180,6 +180,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Why INSUFFICIENT:** the XL subsystem as a whole has no concept; only Slice 1 is scope-able, and it reaches READY after BL-026 Slice A closes (its data source). Other slices stay IDEA-level until evidenced.
 - **Andock (BL-089 dissolution, 2026-07-09) — governance-diagnostic absence taxonomy:** BL-089 (absence-state enumization for `approval_mode`/`approval_outcome`/`requested_path_kind`, spawned by BL-086 Triangle Gemini #2) was dissolved after its IST (`Finished/BL-089_IST.md`) showed the premise was a phantom: the approval fields are never Python `None` in production (all 14 `check_access` paths set enum members); only `requested_path_kind` is `None` on the 4 identity-only denials, and no consumer branches on any of these values — key-membership only, no audit persistence exists. Real residual findings for whenever an Epoptis audit-persistence consumer materializes: (a) whole-dict absence is ambiguous — S1-crash vs poll-by-design are wire-indistinguishable (IST F3); (b) `ApprovalMode.NONE` absorbs two causes — identity-only vs post-resolution-pre-gate denial (F4). σ-Pivot: no absence taxonomy without that consumer; design it with the audit-event contract, not before.
+
+---
+
+### BL-006 — Git Service (Phase 2.9.5)
+
+**Type:** `NEW` | **Module:** `EC` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-10
+
+- **Stub:** detail card created 2026-07-10 to carry andock notes; scope/concept still insufficient — to be developed when the BL is pulled.
+- **Andock BL-097 worker-loop slice (2026-07-10) — Transport-Registry-Merker:** When Git tools become the SECOND productive tool backend, the S5 transport question reopens: today `EC/workerbee/tool_executor.py` is bound to the S1 HTTP transport. A second backend needs either to fit the existing executor or a transport seam/registry (`transport_key`). Deliberately NOT built in BL-097 (no consumer yet — concept D12/§8, `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`); design it here against the Git service's real requirements instead of speculatively.
+- **Andock BL-097 worker-loop slice (2026-07-10) — idempotent-when-absent-Hinweis:** The write-approval poller treats `access_delete` + 404 as success (target absent = goal reached) via a hardcoded tool-name literal in `EC/workerbee/approval_polling.py`. If Git tools introduce delete-like operations with the same semantics, promote this to a catalog/capability flag (e.g. `idempotent_when_absent`) following the `write_tool_names()` promotion precedent — the second consumer is what justifies the catalog field.
 
 ---
 
