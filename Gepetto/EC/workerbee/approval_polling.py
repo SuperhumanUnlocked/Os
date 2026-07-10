@@ -26,6 +26,7 @@
 #   - "Gepetto.EC.WorkerBee.ToolDecode"
 #   - "Gepetto.EC.WorkerBee.ToolResult"
 #   - "Gepetto.EC.Contracts.ToolFailureContract"
+#   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
 #   - "pip:httpx@0.27.0"
 # ---
@@ -86,8 +87,8 @@ GetFn = Callable[..., httpx.Response]
 SleepFn = Callable[[float], None]
 
 # Transport constants owned here (single source): the tool executor imports both
-# from this module. ACCESS_CLIENT_ID is BL-063-owned debt -- do not change its
-# value or usage.
+# from this module. ACCESS_CLIENT_ID is known governance-identity debt tracked in
+# the backlog -- do not change its value or usage.
 ACCESS_CLIENT_ID = "internal_2"
 TOOL_REQUEST_TIMEOUT = 15  # seconds — S1 calls are fast
 

@@ -20,14 +20,16 @@
 # DocID: "wb-workerloop-001"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.EC.WorkerBee.ToolSchema"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
-#   - "Gepetto.EC.WorkerBee.TurnDegeneration"
-#   - "Gepetto.EC.WorkerBee.LoopControl"
-#   - "Gepetto.EC.WorkerBee.ToolDecode"
 #   - "Gepetto.EC.WorkerBee.Preflight"
 #   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
-#   - "Gepetto.EC.FileService.HttpAdapter"
+#   - "Gepetto.EC.WorkerBee.LlmClient"
+#   - "Gepetto.EC.WorkerBee.ToolExecutor"
+#   - "Gepetto.EC.WorkerBee.ToolResult"
+#   - "Gepetto.EC.WorkerBee.LoopControl"
+#   - "Gepetto.EC.WorkerBee.TurnDegeneration"
+#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
+#   - "Gepetto.EC.WorkerBee.ToolSchema"
+#   - "Gepetto.EC.Contracts.ToolFailureContract"
 # DependsOn: []
 # ---
 

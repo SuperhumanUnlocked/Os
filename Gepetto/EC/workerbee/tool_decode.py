@@ -20,8 +20,7 @@
 # DocID: "wb-tooldecode-001"
 # Visibility: "Visible"
 # Calls:
-#   - "Gepetto.EC.FileService.Contracts.DeniedReasons"
-#   - "Gepetto.EC.WorkerBee.ResultEnvelope"
+#   - "Gepetto.EC.Contracts.ToolFailureContract"
 # DependsOn: []
 # ---
 

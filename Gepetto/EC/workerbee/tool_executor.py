@@ -28,6 +28,7 @@
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 #   - "Gepetto.EC.WorkerBee.ToolSchema"
 #   - "Gepetto.EC.Contracts.ToolFailureContract"
+#   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
 #   - "pip:httpx@0.27.0"
 # ---

@@ -152,42 +152,6 @@ def _llm_error_response() -> dict:
     return {"error": True, "message": "HTTP 503", "wall_clock_ms": 100}
 
 
-# ---------------------------------------------------------------------------
-# Transport seam fakes. Instead of monkey-patching worker_loop.httpx.* /
-# time.sleep module globals, tests pass these as the post_fn/get_fn/sleep_fn
-# arguments the production functions now accept. A function move can no longer
-# silently unbind a patch target, and no unit test can hit a real socket or
-# really sleep. Full-loop tests (which call run_worker_task, no seam params)
-# fake the execute_tool_call collaborator instead.
-# ---------------------------------------------------------------------------
-
-
-class _FakeTransport:
-    """A post_fn / get_fn stand-in. Returns queued responses in order; the last
-    repeats (mirrors mock.return_value for one item, mock.side_effect=[...] for
-    many). An Exception item (instance or class) is raised, mirroring an httpx
-    transport fault. ``.call_count`` matches what the old mock_get.call_count /
-    mock_post.call_count assertions read."""
-
-    def __init__(self, *responses):
-        self._queue = list(responses)
-        self.call_count = 0
-
-    def __call__(self, *args, **kwargs):
-        self.call_count += 1
-        item = self._queue.pop(0) if len(self._queue) > 1 else self._queue[0]
-        if isinstance(item, BaseException) or (
-            isinstance(item, type) and issubclass(item, BaseException)
-        ):
-            raise item
-        return item
-
-
-def _no_sleep(_seconds: float = 0) -> None:
-    """A sleep_fn that never blocks -- the unit suite must not really sleep."""
-    return None
-
-
 def _exec_success(data: str = "file listing...") -> dict:
     """The result dict execute_tool_call returns on a 200 success -- used by
     full-loop tests that fake the collaborator instead of the transport."""
