@@ -160,8 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** BL-097 worker-loop slice — concept approved (`BL-097_Concept_WorkerLoop_Decomposition.md` v0.2, Triangle complete 2026-07-10); next step AP-0 on fresh branch `feature/bl-097-worker-loop`.
-**Next:** after this slice — candidates: remaining BL-097 candidates (per Justification Gate), BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity — unparked).
+**Active WP:** none (BL-097 worker-loop slice merged 2026-07-10, tag `bl-097-worker-loop` — worker_loop.py 1351→444 raw, five modules, suite 2838).
+**Next:** open — candidates: remaining BL-097 candidates (`cli.py` / UI panels, per Justification Gate), BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity — unparked).
 
 ### Last Completed (3)
 

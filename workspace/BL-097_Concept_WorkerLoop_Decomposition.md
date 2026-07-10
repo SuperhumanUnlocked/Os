@@ -3,7 +3,7 @@
 **Version:** v0.2.1 (approved; corrected) · **Date:** 2026-07-10
 **Parent:** BL-097 — Over-1000-line refactor candidates
 **Slice:** `Gepetto/EC/workerbee/worker_loop.py` + `test_worker_loop.py`
-**Status:** APPROVED — Triangle complete, operator sign-off 2026-07-10. Implementation running.
+**Status:** COMPLETE (2026-07-10) — AP-0…AP-8 implemented, Codex review AP-4 APPROVE, live smoke PASS; merged `--no-ff`, tag `bl-097-worker-loop`. Final: worker_loop.py 1351 → 444 raw; suite 2812 → 2838 (2835 passed + 3 skipped).
 **v0.2.1 correction (2026-07-10, found in AP-3):** the architecture builder / `docs/architecture` artifacts referenced since v0.1 do not exist in this repo (verified by the Executor). All builder gates removed; the structural gate is the static rg checks in §7 plus the header conventions in §3.12.
 
 ## 0. Triangle Verdict (v0.2)

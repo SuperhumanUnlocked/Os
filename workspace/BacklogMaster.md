@@ -91,7 +91,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-097 | Over-1000-line refactor candidates (collection: cli.py, worker_loop.py, operation_router.py, test_worker_loop.py) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-06 |
+| BL-097 | Over-1000-line refactor candidates (collection: cli.py, operation_router.py; worker_loop DONE 2026-07-10; test_worker_loop watch) | CROSS | — | REF | CROSS | L | IDEA | 2026-07-10 |
 
 ### Cluster B — UI/UX Polish
 
@@ -386,6 +386,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
 - **Andock BL-075 (2026-06-19):** Der Tool-Result-Envelope (BL-075) braucht ein Korrelations-Feld, nutzt dafür aber das bestehende lokale `trace_ref`. Das system-weite `correlation_id` definiert BL-063 als Owner; falls BL-063 nach BL-075 läuft, bindet es `trace_ref` ins durchgängige Format ein. Ein Format, nicht zwei.
 - **Andock BL-103 (2026-07-09, AP-1/AP-3):** Zwei IST-Änderungen auf der /execute-Rail, die BL-063 einsammeln muss: **(1)** `/execute` trägt seit BL-103 AP-1 client-supplied UUIDv4 im Body-Feld `correlation_id` (UI generiert, M2s `or`-Mint akzeptiert unverändert; der Header-Weg aus `api-client.js` existiert parallel weiter — Header- und Body-Id sind bewusst NICHT vereinheitlicht, zwei Formate koexistieren: UUIDv4 client-seitig, `corr-<12hex>` Mint-Fallback). Die Id ist jetzt Store-Key des BL-103 Result Store — Formatänderungen müssen den Store-Key-Pfad mitziehen. **(2)** Identity-Befund (BL-103 AP-3 Phase-1): M2s UI-Rail hat KEINE server-seitige Client-Slot-Resolution — `execute()` empfängt keine Caller-Identität; seit BL-103 ist der Slot **client-asserted** (`ExecuteRequest.client_slot` additiv + GET-Query-Param). Dokumentierte Deviation (Konzept §4.5): akzeptabel weil Workbench-only-Rail, Externals an S1/MCP gefenced. Server-seitige Resolution auf dieser Rail = **seit Scope-Erweiterung 2026-07-09 hier geownt (Identity-Hälfte)**.
+- **Andock BL-097 worker-loop slice (2026-07-10):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` lebt nach der Dekomposition in `EC/workerbee/approval_polling.py` (single owner; `tool_executor` importiert sie). Bekannte Debt der Identity-Hälfte: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante.
 
 ---
 
@@ -583,7 +584,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Genesis / trigger (2026-07-06, BL-092 scan):** the system-wide LOC scan identified all files over the ~1000-raw-line refactor trigger (master.md §2 Refactor Rule) and separated comment-heavy (fixable by BL-096) from logic-heavy (needing structural work).
 - **Candidates (logic-heavy — a comment pass will NOT clear them; raw = post-BL-096 pass, confirmed 2026-07-06):**
   - `persistence/cli.py` — 1237 raw / 851 eff (post-pass; was 1340).
-  - `EC/workerbee/worker_loop.py` — **1351 raw / 948 eff (2026-07-10 scan; +132 raw / +96 eff since 07-06 — logic growth, not comments)**. BL-096 enrichment: narration density was a symptom of oversize; residual mass is logic. **Escalated: first pull candidate — grows with every worker feature while already over trigger.**
+  - `EC/workerbee/worker_loop.py` — **DONE (2026-07-10, worker-loop slice):** 1351 → 444 raw, orchestration-only, zero HTTP. Decomposed into `llm_client.py` (98), `tool_executor.py` (236), `approval_polling.py` (657, owns ApprovalDecision + poll constants + ACCESS_CLIENT_ID), `tool_result_projection.py` (289) + `decode_poll_failure` in `tool_decode.py`. Expired-classification bug fixed (write-poll UNKNOWN → APPROVAL_TIMEOUT). Transport test seams: zero `worker_loop.httpx/time` patches. Suite 2812 → 2838. Concept: `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`.
   - `M2/flow/operation_router.py` — 1030 raw / 741 eff (post-pass; was 1094). Residual mass is legitimate cross-component contract (Anti-IDOR, fail-closed, pre-hash, wire-compat).
   - `EC/workerbee/tests/test_worker_loop.py` — 1876 raw / 1458 eff (post-BL-098 comment pass; ~14% comment, size is scenario count not bloat). Genuinely logic-heavy test file.
   - `EC/ui/js/panels/runtime-launch-panel.js` — 1150 raw / 828 eff (2026-07-10; +11 from BL-073/F-C; docked from BL-098 AP-8; bulk is load-bearing WHY). UI/S3 — zero tests, a refactor needs the manual smoke as gate.
@@ -595,6 +596,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-link:** BL-096 delivered (2026-07-06) — comment passes already ran over all candidate modules; the numbers above are post-pass, so structural work is the only remaining lever for these files.
 - **Phase 0 (2026-07-10, merged, tag `bl-097-phase0`):** repo-wide re-scan + comment hygiene — 3 fresh feature files pruned, inline provenance tags stripped repo-wide (129 files), Comment Rule anchored in CLAUDE.md/AGENTS.md (machine-local; git-durable source remains master.md §2). Suite 2812 green + UI smoke clean. **Comment lever is now exhausted repo-wide — structural split is the only remaining lever.**
 - **Scan findings (2026-07-10):** `M2/service.py` (828 raw post-prune) and `runtime-status-store.js` (822) stay under trigger — NOT candidates. chat-view.js suspicion (stale master.md note) resolved: <800 raw. `test_worker_loop.py` 1877 raw.
-- **Worker-loop slice PULLED (2026-07-10):** concept approved — `workspace/BL-097_Concept_WorkerLoop_Decomposition.md` (v0.2, Triangle complete). Four extractions + ApprovalDecision + transport test seams + expired-classification bugfix; branch `feature/bl-097-worker-loop`; AP-0…AP-9. Remaining pull candidates per Justification Gate: `test_worker_loop.py` (shrinks as side effect of the slice — re-measure after) / `cli.py` / UI panels.
+- **Worker-loop slice COMPLETE (2026-07-10, merged, tag `bl-097-worker-loop`):** AP-0…AP-8 + live smoke PASS; Codex-Review AP-4 APPROVE. Closed checkpoints: unified-approval-state-machine trigger (§8) assessed NOT MATERIAL — transition ladders genuinely differ, only ~40 LOC poll scaffold overlap; optional `_poll_until_terminal` dedupe assessed and **declined as card** (polish, not debt — reopens itself if a third approval protocol appears). `test_worker_loop.py` re-measured 1026 raw (from 1876) — borderline above trigger, all-live orchestration scenarios, Justification Gate NOT passed → watch only, no split. Remaining pull candidates per Gate: `cli.py` / UI panels.
 
 
