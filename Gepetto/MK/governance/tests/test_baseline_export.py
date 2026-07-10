@@ -32,7 +32,7 @@ from __future__ import annotations
 from Gepetto.MK.governance.testing import make_test_governance_db
 from Gepetto.persistence.baseline import export_baseline
 from Gepetto.persistence.classification import load_manifest
-from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 

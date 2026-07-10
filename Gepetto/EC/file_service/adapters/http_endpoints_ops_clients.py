@@ -50,7 +50,7 @@ from Gepetto.EC.file_service.dtos.ui.governance import (
     WorkspaceRootChangePreviewResponse,
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.persistence.cli import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 router = APIRouter(prefix="/ops/clients")
 

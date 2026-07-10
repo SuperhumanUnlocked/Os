@@ -55,7 +55,8 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.cli import DbSpec, main
+from Gepetto.persistence.db_registry import DbSpec
+from Gepetto.persistence.cli import main
 from Gepetto.persistence.runner import MigrationRunner
 
 # ==========================================================================

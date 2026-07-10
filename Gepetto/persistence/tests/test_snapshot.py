@@ -36,9 +36,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.persistence.db_registry import DbSpec, _expected_version
 from Gepetto.persistence.cli import (
-    DbSpec,
-    _expected_version,
     cmd_migrate_up,
     cmd_recover,
     cmd_snapshot,

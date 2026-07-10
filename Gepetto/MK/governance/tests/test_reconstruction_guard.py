@@ -49,7 +49,7 @@ from pathlib import Path
 
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.topology_apply import load_and_apply_topology
-from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import apply_seeds
 

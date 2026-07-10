@@ -63,7 +63,7 @@ from .tooling import GovernanceTooling
 
 # ---------------------------------------------------------------------------
 # Constants — resolved once at import time against the repo layout.
-# Keep in sync with ``Gepetto.persistence.cli._DEFAULT_DB_REGISTRY['governance']``.
+# Keep in sync with ``Gepetto.persistence.db_registry._DEFAULT_DB_REGISTRY['governance']``.
 # ---------------------------------------------------------------------------
 
 _MODULE_DIR = Path(__file__).resolve().parent

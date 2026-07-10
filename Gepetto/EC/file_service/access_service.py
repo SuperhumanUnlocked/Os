@@ -65,7 +65,7 @@ from Gepetto.EC.contracts.governance_vocab import (
 # MK governance: read-only.
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
-from Gepetto.persistence.cli import make_auto_snapshot_hook
+from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
 from .file_ops import FileOperations, ClientLimits
 from .write_executor import WriteExecutor

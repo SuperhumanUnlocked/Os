@@ -44,7 +44,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from Gepetto.persistence.cli import DbSpec, cmd_recover
+from Gepetto.persistence.db_registry import DbSpec
+from Gepetto.persistence.cli import cmd_recover
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.recovery import (
     RecoveryAction,
