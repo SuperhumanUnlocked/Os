@@ -1,6 +1,9 @@
 # Gepetto .gitignore
 # Created: 2025-10-09
 
+# Machine-local device-agent deployment bindings (host/user/ids); use the .template
+Gepetto/EC/device_agents/deployment_targets.local.yaml
+
 
 # ============================================
 # Python
