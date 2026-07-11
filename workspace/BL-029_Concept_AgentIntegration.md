@@ -160,6 +160,7 @@ Per-AP gate = full Golden Path suite (baseline fixed AP-1). Live smoke AP-7 = ha
 - **BL-036:** consumer of deploy primitive + registration model; `platform/windows/` lands there; port collision pre-solved; card cleanup at AP-9 (BL-051 gate entry deleted; BL-062 compressed to one-line consumes; BL-085 HARD + BL-058 unchanged).
 - **Automation chain (docked, no home):** pull delivery over same bundle; profile-only deploy subcommand if churn warrants.
 - Router→M2 thread: deleted. tools/: archived repo.
+- **AP-8 findings ledger (accumulating during execution):** F1 (AP-3): `container_running` route in runtime.py holds an inline `docker inspect` subprocess — a THIRD platform touchpoint (IST-A undercount, §2 said two); move behind the seam into `container_inspector`. F2 (AP-3): legacy `Calls:` header refs `Gepetto.Spark.Agent.*` in failure.py/classifier.py/resolver.py — update to new component identity.
 
 ## 9. Handoff (cold-start)
 Decided: C-1..C-12, D-1..D-13 all closed. Frozen: §2 IST-A + §2b IST-B/P-1. Approved: Triangle (Gemini v0.6 sign-off; ChatGPT items integrated; round 3 waived by operator), 4b/4c/TA gates passed 2026-07-11 (identity.json ownership fence in D-8, lifecycle classifications in D-13, TA §3a mapping in D-1 are the gate adjustments). Open: none (C-12 operator-overridable until AP-5). Next: AP-0 (branch + freeze tag). Reference: master.md §3, BacklogMaster BL-029/BL-036/BL-106, TA §3a.
