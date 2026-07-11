@@ -1,0 +1,92 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Agent Info Reader"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.EC.DeviceAgents"
+FilePath: "Gepetto/EC/device_agents/app/core/agent_info.py"
+Layer: "Core"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "3 - Review"
+Status: "Active"
+Summary: >
+  Builds the /info inventory from three deploy sources (release-manifest,
+  profile-manifest, identity file). Tolerant reads: any source absent or
+  malformed yields nulls for its fields, never an exception. Read live per
+  request (files change only via deploy/provisioning; matches spec_loader).
+DocID: "da-agent-info-001"
+Visibility: "Visible"
+Calls: []
+DependsOn: []
+---
+"""
+
+import json
+import logging
+import os
+from pathlib import Path
+
+from .. import __version__ as AGENT_VERSION
+from .models import InfoResponse
+
+logger = logging.getLogger("spark-agent.agent_info")
+
+PROFILE_MANIFEST_NAME = "profile-manifest.json"
+
+# release-manifest.json sits adjacent to the app package: deployed the bundle puts
+# it next to app/ (current/agent/release-manifest.json); dev it is absent. The path
+# is static; only its contents change (on deploy), so we read live per request.
+_RELEASE_MANIFEST = Path(__file__).resolve().parent.parent.parent / "release-manifest.json"
+
+
+def _load_json(path):
+    """Tolerant JSON read: missing -> None; malformed/unreadable -> None + one
+    warning. Never raises, so /info cannot 500 on a bad source file."""
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        logger.warning("Ignoring unreadable/malformed JSON at %s: %s", path, e)
+        return None
+
+
+def _agent_fields() -> dict:
+    data = _load_json(_RELEASE_MANIFEST) or {}
+    agent = data.get("agent") or {}
+    return {
+        # The code always knows its own version, so fall back to __version__ when
+        # the deploy manifest is absent (dev on Windows has no bundle layout).
+        "agent_version": agent.get("version") or AGENT_VERSION,
+        "platform": agent.get("platform"),
+        "target_type": agent.get("target_type"),
+        "release_id": data.get("release_id"),
+    }
+
+
+def _profile_fields() -> dict:
+    scripts_dir = os.environ.get("GEPETTO_SCRIPTS_DIR")
+    if not scripts_dir:
+        return {"profile_bundle_version": None}
+    data = _load_json(Path(scripts_dir).parent / PROFILE_MANIFEST_NAME) or {}
+    return {"profile_bundle_version": data.get("bundle_version")}
+
+
+def _identity_fields() -> dict:
+    # D-8 FENCE: identity.json is REPORTING INPUT ONLY. The agent derives NO
+    # permissions/authz/trust from it, ever. Written once by bootstrap; never by
+    # updates. Surfacing it here must not become a decision input anywhere.
+    keys = ("client_id", "agent_id", "device_id", "device_name")
+    path = os.environ.get("GEPETTO_IDENTITY_FILE")
+    if not path:
+        return {k: None for k in keys}
+    data = _load_json(path) or {}
+    return {k: data.get(k) for k in keys}
+
+
+def gather_info() -> InfoResponse:
+    """Assemble the three-source inventory. Nullable everywhere by construction."""
+    return InfoResponse(**_agent_fields(), **_profile_fields(), **_identity_fields())

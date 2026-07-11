@@ -37,8 +37,9 @@ import logging
 from .api.resolve import router as resolve_router
 from .api.failure import router as failure_router
 from .api.runtime import router as runtime_router
-from .core.models import HealthResponse
+from .core.models import HealthResponse, InfoResponse
 from .core.spec_loader import list_available_specs, get_specs_path
+from .core.agent_info import gather_info
 
 # Configure logging
 logging.basicConfig(
@@ -103,4 +104,14 @@ async def health() -> HealthResponse:
         specs_path=get_specs_path(),
         specs_count=len(specs)
     )
+
+
+@app.get("/info", response_model=InfoResponse)
+async def info() -> InfoResponse:
+    """
+    Deployment inventory from three sources (release-manifest, profile-manifest,
+    identity file). Every field is nullable; missing/malformed sources yield
+    nulls, never a 500. Distinct from /health, which stays liveness-only.
+    """
+    return gather_info()
 

@@ -153,3 +153,18 @@ class HealthResponse(BaseModel):
     version: str = Field(..., description="Agent version")
     specs_path: str = Field(..., description="Path to specs directory")
     specs_count: int = Field(..., description="Number of specs found")
+
+
+class InfoResponse(BaseModel):
+    """GET /info response — three-source deployment inventory. Every field is
+    nullable: a source absent in dev (no deployed layout) yields null, never 500.
+    No status field (liveness lives on /health)."""
+    agent_version: Optional[str] = None
+    profile_bundle_version: Optional[str] = None
+    release_id: Optional[str] = None
+    platform: Optional[str] = None
+    target_type: Optional[str] = None
+    client_id: Optional[str] = None
+    agent_id: Optional[str] = None
+    device_id: Optional[str] = None
+    device_name: Optional[str] = None
