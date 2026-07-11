@@ -87,6 +87,12 @@ def test_build_and_verify(tmp_path):
     assert not (dest / "agent" / "deploy").exists()
     assert not list((dest / "agent").rglob("__pycache__"))
 
+    # AP-4b: activation tooling shipped at the bundle root, .sh exec bit set.
+    assert (dest / "activate.sh").is_file()
+    assert (dest / "bundle_verify.py").is_file()
+    with tarfile.open(out, "r:gz") as tar:
+        assert tar.getmember("activate.sh").mode == 0o755
+
 
 # === Pairing gate refusal ===
 

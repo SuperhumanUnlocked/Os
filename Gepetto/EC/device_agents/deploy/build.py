@@ -150,6 +150,12 @@ def build_bundle(
         shutil.copytree(scripts_dir, profiles_dir / "scripts")
         shutil.copytree(specs_dir, profiles_dir / "specs")
 
+        # On-target activation tooling ships at the BUNDLE ROOT (run before any
+        # venv exists), alongside agent/ and profiles/ — not inside either part.
+        remote = _DA_ROOT / "deploy" / "remote"
+        shutil.copy2(remote / "activate.sh", staging / "activate.sh")
+        shutil.copy2(remote / "bundle_verify.py", staging / "bundle_verify.py")
+
         # Hash each part BEFORE writing its manifest -> the manifest file is
         # excluded from its own file list.
         release = ReleaseManifest(
