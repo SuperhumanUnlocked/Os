@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.65.0  
-**Date:** 2026-06-30  
+**Version:** v0.66.0  
+**Date:** 2026-07-11  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-102  
+**Last assigned BL-ID:** BL-106  
 
 
 
@@ -115,12 +115,13 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-001 | Epoptis: Observer subsystem (telemetry, audit, anomaly) | EPOPTIS | — | NEW | ARCH | XL | INSUFFICIENT | 2026-06-25 |
 | BL-014 | CORDIS rebuild (dialectical knowledge base) | CORDIS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
-| BL-029 | Domain restructuring: EC Router→M2, Spark Agent→EC? | CROSS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
+| BL-029 | Spark Repo Integration & Agent Deployability | EC | Agent | FEAT | ARCH | L | READY | 2026-07-11 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
 | BL-078 | Governed multi-prompt set + per-channel resolution/delivery (MK/M2 → S2/S5) | MK+M2 | — | NEW | CROSS | L | IDEA | 2026-06-25 |
+| BL-106 | Client & Agent Registration (device model, client↔agent link, agents registry) | CROSS | — | NEW | ARCH | L | IDEA | 2026-07-11 |
 
 ### Cluster F — Infrastructure, Data & Services
 
@@ -201,11 +202,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-029 — Domain restructuring: EC Router→M2, Spark Agent→EC?
+### BL-029 — Spark Repo Integration & Agent Deployability
 
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24 | `PROTECTED`
+**Type:** `FEAT` | **Module:** `EC` | **Component:** `Agent` | **Scope:** `ARCH` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-07-11 | `PROTECTED`
 
-- **Topic:** Router placement in M2 domain? Spark Agent under EC? Target Architecture validation needed.
+- **Goal:** Fold the separate Spark repo (`D:\Lab\Spark`, remote `gepetto-spark`) into the main repo; agent becomes an identity-neutral, platform-extensible EC component (`Gepetto/EC/device_agents/`, TA §3a); scripted, versioned, rollback-capable deploy/update channel (Python CLI: build/deploy/bootstrap) replaces the git stash/pull/pop cycle. Old repo archived only after proven live deploy.
+- **Concept (APPROVED v1.0, 2026-07-11):** `workspace/BL-029_Concept_AgentIntegration.md` — all decisions C-1..C-12 + designs D-1..D-13 closed there; IST-A (repo) + IST-B (device audit) + P-1 (delta classification) frozen in the doc. Triangle: Gemini sign-off, ChatGPT items integrated, round 3 waived by operator. 4b/4c/TA gates passed.
+- **Acceptance (summary):** live smoke on Spark = hard merge gate (bootstrap + deploy + `/health`+`/info` version match + S2 profile start/stop + rollback fault injection + idempotent re-deploy). Deployed profiles run unmodified. Baseline shifts at AP-1 (agent tests join Golden Path suite).
+- **Affected:** new `EC/device_agents/` subtree; master.md §3 golden paths; Spark repo → archived; device layout migration + unit rename `spark-agent`→`gepetto-device-agent` (AP-7).
+- **Unblocks:** BL-036 (deploy primitive, `platform/` seam, port pre-solved), BL-063 (one-system tracing prep), BL-106 (consumes `/info` + identity.json + versioning as inputs).
+- **History note:** the original BL-029 thread "Router→M2?" was deleted 2026-07-11 (no evidenced pain; question predated BL-062/090/097 reality).
 
 ---
 
@@ -222,7 +228,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   3. Profile für neuen Client in `registry.db.runtime_instances` (manuell oder via BL-050 Profile-Generator)
   4. UI-Akkordeon erscheint automatisch für neuen Client — **kein Code-Eingriff**
 - **Anticipated scope (placeholder, not authoritative — to be Triangle-reviewed):**
-  - **DB-Schema-Erweiterung `governance.db.clients`:** Agent-Adressierbarkeit. Vorläufige Vorschläge (Triangle-Frage):
+  - **DB-Schema-Erweiterung `governance.db.clients` — OWNERSHIP MOVED to BL-106 (2026-07-11, Triangle single-owner ruling):** BL-036 states requirements only; the α/β/γ schema decision + agents registry are owned by BL-106. Variants kept below as requirements input for BL-106:
     - **Variante α:** `agent_url TEXT` (eine Spalte mit voller URL)
     - **Variante β:** `agent_host TEXT` + `agent_port INTEGER` (zwei Spalten, expliziter)
     - **Variante γ:** Eigene Tabelle `agents` mit `client_id`, `host`, `port`, `health_url` (falls Konfiguration komplexer wird)
@@ -231,7 +237,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - **`/api/clients/{slot_id}/status` (existiert bereits, AP-7 7-γ) wird primäre Polling-Quelle:** Frontend pollt diese statt heutiger globaler `/heavy/status`. DTO `ClientRuntimeStatusDTO` muss um Health-Check-Felder und `last_error` erweitert werden, die heute nur in `RuntimeStatusUiDTO` leben.
   - **DB-First-Status-Read:** `runtime_instances.runtime_status` wird kanonische Source-of-Truth für Lifecycle-Status. RuntimeManager-Memory-State wird Read-Through-Cache, nicht Source. Eliminiert die heute bestehende doppelte Wahrheit zwischen Memory und DB (BL-046 §Phase 4.1.1 Reactivation-Tech-Debt).
   - **Frontend-Polling-Migration:** RuntimeLaunch-Panel iteriert über bound visible Clients, pollt pro Client `/api/clients/{slot_id}/status`. Akkordeon-pro-Client-Struktur aus AP-10.5c bleibt unverändert — nur die Datenquelle wechselt.
-  - **Agent-Deployment-Workflow:** Dokumentation oder Skript für "neuer Client = neuer Agent". Triangle-Frage: Skript-only, CLI-Subcommand, oder UI-Trigger?
+  - **Agent-Deployment-Workflow — DELIVERED by BL-029:** Python CLI `build`/`deploy`/`bootstrap` (target-parametrized, staged/rollback-capable) is the primitive; BL-036 consumes it and adds the `platform/windows/` adapter for ProArt (BL-029 C-7: abstraction earned at second platform). Port collision ProArt/S2 pre-solved (BL-029 C-6v2).
   - **ProArt-Hardware-Integration:** ARM64 / GB10 / 128GB UMA. Agent-Build für ARM64 (heute Spark-Agent ist x86_64). Profile-Templates für ProArt-Hardware-Klasse.
   - **Single-Active-pro-Client:** UI-Regel bleibt (aus AP-10.5c P1). Backend-Erzwingung pro `RuntimeManager`-Instanz, nicht global.
 - **Why IDEA:**
@@ -240,8 +246,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - ProArt-Hardware-Spezifika sind heute nicht eindeutig dokumentiert (ARM64-Agent-Build, Profile-Template-Format für GB10)
 - **Dependencies:**
   - **BL-085 (Gepetto Bootstrapper) fully merged — HARD (2026-07-03):** BL-036's multi-device start (Stufe 3: device identity, per-device service sets, health-check on start, clean shutdown) builds ON TOP of BL-085's engine-independent single-device bootstrapper (Stufe 2). BL-085 is executed as the **precursor** so the robust-start problem is solved once, single-device, before multi-device layers on it — this deliberately removes the start-robustness complexity from BL-036's scope. A multi-device start that isn't even engine-robust single-device would be building on sand. Do NOT re-solve start robustness inside BL-036; consume BL-085's bootstrapper and extend it with device-awareness.
-  - **BL-051 fully merged** (Pflicht): AP-10.5c Frontend muss Multi-Client-strukturiert ready sein, AP-11/AP-12 Cleanup muss durch sein. Ohne BL-051-Closure wird Backend-Refactor in BL-036 von altem Code-Ballast belastet.
-  - **BL-062 liefert den Identitäts-/Topologie-Vertrag (Dependency-Inversion 2026-07-01):** BL-036 erbt die in BL-062 (Sub-Goal I/II) entschiedenen Multi-Device-Premissen (Identitäts-Granularität, Maschinen-Bindung, Provisioning-Pfad) statt sie selbst zu designen. Damit schrumpft BL-036 vom ARCH-Problem auf einen Deployment/Runtime-Refactor; BL-036s Zweit-Device-Smoke validiert dann den BL-062-Vertrag. Nicht Pflicht-Vorbedingung, aber BL-062-first ist die saubere Reihenfolge.
+  - **Consumes: BL-062 identity/topology contract** (multi-device premises — identity granularity, machine binding, provisioning path — decided there; do not reopen).
+  - **BL-029 fully merged — HARD (2026-07-11):** provides the deployable agent (identity-neutral core + `platform/` seam + `targets/` structure), the deploy CLI primitive, parametrized port, and the `gepetto-device-agent` unit contract. BL-036 extends with device-awareness and the Windows platform adapter; do NOT re-solve deployability here.
+  - **Consumes: BL-106 client↔agent model** (persistent-model owner; BL-036 states requirements, owns no persistence).
   - **BL-058 NICHT Pflicht aber synergetisch:** F3-MCP-Adapter-S1-Routing-Erzwingung wird in BL-058 adressiert. Wenn BL-058 vor BL-036 läuft, ist die Sicherheits-Architektur sauber. Wenn BL-036 zuerst, muss F3 separat verifiziert werden.
   - **BL-050 nicht Pflicht aber synergetisch:** Profile-Generator macht den "Profile für neuen Client"-Schritt komfortabel. Ohne BL-050 muss Operator Profile manuell in DB anlegen.
 - **Andock BL-097 worker-loop slice (2026-07-10) — S5-Parallelität als Konzeptphasen-Frage:** S5 arbeitet heute mit blockierendem Approval-Polling — ein wartender Worker-Task belegt einen Thread (bewusst synchron; Async-Polling/Async-HTTP wurde in BL-097 mangels Konsument abgelehnt, Konzept §8/D12, `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`). Sobald BL-036 parallele Worker über mehrere Devices/Clients produktiv macht, muss die Konzeptphase mindestens klären: (a) S5-Topologie — eine S5-Instanz pro Device oder geteilt? (b) realistische Zahl gleichzeitig wartender Worker-Tasks — bei 2–3 trägt das Thread-Modell problemlos, Async lohnt erst bei deutlich mehr; (c) falls sich echter Parallelitätsbedarf zeigt: eigenes Performance-BL, designt gegen die reale BL-036-Topologie — NICHT präventiv in BL-036 einbauen. Betroffene Bausteine: `EC/workerbee/approval_polling.py` (Poll-Schleifen), `tool_executor.py`, `http_adapter.py` (Task-Annahme).
@@ -584,5 +591,20 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
 - **Not in scope:** BL-087's governance/provisioning/manual-start (done there); BL-036's agent build itself; auto-start-with-system (a UI toggle is the chosen model, not launcher-sequence integration — that stays out per the BL-087 decoupling decision).
 - **Cross-link:** **BL-087** (provides external_2 + manual start this BL upgrades to UI-managed); **BL-036** (provides Agent_1, the hard prerequisite).
+
+---
+
+### BL-106 — Client & Agent Registration (device model, client↔agent link, agents registry)
+
+**Type:** `NEW` | **Module:** `CROSS` (MK governance.db + EC agents) | **Component:** `—` | **Scope:** `ARCH` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-11 | `PROTECTED`
+
+- **Vision (operator brainstorm 2026-07-11, refined in BL-029 scope discussion):** the registration process that makes a hardware device a usable Gepetto client: (1) discovery of hardware + software (base data feeding the Epoptis Assessment Center), (2) client naming/creation, (3) agent assignment. Prepares the fully automated chain (device discovery → agent deployment → runtime start) — automation triggers themselves are downstream.
+- **Ownership (Triangle single-owner ruling, 2026-07-11):** this BL is the **persistent-model OWNER** of the client↔agent relationship and the agents registry. BL-036 states requirements and consumes; BL-029 delivered the deployment contract without persistence (its C-4).
+- **Guiding invariant (corrected):** every **internal device-client** mandatorily carries an agent (internal client = hardware device + local LLMs = agent). **External clients (external_1/2…) carry none** — the client→agent link must be optional or client-type-gated, never universal.
+- **Data model direction (decides the BL-036 α/β/γ question, docked there as requirements input):** clients table holds identity + link; a **separate agents table** (≈ Variante γ) holds agent detail — hardware profile, OS, deployed models, endpoint, versions. Semantic rationale: clients are *callers* in the governance model; agents are *callees* (service topology) — wedging callees into the caller table would muddy the BL-063 caller-identity discipline.
+- **Ready inputs delivered by BL-029:** `/info` endpoint (agent_version, bundle_version, release_id, platform, target_type + provisioned identity fields), on-device `identity.json` (EC-owned advisory; authoritative client identity stays `governance.db`/MK-owned — fence in BL-029 D-8), separate agent/profile versioning, `deployment_targets.local.yaml` binding schema (the gitignored transitional form this BL's DB supersedes).
+- **Scope boundary:** registration process + data model + provisioning path. NOT: the deploy channel (BL-029), multi-device runtime orchestration (BL-036), automation triggers (later chain), assessment logic (Epoptis).
+- **Consumers:** BL-036 (multi-device backend reads the client→agent resolution), later automation chain, Epoptis Assessment Center (hardware base data).
+- **Why IDEA:** discovery mechanics, provisioning UX (CLI vs. UI), and the exact schema are undesigned; Triangle-pflicht (ARCH — touches identity model).
 
 
