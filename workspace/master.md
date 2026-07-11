@@ -160,30 +160,29 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-097 closed 2026-07-10 — db-registry slice merged, tag `bl-097-db-registry`; all candidates delivered or verdicted no-split; history: git + `Finished/` concepts).
+**Active WP:** none (BL-029 closed 2026-07-11 — Spark repo folded in, deploy channel live; history: git + `Finished/` concepts).
 **Next:** open — candidates: BL-085 (Bootstrapper), BL-084 (move/rename), BL-063 (Correlation & Caller-Identity — unparked).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-029 | 2026-07-11 | Spark Repo Integration & Agent Deployability CLOSED. The separate `gepetto-spark` repo folded into the main repo as `Gepetto/EC/device_agents/` (identity-neutral agent core `app/` + seam `app/platform/linux/`, target-type artifacts `targets/dgx_spark/`, deploy CLI); old git-stash/pull deploy replaced by a scripted push channel: `build` (versioned immutable bundles, agent+profile manifests, sha256, pairing gate) → `deploy` (non-interactive over 3 NOPASSWD systemctl rules — C-11 proven live) → on-target `activate.sh` (flock, idempotent UNCHANGED, staged per-release venvs from arm64 lock, atomic dual current/previous flip, health-gated dual rollback, first-deploy semantics, retention current+previous; 9/9 contract cases exercised on-device in AP-6). New unit `gepetto-device-agent.service` (uniform name = C-12); identity chain binding→bootstrap→identity.json→`/info` (9 fields, EC-owned advisory, never authz — D-8 fence). Agent 1.0.1 live @ bundle 2026.07.11.5; S2 smoke green (vLLM toolcall + Ollama via seam). Key learnings: deployed-launch import context ≠ repo context (F3 — launch-sim + bundle-purity guards now permanent); clean-env lock beats live-venv freeze (78→27 pkgs, 4.8G→~50M). Three-level model (code / target-type / identity) ready for BL-036/BL-106. Suite 2838 → 2934. Concept: `Finished/BL-029_Concept_AgentIntegration.md`. |
 | BL-097 | 2026-07-10 | Over-1000-line refactor collection CLOSED (spawned by BL-092 scan). Delivered: Phase 0 comment hygiene repo-wide (tag `bl-097-phase0`; Comment Rule anchored in CLAUDE.md/AGENTS.md); worker-loop decomposition (tag `bl-097-worker-loop`: 1351→444 raw into llm_client/tool_executor/approval_polling/tool_result_projection, ApprovalDecision DTO replaces recursion, expired-classification bugfix UNKNOWN→APPROVAL_TIMEOUT, transport test seams eliminate 97 patch literals); db-registry seam (tag `bl-097-db-registry`: cli.py library inversion fixed via neutral `persistence/db_registry.py`, AST dual guard permanent in suite, argparse set_defaults leaf dispatch). Non-splits verdicted: operation_router, test_worker_loop, UI panels, cli.py residual (legitimately large). Suite 2812 → 2838. Concepts: `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`, `Finished/BL-097_Concept_DbRegistry_Seam.md`. |
 | BL-105 | 2026-07-09 | Reload/rehydrate render fidelity (direct-to-master, short-form concept, Triangle NO). (a) optional `kind` persisted on assistant messages (backward-compatible like `correlation_id`) → `worker-result` color class survives reload — color only, no bubble reconstruction (D1). (b) `created_at` top-level in `ExecuteResultStatusDTO` (needed in `pending`, `result` null) → rehydrated indicator counts true runtime; NaN/absent → graceful 0-fallback. Smoke i/ii PASS (ii after M2 restart — standing WO rule added: service-restart reminder when server code changes); iii code-guarded. Post-close analysis (BL-105-F) found two adjacent nits, fixed same day direct-to-master instead of carding (operator ruling, ~35 LOC): boot panel was hardcoded → last-active panel now persisted (`gepetto.ui.activePanel`) + restored with still-registered guard; runtime start/stop buttons had no press affordance (pre-existing since BL-073, git-log-verified) → transient disable+spinner until next store snapshot (affordance, not a status write — store stays authoritative). Baseline 2812 unchanged (asserts in existing tests). Concept: `Finished/BL-105_Concept_RehydrateRenderFidelity.md`. |
-| BL-103 + BL-104 | 2026-07-09 | Reload-survivable chat execution (capture + rehydrate, deliberately NOT cancellation). BL-104 as prereq AP-0.5: M2 event loop unblocked — S5 worker hop via `asyncio.to_thread` (was blocking `httpx.post` up to 900s; per-call client = thread-safe by construction). Correlation: UI UUIDv4 now in execute **body** (first shared UI↔server key; header path coexists — BL-063 andock placed, incl. identity finding: M2 UI rail has NO server-side slot resolution → `ExecuteRequest.client_slot` client-asserted + GET param, Workbench-only fence, concept §4.5; BL-063 scope expanded to "Correlation & Caller-Identity"). Result store: `execution_results` in access.db (physical substrate) / M2-Flow-owned (semantic), composite PK `(client_slot, correlation_id)`, pending→completed upsert, TTL 1h from completion, UTC ISO-8601, fail-open capture (D8) behind a readiness gate (no-op until migration 005; preflight blocks schema drift anyway). Hooks on ALL terminals incl. 5xx + exception wrapper, capture-before-return; `GET /ui/execute/result/{cid}?client_slot=` 4-status, `unknown` collapses absent/foreign (anti-probing, D9). UI: slot-keyed pending map, activate-rehydrate poll (2s, 5-min cap, ts zombie guard, single-flight, deactivate-abort), dedupe via optional `correlation_id` on persisted messages, system lines session-only. Live smoke a/b/d/e/f green (b via runtime-stop path; smoke finding F-A fixed: `showWorkerLoading` idempotent — kills zombie indicator on re-activate); c/g test-covered. Known Degradation: rehydrated/reloaded turns render content-only (pre-existing, §4.3). Baseline 2786 → **2812**. Deploy: `migrate up --db access` required. Concept: `Finished/BL-103_Concept_ReloadSurvivableExecution.md`. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
 
 ## 3. Repo Map & Golden Paths
 
-### Two Repositories
+### Repository
 
 | Repo | Local Path | Remote | Branch | Content |
 |------|-----------|--------|--------|---------|
-| Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) |
-| Spark (Deployment) | `D:\Lab\Spark` | `gepetto-spark` | `main` | Agent, Ollama configs, shell scripts, profiles |
+| Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) — incl. Device Agents (`Gepetto/EC/device_agents/`) |
 
-**Note:** `D:\Lab\Gepetto` is a subdirectory in the Main repo, NOT a separate repository. Spark is a sibling repo (`D:\Lab\Spark`).
+**Note:** `D:\Lab\Gepetto` is a subdirectory in the Main repo, NOT a separate repository. The former Spark repo (`gepetto-spark`) was folded in by BL-029 (2026-07-11) and is archived: GitHub repo archived (freeze tag `bl-029-fold-in-source` @ `7d3e366`), local copy in `Z_Archiv`.
 
 ### Key Directories
 
@@ -193,6 +192,7 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 | `D:\Lab\workspace\` | Master.md, concepts, specs |
 | `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) |
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
+| `D:\Lab\Gepetto\EC\device_agents\` | Device Agent (app + platform seam), target artifacts (`targets/dgx_spark/`), deploy CLI (`deploy/`) |
 | `D:\Lab\Gepetto\EC\ui\` | Workbench UI (S3) |
 | `D:\Lab\Gepetto\EC\workerbee\` | S5 Worker Bee |
 | `D:\Lab\Gepetto\EC\registry\` | S0 Service Registry |
@@ -329,32 +329,22 @@ cd D:\Lab
 .\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
-### Golden Path: Deploy to Spark
+### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
 
 ```powershell
-# Step 1: Windows — commit & push
-cd D:\Lab\Spark
-git add <files>
-git commit --no-verify -m "description"
-git push origin main
+# Build a versioned bundle (repo = single source; binding in
+# Gepetto/EC/device_agents/deployment_targets.local.yaml, gitignored)
+cd D:\Lab; $env:PYTHONPATH="D:\Lab"
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark --output bundle.tar.gz [--bundle-version YYYY.MM.DD.N]
+
+# Deploy (non-interactive; requires the 3 NOPASSWD systemctl rules on the device)
+.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle bundle.tar.gz
+
+# Verify
+curl http://192.168.50.151:8000/info    # release_id / versions / identity
 ```
 
-```bash
-# Step 2: Spark — pull (stash required)
-ssh gepetto@spark-509a
-cd ~/gepetto-spark
-git stash
-git pull origin main
-git stash pop
-
-# Step 3: If profile scripts changed — reinstall
-bash profiles/install_profiles.sh
-
-# Step 4: Restart & verify
-sudo systemctl restart spark-agent
-sudo systemctl status spark-agent
-curl http://127.0.0.1:8000/api/models | jq .
-```
+Rollback = redeploy the previous bundle (bidirectional flip; `previous` symlink on device). Agent-code changes require a `__version__` bump in `app/__init__.py`. Lock refresh: clean venv on the target class (D-9v2 in the BL-029 concept), never `pip freeze` of a live venv. First-time device setup: `bootstrap --target <name> --bundle <b>` (interactive; free port 8000 first). **sudo over ssh always needs `-t`** (`ssh -t gepetto@spark-509a "sudo systemctl ..."`) — without a TTY, sudo fails half-silently and the command never runs.
 
 ### Golden Path: Main Repo (Gepetto Code + Workspace)
 
@@ -378,6 +368,7 @@ Component details live in each module's Fact Sheet. Active components:
 | S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready | `Gepetto/EC/registry/FACT_SHEET.md` |
 | S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `Gepetto/EC/file_service/access-service-factsheet.md` |
 | S2 Router vNext (EC/router) | v1.2.0 | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
+| Device Agent (EC/device_agents) | v1.0.1 | Production (live on spark-509a) | `Gepetto/EC/device_agents/FACT_SHEET.md` |
 | S3 UI (EC/ui) | v0.12.0 | Active | `Gepetto/EC/ui/FACT_SHEET.md` |
 | M² Governance | v1.0.0 | Production-Ready | `Gepetto/M2/FACT_SHEET.md` |
 | S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `Gepetto/EC/workerbee/FACT_SHEET.md` |
@@ -476,7 +467,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2812 Tests grün** (2809 passed + 3 skipped auf Standard-Umgebung; Stand BL-105 Close, 2026-07-09) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests` (BL-103/104: +26 additiv). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **2938 Tests** (2934 passed + 4 skipped auf Standard-Umgebung; unter Admin laufen 3 der Skips zusätzlich grün → 2937 passed + 1 skipped; Stand BL-029 Close, 2026-07-11) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Skip-Inventar: 3 umgebungsgebunden (Alt-Skips, Admin-abhängig) + 1 permanent by design (`device_agents/tests/test_runtime.py::test_exec_script_success`, win32/POSIX-Pfad — läuft real auf dem Zielgerät). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog
