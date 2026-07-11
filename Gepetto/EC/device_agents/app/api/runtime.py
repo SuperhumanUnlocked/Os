@@ -4,7 +4,7 @@
 # DocType: "Code"
 # CodeType: "Service"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.App.API.Runtime"
+# Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/app/api/runtime.py"
 # Layer: "Orchestration"
 # C4_Level: "Component"

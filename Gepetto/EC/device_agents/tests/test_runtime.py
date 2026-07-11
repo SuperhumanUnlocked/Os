@@ -3,7 +3,7 @@
 # Title: "Device Agent Runtime Endpoint Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests.Runtime"
+# Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/tests/test_runtime.py"
 # Layer: "Test"
 # C4_Level: "Component"

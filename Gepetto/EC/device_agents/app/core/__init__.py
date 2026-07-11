@@ -4,7 +4,7 @@
 # DocType: "Code"
 # CodeType: "Module"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.App.Core"
+# Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/app/core/__init__.py"
 # Layer: "Core"
 # C4_Level: "Component"

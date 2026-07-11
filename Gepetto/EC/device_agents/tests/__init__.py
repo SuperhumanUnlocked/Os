@@ -3,7 +3,7 @@
 # Title: "Device Agent Tests"
 # DocType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DeviceAgents.Tests"
+# Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/tests/__init__.py"
 # Layer: "Test"
 # C4_Level: "Component"

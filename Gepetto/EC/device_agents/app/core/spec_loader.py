@@ -5,7 +5,7 @@ Title: "Spec Loader"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
-Component: "Gepetto.EC.DeviceAgents.Core.SpecLoader"
+Component: "Gepetto.EC.DeviceAgents"
 FilePath: "Gepetto/EC/device_agents/app/core/spec_loader.py"
 Layer: "Core"
 C4_Level: "Component"
@@ -27,13 +27,28 @@ Phase: "2.9.6.4"
 
 from pathlib import Path
 from typing import Dict, Any, Optional
+import os
 import yaml
 import logging
 
 logger = logging.getLogger("spark-agent.spec_loader")
 
-# Specs directory relative to this file's location
-SPECS_DIR = Path(__file__).parent.parent.parent / "specs"
+# Specs dir: GEPETTO_SPECS_DIR wins (the deployed unit always sets it); otherwise the
+# repo-local dev default. Single dev target (dgx_spark), so the checked-in target bundle
+# is the default and local runs need no per-machine config.
+_DEV_DEFAULT_SPECS_DIR = (
+    Path(__file__).parent.parent.parent / "targets" / "dgx_spark" / "specs"
+)
+SPECS_DIR = (
+    Path(os.environ["GEPETTO_SPECS_DIR"])
+    if os.environ.get("GEPETTO_SPECS_DIR")
+    else _DEV_DEFAULT_SPECS_DIR
+)
+
+
+class SpecsDirNotFoundError(Exception):
+    """Raised when the resolved specs directory itself does not exist."""
+    pass
 
 
 class SpecNotFoundError(Exception):
@@ -63,9 +78,16 @@ def load_spec(profile_id: str) -> Dict[str, Any]:
         Parsed YAML spec as dict
         
     Raises:
+        SpecsDirNotFoundError: If the resolved specs directory does not exist
         SpecNotFoundError: If spec file doesn't exist and no alias match
         SpecParseError: If YAML is invalid
     """
+    if not SPECS_DIR.exists():
+        raise SpecsDirNotFoundError(
+            f"Specs directory does not exist: {SPECS_DIR} "
+            f"(set GEPETTO_SPECS_DIR to point at the specs directory)."
+        )
+
     # Fast path: direct file match
     spec_path = SPECS_DIR / f"{profile_id}.yaml"
     
