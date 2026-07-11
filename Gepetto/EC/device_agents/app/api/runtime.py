@@ -55,7 +55,7 @@ from ..core.models import (
     OllamaStatusResponse,
     OllamaModelsResponse,
 )
-from ..platform.linux import service_manager
+from ..platform.linux import container_inspector, service_manager
 
 logger = logging.getLogger("spark-agent.api.runtime")
 
@@ -124,19 +124,8 @@ async def container_running(name: str) -> ContainerStatusResponse:
     """
     Check if a Docker container is running via docker inspect.
     """
-    # IC-4: subprocess in asyncio.to_thread, shell=False
-    try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["docker", "inspect", "--format", "{{.State.Running}}", name],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        running = result.returncode == 0 and result.stdout.strip().lower() == "true"
-    except subprocess.TimeoutExpired:
-        running = False
-
+    # IC-4: offloaded to a thread; the docker touchpoint lives behind the seam.
+    running = await asyncio.to_thread(container_inspector.container_running, name)
     return ContainerStatusResponse(name=name, running=running)
 
 

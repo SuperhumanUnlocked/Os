@@ -89,7 +89,7 @@ def test_deploy_command_construction(bundle):
     assert "--profiles-root /opt/gepetto/profiles" in remote
     assert "--service gepetto-device-agent" in remote
     assert "--port 8000" in remote
-    assert "--release-id agent-1.0.0_profiles-2026.07.11.1" in remote
+    assert "--release-id agent-1.0.1_profiles-2026.07.11.1" in remote
     assert "--bundle-id 2026.07.11.1" in remote
     assert ssh_kw.get("timeout") == 123
     assert ssh_kw.get("capture_output") is True

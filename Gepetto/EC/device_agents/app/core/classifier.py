@@ -21,7 +21,7 @@ DocID: "classifier-2940-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "Gepetto.Spark.Agent.Core.DockerInspector"
+  - "Gepetto.EC.DeviceAgents"
 Phase: "2.9.6.4"
 ---
 

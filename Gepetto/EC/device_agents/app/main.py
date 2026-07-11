@@ -37,6 +37,7 @@ import logging
 from .api.resolve import router as resolve_router
 from .api.failure import router as failure_router
 from .api.runtime import router as runtime_router
+from . import __version__
 from .core.models import HealthResponse, InfoResponse
 from .core.spec_loader import list_available_specs, get_specs_path
 from .core.agent_info import gather_info
@@ -48,8 +49,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("spark-agent")
 
-# App metadata
-APP_VERSION = "1.1.0"
+# App metadata. Version is the single agent truth (app.__version__), so /health
+# and /info agree — no Spark-era internal API version lingering here.
+APP_VERSION = __version__
 APP_TITLE = "Gepetto Spark-Agent"
 APP_DESCRIPTION = "C3 Spec Resolver + Capability Reality Layer (C3-3b)"
 

@@ -125,14 +125,14 @@ def test_exec_script_nonzero_exit(mock_to_thread):
 
 # === container status ===
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
-def test_container_running_true(mock_to_thread):
-    """Running container returns running=true."""
-    mock_result = MagicMock()
-    mock_result.returncode = 0
-    mock_result.stdout = "true\n"
-    mock_to_thread.return_value = mock_result
+# Route delegates to the seam (container_inspector.container_running); the docker
+# parsing semantics live in test_platform_linux.py. Patch target retargeted to the
+# seam function (assertions unchanged).
 
+@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
+       return_value=True)
+def test_container_running_true(mock_running):
+    """Running container returns running=true."""
     resp = client.get("/runtime/container/vllm-qwen/running")
     assert resp.status_code == 200
     data = resp.json()
@@ -140,27 +140,19 @@ def test_container_running_true(mock_to_thread):
     assert data["running"] is True
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
-def test_container_running_false_exitcode(mock_to_thread):
+@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
+       return_value=False)
+def test_container_running_false_exitcode(mock_running):
     """Non-zero exit (container not found) → running=false."""
-    mock_result = MagicMock()
-    mock_result.returncode = 1
-    mock_result.stdout = ""
-    mock_to_thread.return_value = mock_result
-
     resp = client.get("/runtime/container/vllm-qwen/running")
     assert resp.status_code == 200
     assert resp.json()["running"] is False
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
-def test_container_running_false_output(mock_to_thread):
-    """Docker inspect returns 'false' string → running=false."""
-    mock_result = MagicMock()
-    mock_result.returncode = 0
-    mock_result.stdout = "false\n"
-    mock_to_thread.return_value = mock_result
-
+@patch("Gepetto.EC.device_agents.app.platform.linux.container_inspector.container_running",
+       return_value=False)
+def test_container_running_false_output(mock_running):
+    """Not running → running=false."""
     resp = client.get("/runtime/container/stopped-ctr/running")
     assert resp.status_code == 200
     assert resp.json()["running"] is False

@@ -19,10 +19,7 @@ Summary: >
 DocID: "failure-api-2940-001"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Spark.Agent.Core.DockerInspector"
-  - "Gepetto.Spark.Agent.Core.Classifier"
-  - "Gepetto.Spark.Agent.Core.CapabilityStore"
-  - "Gepetto.Spark.Agent.Core.SpecLoader"
+  - "Gepetto.EC.DeviceAgents"
 DependsOn:
   - "pip:fastapi"
   - "pip:pydantic@2.5.0"

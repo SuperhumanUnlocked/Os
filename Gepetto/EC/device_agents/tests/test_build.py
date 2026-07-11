@@ -70,7 +70,7 @@ def test_build_and_verify(tmp_path):
     dest = _extract(out, tmp_path / "x")
     rel, pm = _load_manifests(dest)
 
-    assert rel.release_id == summary["release_id"] == "agent-1.0.0_profiles-2026.07.11.1"
+    assert rel.release_id == summary["release_id"] == "agent-1.0.1_profiles-2026.07.11.1"
     assert rel.agent.platform == "linux"
     assert rel.agent.target_type == "dgx_spark"
     assert len(pm.entries) == 16
@@ -126,8 +126,8 @@ def test_cli_build_refusal_exit_code(tmp_path, monkeypatch):
 def test_version_defaults(tmp_path):
     summary = build.build_bundle("dgx_spark", tmp_path / "b.tar.gz", today=FIXED_DAY)
     assert summary["bundle_version"] == "2026.07.11.1"
-    assert summary["agent_version"] == "1.0.0"
-    assert summary["min_agent_version"] == "1.0.0"  # floor defaults to paired agent
+    assert summary["agent_version"] == "1.0.1"
+    assert summary["min_agent_version"] == "1.0.1"  # floor defaults to paired agent
 
 
 def test_version_overrides(tmp_path):
@@ -137,7 +137,7 @@ def test_version_overrides(tmp_path):
     )
     assert summary["bundle_version"] == "9.9.9"
     assert summary["min_agent_version"] == "2.0.0"
-    assert summary["release_id"] == "agent-1.0.0_profiles-9.9.9"
+    assert summary["release_id"] == "agent-1.0.1_profiles-9.9.9"
 
 
 # === Determinism (manifest file lists, not archive bytes) ===

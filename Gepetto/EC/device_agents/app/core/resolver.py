@@ -20,10 +20,7 @@ Summary: >
 DocID: "resolver-2964-001"
 Visibility: "Visible"
 Calls:
-  - "Gepetto.Spark.Agent.Core.SpecLoader"
-  - "Gepetto.Spark.Agent.Core.Models"
-  - "Gepetto.Spark.Agent.Core.CapabilityStore"
-  - "Gepetto.Spark.Agent.Core.DockerInspector"
+  - "Gepetto.EC.DeviceAgents"
 DependsOn:
   - "pip:pydantic@2.5.0"
 Phase: "2.9.6.4"

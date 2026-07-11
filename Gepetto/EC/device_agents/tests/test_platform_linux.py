@@ -22,7 +22,10 @@ import subprocess
 from unittest.mock import MagicMock
 
 from Gepetto.EC.device_agents.app.platform.linux import service_manager
-from Gepetto.EC.device_agents.app.platform.linux.container_inspector import DockerInspector
+from Gepetto.EC.device_agents.app.platform.linux.container_inspector import (
+    DockerInspector,
+    container_running,
+)
 
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
@@ -121,3 +124,28 @@ def test_inspect_timeout_error_path():
     r = DockerInspector(runner=timeout_runner).inspect("hang")
     assert r.exists is False
     assert r.error == "timeout"
+
+
+# === container_running (F1): lightweight docker inspect running-check ===
+
+def test_container_running_true():
+    fake = MagicMock(return_value=subprocess.CompletedProcess([], 0, stdout="true\n"))
+    assert container_running("vllm-qwen", runner=fake) is True
+    assert fake.call_args[0][0] == ["docker", "inspect", "--format", "{{.State.Running}}", "vllm-qwen"]
+
+
+def test_container_running_not_running():
+    fake = MagicMock(return_value=subprocess.CompletedProcess([], 0, stdout="false\n"))
+    assert container_running("stopped", runner=fake) is False
+
+
+def test_container_running_docker_error():
+    fake = MagicMock(return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="No such object"))
+    assert container_running("missing", runner=fake) is False
+
+
+def test_container_running_timeout():
+    def timeout_runner(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+    assert container_running("hang", runner=timeout_runner) is False

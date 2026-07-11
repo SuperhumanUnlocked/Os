@@ -52,6 +52,23 @@ logger = logging.getLogger("spark-agent.docker_inspector")
 DEFAULT_DOCKER_TIMEOUT_SEC = 8.0
 DEFAULT_LOG_TAIL_LINES = 200
 DEFAULT_MAX_LOG_BYTES = 8 * 1024  # 8 KB — matches capability_store limit
+CONTAINER_STATUS_TIMEOUT_SEC = 10.0  # lightweight running-check
+
+
+def container_running(name, runner=subprocess.run, timeout=CONTAINER_STATUS_TIMEOUT_SEC):
+    """True iff `docker inspect` reports State.Running == true. A missing container
+    (non-zero exit) or a timeout is not-running -> False. Injectable runner keeps
+    the docker touchpoint here (the runtime route just delegates)."""
+    try:
+        cp = runner(
+            ["docker", "inspect", "--format", "{{.State.Running}}", name],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return cp.returncode == 0 and (cp.stdout or "").strip().lower() == "true"
 
 
 # ---------------------------------------------------------------------------
