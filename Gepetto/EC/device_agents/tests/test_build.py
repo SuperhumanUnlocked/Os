@@ -147,17 +147,3 @@ def test_determinism_manifest_files(tmp_path):
 
     assert [f.model_dump() for f in pm1.files] == [f.model_dump() for f in pm2.files]
     assert [f.model_dump() for f in rel1.files] == [f.model_dump() for f in rel2.files]
-
-
-# === AP-5 stubs ===
-
-def test_deploy_stub_raises():
-    with pytest.raises(NotImplementedError) as ei:
-        deploy_main(["deploy"])
-    assert "AP-5" in str(ei.value)
-
-
-def test_bootstrap_stub_raises():
-    with pytest.raises(NotImplementedError) as ei:
-        deploy_main(["bootstrap"])
-    assert "AP-5" in str(ei.value)

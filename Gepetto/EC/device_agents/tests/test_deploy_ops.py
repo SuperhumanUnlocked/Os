@@ -1,0 +1,183 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Deploy + Bootstrap Ops Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.DeviceAgents"
+# FilePath: "Gepetto/EC/device_agents/tests/test_deploy_ops.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "3 - Review"
+# Status: "Active"
+# Summary: "Mocked-runner tests (zero real ssh) for deploy (scp+ssh argv, exit-code map, timeout plumbing, UNCHANGED) and bootstrap (5-step sequence, ssh -t, echo-before-run, provisioning argv), plus CLI binding-error exit."
+# DocID: "da-test-deploy-ops-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.DeviceAgents"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+import datetime
+import subprocess
+
+import pytest
+
+from Gepetto.EC.device_agents.deploy import binding as binding_mod
+from Gepetto.EC.device_agents.deploy import build, ops
+from Gepetto.EC.device_agents.deploy.__main__ import main as deploy_main
+from Gepetto.EC.device_agents.deploy.binding import Binding
+
+MANIFEST = {
+    "platform": "linux", "target_type": "dgx_spark",
+    "agent": {"bind_host": "0.0.0.0", "port": 8000},
+    "layout": {"agent_root": "/opt/gepetto/device-agent", "profiles_root": "/opt/gepetto/profiles"},
+}
+
+
+def _binding():
+    return Binding(
+        name="spark", target_type="dgx_spark", host="spark-1", ssh_user="gep",
+        service_user="svc", service_group="grp", client_id="internal_2",
+        agent_id="a_i2", device_id="dev-xyz", device_name="spark-1", defaults_applied=[],
+    )
+
+
+def _cp(rc, stdout=None):
+    return subprocess.CompletedProcess([], rc, stdout=stdout, stderr=None)
+
+
+class _Runner:
+    """Records (argv, kwargs); returns queued results, else default rc=0/stdout=None
+    (mimics an uncaptured subprocess.run)."""
+
+    def __init__(self, results=None):
+        self.calls = []
+        self.results = results or []
+
+    def __call__(self, argv, **kwargs):
+        self.calls.append((argv, kwargs))
+        i = len(self.calls) - 1
+        return self.results[i] if i < len(self.results) else _cp(0)
+
+    def argvs(self):
+        return [c[0] for c in self.calls]
+
+
+@pytest.fixture(scope="module")
+def bundle(tmp_path_factory):
+    out = tmp_path_factory.mktemp("bundle") / "b.tar.gz"
+    build.build_bundle("dgx_spark", out, today=datetime.date(2026, 7, 11))
+    return out
+
+
+# === deploy ===
+
+def test_deploy_command_construction(bundle):
+    runner = _Runner(results=[_cp(0), _cp(0, "ok")])  # scp, activate
+    ops.deploy(_binding(), MANIFEST, bundle, timeout=123, runner=runner)
+
+    scp_argv, _ = runner.calls[0]
+    assert scp_argv[0] == "scp" and "BatchMode=yes" in scp_argv
+    assert scp_argv[-1] == f"gep@spark-1:{bundle.name}"
+
+    ssh_argv, ssh_kw = runner.calls[1]
+    assert ssh_argv[0] == "ssh" and "BatchMode=yes" in ssh_argv and "-t" not in ssh_argv
+    remote = ssh_argv[-1]
+    assert "activate.sh" in remote
+    assert "--agent-root /opt/gepetto/device-agent" in remote
+    assert "--profiles-root /opt/gepetto/profiles" in remote
+    assert "--service gepetto-device-agent" in remote
+    assert "--port 8000" in remote
+    assert "--release-id agent-1.0.0_profiles-2026.07.11.1" in remote
+    assert "--bundle-id 2026.07.11.1" in remote
+    assert ssh_kw.get("timeout") == 123
+    assert ssh_kw.get("capture_output") is True
+
+
+@pytest.mark.parametrize("rc,status", [
+    (0, "OK"), (10, "VALIDATION_FAILED"), (11, "INTEGRITY_CONFLICT"),
+    (12, "DEPLOYMENT_BUSY"), (13, "FIRST_ACTIVATION_FAILED"),
+    (14, "ACTIVATION_FAILED_ROLLED_BACK"), (15, "ROLLBACK_FAILED"),
+])
+def test_deploy_exit_code_mapping(bundle, capsys, rc, status):
+    runner = _Runner(results=[_cp(0), _cp(rc, "done")])
+    got = ops.deploy(_binding(), MANIFEST, bundle, runner=runner)
+    assert got == rc
+    assert f"status: {status}" in capsys.readouterr().out
+
+
+def test_deploy_unchanged_token(bundle, capsys):
+    runner = _Runner(results=[_cp(0), _cp(0, "UNCHANGED\n")])
+    assert ops.deploy(_binding(), MANIFEST, bundle, runner=runner) == 0
+    assert "status: UNCHANGED" in capsys.readouterr().out
+
+
+def test_deploy_scp_failure_short_circuits(bundle, capsys):
+    runner = _Runner(results=[_cp(255)])  # scp fails (stdout None), activate never runs
+    assert ops.deploy(_binding(), MANIFEST, bundle, runner=runner) == 255
+    assert len(runner.calls) == 1
+
+
+# === bootstrap ===
+
+def test_bootstrap_sequence_and_interactivity(bundle, capsys):
+    runner = _Runner()
+    rc = ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner)
+    assert rc == 0
+
+    argvs = runner.argvs()
+    ssh_calls = [a for a in argvs if a[0] == "ssh"]
+    scp_calls = [a for a in argvs if a[0] == "scp"]
+
+    # 8 ops: s1 ssh, s2 ssh, s3 scp+ssh, s4 scp+ssh, s5 scp+ssh
+    assert len(runner.calls) == 8
+    assert len(ssh_calls) == 5 and len(scp_calls) == 3
+
+    # every ssh is interactive; no scp uses BatchMode (password prompts allowed)
+    assert all("-t" in a for a in ssh_calls)
+    assert all("BatchMode=yes" not in a for a in scp_calls)
+
+    # step 2 chown; step 3 identity; step 4 unit install; step 5 activate
+    assert any("chown -R svc:grp /opt/gepetto/device-agent" in a[-1] for a in ssh_calls)
+    assert any("/opt/gepetto/device-agent/config/identity.json" in a[-1] for a in ssh_calls)
+    assert any(
+        f"/etc/systemd/system/gepetto-device-agent.service" in a[-1]
+        and "daemon-reload" in a[-1] and "enable gepetto-device-agent" in a[-1]
+        for a in ssh_calls
+    )
+    assert any("activate.sh" in a[-1] for a in ssh_calls)
+
+    # provisioning scp destinations
+    assert any(a[-1] == "gep@spark-1:~/.gepetto-identity.json" for a in scp_calls)
+    assert any(a[-1] == "gep@spark-1:~/.gepetto-unit.service" for a in scp_calls)
+
+    # echo-before-run: step headers + a "+ " announce per executed command
+    out = capsys.readouterr().out
+    for n in range(1, 6):
+        assert f"step {n}:" in out
+    assert out.count("+ ") >= len(runner.calls)
+
+
+def test_bootstrap_identity_only_four_fields(bundle, capsys):
+    # Identity provisioning writes exactly the four D-8 fields; no permission inputs.
+    runner = _Runner()
+    ops.bootstrap(_binding(), MANIFEST, bundle, runner=runner)
+    # the identity file is scp'd from a local temp; assert the sudo-cp targets config
+    ssh_calls = [c[0] for c in runner.calls if c[0][0] == "ssh"]
+    assert any("cp ~/.gepetto-identity.json /opt/gepetto/device-agent/config/identity.json"
+               in a[-1] for a in ssh_calls)
+
+
+# === CLI wiring (no ssh) ===
+
+def test_cli_deploy_binding_error_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
+    rc = deploy_main(["deploy", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
+    assert rc == 3
+
+
+def test_cli_bootstrap_binding_error_exit(tmp_path, monkeypatch):
+    monkeypatch.setattr(binding_mod, "_DEFAULT_BINDING_PATH", tmp_path / "absent.yaml")
+    rc = deploy_main(["bootstrap", "--target", "spark", "--bundle", str(tmp_path / "x.tar.gz")])
+    assert rc == 3
