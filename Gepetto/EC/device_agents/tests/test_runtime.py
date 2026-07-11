@@ -38,7 +38,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.device_agents.app.main import app
-from Gepetto.EC.device_agents.platform.linux import service_manager
+from Gepetto.EC.device_agents.app.platform.linux import service_manager
 
 client = TestClient(app)
 

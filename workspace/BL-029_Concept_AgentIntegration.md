@@ -33,11 +33,11 @@ The Spark Agent + runtime profiles live in a separate repo (`D:\Lab\Spark`, remo
 
 ## 3. Design
 
-**D-1 Home & three-layer structure:** `Gepetto/EC/device_agents/`
+**D-1 Home & three-layer structure** *(amended 2026-07-11, AP-6 finding F3 — IST beats concept: the deployed launch contract `uvicorn app.main:app` @ agent root makes every agent-root sibling a TOP-LEVEL package; a sibling `platform/` shadowed stdlib `platform` and broke 3-dot relative imports on device. The seam relocated UNDER `app/` — semantics unchanged, it ships with the agent anyway; C-7 untouched; BL-036's adapter becomes `app/platform/windows/`)*: `Gepetto/EC/device_agents/`
 ```
 app/                      # Layer 1a: platform-neutral core — ONE codebase
-platform/linux/           # Layer 1b: seam — service_manager.py (systemctl),
-                          #   container_inspector.py (docker CLI)
+  platform/linux/         # Layer 1b: seam INSIDE app (deployed-launch constraint, F3) —
+                          #   service_manager.py (systemctl), container_inspector.py (docker CLI)
 targets/                  # Layer 2: target-TYPE deployment artifacts. dgx_spark =
   dgx_spark/              #   product class (GB10/Linux/arm64), NOT the unit.
     manifest.yaml         #   Fields: platform key, arch, agent bind host+port

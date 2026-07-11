@@ -30,7 +30,7 @@
 #   14 ACTIVATION_FAILED_ROLLED_BACK
 #   15 ROLLBACK_FAILED
 #
-# Injectables (env, defaults shown): SYSTEMCTL_CMD="sudo systemctl", PYTHON_BIN="python3".
+# Injectables (env, defaults shown): SYSTEMCTL_CMD="sudo systemctl", PYTHON_BIN="python3", HEALTH_TIMEOUT=60.
 # Tests / AP-6 override these with stubs to exercise the flow off-target.
 
 set -euo pipefail
@@ -68,6 +68,7 @@ done
 
 VERIFY="$BUNDLE/bundle_verify.py"          # verifier shipped at bundle root
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${PORT}/info}"
+HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
 
 AGENT_RELEASES="$AGENT_ROOT/releases"
 PROFILES_RELEASES="$PROFILES_ROOT/releases"
@@ -158,7 +159,7 @@ activate_and_check() {  # flip current -> requested, restart, health + release-i
   atomic_symlink "$STAGED_AGENT"    "$AGENT_CURRENT"
   atomic_symlink "$STAGED_PROFILES" "$PROFILES_CURRENT"
   $SYSTEMCTL_CMD start "$SERVICE"
-  "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout 60 || return 1
+  "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT" || return 1
   "$PYTHON_BIN" -c \
     'import json,urllib.request,sys; d=json.load(urllib.request.urlopen(sys.argv[1],timeout=5)); sys.exit(0 if d.get("release_id")==sys.argv[2] else 1)' \
     "$HEALTH_URL" "$RELEASE_ID" || return 1
@@ -184,7 +185,7 @@ else
     if atomic_symlink "$AGENT_RELEASES/$OLD_AGENT" "$AGENT_CURRENT" \
        && atomic_symlink "$PROFILES_RELEASES/$OLD_PROFILES" "$PROFILES_CURRENT" \
        && $SYSTEMCTL_CMD start "$SERVICE" \
-       && "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout 60; then
+       && "$PYTHON_BIN" "$VERIFY" wait-health --url "$HEALTH_URL" --timeout "$HEALTH_TIMEOUT"; then
       echo "ACTIVATION_FAILED_ROLLED_BACK"
       exit "$E_ROLLED_BACK"
     fi

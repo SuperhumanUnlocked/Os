@@ -21,19 +21,19 @@
 import subprocess
 from unittest.mock import MagicMock
 
-from Gepetto.EC.device_agents.platform.linux import service_manager
-from Gepetto.EC.device_agents.platform.linux.container_inspector import DockerInspector
+from Gepetto.EC.device_agents.app.platform.linux import service_manager
+from Gepetto.EC.device_agents.app.platform.linux.container_inspector import DockerInspector
 
 
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
 
 def test_stdlib_platform_not_shadowed():
     import platform as stdlib_platform  # absolute import -> stdlib
-    from Gepetto.EC.device_agents import platform as da_platform  # the subpackage
+    from Gepetto.EC.device_agents.app import platform as da_platform  # the subpackage
 
     assert stdlib_platform.__name__ == "platform"
     assert hasattr(stdlib_platform, "system")  # genuine stdlib API
-    assert da_platform.__name__ == "Gepetto.EC.device_agents.platform"
+    assert da_platform.__name__ == "Gepetto.EC.device_agents.app.platform"
     assert stdlib_platform is not da_platform
 
 

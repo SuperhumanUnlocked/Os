@@ -46,7 +46,7 @@ from typing import List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
-from ...platform.linux.container_inspector import DockerInspectResult
+from ..platform.linux.container_inspector import DockerInspectResult
 
 logger = logging.getLogger("spark-agent.classifier")
 

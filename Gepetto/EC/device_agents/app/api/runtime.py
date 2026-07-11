@@ -55,7 +55,7 @@ from ..core.models import (
     OllamaStatusResponse,
     OllamaModelsResponse,
 )
-from ...platform.linux import service_manager
+from ..platform.linux import service_manager
 
 logger = logging.getLogger("spark-agent.api.runtime")
 

@@ -81,10 +81,14 @@ def test_build_and_verify(tmp_path):
     assert verify_hashes(rel, dest / "agent") == []
     assert verify_hashes(pm, dest / "profiles") == []
 
-    # Runtime payload only: excluded dirs absent from agent/.
-    assert not (dest / "agent" / "tests").exists()
-    assert not (dest / "agent" / "targets").exists()
-    assert not (dest / "agent" / "deploy").exists()
+    # Deployed-context guard (F3): agent/ top-level is EXACTLY the runtime payload.
+    # On device the agent root is sys.path[0], so ANY extra root sibling becomes a
+    # top-level package (shadows stdlib / breaks relative imports). platform/ now
+    # travels inside app/, so it must NOT appear here.
+    assert {p.name for p in (dest / "agent").iterdir()} == {
+        "app", "requirements.txt", "requirements.lock.txt", "release-manifest.json"
+    }
+    assert (dest / "agent" / "app" / "platform" / "linux").is_dir()  # seam rode inside app/
     assert not list((dest / "agent").rglob("__pycache__"))
 
     # AP-4b: activation tooling shipped at the bundle root, .sh exec bit set.

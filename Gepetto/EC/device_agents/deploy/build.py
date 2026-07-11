@@ -139,11 +139,12 @@ def build_bundle(
         agent_dir.mkdir()
         profiles_dir.mkdir()
 
-        # agent/ = runtime payload only (app + platform + requirements); tests,
-        # targets, deploy, and __pycache__ are excluded.
+        # agent/ = runtime payload only. platform/ now lives INSIDE app/ (deployed
+        # launch makes agent-root sys.path[0], so any root sibling would become a
+        # top-level package and shadow stdlib / break relative imports — F3).
+        # tests, targets, deploy, and __pycache__ are excluded.
         ignore = shutil.ignore_patterns("__pycache__")
         shutil.copytree(_DA_ROOT / "app", agent_dir / "app", ignore=ignore)
-        shutil.copytree(_DA_ROOT / "platform", agent_dir / "platform", ignore=ignore)
         shutil.copy2(_DA_ROOT / "requirements.txt", agent_dir / "requirements.txt")
         shutil.copy2(_DA_ROOT / "requirements.lock.txt", agent_dir / "requirements.lock.txt")
 

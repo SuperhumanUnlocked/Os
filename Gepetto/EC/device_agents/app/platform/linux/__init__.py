@@ -5,7 +5,7 @@
 # CodeType: "Module"
 # System: "Gepetto"
 # Component: "Gepetto.EC.DeviceAgents"
-# FilePath: "Gepetto/EC/device_agents/platform/linux/__init__.py"
+# FilePath: "Gepetto/EC/device_agents/app/platform/linux/__init__.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"

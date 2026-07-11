@@ -41,7 +41,7 @@ from .models import (
 )
 from .spec_loader import load_spec, SpecNotFoundError, SpecParseError
 from .capability_store import CapabilityStore
-from ...platform.linux.container_inspector import DockerInspector
+from ..platform.linux.container_inspector import DockerInspector
 
 logger = logging.getLogger("spark-agent.resolver")
 
