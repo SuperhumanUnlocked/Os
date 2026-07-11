@@ -1,0 +1,12 @@
+# Device-Agent direct dependencies
+# lock: requirements.lock.txt (resolved on target class, never on Windows)
+
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pyyaml>=6.0
+pydantic>=2.5.0
+httpx>=0.27.0
+packaging>=24.0
+
+# Dev
+pytest>=8.0.0

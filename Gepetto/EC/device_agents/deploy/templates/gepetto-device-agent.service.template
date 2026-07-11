@@ -1,0 +1,18 @@
+[Unit]
+Description=Gepetto Device Agent
+After=network.target
+
+[Service]
+Type=simple
+User={service_user}
+Group={service_group}
+WorkingDirectory={agent_root}/current
+Environment=GEPETTO_SPECS_DIR={profiles_root}/current/specs
+Environment=GEPETTO_SCRIPTS_DIR={profiles_root}/current/scripts
+Environment=GEPETTO_IDENTITY_FILE={agent_root}/config/identity.json
+ExecStart={agent_root}/current/venv/bin/uvicorn app.main:app --host {bind_host} --port {port}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

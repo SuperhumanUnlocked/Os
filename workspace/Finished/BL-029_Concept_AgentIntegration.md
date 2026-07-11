@@ -14,7 +14,7 @@ The Spark Agent + runtime profiles live in a separate repo (`D:\Lab\Spark`, remo
 **Gate (Step 2b): PASS** — Q3 unblocks BL-036; Q2 eliminates the two-repo split + stash/pull/reinstall cycle (master.md:344-356) incl. its root cause (P-1).
 
 ## 2. IST-A repo (frozen — do not re-scan)
-- **Repo:** 87 tracked files. Agent = FastAPI app `agent/app/**` (~2.9k LOC), entry `app.main:app`, port 8000. Deps unpinned (fastapi, uvicorn[standard], pyyaml, pydantic, httpx, requests, pytest). 16 YAML specs read live per request; **spec_loader resolves `__file__`-relative (spec_loader.py:36) — breaks under the split layout without D-11.** 18 profile scripts (1615 LOC). `tools/` 5.9k-LOC bench harness unreferenced by deploy chain. `Archiv/` superseded.
+- **Repo:** 87 tracked files. Agent = FastAPI app `agent/app/**` (~2.9k LOC), entry `app.main:app`, port 8000. Deps unpinned (fastapi, uvicorn[standard], pyyaml, pydantic, httpx, requests, pytest). 16 YAML specs read live per request; **spec_loader resolves `__file__`-relative (spec_loader.py:36) — breaks under the split layout without D-11.** 18 profile scripts (1615 LOC). `tools/` 5.9k-LOC bench harness unreferenced by deploy chain. `Archiv/` superseded. **IST correction 2026-07-11 (on-device du):** tracked but not itemized in the original inventory — `router/` (legacy pre-vNext router, operator-confirmed obsolete) and `backups/` (single tarball 2025-12-06); both classified archived-repo fate, not migrated.
 - **Platform-specific surface = two touchpoints:** runtime.py shells `systemctl` (:117-161, sudoers :120,136); docker_inspector.py shells docker CLI. Rest platform-neutral.
 - **Windows→Spark coupling HTTP-only** (`spark.endpoint`/`GEPETTO_SPARK_HOST`: loader.py:53,252-308; runtime.json:18,22; M2/service.py:139,169,809; runtime_manager.py:453,622; _health.py:64; _agent_helpers.py:17-39; api/ollama.py:114-316; heavy.py:288). Fold-in breaks zero functional code; master.md golden paths (184,336,344-356) + docs change.
 - **Three on-device locations today:** checkout `/home/gepetto/gepetto-spark/` (systemd WD+venv), `/opt/gepetto/profiles/`, `/tmp/gepetto_run_*.json`.
@@ -33,11 +33,11 @@ The Spark Agent + runtime profiles live in a separate repo (`D:\Lab\Spark`, remo
 
 ## 3. Design
 
-**D-1 Home & three-layer structure:** `Gepetto/EC/device_agents/`
+**D-1 Home & three-layer structure** *(amended 2026-07-11, AP-6 finding F3 — IST beats concept: the deployed launch contract `uvicorn app.main:app` @ agent root makes every agent-root sibling a TOP-LEVEL package; a sibling `platform/` shadowed stdlib `platform` and broke 3-dot relative imports on device. The seam relocated UNDER `app/` — semantics unchanged, it ships with the agent anyway; C-7 untouched; BL-036's adapter becomes `app/platform/windows/`)*: `Gepetto/EC/device_agents/`
 ```
 app/                      # Layer 1a: platform-neutral core — ONE codebase
-platform/linux/           # Layer 1b: seam — service_manager.py (systemctl),
-                          #   container_inspector.py (docker CLI)
+  platform/linux/         # Layer 1b: seam INSIDE app (deployed-launch constraint, F3) —
+                          #   service_manager.py (systemctl), container_inspector.py (docker CLI)
 targets/                  # Layer 2: target-TYPE deployment artifacts. dgx_spark =
   dgx_spark/              #   product class (GB10/Linux/arm64), NOT the unit.
     manifest.yaml         #   Fields: platform key, arch, agent bind host+port
@@ -68,7 +68,7 @@ spark:
 ```
 `client_id`/`agent_id`/`device_id` mandatory for internal device deployments.
 
-**D-2 What migrates (closed):** `agent/app/**` → `app/` + `platform/linux/`; `profiles/**`→`targets/dgx_spark/scripts/`, `agent/specs/`→`targets/dgx_spark/specs/` (stale README path fixed); FACT_SHEET migrated+updated; new deploy doc. Not migrated: `tools/`, `Archiv/`, matrices/benchmark/historical ops docs → archived repo.
+**D-2 What migrates (closed):** `agent/app/**` → `app/` + `platform/linux/`; `profiles/**`→`targets/dgx_spark/scripts/`, `agent/specs/`→`targets/dgx_spark/specs/` (stale README path fixed); FACT_SHEET migrated+updated; new deploy doc. Not migrated: `tools/`, `router/` (legacy), `backups/`, `Archiv/`, matrices/benchmark/historical ops docs → archived repo.
 
 **D-3 CLI contract (closed):** canonical = Python CLI `python -m Gepetto.EC.device_agents.deploy`; PS at most thin wrapper.
 - `build --target-type dgx_spark --output <path>` → immutable bundle + release manifest (`release_id`, `agent.version`+`platform`+`target_type`, profile-manifest: `bundle_version`+`min_agent_version`+per-profile spec/start/stop pairing, per-file sha256). Agent and profile versions separate; **every bundle = explicit agent+profile pairing** (profile-only deploy deferred).
@@ -160,6 +160,7 @@ Per-AP gate = full Golden Path suite (baseline fixed AP-1). Live smoke AP-7 = ha
 - **BL-036:** consumer of deploy primitive + registration model; `platform/windows/` lands there; port collision pre-solved; card cleanup at AP-9 (BL-051 gate entry deleted; BL-062 compressed to one-line consumes; BL-085 HARD + BL-058 unchanged).
 - **Automation chain (docked, no home):** pull delivery over same bundle; profile-only deploy subcommand if churn warrants.
 - Router→M2 thread: deleted. tools/: archived repo.
+- **AP-8 findings ledger (accumulating during execution):** F1 (AP-3): `container_running` route in runtime.py holds an inline `docker inspect` subprocess — a THIRD platform touchpoint (IST-A undercount, §2 said two); move behind the seam into `container_inspector`. F2 (AP-3): legacy `Calls:` header refs `Gepetto.Spark.Agent.*` in failure.py/classifier.py/resolver.py — update to new component identity.
 
 ## 9. Handoff (cold-start)
 Decided: C-1..C-12, D-1..D-13 all closed. Frozen: §2 IST-A + §2b IST-B/P-1. Approved: Triangle (Gemini v0.6 sign-off; ChatGPT items integrated; round 3 waived by operator), 4b/4c/TA gates passed 2026-07-11 (identity.json ownership fence in D-8, lifecycle classifications in D-13, TA §3a mapping in D-1 are the gate adjustments). Open: none (C-12 operator-overridable until AP-5). Next: AP-0 (branch + freeze tag). Reference: master.md §3, BacklogMaster BL-029/BL-036/BL-106, TA §3a.

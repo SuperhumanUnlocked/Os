@@ -115,7 +115,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-001 | Epoptis: Observer subsystem (telemetry, audit, anomaly) | EPOPTIS | — | NEW | ARCH | XL | INSUFFICIENT | 2026-06-25 |
 | BL-014 | CORDIS rebuild (dialectical knowledge base) | CORDIS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
-| BL-029 | Spark Repo Integration & Agent Deployability | EC | Agent | FEAT | ARCH | L | READY | 2026-07-11 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
@@ -202,19 +201,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-029 — Spark Repo Integration & Agent Deployability
-
-**Type:** `FEAT` | **Module:** `EC` | **Component:** `Agent` | **Scope:** `ARCH` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-07-11 | `PROTECTED`
-
-- **Goal:** Fold the separate Spark repo (`D:\Lab\Spark`, remote `gepetto-spark`) into the main repo; agent becomes an identity-neutral, platform-extensible EC component (`Gepetto/EC/device_agents/`, TA §3a); scripted, versioned, rollback-capable deploy/update channel (Python CLI: build/deploy/bootstrap) replaces the git stash/pull/pop cycle. Old repo archived only after proven live deploy.
-- **Concept (APPROVED v1.0, 2026-07-11):** `workspace/BL-029_Concept_AgentIntegration.md` — all decisions C-1..C-12 + designs D-1..D-13 closed there; IST-A (repo) + IST-B (device audit) + P-1 (delta classification) frozen in the doc. Triangle: Gemini sign-off, ChatGPT items integrated, round 3 waived by operator. 4b/4c/TA gates passed.
-- **Acceptance (summary):** live smoke on Spark = hard merge gate (bootstrap + deploy + `/health`+`/info` version match + S2 profile start/stop + rollback fault injection + idempotent re-deploy). Deployed profiles run unmodified. Baseline shifts at AP-1 (agent tests join Golden Path suite).
-- **Affected:** new `EC/device_agents/` subtree; master.md §3 golden paths; Spark repo → archived; device layout migration + unit rename `spark-agent`→`gepetto-device-agent` (AP-7).
-- **Unblocks:** BL-036 (deploy primitive, `platform/` seam, port pre-solved), BL-063 (one-system tracing prep), BL-106 (consumes `/info` + identity.json + versioning as inputs).
-- **History note:** the original BL-029 thread "Router→M2?" was deleted 2026-07-11 (no evidenced pain; question predated BL-062/090/097 reality).
-
----
-
 
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
@@ -286,6 +272,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
 
 - **Goal:** Auto-detect new container versions for vLLM/TRT/SGLang on Spark. Alert or auto-download.
+- **Andock (2026-07-11, BL-029 close):** periodic **agent lock regeneration** — same maintenance genus. Procedure exists and is cheap (BL-029 D-9v2: clean venv on target class → install directs → freeze → validate in second clean venv via agent tests → commit lock → deploy); this BL decides cadence/trigger and whether it joins the container-update automation.
 - **Why IDEA:** No analysis on NGC API / Docker Hub tag polling.
 
 ---
@@ -605,6 +592,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Ready inputs delivered by BL-029:** `/info` endpoint (agent_version, bundle_version, release_id, platform, target_type + provisioned identity fields), on-device `identity.json` (EC-owned advisory; authoritative client identity stays `governance.db`/MK-owned — fence in BL-029 D-8), separate agent/profile versioning, `deployment_targets.local.yaml` binding schema (the gitignored transitional form this BL's DB supersedes).
 - **Scope boundary:** registration process + data model + provisioning path. NOT: the deploy channel (BL-029), multi-device runtime orchestration (BL-036), automation triggers (later chain), assessment logic (Epoptis).
 - **Consumers:** BL-036 (multi-device backend reads the client→agent resolution), later automation chain, Epoptis Assessment Center (hardware base data).
+- **Naming conventions (docked 2026-07-11, operator question at AP-7):** BL-106 owns the ID conventions for `device_id` (and revisits `agent_id`). Design space: opaque (UUID) vs. structured-readable (`<device>-d<seq>`, lean) vs. hybrid prefix+random. Iron rule regardless of choice: IDs are FORMED from context at assignment but never DERIVED/updated from context afterward — assigned once, frozen forever (hostname/IP changes never touch them). Also decide: assignment authority (operator now, registration process later), uniqueness enforcement (DB constraint), and whether `agent_id` stays identity-coupled (`agent_internal_N` has the same rename weakness) or derives from device_id. Pre-BL-106 assignments (e.g. `spark-509a-d001`) are grandfathered values, not the convention.
 - **Why IDEA:** discovery mechanics, provisioning UX (CLI vs. UI), and the exact schema are undesigned; Triangle-pflicht (ARCH — touches identity model).
 
 

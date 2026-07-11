@@ -1,0 +1,86 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "dgx_spark profile spec: vllm-gptoss120b"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.EC.DeviceAgents"
+# FilePath: "Gepetto/EC/device_agents/targets/dgx_spark/specs/vllm-gptoss120b.yaml"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "4 - Mature"
+# Status: "Active"
+# Summary: "Profile resolution spec (runtime/model/image/defaults/exec_template) for the dgx_spark target; consumed by the resolver. Copied verbatim from the Spark specs source."
+# DocID: "da-spec-vllm-gptoss120b-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+# Profile Spec: vllm-gptoss120b
+# Schema Version: 1.1
+# Generated from S0 Registry
+# Description: vllm runtime for openai/gpt-oss-120b
+
+schema_version: '1.1'
+profile:
+  id: vllm-gptoss120b
+  aliases:
+  - vllm-gptoss120b
+  runtime: vllm
+  runtime_version: 26.03.post1
+  model: openai/gpt-oss-120b
+  image: nvcr.io/nvidia/vllm:26.03.post1-py3
+  port: 8001
+defaults:
+  kv_cache_budget: 0.9
+  max_context: 16384
+  kv_cache_dtype: fp8
+overridables:
+- kv_cache_budget
+- max_context
+- kv_cache_dtype
+constraints:
+  kv_cache_budget:
+    type: numeric
+    base_range:
+      min: 0.5
+      max: 0.95
+    step: 0.05
+    runtime_overrides:
+      vllm:
+        max: 0.95
+        warning_above: 0.85
+  max_context:
+    type: values
+    allowed:
+    - 2048
+    - 4096
+    - 8192
+    - 16384
+  kv_cache_dtype:
+    type: enum
+    allowed:
+    - auto
+    - bfloat16
+    - fp8
+    - fp8_e4m3
+    - fp8_e5m2
+    - fp8_inc
+exec_template:
+  argv:
+  - '{kv_cache_budget}'
+  - '{max_context}'
+  - '{kv_cache_dtype}'
+  env:
+    HF_TOKEN: ${HF_TOKEN}
+    TIKTOKEN_CACHE_DIR: /root/.cache/tiktoken
+  script_name: vllm_gptoss120b_start.sh
+expansion:
+  vllm:
+    gpu_memory_utilization: '{kv_cache_budget}'
+metadata:
+  vram_estimate: ~110 GB
+  role: Worker Ultra Heavy
+  health_timeout: 240
+  tested: '2026-02-05'
+  notes: '2.9.4E: Upgraded to vLLM 26.01. MXFP4 model, no --quantization flag.'

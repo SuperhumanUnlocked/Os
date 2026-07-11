@@ -1,0 +1,161 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Spec Loader"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.EC.DeviceAgents"
+FilePath: "Gepetto/EC/device_agents/app/core/spec_loader.py"
+Layer: "Core"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: >
+  Loads profile YAML specs from disk on every request (no caching).
+  Supports alias resolution via profile.id and profile.aliases fields.
+  Validates required sections (profile, defaults, exec_template).
+DocID: "spec-loader-2964-001"
+Visibility: "Visible"
+Calls: []
+DependsOn:
+  - "pip:pyyaml"
+Phase: "2.9.6.4"
+---
+"""
+
+from pathlib import Path
+from typing import Dict, Any, Optional
+import os
+import yaml
+import logging
+
+logger = logging.getLogger("spark-agent.spec_loader")
+
+# Specs dir: GEPETTO_SPECS_DIR wins (the deployed unit always sets it); otherwise the
+# repo-local dev default. Single dev target (dgx_spark), so the checked-in target bundle
+# is the default and local runs need no per-machine config.
+_DEV_DEFAULT_SPECS_DIR = (
+    Path(__file__).parent.parent.parent / "targets" / "dgx_spark" / "specs"
+)
+SPECS_DIR = (
+    Path(os.environ["GEPETTO_SPECS_DIR"])
+    if os.environ.get("GEPETTO_SPECS_DIR")
+    else _DEV_DEFAULT_SPECS_DIR
+)
+
+
+class SpecsDirNotFoundError(Exception):
+    """Raised when the resolved specs directory itself does not exist."""
+    pass
+
+
+class SpecNotFoundError(Exception):
+    """Raised when a spec file does not exist."""
+    pass
+
+
+class SpecParseError(Exception):
+    """Raised when a spec file cannot be parsed."""
+    pass
+
+
+def load_spec(profile_id: str) -> Dict[str, Any]:
+    """
+    Load a profile spec from disk.
+    
+    POLICY: Specs are read from disk on every /resolve request.
+    No in-memory caching. Git pull → next request has new specs.
+    
+    ALIAS SUPPORT (C3-2): If no direct file match, scan all specs
+    and match on profile.id OR profile.aliases.
+    
+    Args:
+        profile_id: Profile identifier (e.g., 'vllm_qwen32b' or 'vllm-qwen32b-fp4')
+        
+    Returns:
+        Parsed YAML spec as dict
+        
+    Raises:
+        SpecsDirNotFoundError: If the resolved specs directory does not exist
+        SpecNotFoundError: If spec file doesn't exist and no alias match
+        SpecParseError: If YAML is invalid
+    """
+    if not SPECS_DIR.exists():
+        raise SpecsDirNotFoundError(
+            f"Specs directory does not exist: {SPECS_DIR} "
+            f"(set GEPETTO_SPECS_DIR to point at the specs directory)."
+        )
+
+    # Fast path: direct file match
+    spec_path = SPECS_DIR / f"{profile_id}.yaml"
+    
+    if spec_path.exists():
+        return _load_and_validate(spec_path, profile_id)
+    
+    # Slow path: scan all specs for alias match
+    logger.debug(f"No direct file for '{profile_id}', scanning for alias match...")
+    
+    for yaml_file in SPECS_DIR.glob("*.yaml"):
+        try:
+            with yaml_file.open("r", encoding="utf-8") as f:
+                spec = yaml.safe_load(f)
+            
+            if not spec or "profile" not in spec:
+                continue
+            
+            profile = spec["profile"]
+            canonical_id = profile.get("id", "")
+            aliases = profile.get("aliases", [])
+            
+            # Match on canonical id or alias
+            if canonical_id == profile_id or profile_id in aliases:
+                logger.info(f"Alias match: '{profile_id}' → '{canonical_id}' (file: {yaml_file.name})")
+                return _validate_spec(spec, canonical_id)
+                
+        except yaml.YAMLError:
+            continue  # Skip broken files during scan
+    
+    # No match found
+    logger.warning(f"Spec not found: {profile_id} (no direct file, no alias match)")
+    raise SpecNotFoundError(f"Profile spec not found: {profile_id}")
+
+
+def _load_and_validate(spec_path: Path, profile_id: str) -> Dict[str, Any]:
+    """Load and validate a spec file."""
+    try:
+        with spec_path.open("r", encoding="utf-8") as f:
+            spec = yaml.safe_load(f)
+        return _validate_spec(spec, profile_id)
+    except yaml.YAMLError as e:
+        logger.error(f"YAML parse error in {spec_path}: {e}")
+        raise SpecParseError(f"Invalid YAML in spec: {profile_id}")
+
+
+def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:
+    """Validate spec has required sections."""
+    if not spec:
+        raise SpecParseError(f"Empty spec file: {profile_id}")
+        
+    if "profile" not in spec:
+        raise SpecParseError(f"Missing 'profile' section in spec: {profile_id}")
+    if "defaults" not in spec:
+        raise SpecParseError(f"Missing 'defaults' section in spec: {profile_id}")
+    if "exec_template" not in spec:
+        raise SpecParseError(f"Missing 'exec_template' section in spec: {profile_id}")
+        
+    logger.debug(f"Loaded spec: {profile_id} (schema_version={spec.get('schema_version', 'unknown')})")
+    return spec
+
+
+def list_available_specs() -> list[str]:
+    """List all available spec IDs (for health endpoint)."""
+    if not SPECS_DIR.exists():
+        return []
+    return [p.stem for p in SPECS_DIR.glob("*.yaml")]
+
+
+def get_specs_path() -> str:
+    """Return specs directory path (for health endpoint)."""
+    return str(SPECS_DIR)

@@ -1,0 +1,15 @@
+# Machine-local deployment bindings for `python -m Gepetto.EC.device_agents.deploy`.
+# Copy to `deployment_targets.local.yaml` (gitignored) and fill in per machine.
+# These are DEPLOY-TIME INPUTS only; runtime identity truth is identity.json on
+# the device (D-8). device_id is provisioned, NEVER derived from the hostname.
+
+spark:                              # free deployment name = key (pass via --target)
+  target_type: dgx_spark           # must match a targets/<type>/ manifest
+  host: spark-509a                 # ssh host (name or IP)
+  ssh_user: gepetto                # ssh login user
+  service_user: gepetto            # optional; defaults to ssh_user
+  service_group: gepetto           # optional; defaults to service_user
+  client_id: internal_2            # ┐ mandatory (internal device deployment);
+  agent_id: agent_internal_2       # │ written once into identity.json by bootstrap.
+  device_id: <provisioned-id>      # │ provisioned value, not the hostname
+  device_name: spark-509a          # ┘ human label
