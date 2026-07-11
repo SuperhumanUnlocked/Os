@@ -1,0 +1,13 @@
+# Spark-Agent Dependencies
+# Phase: 3.4.1
+# lock: requirements.lock.txt (AP-1b, resolved on target class)
+
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pyyaml>=6.0
+pydantic>=2.5.0
+httpx>=0.27.0
+requests>=2.31.0
+
+# Dev
+pytest>=8.0.0

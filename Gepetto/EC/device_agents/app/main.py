@@ -1,0 +1,106 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "Spark-Agent Main Application"
+DocType: "Code"
+CodeType: "Service"
+System: "Gepetto"
+Component: "Gepetto.EC.DeviceAgents"
+FilePath: "Gepetto/EC/device_agents/app/main.py"
+Layer: "Orchestration"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: >
+  FastAPI entry point for Spark Agent. Mounts /resolve and /report-failure
+  routers, provides /health endpoint with spec inventory.
+DocID: "agent-main-2964-001"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.Spark.Agent.API.Resolve"
+  - "Gepetto.Spark.Agent.API.Failure"
+  - "Gepetto.Spark.Agent.Core.SpecLoader"
+DependsOn:
+  - "pip:fastapi"
+  - "pip:uvicorn"
+Phase: "2.9.6.4"
+---
+"""
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+import logging
+
+from .api.resolve import router as resolve_router
+from .api.failure import router as failure_router
+from .api.runtime import router as runtime_router
+from .core.models import HealthResponse
+from .core.spec_loader import list_available_specs, get_specs_path
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+)
+logger = logging.getLogger("spark-agent")
+
+# App metadata
+APP_VERSION = "1.1.0"
+APP_TITLE = "Gepetto Spark-Agent"
+APP_DESCRIPTION = "C3 Spec Resolver + Capability Reality Layer (C3-3b)"
+
+# Lifespan
+@asynccontextmanager
+async def lifespan(app):
+    """Startup and shutdown events."""
+    specs = list_available_specs()
+    logger.info(f"Spark-Agent v{APP_VERSION} starting")
+    logger.info(f"Specs directory: {get_specs_path()}")
+    logger.info(f"Available specs: {specs}")
+    yield
+    logger.info("Spark-Agent shutting down")
+
+
+app = FastAPI(
+    title=APP_TITLE,
+    version=APP_VERSION,
+    description=APP_DESCRIPTION,
+    lifespan=lifespan,
+)
+
+# CORS - allow Windows Router to call us
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Tighten in production if needed
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Include routers
+app.include_router(resolve_router)
+app.include_router(failure_router)
+app.include_router(runtime_router)
+
+
+@app.get("/health", response_model=HealthResponse)
+async def health() -> HealthResponse:
+    """
+    Agent health check.
+    
+    Returns:
+    - status: "healthy" if agent is running
+    - version: Agent version
+    - specs_path: Directory where specs are loaded from
+    - specs_count: Number of available spec files
+    """
+    specs = list_available_specs()
+    return HealthResponse(
+        status="healthy",
+        version=APP_VERSION,
+        specs_path=get_specs_path(),
+        specs_count=len(specs)
+    )
+

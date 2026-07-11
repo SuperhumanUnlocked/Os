@@ -1,0 +1,396 @@
+"""
+---
+Header_Standard: "V1.4"
+Title: "C3 Resolver Pipeline"
+DocType: "Code"
+CodeType: "Component"
+System: "Gepetto"
+Component: "Gepetto.EC.DeviceAgents.Core.Resolver"
+FilePath: "Gepetto/EC/device_agents/app/core/resolver.py"
+Layer: "Core"
+C4_Level: "Component"
+Owner: "Mirko Kubin"
+Maturity: "4 - Mature"
+Status: "Active"
+Summary: >
+  Deterministic parameter resolution pipeline (9 steps). Loads spec,
+  validates overrides against constraints, clamps/aborts violations,
+  expands to runtime flags, builds effective_launch, generates ui_schema,
+  and consults Capability Store for known failures.
+DocID: "resolver-2964-001"
+Visibility: "Visible"
+Calls:
+  - "Gepetto.Spark.Agent.Core.SpecLoader"
+  - "Gepetto.Spark.Agent.Core.Models"
+  - "Gepetto.Spark.Agent.Core.CapabilityStore"
+  - "Gepetto.Spark.Agent.Core.DockerInspector"
+DependsOn:
+  - "pip:pydantic@2.5.0"
+Phase: "2.9.6.4"
+---
+"""
+
+from typing import Dict, Any, List, Optional
+import logging
+import re
+
+from .models import (
+    ResolveRequest, ResolveResponse, Warning, Error,
+    EffectiveLaunch, PreviewBlock, ExecBlock,
+    UiSchema, UiConstraint
+)
+from .spec_loader import load_spec, SpecNotFoundError, SpecParseError
+from .capability_store import CapabilityStore
+from .docker_inspector import DockerInspector
+
+logger = logging.getLogger("spark-agent.resolver")
+
+
+def resolve(request: ResolveRequest) -> ResolveResponse:
+    """
+    C3 Core Pipeline - deterministic parameter resolution.
+    
+    Pipeline (fixed order):
+    1. load_spec(profile_id)
+    2. validate_override_keys(overrides, overridables) → unknown = ABORT
+    3. effective = copy(defaults)
+    4. apply_overrides(overrides) for all overridables
+    5. validate_each_constraint:
+       a) numeric → clamp + CLAMPED warning
+       b) values  → not in list? ABORT with INVALID_VALUE
+       c) enum    → not in allowed? ABORT with INVALID_ENUM
+    6. expand_to_runtime()
+    7. build_effective_launch()
+    
+    Args:
+        request: ResolveRequest with profile_id, overrides
+        
+    Returns:
+        ResolveResponse with validated, warnings, errors, effective_launch
+    """
+    warnings: List[Warning] = []
+    errors: List[Error] = []
+    
+    # === Step 1: Load spec ===
+    try:
+        spec = load_spec(request.profile_id)
+    except SpecNotFoundError:
+        return ResolveResponse(
+            validated=False,
+            errors=[Error(code="SPEC_NOT_FOUND", message=f"Profile not found: {request.profile_id}")]
+        )
+    except SpecParseError as e:
+        return ResolveResponse(
+            validated=False,
+            errors=[Error(code="SPEC_INVALID", message=str(e))]
+        )
+    
+    profile = spec["profile"]
+    defaults = spec["defaults"]
+    constraints = spec.get("constraints", {})
+    overridables = spec.get("overridables", list(defaults.keys()))  # Fallback: all defaults
+    exec_template = spec["exec_template"]
+    expansion = spec.get("expansion", {})
+    # Runtime normalization: tolerate "trt" as alias for "tensorrt" (legacy specs)
+    runtime = {"trt": "tensorrt"}.get(profile["runtime"], profile["runtime"])
+    
+    # === Step 2: Validate override keys ===
+    for key in request.overrides.keys():
+        if key not in overridables:
+            return ResolveResponse(
+                validated=False,
+                errors=[Error(
+                    code="UNSUPPORTED_OVERRIDE",
+                    field=key,
+                    message=f"Parameter '{key}' is not overridable. Allowed: {overridables}"
+                )]
+            )
+    
+    # === Step 3: Start with defaults ===
+    effective = dict(defaults)
+    requested = {}
+    
+    # === Step 4: Apply explicit overrides ===
+    # Mode logic removed in Phase 2.9.5 (UI-Entrümpelung).
+    # Defaults come directly from spec "defaults" block.
+    for key in overridables:
+        if key in request.overrides:
+            requested[key] = request.overrides[key]
+            effective[key] = request.overrides[key]
+    
+    # === Step 5: Validate each constraint ===
+    for param, constraint in constraints.items():
+        if param not in effective:
+            continue
+            
+        value = effective[param]
+        constraint_type = constraint.get("type", "numeric")
+        
+        if constraint_type == "numeric":
+            # Get effective range (runtime_overrides take precedence)
+            base_range = constraint.get("base_range", {"min": 0.0, "max": 1.0})
+            runtime_overrides = constraint.get("runtime_overrides", {}).get(runtime, {})
+            
+            eff_min = runtime_overrides.get("min", base_range.get("min", 0.0))
+            eff_max = runtime_overrides.get("max", base_range.get("max", 1.0))
+            warning_above = runtime_overrides.get("warning_above")
+            
+            original_value = value
+            
+            # Hard abort: below minimum
+            if value < eff_min:
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="BELOW_MIN",
+                        field=param,
+                        message=f"Value {value} is below minimum {eff_min}"
+                    )]
+                )
+            
+            # Soft clamp: above maximum
+            if value > eff_max:
+                effective[param] = eff_max
+                warnings.append(Warning(
+                    code="CLAMPED",
+                    field=param,
+                    from_value=original_value,
+                    to_value=eff_max,
+                    message=f"Clamped to {runtime} max constraint ({eff_max})"
+                ))
+            
+            # Warning above threshold (no clamp)
+            elif warning_above and value > warning_above:
+                warnings.append(Warning(
+                    code="HIGH_VALUE",
+                    field=param,
+                    from_value=value,
+                    to_value=value,
+                    message=f"Value {value} is above recommended {warning_above} for {runtime}"
+                ))
+        
+        elif constraint_type == "values":
+            # Discrete values list - invalid = ABORT
+            allowed = constraint.get("allowed", [])
+            if value not in allowed:
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="INVALID_VALUE",
+                        field=param,
+                        message=f"Value {value} not in allowed values: {allowed}"
+                    )]
+                )
+        
+        elif constraint_type == "enum":
+            # Enum list - invalid = ABORT
+            allowed = constraint.get("allowed", [])
+            if value not in allowed:
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="INVALID_ENUM",
+                        field=param,
+                        message=f"Value '{value}' not in allowed values: {allowed}"
+                    )]
+                )
+    
+    # === Step 6: Expand to runtime-specific flags ===
+    runtime_expansion = {}
+    if runtime == "vllm":
+        runtime_expansion["gpu_memory_utilization"] = effective["kv_cache_budget"]
+    elif runtime == "tensorrt":
+        runtime_expansion["free_gpu_memory_fraction"] = effective["kv_cache_budget"]
+    
+    # === Step 7: Build effective launch ===
+    
+    # Build argv from template (generic: resolves any {key} from effective params)
+    argv = []
+    argv_order = []
+    for arg_template in exec_template.get("argv", []):
+        match = re.fullmatch(r"\{(\w+)\}", arg_template)
+        if match:
+            key = match.group(1)
+            argv_order.append(key)
+            if key in effective:
+                value = effective[key]
+                # Guardrail 1: floats get 2 decimal places (budget formatting)
+                if isinstance(value, float):
+                    argv.append(f"{value:.2f}")
+                else:
+                    argv.append(str(value))
+            else:
+                # Guardrail 3: placeholder references unknown param — log, don't crash
+                logger.warning("argv placeholder {%s} not found in effective params — passing literal", key)
+                argv.append(arg_template)
+        else:
+            # Guardrail 2: not a {key} template — pass literal
+            argv.append(arg_template)
+    
+    # Human-readable flags (ALL flags, not just the 3 parameters)
+    flags_human = []
+    if runtime == "vllm":
+        flags_human.append(f"--gpu-memory-utilization {effective['kv_cache_budget']:.2f}")
+        flags_human.append(f"--max-model-len {effective['max_context']}")
+        flags_human.append(f"--kv-cache-dtype {effective['kv_cache_dtype']}")
+    elif runtime == "tensorrt":
+        flags_human.append(f"--free_gpu_memory_fraction {effective['kv_cache_budget']:.2f}")
+        flags_human.append(f"--max_seq_len {effective['max_context']}")
+        if "batch_size" in effective:
+            flags_human.append(f"--max_batch_size {effective['batch_size']}")
+    
+    # Notes from spec metadata
+    notes = []
+    metadata = spec.get("metadata", {})
+    if runtime == "vllm":
+        notes.append("vLLM uses pre-allocation strategy; VRAM may jump upfront.")
+    if metadata.get("vram_estimate"):
+        notes.append(f"Estimated VRAM: {metadata['vram_estimate']}")
+    
+    preview = PreviewBlock(
+        profile_id=request.profile_id,
+        runtime=runtime,
+        requested=requested,
+        effective=effective,
+        runtime_expansion=runtime_expansion,
+        flags_human=flags_human,
+        notes=notes
+    )
+    
+    # Get script name
+    if "script_name" in exec_template:
+        script_name = exec_template["script_name"]
+    else:
+        script_path = exec_template.get("script", "")
+        script_name = script_path.split("/")[-1] if script_path else "unknown.sh"
+    
+    exec_block = ExecBlock(
+        abi_version="argv_v1",
+        argv_order=argv_order,
+        script_name=script_name,
+        argv=argv,
+        env=exec_template.get("env", {"HF_TOKEN": "${HF_TOKEN}"})
+    )
+    
+    effective_launch = EffectiveLaunch(preview=preview, exec=exec_block)
+    
+    # === Step 8: Build ui_schema (UI projection of spec) ===
+    ui_constraints = {}
+    for param, constraint in constraints.items():
+        c_type = constraint.get("type", "numeric")
+        
+        if c_type == "numeric":
+            base_range = constraint.get("base_range", {})
+            rt_overrides = constraint.get("runtime_overrides", {}).get(runtime, {})
+            eff_min = rt_overrides.get("min", base_range.get("min", 0.0))
+            eff_max = rt_overrides.get("max", base_range.get("max", 1.0))
+            step = constraint.get("step", 0.05)
+            
+            allowed = []
+            val = eff_min
+            while val <= eff_max + 1e-9:
+                allowed.append(round(val, 2))
+                val += step
+            
+            ui_constraints[param] = UiConstraint(type="numeric", allowed=allowed)
+        
+        elif c_type in ("values", "enum"):
+            ui_constraints[param] = UiConstraint(
+                type=c_type,
+                allowed=constraint.get("allowed", [])
+            )
+    
+    ui_schema = UiSchema(
+        overridables=overridables,
+        constraints=ui_constraints
+    )
+    
+    # === Step 8.5: Dropdown filter — remove HARD-blocked values (C3-3b) ===
+    # Resolve digest once; reused by Step 9.
+    _digest = None
+    _store = None
+    image_tag = profile.get("image")
+    if image_tag:
+        try:
+            _inspector = DockerInspector()
+            _digest = _inspector.image_identity(image_tag)
+            if _digest:
+                _store = CapabilityStore()
+                for param, uc in ui_schema.constraints.items():
+                    if uc.type not in ("values", "enum"):
+                        continue
+                    blocked = _store.get_hard_blocked_values(
+                        profile=request.profile_id,
+                        runtime_digest=_digest,
+                        model=profile["model"],
+                        field=param,
+                    )
+                    if blocked:
+                        before_count = len(uc.allowed)
+                        uc.allowed = [v for v in uc.allowed if v not in blocked]
+                        logger.info(
+                            "Step 8.5: Filtered %s from %s (was %d, now %d)",
+                            blocked, param, before_count, len(uc.allowed),
+                        )
+                        if not uc.allowed:
+                            logger.warning(
+                                "Step 8.5: All values for %s filtered — dropdown empty",
+                                param,
+                            )
+        except Exception as e:
+            logger.warning("Step 8.5 dropdown filter failed (non-fatal): %s", e)
+
+    # === Step 9: Capability Store preflight (C3-3b Step 6b) ===
+    # Check store for known failures before launching.
+    # Reuses _digest and _store from Step 8.5.
+    if _digest and _store:
+        try:
+            check = _store.check_before_launch(
+                profile=request.profile_id,
+                runtime_digest=_digest,
+                model=profile["model"],
+                effective_params=effective,
+            )
+            if check.blocked:
+                logger.warning(
+                    "BLOCKED by Capability Store: %s / %s (seen %dx)",
+                    request.profile_id, check.signature, check.count,
+                )
+                return ResolveResponse(
+                    validated=False,
+                    errors=[Error(
+                        code="KNOWN_FAILURE_RUNTIME",
+                        field=check.signature,
+                        message=f"Blocked: {check.message} (seen {check.count}x)",
+                    )],
+                    ui_schema=ui_schema,
+                )
+            if check.warned:
+                logger.info(
+                    "SOFT warning from Capability Store: %s / %s (seen %dx)",
+                    request.profile_id, check.signature, check.count,
+                )
+                warnings.append(Warning(
+                    code="KNOWN_SOFT_FAILURE",
+                    field=check.signature or "runtime",
+                    from_value=check.count,
+                    to_value=check.count,
+                    message=f"Previously failed: {check.message} (seen {check.count}x)",
+                ))
+        except Exception as e:
+            logger.warning("Capability Store check failed (non-fatal): %s", e)
+
+    # Log resolution
+    override_summary = ", ".join(f"{k}={v}" for k, v in requested.items()) if requested else "none"
+    logger.info(
+        f"Resolved {request.profile_id}: "
+        f"overrides=[{override_summary}], warnings={len(warnings)}"
+    )
+    
+    return ResolveResponse(
+        validated=True,
+        errors=[],
+        warnings=warnings,
+        effective_launch=effective_launch,
+        ui_schema=ui_schema
+    )
