@@ -38,13 +38,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.device_agents.app.main import app
+from Gepetto.EC.device_agents.platform.linux import service_manager
 
 client = TestClient(app)
 
 
 # === exec-script ===
 
-@pytest.mark.skipif(sys.platform == "win32", reason="linux-only until platform seam (BL-029 AP-3)")
+@pytest.mark.skipif(sys.platform == "win32", reason="posix-only: hardcodes /tmp scripts dir and asserts a POSIX-resolved script path (exec-script endpoint is orthogonal to the platform seam)")
 @patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
 @patch("Gepetto.EC.device_agents.app.api.runtime.SCRIPTS_DIR", "/tmp/test-scripts")
 def test_exec_script_success(mock_to_thread):
@@ -179,9 +180,14 @@ def test_ollama_start_success(mock_to_thread):
     data = resp.json()
     assert data["success"] is True
 
-    # IC-9: verify sudo used
+    # Endpoint delegates to the linux seam function...
     call_args = mock_to_thread.call_args[0]
-    assert call_args[1] == ["sudo", "systemctl", "start", "ollama"]
+    assert call_args[0] is service_manager.start_service
+    assert call_args[1] == "ollama"
+    # ...which issues the identical command (observed at the seam via injected runner)
+    fake = MagicMock(return_value=MagicMock(returncode=0))
+    service_manager.start_service("ollama", runner=fake)
+    assert fake.call_args[0][0] == ["sudo", "systemctl", "start", "ollama"]
 
 
 @patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")
@@ -208,9 +214,14 @@ def test_ollama_stop_success(mock_to_thread):
     assert resp.status_code == 200
     assert resp.json()["success"] is True
 
-    # IC-9: verify sudo used
+    # Endpoint delegates to the linux seam function...
     call_args = mock_to_thread.call_args[0]
-    assert call_args[1] == ["sudo", "systemctl", "stop", "ollama"]
+    assert call_args[0] is service_manager.stop_service
+    assert call_args[1] == "ollama"
+    # ...which issues the identical command (observed at the seam via injected runner)
+    fake = MagicMock(return_value=MagicMock(returncode=0))
+    service_manager.stop_service("ollama", runner=fake)
+    assert fake.call_args[0][0] == ["sudo", "systemctl", "stop", "ollama"]
 
 
 # === ollama status ===
@@ -228,9 +239,14 @@ def test_ollama_status_active(mock_to_thread):
     assert data["active"] is True
     assert data["status"] == "active"
 
-    # IC-9: no sudo for is-active
+    # Endpoint delegates to the linux seam function...
     call_args = mock_to_thread.call_args[0]
-    assert call_args[1] == ["systemctl", "is-active", "ollama"]
+    assert call_args[0] is service_manager.service_status
+    assert call_args[1] == "ollama"
+    # ...which issues the identical command (observed at the seam via injected runner)
+    fake = MagicMock(return_value=MagicMock(stdout="active\n"))
+    service_manager.service_status("ollama", runner=fake)
+    assert fake.call_args[0][0] == ["systemctl", "is-active", "ollama"]
 
 
 @patch("Gepetto.EC.device_agents.app.api.runtime.asyncio.to_thread")

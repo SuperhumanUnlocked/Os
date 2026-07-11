@@ -58,7 +58,7 @@ from pydantic import BaseModel, Field
 
 from ..core.capability_store import CapabilityStore, RuntimeIdentity
 from ..core.classifier import classify_failure, ClassificationResult
-from ..core.docker_inspector import DockerInspector, DockerInspectResult
+from ...platform.linux.container_inspector import DockerInspector, DockerInspectResult
 from ..core.spec_loader import load_spec, SpecNotFoundError, SpecParseError
 
 logger = logging.getLogger("spark-agent.api.failure")

@@ -55,6 +55,7 @@ from ..core.models import (
     OllamaStatusResponse,
     OllamaModelsResponse,
 )
+from ...platform.linux import service_manager
 
 logger = logging.getLogger("spark-agent.api.runtime")
 
@@ -144,14 +145,7 @@ async def container_running(name: str) -> ContainerStatusResponse:
 @router.post("/ollama/start", response_model=OllamaActionResponse)
 async def ollama_start() -> OllamaActionResponse:
     """Start Ollama service via systemctl."""
-    # IC-9: sudo required for start
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["sudo", "systemctl", "start", "ollama"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    result = await asyncio.to_thread(service_manager.start_service, "ollama")
     success = result.returncode == 0
     msg = "Ollama started" if success else f"Failed to start Ollama: {result.stderr.strip()}"
     return OllamaActionResponse(success=success, message=msg)
@@ -160,14 +154,7 @@ async def ollama_start() -> OllamaActionResponse:
 @router.post("/ollama/stop", response_model=OllamaActionResponse)
 async def ollama_stop() -> OllamaActionResponse:
     """Stop Ollama service via systemctl."""
-    # IC-9: sudo required for stop
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["sudo", "systemctl", "stop", "ollama"],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    result = await asyncio.to_thread(service_manager.stop_service, "ollama")
     success = result.returncode == 0
     msg = "Ollama stopped" if success else f"Failed to stop Ollama: {result.stderr.strip()}"
     return OllamaActionResponse(success=success, message=msg)
@@ -176,14 +163,7 @@ async def ollama_stop() -> OllamaActionResponse:
 @router.get("/ollama/status", response_model=OllamaStatusResponse)
 async def ollama_status() -> OllamaStatusResponse:
     """Check Ollama service status via systemctl is-active."""
-    # IC-9: no sudo for is-active
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["systemctl", "is-active", "ollama"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
+    result = await asyncio.to_thread(service_manager.service_status, "ollama")
     status_text = result.stdout.strip()
     return OllamaStatusResponse(active=(status_text == "active"), status=status_text)
 

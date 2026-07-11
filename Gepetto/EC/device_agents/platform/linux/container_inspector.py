@@ -1,12 +1,12 @@
 """
 ---
 Header_Standard: "V1.4"
-Title: "Docker Inspector"
+Title: "Container Inspector"
 DocType: "Code"
 CodeType: "Component"
 System: "Gepetto"
 Component: "Gepetto.EC.DeviceAgents"
-FilePath: "Gepetto/EC/device_agents/app/core/docker_inspector.py"
+FilePath: "Gepetto/EC/device_agents/platform/linux/container_inspector.py"
 Layer: "Infrastructure"
 C4_Level: "Component"
 Owner: "Mirko Kubin"
@@ -16,7 +16,7 @@ Summary: >
   Inspects Docker containers via CLI (inspect, logs, remove).
   Used by /report-failure pipeline to gather post-mortem evidence.
   No Docker SDK dependency — subprocess only.
-DocID: "docker-inspector-2940-001"
+DocID: "da-container-inspector-001"
 Visibility: "Visible"
 Calls:
   - "docker inspect"
@@ -98,10 +98,14 @@ class DockerInspector:
         docker_bin: str = "docker",
         timeout_sec: float = DEFAULT_DOCKER_TIMEOUT_SEC,
         max_log_bytes: int = DEFAULT_MAX_LOG_BYTES,
+        runner=subprocess.run,
     ):
         self.docker_bin = docker_bin
         self.timeout_sec = timeout_sec
         self.max_log_bytes = max_log_bytes
+        # Injected subprocess runner (default real subprocess.run) so seam tests
+        # observe issued commands without patching subprocess internals.
+        self._runner = runner
 
     # ------------------------------------------------------------------
     # Subprocess helper
@@ -126,7 +130,7 @@ class DockerInspector:
         stderr_target = subprocess.STDOUT if merge_stderr else subprocess.PIPE
 
         try:
-            return subprocess.run(
+            return self._runner(
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=stderr_target,
