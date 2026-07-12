@@ -96,6 +96,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-107 | UI Caller Principals (caller↔slot binding on M² UI rails) | M2+EC | — | ARCH | CROSS | M | IDEA | 2026-07-12 |
 
 ### Cluster C — Governance & Security
 
@@ -373,7 +374,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Priorität (aktualisiert 2026-07-09):** Park-Status aufgeweicht. Vorher „Vorrats-Arbeit ohne Konsument“; jetzt existiert mit dem BL-103 Result Store der **erste produktive Konsument** der Correlation-Id (Store-Key), und die Identity-Hälfte trägt eine dokumentierte Security-Deviation (client-asserted slot). Ziehbar, sobald Kapazität — nicht mehr „nicht vor konkretem Tracing-Bedarf“. Kein Brand: der heutige Zustand funktioniert und ist als Deviation sauber dokumentiert.
 
 - **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
-- **Goal:** (Correlation-Hälfte) Jede UI-Operation trägt eine Correlation-ID, die durch alle Services propagiert wird (UI → M² → S5/S2 → Spark-Agent → Container). Format und Propagations-Mechanik (HTTP-Header? Request-Body-Field?) als Concept zu klären; Empfänger-Services geben die ID in Logs, Audit-Einträge und ggf. Response-Headers zurück. (Identity-Hälfte) M²s UI-Endpoints resolven den Caller-Slot server-seitig statt client-asserted; Deviation aus BL-103 §4.5 wird damit aufgelöst.
+- **Goal (revidiert 2026-07-12, Konzept v0.4):** (Correlation-Hälfte) Genau eine kanonische UUIDv4 pro Execution, einmal in der UI erzeugt; hart validierte Propagation UI → M² → S5/S2 (kein Downstream-Mint, kein Silent Repair, Hard-Reject-Posture); Response-Echo + Terminal-Logs. (Identity-Hälfte, **Scope-Reduktion**) M²s UI-Rails werden server-seitig fail-closed authentifiziert (Rail-Gate, S1-Disziplin) und der asserted Slot roster-validiert; der Slot bleibt client-gewählter Routing-Key. Die **Caller-to-Slot-Bindung bleibt UNGELÖST** — Deviation §4.5 wird verengt und neu dokumentiert, nicht geschlossen; Owner der Restfrage: **BL-107 (UI Caller Principals)**.
+- **Scope-Reduktion (2026-07-12, Triangle-Runde v0.3→v0.4):** Per-Slot-Server-Resolution auf der Browser-Workbench physisch unerreichbar (alle Panels ein Origin — IP kann Slots nicht unterscheiden; 3× unabhängig bestätigt: Claude-Review + zwei Blind-Counter-Designs). Browser-Session-Tokens verworfen (Bootstrap-Claim bleibt client-asserted, same-origin Storage geteilt — Hygiene, keine Security; Lifecycle-Invest in die Interims-UI). Bindungsfrage transferiert an BL-107, Dependency native Gepetto-UI.
 - **Risk Axis:** R (Resilience/Reconstructability), K (Konsistenz über Service-Boundary).
 - **Affected Files (preliminary):**
   - EDIT: `Gepetto/EC/file_service/*` (S1 hat schon partielle Implementation; Vereinheitlichung)
@@ -596,3 +598,18 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Why IDEA:** discovery mechanics, provisioning UX (CLI vs. UI), and the exact schema are undesigned; Triangle-pflicht (ARCH — touches identity model).
 
 
+
+---
+
+### BL-107 — UI Caller Principals (caller↔slot binding on M² UI rails)
+
+**Type:** `ARCH` | **Module:** `M2+EC` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-12
+
+- **Genesis (2026-07-12, BL-063 Triangle v0.3→v0.4 scope reduction):** BL-063 delivers rail authentication (fail-closed, S1 discipline) + roster-validated slot routing on M²'s UI execution/result rails — but the flow remains `client chooses slot → server verifies slot exists → server uses chosen slot`. **This BL owns the residual: caller-to-slot BINDING** (server-bound caller identity per slot), closing what remains of the BL-103 §4.5 deviation after BL-063's narrowing.
+- **Why not solved in BL-063 (evidence, do not re-litigate):** on the interim browser Workbench all panels share one origin/host/Caddy path — IP-based resolution physically cannot distinguish slots (3× independently confirmed: Claude review + two blind counter-designs, SOL 5.6 + Gemini). Browser session tokens were weighed and rejected for the interim UI: the bootstrap slot claim stays client-asserted (once per session instead of per request) and same-origin panels share storage — contract hygiene, not a security boundary, at the cost of token lifecycle + a bootstrap-before-rehydrate handshake inside the sensitive BL-103 polling path.
+- **Hard dependency:** **native Gepetto UI** (Windows app, no BL yet — this card is its first dependent). A native client authenticates as a real OS process; the binding mechanism is designed against those capabilities, not retrofitted onto the browser.
+- **Goal:** M²'s UI rails resolve the caller-to-slot binding server-side; `client_slot` stops being a client-selected input on execute/result. Anti-IDOR `unknown` collapse then becomes a genuine caller-isolation guarantee (today: store property only).
+- **Substrate notes (exists, unwired):** M² session manager (`sess_<16hex>`, persisted `access.db.sessions`, keyed by client_id — `M2/identity/session_manager.py:90-105`); S1 process-anchor pattern (external-client provisioning, `identity_resolver.py`); BL-063's rail gate + roster validation as the layer this builds on. Mechanism candidates (decide at concept, per native-UI capabilities): process anchor per app instance, slot-bound tokens on the session-manager substrate.
+- **Result Store impact:** binding must preserve the composite key `(client_slot, correlation_id)` per-panel isolation + slot-keyed rehydrate (BL-063 D9 — the collapse trap is documented there).
+- **Cross-links:** **BL-063** (delivers the rail gate + roster layer; rewrote §4.5; transferred ownership here), **BL-106** (client/agent identity model — caller-identity discipline consistency).
+- **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
