@@ -47,6 +47,9 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app as m2_app
 from Gepetto.M2.service import load_worker_policy
 
+# Canonical UUIDv4 — /execute now hard-rejects a missing/non-canonical id.
+CANON = "11111111-1111-4111-8111-111111111111"
+
 
 class TestConfigIntegration:
 
@@ -192,6 +195,7 @@ class TestM2ToS5Flow:
                 "message": "Read M2 and explain",
                 "runtime": "vllm",
                 "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "correlation_id": CANON,
             })
 
         assert resp.status_code == 200
@@ -223,6 +227,7 @@ class TestM2ToS2Flow:
                 "message": "Hello",
                 "runtime": "ollama",
                 "model_id": "qwen2.5:32b",
+                "correlation_id": CANON,
             })
 
         assert resp.status_code == 200
@@ -245,6 +250,7 @@ class TestM2WorkerUnavailable:
                 "message": "Read M2",
                 "runtime": "vllm",
                 "model_id": "nvidia/Qwen3-8B-NVFP4",
+                "correlation_id": CANON,
             })
 
         assert resp.status_code == 503

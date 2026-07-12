@@ -53,6 +53,12 @@ CORRELATION_INVALID = "CORRELATION_INVALID"
 CORRELATION_MISMATCH = "CORRELATION_MISMATCH"
 
 
+class CorrelationContractError(Exception):
+    """Raised at an internal M2 boundary (e.g. the S2 normalization hop) when the
+    dispatched correlation is missing or non-canonical. A visible breach, never
+    repaired — it traverses M2's capture hooks so the result row goes to error."""
+
+
 def validate(correlation_id: str) -> CorrelationFormat:
     """Classify correlation_id. Empty/None is INVALID (the REQUIRED-vs-INVALID
     split — absent value vs present-but-malformed — belongs to the caller)."""

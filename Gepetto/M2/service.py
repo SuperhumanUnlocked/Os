@@ -650,7 +650,9 @@ async def execute(
             return dto
 
         else:
-            logger.warning("Execution routing failed: %s", decision.reason)
+            logger.warning(
+                "Execution routing failed: %s (corr=%s)", decision.reason, correlation_id,
+            )
             err = ExecuteErrorDTO(
                 error="execution_routing_failed",
                 reason=decision.reason,

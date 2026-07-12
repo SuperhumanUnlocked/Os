@@ -92,39 +92,39 @@ class TestNormalizeS2Response:
 
     def test_ollama_success(self):
         raw = {"content": "Hello", "model": "qwen2.5:32b", "tokens": {"prompt": 10, "completion": 5, "total": 15}}
-        result = normalize_s2_response(raw, "ollama", "corr-001")
+        result = normalize_s2_response(raw, "ollama", CANON)
         assert result["content"] == "Hello"
         assert result["model"] == "qwen2.5:32b"
         assert result["runtime"] == "ollama"
         assert result["tokens"]["total"] == 15
-        assert result["correlation_id"] == "corr-001"
+        assert result["correlation_id"] == CANON
 
     def test_heavy_success_with_extras(self):
         raw = {
             "content": "World", "model": "qwen3", "tokens": {},
             "context_trimmed": True, "messages_dropped": 3,
         }
-        result = normalize_s2_response(raw, "vllm", "corr-002")
+        result = normalize_s2_response(raw, "vllm", CANON)
         assert result["runtime"] == "vllm"
         assert result["context_trimmed"] is True
         assert result["messages_dropped"] == 3
 
     def test_heavy_success_without_extras(self):
         raw = {"content": "OK", "model": "m", "tokens": {}}
-        result = normalize_s2_response(raw, "vllm", "corr-003")
+        result = normalize_s2_response(raw, "vllm", CANON)
         assert "context_trimmed" not in result
         assert "messages_dropped" not in result
 
     def test_error_passthrough(self):
         raw = {"error": "s2_error", "detail": "HTTP 503"}
-        result = normalize_s2_response(raw, "ollama", "corr-004")
+        result = normalize_s2_response(raw, "ollama", CANON)
         assert result["error"] == "s2_error"
         assert result["detail"] == "HTTP 503"
-        assert result["correlation_id"] == "corr-004"
+        assert result["correlation_id"] == CANON
 
     def test_missing_fields_default(self):
         raw = {}
-        result = normalize_s2_response(raw, "ollama", "corr-005")
+        result = normalize_s2_response(raw, "ollama", CANON)
         assert result["content"] == ""
         assert result["model"] == ""
         assert result["tokens"] == {}

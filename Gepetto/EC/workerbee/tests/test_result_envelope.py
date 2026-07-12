@@ -400,14 +400,15 @@ class TestWorkerTaskRequest:
         req = _sample_request()
         assert req.correlation_id == "corr-test-001"
 
-    def test_auto_generated_correlation_id(self):
-        req = WorkerTaskRequest(
-            task="test",
-            model_id="test_profile",
-            governance_bundle=_sample_bundle(),
-        )
-        assert req.correlation_id.startswith("corr-")
-        assert len(req.correlation_id) > 5
+    def test_missing_correlation_id_is_rejected(self):
+        # No server-side mint: an absent correlation is a construction-time
+        # contract breach (the caller must supply the id).
+        with pytest.raises(ValueError):
+            WorkerTaskRequest(
+                task="test",
+                model_id="test_profile",
+                governance_bundle=_sample_bundle(),
+            )
 
     def test_default_bootstrap(self):
         req = _sample_request()
