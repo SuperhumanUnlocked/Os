@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.67.0  
+**Version:** v0.68.0  
 **Date:** 2026-07-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
@@ -187,10 +187,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-23 | `PROTECTED`
+
+- **Andock (BL-079 IST cleanup, 2026-07-12) — orphan-slot removal + future-slot intents:** Operator decision: the three live-only client slots `external_3`, `internal_1`, `internal_3` (present in live `governance.db` but absent from `client_topology.local.json`, i.e. unreachable via reconstruct) are future-intent placeholders, not active state — they get **deleted from the live DB** as part of the BL-079 pre-arming cleanup so the consistency validator starts green. Re-creation is cheap and goes through the BL-062 channel: topology entry + `apply-topology`, no manual DB writes. Intents preserved here: `internal_1` = the second device this BL builds (re-create when pulled); `internal_3` = Mirko's old PC, candidate for smaller agent tasks (mid-term); `external_3` = first external API integration, DeepSeek (long-term — spawn its own BL when real).
 
 - **Vision:** Multi-Client-Architektur produktiv machen — zweites Device (ProArt P16) deploybar, Operator-Workflow "neuer Client = DB-Eintrag + Agent-Deployment + Profile in DB" funktioniert ohne Code-Änderungen am Backend. Erste Device parallel zur zweiten läuft als Single-Active-pro-Client. ProArt ist Test-Case und produktiver Konsument.
 - **Genesis:** BL-036 stand seit Phase 3.4 als vage "second device, laptop workflow"-Vision im Backlog. **Während BL-051 AP-10.5c (UI Per-Client-Restructure)** wurde 2026-05-06 sichtbar, dass das Backend heute strukturell single-client ist (RuntimeManager-Singleton, `/heavy/*`-Endpoints ohne `slot_id`-Argument, Agent-URL hardcoded aus Config statt DB). AP-10.5c hat den Frontend-Code Multi-Client-strukturiert vorbereitet (Akkordeon-pro-Client, n=1 funktional), aber die Backend-Architektur muss in einem eigenen, Triangle-reviewten BL umgesetzt werden. BL-036 wird damit von vager Vision zur konkreten Backend-Konsolidierung mit ProArt als Erst-Konsumenten.
@@ -354,7 +355,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-079 — Owner-Semantic Data-Consistency Validation
 
-**Type:** `FEAT` | **Module:** `EC+MK` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-06-28
+**Type:** `FEAT` | **Module:** `EC+MK` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-12
+
+- **IST Phase A done (2026-07-12):** read-only analysis confirmed all three BL-054 seams exist; the `plan_recovery` deferred-semantic branch is fully implemented and merely unreachable (no emitter) — the missing piece is emission, not seam construction. Drift evidence reconfirmed live and extended: BL-088 finding current (7-slot live vs 4-slot reconstruct; `internal_0.worker_authorized` seed=1/live=0), plus new finds `external_2.visible_in_ui` baseline=0/live=1 and three live-only orphan slots. Full IST + decisions: `workspace/BL-079_Concept_DataConsistency.md`.
+- **Operator decisions (2026-07-12):** oracle = reconstruct (seed `internal_0` + topology + apply); orphan slots `external_3`/`internal_1`/`internal_3` deleted pre-arming (intents parked at BL-036); seed `worker_authorized` for `internal_0` corrected 1→0 (live is right — internal_0 is the admin/governance identity, worker is internal_2); `governance_baseline.json` regenerated post-cleanup (baselines are test subject, not reference).
+- **Concept status:** drafted, awaiting Triangle (CROSS-Pflicht). Slice 1 = export gate; Slice 2 = boot gate (classify emission into the prepared branch), only after Slice 1 proves out.
 
 - **Trigger:** Split out of BL-054 during the export-gate (§6) review, 2026-06-28. The *structural* export gate — integrity_check / internal foreign_key_check / schema-version / min-row — is DB-agnostic and already complete (`seed_validation.py`, built in BL-054/AP-2a). The *owner-semantic* checks BL-054's L2/L3 vision named (cross-DB FK, data-drift, required-singletons, owner-invariants) are a different problem class: **content correctness, not file integrity.** They were wrongly carried inside the file-resilience BL; this BL is their single home.
 - **Goal:** The owner-owned consistency validators, each re-hooking into the structural seams BL-054 already provides:
