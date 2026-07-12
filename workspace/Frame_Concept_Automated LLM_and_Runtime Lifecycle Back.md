@@ -278,7 +278,7 @@ After the active line closes:
 | Provisional ranking home | Where does the pre-E³ scoring derivation live so it stays inspectable? |
 | Agent command authn | Minimal signed-actor subset of BL-062 needed before Phase 9/12 vs full contract? |
 | Path model | Where does WSL/Linux/Windows path translation live? |
-| Correlation | Wait for BL-063 or use local trace refs until then? |
+| Correlation | RESOLVED by BL-063 close (2026-07-12): canonical UUIDv4 per execution; lifecycle operations mint their OWN correlation ids (not children of prompt correlation); body-less hops inherit the header transport rule (`X-Correlation-Id`, BL-063 concept §3.3 last row). |
 | **BL-054 watchpoint** | Lifecycle automation increases dependence on `registry.db`. BL-054 now covers reconstructability **and** backup/recovery as one merged item. BL-054 stays a watchpoint before high-frequency automatic mutation — make visible, do not pull forward. |
 
 ---

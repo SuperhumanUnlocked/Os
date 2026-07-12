@@ -149,12 +149,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 
-### Cluster I — Catch-Up from BL-051 (deferred-trigger-on-BL-051-closure)
-
-| ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
-|----|-------|--------|------|------|-------|------|----------|------|
-| BL-063 | Correlation & Caller-Identity Discipline (Owner: Format + Feld + Propagation + server-resolved Slot) | EC + M2 | ALL | ARCH | CROSS | M | IDEA | 2026-07-09 |
-
 ---
 
 ## 3. Detail Cards
@@ -176,7 +170,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **v1 observables (Triangle trims):** named comms segments per source per turn; token cost per segment (also unblocks BL-077's tool-schema token count); projected tool-result signals per turn; first transparency case — what reached the user vs. what the backend produced (the BL-064/BL-026 degraded `errors[].message` gap).
 - **Dependency:** **BL-026 Slice A (consolidation)** — instrumentation needs single-source, named segments first. Sequence: BL-026 (A+B) → BL-001 Slice 1. Same Sammel-Branch vs. separate = branch hygiene, decided later, not an architecture question.
 - **Triangle-Pflicht:** JA (ARCH; cross-domain EC↔Epoptis boundary; first Epoptis event contract). Concept decides: event shape / `NEEDS-EPOPTIS-CONTRACT` resolution, Epoptis store form, UI panel scope.
-- **Boundary (Slice 1 NOT in scope):** anomaly detection, health probes, distributed-tracing backend (Jaeger/Tempo — cf. BL-063), log aggregation, the static self-inventory layer. These stay the un-sliced XL remainder.
+- **Boundary (Slice 1 NOT in scope):** anomaly detection, health probes, distributed-tracing backend (Jaeger/Tempo — future tracing-backend BL under Epoptis; the correlation foundation it consumes was delivered by BL-063, closed 2026-07-12), log aggregation, the static self-inventory layer. These stay the un-sliced XL remainder.
 
 - **Why INSUFFICIENT:** the XL subsystem as a whole has no concept; only Slice 1 is scope-able, and it reaches READY after BL-026 Slice A closes (its data source). Other slices stay IDEA-level until evidenced.
 - **Andock (BL-089 dissolution, 2026-07-09) — governance-diagnostic absence taxonomy:** BL-089 (absence-state enumization for `approval_mode`/`approval_outcome`/`requested_path_kind`, spawned by BL-086 Triangle Gemini #2) was dissolved after its IST (`Finished/BL-089_IST.md`) showed the premise was a phantom: the approval fields are never Python `None` in production (all 14 `check_access` paths set enum members); only `requested_path_kind` is `None` on the 4 identity-only denials, and no consumer branches on any of these values — key-membership only, no audit persistence exists. Real residual findings for whenever an Epoptis audit-persistence consumer materializes: (a) whole-dict absence is ambiguous — S1-crash vs poll-by-design are wire-indistinguishable (IST F3); (b) `ApprovalMode.NONE` absorbs two causes — identity-only vs post-resolution-pre-gate denial (F4). σ-Pivot: no absence taxonomy without that consumer; design it with the audit-event contract, not before.
@@ -362,37 +356,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Input from BL-053 Phase III (2026-05-13):**
   - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
   - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
-
----
-
-### BL-063 — Correlation & Caller-Identity Discipline
-
-**Type:** `ARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-07-09
-
-- **Owner-Klärung (2026-06-19, Backlog-Triage):** BL-063 ist der **alleinige Owner des Correlation-Themas** — Format, Feld und Cross-Service-Propagation als ein kohärentes Ganzes. Das `correlation_id`-Feld wird **hier** definiert, nicht vorläufig in BL-075: BL-075 nutzt nur das bestehende lokale `trace_ref`. Grund für die Bündelung: ein Feld ohne Propagation ist ein halbes Feature, und zwei Orte (Feld hier, Propagation dort) riskieren divergierende Formate. Scope: dieselbe ID durchgängig erzeugen/weiterreichen/loggen über UI → M² → S2/S5 → Spark-Agent → Container.
-- **Scope-Erweiterung (2026-07-09, Operator-Ruling nach BL-103 AP-3):** BL-063 ownt jetzt das Thema **in seiner Gesamtheit**: „welcher Request ist es“ (Correlation-Hälfte) UND „welcher Client ruft an“ (**Caller-Identity-Hälfte**). Genesis der zweiten Hälfte: BL-103 AP-3 Phase-1 fand, dass M²s UI-Rail KEINE server-seitige Client-Slot-Resolution hat — `execute()` und der Result-GET nehmen den Slot **client-asserted** (dokumentierte Deviation, BL-103-Konzept §4.5). Ziel der Hälfte: server-resolved Caller-Slot auf M²s UI-Endpoints (Mechanik-Kandidaten: S1-Gate-Muster/ip_allowlist übertragen, leichtes Session-Token — Konzeptfrage). Begründung der Bündelung statt eigenem BL: beide Hälften berühren dieselben Request-Contracts und Propagationswege; getrennt vereinheitlicht = zwei Halblösungen. BL-062 (geschlossen) lieferte Resolution nur am S1-Gate; die M²-Rail war nie in dessen Scope. **Fürs spätere AP-Cutting bleiben die Hälften getrennt schneidbar.**
-- **Priorität (aktualisiert 2026-07-09):** Park-Status aufgeweicht. Vorher „Vorrats-Arbeit ohne Konsument“; jetzt existiert mit dem BL-103 Result Store der **erste produktive Konsument** der Correlation-Id (Store-Key), und die Identity-Hälfte trägt eine dokumentierte Security-Deviation (client-asserted slot). Ziehbar, sobald Kapazität — nicht mehr „nicht vor konkretem Tracing-Bedarf“. Kein Brand: der heutige Zustand funktioniert und ist als Deviation sauber dokumentiert.
-
-- **Trigger:** Aufgekommen bei BL-051 AP-12 Code-Survey 2026-05-08 (Befund S-15 in `workspace/Governance_Process.md` v2.0). Nur S1 setzt durchgängig Correlation-IDs. M² und S2 haben keine durchgängige Propagation. Bei verteilten Workflows (`/execute` → S2 → Spark-Agent → Container) ist Tracing nicht durchgängig. `Target_Architecture.md` §14 fordert es; v1.0 §8.1 hatte es als deferred markiert; BL-051 hat es nicht angegangen.
-- **Goal (revidiert 2026-07-12, Konzept v0.4):** (Correlation-Hälfte) Genau eine kanonische UUIDv4 pro Execution, einmal in der UI erzeugt; hart validierte Propagation UI → M² → S5/S2 (kein Downstream-Mint, kein Silent Repair, Hard-Reject-Posture); Response-Echo + Terminal-Logs. (Identity-Hälfte, **Scope-Reduktion**) M²s UI-Rails werden server-seitig fail-closed authentifiziert (Rail-Gate, S1-Disziplin) und der asserted Slot roster-validiert; der Slot bleibt client-gewählter Routing-Key. Die **Caller-to-Slot-Bindung bleibt UNGELÖST** — Deviation §4.5 wird verengt und neu dokumentiert, nicht geschlossen; Owner der Restfrage: **BL-107 (UI Caller Principals)**.
-- **Scope-Reduktion (2026-07-12, Triangle-Runde v0.3→v0.4):** Per-Slot-Server-Resolution auf der Browser-Workbench physisch unerreichbar (alle Panels ein Origin — IP kann Slots nicht unterscheiden; 3× unabhängig bestätigt: Claude-Review + zwei Blind-Counter-Designs). Browser-Session-Tokens verworfen (Bootstrap-Claim bleibt client-asserted, same-origin Storage geteilt — Hygiene, keine Security; Lifecycle-Invest in die Interims-UI). Bindungsfrage transferiert an BL-107, Dependency native Gepetto-UI.
-- **Risk Axis:** R (Resilience/Reconstructability), K (Konsistenz über Service-Boundary).
-- **Affected Files (preliminary):**
-  - EDIT: `Gepetto/EC/file_service/*` (S1 hat schon partielle Implementation; Vereinheitlichung)
-  - EDIT: `Gepetto/M2/service.py` (`/execute`, `/api/profiles`, `/api/worker/models` propagation)
-  - EDIT: `Gepetto/EC/router/api/*` (S2 propagation)
-  - EDIT: `Gepetto/EC/workerbee/*` (S5 propagation)
-  - EDIT: Spark-Agent (Spark-Repo) für End-to-End-Trace
-  - DOCS: `Target_Architecture.md` §14 konkretisiert, ggf. neues Doku-Stk für Tracing-Konvention
-- **Estimated effort:** M. Touches alle Services. Triangle-Review-optional (mechanisches Pattern, aber Cross-Service-Reichweite rechtfertigt einen Review-Pass).
-- **Why this is its own BL:** Cross-Service-Querschnitt. Nicht in einen anderen BL absorbierbar, weil es keinen "Tracing-Owner"-Service gibt; alle Services sind betroffen.
-- **Not in scope:**
-  - Distributed-Tracing-Backend (Jaeger, Tempo etc.) — das wäre eine Epoptis-Frage und eigenes BL.
-  - Log-Aggregation (eigenes BL, ggf. Teil von Epoptis).
-- **Dependencies:** **BL-051 fully merged** (DTO-Verträge stabil als Anker). Synergisch mit BL-058 (S1-Audit) und BL-062 (Identity — IDs können mit Identity-Tokens kombiniert werden).
-- **Andock BL-075 (2026-06-19):** Der Tool-Result-Envelope (BL-075) braucht ein Korrelations-Feld, nutzt dafür aber das bestehende lokale `trace_ref`. Das system-weite `correlation_id` definiert BL-063 als Owner; falls BL-063 nach BL-075 läuft, bindet es `trace_ref` ins durchgängige Format ein. Ein Format, nicht zwei.
-- **Andock BL-103 (2026-07-09, AP-1/AP-3):** Zwei IST-Änderungen auf der /execute-Rail, die BL-063 einsammeln muss: **(1)** `/execute` trägt seit BL-103 AP-1 client-supplied UUIDv4 im Body-Feld `correlation_id` (UI generiert, M2s `or`-Mint akzeptiert unverändert; der Header-Weg aus `api-client.js` existiert parallel weiter — Header- und Body-Id sind bewusst NICHT vereinheitlicht, zwei Formate koexistieren: UUIDv4 client-seitig, `corr-<12hex>` Mint-Fallback). Die Id ist jetzt Store-Key des BL-103 Result Store — Formatänderungen müssen den Store-Key-Pfad mitziehen. **(2)** Identity-Befund (BL-103 AP-3 Phase-1): M2s UI-Rail hat KEINE server-seitige Client-Slot-Resolution — `execute()` empfängt keine Caller-Identität; seit BL-103 ist der Slot **client-asserted** (`ExecuteRequest.client_slot` additiv + GET-Query-Param). Dokumentierte Deviation (Konzept §4.5): akzeptabel weil Workbench-only-Rail, Externals an S1/MCP gefenced. Server-seitige Resolution auf dieser Rail = **seit Scope-Erweiterung 2026-07-09 hier geownt (Identity-Hälfte)**.
-- **Andock BL-097 worker-loop slice (2026-07-10):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` lebt nach der Dekomposition in `EC/workerbee/approval_polling.py` (single owner; `tool_executor` importiert sie). Bekannte Debt der Identity-Hälfte: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante.
 
 ---
 
@@ -611,5 +574,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Goal:** M²'s UI rails resolve the caller-to-slot binding server-side; `client_slot` stops being a client-selected input on execute/result. Anti-IDOR `unknown` collapse then becomes a genuine caller-isolation guarantee (today: store property only).
 - **Substrate notes (exists, unwired):** M² session manager (`sess_<16hex>`, persisted `access.db.sessions`, keyed by client_id — `M2/identity/session_manager.py:90-105`); S1 process-anchor pattern (external-client provisioning, `identity_resolver.py`); BL-063's rail gate + roster validation as the layer this builds on. Mechanism candidates (decide at concept, per native-UI capabilities): process anchor per app instance, slot-bound tokens on the session-manager substrate.
 - **Result Store impact:** binding must preserve the composite key `(client_slot, correlation_id)` per-panel isolation + slot-keyed rehydrate (BL-063 D9 — the collapse trap is documented there).
-- **Cross-links:** **BL-063** (delivers the rail gate + roster layer; rewrote §4.5; transferred ownership here), **BL-106** (client/agent identity model — caller-identity discipline consistency).
+- **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
+- **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
