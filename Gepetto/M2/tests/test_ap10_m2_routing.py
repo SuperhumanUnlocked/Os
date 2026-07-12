@@ -28,6 +28,9 @@ from Gepetto.M2.flow.execution_router import (
 )
 from Gepetto.M2.service import app as m2_app
 
+# Canonical UUIDv4 for /execute bodies (the contract now hard-rejects non-canonical).
+CANON = "11111111-1111-4111-8111-111111111111"
+
 
 def _ri_heavy(**overrides) -> RuntimeInstance:
     defaults = dict(
@@ -207,6 +210,7 @@ class TestExecuteOllamaPath:
             "message": "Hello",
             "runtime": "ollama",
             "model_id": "qwen2.5:32b",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 200
         data = resp.json()
@@ -224,6 +228,7 @@ class TestExecuteOllamaPath:
             "runtime": "ollama",
             "model_id": "qwen2.5:32b",
             "max_tokens": 512,
+            "correlation_id": CANON,
         })
         call_kwargs = mock_fwd.call_args.kwargs
         assert call_kwargs["max_tokens"] == 512
@@ -233,6 +238,7 @@ class TestExecuteOllamaPath:
         resp = ap10_client.post("/execute", json={
             "message": "Hello",
             "runtime": "ollama",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 400
         assert resp.json()["error"] == "missing_model_id"
@@ -249,6 +255,7 @@ class TestExecuteHeavyLookup:
             "message": "Hello",
             "runtime": "vllm",
             "model_id": "nonexistent/model",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 404
         assert resp.json()["error"] == "model_not_found"
@@ -258,6 +265,7 @@ class TestExecuteHeavyLookup:
         resp = ap10_client.post("/execute", json={
             "message": "Hello",
             "runtime": "vllm",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 400
         assert resp.json()["error"] == "missing_model_id"

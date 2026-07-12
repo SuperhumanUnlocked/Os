@@ -118,13 +118,13 @@ async def _run_ollama(slot, corr, s2_result):
 # --------------------------------------------------------------------------
 
 async def test_worker_success_capture_render_subset(capture):
-    await _run_worker("internal_2", "corr-w", {
+    await _run_worker("internal_2", "a1111111-1111-4111-8111-111111111111", {
         "termination": "final_answer", "final_answer": "the answer",
         "model_id": "nvidia/Qwen3-8B-NVFP4",
         "tool_call_log": [{"tool_name": "read"}], "think_blocks": ["secret"],
         "total_turns": 3, "messages_array_tokens_final": 999,
     })
-    row = capture.get("internal_2", "corr-w")
+    row = capture.get("internal_2", "a1111111-1111-4111-8111-111111111111")
     assert row.status == "completed" and row.kind == "worker"
     payload = json.loads(row.payload_json)
     assert payload["final_answer"] == "the answer"
@@ -136,8 +136,8 @@ async def test_worker_success_capture_render_subset(capture):
 
 
 async def test_chat_success_capture_no_tokens(capture):
-    await _run_chat("internal_2", "corr-c", {"content": "hello", "model": "m", "tokens": {"total": 5}})
-    row = capture.get("internal_2", "corr-c")
+    await _run_chat("internal_2", "a2222222-2222-4222-8222-222222222222", {"content": "hello", "model": "m", "tokens": {"total": 5}})
+    row = capture.get("internal_2", "a2222222-2222-4222-8222-222222222222")
     assert row.status == "completed" and row.kind == "chat"
     payload = json.loads(row.payload_json)
     assert payload["content"] == "hello"
@@ -145,25 +145,25 @@ async def test_chat_success_capture_no_tokens(capture):
 
 
 async def test_ollama_success_capture(capture):
-    await _run_ollama("internal_2", "corr-o", {"content": "hi", "model": "qwen2.5:32b", "tokens": {}})
-    row = capture.get("internal_2", "corr-o")
+    await _run_ollama("internal_2", "a3333333-3333-4333-8333-333333333333", {"content": "hi", "model": "qwen2.5:32b", "tokens": {}})
+    row = capture.get("internal_2", "a3333333-3333-4333-8333-333333333333")
     assert row.status == "completed" and row.kind == "chat"
     assert json.loads(row.payload_json)["content"] == "hi"
 
 
 async def test_worker_transport_error_capture(capture):
-    resp = await _run_worker("internal_2", "corr-e", {
+    resp = await _run_worker("internal_2", "a4444444-4444-4444-8444-444444444444", {
         "error": "s5_timeout", "error_category": "timeout", "detail": "S5 timed out",
     })
     assert isinstance(resp, JSONResponse) and resp.status_code == 504   # contract unchanged
-    row = capture.get("internal_2", "corr-e")
+    row = capture.get("internal_2", "a4444444-4444-4444-8444-444444444444")
     assert row.status == "completed" and row.kind == "worker"
     assert json.loads(row.payload_json)["error"] == "s5_timeout"
 
 
 async def test_exception_wrapper_captures_and_reraises(capture):
     req = ExecuteRequest(message="hi", runtime="vllm", model_id="m1",
-                         correlation_id="corr-x", client_slot="internal_2")
+                         correlation_id="a5555555-5555-4555-8555-555555555555", client_slot="internal_2")
 
     async def _boom(_url):
         raise RuntimeError("kaboom")
@@ -173,7 +173,7 @@ async def test_exception_wrapper_captures_and_reraises(capture):
         with pytest.raises(RuntimeError):
             await execute(req)
 
-    row = capture.get("internal_2", "corr-x")
+    row = capture.get("internal_2", "a5555555-5555-4555-8555-555555555555")
     assert row is not None and row.status == "completed"
     assert json.loads(row.payload_json)["error"] == "internal_error"
 
@@ -188,7 +188,7 @@ async def test_receipt_hook_fail_open(capture, monkeypatch, caplog):
 
     monkeypatch.setattr(capture, "upsert_pending", _raise)
     with caplog.at_level("ERROR"):
-        resp = await _run_ollama("internal_2", "corr-fo", {"content": "hi", "model": "m", "tokens": {}})
+        resp = await _run_ollama("internal_2", "a6666666-6666-4666-8666-666666666666", {"content": "hi", "model": "m", "tokens": {}})
     assert isinstance(resp, ExecuteChatResultDTO)     # response unchanged
     assert any("arm-pending failed" in r.message for r in caplog.records)
 
@@ -199,7 +199,7 @@ async def test_completion_hook_fail_open(capture, monkeypatch, caplog):
 
     monkeypatch.setattr(capture, "complete", _raise)
     with caplog.at_level("ERROR"):
-        resp = await _run_ollama("internal_2", "corr-fc", {"content": "hi", "model": "m", "tokens": {}})
+        resp = await _run_ollama("internal_2", "a7777777-7777-4777-8777-777777777777", {"content": "hi", "model": "m", "tokens": {}})
     assert isinstance(resp, ExecuteChatResultDTO)     # response unchanged
     assert any("capture failed" in r.message for r in caplog.records)
 
@@ -209,8 +209,8 @@ async def test_completion_hook_fail_open(capture, monkeypatch, caplog):
 # --------------------------------------------------------------------------
 
 async def test_get_pending(capture):
-    capture.upsert_pending("internal_2", "corr-p")
-    dto = await execute_result_status("corr-p", client_slot="internal_2")
+    capture.upsert_pending("internal_2", "a8888888-8888-4888-8888-888888888888")
+    dto = await execute_result_status("a8888888-8888-4888-8888-888888888888", client_slot="internal_2")
     assert dto.status == "pending" and dto.result is None
     # created_at is echoed top-level while pending (result is null then)
     # so the UI can render true elapsed on a rehydrated worker indicator.
@@ -218,8 +218,8 @@ async def test_get_pending(capture):
 
 
 async def test_get_completed_with_payload(capture):
-    capture.complete("internal_2", "corr-c", '{"content": "hi", "kind": "chat"}', kind="chat")
-    dto = await execute_result_status("corr-c", client_slot="internal_2")
+    capture.complete("internal_2", "a2222222-2222-4222-8222-222222222222", '{"content": "hi", "kind": "chat"}', kind="chat")
+    dto = await execute_result_status("a2222222-2222-4222-8222-222222222222", client_slot="internal_2")
     assert dto.status == "completed"
     assert dto.result == {"content": "hi", "kind": "chat"}
     assert isinstance(dto.created_at, str) and dto.created_at   # present when completed
@@ -227,15 +227,15 @@ async def test_get_completed_with_payload(capture):
 
 async def test_get_expired(capture):
     past = datetime(2020, 1, 1, tzinfo=timezone.utc)   # completed long ago -> already past TTL
-    capture.complete("internal_2", "corr-e", '{"content": "x"}', kind="chat", now_utc=past)
-    dto = await execute_result_status("corr-e", client_slot="internal_2")
+    capture.complete("internal_2", "a4444444-4444-4444-8444-444444444444", '{"content": "x"}', kind="chat", now_utc=past)
+    dto = await execute_result_status("a4444444-4444-4444-8444-444444444444", client_slot="internal_2")
     assert dto.status == "expired" and dto.result is None
 
 
 async def test_get_unknown_absent_and_foreign_are_byte_identical(capture):
-    capture.complete("internal_2", "corr-real", '{"content": "x"}', kind="chat")
-    absent = await execute_result_status("corr-nope", client_slot="internal_2")
-    foreign = await execute_result_status("corr-real", client_slot="internal_9")
+    capture.complete("internal_2", "a9999999-9999-4999-8999-999999999999", '{"content": "x"}', kind="chat")
+    absent = await execute_result_status("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", client_slot="internal_2")
+    foreign = await execute_result_status("a9999999-9999-4999-8999-999999999999", client_slot="internal_9")
     assert absent.status == "unknown" and absent.result is None
     assert foreign.status == "unknown" and foreign.result is None
     assert absent.created_at is None                     # no row -> no created_at

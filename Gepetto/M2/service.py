@@ -60,7 +60,7 @@ from typing import Any
 import httpx
 import uvicorn
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -87,6 +87,13 @@ from Gepetto.M2.dtos.ui import (
 )
 from Gepetto.M2.dtos.ui.execute import transport_error_status
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
+from Gepetto.M2.correlation_contract import (
+    CORRELATION_INVALID,
+    CORRELATION_MISMATCH,
+    CORRELATION_REQUIRED,
+    CorrelationFormat,
+    validate as validate_correlation,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -315,6 +322,13 @@ def _safe_capture(store, client_slot: str, correlation_id: str, dto, kind) -> No
         )
 
 
+def _correlation_reject(code: str, reason: str, correlation_id: str) -> JSONResponse:
+    """Typed 400 for a correlation-contract breach; echoes the id when present."""
+    err = ExecuteErrorDTO(error=code, reason=reason, correlation_id=correlation_id)
+    headers = {"X-Correlation-Id": correlation_id} if correlation_id else None
+    return JSONResponse(status_code=400, content=err.model_dump(), headers=headers)
+
+
 # ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
@@ -431,7 +445,9 @@ async def health():
         504: {"model": ExecuteErrorDTO},
     },
 )
-async def execute(req: ExecuteRequest):
+async def execute(
+    req: ExecuteRequest, request: Request = None, response: Response = None
+):
     """
     Unified execution entry point (AD-3.2, Phase 3.1).
 
@@ -444,9 +460,35 @@ async def execute(req: ExecuteRequest):
     Response normalization via normalize_s2_response() (IC-13).
     Resolves dynamic LLM endpoint from Registry for S5 worker tasks.
     """
-    import uuid as _uuid
-    correlation_id = req.correlation_id or f"corr-{_uuid.uuid4().hex[:12]}"
+    correlation_id = req.correlation_id  # single generation point is the UI — no mint here
     client_slot = req.client_slot  # client-asserted result-store key
+
+    # Hard-reject correlation contract (D6): validate BEFORE arming the pending
+    # row, so a rejected request leaves no store row behind. No mint, no repair.
+    if not correlation_id:
+        return _correlation_reject(
+            CORRELATION_REQUIRED, "correlation_id is required", correlation_id
+        )
+    if validate_correlation(correlation_id) is not CorrelationFormat.CANONICAL:
+        return _correlation_reject(
+            CORRELATION_INVALID,
+            "correlation_id must be a canonical lowercase UUIDv4",
+            correlation_id,
+        )
+    # Defense (post-AP-2 the UI sends no such header): a stray inbound
+    # X-Correlation-Id must equal the body — no winner, no normalization.
+    if request is not None:
+        stray = request.headers.get("x-correlation-id")
+        if stray is not None and stray != correlation_id:
+            return _correlation_reject(
+                CORRELATION_MISMATCH,
+                "X-Correlation-Id header does not match body correlation_id",
+                correlation_id,
+            )
+    # Response mirror: echo the id. The injected Response is absent on direct
+    # (unit) calls, present under the ASGI server / TestClient.
+    if response is not None:
+        response.headers["X-Correlation-Id"] = correlation_id
 
     # Receipt hook: arm the pending row + opportunistic TTL sweep (fail-open).
     result_store = _get_result_store()
@@ -630,10 +672,14 @@ async def execute(req: ExecuteRequest):
         raise
 
 
-@app.get("/ui/execute/result/{correlation_id}", response_model=ExecuteResultStatusDTO)
+@app.get(
+    "/ui/execute/result/{correlation_id}",
+    response_model=ExecuteResultStatusDTO,
+    responses={400: {"model": ExecuteErrorDTO}},
+)
 async def execute_result_status(
-    correlation_id: str, client_slot: str = ""
-) -> ExecuteResultStatusDTO:
+    correlation_id: str, client_slot: str = "", response: Response = None
+):
     """Rehydrate a captured /execute result by (client_slot, correlation_id).
 
     WHY client-asserted: client_slot is taken verbatim from the query param, not
@@ -645,6 +691,20 @@ async def execute_result_status(
     'unknown' — byte-identical, indistinguishable by design. is_expired wins over
     the stored status; a completed row carries its render subset in `result`.
     """
+    fmt = validate_correlation(correlation_id)
+    if fmt is CorrelationFormat.INVALID:
+        return _correlation_reject(
+            CORRELATION_INVALID,
+            "correlation_id must be a canonical lowercase UUIDv4",
+            correlation_id,
+        )
+    if fmt is CorrelationFormat.LEGACY:
+        # Deliberate read-boundary tolerance, retired in AP-7: exact-read the
+        # legacy row, never converting the id.
+        logger.warning("legacy correlation format matched")
+    if response is not None:
+        response.headers["X-Correlation-Id"] = correlation_id
+
     store = _get_result_store()
     row = None
     if store is not None:

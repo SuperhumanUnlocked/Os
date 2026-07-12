@@ -31,6 +31,9 @@ from Gepetto.M2 import service
 from Gepetto.M2.dtos.ui.execute import ExecuteWorkerResultDTO
 from Gepetto.M2.service import ExecuteRequest, execute
 
+# Canonical UUIDv4 — /execute now hard-rejects a missing/non-canonical id.
+CANON = "11111111-1111-4111-8111-111111111111"
+
 
 class _FakeStore:
     """Context-manager store returning one running worker-capable instance."""
@@ -68,7 +71,7 @@ async def test_s5_hop_does_not_block_event_loop():
     service.app.state.worker_policy = {}
     service.app.state.worker_instructions = None
 
-    req = ExecuteRequest(message="hi", runtime="vllm", model_id="m1")
+    req = ExecuteRequest(message="hi", runtime="vllm", model_id="m1", correlation_id=CANON)
     decision = SimpleNamespace(target="s5", bundle={"profile": {}}, reason="")
 
     order = []

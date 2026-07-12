@@ -32,18 +32,4 @@ class GepettoApiClient {
       throw error;
     }
   }
-
-  // Retained (no longer attached as a header): M2Client.execute() mints the
-  // authoritative /execute BODY correlation id via this inherited helper.
-  _generateCorrelationId() {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-      return crypto.randomUUID();
-    }
-
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-      const r = Math.random() * 16 | 0;
-      const v = c === 'x' ? r : (r & 0x3 | 0x8);
-      return v.toString(16);
-    });
-  }
 }

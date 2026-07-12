@@ -64,10 +64,10 @@ async def test_bl063_lock_antiidor_byte_identity_absent_vs_foreign(capture):
     a foreign-slot poll must be indistinguishable from an absent one down to the
     emitted bytes — not merely equal parsed dicts.
     """
-    capture.complete("internal_2", "corr-real", '{"content": "x"}', kind="chat")
+    capture.complete("internal_2", "b1111111-1111-4111-8111-111111111111", '{"content": "x"}', kind="chat")
 
-    absent = await execute_result_status("corr-nope", client_slot="internal_2")
-    foreign = await execute_result_status("corr-real", client_slot="internal_9")
+    absent = await execute_result_status("b2222222-2222-4222-8222-222222222222", client_slot="internal_2")
+    foreign = await execute_result_status("b1111111-1111-4111-8111-111111111111", client_slot="internal_9")
 
     assert absent.status == "unknown" and absent.result is None
     assert foreign.status == "unknown" and foreign.result is None
