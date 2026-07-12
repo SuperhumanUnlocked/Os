@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from .authz_manifest import (
+    _BOOTSTRAP_CLIENT,
     DEFAULT_MANIFEST_PATH,
     apply_authz_manifest,
     load_manifest,
@@ -85,6 +86,7 @@ class TopologyApplyReport:
     created: list[str] = field(default_factory=list)
     replaced: list[str] = field(default_factory=list)
     workspace_roots_set: list[str] = field(default_factory=list)
+    visibility_set: list[str] = field(default_factory=list)
     authz_warnings: list[str] = field(default_factory=list)
     internal_2_present: bool = False
 
@@ -102,10 +104,11 @@ def apply_topology(
     Plan -> execute: ``build_topology_plan`` computes the full DB-row effects
     (pure); this function executes them. Per declared client: create if absent
     (authz-default-denied), else replace its bindings; set workspace_root when
-    the plan carries one. Then apply the authz manifest (the sole grant step) --
-    delegated unchanged, since its missing-client skip/fatal needs the store.
-    Returns a report; asserts ``internal_2`` presence for the operator warning
-    before the registry step.
+    the plan carries one; set the declared visibility (skipping the seed-owned
+    bootstrap slot). Then apply the authz manifest (the sole grant step, now incl.
+    auto-approval flags) -- delegated unchanged, since its missing-client
+    skip/fatal needs the store. Returns a report; asserts ``internal_2`` presence
+    for the operator warning before the registry step.
     """
     plan = build_topology_plan(topology, manifest)
 
@@ -140,6 +143,16 @@ def apply_topology(
                 provision.client_id, provision.workspace_root, actor=actor
             )
             report.workspace_roots_set.append(provision.client_id)
+
+        # visibility: declared value applied on both create and replace paths.
+        # internal_0 is skipped -- its visible_in_ui=0 is seed-owned and
+        # set_visible refuses the bootstrap slot (self-lockout guard); the
+        # declared false is consistent with that immutable seed state.
+        if provision.client_id != _BOOTSTRAP_CLIENT:
+            tooling.set_visible(
+                provision.client_id, provision.visible_in_ui, actor=actor
+            )
+            report.visibility_set.append(provision.client_id)
 
     # Stage 3: authz manifest -- the ONLY authz grant step (plan.grants mirrors
     # its effects; the write stays delegated to preserve missing-client semantics).

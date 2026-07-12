@@ -196,3 +196,38 @@ class TestStructuralValidation:
     def test_default_path_points_into_config_dir(self):
         assert DEFAULT_TOPOLOGY_PATH.name == "client_topology.local.json"
         assert DEFAULT_TOPOLOGY_PATH.parent.name == "config"
+
+
+class TestVisibilityField:
+    """visible_in_ui parsing (BL-079 AP-2)."""
+
+    def _one(self, tmp_path, **overrides):
+        client = {"client_id": "internal_2", "client_kind": "internal",
+                  "workspace_root": None,
+                  "bindings": [{"binding_kind": "ip_allowlist",
+                                "binding_value": "127.0.0.1", "status": "active"}]}
+        client.update(overrides)
+        topo = load_client_topology(
+            _write(tmp_path / "t.json", {"version": 1, "clients": [client]})
+        )
+        return topo.clients[0]
+
+    def test_absent_defaults_to_true(self, tmp_path):
+        assert self._one(tmp_path).visible_in_ui is True
+
+    def test_declared_false_preserved(self, tmp_path):
+        assert self._one(tmp_path, visible_in_ui=False).visible_in_ui is False
+
+    def test_declared_true_preserved(self, tmp_path):
+        assert self._one(tmp_path, visible_in_ui=True).visible_in_ui is True
+
+    def test_non_boolean_rejected(self, tmp_path):
+        with pytest.raises(TopologyFileError, match="visible_in_ui must be a boolean"):
+            self._one(tmp_path, visible_in_ui=1)   # int, not bool
+
+    def test_shipped_template_declares_internal_0_hidden(self):
+        """The bootstrap admin must be explicit-false in the tracked template."""
+        topo = load_client_topology(TEMPLATE_TOPOLOGY_PATH.parent / "nonexistent.json")
+        assert topo.template_only is True
+        i0 = next(c for c in topo.clients if c.client_id == "internal_0")
+        assert i0.visible_in_ui is False

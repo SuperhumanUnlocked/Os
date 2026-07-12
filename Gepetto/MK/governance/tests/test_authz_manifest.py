@@ -75,6 +75,15 @@ def _authz(db_path: Path, client_id: str) -> tuple[int, int, int]:
     return row
 
 
+def _approvals(db_path: Path, client_id: str) -> tuple[int, int]:
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        return conn.execute(
+            "SELECT read_auto_approve, write_auto_approve FROM clients "
+            "WHERE client_id = ?",
+            (client_id,),
+        ).fetchone()
+
+
 def _write(tmp_path: Path, obj) -> Path:
     p = tmp_path / "m.json"
     p.write_text(json.dumps(obj), encoding="utf-8")
@@ -129,6 +138,7 @@ class TestApplyManifest:
                 "internal_2": {
                     "required": False, "worker": True,
                     "governance": True, "registry": True,
+                    "read_auto_approve": True, "write_auto_approve": False,
                 },
             },
         }
@@ -137,13 +147,19 @@ class TestApplyManifest:
         )
         assert warnings == []
         assert _authz(db_path, "internal_2") == (1, 1, 1)
+        # Approval grants applied via the dedicated setter (BL-079 AP-2).
+        assert _approvals(db_path, "internal_2") == (1, 0)
 
     def test_shipped_manifest_applies(self, db_path, store, tooling):
+        # external_2 (optional) is absent in this fixture -> skipped with a warning.
         load_and_apply(store=store, tooling=tooling)
         # internal_0: worker stripped to 0, gov/reg preserved.
         assert _authz(db_path, "internal_0") == (0, 1, 1)
         # internal_2: worker on, gov/reg off.
         assert _authz(db_path, "internal_2") == (1, 0, 0)
+        # Approval grants (BL-079 AP-2): internal_0 read-only, internal_2 neither.
+        assert _approvals(db_path, "internal_0") == (1, 0)
+        assert _approvals(db_path, "internal_2") == (0, 0)
 
     def test_missing_required_client_is_fatal(self, store, tooling):
         manifest = {
@@ -182,6 +198,7 @@ class TestApplyManifest:
                 "internal_0": {
                     "required": True, "worker": False,
                     "governance": False, "registry": False,
+                    "read_auto_approve": True, "write_auto_approve": False,
                 },
             },
         }

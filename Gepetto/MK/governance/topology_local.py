@@ -81,12 +81,19 @@ class TopologyBinding:
 
 @dataclass(frozen=True)
 class TopologyClient:
-    """One active client declared in the topology file."""
+    """One active client declared in the topology file.
+
+    ``visible_in_ui`` is the declared Governance-tab surfacing value (BL-079
+    AP-2): reconstructed verbatim by apply. Absent in a file entry -> ``True``
+    (the column default; a normal declared client is visible). ``internal_0``
+    must declare it explicitly ``false`` -- bootstrap admin is active-but-hidden.
+    """
 
     client_id: str
     client_kind: str
     workspace_root: Optional[str]
     bindings: tuple[TopologyBinding, ...]
+    visible_in_ui: bool = True
 
 
 @dataclass(frozen=True)
@@ -200,6 +207,14 @@ def _parse_client(raw: object, *, source_path: Path, index: int) -> TopologyClie
             f"{where}.workspace_root must be a string or null"
         )
 
+    # Absent -> True (column default). bool is an int subclass, so reject ints
+    # explicitly; only a real JSON boolean is admissible.
+    visible_in_ui = raw.get("visible_in_ui", True)
+    if not isinstance(visible_in_ui, bool):
+        raise TopologyFileError(
+            f"{where}.visible_in_ui must be a boolean"
+        )
+
     raw_bindings = raw.get("bindings")
     if not isinstance(raw_bindings, list):
         raise TopologyFileError(f"{where}.bindings must be a list")
@@ -213,6 +228,7 @@ def _parse_client(raw: object, *, source_path: Path, index: int) -> TopologyClie
         client_kind=client_kind,
         workspace_root=workspace_root,
         bindings=bindings,
+        visible_in_ui=visible_in_ui,
     )
 
 

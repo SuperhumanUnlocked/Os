@@ -426,6 +426,10 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
         f"workspace_root set: "
         f"{', '.join(report.workspace_roots_set) or '(none)'}"
     )
+    print(
+        f"visibility set: "
+        f"{', '.join(report.visibility_set) or '(none)'}"
+    )
     for w in report.authz_warnings:
         print(f"authz warning: {w}")
     if not report.internal_2_present:

@@ -5,13 +5,25 @@
       "required": true,
       "worker": false,
       "governance": true,
-      "registry": true
+      "registry": true,
+      "read_auto_approve": true,
+      "write_auto_approve": false
     },
     "internal_2": {
       "required": false,
       "worker": true,
       "governance": false,
-      "registry": false
+      "registry": false,
+      "read_auto_approve": false,
+      "write_auto_approve": false
+    },
+    "external_2": {
+      "required": false,
+      "worker": false,
+      "governance": false,
+      "registry": false,
+      "read_auto_approve": true,
+      "write_auto_approve": false
     }
   }
 }

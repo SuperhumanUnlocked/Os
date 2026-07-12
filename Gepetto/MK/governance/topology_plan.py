@@ -54,7 +54,7 @@ from typing import Optional
 from .authz_manifest import (
     _BOOTSTRAP_CLIENT,
     _BOOTSTRAP_PROTECTED,
-    _ROLE_TO_COLUMN,
+    _GRANT_TO_COLUMN,
 )
 from .identity import BindingKind, BindingSpec, LifecycleStatus
 from .topology_local import ClientTopology, TopologyClient
@@ -63,18 +63,20 @@ from .topology_local import ClientTopology, TopologyClient
 @dataclass(frozen=True)
 class ClientProvision:
     """The governance.db row effects apply writes for one topology client:
-    identity (client_id + kind) and the active binding set, plus the
-    workspace_root value -- ``None`` meaning "no workspace_root write" (E7:
-    leave the runtime SoT untouched). ``client_kind`` is the raw declared string
-    (execute converts to ``ClientKind`` only on the create path, matching apply:
-    a replace never re-evaluates kind). Whether execute creates or replaces is a
-    runtime existence decision; the written identity/bindings are the same either
-    way."""
+    identity (client_id + kind), the active binding set, the workspace_root value
+    (``None`` meaning "no workspace_root write" -- E7: leave the runtime SoT
+    untouched), and the declared ``visible_in_ui`` (reconstructed verbatim, except
+    the bootstrap slot whose visibility is seed-owned and set_visible-refused).
+    ``client_kind`` is the raw declared string (execute converts to ``ClientKind``
+    only on the create path, matching apply: a replace never re-evaluates kind).
+    Whether execute creates or replaces is a runtime existence decision; the
+    written identity/bindings are the same either way."""
 
     client_id: str
     client_kind: str
     bindings: tuple[BindingSpec, ...]
     workspace_root: Optional[str]
+    visible_in_ui: bool
 
 
 @dataclass(frozen=True)
@@ -123,11 +125,11 @@ def _grant_intents(authz_manifest: dict) -> tuple[GrantIntent, ...]:
     """
     grants: list[GrantIntent] = []
     for client_id, role in authz_manifest["roles"].items():
-        for role_key, column in _ROLE_TO_COLUMN.items():
-            value = bool(role[role_key])
+        for grant_key, column in _GRANT_TO_COLUMN.items():
+            value = bool(role[grant_key])
             if (
                 client_id == _BOOTSTRAP_CLIENT
-                and role_key in _BOOTSTRAP_PROTECTED
+                and grant_key in _BOOTSTRAP_PROTECTED
                 and not value
             ):
                 continue
@@ -150,6 +152,7 @@ def build_topology_plan(
             client_kind=c.client_kind,
             bindings=_client_bindings(c),
             workspace_root=c.workspace_root,
+            visible_in_ui=c.visible_in_ui,
         )
         for c in topology.clients
     )

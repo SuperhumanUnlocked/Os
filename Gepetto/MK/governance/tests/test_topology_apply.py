@@ -80,6 +80,14 @@ def _wsroot(db_path: Path, client_id: str):
         ).fetchone()[0]
 
 
+def _visible(db_path: Path, client_id: str) -> int:
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        return conn.execute(
+            "SELECT visible_in_ui FROM clients WHERE client_id = ?",
+            (client_id,),
+        ).fetchone()[0]
+
+
 _INTERNAL_2 = {
     "client_id": "internal_2",
     "client_kind": "internal",
@@ -171,6 +179,16 @@ class TestApplyStep:
         # internal_2 worker on, gov/reg off.
         assert _authz(db_path, "internal_0") == (0, 1, 1)
         assert _authz(db_path, "internal_2") == (1, 0, 0)
+
+    def test_present_client_path_sets_declared_visibility(self, db_path, tmp_path):
+        # external_1 exists in the fixture (created visible=1). A topology
+        # declaring visible_in_ui=false flips it via the replace path (BL-079 AP-2).
+        hidden_e1 = dict(_EXTERNAL_1, visible_in_ui=False)
+        f = _write(tmp_path / "topo.json", _topology([hidden_e1]))
+        report = load_and_apply_topology(db_path=db_path, topology_path=f)
+        assert report.replaced == ["external_1"]
+        assert "external_1" in report.visibility_set
+        assert _visible(db_path, "external_1") == 0
 
     def test_internal_2_present_assertion(self, db_path, tmp_path):
         f = _write(tmp_path / "topo.json", _topology([_INTERNAL_2]))
