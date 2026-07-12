@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.66.0  
-**Date:** 2026-07-11  
+**Version:** v0.67.0  
+**Date:** 2026-07-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
 **Last assigned BL-ID:** BL-106  
@@ -117,7 +117,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-001 | Epoptis: Observer subsystem (telemetry, audit, anomaly) | EPOPTIS | — | NEW | ARCH | XL | INSUFFICIENT | 2026-06-25 |
 | BL-014 | CORDIS rebuild (dialectical knowledge base) | CORDIS | — | RESEARCH | ARCH | XL | IDEA | 2026-03-24 |
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
-| BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-04-20 |
+| BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-07-12 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
 | BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
 | BL-078 | Governed multi-prompt set + per-channel resolution/delivery (MK/M2 → S2/S5) | MK+M2 | — | NEW | CROSS | L | IDEA | 2026-06-25 |
@@ -142,7 +142,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-028 | Research: alternative tool access for local LLMs (beyond HTTP) | EC | S1 | RESEARCH | CROSS | M | IDEA | 2026-03-24 |
 
 ### Cluster H — Documentation
 
@@ -183,16 +182,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Stub:** detail card created 2026-07-10 to carry andock notes; scope/concept still insufficient — to be developed when the BL is pulled.
 - **Andock BL-097 worker-loop slice (2026-07-10) — Transport-Registry-Merker:** When Git tools become the SECOND productive tool backend, the S5 transport question reopens: today `EC/workerbee/tool_executor.py` is bound to the S1 HTTP transport. A second backend needs either to fit the existing executor or a transport seam/registry (`transport_key`). Deliberately NOT built in BL-097 (no consumer yet — concept D12/§8, `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`); design it here against the Git service's real requirements instead of speculatively.
+- **Andock (BL-028 dissolution, 2026-07-12) — transport option space:** BL-028 (research: alternative tool access for local LLMs beyond HTTP) dissolved into this card; its option space (direct function calling, gRPC, WebSocket, shared memory, Unix sockets) is the research input for the transport-seam/registry decision above — evaluate against the Git service's real requirements when the seam is designed, not speculatively.
 - **Andock BL-097 worker-loop slice (2026-07-10) — idempotent-when-absent-Hinweis:** The write-approval poller treats `access_delete` + 404 as success (target absent = goal reached) via a hardcoded tool-name literal in `EC/workerbee/approval_polling.py`. If Git tools introduce delete-like operations with the same semantics, promote this to a catalog/capability flag (e.g. `idempotent_when_absent`) following the `write_tool_names()` promotion precedent — the second consumer is what justifies the catalog field.
-
----
-
-### BL-028 — Research: alternative tool access for local LLMs
-
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
-
-- **Topic:** Alternatives to HTTP adapter: direct function calling, gRPC, WebSocket, shared-memory, Unix sockets, API endpoints.
-- **Expected Output:** Comparison document with recommendation.
 
 ---
 
@@ -274,12 +265,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ### BL-041 — EC/Router streaming (reduced scope)
 
-**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-04-20 | `PROTECTED`
+**Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-07-12 | `PROTECTED`
 
 - **Topic:** Streaming (SSE/WebSocket) for long-running LLM responses.
 - **Motivation:** Current request/response requires full response before display. Streaming improves UX for reasoning-heavy models.
 - **Scope reduction (2026-04-20):** The original scope covered three topics — streaming, direct UI-to-EC connect, and service discovery. The latter two are now **absorbed by BL-046** (Public-Safe-Discovery via direct EC endpoints with curated DTOs). BL-041 retains only the streaming aspect, which is a transport-layer question independent of BL-046's data architecture work.
-- **Dependencies:** Related to BL-036.
+- **READY-Gate (σ-Pivot, added 2026-07-12):** pull only when an active consumer exists — the **native Gepetto UI** (cf. BL-107's hard dependency) is live, OR documented UX pain with reasoning-heavy profiles forces it earlier. The transport side (an SSE/WS endpoint) is UI-agnostic and would survive a UI swap, but the consumer side built into the interim browser Workbench would be throwaway work. Until the gate fires: park.
+- **Known concept question (recorded 2026-07-12, post BL-063):** the user-visible LLM response today flows through the BL-063 result-store model (row pending → completed, polling + slot-keyed rehydrate D9). Streaming is incompatible with that model without either a parallel delivery channel or chunk semantics in the store — this interaction is the core ARCH question, ahead of the mechanical hurdles (Caddy proxy buffering, uvicorn, S2 httpx client). Must not break BL-063's correlation/echo contract.
+- **Dependencies:** Related to BL-036. Cross-link: BL-107 (native UI — the likely σ-consumer), BL-063 concept (`workspace/BL-063_Concept_TraceContext.md`, result-store semantics).
 
 ---
 
@@ -475,7 +468,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** **BL-069 closed** (hard — contract/renderer/parity) + **BL-082 closed** (the single-path op inventory this extends). Soft coordination with **BL-062** (access model) if destination governance touches identity/topology semantics.
 - **Affected (preliminary):** `Gepetto/EC/contracts/tool_catalog.py` (new entry) + `Gepetto/MK/policies/worker_policy.yaml` (worker grant — catalog entry alone does not reach the worker), `Gepetto/EC/file_service/file_ops.py` (two-path move), `Gepetto/M2/flow/operation_router.py` (two-endpoint governance composition), both adapters (projection), DTOs, `file_service/tests`.
 - **Why IDEA:** the two-endpoint governance model + atomicity/overwrite policy are genuinely concept-level (novel shape); needs a Triangle-reviewed concept before implementation.
-- **Not in scope:** contract / renderer / bounds (BL-069); single-path command completeness (BL-082); transport alternatives (BL-028).
+- **Not in scope:** contract / renderer / bounds (BL-069); single-path command completeness (BL-082); transport alternatives (dissolved BL-028 → andocked at BL-006).
 - **BL-099 anchor (delivered 2026-07-08):** the write-family existence-precondition rule is now normative — `target_pre_hash` present ⇒ existence asserted ⇒ absence at execution = typed `integrity`/`target_gone` failure (reason prefix `target_gone:`); `pre_hash` absent ⇒ create allowed. Move-overwrite policy MUST adopt this axis (`workspace/Finished/BL-099_Target_Gone_Concept.md` §4); do not drift.
 - **Cross-link:** **BL-082** (parent — the completeness BL that deferred this); **BL-069** (contract foundation); **BL-062** (access model, if destination governance reshapes).
 
