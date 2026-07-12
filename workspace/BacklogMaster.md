@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.71.0  
+**Version:** v0.73.0  
 **Date:** 2026-07-12  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
@@ -358,7 +358,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 **Type:** `FEAT` | **Module:** `EC+MK` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-12
 
 - **IST Phase A done (2026-07-12):** read-only analysis confirmed all three BL-054 seams exist; the `plan_recovery` deferred-semantic branch is fully implemented and merely unreachable (no emitter) — the missing piece is emission, not seam construction. Drift evidence reconfirmed live and extended: BL-088 finding current (7-slot live vs 4-slot reconstruct; `internal_0.worker_authorized` seed=1/live=0), plus new finds `external_2.visible_in_ui` baseline=0/live=1 and three live-only roster rows. IST report + concept draft live as chat artifacts until Triangle-final (Concept-Master process); persist only the approved concept.
-- **Operator decisions (2026-07-12):** oracle = reconstruct (seed `internal_0` + topology + apply); orphan slots `external_3`/`internal_1`/`internal_3` deleted pre-arming (intents parked at BL-036); seed `worker_authorized` for `internal_0` corrected 1→0 (live is right — internal_0 is the admin/governance identity, worker is internal_2); `governance_baseline.json` regenerated post-cleanup (baselines are test subject, not reference).
+- **Operator decisions (2026-07-12):** oracle = reconstruct (seed `internal_0` + topology + apply); orphan slots `external_3`/`internal_1`/`internal_3` deleted pre-arming (intents parked at BL-036); seed `worker_authorized` for `internal_0` corrected 1→0 (live is right — internal_0 is the admin/governance identity, worker is internal_2); `governance_baseline.json` regenerated post-cleanup (baselines are test subject, not reference). **Post-AP-2 rulings:** read/write approvals = operational state — reconstruction revokes to 0/0 for ALL clients, no internal_0 exception (self-lockout structurally impossible: /ops hangs on bootstrap-protected gov flag), columns reclassified transient-runtime (out of projection/baseline/C3); display_name declared in topology (durable, C3-comparable); AP-3 completeness sweep over all durable-curated `clients` columns; external_1 workspace_root stays `D:\Lab`.
 - **Scope transfer in (2026-07-12, operator ruling on Triangle blocker 1):** **BL-094 Teil B moved here** as C3 prerequisite — give external_2's provisioning (workspace_root, read/write approvals, `visible_in_ui`) a reconstruction-persistent source so the reconstruct-oracle can reproduce it; retires the manual recreate recipe in master.md §3 on delivery. Couples with the `visible_in_ui` stored-vs-derived decision already parked here (BL-087 andock below) — decide both in one move. Tunnel UI/lifecycle stays at BL-094.
 - **Concept status:** **v3 FINAL** (operator GO 2026-07-12; Triangle v2 CONDITIONAL APPROVE, blockers A/B resolved per ruling — tempfile-reconstruct oracle, stored visible_in_ui in topology; delta-check waived by operator). Persisted: `workspace/BL-079_Owner-Semantic_Data-Consistency_Validation.md`. Execution running: AP-0..AP-10 per concept §6, Slice-2 boot arming gated on AP-7 operator GO.
 
