@@ -94,6 +94,7 @@ from Gepetto.M2.correlation_contract import (
     CorrelationFormat,
     validate as validate_correlation,
 )
+from Gepetto.M2 import caller_gate
 
 logging.basicConfig(
     level=logging.INFO,
@@ -329,6 +330,19 @@ def _correlation_reject(code: str, reason: str, correlation_id: str) -> JSONResp
     return JSONResponse(status_code=400, content=err.model_dump(), headers=headers)
 
 
+def _run_caller_gate(client_slot: str, request, correlation_id: str):
+    """Fail-closed caller gate on the UI rails. Returns a typed 403 JSONResponse
+    on any non-RESOLVED outcome, else None. Fires FIRST (before correlation
+    validation and before any result-store access) so gate rejects stay loud
+    and ordered (D10)."""
+    try:
+        caller_gate.resolve(client_slot, request)
+        return None
+    except caller_gate.GateError as ge:
+        err = ExecuteErrorDTO(error=ge.code, reason=ge.reason, correlation_id=correlation_id or "")
+        return JSONResponse(status_code=ge.status_code, content=err.model_dump())
+
+
 # ============================================================================
 # Pydantic Models (API contract)
 # ============================================================================
@@ -462,6 +476,12 @@ async def execute(
     """
     correlation_id = req.correlation_id  # single generation point is the UI — no mint here
     client_slot = req.client_slot  # client-asserted result-store key
+
+    # Caller gate FIRST (D10): fail-closed 403 before correlation validation and
+    # before any store access.
+    gate_reject = _run_caller_gate(client_slot, request, correlation_id)
+    if gate_reject is not None:
+        return gate_reject
 
     # Hard-reject correlation contract (D6): validate BEFORE arming the pending
     # row, so a rejected request leaves no store row behind. No mint, no repair.
@@ -680,7 +700,8 @@ async def execute(
     responses={400: {"model": ExecuteErrorDTO}},
 )
 async def execute_result_status(
-    correlation_id: str, client_slot: str = "", response: Response = None
+    correlation_id: str, client_slot: str = "", request: Request = None,
+    response: Response = None,
 ):
     """Rehydrate a captured /execute result by (client_slot, correlation_id).
 
@@ -693,6 +714,12 @@ async def execute_result_status(
     'unknown' — byte-identical, indistinguishable by design. is_expired wins over
     the stored status; a completed row carries its render subset in `result`.
     """
+    # Caller gate FIRST (D10): fail-closed 403 before correlation validation and
+    # before any store access.
+    gate_reject = _run_caller_gate(client_slot, request, correlation_id)
+    if gate_reject is not None:
+        return gate_reject
+
     fmt = validate_correlation(correlation_id)
     if fmt is CorrelationFormat.INVALID:
         return _correlation_reject(
