@@ -105,8 +105,9 @@ def apply_topology(
     (pure); this function executes them. Per declared client: create if absent
     (authz-default-denied), else replace its bindings; set workspace_root when
     the plan carries one; set the declared visibility (skipping the seed-owned
-    bootstrap slot). Then apply the authz manifest (the sole grant step, now incl.
-    auto-approval flags) -- delegated unchanged, since its missing-client
+    bootstrap slot); set the declared display_name (create passes it, replace sets
+    it only when non-null). Then apply the authz manifest (the sole grant step,
+    now incl. auto-approval flags) -- delegated unchanged, since its missing-client
     skip/fatal needs the store. Returns a report; asserts ``internal_2`` presence
     for the operator warning before the registry step.
     """
@@ -127,6 +128,7 @@ def apply_topology(
                 provision.client_id,
                 ClientKind(provision.client_kind),
                 provision.bindings,
+                display_name=provision.display_name,
                 actor=actor,
             )
             report.created.append(provision.client_id)
@@ -135,6 +137,12 @@ def apply_topology(
                 provision.client_id, provision.bindings, actor=actor
             )
             report.replaced.append(provision.client_id)
+            # display_name on the replace path only when declared (non-null) --
+            # null means "leave the current value" (create seeds it at NULL).
+            if provision.display_name is not None:
+                tooling.set_display_name(
+                    provision.client_id, provision.display_name, actor=actor
+                )
 
         # workspace_root only when provisioned (non-null) -- null = leave the
         # runtime SoT untouched (E7), which also keeps re-runs drift-free.

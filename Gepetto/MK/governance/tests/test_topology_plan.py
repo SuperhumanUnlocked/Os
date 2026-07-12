@@ -55,18 +55,20 @@ from Gepetto.MK.governance.topology_plan import (
 
 # Fixture exercising every apply write-path: create-missing (internal_4);
 # workspace_root non-null (internal_2, internal_4) AND null (externals); the
-# manifest grant step incl. approvals (internal_0 protected, internal_2 worker,
-# external_2 read-approve); and all three visibility inputs -- declared true
-# (external_1), declared false on a CREATED client (external_2), and absent =>
-# default true (internal_2, internal_4). internal_0 is seeded, not in-topology.
+# manifest grant step (worker internal_2-only; approvals revoked 0/0 for all --
+# AP-3 posture); all three visibility inputs -- declared true (external_1),
+# declared false on a CREATED client (external_2), absent => default true
+# (internal_2, internal_4); and display_name declared (Spark/Claude/Node4) vs
+# absent => no write / column NULL (external_2). internal_0 is seeded, not in-topology.
 _TOPOLOGY_CLIENTS = [
     {"client_id": "internal_2", "client_kind": "internal", "workspace_root": "D:\\Lab",
+     "display_name": "Spark",
      "bindings": [
          {"binding_kind": "ip_allowlist", "binding_value": "127.0.0.1", "status": "active"},
          {"binding_kind": "ip_allowlist", "binding_value": "192.168.50.197", "status": "active"},
      ]},
     {"client_id": "external_1", "client_kind": "external", "workspace_root": None,
-     "visible_in_ui": True,
+     "visible_in_ui": True, "display_name": "Claude",
      "bindings": [
          {"binding_kind": "process_anchor", "binding_value": "anchor-external-1", "status": "active"},
      ]},
@@ -76,6 +78,7 @@ _TOPOLOGY_CLIENTS = [
          {"binding_kind": "process_anchor", "binding_value": "anchor-external-2", "status": "active"},
      ]},
     {"client_id": "internal_4", "client_kind": "internal", "workspace_root": "D:\\W4",
+     "display_name": "Node4",
      "bindings": [
          {"binding_kind": "ip_allowlist", "binding_value": "10.0.0.4", "status": "active"},
      ]},
@@ -83,27 +86,27 @@ _TOPOLOGY_CLIENTS = [
 
 # GOLDEN: full governance.db state the production chain (migrate -> seed(internal_0)
 # -> apply real topology+manifest) produces on the fixture above. REGENERATED
-# 2026-07-12 via the pre-capture procedure after AP-2 added approval grants +
-# topology visibility -- captured, never hand-edited. This is the equivalence
-# oracle: the real apply must reproduce it byte-for-byte.
+# 2026-07-12 via the pre-capture procedure after AP-3 (seed worker 1->0, approvals
+# revoked 0/0 for all, display_name into topology) -- captured, never hand-edited.
+# This is the equivalence oracle: the real apply must reproduce it byte-for-byte.
 _GOLDEN_CLIENTS = {
-    "external_1": {"client_kind": "external", "client_type": "external",
+    "external_1": {"display_name": "Claude", "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 1},
-    "external_2": {"client_kind": "external", "client_type": "external",
+    "external_2": {"display_name": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
-                   "read_auto_approve": 1, "write_auto_approve": 0,
+                   "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 0},
-    "internal_0": {"client_kind": "internal", "client_type": "internal",
+    "internal_0": {"display_name": "Gepetto_UI", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 1, "registry_authorized": 1,
-                   "read_auto_approve": 1, "write_auto_approve": 0,
+                   "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 0},
-    "internal_2": {"client_kind": "internal", "client_type": "internal",
+    "internal_2": {"display_name": "Spark", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 1, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": "D:\\Lab", "visible_in_ui": 1},
-    "internal_4": {"client_kind": "internal", "client_type": "internal",
+    "internal_4": {"display_name": "Node4", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": "D:\\W4", "visible_in_ui": 1},
@@ -128,9 +131,10 @@ def _dump_state(db_path: Path):
         conn.row_factory = sqlite3.Row
         clients = {}
         for r in conn.execute(
-            "SELECT client_id, client_kind, client_type, worker_authorized, "
-            "governance_authorized, registry_authorized, read_auto_approve, "
-            "write_auto_approve, workspace_root, visible_in_ui FROM clients"
+            "SELECT client_id, display_name, client_kind, client_type, "
+            "worker_authorized, governance_authorized, registry_authorized, "
+            "read_auto_approve, write_auto_approve, workspace_root, visible_in_ui "
+            "FROM clients"
         ):
             d = dict(r)
             clients[d.pop("client_id")] = d
@@ -156,6 +160,7 @@ def _make_topology() -> ClientTopology:
                 for b in c["bindings"]
             ),
             visible_in_ui=c.get("visible_in_ui", True),
+            display_name=c.get("display_name", None),
         )
         for c in _TOPOLOGY_CLIENTS
     )
@@ -195,7 +200,8 @@ class TestPlannerCoverage:
         # must grow with it (or apply and plan diverge). Approvals are NOT here --
         # they are per-client grants carried in plan.grants, not per-provision.
         assert {f.name for f in fields(ClientProvision)} == {
-            "client_id", "client_kind", "bindings", "workspace_root", "visible_in_ui",
+            "client_id", "client_kind", "bindings", "workspace_root",
+            "visible_in_ui", "display_name",
         }
 
     def test_provisions_mirror_topology_per_client(self):
@@ -208,6 +214,8 @@ class TestPlannerCoverage:
         assert by_id["external_1"].visible_in_ui is True         # declared true
         assert by_id["external_2"].visible_in_ui is False        # declared false
         assert by_id["internal_2"].visible_in_ui is True         # absent -> default true
+        assert by_id["internal_2"].display_name == "Spark"       # declared
+        assert by_id["external_2"].display_name is None          # absent -> no write
         assert by_id["internal_2"].bindings == (
             BindingSpec(BindingKind("ip_allowlist"), "127.0.0.1", LifecycleStatus("active")),
             BindingSpec(BindingKind("ip_allowlist"), "192.168.50.197", LifecycleStatus("active")),
@@ -221,7 +229,7 @@ class TestPlannerCoverage:
             GrantIntent("internal_0", "worker_authorized", False),
             GrantIntent("internal_0", "governance_authorized", True),
             GrantIntent("internal_0", "registry_authorized", True),
-            GrantIntent("internal_0", "read_auto_approve", True),
+            GrantIntent("internal_0", "read_auto_approve", False),
             GrantIntent("internal_0", "write_auto_approve", False),
             GrantIntent("internal_2", "worker_authorized", True),
             GrantIntent("internal_2", "governance_authorized", False),
@@ -231,7 +239,7 @@ class TestPlannerCoverage:
             GrantIntent("external_2", "worker_authorized", False),
             GrantIntent("external_2", "governance_authorized", False),
             GrantIntent("external_2", "registry_authorized", False),
-            GrantIntent("external_2", "read_auto_approve", True),
+            GrantIntent("external_2", "read_auto_approve", False),
             GrantIntent("external_2", "write_auto_approve", False),
         }
         for cid in ("internal_0", "internal_2", "external_2"):
@@ -355,8 +363,9 @@ class TestReconstructionOracle:
             assert client is not None, f"{prov.client_id} missing from oracle"
             # visibility: reconstructed verbatim except the seed-owned bootstrap.
             assert client.visible_in_ui is prov.visible_in_ui
-        # a manifest approval grant is reflected in the scratch DB
-        assert store.get_client("external_2").read_auto_approve is True
+        # manifest grants reflected in the scratch DB: approvals revoked (AP-3
+        # posture), gov retained for the bootstrap admin.
+        assert store.get_client("external_2").read_auto_approve is False
         assert store.get_client("internal_0").governance_authorized is True
 
     def test_oracle_writes_only_under_workdir(self, tmp_path):

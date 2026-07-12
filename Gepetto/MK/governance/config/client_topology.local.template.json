@@ -6,6 +6,7 @@
       "client_kind": "internal",
       "workspace_root": null,
       "visible_in_ui": false,
+      "display_name": null,
       "bindings": [
         { "binding_kind": "ip_allowlist", "binding_value": "127.0.0.1", "status": "active" }
       ]

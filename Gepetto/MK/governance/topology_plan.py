@@ -65,9 +65,11 @@ class ClientProvision:
     """The governance.db row effects apply writes for one topology client:
     identity (client_id + kind), the active binding set, the workspace_root value
     (``None`` meaning "no workspace_root write" -- E7: leave the runtime SoT
-    untouched), and the declared ``visible_in_ui`` (reconstructed verbatim, except
-    the bootstrap slot whose visibility is seed-owned and set_visible-refused).
-    ``client_kind`` is the raw declared string (execute converts to ``ClientKind``
+    untouched), the declared ``visible_in_ui`` (reconstructed verbatim, except the
+    bootstrap slot whose visibility is seed-owned and set_visible-refused), and the
+    declared ``display_name`` (``None`` meaning "no display_name write" -- the
+    column default / seed value stands). ``client_kind`` is the raw declared
+    string (execute converts to ``ClientKind``
     only on the create path, matching apply: a replace never re-evaluates kind).
     Whether execute creates or replaces is a runtime existence decision; the
     written identity/bindings are the same either way."""
@@ -77,6 +79,7 @@ class ClientProvision:
     bindings: tuple[BindingSpec, ...]
     workspace_root: Optional[str]
     visible_in_ui: bool
+    display_name: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -153,6 +156,7 @@ def build_topology_plan(
             bindings=_client_bindings(c),
             workspace_root=c.workspace_root,
             visible_in_ui=c.visible_in_ui,
+            display_name=c.display_name,
         )
         for c in topology.clients
     )

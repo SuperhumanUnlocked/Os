@@ -61,7 +61,7 @@ classification_manifest:
     - table: clients
       table_class: durable-curated
       columns:
-        # --- seedable-public (14): client config + permission matrix --------
+        # --- seedable-public (12): client config + permission matrix --------
         # No secrets. The authz/limit matrix is the canonical client setup a
         # restore is meant to reinstate.
         - { column: client_id,             column_class: seedable-public }
@@ -71,8 +71,6 @@ classification_manifest:
         - { column: visible_in_ui,         column_class: seedable-public }
         - { column: max_lines,             column_class: seedable-public }
         - { column: max_bytes,             column_class: seedable-public }
-        - { column: read_auto_approve,     column_class: seedable-public }
-        - { column: write_auto_approve,    column_class: seedable-public }
         - { column: worker_authorized,     column_class: seedable-public }
         - { column: governance_authorized, column_class: seedable-public }
         - { column: registry_authorized,   column_class: seedable-public }
@@ -80,7 +78,13 @@ classification_manifest:
         - { column: description,           column_class: seedable-public }
         # --- seedable-local (1): per-client machine-specific path -----------
         - { column: workspace_root,        column_class: seedable-local }
-        # --- runtime-never-seed (3): mutable write-internal audit triple ----
+        # --- runtime-never-seed (5): audit triple + auto-approval flags -----
+        # read/write_auto_approve are operational state (BL-079 Addendum
+        # revocation posture): reconstruction revokes them to 0/0 for all
+        # clients, so they are NOT durable-curated -- out of the baseline
+        # projection and out of C3 drift comparison, like the audit triple.
+        - { column: read_auto_approve,     column_class: runtime-never-seed }
+        - { column: write_auto_approve,    column_class: runtime-never-seed }
         - { column: created_at,            column_class: runtime-never-seed }
         - { column: updated_at,            column_class: runtime-never-seed }
         - { column: updated_by,            column_class: runtime-never-seed }

@@ -231,3 +231,35 @@ class TestVisibilityField:
         assert topo.template_only is True
         i0 = next(c for c in topo.clients if c.client_id == "internal_0")
         assert i0.visible_in_ui is False
+
+
+class TestDisplayNameField:
+    """display_name parsing (BL-079 AP-3)."""
+
+    def _one(self, tmp_path, **overrides):
+        client = {"client_id": "internal_2", "client_kind": "internal",
+                  "workspace_root": None,
+                  "bindings": [{"binding_kind": "ip_allowlist",
+                                "binding_value": "127.0.0.1", "status": "active"}]}
+        client.update(overrides)
+        topo = load_client_topology(
+            _write(tmp_path / "t.json", {"version": 1, "clients": [client]})
+        )
+        return topo.clients[0]
+
+    def test_absent_defaults_to_none(self, tmp_path):
+        assert self._one(tmp_path).display_name is None
+
+    def test_explicit_null_is_none(self, tmp_path):
+        assert self._one(tmp_path, display_name=None).display_name is None
+
+    def test_declared_string_preserved(self, tmp_path):
+        assert self._one(tmp_path, display_name="Spark").display_name == "Spark"
+
+    def test_empty_string_rejected(self, tmp_path):
+        with pytest.raises(TopologyFileError, match="display_name must be"):
+            self._one(tmp_path, display_name="")
+
+    def test_non_string_rejected(self, tmp_path):
+        with pytest.raises(TopologyFileError, match="display_name must be"):
+            self._one(tmp_path, display_name=123)

@@ -6,7 +6,7 @@
       "worker": false,
       "governance": true,
       "registry": true,
-      "read_auto_approve": true,
+      "read_auto_approve": false,
       "write_auto_approve": false
     },
     "internal_2": {
@@ -22,7 +22,7 @@
       "worker": false,
       "governance": false,
       "registry": false,
-      "read_auto_approve": true,
+      "read_auto_approve": false,
       "write_auto_approve": false
     }
   }

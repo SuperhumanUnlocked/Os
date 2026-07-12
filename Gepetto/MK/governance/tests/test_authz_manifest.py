@@ -157,8 +157,9 @@ class TestApplyManifest:
         assert _authz(db_path, "internal_0") == (0, 1, 1)
         # internal_2: worker on, gov/reg off.
         assert _authz(db_path, "internal_2") == (1, 0, 0)
-        # Approval grants (BL-079 AP-2): internal_0 read-only, internal_2 neither.
-        assert _approvals(db_path, "internal_0") == (1, 0)
+        # Revocation posture (BL-079 AP-3): reconstruction revokes approvals to
+        # 0/0 for ALL clients, no exception -- rights are re-grantable via the UI.
+        assert _approvals(db_path, "internal_0") == (0, 0)
         assert _approvals(db_path, "internal_2") == (0, 0)
 
     def test_missing_required_client_is_fatal(self, store, tooling):

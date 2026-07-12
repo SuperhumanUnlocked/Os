@@ -7,9 +7,10 @@
 -- apply-topology path, not from this portable seed.
 --
 -- internal_0 carries governance_authorized=1, registry_authorized=1,
--- worker_authorized=1, display_name 'Gepetto_UI', and visible_in_ui=0
--- (bootstrap admin is hidden from the client roster UI). visible_in_ui=0
--- is pinned explicitly here, never left to the column default.
+-- worker_authorized=0 (BL-079: admin interface, not a worker target -- worker is
+-- internal_2), display_name 'Gepetto_UI', and visible_in_ui=0 (bootstrap admin is
+-- hidden from the client roster UI). visible_in_ui=0 is pinned explicitly here,
+-- never left to the column default.
 --
 -- workspace_root (seedable-local) and client_bindings (deployment-local
 -- IPs/anchors) are NOT seeded here -- they are machine-specific and are
@@ -23,4 +24,4 @@ INSERT INTO clients (
     worker_authorized, governance_authorized, registry_authorized,
     status, description, created_at, updated_at, updated_by
 ) VALUES
-    ('internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, 1, 1, 1, 'active', NULL, datetime('now'), datetime('now'), 'seed');
+    ('internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, 0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), 'seed');
