@@ -14,17 +14,19 @@
 #   Pins the BL-103 AP-1 contract: /execute accepts a UUIDv4 correlation_id in
 #   the request body (str field, no 422), echoes it back unchanged in the
 #   response DTO (no re-mint, no reformat), and — when the body id is absent —
-#   the handler's or-mint still produces a corr-<12hex>. Chat (ollama) rail:
-#   cheapest harness (no store / no decide_route).
+#   hard-rejects with 400 CORRELATION_REQUIRED (the or-mint was removed at
+#   BL-063 AP-3). Chat (ollama) rail: cheapest harness (no store / no decide_route).
 # DocID: "bl103-ap1-test-correlation-body-001"
 # Visibility: "Visible"
 # ---
 
 """A body correlation_id is the shared UI/server key, echoed as-is."""
 
-import re
+import json
 import uuid
 from unittest.mock import patch
+
+from fastapi.responses import JSONResponse
 
 from Gepetto.M2 import service
 from Gepetto.M2.dtos.ui.execute import ExecuteChatResultDTO
@@ -53,8 +55,9 @@ async def test_execute_body_correlation_id_echoed_unchanged():
     assert result.correlation_id == sent  # no re-mint, no reformat
 
 
-async def test_execute_mints_when_body_correlation_id_absent():
-    """No body id -> handler still mints corr-<12hex> (the or-mint at service.py:361)."""
+async def test_execute_rejects_when_body_correlation_id_absent():
+    """No body id -> 400 CORRELATION_REQUIRED. The or-mint was removed (D6): a
+    missing correlation is a hard reject, never a silent server-side mint."""
     service.app.state.s2_base_url = "http://fake-s2:8000"
 
     req = ExecuteRequest(message="hi", runtime="ollama", model_id="qwen2.5:32b")
@@ -63,5 +66,6 @@ async def test_execute_mints_when_body_correlation_id_absent():
     with patch.object(service, "forward_to_s2_ollama", _fake_ollama):
         result = await execute(req)
 
-    assert isinstance(result, ExecuteChatResultDTO)
-    assert re.fullmatch(r"corr-[0-9a-f]{12}", result.correlation_id)
+    assert isinstance(result, JSONResponse)
+    assert result.status_code == 400
+    assert json.loads(result.body)["error"] == "CORRELATION_REQUIRED"

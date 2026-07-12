@@ -56,6 +56,9 @@ from Gepetto.M2.flow.execution_router import (
 )
 from Gepetto.M2.service import app
 
+# Canonical UUIDv4 for /execute bodies (the contract now hard-rejects non-canonical).
+CANON = "11111111-1111-4111-8111-111111111111"
+
 
 # ============================================================================
 # Test Data
@@ -258,7 +261,7 @@ class TestExecuteEndpoint:
         )
         mock_fwd.return_value = {"termination": "final_answer", "final_answer": "done"}
 
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 200
         assert resp.json()["termination"] == "final_answer"
 
@@ -277,7 +280,7 @@ class TestExecuteEndpoint:
             "termination": "final_answer", "final_answer": "file contents here",
             "error": None, "correlation_id": "c", "model_id": "nvidia/Qwen3-8B-NVFP4",
         }
-        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 200
         body = resp.json()
         assert body["kind"] == "worker"
@@ -298,7 +301,7 @@ class TestExecuteEndpoint:
             "termination": "max_turns", "final_answer": None,
             "error": "hit max turns", "correlation_id": "c",
         }
-        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        resp = client.post("/execute", json={"message": "read a file", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 200
         body = resp.json()
         assert body["kind"] == "worker"
@@ -311,7 +314,7 @@ class TestExecuteEndpoint:
         mock_decide.return_value = RoutingDecision(target="s2", reason="chat-only", bundle=None)
         mock_fwd.return_value = {"content": "Hello from S2", "model": "test", "tokens": {}}
 
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 200
 
     @patch("Gepetto.M2.service.decide_route")
@@ -319,12 +322,12 @@ class TestExecuteEndpoint:
         mock_decide.return_value = RoutingDecision(
             target="error", reason="worker_unavailable: S5 service not reachable", bundle=None
         )
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4", "correlation_id": CANON})
         assert resp.status_code == 503
 
     def test_unknown_model_returns_404(self, client):
         """Unknown model_id → 404 model_not_found."""
-        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/WRONG-MODEL"})
+        resp = client.post("/execute", json={"message": "test", "runtime": "vllm", "model_id": "nvidia/WRONG-MODEL", "correlation_id": CANON})
         assert resp.status_code == 404
         assert resp.json()["error"] == "model_not_found"
 
@@ -343,6 +346,7 @@ class TestExecuteEndpoint:
             "runtime": "vllm",
             "model_id": "nvidia/Qwen3-8B-NVFP4",
             "max_tokens": 99999,
+            "correlation_id": CANON,
         })
         assert resp.status_code == 200
         call_kwargs = mock_fwd.call_args
@@ -364,6 +368,7 @@ class TestExecuteEndpoint:
             "runtime": "vllm",
             "model_id": "nvidia/Qwen3-8B-NVFP4",
             "max_tokens": 8192,
+            "correlation_id": CANON,
         })
         assert resp.status_code == 200
         call_kwargs = mock_fwd.call_args
@@ -395,7 +400,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
-            "correlation_id": "corr-test",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 504
         body = resp.json()
@@ -403,7 +408,7 @@ class TestExecuteTransportErrors:
         assert body["error"] == "s5_timeout"
         assert body["reason"] == "S5 /run timed out"
         # S5 forward dict has no correlation_id -> handler value is injected
-        assert body["correlation_id"] == "corr-test"
+        assert body["correlation_id"] == CANON
 
     @patch("Gepetto.M2.service.forward_to_s5")
     @patch("Gepetto.M2.service.decide_route")
@@ -414,6 +419,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 502
         assert resp.json()["error"] == "s5_unreachable"
@@ -427,6 +433,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 502
         assert resp.json()["kind"] == "error"
@@ -440,6 +447,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 504
         body = resp.json()
@@ -457,6 +465,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "vllm", "model_id": "nvidia/Qwen3-8B-NVFP4",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 502
         assert resp.json()["error"] == "s2_unreachable"
@@ -468,6 +477,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 504
         body = resp.json()
@@ -481,6 +491,7 @@ class TestExecuteTransportErrors:
         }
         resp = client.post("/execute", json={
             "message": "t", "runtime": "ollama", "model_id": "qwen2.5:32b",
+            "correlation_id": CANON,
         })
         assert resp.status_code == 502
         assert resp.json()["error"] == "s2_ollama_unreachable"

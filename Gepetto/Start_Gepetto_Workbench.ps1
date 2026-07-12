@@ -122,6 +122,7 @@ $env:GEPETTO_ACCESS_PORT      = $AccessPort
 $env:GEPETTO_ROUTER_HOST      = $RouterHost
 $env:GEPETTO_ROUTER_PORT      = $RouterPort
 $env:GEPETTO_CADDY_PORT       = $CaddyPort
+$env:GEPETTO_CADDY_HOST       = $CaddyHost
 $env:GEPETTO_M2_HOST          = $M2Host
 $env:GEPETTO_M2_PORT          = $M2Port
 $env:GEPETTO_WORKERBEE_HOST   = $WBHost

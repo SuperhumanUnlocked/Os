@@ -50,6 +50,7 @@ let bound slots inherit the default or override per-slot via
 SlotActivation(workspace_root=...).
 """
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -697,8 +698,9 @@ class TestCrossClientIsolation:
 class TestEndpointsHttpContract:
     """End-to-end HTTP behaviour for the two new endpoints + GET shape."""
 
-    def test_put_200_with_correlation_id(self, tmp_path):
-        """PUT with X-Correlation-Id → 200, status=success, result.status=ok."""
+    def test_put_200_audit_fed_from_server_minted_request_id(self, tmp_path):
+        """PUT → 200; the audit correlation is fed from the adapter's
+        server-minted X-Request-ID (http_<8hex>), no client value honored."""
         workspace = _make_workspace(tmp_path)
         client, _ = _make_app(
             tmp_path,
@@ -712,7 +714,6 @@ class TestEndpointsHttpContract:
             json={"workspace_root": str(new_root)},
             headers={
                 "X-Access-Client-Id": "internal_0",
-                "X-Correlation-Id": "corr-test-123",
             },
         )
         assert resp.status_code == 200, resp.text
@@ -720,7 +721,10 @@ class TestEndpointsHttpContract:
         assert body["status"] == "success"
         assert body["slot_id"] == "external_1"
         assert body["result"]["status"] == "ok"
-        assert body["result"]["correlation_id"] == "corr-test-123"
+        # Audit value == the echoed server-minted per-request marker.
+        req_id = resp.headers.get("x-request-id", "")
+        assert re.fullmatch(r"http_[0-9a-f]{8}", req_id)
+        assert body["result"]["correlation_id"] == req_id
 
     def test_post_preview_200(self, tmp_path):
         """POST preview → 200 with full DTO shape."""

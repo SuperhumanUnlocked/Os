@@ -60,6 +60,11 @@ import httpx
 
 from Gepetto.EC.registry.models import RuntimeInstance
 
+from ..correlation_contract import (
+    CorrelationContractError,
+    CorrelationFormat,
+    validate as validate_correlation,
+)
 from ..policy.governance_bundle import assemble_governance_bundle
 
 logger = logging.getLogger(__name__)
@@ -254,10 +259,28 @@ def normalize_s2_response(
       Ollama: {content, model, tokens}
 
     Returns unified schema for UI consumption.
-    Error responses (containing 'error' key) are passed through unchanged.
+    Error responses (containing 'error' key) are passed through, stamped with the
+    dispatched correlation (the original stays authoritative — no silent repair).
     """
+    # Internal boundary (D4/D6): the dispatched correlation must be present and
+    # canonical. A breach is visible, never repaired — it propagates to the
+    # execute() exception wrapper and lands in the result row as an error.
+    if validate_correlation(correlation_id) is not CorrelationFormat.CANONICAL:
+        raise CorrelationContractError(
+            f"dispatched correlation_id is not canonical: {correlation_id!r}"
+        )
+
+    # A downstream response echoing a different correlation is an internal
+    # contract failure: log under the original, never let it overwrite.
+    downstream = raw.get("correlation_id")
+    if downstream is not None and downstream != correlation_id:
+        logger.error(
+            "downstream correlation mismatch: dispatched=%s response=%s",
+            correlation_id, downstream,
+        )
+
     if "error" in raw:
-        raw.setdefault("correlation_id", correlation_id)
+        raw["correlation_id"] = correlation_id
         return raw
 
     normalized = {

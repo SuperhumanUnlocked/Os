@@ -37,7 +37,6 @@ Rules:
 from __future__ import annotations
 
 import time
-import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -382,11 +381,10 @@ class WorkerTaskRequest:
     bootstrap: BootstrapSlots = field(default_factory=BootstrapSlots)
 
     def __post_init__(self):
+        # Correlation is required — no server-side mint. A missing id at the S5
+        # boundary is a contract breach the caller must surface, not repair.
         if not self.correlation_id:
-            object.__setattr__(
-                self, "correlation_id",
-                f"corr-{uuid.uuid4().hex[:12]}"
-            )
+            raise ValueError("WorkerTaskRequest requires a non-empty correlation_id")
 
 
 # ============================================================================

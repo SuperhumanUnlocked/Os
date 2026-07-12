@@ -83,6 +83,8 @@ class M2Client extends GepettoApiClient {
 
     if (response.status === 503) {
       const data = await response.json().catch(() => ({}));
+      const echoed = response.headers.get('X-Correlation-Id');
+      console.warn(`[M2Client] /execute 503 (corr=${echoed || correlationId})`, data);
       const error = new Error(data.reason || 'M2 service unavailable');
       error.status = 503;
       error.detail = data;
@@ -90,7 +92,14 @@ class M2Client extends GepettoApiClient {
     }
 
     if (!response.ok) {
+      // Typed contract 400s (CORRELATION_REQUIRED/INVALID/MISMATCH) and every
+      // other error surface here: message + status + detail for the caller's
+      // error display. The echoed correlation is logged for manual log-join.
       const data = await response.json().catch(() => ({}));
+      const echoed = response.headers.get('X-Correlation-Id');
+      console.warn(
+        `[M2Client] /execute failed status=${response.status} (corr=${echoed || correlationId})`, data,
+      );
       const error = new Error(data.reason || data.error || 'Execution failed');
       error.status = response.status;
       error.detail = data;
@@ -98,6 +107,20 @@ class M2Client extends GepettoApiClient {
     }
 
     return await response.json();
+  }
+
+  // Single generation point for the authoritative /execute BODY correlation id
+  // (canonical lowercase UUIDv4). crypto.randomUUID() is lowercase; the fallback
+  // fixes the version nibble to 4 and variant to 8/9/a/b, also lowercase.
+  _generateCorrelationId() {
+    if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+      return crypto.randomUUID();
+    }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+      const r = Math.random() * 16 | 0;
+      const v = c === 'x' ? r : (r & 0x3 | 0x8);
+      return v.toString(16);
+    });
   }
 
   /**
@@ -114,8 +137,15 @@ class M2Client extends GepettoApiClient {
       'GET', `/ui/execute/result/${encodeURIComponent(correlationId)}${qs}`,
     );
     if (!response.ok) {
+      // Poll-path typed 400 (CORRELATION_INVALID) is surfaced via detail; the
+      // echoed correlation is logged alongside the failure for log-join.
+      const echoed = response.headers.get('X-Correlation-Id');
+      console.warn(
+        `[M2Client] poll failed status=${response.status} (corr=${echoed || correlationId})`,
+      );
       const error = new Error(`Rehydrate failed (HTTP ${response.status})`);
       error.status = response.status;
+      error.detail = await response.json().catch(() => ({}));
       throw error;
     }
     return await response.json();

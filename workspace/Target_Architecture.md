@@ -474,12 +474,14 @@ E³ never challenges knowledge truth. CORDIS never challenges process efficiency
 
 | Rule | Description |
 |------|-------------|
-| 1 | First component generates `correlation_id` |
+| 1 | First component generates `correlation_id`. **Implemented (BL-063, 2026-07-12):** the initiating UI operation generates once — canonical lowercase 36-char UUIDv4; no downstream component mints, repairs, or replaces (hard-reject on missing/invalid, typed errors). |
 | 2 | Every Epoptis event carries same ID |
 | 3 | MK decisions include triggering `correlation_ids` |
 | 4 | E³ execution inherits and extends IDs |
 | 5 | Merged traces → `correlation_set` |
 | 6 | Missing IDs → Epoptis synthesizes, flags `corr_source = "synthetic"` |
+| 7 | **Scope discipline (BL-063):** `correlation_id` names exactly one technical execution request — never a conversation, turn, message, packet, agent-run, HTTP-request, or tool-call identity. Future provenance layers (conversation/turn/message/packet/agent-run/assembly, execution-tree parentage) arrive as additional roles with their own owners, named by their first consumer — never as overloads of `correlation_id`. Sub-request tool-call scope is `trace_ref`. |
+| 8 | **Transport (BL-063):** on hops with a typed body contract the body field `correlation_id` is the sole authoritative request carrier; `X-Correlation-Id` appears only as response echo and as transport on body-less hops; a second inbound source must be exactly equal or the request is rejected. Per-HTTP-request markers use `X-Request-ID` (`http_<8hex>`), a distinct concept. |
 
 ---
 
