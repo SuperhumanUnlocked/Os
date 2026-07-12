@@ -1,0 +1,156 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "MK Governance Topology Planner"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.MK.Governance.TopologyPlan"
+# FilePath: "Gepetto/MK/governance/topology_plan.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Draft"
+# Status: "Active"
+# Summary: >
+#   Pure planner extracted from apply_topology (BL-079 AP-1): projects a parsed
+#   ClientTopology + authz manifest into a TopologyPlan -- the full governance.db
+#   row effects apply writes, and nothing else. No I/O, no store, no side effects.
+#   The one executable topology truth shared by apply and the reconstruction
+#   oracle; create-vs-replace and the missing-client authz reconciliation are
+#   runtime existence decisions that stay in execute.
+# DocID: "bca6510a1a0000000000000000000000"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.MK.Governance.AuthzManifest"
+#   - "Gepetto.MK.Governance.Identity"
+#   - "Gepetto.MK.Governance.TopologyLocal"
+# DependsOn: []
+# ---
+
+"""Pure topology planner.
+
+``build_topology_plan(topology, authz_manifest) -> TopologyPlan`` describes every
+governance.db row effect ``apply_topology`` produces: per-client provision rows
+(identity + active bindings + workspace_root) and the authz grant column-writes.
+DB rows ONLY -- filesystem effects (workspace dir creation) are not modelled;
+they stay in execute (concept ruling). ``visible_in_ui`` is not yet planned
+(AP-2 adds the declared topology field + its write).
+
+Purity: no store access, no file I/O, no mutation. Two decisions are runtime and
+therefore NOT in the plan -- create-vs-replace (client existence) and the
+authz missing-client skip/fatal -- both live in ``topology_apply`` execute. The
+grant projection mirrors ``apply_authz_manifest``'s write set for an existing
+client (bootstrap-protected strips excluded, since apply refuses them); the
+authz write itself stays delegated to that applier, unchanged.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Optional
+
+# Reuse the applier's role->column map + bootstrap-protection constants rather
+# than restate them: one representation, so a manifest-contract change can never
+# drift the plan away from what apply actually writes.
+from .authz_manifest import (
+    _BOOTSTRAP_CLIENT,
+    _BOOTSTRAP_PROTECTED,
+    _ROLE_TO_COLUMN,
+)
+from .identity import BindingKind, BindingSpec, LifecycleStatus
+from .topology_local import ClientTopology, TopologyClient
+
+
+@dataclass(frozen=True)
+class ClientProvision:
+    """The governance.db row effects apply writes for one topology client:
+    identity (client_id + kind) and the active binding set, plus the
+    workspace_root value -- ``None`` meaning "no workspace_root write" (E7:
+    leave the runtime SoT untouched). ``client_kind`` is the raw declared string
+    (execute converts to ``ClientKind`` only on the create path, matching apply:
+    a replace never re-evaluates kind). Whether execute creates or replaces is a
+    runtime existence decision; the written identity/bindings are the same either
+    way."""
+
+    client_id: str
+    client_kind: str
+    bindings: tuple[BindingSpec, ...]
+    workspace_root: Optional[str]
+
+
+@dataclass(frozen=True)
+class GrantIntent:
+    """One authz-flag column write the manifest intends for a client. A
+    bootstrap-protected strip (internal_0 governance/registry -> False) is NOT an
+    intent -- apply refuses it -- so it never appears here."""
+
+    client_id: str
+    column: str
+    value: bool
+
+
+@dataclass(frozen=True)
+class TopologyPlan:
+    """Everything apply_topology writes to governance.db, and nothing else:
+    per-client provision rows + the authz grant column-writes."""
+
+    clients: tuple[ClientProvision, ...]
+    grants: tuple[GrantIntent, ...]
+
+
+def _client_bindings(client: TopologyClient) -> tuple[BindingSpec, ...]:
+    """Project the file's binding declarations to enum-typed ``BindingSpec``.
+
+    A bad enum value (unknown binding_kind / status) raises ``ValueError`` -- the
+    file passed the loader's structural check but names a kind/status the contract
+    doesn't define, a loud provisioning error (same failure apply raised inline).
+    """
+    return tuple(
+        BindingSpec(
+            BindingKind(b.binding_kind),
+            b.binding_value,
+            LifecycleStatus(b.status),
+        )
+        for b in client.bindings
+    )
+
+
+def _grant_intents(authz_manifest: dict) -> tuple[GrantIntent, ...]:
+    """Project the manifest roles to the authz column-writes apply performs.
+
+    Mirrors ``apply_authz_manifest`` for an existing client: every role flag maps
+    to its column, EXCEPT a strip of internal_0's protected flags (refused there,
+    so not an effect here). The missing-client skip/fatal is runtime (execute).
+    """
+    grants: list[GrantIntent] = []
+    for client_id, role in authz_manifest["roles"].items():
+        for role_key, column in _ROLE_TO_COLUMN.items():
+            value = bool(role[role_key])
+            if (
+                client_id == _BOOTSTRAP_CLIENT
+                and role_key in _BOOTSTRAP_PROTECTED
+                and not value
+            ):
+                continue
+            grants.append(GrantIntent(client_id, column, value))
+    return tuple(grants)
+
+
+def build_topology_plan(
+    topology: ClientTopology, authz_manifest: dict
+) -> TopologyPlan:
+    """Pure plan of the full governance.db row effects ``apply_topology`` produces.
+
+    Consumes already-parsed structures (the same objects apply loads) -- never
+    reads a file or a store. Raises ``ValueError`` on a binding kind/status the
+    contract doesn't define.
+    """
+    clients = tuple(
+        ClientProvision(
+            client_id=c.client_id,
+            client_kind=c.client_kind,
+            bindings=_client_bindings(c),
+            workspace_root=c.workspace_root,
+        )
+        for c in topology.clients
+    )
+    return TopologyPlan(clients=clients, grants=_grant_intents(authz_manifest))

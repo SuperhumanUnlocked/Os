@@ -21,6 +21,7 @@
 # Visibility: "Visible"
 # Calls:
 #   - "Gepetto.MK.Governance.TopologyLocal"
+#   - "Gepetto.MK.Governance.TopologyPlan"
 #   - "Gepetto.MK.Governance.AuthzManifest"
 #   - "Gepetto.MK.Governance.Store"
 #   - "Gepetto.MK.Governance.Tooling"
@@ -60,15 +61,15 @@ from .authz_manifest import (
     apply_authz_manifest,
     load_manifest,
 )
-from .identity import BindingKind, BindingSpec, ClientKind, LifecycleStatus
+from .identity import ClientKind
 from .store import MKStore
 from .tooling import GovernanceTooling
 from .topology_local import (
     DEFAULT_TOPOLOGY_PATH,
     ClientTopology,
-    TopologyClient,
     load_client_topology,
 )
+from .topology_plan import build_topology_plan
 
 _APPLY_ACTOR = "apply_topology"
 
@@ -88,23 +89,6 @@ class TopologyApplyReport:
     internal_2_present: bool = False
 
 
-def _specs(client: TopologyClient) -> list[BindingSpec]:
-    """Project the file's binding declarations to ``BindingSpec`` (enum-typed).
-
-    A bad enum value (unknown binding_kind / status) raises ``ValueError`` --
-    the file passed the loader's structural check but names a kind/status the
-    contract doesn't define, which is a loud provisioning error.
-    """
-    return [
-        BindingSpec(
-            BindingKind(b.binding_kind),
-            b.binding_value,
-            LifecycleStatus(b.status),
-        )
-        for b in client.bindings
-    ]
-
-
 def apply_topology(
     topology: ClientTopology,
     *,
@@ -115,44 +99,50 @@ def apply_topology(
 ) -> TopologyApplyReport:
     """Apply the parsed topology + authz manifest to governance.db (stages 2+3).
 
-    Per declared client: create if absent (authz-default-denied), else replace
-    its bindings; set workspace_root when the file carries one. Then apply the
-    authz manifest (the sole grant step). Returns a report; asserts
-    ``internal_2`` presence for the operator warning before the registry step.
+    Plan -> execute: ``build_topology_plan`` computes the full DB-row effects
+    (pure); this function executes them. Per declared client: create if absent
+    (authz-default-denied), else replace its bindings; set workspace_root when
+    the plan carries one. Then apply the authz manifest (the sole grant step) --
+    delegated unchanged, since its missing-client skip/fatal needs the store.
+    Returns a report; asserts ``internal_2`` presence for the operator warning
+    before the registry step.
     """
+    plan = build_topology_plan(topology, manifest)
+
     report = TopologyApplyReport(
         source_path=topology.source_path,
         template_only=topology.template_only,
     )
 
-    for client in topology.clients:
-        specs = _specs(client)
-        if store.get_client(client.client_id) is None:
+    for provision in plan.clients:
+        if store.get_client(provision.client_id) is None:
             # create_client sets all authz flags to 0 (default-denied); the
             # manifest below is the only grant step. It also enforces the
-            # atomic-create invariant (kind<->binding).
+            # atomic-create invariant (kind<->binding). ClientKind conversion is
+            # create-only (a replace never re-evaluates kind).
             tooling.create_client(
-                client.client_id,
-                ClientKind(client.client_kind),
-                specs,
+                provision.client_id,
+                ClientKind(provision.client_kind),
+                provision.bindings,
                 actor=actor,
             )
-            report.created.append(client.client_id)
+            report.created.append(provision.client_id)
         else:
             tooling.replace_active_client_bindings(
-                client.client_id, specs, actor=actor
+                provision.client_id, provision.bindings, actor=actor
             )
-            report.replaced.append(client.client_id)
+            report.replaced.append(provision.client_id)
 
         # workspace_root only when provisioned (non-null) -- null = leave the
         # runtime SoT untouched (E7), which also keeps re-runs drift-free.
-        if client.workspace_root is not None:
+        if provision.workspace_root is not None:
             tooling.set_workspace_root(
-                client.client_id, client.workspace_root, actor=actor
+                provision.client_id, provision.workspace_root, actor=actor
             )
-            report.workspace_roots_set.append(client.client_id)
+            report.workspace_roots_set.append(provision.client_id)
 
-    # Stage 3: authz manifest -- the ONLY authz grant step.
+    # Stage 3: authz manifest -- the ONLY authz grant step (plan.grants mirrors
+    # its effects; the write stays delegated to preserve missing-client semantics).
     report.authz_warnings = apply_authz_manifest(
         manifest, store=store, tooling=tooling, actor=actor
     )
