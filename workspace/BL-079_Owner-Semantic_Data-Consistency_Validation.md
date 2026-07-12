@@ -104,7 +104,7 @@ Emission enters via classify running the same check family with `operation=START
 | Cleanup before arming; reference scan by **method** (every table with a `client_id` column, schema-enumerated) | hardcoded table list = drift-prone; governance schema not fully in IST |
 | Seed `internal_0.worker_authorized` 1→0 | operator ruling: internal_0 = admin interface; worker = internal_2 |
 | Baselines = test subject; governance baseline regenerated post-cleanup | reference role belongs to the oracle |
-| **(Addendum 2026-07-12, operator rulings post AP-2)** Read/write approvals = operational state: reconstruction revokes to 0/0 for ALL clients, **no exception — internal_0 included** (operator-confirmed; /ops admin surface hangs on bootstrap-protected gov=1, not on read — self-lockout structurally impossible, http_common.py:315-354, access_service.py:745-762); columns reclassified seedable-public → transient-runtime (out of durable-curated projection, baseline, C3) | post-incident fail-safe posture — rights instantly re-grantable via UI; keeping them drift-comparable would permanently alarm on legitimate operational grants |
+| **(Addendum 2026-07-12, operator rulings post AP-2)** Read/write approvals = operational state: reconstruction revokes to 0/0 for ALL clients, **no exception — internal_0 included** (operator-confirmed; /ops admin surface hangs on bootstrap-protected gov=1, not on read — self-lockout structurally impossible, http_common.py:315-354, access_service.py:745-762); columns reclassified seedable-public → **runtime-never-seed** (the column-class vocabulary; "transient-runtime" in earlier wording was table-class vocabulary — corrected per AP-3 finding) (out of durable-curated projection, baseline, C3) | post-incident fail-safe posture — rights instantly re-grantable via UI; keeping them drift-comparable would permanently alarm on legitimate operational grants |
 | **(Addendum)** display_name declared in topology, durable-curated, C3-comparable | reconstruction-owned UI legibility; same disease as visible_in_ui, same home |
 | **(Addendum)** AP-3 completeness sweep: every durable-curated `clients` column names its reconstruction source (seed / topology / manifest / column-default); sourceless → declared or flagged, never silent | ends per-field whack-a-mole; C3 arms against a fully-sourced projection |
 
@@ -135,6 +135,8 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 6. Work Packages
+
+**Definition of done (per AP):** no dead code — replaced code deleted in the same commit; comments per root CLAUDE.md / master.md §2 Comment Rule — default none, hard cap 2 lines, no narration or provenance tags; an AP ships with neither.
 
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
