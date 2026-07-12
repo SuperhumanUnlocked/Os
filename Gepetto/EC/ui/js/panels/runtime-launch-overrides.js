@@ -269,7 +269,7 @@ const RuntimeLaunchOverrides = {
       if (this.store) this.store.patchProfile(updated);
       console.log(`[RuntimeLaunchPanel] PUT ok: ${profileId}`);
     } catch (e) {
-      console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (corr=${e.correlationId}):`, e.message, e.detail);
+      console.warn(`[RuntimeLaunchPanel] PUT failed for ${profileId} (req=${e.requestId}):`, e.message, e.detail);
       this.showFeedback(slot, runtimeId, 'error', `Save failed: ${e.message}`);
     }
   },

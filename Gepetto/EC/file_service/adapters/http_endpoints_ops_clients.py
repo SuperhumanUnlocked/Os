@@ -34,7 +34,7 @@ access.db.client_settings not consulted.
 
 from typing import List, Optional
 
-from fastapi import APIRouter, Header, Request
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -202,14 +202,13 @@ async def update_workspace_root(
     slot_id: str,
     req: UpdateWorkspaceRootRequest,
     request: Request,
-    x_correlation_id: Optional[str] = Header(default=None),
 ):
     """Update per-client workspace_root.
 
     Idempotent: if the proposed value matches client.workspace_root,
     nothing is invalidated. On a real change, side-effects are scoped to
-    slot_id only (other clients untouched). Optional X-Correlation-Id is
-    propagated to the audit event.
+    slot_id only (other clients untouched). The adapter's server-minted
+    per-request X-Request-ID is propagated to the audit event.
 
     Endpoint-specific codes: 404 unknown slot, 409 unoccupied slot, 400
     empty/invalid workspace_root (reasons: workspace_root_not_found /
@@ -256,7 +255,7 @@ async def update_workspace_root(
             slot_id,
             req.workspace_root,
             actor=client_id,
-            correlation_id=x_correlation_id,
+            correlation_id=request.state.request_id,
         )
     except WorkspaceRootValidationError as e:
         return JSONResponse(

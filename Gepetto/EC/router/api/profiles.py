@@ -38,7 +38,7 @@ import logging
 import uuid
 from typing import Any, List, Optional, TYPE_CHECKING
 
-from fastapi import APIRouter, Header, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict
 
 from ..dtos.ui import RuntimeProfileDTO
@@ -125,7 +125,7 @@ async def get_profiles() -> List[RuntimeProfileDTO]:
 #
 # Patch semantics (optional-subset via model_fields_set):
 #   absent = no-op; explicit null = 400; set = validate+diff, write only on change.
-#   Idempotent (diff-before-write); X-Correlation-Id echoed (uuid4 if absent).
+#   Idempotent (diff-before-write); X-Request-ID minted server-side per request.
 #   Step-alignment advisory; only range / dtype-allowed / worker-cap enforced.
 #
 # =============================================================================
@@ -147,22 +147,22 @@ class UpdateProfileBody(BaseModel):
     worker_context_ui_value: Optional[int] = None
 
 
-def _ensure_correlation_id(value: Optional[str]) -> str:
-    """Return the supplied X-Correlation-Id or a freshly generated uuid4.
+def _mint_request_id() -> str:
+    """Mint a server-side per-request marker (X-Request-ID, S1 http_<8hex> style).
 
-    Empty / whitespace-only headers are treated as absent.
+    No inbound header is honored: the value is informationless per-HTTP-request
+    provenance for logs/echo only. Execution correlation is a distinct concept
+    carried elsewhere; this header name therefore has exactly one meaning.
     """
-    if value is None or not value.strip():
-        return str(uuid.uuid4())
-    return value
+    return f"http_{uuid.uuid4().hex[:8]}"
 
 
-def _corr_headers(correlation_id: str) -> dict[str, str]:
-    """Header dict for HTTPException(headers=...) so error responses
-    also echo the correlation id (FastAPI builds a fresh Response on
-    HTTPException and ignores the injected ``response.headers``).
+def _request_id_headers(request_id: str) -> dict[str, str]:
+    """Header dict for HTTPException(headers=...) so error responses also carry
+    the X-Request-ID (FastAPI builds a fresh Response on HTTPException and
+    ignores the injected ``response.headers``).
     """
-    return {"X-Correlation-Id": correlation_id}
+    return {"X-Request-ID": request_id}
 
 
 def _validate_range(
@@ -170,7 +170,7 @@ def _validate_range(
     value: Any,
     minimum: Optional[Any],
     maximum: Optional[Any],
-    correlation_id: str,
+    request_id: str,
 ) -> None:
     """Reject values outside [minimum, maximum]. NULL bound → not enforced.
 
@@ -184,9 +184,9 @@ def _validate_range(
                 "error": (
                     f"{field_name}={value} below minimum {minimum}"
                 ),
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
     if maximum is not None and value > maximum:
         raise HTTPException(
@@ -196,16 +196,16 @@ def _validate_range(
                 "error": (
                     f"{field_name}={value} above maximum {maximum}"
                 ),
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
 
 
 def _validate_dtype_allowed(
     value: str,
     allowed_json: str,
-    correlation_id: str,
+    request_id: str,
 ) -> None:
     try:
         allowed = json.loads(allowed_json) if allowed_json else []
@@ -220,9 +220,9 @@ def _validate_dtype_allowed(
                     f"kv_cache_dtype_ui_value '{value}' not in allowed "
                     f"list {allowed}"
                 ),
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
 
 
@@ -231,14 +231,13 @@ async def update_profile(
     profile_id: str,
     body: UpdateProfileBody,
     response: Response,
-    x_correlation_id: Optional[str] = Header(default=None),
 ) -> RuntimeProfileDTO:
     """Patch UI values for one runtime profile.
 
     See module-level contract block above.
     """
-    correlation_id = _ensure_correlation_id(x_correlation_id)
-    response.headers["X-Correlation-Id"] = correlation_id
+    request_id = _mint_request_id()
+    response.headers["X-Request-ID"] = request_id
 
     store = _get_store()
 
@@ -246,49 +245,49 @@ async def update_profile(
     fields_sent = body.model_fields_set
     if not fields_sent:
         logger.info(
-            "PUT /api/profiles/%s rejected: empty body [corr=%s]",
-            profile_id, correlation_id,
+            "PUT /api/profiles/%s rejected: empty body [req=%s]",
+            profile_id, request_id,
         )
         raise HTTPException(
             status_code=400,
             detail={
                 "status": "error",
                 "error": "No updatable fields provided",
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
 
     for name in fields_sent:
         if getattr(body, name) is None:
             logger.info(
-                "PUT /api/profiles/%s rejected: field '%s' is null [corr=%s]",
-                profile_id, name, correlation_id,
+                "PUT /api/profiles/%s rejected: field '%s' is null [req=%s]",
+                profile_id, name, request_id,
             )
             raise HTTPException(
                 status_code=400,
                 detail={
                     "status": "error",
                     "error": f"Field '{name}' must not be null",
-                    "correlation_id": correlation_id,
+                    "request_id": request_id,
                 },
-                headers=_corr_headers(correlation_id),
+                headers=_request_id_headers(request_id),
             )
 
     inst = store.get_instance(profile_id)
     if inst is None:
         logger.info(
-            "PUT /api/profiles/%s rejected: not found [corr=%s]",
-            profile_id, correlation_id,
+            "PUT /api/profiles/%s rejected: not found [req=%s]",
+            profile_id, request_id,
         )
         raise HTTPException(
             status_code=404,
             detail={
                 "status": "error",
                 "error": f"Profile '{profile_id}' not found",
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
 
     if "kv_cache_budget_ui_value" in fields_sent:
@@ -297,7 +296,7 @@ async def update_profile(
             body.kv_cache_budget_ui_value,
             inst.kv_cache_budget_ui_min,
             inst.kv_cache_budget_ui_max,
-            correlation_id,
+            request_id,
         )
     if "max_context_ui_value" in fields_sent:
         _validate_range(
@@ -305,7 +304,7 @@ async def update_profile(
             body.max_context_ui_value,
             inst.max_context_ui_min,
             inst.context_ui_max,
-            correlation_id,
+            request_id,
         )
     if "worker_context_ui_value" in fields_sent:
         # worker-context: upper cap only, lower bound implicit 0
@@ -314,13 +313,13 @@ async def update_profile(
             body.worker_context_ui_value,
             0,
             inst.worker_context_limit,
-            correlation_id,
+            request_id,
         )
     if "kv_cache_dtype_ui_value" in fields_sent:
         _validate_dtype_allowed(
             body.kv_cache_dtype_ui_value,
             inst.kv_cache_dtype_allowed,
-            correlation_id,
+            request_id,
         )
 
     diff: dict[str, Any] = {}
@@ -337,26 +336,26 @@ async def update_profile(
             # Defense in depth: handler validators should have caught this;
             # store ValueError here = contract bug.
             logger.warning(
-                "PUT /api/profiles/%s store rejected diff %s: %s [corr=%s]",
-                profile_id, sorted(diff.keys()), e, correlation_id,
+                "PUT /api/profiles/%s store rejected diff %s: %s [req=%s]",
+                profile_id, sorted(diff.keys()), e, request_id,
             )
             raise HTTPException(
                 status_code=400,
                 detail={
                     "status": "error",
                     "error": str(e),
-                    "correlation_id": correlation_id,
+                    "request_id": request_id,
                 },
-                headers=_corr_headers(correlation_id),
+                headers=_request_id_headers(request_id),
             )
         logger.info(
-            "PUT /api/profiles/%s wrote %d field(s): %s [corr=%s]",
-            profile_id, len(diff), sorted(diff.keys()), correlation_id,
+            "PUT /api/profiles/%s wrote %d field(s): %s [req=%s]",
+            profile_id, len(diff), sorted(diff.keys()), request_id,
         )
     else:
         logger.info(
-            "PUT /api/profiles/%s no-op (idempotent, %d field(s) match) [corr=%s]",
-            profile_id, len(fields_sent), correlation_id,
+            "PUT /api/profiles/%s no-op (idempotent, %d field(s) match) [req=%s]",
+            profile_id, len(fields_sent), request_id,
         )
 
     # 6. Re-read + return DTO; projection can't fail post-write but guard -> 500.
@@ -369,23 +368,23 @@ async def update_profile(
             detail={
                 "status": "error",
                 "error": f"Profile '{profile_id}' disappeared mid-update",
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
     dto = runtime_instance_to_profile_dto(refreshed)
     if dto is None:
         logger.error(
-            "PUT /api/profiles/%s succeeded but DTO projection failed [corr=%s]",
-            profile_id, correlation_id,
+            "PUT /api/profiles/%s succeeded but DTO projection failed [req=%s]",
+            profile_id, request_id,
         )
         raise HTTPException(
             status_code=500,
             detail={
                 "status": "error",
                 "error": "Profile updated but DTO projection failed",
-                "correlation_id": correlation_id,
+                "request_id": request_id,
             },
-            headers=_corr_headers(correlation_id),
+            headers=_request_id_headers(request_id),
         )
     return dto

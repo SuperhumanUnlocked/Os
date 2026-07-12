@@ -15,7 +15,7 @@ Summary: >
   Tests for GET and PUT /api/profiles. Covers DTO list shape,
   Ollama exclusion, skip-on-unrenderable, module-level DI isolation
   (set_registry_store with None resets the ref), and the PUT body
-  contract (range/dtype validation, diff-before-write, correlation id).
+  contract (range/dtype validation, diff-before-write, request id).
 DocID: "bl051-ap7-beta-test-api-profiles-001"
 Visibility: "Visible"
 DependsOn:
@@ -27,6 +27,7 @@ DependsOn:
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from typing import List
 
@@ -428,9 +429,9 @@ class TestPutProfileRangeValidation:
         # (mapper skips it). The handler logic itself is what we pin.
         from Gepetto.EC.router.api.profiles import _validate_range
         # Should not raise.
-        _validate_range("x", 0.001, None, 0.95, correlation_id="unit")
-        _validate_range("x", 0.999, 0.10, None, correlation_id="unit")
-        _validate_range("x", 5, None, None, correlation_id="unit")
+        _validate_range("x", 0.001, None, 0.95, request_id="unit")
+        _validate_range("x", 0.999, 0.10, None, request_id="unit")
+        _validate_range("x", 5, None, None, request_id="unit")
 
     def test_null_max_helper_unit(self):
         # Symmetric to test_null_min_helper_unit — verifies that a NULL
@@ -439,7 +440,7 @@ class TestPutProfileRangeValidation:
         from Gepetto.EC.router.api.profiles import _validate_range
         # Below min still rejects.
         with pytest.raises(HTTPException) as ei:
-            _validate_range("x", 0.05, 0.10, None, correlation_id="unit")
+            _validate_range("x", 0.05, 0.10, None, request_id="unit")
         assert ei.value.status_code == 400
         assert "below minimum" in ei.value.detail["error"]
 
@@ -542,23 +543,11 @@ class TestPutProfileIdempotency:
         assert len(store.write_calls) == 1
 
 
-class TestPutProfileCorrelationId:
+class TestPutProfileRequestId:
+    """The per-request marker is server-minted X-Request-ID (http_<8hex>);
+    no inbound correlation header is honored (header-semantics unification)."""
 
-    def test_supplied_id_echoed_in_response_header(self):
-        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
-        profiles_module.set_registry_store(store)
-        client = TestClient(_make_app())
-
-        resp = client.put(
-            "/api/profiles/vllm-qwen3-8b-fp4",
-            json={"kv_cache_budget_ui_value": 0.50},
-            headers={"X-Correlation-Id": "corr-test-7delta"},
-        )
-
-        assert resp.status_code == 200
-        assert resp.headers["x-correlation-id"] == "corr-test-7delta"
-
-    def test_missing_header_generates_uuid4(self):
+    def test_response_carries_server_minted_request_id(self):
         store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
         profiles_module.set_registry_store(store)
         client = TestClient(_make_app())
@@ -569,27 +558,10 @@ class TestPutProfileCorrelationId:
         )
 
         assert resp.status_code == 200
-        gen = resp.headers.get("x-correlation-id", "")
-        # uuid4 string form is 36 chars with 4 hyphens.
-        assert len(gen) == 36
-        assert gen.count("-") == 4
+        req_id = resp.headers.get("x-request-id", "")
+        assert re.fullmatch(r"http_[0-9a-f]{8}", req_id)
 
-    def test_blank_header_generates_uuid4(self):
-        store = _FakeStore([_make_instance(kv_cache_budget_ui_value=0.85)])
-        profiles_module.set_registry_store(store)
-        client = TestClient(_make_app())
-
-        resp = client.put(
-            "/api/profiles/vllm-qwen3-8b-fp4",
-            json={"kv_cache_budget_ui_value": 0.50},
-            headers={"X-Correlation-Id": "   "},
-        )
-
-        assert resp.status_code == 200
-        gen = resp.headers.get("x-correlation-id", "")
-        assert len(gen) == 36
-
-    def test_error_response_includes_correlation_id(self):
+    def test_error_response_includes_request_id(self):
         store = _FakeStore([_make_instance()])
         profiles_module.set_registry_store(store)
         client = TestClient(_make_app())
@@ -597,14 +569,13 @@ class TestPutProfileCorrelationId:
         resp = client.put(
             "/api/profiles/vllm-qwen3-8b-fp4",
             json={"kv_cache_budget_ui_value": 99.0},  # above max
-            headers={"X-Correlation-Id": "corr-err-001"},
         )
 
         assert resp.status_code == 400
-        # Response header echoes the supplied ID.
-        assert resp.headers["x-correlation-id"] == "corr-err-001"
-        # Body detail also carries it for clients that prefer body inspection.
-        assert resp.json()["detail"]["correlation_id"] == "corr-err-001"
+        req_id = resp.headers.get("x-request-id", "")
+        assert re.fullmatch(r"http_[0-9a-f]{8}", req_id)
+        # Body detail carries the same marker for clients that inspect the body.
+        assert resp.json()["detail"]["request_id"] == req_id
 
 
 class TestPutProfileResponseShape:

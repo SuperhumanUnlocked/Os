@@ -8,12 +8,9 @@ class GepettoApiClient {
   async request(method, path, body = null, options = {}) {
     const url = `${this.baseUrl}${path}`;
 
-    const correlationId = options.correlationId || this._generateCorrelationId();
-
     const headers = {
       'Content-Type': 'application/json',
       'X-Client-Id': this.clientId,
-      'X-Correlation-Id': correlationId,
       ...options.headers
     };
 
@@ -36,6 +33,8 @@ class GepettoApiClient {
     }
   }
 
+  // Retained (no longer attached as a header): M2Client.execute() mints the
+  // authoritative /execute BODY correlation id via this inherited helper.
   _generateCorrelationId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
       return crypto.randomUUID();

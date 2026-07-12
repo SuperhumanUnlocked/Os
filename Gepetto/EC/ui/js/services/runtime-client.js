@@ -58,24 +58,20 @@ class RuntimeClient extends GepettoApiClient {
    *
    * @param {string} profileId - Profile ID (e.g. "vllm-qwen32b-fp4").
    * @param {object} body - Patch body (subset of allowed fields).
-   * @param {string|null} correlationId - Optional uuid4. If null, the
-   *   base client generates one. Caller-supplied IDs let UI correlate
-   *   the request with subsequent reads.
    * @returns {Promise<object>} Updated RuntimeProfileDTO.
    * @throws {Error} On non-2xx. error.status carries HTTP status,
-   *   error.correlationId echoes the server-side correlation ID,
+   *   error.requestId echoes the server-minted X-Request-ID,
    *   error.detail carries the backend error payload when available.
    */
-  async updateProfile(profileId, body, correlationId = null) {
+  async updateProfile(profileId, body) {
     const response = await this.request(
       'PUT',
       `/api/profiles/${encodeURIComponent(profileId)}`,
-      body,
-      { correlationId }
+      body
     );
 
-    // Echo of correlation ID — present on success AND error responses.
-    const echoedCorrId = response.headers.get('X-Correlation-Id');
+    // Echo of the server-minted per-request marker — present on success AND error.
+    const echoedReqId = response.headers.get('X-Request-ID');
 
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -86,7 +82,7 @@ class RuntimeClient extends GepettoApiClient {
         `Update profile failed (HTTP ${response.status})`;
       const err = new Error(message);
       err.status = response.status;
-      err.correlationId = echoedCorrId || (detail && detail.correlation_id) || null;
+      err.requestId = echoedReqId || (detail && detail.request_id) || null;
       err.detail = detail;
       throw err;
     }
