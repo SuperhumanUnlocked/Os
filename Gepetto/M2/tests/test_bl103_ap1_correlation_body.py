@@ -14,8 +14,8 @@
 #   Pins the BL-103 AP-1 contract: /execute accepts a UUIDv4 correlation_id in
 #   the request body (str field, no 422), echoes it back unchanged in the
 #   response DTO (no re-mint, no reformat), and — when the body id is absent —
-#   the handler's or-mint still produces a corr-<12hex>. Chat (ollama) rail:
-#   cheapest harness (no store / no decide_route).
+#   hard-rejects with 400 CORRELATION_REQUIRED (the or-mint was removed at
+#   BL-063 AP-3). Chat (ollama) rail: cheapest harness (no store / no decide_route).
 # DocID: "bl103-ap1-test-correlation-body-001"
 # Visibility: "Visible"
 # ---

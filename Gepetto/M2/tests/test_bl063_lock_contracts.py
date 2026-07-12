@@ -11,19 +11,19 @@
 # Maturity: "2 - Stabilizing"
 # Status: "Active"
 # Summary: >
-#   Freezes two BL-063 protected contracts at the M2 result-GET boundary BEFORE
-#   AP-3 adds correlation validation: (3) anti-IDOR byte-identity of the 'unknown'
-#   response at the SERIALIZED level (absent row vs foreign-slot row produce the
-#   same wire bytes, not merely equal dicts), and (5) legacy corr-<12hex> rows
-#   (inserted directly via the store) remain retrievable by exact value through
-#   the result-GET path today, with no format rejection. Contracts 1/2/4 are
-#   already locked elsewhere (see BL-063 concept D15 map); not duplicated here.
+#   Two BL-063 protected contracts at the M2 result-GET boundary: (3) anti-IDOR
+#   byte-identity of the 'unknown' response at the SERIALIZED level (absent row vs
+#   foreign-slot row produce the same wire bytes, not merely equal dicts) — a
+#   standing lock; and the AP-7 inversion of the former legacy-read lock: a
+#   corr-<12hex> id now hard-rejects (400 CORRELATION_INVALID) with no exact-read.
+#   Contracts 1/2/4 are locked elsewhere (see BL-063 concept D15 map).
 # DocID: "bl063-ap1-test-lock-contracts-001"
 # Visibility: "Visible"
 # ---
 
-"""BL-063 characterization locks — result-GET anti-IDOR bytes + legacy exact-read."""
+"""BL-063 result-GET locks — anti-IDOR bytes + AP-7 legacy retirement."""
 
+import json
 import re
 
 import pytest
@@ -74,19 +74,22 @@ async def test_bl063_lock_antiidor_byte_identity_absent_vs_foreign(capture):
     assert _wire_bytes(absent) == _wire_bytes(foreign)   # byte-identity, not dict-equality
 
 
-async def test_bl063_lock_legacy_corr_exact_read_via_result_get(capture):
-    """A legacy corr-<12hex> row is retrievable via result-GET by exact value today.
+async def test_bl063_ap7_legacy_retired(capture):
+    """AP-7 retired the legacy read branch: a corr-<12hex> id on result-GET is a
+    hard 400 CORRELATION_INVALID, not an exact-read. Inverts the AP-1 lock that
+    froze the pre-retirement tolerance — the lock's purpose (a safe cutover) is
+    fulfilled, so the assertion of the old behavior is replaced, not kept.
 
-    The row is inserted directly through the store (never via /execute — that would
-    make it a client-supplied value, not a mint). Freezes that the result-GET path
-    performs exact lookup with NO format rejection before AP-3 introduces validation.
+    A row is planted at that exact key first to prove validation rejects BEFORE any
+    lookup: even a present legacy row is unreachable.
     """
     legacy_id = "corr-0123456789ab"
-    assert _LEGACY_RE.fullmatch(legacy_id)   # the format AP-3 will special-case
+    assert _LEGACY_RE.fullmatch(legacy_id)   # still the once-tolerated shape
 
     capture.complete("internal_2", legacy_id, '{"content": "legacy"}', kind="chat")
 
-    dto = await execute_result_status(legacy_id, client_slot="internal_2")
+    resp = await execute_result_status(legacy_id, client_slot="internal_2")
 
-    assert dto.status == "completed"
-    assert dto.result == {"content": "legacy"}   # exact-read, no rejection, no reformat
+    assert isinstance(resp, JSONResponse)      # a reject, not a DTO
+    assert resp.status_code == 400
+    assert json.loads(resp.body)["error"] == "CORRELATION_INVALID"

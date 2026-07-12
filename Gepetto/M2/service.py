@@ -727,10 +727,6 @@ async def execute_result_status(
             "correlation_id must be a canonical lowercase UUIDv4",
             correlation_id,
         )
-    if fmt is CorrelationFormat.LEGACY:
-        # Deliberate read-boundary tolerance, retired in AP-7: exact-read the
-        # legacy row, never converting the id.
-        logger.warning("legacy correlation format matched")
     if response is not None:
         response.headers["X-Correlation-Id"] = correlation_id
 

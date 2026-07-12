@@ -16,8 +16,9 @@
 #   non-canonical incl. legacy -> CORRELATION_INVALID, stray header != body ->
 #   CORRELATION_MISMATCH, equal header proceeds), rejects fire before the
 #   pending row is armed, and both endpoints echo X-Correlation-Id. result-GET
-#   validates the path id (canonical proceeds, legacy exact-reads + warns,
-#   malformed -> CORRELATION_INVALID). Plus correlation_contract.validate units.
+#   validates the path id (canonical proceeds, anything else incl. the retired
+#   legacy corr-<12hex> -> CORRELATION_INVALID). Plus correlation_contract.validate
+#   units. Legacy-tolerance assertions were inverted at AP-7 (retirement).
 # DocID: "bl063-ap3-test-correlation-contract-001"
 # Visibility: "Visible"
 # ---
@@ -49,8 +50,9 @@ def test_validate_canonical():
     assert validate(CANON) is CorrelationFormat.CANONICAL
 
 
-def test_validate_legacy():
-    assert validate(LEGACY) is CorrelationFormat.LEGACY
+def test_validate_legacy_is_invalid():
+    # AP-7 retired the legacy class: corr-<12hex> now classifies as INVALID.
+    assert validate(LEGACY) is CorrelationFormat.INVALID
 
 
 def test_validate_uppercase_is_invalid():
@@ -121,7 +123,7 @@ def test_execute_noncanonical_is_invalid(wired):
 
 
 def test_execute_legacy_is_invalid(wired):
-    # Legacy is read-tolerated only at the result-GET boundary; /execute rejects it.
+    # corr-<12hex> is non-canonical: rejected at /execute (and, post-AP-7, everywhere).
     resp = wired.client.post("/execute", json=_body(LEGACY))
     assert resp.status_code == 400
     assert resp.json()["error"] == "CORRELATION_INVALID"
@@ -166,14 +168,14 @@ def test_result_get_invalid_returns_400(wired):
     assert resp.json()["error"] == "CORRELATION_INVALID"
 
 
-def test_result_get_legacy_warns_and_reads(wired, caplog):
+def test_result_get_legacy_is_invalid(wired):
+    # AP-7 retired the result-GET legacy exact-read branch: a corr-<12hex> id is
+    # now a hard 400, even with a matching row planted in the store.
     wired.store.complete("internal_2", LEGACY, '{"content": "legacy"}', kind="chat")
-    with caplog.at_level("WARNING"):
-        resp = wired.client.get(f"/ui/execute/result/{LEGACY}",
-                                params={"client_slot": "internal_2"})
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "completed"
-    assert any("legacy correlation format matched" in r.message for r in caplog.records)
+    resp = wired.client.get(f"/ui/execute/result/{LEGACY}",
+                            params={"client_slot": "internal_2"})
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "CORRELATION_INVALID"
 
 
 def test_result_get_canonical_echo_header(wired):
