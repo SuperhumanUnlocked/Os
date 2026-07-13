@@ -173,11 +173,11 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 9. Handoff (cold-start contract)
-- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-8 complete — both slices live.** AP-8 (2026-07-13): startup emission bound (once per boot, governance leg), §3 mapping verbatim, all three classes CONDITIONAL per ruling, exit semantics verified CONDITIONAL→0 (launcher untouched), semantic classes never reach restore precedence; canonical suite 3060+1. CC-report note "live boot will emit drift until cleanup" was stale (cleanup ran 2026-07-12) — expected boot behavior on the real system: silent. Pending: operator boot smoke.
+- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-8 complete — both slices live.** AP-8 (2026-07-13): startup emission bound (once per boot, governance leg), §3 mapping verbatim, all three classes CONDITIONAL per ruling, exit semantics verified CONDITIONAL→0 (launcher untouched), semantic classes never reach restore precedence; canonical suite 3060+1. Operator boot smoke passed (2026-07-13): silent clean boot; injected drift → visible data_drift finding with exit 0 (conditional boot proven live); restore → silent again. Slice 2 verified end-to-end.
 - **Decided (do not reopen):** §4; flagged: tempfile oracle, stored visible_in_ui, internal_2 non-promotion, non-forceability.
 - **Frozen ground truth:** §2 (Phase-A WO 2026-07-12); deliberate re-verify exception: 2.12 apply-coverage (AP-2).
 - **Open:** AP-2's approval-coverage verification outcome decides authz extension yes/no.
-- **Next:** AP-8 (Slice-2 emission) → AP-9 (findings) → AP-10 (docs + merge). AP-9 collector list: (1) `make_test_governance_db` docstring 7-slot-stale; (2) green export rewrites baseline file on identical row content (exported_at timestamp noise in git) — candidate: write only on content change; (3) AP-5 report's obsolete "real export will block" note — recorded, no action.
+- **Next:** AP-9 (findings) → AP-10 (docs + merge). AP-9 collector list: (1) `make_test_governance_db` docstring 7-slot-stale; (2) green export rewrites baseline file on identical row content (exported_at timestamp noise in git) — candidate: write only on content change; (3) AP-5 report's obsolete "real export will block" note — recorded, no action.
 - **Sequencing:** APs in order; AP-3 strictly after AP-2 (oracle must exist to prove 4-state); per-AP Golden-Path gate; Mirko runs git/pytest/smoke.
 - **Baseline:** tests **2968 (+1 skipped)** (post BL-063); branch `master` → cut `feature/bl-079`.
 - **Reference:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` BL-079 card; cross-cards BL-094, BL-036, BL-087, BL-054, BL-062, BL-088.
