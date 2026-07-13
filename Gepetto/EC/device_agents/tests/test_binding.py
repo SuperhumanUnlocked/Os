@@ -97,7 +97,11 @@ def test_render_unit_full():
     assert "Environment=GEPETTO_SPECS_DIR=/opt/gepetto/profiles/current/specs" in out
     assert "Environment=GEPETTO_SCRIPTS_DIR=/opt/gepetto/profiles/current/scripts" in out
     assert "Environment=GEPETTO_IDENTITY_FILE=/opt/gepetto/device-agent/config/identity.json" in out
-    assert "--host 0.0.0.0 --port 8000" in out
+    assert "--host 0.0.0.0 --port 8000 --loop $GEPETTO_LOOP" in out  # unbraced survives format_map
+    assert "Environment=GEPETTO_LOOP=auto" in out
+    assert "EnvironmentFile=-/opt/gepetto/device-agent/config/agent.env" in out  # leading - = optional
+    assert "UnsetEnvironment=PYTHONASYNCIODEBUG" in out
+    assert "current/venv/bin/uvicorn" in out                          # venv path unchanged
     assert "WantedBy=multi-user.target" in out
 
 

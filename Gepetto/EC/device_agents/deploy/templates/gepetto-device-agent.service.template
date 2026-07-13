@@ -10,7 +10,10 @@ WorkingDirectory={agent_root}/current
 Environment=GEPETTO_SPECS_DIR={profiles_root}/current/specs
 Environment=GEPETTO_SCRIPTS_DIR={profiles_root}/current/scripts
 Environment=GEPETTO_IDENTITY_FILE={agent_root}/config/identity.json
-ExecStart={agent_root}/current/venv/bin/uvicorn app.main:app --host {bind_host} --port {port}
+Environment=GEPETTO_LOOP=auto
+EnvironmentFile=-{agent_root}/config/agent.env
+UnsetEnvironment=PYTHONASYNCIODEBUG
+ExecStart={agent_root}/current/venv/bin/uvicorn app.main:app --host {bind_host} --port {port} --loop $GEPETTO_LOOP
 Restart=always
 RestartSec=5
 
