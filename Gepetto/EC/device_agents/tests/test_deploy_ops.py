@@ -39,7 +39,8 @@ def _binding():
     return Binding(
         name="spark", target_type="dgx_spark", host="spark-1", ssh_user="gep",
         service_user="svc", service_group="grp", client_id="internal_2",
-        agent_id="a_i2", device_id="dev-xyz", device_name="spark-1", defaults_applied=[],
+        agent_id="a_i2", device_id="dev-xyz", device_name="spark-1",
+        uv_bin="/home/gepetto/.local/bin/uv", defaults_applied=[],
     )
 
 
@@ -89,8 +90,9 @@ def test_deploy_command_construction(bundle):
     assert "--profiles-root /opt/gepetto/profiles" in remote
     assert "--service gepetto-device-agent" in remote
     assert "--port 8000" in remote
-    assert "--release-id agent-1.0.1_profiles-2026.07.11.1" in remote
+    assert "--release-id agent-1.0.2_profiles-2026.07.11.1" in remote
     assert "--bundle-id 2026.07.11.1" in remote
+    assert "--uv-bin /home/gepetto/.local/bin/uv" in remote
     assert ssh_kw.get("timeout") == 123
     assert ssh_kw.get("capture_output") is True
 

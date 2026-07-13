@@ -29,8 +29,9 @@ _VALID = {
     "target_type": "dgx_spark", "host": "spark-1", "ssh_user": "gep",
     "client_id": "internal_2", "agent_id": "a_i2",
     "device_id": "dev-xyz", "device_name": "spark-1",
+    "uv_bin": "/home/gepetto/.local/bin/uv",
 }
-_MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name"]
+_MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name", "uv_bin"]
 
 
 def _write(tmp_path, targets):
@@ -47,6 +48,7 @@ def test_binding_happy(tmp_path):
     assert b.host == "spark-1" and b.ssh_user == "gep"
     assert b.service_user == "svc" and b.service_group == "grp"
     assert b.client_id == "internal_2" and b.device_id == "dev-xyz"
+    assert b.uv_bin == "/home/gepetto/.local/bin/uv"
     assert b.defaults_applied == []
 
 

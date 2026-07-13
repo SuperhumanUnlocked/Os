@@ -34,7 +34,7 @@ _DEFAULT_BINDING_PATH = _DA_ROOT / "deployment_targets.local.yaml"
 
 # Deploy-time INPUT only. Runtime identity truth is identity.json on the device
 # (D-8); device_id is provisioned, NEVER derived from hostname.
-_MANDATORY = ("target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name")
+_MANDATORY = ("target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name", "uv_bin")
 
 
 class BindingError(Exception):
@@ -53,6 +53,7 @@ class Binding:
     agent_id: str
     device_id: str
     device_name: str
+    uv_bin: str
     defaults_applied: list = field(default_factory=list)
 
 
@@ -93,6 +94,7 @@ def load_binding(target_name: str, path=None) -> Binding:
         agent_id=entry["agent_id"],
         device_id=entry["device_id"],
         device_name=entry["device_name"],
+        uv_bin=entry["uv_bin"],
         defaults_applied=defaults,
     )
 

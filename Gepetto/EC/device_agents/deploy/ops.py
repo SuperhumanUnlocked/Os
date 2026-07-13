@@ -90,7 +90,7 @@ def read_bundle_ids(bundle_path):
     return rel["release_id"], pm["bundle_version"]
 
 
-def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
+def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin):
     activate = " ".join([
         "bash", f"{REMOTE_STAGING}/bundle/activate.sh",
         "--bundle", f"{REMOTE_STAGING}/bundle",
@@ -100,6 +100,7 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
         "--bundle-id", bundle_id,
         "--service", SERVICE_NAME,
         "--port", str(agent["port"]),
+        "--uv-bin", uv_bin,
     ])
     return "\n".join([
         "set -e",
@@ -111,7 +112,7 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
     ])
 
 
-def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
+def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id, uv_bin,
                        *, interactive, timeout):
     """scp the bundle then run activate.sh in one ssh. Returns the activate
     CompletedProcess, or the failed scp CompletedProcess if the copy failed."""
@@ -119,7 +120,7 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
     scp = _run(runner, _scp_argv(bundle_path, f"{host}:{bundle_name}", batch=not interactive))
     if scp.returncode != 0:
         return scp
-    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id)
+    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin)
     return _run(runner, _ssh_argv(host, remote, interactive=interactive),
                 capture=not interactive, timeout=timeout)
 
@@ -145,7 +146,7 @@ def deploy(binding, manifest, bundle_path, *, timeout=DEFAULT_TIMEOUT, runner=su
     layout, agent = manifest["layout"], manifest["agent"]
     print(f"deploy {release_id} / {bundle_id} -> {host} (service {SERVICE_NAME})")
     result = _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
-                                interactive=False, timeout=timeout)
+                                binding.uv_bin, interactive=False, timeout=timeout)
     if result.returncode != 0 and getattr(result, "stdout", None) is None:
         print(f"scp failed (exit {result.returncode})", file=sys.stderr)
         return result.returncode
@@ -224,5 +225,5 @@ def bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     print("== step 5: first deploy ==")
     release_id, bundle_id = read_bundle_ids(bundle_path)
     result = _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
-                                interactive=True, timeout=DEFAULT_TIMEOUT)
+                                binding.uv_bin, interactive=True, timeout=DEFAULT_TIMEOUT)
     return _report_activation(result)

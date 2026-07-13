@@ -45,7 +45,7 @@ E_ROLLBACK_FAIL=15
 SYSTEMCTL_CMD="${SYSTEMCTL_CMD:-sudo systemctl}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 
-BUNDLE="" AGENT_ROOT="" PROFILES_ROOT="" RELEASE_ID="" BUNDLE_ID="" SERVICE="" PORT=""
+BUNDLE="" AGENT_ROOT="" PROFILES_ROOT="" RELEASE_ID="" BUNDLE_ID="" SERVICE="" PORT="" UV_BIN=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bundle)        BUNDLE="$2"; shift 2 ;;
@@ -55,16 +55,33 @@ while [[ $# -gt 0 ]]; do
     --bundle-id)     BUNDLE_ID="$2"; shift 2 ;;
     --service)       SERVICE="$2"; shift 2 ;;
     --port)          PORT="$2"; shift 2 ;;
+    --uv-bin)        UV_BIN="$2"; shift 2 ;;
     *) echo "unknown argument: $1" >&2; exit "$E_VALIDATION" ;;
   esac
 done
 
-for req in BUNDLE AGENT_ROOT PROFILES_ROOT RELEASE_ID BUNDLE_ID SERVICE PORT; do
+for req in BUNDLE AGENT_ROOT PROFILES_ROOT RELEASE_ID BUNDLE_ID SERVICE PORT UV_BIN; do
   if [[ -z "${!req}" ]]; then
     echo "missing required argument: --${req,,}" >&2
     exit "$E_VALIDATION"
   fi
 done
+
+# uv interpreter fully vetted BEFORE any on-disk mutation (Step 1): absolute,
+# present, executable, pinned version. A bad uv must never leave a half-staged tree.
+if [[ "$UV_BIN" != /* ]]; then
+  echo "uv-bin must be an absolute path: $UV_BIN" >&2
+  exit "$E_VALIDATION"
+fi
+if [[ ! -f "$UV_BIN" || ! -x "$UV_BIN" ]]; then
+  echo "uv-bin not an executable file: $UV_BIN" >&2
+  exit "$E_VALIDATION"
+fi
+UV_VERSION_LINE="$("$UV_BIN" --version 2>/dev/null || true)"
+if [[ "$UV_VERSION_LINE" != "uv 0.11.28"* ]]; then
+  echo "uv-bin version must be uv 0.11.28, got: ${UV_VERSION_LINE:-<none>}" >&2
+  exit "$E_VALIDATION"
+fi
 
 VERIFY="$BUNDLE/bundle_verify.py"          # verifier shipped at bundle root
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${PORT}/info}"
@@ -143,9 +160,12 @@ stage_part() {
 stage_part "$BUNDLE/agent"    "$STAGED_AGENT"    "$BUNDLE/agent/release-manifest.json"
 stage_part "$BUNDLE/profiles" "$STAGED_PROFILES" "$BUNDLE/profiles/profile-manifest.json"
 
-# --- Step 5: venv in staged release (lock file only) + chmod scripts ---
-"$PYTHON_BIN" -m venv "$STAGED_AGENT/venv"
-"$STAGED_AGENT/venv/bin/pip" install -r "$STAGED_AGENT/requirements.lock.txt"
+# --- Step 5: uv sync into the staged release (dirname stays "venv" via
+# UV_PROJECT_ENVIRONMENT; --locked = uv.lock is authoritative) + chmod scripts ---
+"$UV_BIN" python install 3.14.6
+UV_PROJECT_ENVIRONMENT=venv UV_CACHE_DIR="$AGENT_ROOT/cache/uv-deploy" \
+  "$UV_BIN" sync --project "$STAGED_AGENT" \
+  --locked --python 3.14.6 --managed-python --no-build --no-dev
 chmod +x "$STAGED_PROFILES"/scripts/*.sh
 find "$STAGED_AGENT" -maxdepth 1 -name '*.sh' -exec chmod +x {} +
 
