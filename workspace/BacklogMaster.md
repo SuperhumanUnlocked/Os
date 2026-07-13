@@ -131,11 +131,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
-| BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
+| BL-109 | uv + pyproject.toml migration (frozen versions, Win + Spark + deploy channel) | INFRA | — | FEAT | CROSS | M | READY | 2026-07-13 |
+| BL-110 | Dependency refresh under uv (tranchiert, fenced) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
+| BL-111 | Python 3.13 interpreter bump (uv-managed, Win + Spark + deploy) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
+| BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 
 ### Cluster G — Research & Spikes
 
@@ -416,22 +419,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-081 — Dependency Lock-Workflow Maturity (pip-tools / uv)
-
-**Type:** `RESEARCH` | **Module:** `INFRA` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-06-29
-
-- **Genesis:** Split out of **BL-080** (Dependency Refresh) as deferred decision D4. The BL-080 close left it homeless — it andocks to no existing BL (BL-056 is schema-codegen; BL-069 explicitly scopes out pytest-/dev-tooling-hygiene), and an archive-only park = lost. This card is its live home.
-- **Question:** Adopt `pip-tools` (`pip-compile` / `pip-sync`) or `uv` (Astral) to automate the abstract-vs-concrete dependency split — loose ranges in `requirements.txt` ↔ exact pins in `requirements.lock.txt` — instead of hand-maintaining the lock via `pip freeze`?
-- **Evidence base (post-BL-080):** one full refresh was run manually (freeze baseline → fenced clean rebuild → per-tranche `pip freeze` snapshots). Pain was low; the manual model held. The decision is therefore **not urgent** — it is a "do we want tool-assisted reproducibility going forward" question, now informed by real experience rather than speculation.
-- **Decides:** keep the manual `pip freeze` workflow vs. introduce a compile/sync tool. If a tool: which (`pip-tools` = minimal/conservative; `uv` = fast/all-in-one but younger), and whether to migrate `requirements.txt` → `requirements.in`.
-- **READY-Gate (σ-Pivot):** a concrete trigger — a reproducibility incident (lock drift biting), a multi-device need for deterministic installs (cf. **BL-036**), or recurring manual-freeze friction. No tooling adoption without a felt need. Until then: park.
-- **Cross-link:** **BL-036** (Multi-Device) — deterministic cross-device installs would be a natural trigger; the **BL-069** "Not in scope" note (pytest-/dev-tooling hygiene) is the adjacent homeless-hygiene theme.
-- **Triangle-Pflicht:** light — INFRA/dev-tooling, no runtime contract. Concept-level only if a tool is actually adopted (then: migration path + lockfile governance).
-- **Why IDEA:** no trigger yet; pure forward-looking maturity decision, parked with its evidence base intact.
-
-
----
-
 ### BL-084 — Governed two-path file operations (move/rename)
 
 **Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-01
@@ -471,8 +458,9 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:** none hard. Soft: `config/loader.py` (the merge logic it wraps). **BL-036 hard-depends on this** (Stufe 3 builds on Stufe 2).
 - **Affected (preliminary):** `Gepetto/Start_Gepetto_Workbench.ps1`, `Gepetto/setup.ps1`, `Gepetto/config/loader.py` (if the entry logic moves to a shared Python module), packaging config (if `.exe`), `master.md` §3 (start/Golden-Path docs).
 - **Why IDEA:** the technical form (`.exe` vs. hardened script vs. shim) is a genuine design choice for Triangle; the operator has stated the *goal* (`Gepetto.exe`, starts everywhere) but not fixed the *means*.
-- **Not in scope:** multi-device-aware start / device identity / per-device orchestration (→ BL-036 Stufe 3); dependency lock workflow (BL-081).
-- **Cross-link:** **BL-036** (Stufe 3 hard-depends on this bootstrapper); **BL-062 AP-3.5d** (the launcher bug that triggered this BL); **BL-081** (dependency lock — adjacent infra hygiene).
+- **Not in scope:** multi-device-aware start / device identity / per-device orchestration (→ BL-036 Stufe 3); toolchain migration (BL-109 — runs BEFORE this BL).
+- **Cross-link:** **BL-036** (Stufe 3 hard-depends on this bootstrapper); **BL-062 AP-3.5d** (the launcher bug that triggered this BL); **BL-109** (uv migration — the toolchain this BL builds on).
+- **Andock (BL-081 research dissolution, 2026-07-13):** concept this bootstrapper against the **uv world**, not the `.ps1`/venv status quo — after BL-109, `uv sync` reconstructs the venv deterministically from `uv.lock` and `uv run -m Gepetto...` starts modules without activation magic; venv discovery + activation fragility drop out of this BL's problem space. Expect substantial scope shrink; re-cut the scope at concept start against the then-live toolchain.
 - **Andock (BL-062 AP-7, 2026-07-03) — empty-string ENV override semantics:** `config/loader.py` reads ENV overrides inconsistently: the merge (`:217`) treats `GEPETTO_SPARK_ENDPOINT=""` as a *set* override (`env_value is not None` → `spark.endpoint=""`), while `spark_endpoint_is_defaulted` treats empty-string ENV as *no* override (truthiness). Consequence: an empty endpoint ENV (real case: a start script exporting an unset var → `""`, or a `.env` line with no value) silently sets `spark.endpoint=""` — Spark unreachable — **without firing the defaulted-warning**. Same silent-failure class this BL exists to kill; belongs here because BL-085 rebuilds the `load_config` + `spark_defaulted_warning` + ENV-export surface into a shared Python entrypoint, so the convention is decided once, in the layer that owns it. **Decision (operator + Triangle, 2026-07-03):** empty or whitespace-only ENV value = **unset**, uniform across **all** `GEPETTO_*` runtime-config overrides (not just the Spark endpoint); a set-but-empty override is ignored **and warned**. No ad-hoc truthiness — both merge and warn read ENV through **one central helper** (`read_env_override()`), the single source of ENV-read semantics (same "one validation source" discipline as `is_valid_binding_value`). **Acceptance:** (a) `GEPETTO_SPARK_ENDPOINT=""` must NOT set `spark.endpoint=""` — it falls through to the default; (b) a set-but-empty `GEPETTO_*` override emits a warning; (c) the same empty=unset semantics apply to every `GEPETTO_*` override, via the shared helper. **Scope caveat:** if BL-085 slips far enough that the live AP-3.5d warning starts producing *actively wrong* warnings before BL-085 runs, split this into a standalone config fix rather than waiting.
 - **Andock (BL-087 Triangle, 2026-07-05) — tunnel-client upgrade policy:** BL-087 ships OpenAI's `tunnel-client` (v0.0.10, SHA256-verified GitHub release) as a machine-local interface (`Gepetto/EC/Tools/OpenAITunnelclient/`, whole dir gitignored, manual desktop-shortcut start; UI start/stop split to BL-094). The ongoing *upgrade discipline* — release-check cadence + who owns long-term SHA256 re-verification on each version bump — is operations scope, not BL-087's, and belongs here because BL-085 rebuilds the launcher/start-tooling surface. Minimal alternative if BL-085 slips: a one-line note in the master.md §3 Golden-Path at BL-087 close. Low urgency (v0.0.10 works; no forced upgrade).
 - **Andock (BL-087, 2026-07-06) — Caddy relocation + version refresh:** two Caddy housekeeping items surfaced during BL-087's `EC/Tools/` placement decision, both on BL-085's surface (`setup.ps1`, `runtime.json` `caddy_bin`, `EC/caddy/README.md`, the vendored 49MB binary): **(a) relocate** `EC/caddy/` -> `EC/Tools/caddy/` for structural consistency (flat `EC/caddy` is unfortunate; the tunnel set the `EC/Tools/` precedent), and fix the **dead `tools/caddy/` references** in `.gitignore:86` + `setup.ps1:716` that never matched the live `EC/caddy/` path (BL-087 IST finding); **(b) version refresh** — pinned Caddy is **2.10.2** (`EC/caddy/README.md`), a newer release exists (**2.11.4** seen 2026-07-06); bump the binary + refresh the README version/SHA pin. **At implementation: verify the then-latest Caddy release + its SHA256; do NOT hardcode 2.11.4.** Low urgency; NOT BL-087 (own testable change).
@@ -549,3 +537,62 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
 - **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
+
+---
+
+### BL-109 — uv + pyproject.toml Migration (frozen versions)
+
+**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
+
+- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13 after its research closed: 3 external reports — Perplexity/Gemini/Grok — + operator decisions D1–D5; the decision record lives in the BL-109..112 cards). **D1: uv adopted** — 0.11.x, pre-1.0 but production-stable de-facto standard (~66% CI adoption per State-of-Python 2026); universal lockfile; integrated interpreter management (`uv python install`, python-build-standalone); standards-compliant (pyproject.toml), so the pip return path stays open — no lock-in.
+- **Goal:** Pure **workflow migration at frozen versions** — same packages, same behavior, new toolchain. `requirements.txt` + hand-freeze-lock → `pyproject.toml` + `uv.lock`; venv rebuilt via `uv sync`; interpreter pin UNCHANGED (bump = BL-111).
+- **Ordering rationale (do not re-litigate):** uv FIRST, then refresh (BL-110), then bump (BL-111) — uv is the tool the later steps are done WITH; the reverse order pays the refresh twice and debugs the bump with the old toolchain. Rollback property gained: `git revert` on `uv.lock` + `uv sync` = prior state in seconds.
+- **Migration recipe (from research — verify live at implementation):** freeze current venv → declare frozen pins as `[tool.uv.constraint-dependencies]` → `uv add` the top-level deps (today's loose ranges) → `uv lock` (resolver forced onto the frozen state) → drop the constraints block. **Version-identity proof:** pre/post freeze diff empty.
+- **Scope:** Windows + Spark + **the deploy channel by name** — bundle build (`EC/device_agents/deploy`) + the D-9v2 clean-venv-lock rule (BL-029 concept) re-based on uv; `setup.ps1`, `Start_Gepetto_Workbench.ps1`, master.md §3 Golden Paths (tests, DB reconstruction preamble, deploy) updated.
+- **Known pitfall (research):** `uv.lock` resolves universally, but a transitive dep without an aarch64 wheel forces a source build at `uv sync` on the Spark → build deps must exist on the device, and a target-class sync test is part of acceptance, not an afterthought.
+- **Acceptance:** (a) freeze diff empty (version identity); (b) full suite green; (c) `uv sync` green on the Spark target class; (d) deploy bundle build + verify cycle green; (e) docs updated.
+- **Cross-links:** **BL-085** (Bootstrapper — designs against the uv world, see its andock note); **BL-036** (multi-device — consumer of deterministic cross-device installs); **BL-110/111** (hard-depend on this); **BL-112** (soft).
+- **Why READY:** decisions closed by the BL-081 research; needs a light concept (migration path + lockfile governance — Triangle-light per the old BL-081 ruling), then execution.
+
+---
+
+### BL-110 — Dependency Refresh under uv
+
+**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
+
+- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decision D3). Step 2 of the toolchain sweep: after BL-109, before BL-111.
+- **Goal:** All libs to current stable, under uv, tranchiert per the proven BL-080 pattern (baseline → tranche bumps → full suite per tranche).
+- **Fence (D3, hard):** `mcp>=1.28,<2.0` — mcp 2.0 is alpha/beta and hard-breaking (stateless protocol per 2026-07-28 spec, `FastMCP`→`MCPServer` rename, core types split into `mcp-types`); the Access Service imports `mcp.server.fastmcp` directly. The 2.0 migration is a future own BL with its own trigger, never a refresh side-effect.
+- **Gotcha checklist (report claims = Prüfpunkte, NOT facts — verify live against changelogs; IST beats report):** httpx 0.28 (`proxies=`/`app=` removed → `proxy=`/explicit transports; `params={}` merge semantics changed); fastapi (strict Content-Type validation → 422 without `application/json` header; internal router refactor may break `app.routes` introspection); pytest 9 (async tests without a handling plugin FAIL instead of skip; non-None-returning tests FAIL); **pydantic-settings ≥2.14.2 mandatory** (security fix GHSA-4xgf-cpjx-pc3j).
+- **Acceptance:** full suite green per tranche + at close; live smoke (Start_Gepetto + health checks + governed op); `uv sync` green on the Spark target class.
+- **Dependencies:** **BL-109 closed** (hard).
+- **Why READY:** pattern proven (BL-080), fences decided; no concept needed beyond the tranche cut in the WO.
+
+---
+
+### BL-111 — Python 3.13 Interpreter Bump (uv-managed)
+
+**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
+
+- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decision D2).
+- **Decision (D2 — do not re-litigate without new evidence):** target **3.13, latest patch (≥3.13.14)**, NOT 3.14. Blockers recorded 2026-07: **uvloop crash on 3.14** (frame-introspection change → AttributeError/segfault at async-generator finalization; unresolved on aarch64 — exactly the Spark runtime where uvloop runs) + the 3.14.5 emergency GC revert (incremental GC rolled back after production memory-pressure reports). Re-evaluate 3.14 only with an own trigger + fresh research — under uv a later bump is a cheap own mini-cycle.
+- **Goal:** interpreter via `uv python install 3.13` on both devices; `requires-python` + `.python-version` bumped; setup.ps1 min-version check updated; deploy bundle rebuilt on the new interpreter.
+- **Sequencing:** after **BL-110** — current lib versions are what carry support for the newer interpreter; bumping first fails on old wheels.
+- **Standalone-build caveat (research):** python-build-standalone CPython is statically linked (own OpenSSL/CA path, glibc-2.17 baseline, bundled libedit) — deltas vs. distro CPython are minor for the FastAPI workload but belong in the live smoke, not assumed away.
+- **Acceptance (riskiest tranche of the sweep — own full gate):** full suite green on 3.13 on Windows AND Spark; live smoke on both; deploy build + verify cycle green.
+- **Dependencies:** **BL-109 + BL-110 closed** (hard).
+- **Why READY:** target decided, mechanism (`uv python install`) decided; execution-only.
+
+---
+
+### BL-112 — ruff Adoption (sole linter + formatter)
+
+**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-13
+
+- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decisions D4 + D5). Last step of the sweep by operator sequence.
+- **Goal (D4):** ruff as the sole linter + formatter — no black, ever (mixing formats churns). Minimal low-noise core in pyproject.toml: `select = ["F", "E4", "E7", "E9", "I"]`, `ignore = ["E501"]` (line length stays the formatter's job), `target-version` = the live interpreter at execution time (py313 after BL-111). Rule-family expansion (`B`, `UP`, `SIM`) later, separately, only on felt need.
+- **Rollout:** `ruff format` sweep over the whole repo as **one isolated commit** (zero logic mixed in — reviewability), then `ruff check --fix` in small reviewed batches. Deliberately a NEW quality gate, not a replacement of an existing one — the initial churn cost is accepted (operator decision 2026-07-13).
+- **ty decision (D5 — recorded here, deliberately NO own card):** type-checking is NOT introduced. ty is beta (~53% typing-conformance vs. ~98% pyright; no plugin system → cannot model Pydantic-v2 synthesized classes). If type-checking is ever wanted → **pyright first** (native PEP 681 = Pydantic v2 without a plugin); ty only when its plugin system + conformance mature. Own trigger required; no parked card.
+- **Acceptance:** ruff config in pyproject.toml; format-sweep commit + lint-fix commits; full suite green after each; how-to line in master.md if ruff joins the routine loop.
+- **Dependencies:** **BL-109** (soft — config home is pyproject.toml).
+- **Why READY:** config decided by research; execution-only.
