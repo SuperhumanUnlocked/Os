@@ -30,8 +30,8 @@ import sqlite3
 from argparse import Namespace
 from contextlib import closing
 
+from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
 from Gepetto.MK.governance.testing import make_test_governance_db
-from Gepetto.persistence import cli as pcli
 from Gepetto.persistence.cli import (
     _prepare_semantic_gate,
     _QuiescenceGuard,
@@ -117,17 +117,21 @@ class TestQuiescenceGuard:
 
 
 class TestBindingCompleteness:
-    def test_governance_binds_c1_and_c2(self, tmp_path):
+    def test_governance_binds_c1_c2_c3(self, tmp_path):
         gov = make_test_governance_db(tmp_path)
         reg = tmp_path / "registry.db"; reg.touch()
         reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
         gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
         checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
             gov_spec, {"tables": {}}, {"registry": reg_spec, "governance": gov_spec})
-        cleanup()
-        names = {type(c).__name__ for c in checks}
-        assert names == {"CrossDbReferenceCheck", "RequiredRowCheck"}
-        assert extra == ()
+        try:
+            names = {type(c).__name__ for c in checks}
+            assert names == {
+                "CrossDbReferenceCheck", "RequiredRowCheck", "ReconstructionDriftCheck"}
+            assert ctx.oracle is not None
+            assert extra == ()
+        finally:
+            cleanup()
 
     def test_governance_missing_registry_counterpart_is_unavailable(self, tmp_path):
         gov = make_test_governance_db(tmp_path)
@@ -139,6 +143,25 @@ class TestBindingCompleteness:
         cleanup()
         assert checks == ()
         assert [f.code for f in extra] == [ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
+
+    def test_governance_oracle_failure_is_unavailable(self, tmp_path, monkeypatch):
+        gov = make_test_governance_db(tmp_path)
+        reg = tmp_path / "registry.db"; reg.touch()
+        reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
+        gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
+
+        def boom(*a, **k):
+            raise RuntimeError("no topology")
+
+        monkeypatch.setattr(
+            "Gepetto.MK.governance.reconstruction_oracle.build_reconstruction_oracle",
+            boom)
+        checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+            gov_spec, {"tables": {}}, {"registry": reg_spec, "governance": gov_spec})
+        cleanup()
+        assert checks == ()
+        assert [f.code for f in extra] == [
+            ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
 
     def test_registry_binds_c1_with_oracle(self, tmp_path):
         reg_spec = dataclasses.replace(
@@ -172,7 +195,10 @@ class TestGovernanceExportEndToEnd:
         return db
 
     def _registry_dict(self, tmp_path, ref_client):
-        gov = make_test_governance_db(tmp_path)
+        # The governance candidate IS a reconstruction, so C3 is clean and the
+        # end-to-end isolates C1 (the gate builds its oracle the same way).
+        workdir = tmp_path / "gov"; workdir.mkdir()
+        gov = build_reconstruction_oracle(workdir).db_path
         stamp_identity(gov, db_role="governance", schema_owner="MK")
         gov_spec = dataclasses.replace(
             DEFAULT_DB_REGISTRY["governance"], db_path=gov,
@@ -182,10 +208,10 @@ class TestGovernanceExportEndToEnd:
             db_path=self._registry_stub(tmp_path, ref_client))
         return {"governance": gov_spec, "registry": reg_spec}, gov_spec
 
-    def test_orphan_candidate_blocks_and_writes_nothing(self, tmp_path, capsys):
-        # Live registry references internal_2, absent from the seed-only
-        # governance candidate -> C1 orphan blocks the export (candidate, not live).
-        registry, gov_spec = self._registry_dict(tmp_path, "internal_2")
+    def test_orphan_ref_blocks_and_writes_nothing(self, tmp_path, capsys):
+        # Live registry references external_9, absent from the reconstruction
+        # roster -> C1 orphan blocks the export; no baseline written.
+        registry, gov_spec = self._registry_dict(tmp_path, "external_9")
         rc = cmd_export_baseline(
             Namespace(db="governance", force_min_row_shrink=False), registry)
         assert rc == 1
@@ -193,7 +219,7 @@ class TestGovernanceExportEndToEnd:
         assert "cross_db_orphan_reference" in capsys.readouterr().err
 
     def test_clean_candidate_passes(self, tmp_path):
-        # Registry references internal_0, present in the candidate -> gate passes.
+        # Registry references internal_0 (always reconstructed) -> gate passes.
         registry, gov_spec = self._registry_dict(tmp_path, "internal_0")
         rc = cmd_export_baseline(
             Namespace(db="governance", force_min_row_shrink=False), registry)

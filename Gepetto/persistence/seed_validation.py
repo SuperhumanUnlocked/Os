@@ -66,6 +66,9 @@ class ExportGateFault(StrEnum):
     CROSS_DB_ORPHAN_REFERENCE = "cross_db_orphan_reference"
     REQUIRED_ROW_MISSING = "required_row_missing"
     REQUIRED_FIELD_MISMATCH = "required_field_mismatch"
+    ROSTER_MEMBER_UNEXPECTED = "roster_member_unexpected"
+    ROSTER_MEMBER_MISSING = "roster_member_missing"
+    FIELD_DRIFT = "field_drift"
     SEMANTIC_VALIDATION_UNAVAILABLE = "semantic_validation_unavailable"
 
 

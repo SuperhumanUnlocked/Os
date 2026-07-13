@@ -23,16 +23,19 @@
 # DependsOn: []
 # ---
 
-"""C2 required-row check (owner MK/governance).
+"""Governance semantic checks (owner MK/governance): C2 + C3.
 
-Every authz-manifest required:true entry must exist in the governance export
-candidate with its declared authz-role flags. Manifest-generic; approvals are
-runtime-never-seed and out of the candidate projection, so out of scope here.
+C2: manifest required:true rows exist in the export candidate with declared
+authz flags. C3: candidate vs reconstruction-oracle roster diff + projection
+field drift (single-report rule). Pure over the context; no writes.
 """
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
+from Gepetto.persistence.baseline import project_curated
+from Gepetto.persistence.classification import load_manifest as load_classification_manifest
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
     FaultDetail,
@@ -45,6 +48,10 @@ from .authz_manifest import _ROLE_TO_COLUMN, load_manifest
 _CHECK = "C2"
 _OWNER = "MK/governance"
 _SOURCE = "authz_manifest.json"
+
+_CLASSIFICATION_MANIFEST = Path(__file__).resolve().parent / "classification_manifest.yaml"
+_PROJECTION_CLASSES = frozenset({"seedable-public"})
+_ORACLE_SOURCE = "reconstruction_oracle"
 
 
 class RequiredRowCheck:
@@ -85,5 +92,63 @@ class RequiredRowCheck:
                             row_id=client_id, field=column, expected=str(expected),
                             actual=str(actual), expected_source=_SOURCE,
                         ),
+                    ))
+        return faults
+
+
+def _rows_by_id(table) -> dict:
+    if not table:
+        return {}
+    return {r["client_id"]: r for r in table.get("rows", [])}
+
+
+class ReconstructionDriftCheck:
+    """C3: governance export candidate vs the reconstruction oracle projection."""
+
+    def check(self, ctx: SemanticValidationContext) -> Sequence[GateFault]:
+        oracle_tables = project_curated(
+            Path(ctx.oracle.db_path),
+            load_classification_manifest(_CLASSIFICATION_MANIFEST),
+            classes=_PROJECTION_CLASSES,
+        )
+        subject = _rows_by_id(ctx.subject.get("tables", {}).get("clients"))
+        oracle = _rows_by_id(oracle_tables.get("clients"))
+        s_ids, o_ids = set(subject), set(oracle)
+
+        faults: list[GateFault] = []
+        rostered: set[str] = set()
+        for cid in sorted(s_ids - o_ids):
+            rostered.add(cid)
+            faults.append(GateFault(
+                ExportGateFault.ROSTER_MEMBER_UNEXPECTED,
+                f"client {cid!r} in export candidate but not in reconstruction",
+                FaultDetail(
+                    check="C3", owner=_OWNER, db="governance", table="clients",
+                    row_id=cid, expected="absent", actual="present",
+                    expected_source=_ORACLE_SOURCE),
+            ))
+        for cid in sorted(o_ids - s_ids):
+            rostered.add(cid)
+            faults.append(GateFault(
+                ExportGateFault.ROSTER_MEMBER_MISSING,
+                f"client {cid!r} in reconstruction but not in export candidate",
+                FaultDetail(
+                    check="C3", owner=_OWNER, db="governance", table="clients",
+                    row_id=cid, expected="present", actual="absent",
+                    expected_source=_ORACLE_SOURCE),
+            ))
+        # Single-report rule: roster-faulted rows are not also field-diffed.
+        for cid in sorted((s_ids & o_ids) - rostered):
+            s_row, o_row = subject[cid], oracle[cid]
+            for col in sorted(set(s_row) & set(o_row)):
+                if s_row.get(col) != o_row.get(col):
+                    faults.append(GateFault(
+                        ExportGateFault.FIELD_DRIFT,
+                        f"client {cid!r} {col}: candidate={s_row.get(col)!r} "
+                        f"reconstruction={o_row.get(col)!r}",
+                        FaultDetail(
+                            check="C3", owner=_OWNER, db="governance", table="clients",
+                            row_id=cid, field=col, expected=str(o_row.get(col)),
+                            actual=str(s_row.get(col)), expected_source=_ORACLE_SOURCE),
                     ))
         return faults

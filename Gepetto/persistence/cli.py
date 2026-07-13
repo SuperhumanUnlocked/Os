@@ -457,14 +457,28 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
         if not registry_path.exists():
             return (), None, (), noop, (
                 _unavailable(f"live registry DB not readable at {registry_path}"),)
+        from Gepetto.MK.governance.reconstruction_oracle import (
+            build_reconstruction_oracle,
+        )
+        workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
+        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        try:
+            oracle = build_reconstruction_oracle(workdir)
+        except Exception as e:
+            cleanup()
+            return (), None, (), noop, (
+                _unavailable(f"governance reconstruction oracle failed: {e}"),)
         from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
-        from Gepetto.MK.governance.consistency_checks import RequiredRowCheck
+        from Gepetto.MK.governance.consistency_checks import (
+            ReconstructionDriftCheck,
+            RequiredRowCheck,
+        )
         ctx = SemanticValidationContext(
             operation=SemanticOperation.EXPORT, target_db="governance",
-            subject=data, counterparts={"registry": registry_path},
+            subject=data, counterparts={"registry": registry_path}, oracle=oracle,
         )
-        return ([CrossDbReferenceCheck(), RequiredRowCheck()], ctx,
-                (registry_path, spec.db_path), noop, ())
+        return ([CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()],
+                ctx, (registry_path, spec.db_path), cleanup, ())
     if role == "registry":
         from Gepetto.MK.governance.reconstruction_oracle import (
             build_reconstruction_oracle,
@@ -592,7 +606,8 @@ def cmd_export_baseline(
     n_tables = len(data["tables"])
     n_rows = sum(len(t["rows"]) for t in data["tables"].values())
     if spec.db_role == "governance":
-        note = "structural + semantic (C1 cross-DB refs, C2 required rows) gate passed"
+        note = ("structural + semantic (C1 cross-DB refs, C2 required rows, "
+                "C3 reconstruction drift) gate passed")
     elif spec.db_role == "registry":
         note = "structural + semantic (C1 cross-DB refs vs governance oracle) gate passed"
     else:
