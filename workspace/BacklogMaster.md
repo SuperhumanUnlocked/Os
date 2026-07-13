@@ -91,7 +91,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-108 | BL-079 residual refactors (test-seed helper dedup, oracle-ctx builder DRY) | MK+Pers | — | REFACTOR | LOCAL | S | IDEA | 2026-07-13 |
 
 ### Cluster B — UI/UX Polish
 
@@ -550,14 +549,3 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
 - **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
-
----
-
-### BL-108 — BL-079 residual refactors
-
-**Type:** `REFACTOR` | **Module:** `MK+Pers` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-13
-
-- **Genesis:** BL-079 AP-9 triage (findings collector; report 2026-07-13). Two DRY items, both correct-but-duplicated code — no falsehoods, no behavior change:
-  1. `MK/governance/testing.py` `_seed_internal_0_only` is redundant with `apply_seeds` post-BL-088 (both seed only internal_0); dedup touches test infra + several call sites.
-  2. `persistence/cli.py`: oracle+ctx construction duplicated between `_prepare_semantic_gate` (export) and `_startup_semantic` (boot) — extract a shared builder for the governance branch.
-- **Gate note:** pure refactor — justification is Simplification (Gate 2b Q1); no Triangle needed (LOCAL). Full-suite gate as usual.

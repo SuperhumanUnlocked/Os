@@ -345,8 +345,9 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
     """Insert ONLY the ``internal_0`` bootstrap row.
 
     The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
-    (Bootstrap-Admin: worker+governance+registry authorized, ``display_name``
-    ``'Gepetto_UI'``, ``visible_in_ui=0``). An explicit single-row helper so the
+    (Bootstrap-Admin: governance+registry authorized, worker NOT authorized
+    -- admin interface, not a worker target; ``display_name`` ``'Gepetto_UI'``,
+    ``visible_in_ui=0``). An explicit single-row helper so the
     seed-independence proof starts bootstrap-only and every subsequent
     ``create_client`` targets a missing client. Single-statement INSERT relies
     on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
@@ -359,7 +360,7 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
             "status, description, created_at, updated_at, updated_by"
             ") VALUES ("
             "'internal_0', 'Gepetto_UI', 'internal', 'internal', 0, 0, 0, 0, 0, "
-            "1, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
+            "0, 1, 1, 'active', NULL, datetime('now'), datetime('now'), ?)",
             (actor,),
         )
 

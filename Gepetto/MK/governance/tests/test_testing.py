@@ -160,12 +160,13 @@ class TestProvisionBootstrapOnly:
         assert {c.client_id for c in store.list_clients()} == {"internal_0"}
 
     def test_bootstrap_row_matches_seed_shape(self, tmp_path):
-        """internal_0 carries its Bootstrap-Admin fields (mirrors Seed 001)."""
+        """internal_0 carries its Bootstrap-Admin fields (mirrors Seed 001):
+        governance+registry authorized, worker NOT authorized."""
         db = provision_test_governance_db(tmp_path)
         boot = MKStore(db).get_client("internal_0")
         assert boot is not None
         assert boot.display_name == "Gepetto_UI"
-        assert boot.worker_authorized is True
+        assert boot.worker_authorized is False
         assert boot.governance_authorized is True
         assert boot.registry_authorized is True
         assert boot.visible_in_ui is False
