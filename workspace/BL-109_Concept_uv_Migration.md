@@ -90,14 +90,17 @@ Pure workflow migration at frozen versions — same packages, same behavior, new
 
 **Definition of done (per AP → BL):** no dead code (replaced code deleted in the same commit, never deferred to the collector); comments AI-optimized per master.md §Comment Rule. Commit messages single-line Conventional Commits.
 
+**No feature branch** (operator+architect decision, 2026-07-13): not a complex/multi-repo/multi-session sub-project by the master.md branch rule; commits are few and each is coherent + suite-green; rollback via `git revert <cutover-commit>` + `uv sync` is faster than a branch merge; operating-constraint permits a briefly mixed `master`, and the BL is executed in one sitting (no need for a runnable `master` between APs). Work directly on `master`.
+
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
-| **AP-0** | Branch | `feature/bl-109-uv-migration` from `master` | — |
 | **AP-1** | Project contract + frozen lock | Windows uv-bootstrap verified (G1); create `pyproject.toml`@`D:\Lab` (A/D/J), `.python-version`; cleaned-closure migration (E, HARD STOP on unclassified diff); `uv lock --check`; import-gate (§7); header-exemption check (I). `requirements.txt` KEPT. No consumer cutover. | `build(uv): pyproject + frozen uv.lock at repo root` |
 | **AP-2** | Environment + setup cutover | Rename old `venv` aside; `uv sync --locked --python $PythonCmd` → `.venv`; `uv pip check`; normalized freeze-identity proof; switch `setup.ps1` + `Start_Gepetto_Workbench.ps1` + delete `requirements.txt` **all in one commit** (G3); master.md §3 Golden Paths. Delete old venv backup after green. | `refactor(uv): cutover setup + launcher to uv, retire requirements.txt` |
 | **AP-3** | Live-Smoke | Start_Gepetto + health 8100/8000/8300/8200 + Caddy `/access/health` + one governed write E2E; setup-from-absent-env AND setup-on-existing-env. | — |
 | **AP-4** | Findings collector | triage strays from AP-1/2; small → here, large → backlog | `chore(uv): bl-109 findings cleanup` |
-| **AP-5** | Docs + Merge | master.md §6 (uv 0.11.28 observed on spark-509a, not yet in deploy path); BL-111 andock (Spark activate.sh + World 2 pyproject; first real aarch64 lock verification); `--no-ff` merge; tag `bl-109-uv-migration` | `docs: bl-109 complete` |
+| **AP-5** | Docs | master.md §6 (uv 0.11.28 observed on spark-509a, not yet in deploy path); BL-111 andock (Spark activate.sh + World 2 pyproject; first real aarch64 lock verification); tag `bl-109-uv-migration` on the final commit (no merge — direct on `master`) | `docs: bl-109 complete` |
+
+**Rollback:** any AP going wrong → `git revert` the offending commit + `uv sync --locked` restores the prior environment in seconds (the property that makes the branch unnecessary). The renamed-aside old `venv` (AP-2) is the second net until the new `.venv` proves green.
 
 **AP-1 migration detail (load-bearing procedure — verify each command against live uv 0.11.28; IST beats brief):**
 1. Record live Python version + `pip freeze` (observed state).
@@ -152,16 +155,16 @@ If either fails, Option A is not wrong — a hidden CWD/import dependency exists
 - **What is decided (do not reopen):** §4. The 3 most-likely-reopened-in-error, flagged in-table: A (root ≠ later src-move), C (`.venv` not `venv`-pinning), D (universal lock, no win32 fence).
 - **What is frozen ground truth (do not re-scan):** §2 — two-worlds deps, single `$VenvPython` def, no existing pyproject/setup.* at root, winget currently pulls 3.14, stdlib-only bundle_verify. No read-only IST WO was run; §2 is direct live-read.
 - **What is open (verify live at implementation):** exact uv constraint-layer mechanism; whether any frozen wheel trips 0.11.28 ZIP-hardening; header-builder's current pyproject handling; concrete live 3.12.x patch for `.python-version`.
-- **What comes next:** AP-0 branch → AP-1 (the careful AP — cleaned-closure migration with operator HARD STOP).
-- **Sequencing:** AP-0 → AP-1 → AP-2 → AP-3 live-smoke → AP-4 findings → AP-5 docs/merge; per-AP Golden-Path gate; operator runs git / pytest / smoke.
-- **Baseline:** 3066 passed + 1 skipped (after BL-108); cut `feature/bl-109-uv-migration` from `master`.
+- **What comes next:** AP-1 (the careful AP — cleaned-closure migration with operator HARD STOP), directly on `master` (no branch — see §6).
+- **Sequencing:** AP-1 → AP-2 → AP-3 live-smoke → AP-4 findings → AP-5 docs; per-AP Golden-Path gate; operator runs git / pytest / smoke; executed in one sitting. Rollback = `git revert` + `uv sync`.
+- **Baseline:** 3066 passed + 1 skipped (after BL-108); work directly on `master`.
 - **Reference files:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` BL-109 card; downstream BL-110/111/112/085/113.
 
 ---
 
 ## 10. Work Orders (chat → Claude Code)
 
-One WO per implementation AP (AP-0 branch + AP-3 live-smoke + AP-5 git/doc: chat does directly, no WO). WO lives only as a chat artifact — never committed.
+One WO per implementation AP (AP-3 live-smoke + AP-5 git/doc: chat does directly, no WO). WO lives only as a chat artifact — never committed.
 
 - **Hard limit ≤ 5 KiB.** Over budget → split the AP.
 - **Reference, don't restate** — point to §-anchors (§2 IST, §4 decision rows, the AP row), never re-explain concept semantics.
