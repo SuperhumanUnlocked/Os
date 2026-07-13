@@ -67,8 +67,8 @@ class ClientProvision:
     (``None`` meaning "no workspace_root write" -- E7: leave the runtime SoT
     untouched), the declared ``visible_in_ui`` (reconstructed verbatim, except the
     bootstrap slot whose visibility is seed-owned and set_visible-refused), and the
-    declared ``display_name`` (``None`` meaning "no display_name write" -- the
-    column default / seed value stands). ``client_kind`` is the raw declared
+    declared ``display_name`` and ``description`` (``None`` meaning "no write" --
+    the column default / seed value stands). ``client_kind`` is the raw declared
     string (execute converts to ``ClientKind``
     only on the create path, matching apply: a replace never re-evaluates kind).
     Whether execute creates or replaces is a runtime existence decision; the
@@ -80,6 +80,7 @@ class ClientProvision:
     workspace_root: Optional[str]
     visible_in_ui: bool
     display_name: Optional[str]
+    description: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -157,6 +158,7 @@ def build_topology_plan(
             workspace_root=c.workspace_root,
             visible_in_ui=c.visible_in_ui,
             display_name=c.display_name,
+            description=c.description,
         )
         for c in topology.clients
     )

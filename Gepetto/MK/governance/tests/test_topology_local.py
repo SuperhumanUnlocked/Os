@@ -263,3 +263,32 @@ class TestDisplayNameField:
     def test_non_string_rejected(self, tmp_path):
         with pytest.raises(TopologyFileError, match="display_name must be"):
             self._one(tmp_path, display_name=123)
+
+
+class TestDescriptionField:
+    """description parsing (BL-079 AP-5x)."""
+
+    def _one(self, tmp_path, **overrides):
+        client = {"client_id": "internal_2", "client_kind": "internal",
+                  "workspace_root": None,
+                  "bindings": [{"binding_kind": "ip_allowlist",
+                                "binding_value": "127.0.0.1", "status": "active"}]}
+        client.update(overrides)
+        topo = load_client_topology(
+            _write(tmp_path / "t.json", {"version": 1, "clients": [client]})
+        )
+        return topo.clients[0]
+
+    def test_absent_defaults_to_none(self, tmp_path):
+        assert self._one(tmp_path).description is None
+
+    def test_declared_string_preserved(self, tmp_path):
+        assert self._one(tmp_path, description="Local LLMs").description == "Local LLMs"
+
+    def test_empty_string_rejected(self, tmp_path):
+        with pytest.raises(TopologyFileError, match="description must be"):
+            self._one(tmp_path, description="")
+
+    def test_non_string_rejected(self, tmp_path):
+        with pytest.raises(TopologyFileError, match="description must be"):
+            self._one(tmp_path, description=7)

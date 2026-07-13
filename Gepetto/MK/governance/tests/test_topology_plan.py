@@ -62,7 +62,7 @@ from Gepetto.MK.governance.topology_plan import (
 # absent => no write / column NULL (external_2). internal_0 is seeded, not in-topology.
 _TOPOLOGY_CLIENTS = [
     {"client_id": "internal_2", "client_kind": "internal", "workspace_root": "D:\\Lab",
-     "display_name": "Spark",
+     "display_name": "Spark", "description": "Local LLMs on Spark via HTTP",
      "bindings": [
          {"binding_kind": "ip_allowlist", "binding_value": "127.0.0.1", "status": "active"},
          {"binding_kind": "ip_allowlist", "binding_value": "192.168.50.197", "status": "active"},
@@ -86,27 +86,27 @@ _TOPOLOGY_CLIENTS = [
 
 # GOLDEN: full governance.db state the production chain (migrate -> seed(internal_0)
 # -> apply real topology+manifest) produces on the fixture above. REGENERATED
-# 2026-07-12 via the pre-capture procedure after AP-3 (seed worker 1->0, approvals
-# revoked 0/0 for all, display_name into topology) -- captured, never hand-edited.
+# 2026-07-12 via the pre-capture procedure after AP-5x (description into topology;
+# only internal_2 declares one, the rest stay NULL) -- captured, never hand-edited.
 # This is the equivalence oracle: the real apply must reproduce it byte-for-byte.
 _GOLDEN_CLIENTS = {
-    "external_1": {"display_name": "Claude", "client_kind": "external", "client_type": "external",
+    "external_1": {"display_name": "Claude", "description": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 1},
-    "external_2": {"display_name": None, "client_kind": "external", "client_type": "external",
+    "external_2": {"display_name": None, "description": None, "client_kind": "external", "client_type": "external",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 0},
-    "internal_0": {"display_name": "Gepetto_UI", "client_kind": "internal", "client_type": "internal",
+    "internal_0": {"display_name": "Gepetto_UI", "description": None, "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 1, "registry_authorized": 1,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": None, "visible_in_ui": 0},
-    "internal_2": {"display_name": "Spark", "client_kind": "internal", "client_type": "internal",
+    "internal_2": {"display_name": "Spark", "description": "Local LLMs on Spark via HTTP", "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 1, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": "D:\\Lab", "visible_in_ui": 1},
-    "internal_4": {"display_name": "Node4", "client_kind": "internal", "client_type": "internal",
+    "internal_4": {"display_name": "Node4", "description": None, "client_kind": "internal", "client_type": "internal",
                    "worker_authorized": 0, "governance_authorized": 0, "registry_authorized": 0,
                    "read_auto_approve": 0, "write_auto_approve": 0,
                    "workspace_root": "D:\\W4", "visible_in_ui": 1},
@@ -131,7 +131,7 @@ def _dump_state(db_path: Path):
         conn.row_factory = sqlite3.Row
         clients = {}
         for r in conn.execute(
-            "SELECT client_id, display_name, client_kind, client_type, "
+            "SELECT client_id, display_name, description, client_kind, client_type, "
             "worker_authorized, governance_authorized, registry_authorized, "
             "read_auto_approve, write_auto_approve, workspace_root, visible_in_ui "
             "FROM clients"
@@ -161,6 +161,7 @@ def _make_topology() -> ClientTopology:
             ),
             visible_in_ui=c.get("visible_in_ui", True),
             display_name=c.get("display_name", None),
+            description=c.get("description", None),
         )
         for c in _TOPOLOGY_CLIENTS
     )
@@ -201,7 +202,7 @@ class TestPlannerCoverage:
         # they are per-client grants carried in plan.grants, not per-provision.
         assert {f.name for f in fields(ClientProvision)} == {
             "client_id", "client_kind", "bindings", "workspace_root",
-            "visible_in_ui", "display_name",
+            "visible_in_ui", "display_name", "description",
         }
 
     def test_provisions_mirror_topology_per_client(self):
@@ -216,6 +217,8 @@ class TestPlannerCoverage:
         assert by_id["internal_2"].visible_in_ui is True         # absent -> default true
         assert by_id["internal_2"].display_name == "Spark"       # declared
         assert by_id["external_2"].display_name is None          # absent -> no write
+        assert by_id["internal_2"].description == "Local LLMs on Spark via HTTP"
+        assert by_id["external_1"].description is None           # absent -> no write
         assert by_id["internal_2"].bindings == (
             BindingSpec(BindingKind("ip_allowlist"), "127.0.0.1", LifecycleStatus("active")),
             BindingSpec(BindingKind("ip_allowlist"), "192.168.50.197", LifecycleStatus("active")),

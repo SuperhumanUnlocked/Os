@@ -47,18 +47,19 @@ _SOURCE = {
     "client_type":           "topology",
     "visible_in_ui":         "topology",
     "display_name":          "topology",
+    "description":           "topology",
     "worker_authorized":     "manifest",
     "governance_authorized": "manifest",
     "registry_authorized":   "manifest",
     "max_lines":             "column-default",
     "max_bytes":             "column-default",
     "status":                "column-default",
-    "description":           "column-default",
 }
 
 # ClientProvision fields that map to a clients column (client_type is reconstructed
 # from client_kind; bindings/workspace_root are not seedable-public columns).
-_PROVISION_COLUMNS = {"client_id", "client_kind", "client_type", "visible_in_ui", "display_name"}
+_PROVISION_COLUMNS = {"client_id", "client_kind", "client_type", "visible_in_ui",
+                      "display_name", "description"}
 
 
 def _seedable_public_columns() -> set[str]:

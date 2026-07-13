@@ -88,9 +88,9 @@ class TopologyClient:
     (the column default; a normal declared client is visible). ``internal_0``
     must declare it explicitly ``false`` -- bootstrap admin is active-but-hidden.
 
-    ``display_name`` (BL-079 AP-3) is the declared UI label. Absent / ``null``
-    -> no write (the column default stands); a declared string is reconstructed
-    verbatim by apply.
+    ``display_name`` (BL-079 AP-3) and ``description`` are declared UI text.
+    Absent / ``null`` -> no write (the column default stands); a declared string
+    is reconstructed verbatim by apply.
     """
 
     client_id: str
@@ -99,6 +99,7 @@ class TopologyClient:
     bindings: tuple[TopologyBinding, ...]
     visible_in_ui: bool = True
     display_name: Optional[str] = None
+    description: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,14 @@ def _parse_client(raw: object, *, source_path: Path, index: int) -> TopologyClie
             f"{where}.display_name must be a non-empty string or null"
         )
 
+    description = raw.get("description", None)
+    if description is not None and (
+        not isinstance(description, str) or not description
+    ):
+        raise TopologyFileError(
+            f"{where}.description must be a non-empty string or null"
+        )
+
     raw_bindings = raw.get("bindings")
     if not isinstance(raw_bindings, list):
         raise TopologyFileError(f"{where}.bindings must be a list")
@@ -245,6 +254,7 @@ def _parse_client(raw: object, *, source_path: Path, index: int) -> TopologyClie
         bindings=bindings,
         visible_in_ui=visible_in_ui,
         display_name=display_name,
+        description=description,
     )
 
 

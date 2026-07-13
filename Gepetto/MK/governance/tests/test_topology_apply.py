@@ -96,6 +96,14 @@ def _dname(db_path: Path, client_id: str):
         ).fetchone()[0]
 
 
+def _desc(db_path: Path, client_id: str):
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        return conn.execute(
+            "SELECT description FROM clients WHERE client_id = ?",
+            (client_id,),
+        ).fetchone()[0]
+
+
 _INTERNAL_2 = {
     "client_id": "internal_2",
     "client_kind": "internal",
@@ -210,6 +218,17 @@ class TestApplyStep:
         f = _write(tmp_path / "topo.json", _topology([_EXTERNAL_1]))
         load_and_apply_topology(db_path=db_path, topology_path=f)
         assert _dname(db_path, "external_1") is None
+
+    def test_present_client_path_sets_declared_description(self, db_path, tmp_path):
+        named = dict(_EXTERNAL_1, description="Claude via MCP")
+        f = _write(tmp_path / "topo.json", _topology([named]))
+        load_and_apply_topology(db_path=db_path, topology_path=f)
+        assert _desc(db_path, "external_1") == "Claude via MCP"
+
+    def test_null_description_left_untouched(self, db_path, tmp_path):
+        f = _write(tmp_path / "topo.json", _topology([_EXTERNAL_1]))
+        load_and_apply_topology(db_path=db_path, topology_path=f)
+        assert _desc(db_path, "external_1") is None
 
     def test_internal_2_present_assertion(self, db_path, tmp_path):
         f = _write(tmp_path / "topo.json", _topology([_INTERNAL_2]))

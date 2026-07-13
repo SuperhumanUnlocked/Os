@@ -129,6 +129,7 @@ def apply_topology(
                 ClientKind(provision.client_kind),
                 provision.bindings,
                 display_name=provision.display_name,
+                description=provision.description,
                 actor=actor,
             )
             report.created.append(provision.client_id)
@@ -137,11 +138,15 @@ def apply_topology(
                 provision.client_id, provision.bindings, actor=actor
             )
             report.replaced.append(provision.client_id)
-            # display_name on the replace path only when declared (non-null) --
-            # null means "leave the current value" (create seeds it at NULL).
+            # display_name / description on the replace path only when declared
+            # (non-null) -- null leaves the current value (create seeds at NULL).
             if provision.display_name is not None:
                 tooling.set_display_name(
                     provision.client_id, provision.display_name, actor=actor
+                )
+            if provision.description is not None:
+                tooling.set_description(
+                    provision.client_id, provision.description, actor=actor
                 )
 
         # workspace_root only when provisioned (non-null) -- null = leave the
