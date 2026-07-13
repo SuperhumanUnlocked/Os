@@ -4,7 +4,7 @@
 **Date:** 2026-07-13  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-108  
+**Last assigned BL-ID:** BL-113  
 
 
 
@@ -16,6 +16,7 @@
 - Master.md Section 6 retains only: Current Phase, Branch, Last Completed, Blockers.
 - Items leave this document only by: promotion to WP (→ Strategic Plan) or deletion.
 - Done items are removed, not archived.
+- **Card anchors (lookup convention):** every detail card carries an invisible HTML-comment anchor `<!-- #BL-XXX -->` immediately above its `### BL-XXX` heading — renders as nothing (no visible change in any Markdown viewer), found by an exact, line-number-independent search for `#BL-XXX`. The Section 2 index row needs no comment anchor (a comment line would split the cluster table); search the index row by its pipe-delimited pattern `| BL-XXX |`, which never occurs in prose. **New cards MUST add the detail-card anchor; dissolved cards remove it with the card.**
 - Tables > Prose. If it's not scannable → fix it.
 - Detail Cards (Section 3) carry an item's analysed substance. Add a card only when there is something worth recording (analysis, scope, dependencies); enrich it as the item matures. A bare table row with no card is fine for un-analysed items — do not create empty placeholder cards.
 - All content in English.
@@ -154,6 +155,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ## 3. Detail Cards
 
+<!-- #BL-001 -->
 ### BL-001 — Epoptis: Observer subsystem (telemetry, audit, anomaly)
 
 **Type:** `NEW` | **Module:** `EPOPTIS` | **Scope:** `ARCH` | **Size:** `XL` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-25
@@ -178,6 +180,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-006 -->
 ### BL-006 — Git Service (Phase 2.9.5)
 
 **Type:** `NEW` | **Module:** `EC` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-10
@@ -189,6 +192,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-036 -->
 ### BL-036 — Multi-device setup (second device, laptop workflow)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-23 | `PROTECTED`
@@ -247,6 +251,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-037 -->
 ### BL-037 — Security audit for Gepetto OS
 
 **Type:** `SPIKE` | **Maturity:** `IDEA` | **Last verified:** 2026-04-12
@@ -256,6 +261,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-039 -->
 ### BL-039 — Automated LLM container update checks
 
 **Type:** `FEAT` | **Maturity:** `IDEA` | **Last verified:** 2026-03-24
@@ -266,6 +272,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-041 -->
 ### BL-041 — EC/Router streaming (reduced scope)
 
 **Type:** `RESEARCH` | **Maturity:** `IDEA` | **Last verified:** 2026-07-12 | `PROTECTED`
@@ -279,6 +286,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-050 -->
 ### BL-050 — Profile Generator Infrastructure (DB → Script + Spec-YAML)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-29
@@ -320,6 +328,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-052 -->
 ### BL-052 — Phase 4.1.1 Reactivation: Profile + Runtime Refresh
 
 **Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-04-29
@@ -355,6 +364,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-056 -->
 ### BL-056 — Schema Change Generator (Migration + Dataclass + Store + Tests)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01 | `PROTECTED`
@@ -384,6 +394,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-077 -->
 ### BL-077 — Worker context resilience: pre-call token guard + history compaction
 
 **Type:** `BUG` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-06-25 (Mini-IST gegen master)
@@ -406,6 +417,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-078 -->
 ### BL-078 — Governed multi-prompt set + per-channel resolution/delivery
 
 **Type:** `NEW` | **Module:** `MK+M2` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-06-25
@@ -419,6 +431,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-084 -->
 ### BL-084 — Governed two-path file operations (move/rename)
 
 **Type:** `FEAT` | **Module:** `EC` | **Component:** `S1` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-01
@@ -440,6 +453,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-085 -->
 ### BL-085 — Gepetto Bootstrapper (robust engine-independent start)
 
 **Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-03
@@ -471,6 +485,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-091 -->
 ### BL-091 — Progressive Tool Disclosure (summary-first, schema-on-demand)
 
 **Type:** `FEAT` | **Module:** `EC` | **Component:** `S5` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-04
@@ -488,6 +503,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-094 -->
 ### BL-094 — Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab)
 
 **Type:** `FEAT` | **Module:** `EC` | **Component:** `—` (UI + router) | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-05
@@ -509,6 +525,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-106 -->
 ### BL-106 — Client & Agent Registration (device model, client↔agent link, agents registry)
 
 **Type:** `NEW` | **Module:** `CROSS` (MK governance.db + EC agents) | **Component:** `—` | **Scope:** `ARCH` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-11 | `PROTECTED`
@@ -527,6 +544,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-107 -->
 ### BL-107 — UI Caller Principals (caller↔slot binding on M² UI rails)
 
 **Type:** `ARCH` | **Module:** `M2+EC` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `IDEA` | **Last verified:** 2026-07-12
@@ -543,6 +561,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-110 -->
 ### BL-110 — Dependency Refresh under uv
 
 **Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
@@ -557,6 +576,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-111 -->
 ### BL-111 — Python 3.13 Interpreter Bump (uv-managed)
 
 **Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
@@ -573,6 +593,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-112 -->
 ### BL-112 — ruff Adoption (sole linter + formatter)
 
 **Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-13
@@ -587,6 +608,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
+<!-- #BL-113 -->
 ### BL-113 — Gepetto as Containerized Stack (full-system Docker/Compose operating model)
 
 **Type:** `RESEARCH` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `ARCH` | **Size:** `XL` | **Maturity:** `IDEA` | **Last verified:** 2026-07-13
