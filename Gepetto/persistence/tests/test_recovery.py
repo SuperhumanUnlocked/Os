@@ -222,14 +222,15 @@ class TestPlanRecovery:
     # --- deferred semantic classes: disposition is read from the policy -----
 
     def test_cross_db_fk_degraded_boots_per_policy(self):
-        # MK policy: cross_db_fk_inconsistency boots degraded, fault absorbed.
+        # MK policy (2026-07-13 ruling): cross_db_fk_inconsistency is CONDITIONAL
+        # -> boots degraded, no restore, surfaces the verify hint.
         plan = plan_recovery(
             _deferred_result("cross_db_fk_inconsistency"),
             RecoveryCapability("x", True, True),
         )
         assert plan.action is RecoveryAction.NONE
         assert plan.boots
-        assert plan.recovery_command is None  # fully absorbed, no operator gate
+        assert plan.recovery_command == "<operator-cmd>"
 
     def test_data_drift_conditional_per_policy(self):
         # MK policy: data_drift is conditional -> boots degraded but surfaces

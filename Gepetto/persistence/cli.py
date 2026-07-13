@@ -500,6 +500,41 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
     return (), None, (), noop, ()
 
 
+def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
+    """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
+    LIVE governance projection vs live registry + reconstruction oracle. Boot is
+    quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
+    oracle surfaces as a raising check -> semantic_validation_unavailable.
+    Returns (checks, ctx, cleanup).
+    """
+    from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+    from Gepetto.MK.governance.consistency_checks import (
+        ReconstructionDriftCheck,
+        RequiredRowCheck,
+    )
+    from Gepetto.MK.governance.reconstruction_oracle import (
+        build_reconstruction_oracle,
+    )
+    from Gepetto.persistence.baseline import project_curated
+
+    manifest = load_manifest(spec.manifest_path)
+    subject = {"tables": project_curated(
+        spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
+    workdir = Path(tempfile.mkdtemp(prefix="bl079-boot-"))
+    cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+    try:
+        oracle = build_reconstruction_oracle(workdir)
+    except Exception:
+        oracle = None
+    ctx = SemanticValidationContext(
+        operation=SemanticOperation.STARTUP, target_db="governance",
+        subject=subject,
+        counterparts={"registry": db_registry["registry"].db_path}, oracle=oracle,
+    )
+    checks = [CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()]
+    return checks, ctx, cleanup
+
+
 def cmd_export_baseline(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
@@ -719,32 +754,43 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
         print(f"{spec.name}: {e}", file=sys.stderr)
         return 1
 
-    policy = load_resilience_policy().policy
+    policy_result = load_resilience_policy()
+    policy = policy_result.policy
     context = _recovery_context(spec, expected)
 
-    if args.dry_run:
-        result = classify(
-            spec.db_path,
-            expected_version=expected,
-            db_role=spec.db_role,
-            schema_owner=spec.schema_owner,
-            policy=policy,
-            db_name=spec.name,
-        )
-        plan = plan_recovery(result, context.capability)
-        print(
-            f"{spec.name} | DRY-RUN | action={plan.action.value} "
-            f"| boots={plan.boots}"
-        )
-        print(f"  reason: {plan.reason}")
-        if plan.recovery_command:
-            print(f"  recovery: {plan.recovery_command}")
-        return 0
+    checks, ctx, cleanup = (), None, lambda: None
+    if (spec.db_role == "governance" and policy_result.source != "fallback"
+            and spec.manifest_path is not None):
+        checks, ctx, cleanup = _startup_semantic(spec, db_registry)
+    try:
+        if args.dry_run:
+            result = classify(
+                spec.db_path,
+                expected_version=expected,
+                db_role=spec.db_role,
+                schema_owner=spec.schema_owner,
+                policy=policy,
+                db_name=spec.name,
+                semantic_checks=checks,
+                semantic_context=ctx,
+            )
+            plan = plan_recovery(result, context.capability)
+            print(
+                f"{spec.name} | DRY-RUN | action={plan.action.value} "
+                f"| boots={plan.boots}"
+            )
+            print(f"  reason: {plan.reason}")
+            if plan.recovery_command:
+                print(f"  recovery: {plan.recovery_command}")
+            return 0
 
-    result = recover_database(
-        context, policy, reset_breaker=args.reset_breaker
-    )
-    return _render_recovery_result(spec.name, result)
+        result = recover_database(
+            context, policy, reset_breaker=args.reset_breaker,
+            semantic_checks=checks, semantic_context=ctx,
+        )
+        return _render_recovery_result(spec.name, result)
+    finally:
+        cleanup()
 
 
 # ==========================================================================
@@ -804,7 +850,18 @@ def cmd_preflight(
     specs = [db_registry[name] for name in sorted(db_registry)]
     worst = 0
     for spec in specs:
-        worst = max(worst, _preflight_one(spec, policy, dry_run=args.dry_run))
+        # Semantic family runs once per boot, on the governance leg only (never
+        # the registry leg -> no double-execute). Skipped under policy fallback.
+        checks, ctx, cleanup = (), None, lambda: None
+        if (spec.db_role == "governance" and not fallback
+                and spec.manifest_path is not None):
+            checks, ctx, cleanup = _startup_semantic(spec, db_registry)
+        try:
+            worst = max(worst, _preflight_one(
+                spec, policy, dry_run=args.dry_run,
+                semantic_checks=checks, semantic_context=ctx))
+        finally:
+            cleanup()
 
     mode = "DRY-RUN" if args.dry_run else "preflight"
     print(f"{mode} | {len(specs)} DB(s) checked | exit={worst}")
@@ -812,14 +869,16 @@ def cmd_preflight(
 
 
 def _preflight_one(
-    spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool
+    spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool,
+    semantic_checks=(), semantic_context=None,
 ) -> int:
     """Recover (or, in dry-run, plan) one DB. Print its block; return 0/1.
 
     ``0`` = (dry-run: would be) bootable; ``1`` = not. Driven by the all-DB
     preflight loop and never resets the breaker. In dry-run the exit reflects
     the *plan* disposition (``plan.boots``); execute-time source availability
-    is only discovered on a live run.
+    is only discovered on a live run. Semantic checks (governance leg only) are
+    forwarded to classify.
     """
     try:
         expected = _expected_version(spec)
@@ -834,6 +893,7 @@ def _preflight_one(
             spec.db_path, expected_version=expected,
             db_role=spec.db_role, schema_owner=spec.schema_owner,
             policy=policy, db_name=spec.name,
+            semantic_checks=semantic_checks, semantic_context=semantic_context,
         )
         plan = plan_recovery(result, context.capability)
         print(
@@ -845,7 +905,10 @@ def _preflight_one(
             print(f"  recovery: {plan.recovery_command}")
         return 0 if plan.boots else 1
 
-    result = recover_database(context, policy)
+    result = recover_database(
+        context, policy,
+        semantic_checks=semantic_checks, semantic_context=semantic_context,
+    )
     return _render_recovery_result(spec.name, result)
 
 
