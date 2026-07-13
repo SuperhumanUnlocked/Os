@@ -136,7 +136,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-109 | uv + pyproject.toml migration (frozen versions, Win + Spark + deploy channel) | INFRA | — | FEAT | CROSS | M | READY | 2026-07-13 |
 | BL-110 | Dependency refresh under uv (tranchiert, fenced) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
 | BL-111 | Python 3.13 interpreter bump (uv-managed, Win + Spark + deploy) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
@@ -541,22 +540,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
 - **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
-
----
-
-### BL-109 — uv + pyproject.toml Migration (frozen versions)
-
-**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
-
-- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13 after its research closed: 3 external reports — Perplexity/Gemini/Grok — + operator decisions D1–D5; the decision record lives in the BL-109..112 cards). **D1: uv adopted** — 0.11.x, pre-1.0 but production-stable de-facto standard (~66% CI adoption per State-of-Python 2026); universal lockfile; integrated interpreter management (`uv python install`, python-build-standalone); standards-compliant (pyproject.toml), so the pip return path stays open — no lock-in.
-- **Goal:** Pure **workflow migration at frozen versions** — same packages, same behavior, new toolchain. `requirements.txt` + hand-freeze-lock → `pyproject.toml` + `uv.lock`; venv rebuilt via `uv sync`; interpreter pin UNCHANGED (bump = BL-111).
-- **Ordering rationale (do not re-litigate):** uv FIRST, then refresh (BL-110), then bump (BL-111) — uv is the tool the later steps are done WITH; the reverse order pays the refresh twice and debugs the bump with the old toolchain. Rollback property gained: `git revert` on `uv.lock` + `uv sync` = prior state in seconds.
-- **Migration recipe (from research — verify live at implementation):** freeze current venv → declare frozen pins as `[tool.uv.constraint-dependencies]` → `uv add` the top-level deps (today's loose ranges) → `uv lock` (resolver forced onto the frozen state) → drop the constraints block. **Version-identity proof:** pre/post freeze diff empty.
-- **Scope:** Windows + Spark + **the deploy channel by name** — bundle build (`EC/device_agents/deploy`) + the D-9v2 clean-venv-lock rule (BL-029 concept) re-based on uv; `setup.ps1`, `Start_Gepetto_Workbench.ps1`, master.md §3 Golden Paths (tests, DB reconstruction preamble, deploy) updated.
-- **Known pitfall (research):** `uv.lock` resolves universally, but a transitive dep without an aarch64 wheel forces a source build at `uv sync` on the Spark → build deps must exist on the device, and a target-class sync test is part of acceptance, not an afterthought.
-- **Acceptance:** (a) freeze diff empty (version identity); (b) full suite green; (c) `uv sync` green on the Spark target class; (d) deploy bundle build + verify cycle green; (e) docs updated.
-- **Cross-links:** **BL-085** (Bootstrapper — designs against the uv world, see its andock note); **BL-036** (multi-device — consumer of deterministic cross-device installs); **BL-110/111** (hard-depend on this); **BL-112** (soft).
-- **Why READY:** decisions closed by the BL-081 research; needs a light concept (migration path + lockfile governance — Triangle-light per the old BL-081 ruling), then execution.
 
 ---
 
