@@ -706,7 +706,7 @@ foreach ($dir in $DirsToCreate) {
 Write-Host "  [OK] var/log/, var/data/ exist." -ForegroundColor Green
 
 # Caddy binary
-$CaddyBin = Join-Path (Join-Path (Join-Path $BundleRoot "tools") "caddy") "caddy.exe"
+$CaddyBin = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "caddy.exe"
 if (Test-Path $CaddyBin) {
     Write-Host "  [OK] Caddy binary found." -ForegroundColor Green
     Write-Log "Caddy binary: $CaddyBin"
@@ -718,7 +718,7 @@ if (Test-Path $CaddyBin) {
 }
 
 # Caddyfile
-$Caddyfile = Join-Path (Join-Path (Join-Path $BundleRoot "tools") "caddy") "Caddyfile"
+$Caddyfile = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "Caddyfile"
 if (Test-Path $Caddyfile) {
     Write-Host "  [OK] Caddyfile found." -ForegroundColor Green
     Write-Log "Caddyfile: $Caddyfile"
@@ -733,11 +733,11 @@ $PortsToCheck = @(8100, 8000, 8080)
 foreach ($port in $PortsToCheck) {
     $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     if ($listener) {
-        $pid = $listener[0].OwningProcess
-        $proc = Get-Process -Id $pid -ErrorAction SilentlyContinue
+        $portPid = $listener[0].OwningProcess
+        $proc = Get-Process -Id $portPid -ErrorAction SilentlyContinue
         $procName = if ($proc) { $proc.ProcessName } else { "unknown" }
-        Write-Host "  [INFO] Port $port in use by $procName (PID $pid)" -ForegroundColor Yellow
-        Write-Log "INFO: Port $port in use by $procName (PID $pid)"
+        Write-Host "  [INFO] Port $port in use by $procName (PID $portPid)" -ForegroundColor Yellow
+        Write-Log "INFO: Port $port in use by $procName (PID $portPid)"
     }
 }
 
