@@ -160,8 +160,10 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-108 closed 2026-07-13 — test-fabric seed reconcile, tag `bl-108-fabric-seed-reconcile`; last major WP: BL-079 Owner-Semantic Data-Consistency Validation, tag `bl-079-data-consistency`, history: git + `Finished/BL-079_Owner-Semantic_Data-Consistency_Validation.md`).
-**Next:** open — candidates: BL-085 (Bootstrapper), BL-084 (move/rename), BL-106 (Client & Agent Registration).
+**Active WP:** BL-109 (uv + pyproject.toml migration, frozen versions — first step of the toolchain-modernization sweep; needs a light concept then execution).
+**Sequence (toolchain sweep, do BEFORE the next big themes):** BL-109 (uv + pyproject migration) → BL-110 (dependency refresh under uv) → BL-111 (Python 3.13 bump) → BL-112 (ruff adoption). Rationale: uv is the tool the later steps are done WITH; refresh then bump on a deterministic, instantly-revertable base. All four READY (decisions closed by the dissolved BL-081 research: reports Perplexity/Gemini/Grok + operator D1–D5, recorded in the BL-109..112 cards). Sweep prepares BL-085 (Bootstrapper designs against the uv world) + BL-036 (deterministic cross-device installs).
+**Next (after the sweep):** BL-085 (Bootstrapper), BL-084 (move/rename), BL-106 (Client & Agent Registration).
+**Last closed:** BL-108 (2026-07-13 — test-fabric seed reconcile, tag `bl-108-fabric-seed-reconcile`; last major WP: BL-079 Owner-Semantic Data-Consistency Validation, tag `bl-079-data-consistency`, history: git + `Finished/BL-079_Owner-Semantic_Data-Consistency_Validation.md`).
 
 ### Last Completed (3)
 
