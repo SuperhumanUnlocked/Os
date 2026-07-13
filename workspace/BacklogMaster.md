@@ -137,7 +137,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-110 | Dependency refresh under uv (tranchiert, fenced) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
 | BL-111 | Python 3.13 interpreter bump (uv-managed, Win + Spark + deploy) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 
@@ -558,21 +557,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
 - **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
-
----
-
-<!-- #BL-110 -->
-### BL-110 — Dependency Refresh under uv
-
-**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
-
-- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decision D3). Step 2 of the toolchain sweep: after BL-109, before BL-111.
-- **Goal:** All libs to current stable, under uv, tranchiert per the proven BL-080 pattern (baseline → tranche bumps → full suite per tranche).
-- **Fence (D3, hard):** `mcp>=1.28,<2.0` — mcp 2.0 is alpha/beta and hard-breaking (stateless protocol per 2026-07-28 spec, `FastMCP`→`MCPServer` rename, core types split into `mcp-types`); the Access Service imports `mcp.server.fastmcp` directly. The 2.0 migration is a future own BL with its own trigger, never a refresh side-effect.
-- **Gotcha checklist (report claims = Prüfpunkte, NOT facts — verify live against changelogs; IST beats report):** httpx 0.28 (`proxies=`/`app=` removed → `proxy=`/explicit transports; `params={}` merge semantics changed); fastapi (strict Content-Type validation → 422 without `application/json` header; internal router refactor may break `app.routes` introspection); pytest 9 (async tests without a handling plugin FAIL instead of skip; non-None-returning tests FAIL); **pydantic-settings ≥2.14.2 mandatory** (security fix GHSA-4xgf-cpjx-pc3j).
-- **Acceptance:** full suite green per tranche + at close; live smoke (Start_Gepetto + health checks + governed op); `uv sync` green on the Spark target class.
-- **Dependencies:** **BL-109 closed** (hard).
-- **Why READY:** pattern proven (BL-080), fences decided; no concept needed beyond the tranche cut in the WO.
 
 ---
 
