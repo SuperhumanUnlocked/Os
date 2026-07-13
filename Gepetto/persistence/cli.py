@@ -39,9 +39,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
+
+from Gepetto.persistence._db import connect_read
 
 from Gepetto.persistence.adopt import (
     AdoptError,
@@ -66,7 +70,13 @@ from Gepetto.persistence.resilience_policy import (
     load_resilience_policy,
 )
 from Gepetto.persistence.seed import SeedError, apply_seeds
-from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    GateFault,
+    SemanticOperation,
+    SemanticValidationContext,
+    validate_export,
+)
 from Gepetto.persistence.recovery import (
     RecoveryCapability,
     RecoveryContext,
@@ -402,6 +412,80 @@ def cmd_resilience_policy_check(args: argparse.Namespace) -> int:
 # ==========================================================================
 
 
+def _unavailable(detail: str) -> GateFault:
+    return GateFault(ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE, detail)
+
+
+class _QuiescenceGuard:
+    """Detect concurrent external commits to live DBs across the scan window.
+
+    data_version on a held read connection is stable for that connection's own
+    reads and moves only on OTHER connections' commits, so one held connection
+    per live DB catches concurrent mutation of a counterpart during the scan.
+    """
+
+    def __init__(self, paths):
+        self._conns = {Path(p): connect_read(Path(p)) for p in paths}
+        self._before = self._snapshot()
+
+    def _snapshot(self):
+        return {p: c.execute("PRAGMA data_version").fetchone()[0]
+                for p, c in self._conns.items()}
+
+    def changed(self) -> bool:
+        after = self._snapshot()
+        return any(self._before[p] != after[p] for p in self._conns)
+
+    def close(self):
+        for c in self._conns.values():
+            c.close()
+
+
+def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
+    """Bind the activation matrix's semantic checks for ``spec.db_role``.
+
+    governance -> C1 (live registry refs vs governance candidate) + C2;
+    registry -> C1 (registry candidate vs governance reconstruction oracle);
+    others -> none. Returns (checks, ctx, guard_paths, cleanup, extra_faults);
+    an unreadable counterpart / failed oracle yields no checks + a blocking
+    ``semantic_validation_unavailable`` (fail-closed). Lazy owner imports only.
+    """
+    noop = lambda: None
+    role = spec.db_role
+    if role == "governance":
+        registry_path = db_registry["registry"].db_path
+        if not registry_path.exists():
+            return (), None, (), noop, (
+                _unavailable(f"live registry DB not readable at {registry_path}"),)
+        from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+        from Gepetto.MK.governance.consistency_checks import RequiredRowCheck
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="governance",
+            subject=data, counterparts={"registry": registry_path},
+        )
+        return ([CrossDbReferenceCheck(), RequiredRowCheck()], ctx,
+                (registry_path, spec.db_path), noop, ())
+    if role == "registry":
+        from Gepetto.MK.governance.reconstruction_oracle import (
+            build_reconstruction_oracle,
+        )
+        workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
+        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        try:
+            oracle = build_reconstruction_oracle(workdir)
+        except Exception as e:
+            cleanup()
+            return (), None, (), noop, (
+                _unavailable(f"governance reconstruction oracle failed: {e}"),)
+        from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="registry",
+            subject=data, oracle=oracle,
+        )
+        return ([CrossDbReferenceCheck()], ctx, (spec.db_path,), cleanup, ())
+    return (), None, (), noop, ()
+
+
 def cmd_export_baseline(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
@@ -459,15 +543,30 @@ def cmd_export_baseline(
             return 1
 
     allow_shrink = getattr(args, "force_min_row_shrink", False)
-    faults = validate_export(
-        spec.db_path,
-        data,
-        last_seed,
-        expected_version=expected,
-        min_row_fraction=policy.validation.min_row_fraction_default,
+    sem_checks, sem_ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+        spec, data, db_registry
     )
-    # --force-min-row-shrink clears ONLY the min-row fault; physical /
-    # structural faults stay blocking regardless of the flag.
+    guard = _QuiescenceGuard(guard_paths)
+    try:
+        faults = validate_export(
+            spec.db_path,
+            data,
+            last_seed,
+            expected_version=expected,
+            min_row_fraction=policy.validation.min_row_fraction_default,
+            semantic_checks=sem_checks,
+            semantic_context=sem_ctx,
+        )
+        extra = tuple(extra)
+        if guard.changed():
+            extra += (_unavailable(
+                "a live DB was modified during the semantic scan"),)
+        faults = faults + extra
+    finally:
+        guard.close()
+        cleanup()
+    # --force-min-row-shrink clears ONLY the min-row fault; structural and
+    # semantic faults stay blocking regardless of the flag.
     blocking = [f for f in faults if not (f.forceable and allow_shrink)]
     if blocking:
         for f in blocking:
@@ -492,10 +591,15 @@ def cmd_export_baseline(
     )
     n_tables = len(data["tables"])
     n_rows = sum(len(t["rows"]) for t in data["tables"].values())
+    if spec.db_role == "governance":
+        note = "structural + semantic (C1 cross-DB refs, C2 required rows) gate passed"
+    elif spec.db_role == "registry":
+        note = "structural + semantic (C1 cross-DB refs vs governance oracle) gate passed"
+    else:
+        note = "structural gate only \u2014 cross-DB/owner invariants not validated"
     print(
         f"{spec.name}: baseline exported -> {spec.baseline_path} "
-        f"({n_tables} table(s), {n_rows} row(s); structural gate only \u2014 "
-        f"cross-DB/owner invariants not validated)"
+        f"({n_tables} table(s), {n_rows} row(s); {note})"
     )
     return 0
 

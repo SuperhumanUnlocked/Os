@@ -31,14 +31,12 @@ Scope is deliberately the *structural / mechanic floor*:
   - schema version == code expectation,
   - min-row-shrink guard of the *exported data* against the last seed.
 
-Cross-DB FK consistency, required singletons (bootstrap operator / default
-routing) and owner-specific invariants are NOT checked here. They are
-semantic, owner-owned, and overlap the boot-time classification — they
-belong to AP-5/6. Per the seed-poisoning contract they will be built there
-as pure validators and re-hooked into THIS gate (append more ``_check_*``
-results below) so a semantic fault cannot silently flow into the seed on the
-next export. The discrete-function shape is that seam; this is not a plugin
-framework and must not grow into one before there is a real consumer.
+Cross-DB FK consistency, required singletons and owner invariants are
+semantic and owner-owned: they live in the owner domains (EC/registry,
+MK/governance) as pure ``SemanticCheck`` validators and run here via the
+optional ``semantic_checks`` param, bound by the CLI's hardcoded matrix.
+This module stays owner-free (it only names the contract) and is NOT a plugin
+framework — no registry, no discovery; the CLI bind list is the only seam.
 
 ``--force`` semantics live with the caller: only ``MIN_ROW_SHRINK`` is
 forceable (legitimate mass-delete / profile cleanup). Physical/structural
@@ -48,12 +46,12 @@ committed seed.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from Gepetto.persistence._db import applied_schema_version, connect_read
 
@@ -64,23 +62,69 @@ class ExportGateFault(StrEnum):
     FOREIGN_KEY_CHECK_FAILED = "foreign_key_check_failed"
     SCHEMA_VERSION_MISMATCH = "schema_version_mismatch"
     MIN_ROW_SHRINK = "min_row_shrink"
+    # Owner-semantic subcodes (checks live in the owner domains; run here).
+    CROSS_DB_ORPHAN_REFERENCE = "cross_db_orphan_reference"
+    REQUIRED_ROW_MISSING = "required_row_missing"
+    REQUIRED_FIELD_MISMATCH = "required_field_mismatch"
+    SEMANTIC_VALIDATION_UNAVAILABLE = "semantic_validation_unavailable"
 
 
 # Only this fault is overridable by --force-min-row-shrink. Everything else
-# is a physical/structural problem that --force must never paper over.
+# (structural AND semantic) is never forceable.
 _FORCEABLE: frozenset[ExportGateFault] = frozenset({ExportGateFault.MIN_ROW_SHRINK})
+
+
+class SemanticOperation(StrEnum):
+    """The gate slice a semantic check runs under."""
+    EXPORT = "export"
+    STARTUP = "startup"
+
+
+@dataclass(frozen=True)
+class FaultDetail:
+    """Machine-readable semantic-fault detail (no JSON-string payloads)."""
+    check: str
+    owner: str
+    db: str
+    table: str
+    row_id: str
+    field: str | None = None
+    expected: str | None = None
+    actual: str | None = None
+    expected_source: str | None = None
 
 
 @dataclass(frozen=True)
 class GateFault:
-    """One export-gate fault: its code, a human detail, and forceability."""
+    """One export-gate fault: code, human detail, forceability, optional struct."""
     code: ExportGateFault
     detail: str
+    structured: FaultDetail | None = None
 
     @property
     def forceable(self) -> bool:
         """True iff an operator override flag may bypass this fault."""
         return self.code in _FORCEABLE
+
+
+@dataclass(frozen=True)
+class SemanticValidationContext:
+    """Subject-neutral input to a semantic check.
+
+    ``subject`` is the export CANDIDATE (the projected rows to be written), NOT
+    the live DB. ``counterparts`` maps a db_role to a read surface (a DB path);
+    ``oracle`` is an optional reconstructed-governance handle exposing ``db_path``.
+    """
+    operation: SemanticOperation
+    target_db: str
+    subject: Mapping[str, Any]
+    counterparts: Mapping[str, Any] = field(default_factory=dict)
+    oracle: Any | None = None
+
+
+class SemanticCheck(Protocol):
+    """Owner-supplied semantic validator. Pure over the context; no writes."""
+    def check(self, ctx: SemanticValidationContext) -> Sequence[GateFault]: ...
 
 
 def _check_integrity(conn: sqlite3.Connection) -> GateFault | None:
@@ -149,15 +193,16 @@ def validate_export(
     *,
     expected_version: int,
     min_row_fraction: float,
+    semantic_checks: Sequence[SemanticCheck] = (),
+    semantic_context: SemanticValidationContext | None = None,
 ) -> tuple[GateFault, ...]:
-    """Run the structural export gate. Read-only; never raises on a fault.
+    """Run the export gate: structural floor, then any bound semantic checks.
 
-    Order: ``integrity_check`` -> internal ``foreign_key_check`` ->
-    schema version == ``expected_version`` -> min-row-shrink of
-    ``exported_data`` vs ``last_seed`` at ``min_row_fraction``.
-
-    Returns every fault found (the caller decides which are forceable).
-    Cross-DB / owner-semantic invariants are NOT run here.
+    Structural order: ``integrity_check`` -> internal ``foreign_key_check`` ->
+    schema version -> min-row-shrink. Then each ``semantic_checks`` entry runs
+    over ``semantic_context``; a check that raises becomes a blocking
+    ``semantic_validation_unavailable`` (fail-closed, never a silent skip).
+    Returns every fault; the caller decides which are forceable.
     """
     faults: list[GateFault] = []
     with closing(connect_read(Path(db_path))) as conn:
@@ -173,5 +218,14 @@ def validate_export(
     mr = _check_min_row(exported_data, last_seed, min_row_fraction)
     if mr is not None:
         faults.append(mr)
+
+    for check in semantic_checks:
+        try:
+            faults.extend(check.check(semantic_context))
+        except Exception as e:
+            faults.append(GateFault(
+                ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE,
+                f"{type(check).__name__} raised: {e}",
+            ))
 
     return tuple(faults)

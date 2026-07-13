@@ -1,0 +1,201 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Semantic Export Gate Tests (contract + wiring)"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.Persistence.Tests"
+# FilePath: "Gepetto/persistence/tests/test_semantic_export_gate.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Draft"
+# Status: "Active"
+# Summary: >
+#   BL-079 AP-4 gate tests: validate_export runs bound semantic checks and
+#   fail-closes on a raising check; semantic faults non-forceable; quiescence
+#   guard detects concurrent commits; activation-matrix binding completeness +
+#   fail-closed unavailable; end-to-end governance export blocks + writes nothing
+#   on a candidate-not-live orphan, and passes on a clean candidate.
+# DocID: "bca6510a220000000000000000000000"
+# Visibility: "Visible"
+# DependsOn:
+#   - "pip:pytest@8.3.3"
+# ---
+
+from __future__ import annotations
+
+import dataclasses
+import sqlite3
+from argparse import Namespace
+from contextlib import closing
+
+from Gepetto.MK.governance.testing import make_test_governance_db
+from Gepetto.persistence import cli as pcli
+from Gepetto.persistence.cli import (
+    _prepare_semantic_gate,
+    _QuiescenceGuard,
+    cmd_export_baseline,
+)
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+from Gepetto.persistence.identity import stamp_identity
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    GateFault,
+    SemanticOperation,
+    SemanticValidationContext,
+    validate_export,
+)
+
+
+def _valid_db(tmp_path, version=1):
+    db = tmp_path / "v.db"
+    with closing(sqlite3.connect(str(db))) as conn:
+        conn.execute("CREATE TABLE _schema_version (version INTEGER)")
+        conn.execute("INSERT INTO _schema_version VALUES (?)", (version,))
+        conn.commit()
+    return db
+
+
+class _FakeCheck:
+    def __init__(self, faults):
+        self._faults = faults
+
+    def check(self, ctx):
+        return self._faults
+
+
+class _RaisingCheck:
+    def check(self, ctx):
+        raise RuntimeError("boom")
+
+
+def _run(db, **kw):
+    return validate_export(db, {}, None, expected_version=1,
+                           min_row_fraction=0.8, **kw)
+
+
+class TestContract:
+    def test_semantic_faults_are_appended(self, tmp_path):
+        orphan = GateFault(ExportGateFault.CROSS_DB_ORPHAN_REFERENCE, "x")
+        faults = _run(_valid_db(tmp_path), semantic_checks=[_FakeCheck([orphan])],
+                      semantic_context=None)
+        assert orphan in faults
+
+    def test_raising_check_is_fail_closed_unavailable(self, tmp_path):
+        faults = _run(_valid_db(tmp_path), semantic_checks=[_RaisingCheck()],
+                      semantic_context=None)
+        assert any(f.code is ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE
+                   for f in faults)
+
+    def test_semantic_faults_not_forceable(self):
+        for code in (ExportGateFault.CROSS_DB_ORPHAN_REFERENCE,
+                     ExportGateFault.REQUIRED_ROW_MISSING,
+                     ExportGateFault.REQUIRED_FIELD_MISMATCH,
+                     ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE):
+            assert GateFault(code, "x").forceable is False
+
+    def test_no_checks_runs_structural_only(self, tmp_path):
+        assert _run(_valid_db(tmp_path)) == ()
+
+
+class TestQuiescenceGuard:
+    def test_detects_concurrent_commit(self, tmp_path):
+        db = _valid_db(tmp_path)
+        guard = _QuiescenceGuard([db])
+        with closing(sqlite3.connect(str(db))) as writer:
+            writer.execute("INSERT INTO _schema_version VALUES (2)")
+            writer.commit()
+        assert guard.changed() is True
+        guard.close()
+
+    def test_quiet_is_unchanged(self, tmp_path):
+        db = _valid_db(tmp_path)
+        guard = _QuiescenceGuard([db])
+        assert guard.changed() is False
+        guard.close()
+
+
+class TestBindingCompleteness:
+    def test_governance_binds_c1_and_c2(self, tmp_path):
+        gov = make_test_governance_db(tmp_path)
+        reg = tmp_path / "registry.db"; reg.touch()
+        reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
+        gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
+        checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+            gov_spec, {"tables": {}}, {"registry": reg_spec, "governance": gov_spec})
+        cleanup()
+        names = {type(c).__name__ for c in checks}
+        assert names == {"CrossDbReferenceCheck", "RequiredRowCheck"}
+        assert extra == ()
+
+    def test_governance_missing_registry_counterpart_is_unavailable(self, tmp_path):
+        gov = make_test_governance_db(tmp_path)
+        reg_spec = dataclasses.replace(
+            DEFAULT_DB_REGISTRY["registry"], db_path=tmp_path / "absent.db")
+        gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
+        checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+            gov_spec, {"tables": {}}, {"registry": reg_spec, "governance": gov_spec})
+        cleanup()
+        assert checks == ()
+        assert [f.code for f in extra] == [ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE]
+
+    def test_registry_binds_c1_with_oracle(self, tmp_path):
+        reg_spec = dataclasses.replace(
+            DEFAULT_DB_REGISTRY["registry"], db_path=tmp_path / "registry.db")
+        checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+            reg_spec, {"tables": {}}, DEFAULT_DB_REGISTRY)
+        try:
+            assert {type(c).__name__ for c in checks} == {"CrossDbReferenceCheck"}
+            assert ctx.oracle is not None
+            assert extra == ()
+        finally:
+            cleanup()
+
+    def test_access_binds_nothing(self, tmp_path):
+        acc_spec = dataclasses.replace(
+            DEFAULT_DB_REGISTRY["access"], db_path=tmp_path / "access.db")
+        checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+            acc_spec, {"tables": {}}, DEFAULT_DB_REGISTRY)
+        cleanup()
+        assert checks == () and extra == ()
+
+
+class TestGovernanceExportEndToEnd:
+    def _registry_stub(self, tmp_path, client_id):
+        db = tmp_path / "registry.db"
+        with closing(sqlite3.connect(str(db))) as conn:
+            conn.execute("CREATE TABLE runtime_instances "
+                         "(runtime_profile_id TEXT PRIMARY KEY, client_id TEXT)")
+            conn.execute("INSERT INTO runtime_instances VALUES ('vllm-a', ?)", (client_id,))
+            conn.commit()
+        return db
+
+    def _registry_dict(self, tmp_path, ref_client):
+        gov = make_test_governance_db(tmp_path)
+        stamp_identity(gov, db_role="governance", schema_owner="MK")
+        gov_spec = dataclasses.replace(
+            DEFAULT_DB_REGISTRY["governance"], db_path=gov,
+            baseline_path=tmp_path / "gov_baseline.json")
+        reg_spec = dataclasses.replace(
+            DEFAULT_DB_REGISTRY["registry"],
+            db_path=self._registry_stub(tmp_path, ref_client))
+        return {"governance": gov_spec, "registry": reg_spec}, gov_spec
+
+    def test_orphan_candidate_blocks_and_writes_nothing(self, tmp_path, capsys):
+        # Live registry references internal_2, absent from the seed-only
+        # governance candidate -> C1 orphan blocks the export (candidate, not live).
+        registry, gov_spec = self._registry_dict(tmp_path, "internal_2")
+        rc = cmd_export_baseline(
+            Namespace(db="governance", force_min_row_shrink=False), registry)
+        assert rc == 1
+        assert not gov_spec.baseline_path.exists()
+        assert "cross_db_orphan_reference" in capsys.readouterr().err
+
+    def test_clean_candidate_passes(self, tmp_path):
+        # Registry references internal_0, present in the candidate -> gate passes.
+        registry, gov_spec = self._registry_dict(tmp_path, "internal_0")
+        rc = cmd_export_baseline(
+            Namespace(db="governance", force_min_row_shrink=False), registry)
+        assert rc == 0
+        assert gov_spec.baseline_path.exists()
