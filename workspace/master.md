@@ -224,14 +224,14 @@ cd D:\Lab\Gepetto
 
 ### Golden Path: Individual Services (Debug/Development — 5 Terminals)
 
-**Preamble (every terminal except Caddy):** `cd D:\Lab\Gepetto` then `$env:PYTHONPATH = "D:\Lab"`
+**Preamble (every terminal except Caddy):** `cd D:\Lab` then `$env:PYTHONPATH = "D:\Lab"`
 
 | Terminal | Command |
 |----------|---------|
-| S1 Access (8100) | `.\venv\Scripts\python.exe -m Gepetto.EC.file_service.adapters.http_adapter` |
-| S2 Router (8000) | `.\venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000` |
-| S5 Worker (8300) | `.\venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter` |
-| M² (8200) | `.\venv\Scripts\python.exe -m Gepetto.M2.service` |
+| S1 Access (8100) | `.\.venv\Scripts\python.exe -m Gepetto.EC.file_service.adapters.http_adapter` |
+| S2 Router (8000) | `.\.venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000` |
+| S5 Worker (8300) | `.\.venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter` |
+| M² (8200) | `.\.venv\Scripts\python.exe -m Gepetto.M2.service` |
 | Caddy (8080) | `cd D:\Lab\Gepetto\EC\caddy` then `.\caddy.exe run --config Caddyfile` |
 
 ### Golden Path: Health Checks
@@ -246,7 +246,7 @@ curl http://127.0.0.1:8080/access/health     # Via Caddy (e2e)
 
 ### Golden Path: Database Resilience
 
-From `D:\Lab`; prefix `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence`. DBs: `registry`, `governance`, `access`. Design + rationale: `workspace/Finished/BL-054_Database_Resilience_and_Reconst.md` (§0).
+From `D:\Lab`; prefix `uv run --locked python -m Gepetto.persistence`. DBs: `registry`, `governance`, `access`. Design + rationale: `workspace/Finished/BL-054_Database_Resilience_and_Reconst.md` (§0).
 
 | Command | Purpose |
 |---------|---------|
@@ -258,15 +258,15 @@ From `D:\Lab`; prefix `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence`
 
 ```powershell
 # Manual restore point before risky curation
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence snapshot --db governance
+uv run --locked python -m Gepetto.persistence snapshot --db governance
 
 # Recover a corrupted DB (inspect, then act)
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry --dry-run
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry
+uv run --locked python -m Gepetto.persistence recover --db registry --dry-run
+uv run --locked python -m Gepetto.persistence recover --db registry
 
 # Refresh the disk-loss net after curation, then commit the baselines
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence export-baseline --db registry
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence export-baseline --db governance
+uv run --locked python -m Gepetto.persistence export-baseline --db registry
+uv run --locked python -m Gepetto.persistence export-baseline --db governance
 ```
 
 **Two nets:** snapshots = latest live state (local, gitignored, lost with the disk); baselines = curated, git-tracked, survive disk loss (only as current as the last `export-baseline`). **Per-DB:** `registry` snapshot+seed; `governance` snapshot-only; `access` identity-only (transient state → re-create empty via `migrate up`).
@@ -279,10 +279,10 @@ Rebuild `governance.db` from git-durable sources when no snapshot exists (fresh 
 
 | # | Step | Command |
 |---|------|---------|
-| 1 | Migrate schema | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence migrate up --db governance` |
-| 2 | Seed bootstrap (`internal_0`) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence seed --db governance` |
-| 3 | Apply topology (`internal_2` + bindings + `workspace_root` + authz) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance apply-topology` |
-| 4 | Registry baseline import (FK to `internal_2` now satisfied) | `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db registry` |
+| 1 | Migrate schema | `uv run --locked python -m Gepetto.persistence migrate up --db governance` |
+| 2 | Seed bootstrap (`internal_0`) | `uv run --locked python -m Gepetto.persistence seed --db governance` |
+| 3 | Apply topology (`internal_2` + bindings + `workspace_root` + authz) | `uv run --locked python -m Gepetto.MK.governance apply-topology` |
+| 4 | Registry baseline import (FK to `internal_2` now satisfied) | `uv run --locked python -m Gepetto.persistence recover --db registry` |
 
 - **Step 3** reads `Gepetto/MK/governance/config/client_topology.local.json` (machine-local, gitignored). If absent it falls back to the bootstrap-only template and prints `LOCAL_TOPOLOGY_TEMPLATE_ONLY` — provision that file to restore the full active roster. `apply-topology` owns stages 2+3 only; it never runs steps 1 or 4. `apply-topology --check` shows the marker + declared roster read-only.
 - **Step 4** the operator command is `recover --db registry`; the baseline import itself lives at `Gepetto/persistence/cli.py:731` (`_registry_seed_restore` → `EC.registry.cli.restore_baseline_into`, importing `EC/registry/seeds/registry_baseline.json`). Registry has its own `migrate up --db registry` if the DB is not yet at schema.
@@ -319,7 +319,7 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
@@ -328,10 +328,10 @@ cd D:\Lab
 # Build a versioned bundle (repo = single source; binding in
 # Gepetto/EC/device_agents/deployment_targets.local.yaml, gitignored)
 cd D:\Lab; $env:PYTHONPATH="D:\Lab"
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark --output bundle.tar.gz [--bundle-version YYYY.MM.DD.N]
+uv run --locked python -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark --output bundle.tar.gz [--bundle-version YYYY.MM.DD.N]
 
 # Deploy (non-interactive; requires the 3 NOPASSWD systemctl rules on the device)
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle bundle.tar.gz
+uv run --locked python -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle bundle.tar.gz
 
 # Verify
 curl http://192.168.50.151:8000/info    # release_id / versions / identity
