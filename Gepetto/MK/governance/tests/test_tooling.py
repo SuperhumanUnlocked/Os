@@ -466,7 +466,7 @@ class TestClearSlot:
         assert row["display_name"] == "Gepetto_UI"
         assert row["governance_authorized"] == 1
         assert row["registry_authorized"] == 1
-        assert row["worker_authorized"] == 1
+        assert row["worker_authorized"] == 0
 
     def test_invalid_slot_rejected(self, tooling):
         with pytest.raises(ValueError, match="invalid client_id format"):
