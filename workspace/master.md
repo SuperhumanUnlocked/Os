@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.1.0
-**Date:** 2026-07-09
+**Version:** v2.2.0
+**Date:** 2026-07-13
 **Maintainer:** Mirko Kubin
 
 ---
@@ -160,16 +160,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-063 closed 2026-07-12 — Trace Context Foundation merged, tag `bl-063-trace-context`; history: git + `workspace/BL-063_Concept_TraceContext.md`).
+**Active WP:** none (BL-079 closed 2026-07-13 — Owner-Semantic Data-Consistency Validation merged, tag `bl-079-data-consistency`; history: git + `Finished/BL-079_Owner-Semantic_Data-Consistency_Validation.md`).
 **Next:** open — candidates: BL-085 (Bootstrapper), BL-084 (move/rename), BL-106 (Client & Agent Registration).
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
+| BL-079 | 2026-07-13 | Owner-Semantic Data-Consistency Validation CLOSED (tag `bl-079-data-consistency`). Semantic checks C1 (cross-DB refs) / C2 (required rows, manifest-generic) / C3 (drift vs tempfile-reconstruction oracle) live at BOTH gates: export (blocking, candidate-based, fail-closed) and boot (CONDITIONAL per policy, exit 0). Foundation: shared topology planner (plan/execute split), full provisioning reconstruction (approvals→manifest w/ universal revoke-on-rebuild posture, visibility+display_name+description→topology), live cleanup to 4-slot roster (live==oracle==baseline). 3 real drift finds fixed en route; smoke 7/7 subcodes. Lesson: executor claims about operator-mutated state must be live-verified, never recalled. Suite 2968 → 3066 (+1 skipped). Concept: `Finished/BL-079_Owner-Semantic_Data-Consistency_Validation.md`. |
 | BL-063 | 2026-07-12 | Trace Context & Caller-Identity Discipline CLOSED (tag `bl-063-trace-context`). **Correlation half:** exactly one canonical lowercase UUIDv4 per execution, generated once in the UI (`m2-client._generateCorrelationId`, relocated from api-client); ALL fallback mints + silent repairs removed (M² `or corr-` mint, S5 `WorkerTaskRequest` default, S2 `setdefault`); hard-reject posture with typed DTO 400s (`CORRELATION_REQUIRED/INVALID/MISMATCH`), reject-before-arm on `/execute`; downstream breaches traverse capture hooks → row completed/error, never eternal pending; response echo `X-Correlation-Id` on both rails; header semantics unified system-wide (UI auto-header deleted; two surfaced admin-rail consumers — S2 profiles PUT, S1 workspace_root PUT — migrated to server-minted `X-Request-ID` `http_<8hex>`); legacy `corr-<12hex>` fully retired in-BL (drain + branch deletion, closure proofs: repo grep zero + store query zero). **Identity half (deliberate scope reduction):** fail-closed caller gate on M²'s two UI rails (`caller_gate.py`: trusted-proxy/XFF-last origin, `GEPETTO_CADDY_HOST` config, binding + roster validation, typed 403s `SLOT_UNKNOWN`/`CALLER_BINDING_MISMATCH`/`CALLER_GATE_STORE_UNAVAILABLE`/`CALLER_GATE_NO_TRANSPORT`, 403-before-400 ordering, anti-IDOR byte-identity preserved as store property); caller-to-slot BINDING remains open → owner BL-107 "UI Caller Principals" (dependency native UI); BL-103 §4.5 deviation narrowed + rewritten. Process novum: two blind counter-designs (SOL 5.6 + Gemini) validated the concept pre-implementation; AP-2 consumer grep falsified the frozen IST (STOP fired as designed). Live smoke S1–S7 all PASS incl. reload-rehydrate (D9 held). Suite 2934 → 2968 (+1 skipped). Concept: `workspace/BL-063_Concept_TraceContext.md`. |
 | BL-029 | 2026-07-11 | Spark Repo Integration & Agent Deployability CLOSED. The separate `gepetto-spark` repo folded into the main repo as `Gepetto/EC/device_agents/` (identity-neutral agent core `app/` + seam `app/platform/linux/`, target-type artifacts `targets/dgx_spark/`, deploy CLI); old git-stash/pull deploy replaced by a scripted push channel: `build` (versioned immutable bundles, agent+profile manifests, sha256, pairing gate) → `deploy` (non-interactive over 3 NOPASSWD systemctl rules — C-11 proven live) → on-target `activate.sh` (flock, idempotent UNCHANGED, staged per-release venvs from arm64 lock, atomic dual current/previous flip, health-gated dual rollback, first-deploy semantics, retention current+previous; 9/9 contract cases exercised on-device in AP-6). New unit `gepetto-device-agent.service` (uniform name = C-12); identity chain binding→bootstrap→identity.json→`/info` (9 fields, EC-owned advisory, never authz — D-8 fence). Agent 1.0.1 live @ bundle 2026.07.11.5; S2 smoke green (vLLM toolcall + Ollama via seam). Key learnings: deployed-launch import context ≠ repo context (F3 — launch-sim + bundle-purity guards now permanent); clean-env lock beats live-venv freeze (78→27 pkgs, 4.8G→~50M). Three-level model (code / target-type / identity) ready for BL-036/BL-106. Suite 2838 → 2934. Concept: `Finished/BL-029_Concept_AgentIntegration.md`. |
-| BL-097 | 2026-07-10 | Over-1000-line refactor collection CLOSED (spawned by BL-092 scan). Delivered: Phase 0 comment hygiene repo-wide (tag `bl-097-phase0`; Comment Rule anchored in CLAUDE.md/AGENTS.md); worker-loop decomposition (tag `bl-097-worker-loop`: 1351→444 raw into llm_client/tool_executor/approval_polling/tool_result_projection, ApprovalDecision DTO replaces recursion, expired-classification bugfix UNKNOWN→APPROVAL_TIMEOUT, transport test seams eliminate 97 patch literals); db-registry seam (tag `bl-097-db-registry`: cli.py library inversion fixed via neutral `persistence/db_registry.py`, AST dual guard permanent in suite, argparse set_defaults leaf dispatch). Non-splits verdicted: operation_router, test_worker_loop, UI panels, cli.py residual (legitimately large). Suite 2812 → 2838. Concepts: `Finished/BL-097_Concept_WorkerLoop_Decomposition.md`, `Finished/BL-097_Concept_DbRegistry_Seam.md`. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -311,16 +311,7 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 **Concurrency:** governance approvals are concurrency-safe as of **BL-095** (v1.95.0) — parallel governed writes across clients (external_1 / external_2 / internal_*) are supported; pending requests coexist in the approval hub and are independently approvable. (Separately, running both Desktop apps hot in developer mode has shown local OS resource strain / orphaned processes — the OpenAI-tunnel ↔ Anthropic-stdio conflict, BL-095 §7, out of Gepetto scope — under investigation, external to Gepetto.)
 
-**Recreate external_2 after a governance rebuild** (provisioning is live-DB state today; automatic persistence is BL-094):
-```powershell
-cd D:\Lab; $env:PYTHONPATH="D:\Lab"; $py=".\Gepetto\venv\Scripts\python.exe"
-# workspace_root + process_anchor come from client_topology.local.json (external_2) via apply-topology:
-& $py -m Gepetto.MK.governance apply-topology
-& $py -m Gepetto.MK.governance client set-name     external_2 "ChatGPT"
-& $py -m Gepetto.MK.governance client set-approval external_2 --read on --write off
-& $py -m Gepetto.MK.governance client set-visible  external_2 on
-& $py -m Gepetto.MK.governance client show         external_2   # verify
-```
+**Provisioning after a governance rebuild (post-BL-079, fully automatic):** `python -m Gepetto.MK.governance apply-topology` restores the complete roster — identity, bindings, workspace_root, display_name, description, visibility from `client_topology.local.json`; authz + approval grants from `authz_manifest.json`. Approval posture on rebuild: read/write revoked to 0/0 for ALL clients (deliberate fail-safe — re-grant via UI). No manual CLI recipe needed; the semantic export/boot gates (C1/C2/C3) verify live==reconstruction continuously.
 
 ### Golden Path: Run Tests
 
@@ -467,7 +458,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **2969 Tests** (unter Admin: 2968 passed + 1 skipped — maßgeblicher Merge-Gate-Lauf BL-063 Close, 2026-07-12; auf Standard-Umgebung erwartet 2965 passed + 4 skipped, da 3 Alt-Skips Admin-gebunden) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Skip-Inventar: 3 umgebungsgebunden (Alt-Skips, Admin-abhängig) + 1 permanent by design (`device_agents/tests/test_runtime.py::test_exec_script_success`, win32/POSIX-Pfad — läuft real auf dem Zielgerät). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **3067 Tests** (unter Admin: 3066 passed + 1 skipped — maßgeblicher Merge-Gate-Lauf BL-079 Close, 2026-07-13; auf Standard-Umgebung erwartet 3063 passed + 4 skipped, da 3 Alt-Skips Admin-gebunden) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests`. Skip-Inventar: 3 umgebungsgebunden (Alt-Skips, Admin-abhängig) + 1 permanent by design (`device_agents/tests/test_runtime.py::test_exec_script_success`, win32/POSIX-Pfad — läuft real auf dem Zielgerät). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
 
 
 ### Backlog
