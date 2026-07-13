@@ -173,11 +173,11 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 9. Handoff (cold-start contract)
-- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-4 complete** (semantic gate live: C1+C2 bound at governance/registry export, candidate-based, fail-closed + quiescence guard; canonical suite 3019+1). Blockers for AP-5: none.
+- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-5 complete — Slice 1 code-complete** (C1+C2+C3 bound; one projection truth via `project_curated`; canonical suite 3027+1). Next gate: AP-6 smoke → AP-7 promotion ruling.
 - **Decided (do not reopen):** §4; flagged: tempfile oracle, stored visible_in_ui, internal_2 non-promotion, non-forceability.
 - **Frozen ground truth:** §2 (Phase-A WO 2026-07-12); deliberate re-verify exception: 2.12 apply-coverage (AP-2).
 - **Open:** AP-2's approval-coverage verification outcome decides authz extension yes/no.
-- **Next:** AP-5 (C3) → AP-6 (Live-Smoke, fault injection per subcode). AP-9 collector note: `make_test_governance_db` docstring still claims 7-slot seed (stale post-BL-088).
+- **Next:** AP-6 (Live-Smoke: clean-green proof + 1 injected fault per subcode via file-swap on stopped services) → AP-7 GO → AP-8 boot emission. AP-9 collector notes: `make_test_governance_db` docstring 7-slot-stale; AP-5 report's "real export will block" note was already obsolete (operator cleanup had run) — no action, recorded for accuracy.
 - **Sequencing:** APs in order; AP-3 strictly after AP-2 (oracle must exist to prove 4-state); per-AP Golden-Path gate; Mirko runs git/pytest/smoke.
 - **Baseline:** tests **2968 (+1 skipped)** (post BL-063); branch `master` → cut `feature/bl-079`.
 - **Reference:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` BL-079 card; cross-cards BL-094, BL-036, BL-087, BL-054, BL-062, BL-088.
