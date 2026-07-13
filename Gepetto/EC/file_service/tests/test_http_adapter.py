@@ -713,7 +713,7 @@ logging:
         # Slot mapping for this fixture:
         #   internal_0 (admin, auto)    -- Ops caller (governance_authorized=1 by seed)
         #   internal_2 (local_remote)   -- second pending source (write require_confirmation)
-        #   external_1 (external)       -- first pending source (write require_confirmation)
+        #   internal_1 (external)       -- first pending source (write require_confirmation)
         #   external_2 (external)       -- hidden client for visibility tests
         governance_db = provision_test_governance_db(
             tmp_path,
@@ -766,7 +766,7 @@ logging:
         (tmp_path / "test2.txt").write_text("Existing content\n")
         
         # Create some pending requests
-        # Request 1: from external_1 (visible, external, write require_confirmation)
+        # Request 1: from internal_1 (visible, external, write require_confirmation)
         response1 = client.post(
             "/access_write",
             headers={"X-Access-Client-Id": "internal_1"},
@@ -967,8 +967,8 @@ logging:
     # ------------------------------------------------------------------
     # Worker-Self-Read on GET /ops/pending/{id}
     # Fixture capabilities (canonical seed): internal_2 = pure worker
-    # (worker=1, gov=0, owns request_ids[1]); external_1 = non-cap
-    # (owns request_ids[0]); internal_0 = dual (worker=1, gov=1).
+    # (worker=1, gov=0, owns request_ids[1]); internal_1 = non-cap
+    # (owns request_ids[0]); internal_0 = gov-only (worker=0, gov=1).
     # ------------------------------------------------------------------
 
     def test_worker_reads_own_request_returns_200(self, app_with_pending):
@@ -1011,7 +1011,7 @@ logging:
         assert unknown.json() == foreign.json()
 
     def test_non_worker_non_gov_returns_403(self, app_with_pending):
-        """(d) A non-worker, non-governance client (external_1) is denied
+        """(d) A non-worker, non-governance client (internal_1) is denied
         regardless of ownership."""
         app, client, request_ids = app_with_pending
         response = client.get(
@@ -1020,10 +1020,10 @@ logging:
         )
         assert response.status_code == 403
 
-    def test_dual_carrier_reads_foreign_via_governance(self, app_with_pending):
-        """(e) A dual carrier (internal_0: worker + governance) whose
-        owner-match fails still reads a foreign request via the governance
-        fallback → 200."""
+    def test_governance_reads_foreign_via_fallback(self, app_with_pending):
+        """(e) A governance-only client (internal_0: worker=0, gov=1) is not
+        eligible for worker-self-read, so it reads a foreign request (owned
+        by internal_1) via the governance fallback → 200."""
         app, client, request_ids = app_with_pending
         response = client.get(
             f"/ops/pending/{request_ids[0]}",
