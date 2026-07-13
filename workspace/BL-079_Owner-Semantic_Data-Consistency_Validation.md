@@ -173,7 +173,7 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 9. Handoff (cold-start contract)
-- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-7 complete.** AP-6 live-smoke 2026-07-13 passed: clean-green on the real system (after the AP-5x description finding), all 7 subcodes injected and detected, single-report rule and multi-fault accumulation confirmed live, zero unexplained false positives, byte-clean restore. AP-7 GO granted 2026-07-13 on that evidence. **Operator policy ruling for Slice 2:** all three startup classes (`cross_db_fk_inconsistency`, `data_drift`, `semantic_validation_unavailable`) → CONDITIONAL boot (degraded, no auto-restore, operator decides); NO hard refusal at introduction — tighten later only on operational evidence.
+- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-8 complete — both slices live.** AP-8 (2026-07-13): startup emission bound (once per boot, governance leg), §3 mapping verbatim, all three classes CONDITIONAL per ruling, exit semantics verified CONDITIONAL→0 (launcher untouched), semantic classes never reach restore precedence; canonical suite 3060+1. CC-report note "live boot will emit drift until cleanup" was stale (cleanup ran 2026-07-12) — expected boot behavior on the real system: silent. Pending: operator boot smoke.
 - **Decided (do not reopen):** §4; flagged: tempfile oracle, stored visible_in_ui, internal_2 non-promotion, non-forceability.
 - **Frozen ground truth:** §2 (Phase-A WO 2026-07-12); deliberate re-verify exception: 2.12 apply-coverage (AP-2).
 - **Open:** AP-2's approval-coverage verification outcome decides authz extension yes/no.
