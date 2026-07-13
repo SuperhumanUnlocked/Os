@@ -28,12 +28,12 @@ severity gradient. It does NOT act — it classifies and reports, read-only.
 Two axes, deliberately separate so setup states never pollute the integrity
 failure_class vocabulary:
 
-  - integrity_fault -> one of the seven policy failure classes (ok / missing_empty
-    / file_header_corruption / schema_drift / cross_db_fk_inconsistency /
-    data_drift / non_authoritative_db). Each carries the policy rule
-    (boot/degraded/fail_closed). cross_db_fk_inconsistency and data_drift are
-    owner-semantic and not produced here, but the result model carries any policy
-    class, so future work can emit them without reshaping this contract.
+  - integrity_fault -> one of the policy failure classes (ok / missing_empty /
+    file_header_corruption / schema_drift / cross_db_fk_inconsistency / data_drift
+    / semantic_validation_unavailable / non_authoritative_db). Each carries the
+    policy rule (boot/degraded/fail_closed). The owner-semantic classes are
+    emitted here only when the optional semantic checks are supplied; otherwise
+    this stays a structural classification.
   - operator_setup  -> needs_adoption: the DB is structurally readable but not yet
     in the framework. A deployment/onboarding state, not damage.
 
@@ -48,6 +48,7 @@ A future MB/GB store (e.g. CORDIS) would need an async or cached integrity check
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
@@ -57,6 +58,51 @@ from Gepetto.persistence._db import connect_read
 from Gepetto.persistence.bootstrap import BootstrapState, check as bootstrap_check
 from Gepetto.persistence.identity import IdentityState, verify_identity
 from Gepetto.persistence.resilience_policy import FailureSeverityRule, ResiliencePolicy
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    SemanticCheck,
+    SemanticValidationContext,
+)
+
+# Slice-2 emission map: export-gate subcode -> startup failure_class.
+_SUBCODE_TO_STARTUP_CLASS: dict[ExportGateFault, str] = {
+    ExportGateFault.CROSS_DB_ORPHAN_REFERENCE: "cross_db_fk_inconsistency",
+    ExportGateFault.REQUIRED_ROW_MISSING: "data_drift",
+    ExportGateFault.REQUIRED_FIELD_MISMATCH: "data_drift",
+    ExportGateFault.ROSTER_MEMBER_UNEXPECTED: "data_drift",
+    ExportGateFault.ROSTER_MEMBER_MISSING: "data_drift",
+    ExportGateFault.FIELD_DRIFT: "data_drift",
+    ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE: "semantic_validation_unavailable",
+}
+# Severity order for picking one class when a run spans several ("could not
+# check" first: an unavailable run can't be trusted to have seen the drift).
+_STARTUP_CLASS_PRECEDENCE = (
+    "semantic_validation_unavailable", "cross_db_fk_inconsistency", "data_drift",
+)
+
+
+def _run_semantic(
+    checks: Sequence[SemanticCheck], ctx: SemanticValidationContext | None
+) -> tuple[str, str] | None:
+    """Run the semantic family, mapping subcodes to a startup class. A check that
+    raises is a fail-closed ``semantic_validation_unavailable``. Returns
+    (failure_class, per-class summary) or None when clean."""
+    by_class: dict[str, int] = {}
+    for check in checks:
+        try:
+            for fault in check.check(ctx):
+                cls = _SUBCODE_TO_STARTUP_CLASS[fault.code]
+                by_class[cls] = by_class.get(cls, 0) + 1
+        except Exception:
+            u = "semantic_validation_unavailable"
+            by_class[u] = by_class.get(u, 0) + 1
+    if not by_class:
+        return None
+    summary = ", ".join(f"{c}={n}" for c, n in sorted(by_class.items()))
+    for cls in _STARTUP_CLASS_PRECEDENCE:
+        if cls in by_class:
+            return cls, summary
+    return None
 
 
 class IntegrityCategory(StrEnum):
@@ -126,12 +172,16 @@ def classify(
     schema_owner: str,
     policy: ResiliencePolicy,
     db_name: str = "db",
+    semantic_checks: Sequence[SemanticCheck] = (),
+    semantic_context: SemanticValidationContext | None = None,
 ) -> StartupIntegrityResult:
     """Classify a DB's startup integrity against the resilience policy. Read-only.
 
     Order: missing/empty short-circuit -> integrity probe (corruption gate) ->
     raw bootstrap state -> L0 identity -> policy severity lookup. Reusable by both
     the CLI (today) and service-boot wiring (it takes primitives, not DbSpec).
+    ``semantic_checks`` (optional) run only on an otherwise-OK DB and emit the
+    Slice-2 owner-semantic class; a raising check fails closed to unavailable.
     """
     db_path = Path(db_path)
 
@@ -214,6 +264,19 @@ def classify(
             "non_authoritative_db", raw_state=state.value, recovery=None,
             detail=identity.reason, current=boot.current_version,
         )
+
+    # 5. Structurally OK: run the owner-semantic family (once, governance leg).
+    if semantic_checks:
+        semantic = _run_semantic(semantic_checks, semantic_context)
+        if semantic is not None:
+            fc, summary = semantic
+            return fault(
+                fc, raw_state=state.value,
+                recovery="boot proceeds degraded; reconcile governance, "
+                         "then re-export the baseline",
+                detail=f"startup semantic finding: {summary}",
+                current=boot.current_version,
+            )
 
     setup = "unstamped" if identity.state is IdentityState.UNSTAMPED else None
     return StartupIntegrityResult(

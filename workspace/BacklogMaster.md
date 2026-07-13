@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.71.0  
-**Date:** 2026-07-12  
+**Version:** v0.75.0  
+**Date:** 2026-07-13  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-106  
+**Last assigned BL-ID:** BL-108  
 
 
 
@@ -91,6 +91,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-108 | BL-079 residual refactors (test-seed helper dedup, oracle-ctx builder DRY) | MK+Pers | — | REFACTOR | LOCAL | S | IDEA | 2026-07-13 |
 
 ### Cluster B — UI/UX Polish
 
@@ -131,7 +132,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-017 | SGLang runtime integration | SPARK | Agent | SPIKE | CROSS | L | IDEA | 2026-03-24 |
 | BL-056 | Schema Change Generator (Migration + Dataclass + Store + Tests) | INFRA | — | NEW | CROSS | L | IDEA | 2026-05-01 |
 | BL-077 | Worker context resilience — pre-call token guard + history compaction (F1/F2) | EC | S5 | BUG | LOCAL | M | INSUFFICIENT | 2026-06-25 |
-| BL-079 | Owner-Semantic Data-Consistency Validation (cross_db_fk, required-singletons, data_drift, owner-invariants) | EC+MK | — | FEAT | CROSS | L | IDEA | 2026-06-28 |
 | BL-081 | Dependency lock-workflow maturity (pip-tools / uv evaluation) | INFRA | — | RESEARCH | CROSS | S | IDEA | 2026-06-29 |
 | BL-084 | Governed two-path file operations (move/rename) | EC | S1 | FEAT | CROSS | M | IDEA | 2026-07-01 |
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
@@ -191,7 +191,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-23 | `PROTECTED`
 
-- **Andock (BL-079 IST cleanup, 2026-07-12) — orphan-slot removal + future-slot intents:** Operator decision: the three live-only client slots `external_3`, `internal_1`, `internal_3` (present in live `governance.db` but absent from `client_topology.local.json`, i.e. unreachable via reconstruct) are future-intent placeholders, not active state — they get **deleted from the live DB** as part of the BL-079 pre-arming cleanup so the consistency validator starts green. Re-creation is cheap and goes through the BL-062 channel: topology entry + `apply-topology`, no manual DB writes. Intents preserved here: `internal_1` = the second device this BL builds (re-create when pulled); `internal_3` = Mirko's old PC, candidate for smaller agent tasks (mid-term); `external_3` = first external API integration, DeepSeek (long-term — spawn its own BL when real).
+- **Andock (BL-079 IST cleanup, 2026-07-12; BL-079 closed 2026-07-13) — removed slots + future-slot intents:** the three live-only client slots `external_3`, `internal_1`, `internal_3` were future-intent placeholders and are **deleted from the live DB** (BL-079 pre-arming cleanup, executed 2026-07-12). Re-creation is cheap via the BL-062 channel: topology entry + `apply-topology`. Intents preserved here: `internal_1` = the second device this BL builds (re-create when pulled); `internal_3` = Mirko's old PC, candidate for smaller agent tasks (mid-term); `external_3` = first external API integration, DeepSeek (long-term — spawn its own BL when real).
 
 - **Vision:** Multi-Client-Architektur produktiv machen — zweites Device (ProArt P16) deploybar, Operator-Workflow "neuer Client = DB-Eintrag + Agent-Deployment + Profile in DB" funktioniert ohne Code-Änderungen am Backend. Erste Device parallel zur zweiten läuft als Single-Active-pro-Client. ProArt ist Test-Case und produktiver Konsument.
 - **Genesis:** BL-036 stand seit Phase 3.4 als vage "second device, laptop workflow"-Vision im Backlog. **Während BL-051 AP-10.5c (UI Per-Client-Restructure)** wurde 2026-05-06 sichtbar, dass das Backend heute strukturell single-client ist (RuntimeManager-Singleton, `/heavy/*`-Endpoints ohne `slot_id`-Argument, Agent-URL hardcoded aus Config statt DB). AP-10.5c hat den Frontend-Code Multi-Client-strukturiert vorbereitet (Akkordeon-pro-Client, n=1 funktional), aber die Backend-Architektur muss in einem eigenen, Triangle-reviewten BL umgesetzt werden. BL-036 wird damit von vager Vision zur konkreten Backend-Konsolidierung mit ProArt als Erst-Konsumenten.
@@ -353,32 +353,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-### BL-079 — Owner-Semantic Data-Consistency Validation
-
-**Type:** `FEAT` | **Module:** `EC+MK` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-12
-
-- **IST Phase A done (2026-07-12):** read-only analysis confirmed all three BL-054 seams exist; the `plan_recovery` deferred-semantic branch is fully implemented and merely unreachable (no emitter) — the missing piece is emission, not seam construction. Drift evidence reconfirmed live and extended: BL-088 finding current (7-slot live vs 4-slot reconstruct; `internal_0.worker_authorized` seed=1/live=0), plus new finds `external_2.visible_in_ui` baseline=0/live=1 and three live-only roster rows. IST report + concept draft live as chat artifacts until Triangle-final (Concept-Master process); persist only the approved concept.
-- **Operator decisions (2026-07-12):** oracle = reconstruct (seed `internal_0` + topology + apply); orphan slots `external_3`/`internal_1`/`internal_3` deleted pre-arming (intents parked at BL-036); seed `worker_authorized` for `internal_0` corrected 1→0 (live is right — internal_0 is the admin/governance identity, worker is internal_2); `governance_baseline.json` regenerated post-cleanup (baselines are test subject, not reference).
-- **Scope transfer in (2026-07-12, operator ruling on Triangle blocker 1):** **BL-094 Teil B moved here** as C3 prerequisite — give external_2's provisioning (workspace_root, read/write approvals, `visible_in_ui`) a reconstruction-persistent source so the reconstruct-oracle can reproduce it; retires the manual recreate recipe in master.md §3 on delivery. Couples with the `visible_in_ui` stored-vs-derived decision already parked here (BL-087 andock below) — decide both in one move. Tunnel UI/lifecycle stays at BL-094.
-- **Concept status:** **v3 FINAL** (operator GO 2026-07-12; Triangle v2 CONDITIONAL APPROVE, blockers A/B resolved per ruling — tempfile-reconstruct oracle, stored visible_in_ui in topology; delta-check waived by operator). Persisted: `workspace/BL-079_Owner-Semantic_Data-Consistency_Validation.md`. Execution running: AP-0..AP-10 per concept §6, Slice-2 boot arming gated on AP-7 operator GO.
-
-- **Trigger:** Split out of BL-054 during the export-gate (§6) review, 2026-06-28. The *structural* export gate — integrity_check / internal foreign_key_check / schema-version / min-row — is DB-agnostic and already complete (`seed_validation.py`, built in BL-054/AP-2a). The *owner-semantic* checks BL-054's L2/L3 vision named (cross-DB FK, data-drift, required-singletons, owner-invariants) are a different problem class: **content correctness, not file integrity.** They were wrongly carried inside the file-resilience BL; this BL is their single home.
-- **Goal:** The owner-owned consistency validators, each re-hooking into the structural seams BL-054 already provides:
-  - **(a) cross_db_fk** — scan registry `client_id` → MK governance `clients` for orphaned references (an *already-inconsistent* DB; distinct from the write-time per-row guard `_validate_client_fk`, which only blocks new bad rows and never scans an existing DB).
-  - **(b) required-singletons** — verify the "main switch" rows survive an export/restore (bootstrap-operator, default-routing). An export missing them produces a backup that cannot boot. Needs per-DB config of which rows are heilig (domain knowledge), which is exactly why it does NOT belong in the DB-agnostic structural gate.
-  - **(c) data_drift** — define the detection contract first (drift of *what*, against *what*: live vs. committed baseline? required invariants? cross-DB value divergence?), then detect. No definition exists today.
-  - **(d) owner-invariants** — owner-specific cross-field / domain rules beyond the above.
-- **Re-hook targets (seams already built in BL-054):** `seed_validation.validate_export` (append `_check_*` — the gate's discrete-function seam, designed for exactly this); `recovery.plan_recovery` deferred-semantic branch (already policy-aware as of BL-054/A1); `startup_integrity.classify` (semantic-class emission). Each check is a pure validator injected via an MKStore-aware seam (analog to the `SeedRestore` protocol) so persistence stays owner-free.
-- **Why its own BL (not BL-062):** distinct purpose — consistency *validation* vs. BL-062's identity/topology *definition*. Owner-semantic + per-DB domain config; cannot live in the structural gate. Shares a seam with BL-054 but is not file-resilience.
-- **Why IDEA — dependency on BL-062:** these checks validate *against* the client topology and identity contract that **BL-062** defines and is rebuilding (hardcoded 7-slot → dynamic clients; bootstrap-operator identity contract). cross_db_fk needs BL-062's client topology; required-singletons needs BL-062's bootstrap-operator definition. Building them earlier means validating against a moving target. **Must follow BL-062's concept.** data_drift additionally needs its own semantics defined before it is buildable.
-- **Affected (preliminary):** `Gepetto/persistence/seed_validation.py` (+`_check_*`), `Gepetto/persistence/recovery.py` (emission consumer), `Gepetto/persistence/startup_integrity.py` (emission), `Gepetto/EC/registry/tooling.py` (batched cross-DB scan, reusing `_validate_client_fk` logic), MKStore access seam.
-- **Triangle-Pflicht:** YES (CROSS, EC↔MK boundary; semantic emission + boot disposition).
-- **Andock (BL-088 close, 2026-07-04) — live-roster vs. topology-derived-roster drift:** BL-088 reduced the reconstruction seed to `internal_0`, so a *fresh* reconstruct yields the 4-client roster `{internal_0, internal_2, external_1, external_2}` (guard-proven in `test_reconstruction_guard.py`). The **live governance.db was never reconstructed**, so it still carries the pre-BL-088 7-slot roster (3 dormant spares: internal_1/internal_3/external_3), and `governance_baseline.json` still exports 7 rows. Both converge on the 4-roster **at the next live reconstruct** — refresh the baseline (`export-baseline --db governance`) then; no urgency (spares are inactive, harm nothing). This is squarely a **(c) data_drift / (b) required-singletons** case: a `live-roster == topology-derived-roster` check belongs here and would catch such drift automatically instead of by-accident (this instance surfaced via a baseline export during BL-088 close). Side-finding for the check's design: the baseline diverges on `internal_0.worker_authorized` (git=1 seed-aligned vs. live=0 manifest-applied) — decide the baseline's intended state basis (seed-state vs. reconstructed-state) when building the drift contract.
-- **Andock (BL-087 Triangle, 2026-07-05) — visible_in_ui: stored field vs. derived:** BL-087 (S2-1) builds a minimal `set-visible` mutator for external_2's UI-steerability (its DoD), deliberately *not* reworking the roster visibility model. Open design option for this BL: whether `visible_in_ui` should stay a stored field or be **derived** (`display_name IS NOT NULL AND active`), which would remove the missing-mutator gap fleet-wide but requires re-encoding the one legitimate exception (`internal_0`: active yet invisible, the bootstrap self-lockout). Decide the field-vs-derived basis here when building the visibility/consistency contract; BL-087 only needs the external_2 lever. Cross-link: BL-087 S2-1 builds the lever this BL would then reuse fleet-wide.
-- **Not in scope:** the structural export gate (done, BL-054/AP-2a); the identity / topology / schema-hygiene rebuild (BL-062); file-resilience detection & repair (BL-054).
-
----
-
 ### BL-056 — Schema Change Generator (Migration + Dataclass + Store + Tests)
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-05-01 | `PROTECTED`
@@ -536,7 +510,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Net-new:** (a) an external_2 runtime-less body variant (plain Start/Stop/Status, no profile/params — analog to the Ollama read-only panel); (b) a thin `/router/api/tunnel/start|stop|status` route (analog to `/api/ollama/start`); (c) the actual local `tunnel-client.exe` spawn via Agent_1 `exec-script` (the BL-036-provided mechanism), with logging to file.
 - **Config + persistence (inherited from BL-087 S2-5, deferred to here):** BL-087 deliberately introduced **no** `paths.tunnel_client_bin` config key — its manual start file is self-contained, so nothing in Gepetto's config depends on the tunnel. When THIS BL adds the config/UI binding, one BL-087 item lands here (the second moved on, see below):
   - **(Teil A) loader tolerance:** the tunnel binary is gitignored (fetched, machine-local) — a fresh checkout lacks it. Whatever introduces `paths.tunnel_client_bin` must handle a missing binary **tolerantly** (warn, NOT fatal like caddy `Start_Gepetto_Workbench.ps1:201-217`); a missing/broken tunnel must never block Gepetto boot (external_1 does not need it). The fence only becomes relevant here because BL-087 introduced no config dependency.
-  - **(Teil B) provisioning persistence — OWNERSHIP MOVED to BL-079 (2026-07-12, operator ruling on Triangle blocker 1):** external_2's provisioning (workspace_root, read/write approval, `visible_in_ui=1`) is today live-DB state re-created via CLI (recipe in master.md §3). BL-079's reconstruct-oracle cannot function while these fields lack a reconstruction-persistent source, so the persistence work is a BL-079 prerequisite and owned there. THIS BL consumes the result: a reconstruct restores external_2's provisioning automatically; the manual recipe retires with BL-079 delivery.
+  - **(Teil B) provisioning persistence — DELIVERED by BL-079 (closed 2026-07-13, tag `bl-079-data-consistency`):** external_2's provisioning is reconstruction-persistent — workspace_root/display_name/description/visibility from `client_topology.local.json`, approval grants from `authz_manifest.json` (universal revoke-to-0/0 posture on rebuild, re-grant via UI); `apply-topology` restores everything, the manual master.md §3 recipe is retired. THIS BL simply consumes that.
 - **Affected (preliminary):** `EC/ui/js/panels/runtime-launch-panel.js` (+ renderer/overrides; tab rename + external body variant + filter relax), `EC/router/api/` (new tunnel route), the Agent_1 spawn path (BL-036), `master.md` §3 (UI-managed tunnel start supersedes the manual file); plus the config key + loader tolerance above (provisioning persistence moved to BL-079).
 - **Triangle-Pflicht:** YES (CROSS — UI + router + agent boundary; process-lifecycle semantics for an external client).
 - **Why IDEA:** hard-depends on BL-036 (Agent_1), not yet built; the local-spawn mechanism is defined by BL-036, not here.
@@ -576,3 +550,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-063** (closed 2026-07-12, tag `bl-063-trace-context` — delivered the rail gate + roster validation this BL builds on and rewrote the §4.5 deviation; history: git + `workspace/BL-063_Concept_TraceContext.md`), **BL-106** (client/agent identity model — caller-identity discipline consistency).
 - **Andock BL-063 close-out (2026-07-12):** S5s hartkodierte Governance-Identität `ACCESS_CLIENT_ID = "internal_2"` (`EC/workerbee/approval_polling.py`, single owner; `tool_executor` importiert sie) bleibt bekannte Debt der Identity-Familie: erreicht die Caller-Identity-Propagation den S5→S1-Pfad, ersetzt propagierte Identität diese Konstante. Re-homed hierher, weil BL-063 (früherer Träger der Notiz) aufgelöst ist.
 - **Why IDEA:** the native UI does not exist; mechanism choice is premature until its process/auth capabilities are real. Triangle-Pflicht: YES (ARCH, identity model).
+
+---
+
+### BL-108 — BL-079 residual refactors
+
+**Type:** `REFACTOR` | **Module:** `MK+Pers` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-13
+
+- **Genesis:** BL-079 AP-9 triage (findings collector; report 2026-07-13). Two DRY items, both correct-but-duplicated code — no falsehoods, no behavior change:
+  1. `MK/governance/testing.py` `_seed_internal_0_only` is redundant with `apply_seeds` post-BL-088 (both seed only internal_0); dedup touches test infra + several call sites.
+  2. `persistence/cli.py`: oracle+ctx construction duplicated between `_prepare_semantic_gate` (export) and `_startup_semantic` (boot) — extract a shared builder for the governance branch.
+- **Gate note:** pure refactor — justification is Simplification (Gate 2b Q1); no Triangle needed (LOCAL). Full-suite gate as usual.

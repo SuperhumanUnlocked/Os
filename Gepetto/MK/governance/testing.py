@@ -121,9 +121,9 @@ def make_test_governance_db(
 
     Applies every canonical ``migrations/`` migration and every ``seeds/``
     seed, so the DB is functionally identical to a live ``migrate up`` +
-    ``seed`` for governance — only the target path differs. The 7 slot rows
-    are already present (Seed 001 creates all 7 unconditionally); each
-    :class:`SlotActivation` then sets occupant fields on the existing rows.
+    ``seed`` for governance — only the target path differs. Seed 001 creates
+    the ``internal_0`` bootstrap row; each :class:`SlotActivation` creates its
+    client if absent, then sets its occupant fields.
 
     Args:
         tmp_path:   Destination directory (must exist); ``filename`` is
@@ -346,9 +346,8 @@ def _seed_bootstrap_only(db_path: Path, *, actor: str = "seed") -> None:
 
     The values mirror the ``internal_0`` row in ``seeds/001_all_slots.sql``
     (Bootstrap-Admin: worker+governance+registry authorized, ``display_name``
-    ``'Gepetto_UI'``, ``visible_in_ui=0``). Deliberately NOT ``apply_seeds``:
-    the production seed inserts all 7 slots, and the seed-independence
-    proof requires the scratch DB to start bootstrap-only so every subsequent
+    ``'Gepetto_UI'``, ``visible_in_ui=0``). An explicit single-row helper so the
+    seed-independence proof starts bootstrap-only and every subsequent
     ``create_client`` targets a missing client. Single-statement INSERT relies
     on ``connect_write`` autocommit (same contract as GovernanceTooling)."""
     with closing(connect_write(db_path)) as conn:

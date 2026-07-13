@@ -284,14 +284,15 @@ class TestGovernanceSeed:
         assert ids == ["internal_0"]
 
     def test_seed_internal_0_is_bootstrap_admin(self, seeded_db):
-        """internal_0 carries gov_auth=1, registry_auth=1, worker_auth=1."""
+        """internal_0 carries gov_auth=1, registry_auth=1, worker_auth=0
+        (BL-079: admin interface, not a worker target)."""
         with closing(sqlite3.connect(str(seeded_db.db_path))) as conn:
             row = conn.execute(
                 "SELECT governance_authorized, registry_authorized, "
                 "worker_authorized "
                 "FROM clients WHERE client_id = 'internal_0'"
             ).fetchone()
-        assert row == (1, 1, 1)
+        assert row == (1, 1, 0)
 
     def test_seed_internal_0_display_name_is_gepetto_ui(self, seeded_db):
         """Bootstrap-Admin identity is seeded directly (Charter v0.7 §3.3)."""

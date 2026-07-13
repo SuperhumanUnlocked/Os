@@ -57,8 +57,9 @@ def _valid_raw() -> dict:
         ("missing_empty", True, False, False),
         ("file_header_corruption", False, False, True),
         ("schema_drift", "conditional", True, False),
-        ("cross_db_fk_inconsistency", True, True, False),
+        ("cross_db_fk_inconsistency", "conditional", True, False),
         ("data_drift", "conditional", True, False),
+        ("semantic_validation_unavailable", "conditional", True, False),
         ("non_authoritative_db", False, False, True),
     ]
     return {

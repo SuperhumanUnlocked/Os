@@ -39,8 +39,8 @@ Design decisions (mirrored from ``persistence/cli.py`` unless noted):
   - No JSON: operator tooling; other services use ``MKStore`` directly.
   - ``--actor`` (default ``"operator"``) is recorded in ``updated_by``
     on every write.
-  - ``client list`` defaults to ALL 7 slots (operator-facing, not
-    UI-projection); ``--visible-only`` filters to ``visible_in_ui = 1``.
+  - ``client list`` defaults to all slots in governance.db (operator-facing,
+    not UI-projection); ``--visible-only`` filters to ``visible_in_ui = 1``.
   - ``client set-authz`` accepts short flag names (``worker``,
     ``governance``, ``registry``) mapped to the DB column
     names internally. The tooling-layer whitelist still governs which
@@ -425,6 +425,10 @@ def cmd_apply_topology(args: argparse.Namespace, db_path: Path) -> int:
     print(
         f"workspace_root set: "
         f"{', '.join(report.workspace_roots_set) or '(none)'}"
+    )
+    print(
+        f"visibility set: "
+        f"{', '.join(report.visibility_set) or '(none)'}"
     )
     for w in report.authz_warnings:
         print(f"authz warning: {w}")

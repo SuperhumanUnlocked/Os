@@ -34,7 +34,7 @@ diagnosis):
   file_header_corruption  -> preserve corrupt file, then restore precedence
   schema_drift            -> migrate (NOT restore — a migratable DB is recoverable)
   non_authoritative_db    -> fail-closed (restoring would overwrite the WRONG DB)
-  cross_db_fk / data_drift-> prepared but UNREACHABLE until AP-6b emits them
+  cross_db_fk / data_drift / semantic_unavailable -> semantic; boot per policy
 
 So exactly two classes drive a restore: ``missing_empty`` and
 ``file_header_corruption``. Everything else routes to migrate or fail-closed.
@@ -76,8 +76,9 @@ logger = logging.getLogger(__name__)
 
 # Classes that drive an actual restore (vs migrate / fail-closed / none).
 _RESTORE_CLASSES = frozenset({"missing_empty", "file_header_corruption"})
-# Prepared in the tree, not yet emitted by classify.
-_DEFERRED_SEMANTIC_CLASSES = frozenset({"cross_db_fk_inconsistency", "data_drift"})
+# Owner-semantic classes: disposition read from policy, never a restore.
+_DEFERRED_SEMANTIC_CLASSES = frozenset({
+    "cross_db_fk_inconsistency", "data_drift", "semantic_validation_unavailable"})
 
 
 class RecoveryAction(StrEnum):
@@ -185,8 +186,8 @@ def plan_recovery(
         )
 
     if fc in _DEFERRED_SEMANTIC_CLASSES:
-        # Prepared branch (classify doesn't emit these yet). Disposition is read
-        # from the policy, not guessed: boot=no fails closed; else absorbed degraded.
+        # Disposition read from policy, not guessed: boot=no fails closed;
+        # else absorbed degraded (CONDITIONAL adds the verify hint).
         rule = result.rule
         if rule.boot is BootDecision.NO:
             return RecoveryPlan(
@@ -709,12 +710,15 @@ def recover_database(
     *,
     now: datetime | None = None,
     reset_breaker: bool = False,
+    semantic_checks=(),
+    semantic_context=None,
 ) -> RecoveryResult:
     """Orchestrate classify -> plan -> execute for one DB.
 
     The single entry point the CLI (today) and a future service-boot caller
     share. Read-only classification decides the action; execution is bounded
-    by the breaker and never overwrites without preserving.
+    by the breaker and never overwrites without preserving. Optional semantic
+    checks are forwarded to classify (governance leg only).
     """
     result = classify(
         context.db_path,
@@ -723,6 +727,8 @@ def recover_database(
         schema_owner=context.schema_owner,
         policy=policy,
         db_name=context.db_name,
+        semantic_checks=semantic_checks,
+        semantic_context=semantic_context,
     )
     plan = plan_recovery(result, context.capability)
     return execute_recovery_plan(

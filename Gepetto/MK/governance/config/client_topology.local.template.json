@@ -5,6 +5,9 @@
       "client_id": "internal_0",
       "client_kind": "internal",
       "workspace_root": null,
+      "visible_in_ui": false,
+      "display_name": null,
+      "description": "Gepetto Workbench UI (Admin)",
       "bindings": [
         { "binding_kind": "ip_allowlist", "binding_value": "127.0.0.1", "status": "active" }
       ]

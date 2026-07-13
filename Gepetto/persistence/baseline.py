@@ -86,28 +86,9 @@ def export_baseline(
     # Enforce before any row is read.
     validate_manifest(db_path, manifest, policy)
 
-    schema = introspect_schema(db_path)
-    by_table = {t.table: t for t in manifest.tables}
-
-    tables_out: dict[str, Any] = {}
     with closing(connect_read(db_path)) as conn:
         version = _schema_version(conn)
-        for table in schema:
-            mt = by_table[table]  # coverage proven by validate_manifest
-            if mt.table_class != _DURABLE_CURATED:
-                continue
-            cols = [c.column for c in mt.columns if c.column_class in classes]
-            if not cols:
-                continue
-            quoted = ", ".join(f'"{c}"' for c in cols)
-            order = ", ".join(f'"{c}"' for c in cols)
-            rows = conn.execute(
-                f"SELECT {quoted} FROM \"{table}\" ORDER BY {order}"
-            ).fetchall()
-            tables_out[table] = {
-                "columns": cols,
-                "rows": [dict(zip(cols, row)) for row in rows],
-            }
+    tables_out = project_curated(db_path, manifest, classes=classes)
 
     return {
         "db_role": manifest.db_role,
@@ -117,3 +98,39 @@ def export_baseline(
         "exported_at": datetime.now(timezone.utc).isoformat(),
         "tables": tables_out,
     }
+
+
+def project_curated(
+    db_path: str | Path,
+    manifest: DbClassificationManifest,
+    *,
+    classes: frozenset[str],
+) -> dict[str, Any]:
+    """Project durable-curated tables to the given column classes.
+
+    The single column-selection truth shared by baseline export and
+    reconstruction-drift comparison. Read-only; no identity/manifest enforcement
+    (callers needing it validate first). Tables absent from the manifest are
+    skipped rather than raising.
+    """
+    db_path = Path(db_path)
+    by_table = {t.table: t for t in manifest.tables}
+    tables_out: dict[str, Any] = {}
+    schema = introspect_schema(db_path)
+    with closing(connect_read(db_path)) as conn:
+        for table in schema:
+            mt = by_table.get(table)
+            if mt is None or mt.table_class != _DURABLE_CURATED:
+                continue
+            cols = [c.column for c in mt.columns if c.column_class in classes]
+            if not cols:
+                continue
+            quoted = ", ".join(f'"{c}"' for c in cols)
+            rows = conn.execute(
+                f"SELECT {quoted} FROM \"{table}\" ORDER BY {quoted}"
+            ).fetchall()
+            tables_out[table] = {
+                "columns": cols,
+                "rows": [dict(zip(cols, row)) for row in rows],
+            }
+    return tables_out

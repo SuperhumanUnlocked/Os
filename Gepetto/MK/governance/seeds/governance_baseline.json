@@ -5,7 +5,7 @@
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-07-02T00:00:00+00:00",
+  "exported_at": "2026-07-13T02:38:10.941067+00:00",
   "tables": {
     "clients": {
       "columns": [
@@ -16,8 +16,6 @@
         "visible_in_ui",
         "max_lines",
         "max_bytes",
-        "read_auto_approve",
-        "write_auto_approve",
         "worker_authorized",
         "governance_authorized",
         "registry_authorized",
@@ -33,8 +31,6 @@
           "visible_in_ui": 1,
           "max_lines": 0,
           "max_bytes": 0,
-          "read_auto_approve": 1,
-          "write_auto_approve": 1,
           "worker_authorized": 0,
           "governance_authorized": 0,
           "registry_authorized": 0,
@@ -43,30 +39,12 @@
         },
         {
           "client_id": "external_2",
-          "display_name": null,
+          "display_name": "ChatGPT",
           "client_type": "external",
           "client_kind": "external",
-          "visible_in_ui": 0,
+          "visible_in_ui": 1,
           "max_lines": 0,
           "max_bytes": 0,
-          "read_auto_approve": 0,
-          "write_auto_approve": 0,
-          "worker_authorized": 0,
-          "governance_authorized": 0,
-          "registry_authorized": 0,
-          "status": "active",
-          "description": null
-        },
-        {
-          "client_id": "external_3",
-          "display_name": null,
-          "client_type": "external",
-          "client_kind": "external",
-          "visible_in_ui": 0,
-          "max_lines": 0,
-          "max_bytes": 0,
-          "read_auto_approve": 0,
-          "write_auto_approve": 0,
           "worker_authorized": 0,
           "governance_authorized": 0,
           "registry_authorized": 0,
@@ -81,29 +59,11 @@
           "visible_in_ui": 0,
           "max_lines": 0,
           "max_bytes": 0,
-          "read_auto_approve": 1,
-          "write_auto_approve": 0,
-          "worker_authorized": 1,
+          "worker_authorized": 0,
           "governance_authorized": 1,
           "registry_authorized": 1,
           "status": "active",
           "description": "Gepetto Workbench UI (Admin)"
-        },
-        {
-          "client_id": "internal_1",
-          "display_name": null,
-          "client_type": "internal",
-          "client_kind": "internal",
-          "visible_in_ui": 1,
-          "max_lines": 0,
-          "max_bytes": 0,
-          "read_auto_approve": 0,
-          "write_auto_approve": 0,
-          "worker_authorized": 0,
-          "governance_authorized": 0,
-          "registry_authorized": 0,
-          "status": "active",
-          "description": null
         },
         {
           "client_id": "internal_2",
@@ -113,29 +73,11 @@
           "visible_in_ui": 1,
           "max_lines": 0,
           "max_bytes": 0,
-          "read_auto_approve": 1,
-          "write_auto_approve": 0,
           "worker_authorized": 1,
           "governance_authorized": 0,
           "registry_authorized": 0,
           "status": "active",
           "description": "Local LLMs on Spark via HTTP"
-        },
-        {
-          "client_id": "internal_3",
-          "display_name": null,
-          "client_type": "internal",
-          "client_kind": "internal",
-          "visible_in_ui": 0,
-          "max_lines": 0,
-          "max_bytes": 0,
-          "read_auto_approve": 0,
-          "write_auto_approve": 0,
-          "worker_authorized": 0,
-          "governance_authorized": 0,
-          "registry_authorized": 0,
-          "status": "active",
-          "description": null
         }
       ]
     }

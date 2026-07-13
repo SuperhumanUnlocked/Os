@@ -112,8 +112,8 @@ def test_internal_fk_violation_blocks_and_not_forceable(tmp_path):
         if f.code is ExportGateFault.FOREIGN_KEY_CHECK_FAILED
     )
     assert fk.forceable is False
-    # The message must not overstate the gate's reach.
-    assert "cross-DB references are not validated" in fk.detail
+    # The structural pass covers same-DB FKs; cross-DB is the semantic checks'.
+    assert "cross-DB references are validated separately" in fk.detail
 
 
 def test_min_row_shrink_blocks_and_is_forceable(tmp_path):
@@ -142,9 +142,12 @@ def test_integrity_fault_is_not_forceable():
     )
 
 
-def test_cross_db_is_not_part_of_the_gate():
-    # Pins the known gap: the structural export gate does NOT validate
-    # cross-DB references. Cross-DB consistency lives in AP-5/6 and will be
-    # re-hooked into this gate there. If a cross-DB code is ever added to this
-    # enum, this test fails on purpose to force revisiting the gate contract.
-    assert not any("cross" in c.value for c in ExportGateFault)
+def test_semantic_subcodes_are_in_the_gate_and_non_forceable():
+    # The gate now carries owner-semantic subcodes (cross-DB refs, required
+    # rows, unavailable); all are blocking and never --force-able.
+    codes = {c.value for c in ExportGateFault}
+    assert {"cross_db_orphan_reference", "required_row_missing",
+            "required_field_mismatch", "semantic_validation_unavailable"} <= codes
+    for c in ExportGateFault:
+        if c is not ExportGateFault.MIN_ROW_SHRINK:
+            assert not GateFault(c, "x").forceable

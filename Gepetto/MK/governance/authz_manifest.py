@@ -28,10 +28,11 @@
 """authz-Manifest loader/applier.
 
 The manifest (``authz_manifest.json``) is a git-tracked, durable record of the
-authz *roles* — which clients must carry which of the three authz flags
-(``worker`` / ``governance`` / ``registry``). It is the reconstruction source a
+per-client *grants* — the three authz roles (``worker`` / ``governance`` /
+``registry``) plus the two auto-approval flags (``read_auto_approve`` /
+``write_auto_approve``, BL-079 AP-2). It is the reconstruction source a
 from-example / git-only rebuild otherwise lacks: seeds carry structure, this
-carries the authz matrix for the load-bearing slots.
+carries the grant matrix for the load-bearing slots.
 
 Contract:
 
@@ -63,11 +64,27 @@ DEFAULT_MANIFEST_PATH = _MODULE_DIR / "authz_manifest.json"
 
 _APPLY_ACTOR = "authz_manifest"
 
-# Manifest role-key -> governance.db authz column.
+# Manifest authz-role key -> governance.db authz column (the set_authz_flag
+# whitelist domain; bootstrap-protection applies here).
 _ROLE_TO_COLUMN: dict[str, str] = {
     "worker": "worker_authorized",
     "governance": "governance_authorized",
     "registry": "registry_authorized",
+}
+
+# Auto-approval grants (BL-079 AP-2): per-client GRANTS with no reconstruction
+# source otherwise (create_client defaults them to 0, the apply chain never set
+# them), so they belong in this durable grant document alongside the authz roles.
+# Written through the dedicated set_approval setter (NOT set_authz_flag, whose
+# whitelist is authz-only) and never bootstrap-protected. NOT UI data --
+# visible_in_ui stays in the topology (concept ruling B).
+_APPROVAL_KEYS: tuple[str, ...] = ("read_auto_approve", "write_auto_approve")
+
+# Full per-client grant matrix (authz roles + approvals) -> columns. The plan
+# reads this to cover every column apply writes; load_manifest validates it.
+_GRANT_TO_COLUMN: dict[str, str] = {
+    **_ROLE_TO_COLUMN,
+    **{k: k for k in _APPROVAL_KEYS},
 }
 
 # internal_0's protected flags: may never be stripped by the manifest.
@@ -83,9 +100,10 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> dict:
     """Load and structurally validate the authz manifest.
 
     Validates: top-level ``version`` (int) + ``roles`` (dict), and every role
-    carrying ``required`` (bool) plus the three role booleans
-    (``worker`` / ``governance`` / ``registry``). Raises ``ManifestError`` on
-    any shape violation so a corrupt manifest fails loudly at load, not mid-apply.
+    carrying ``required`` (bool) plus the five grant booleans (``worker`` /
+    ``governance`` / ``registry`` / ``read_auto_approve`` / ``write_auto_approve``).
+    Raises ``ManifestError`` on any shape violation so a corrupt manifest fails
+    loudly at load, not mid-apply.
     """
     path = Path(path)
     try:
@@ -108,7 +126,7 @@ def load_manifest(path: Path = DEFAULT_MANIFEST_PATH) -> dict:
             raise ManifestError(
                 f"role for {client_id!r} missing boolean 'required'"
             )
-        for key in _ROLE_TO_COLUMN:
+        for key in _GRANT_TO_COLUMN:
             if not isinstance(role.get(key), bool):
                 raise ManifestError(
                     f"role for {client_id!r} missing boolean {key!r}"
@@ -129,10 +147,11 @@ def apply_authz_manifest(
     refused ``internal_0`` strips). Raises ``ManifestError`` on the first
     ``required`` client that is missing from ``governance.db``.
 
-    For each role, every one of the three flags is written through
-    ``GovernanceTooling.set_authz_flag`` (the sole authz writer), except a
+    For each role, every one of the five grant flags is written through
+    ``GovernanceTooling.set_authz_flag`` (the sole grant-column writer), except a
     strip of ``internal_0``'s ``governance`` / ``registry`` flags, which is
-    refused (bootstrap-protection) and recorded as a warning.
+    refused (bootstrap-protection) and recorded as a warning. Auto-approval flags
+    are not bootstrap-protected -- freely set for every client.
     """
     warnings: list[str] = []
     roles: dict = manifest["roles"]
@@ -162,6 +181,14 @@ def apply_authz_manifest(
                 )
                 continue
             tooling.set_authz_flag(client_id, column, value, actor=actor)
+
+        # Auto-approval grants via the dedicated setter (not authz-flag domain).
+        tooling.set_approval(
+            client_id,
+            read=role["read_auto_approve"],
+            write=role["write_auto_approve"],
+            actor=actor,
+        )
 
     return warnings
 

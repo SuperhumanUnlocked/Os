@@ -47,15 +47,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.topology_apply import load_and_apply_topology
-from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
-from Gepetto.persistence.runner import MigrationRunner
-from Gepetto.persistence.seed import apply_seeds
-
-# tests/ -> governance/
-_GOVERNANCE_DIR = Path(__file__).resolve().parent.parent
-_GOVERNANCE_SPEC = DEFAULT_DB_REGISTRY["governance"]
 
 # Active roster fixture: one internal (ip_allowlist) + two external
 # (process_anchor) clients -- kind-consistent so create_client accepts them.
@@ -97,23 +90,12 @@ _TOPOLOGY = {
 
 
 def _reconstruct(tmp_path: Path) -> Path:
-    """migrate -> seed(internal_0) -> apply-topology(fixture) + authz manifest."""
-    db_path = tmp_path / "governance.db"
-    MigrationRunner(db_path, _GOVERNANCE_DIR / "migrations").migrate_up()
-    apply_seeds(
-        db_path,
-        seeds_dir=_GOVERNANCE_DIR / "seeds",
-        expected_version=expected_version(_GOVERNANCE_SPEC),
-        force=False,
-        db_name="governance",
-    )
+    """migrate -> seed(internal_0) -> apply-topology(fixture) + authz manifest,
+    via the shared reconstruction oracle (BL-079 AP-2). The oracle IS this chain
+    minus the registry import (out of scope for a visibility guard)."""
     topo_path = tmp_path / "client_topology.local.json"
     topo_path.write_text(json.dumps(_TOPOLOGY), encoding="utf-8")
-    # load_and_apply_topology applies the topology (stage 2) then the shipped
-    # authz manifest (stage 3) -- the real reconstruction chain minus the
-    # registry import (out of scope for a visibility guard).
-    load_and_apply_topology(db_path=db_path, topology_path=topo_path)
-    return db_path
+    return build_reconstruction_oracle(tmp_path, topology_path=topo_path).db_path
 
 
 class TestReconstructionVisibilityGuard:

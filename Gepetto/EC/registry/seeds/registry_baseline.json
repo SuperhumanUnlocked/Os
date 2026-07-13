@@ -1,11 +1,11 @@
 {
   "db_role": "registry",
   "schema_owner": "EC",
-  "schema_version": 8,
+  "schema_version": 9,
   "classes": [
     "seedable-public"
   ],
-  "exported_at": "2026-06-27T13:38:40.866257+00:00",
+  "exported_at": "2026-07-13T02:22:28.772378+00:00",
   "tables": {
     "runtime_instances": {
       "columns": [

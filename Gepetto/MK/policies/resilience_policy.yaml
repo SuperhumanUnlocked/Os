@@ -56,10 +56,14 @@ resilience_policy:
       degraded: true
       fail_closed: false
     cross_db_fk_inconsistency:
-      boot: true
+      boot: conditional
       degraded: true
       fail_closed: false
     data_drift:
+      boot: conditional
+      degraded: true
+      fail_closed: false
+    semantic_validation_unavailable:
       boot: conditional
       degraded: true
       fail_closed: false

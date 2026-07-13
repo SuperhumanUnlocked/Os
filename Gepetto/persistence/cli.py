@@ -39,9 +39,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sqlite3
 import sys
+import tempfile
 from pathlib import Path
+
+from Gepetto.persistence._db import connect_read
 
 from Gepetto.persistence.adopt import (
     AdoptError,
@@ -66,7 +70,13 @@ from Gepetto.persistence.resilience_policy import (
     load_resilience_policy,
 )
 from Gepetto.persistence.seed import SeedError, apply_seeds
-from Gepetto.persistence.seed_validation import ExportGateFault, validate_export
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    GateFault,
+    SemanticOperation,
+    SemanticValidationContext,
+    validate_export,
+)
 from Gepetto.persistence.recovery import (
     RecoveryCapability,
     RecoveryContext,
@@ -402,6 +412,138 @@ def cmd_resilience_policy_check(args: argparse.Namespace) -> int:
 # ==========================================================================
 
 
+def _unavailable(detail: str) -> GateFault:
+    return GateFault(ExportGateFault.SEMANTIC_VALIDATION_UNAVAILABLE, detail)
+
+
+class _QuiescenceGuard:
+    """Detect concurrent external commits to live DBs across the scan window.
+
+    data_version on a held read connection is stable for that connection's own
+    reads and moves only on OTHER connections' commits, so one held connection
+    per live DB catches concurrent mutation of a counterpart during the scan.
+    """
+
+    def __init__(self, paths):
+        self._conns = {Path(p): connect_read(Path(p)) for p in paths}
+        self._before = self._snapshot()
+
+    def _snapshot(self):
+        return {p: c.execute("PRAGMA data_version").fetchone()[0]
+                for p, c in self._conns.items()}
+
+    def changed(self) -> bool:
+        after = self._snapshot()
+        return any(self._before[p] != after[p] for p in self._conns)
+
+    def close(self):
+        for c in self._conns.values():
+            c.close()
+
+
+def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
+    """Bind the activation matrix's semantic checks for ``spec.db_role``.
+
+    governance -> C1 (live registry refs vs governance candidate) + C2;
+    registry -> C1 (registry candidate vs governance reconstruction oracle);
+    others -> none. Returns (checks, ctx, guard_paths, cleanup, extra_faults);
+    an unreadable counterpart / failed oracle yields no checks + a blocking
+    ``semantic_validation_unavailable`` (fail-closed). Lazy owner imports only.
+    """
+    noop = lambda: None
+    role = spec.db_role
+    if role == "governance":
+        registry_path = db_registry["registry"].db_path
+        if not registry_path.exists():
+            return (), None, (), noop, (
+                _unavailable(f"live registry DB not readable at {registry_path}"),)
+        from Gepetto.MK.governance.reconstruction_oracle import (
+            build_reconstruction_oracle,
+        )
+        workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
+        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        try:
+            oracle = build_reconstruction_oracle(workdir)
+        except Exception as e:
+            cleanup()
+            return (), None, (), noop, (
+                _unavailable(f"governance reconstruction oracle failed: {e}"),)
+        from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+        from Gepetto.MK.governance.consistency_checks import (
+            ReconstructionDriftCheck,
+            RequiredRowCheck,
+        )
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="governance",
+            subject=data, counterparts={"registry": registry_path}, oracle=oracle,
+        )
+        return ([CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()],
+                ctx, (registry_path, spec.db_path), cleanup, ())
+    if role == "registry":
+        from Gepetto.MK.governance.reconstruction_oracle import (
+            build_reconstruction_oracle,
+        )
+        workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
+        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        try:
+            oracle = build_reconstruction_oracle(workdir)
+        except Exception as e:
+            cleanup()
+            return (), None, (), noop, (
+                _unavailable(f"governance reconstruction oracle failed: {e}"),)
+        from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="registry",
+            subject=data, oracle=oracle,
+        )
+        return ([CrossDbReferenceCheck()], ctx, (spec.db_path,), cleanup, ())
+    return (), None, (), noop, ()
+
+
+def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
+    """True iff the two baselines match on everything except ``exported_at`` (the
+    last-content-change marker) -- so an identical re-export is a no-op write."""
+    if existing is None:
+        return False
+    drop = lambda d: {k: v for k, v in d.items() if k != "exported_at"}
+    return drop(new) == drop(existing)
+
+
+def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
+    """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
+    LIVE governance projection vs live registry + reconstruction oracle. Boot is
+    quiescent (pre-service) -> no quiescence guard. A missing counterpart / failed
+    oracle surfaces as a raising check -> semantic_validation_unavailable.
+    Returns (checks, ctx, cleanup).
+    """
+    from Gepetto.EC.registry.consistency_scan import CrossDbReferenceCheck
+    from Gepetto.MK.governance.consistency_checks import (
+        ReconstructionDriftCheck,
+        RequiredRowCheck,
+    )
+    from Gepetto.MK.governance.reconstruction_oracle import (
+        build_reconstruction_oracle,
+    )
+    from Gepetto.persistence.baseline import project_curated
+
+    manifest = load_manifest(spec.manifest_path)
+    subject = {"tables": project_curated(
+        spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
+    workdir = Path(tempfile.mkdtemp(prefix="bl079-boot-"))
+    cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+    try:
+        oracle = build_reconstruction_oracle(workdir)
+    except Exception:
+        oracle = None
+    ctx = SemanticValidationContext(
+        operation=SemanticOperation.STARTUP, target_db="governance",
+        subject=subject,
+        counterparts={"registry": db_registry["registry"].db_path}, oracle=oracle,
+    )
+    checks = [CrossDbReferenceCheck(), RequiredRowCheck(), ReconstructionDriftCheck()]
+    return checks, ctx, cleanup
+
+
 def cmd_export_baseline(
     args: argparse.Namespace, db_registry: dict[str, DbSpec]
 ) -> int:
@@ -459,15 +601,30 @@ def cmd_export_baseline(
             return 1
 
     allow_shrink = getattr(args, "force_min_row_shrink", False)
-    faults = validate_export(
-        spec.db_path,
-        data,
-        last_seed,
-        expected_version=expected,
-        min_row_fraction=policy.validation.min_row_fraction_default,
+    sem_checks, sem_ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
+        spec, data, db_registry
     )
-    # --force-min-row-shrink clears ONLY the min-row fault; physical /
-    # structural faults stay blocking regardless of the flag.
+    guard = _QuiescenceGuard(guard_paths)
+    try:
+        faults = validate_export(
+            spec.db_path,
+            data,
+            last_seed,
+            expected_version=expected,
+            min_row_fraction=policy.validation.min_row_fraction_default,
+            semantic_checks=sem_checks,
+            semantic_context=sem_ctx,
+        )
+        extra = tuple(extra)
+        if guard.changed():
+            extra += (_unavailable(
+                "a live DB was modified during the semantic scan"),)
+        faults = faults + extra
+    finally:
+        guard.close()
+        cleanup()
+    # --force-min-row-shrink clears ONLY the min-row fault; structural and
+    # semantic faults stay blocking regardless of the flag.
     blocking = [f for f in faults if not (f.forceable and allow_shrink)]
     if blocking:
         for f in blocking:
@@ -485,17 +642,34 @@ def cmd_export_baseline(
             )
         return 1
 
+    n_tables = len(data["tables"])
+    n_rows = sum(len(t["rows"]) for t in data["tables"].values())
+    if spec.db_role == "governance":
+        note = ("structural + semantic (C1 cross-DB refs, C2 required rows, "
+                "C3 reconstruction drift) gate passed")
+    elif spec.db_role == "registry":
+        note = "structural + semantic (C1 cross-DB refs vs governance oracle) gate passed"
+    else:
+        note = "structural gate only \u2014 cross-DB/owner invariants not validated"
+
+    # Skip the rewrite when only ``exported_at`` would move: keeps git quiet and
+    # makes ``exported_at`` mean "last content change", not "last run".
+    if _baseline_content_equal(data, last_seed):
+        print(
+            f"{spec.name}: baseline unchanged -> {spec.baseline_path} "
+            f"({n_tables} table(s), {n_rows} row(s); {note}; content identical, "
+            f"not rewritten)"
+        )
+        return 0
+
     spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
     spec.baseline_path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    n_tables = len(data["tables"])
-    n_rows = sum(len(t["rows"]) for t in data["tables"].values())
     print(
         f"{spec.name}: baseline exported -> {spec.baseline_path} "
-        f"({n_tables} table(s), {n_rows} row(s); structural gate only \u2014 "
-        f"cross-DB/owner invariants not validated)"
+        f"({n_tables} table(s), {n_rows} row(s); {note})"
     )
     return 0
 
@@ -600,32 +774,43 @@ def cmd_recover(args: argparse.Namespace, db_registry: dict[str, DbSpec]) -> int
         print(f"{spec.name}: {e}", file=sys.stderr)
         return 1
 
-    policy = load_resilience_policy().policy
+    policy_result = load_resilience_policy()
+    policy = policy_result.policy
     context = _recovery_context(spec, expected)
 
-    if args.dry_run:
-        result = classify(
-            spec.db_path,
-            expected_version=expected,
-            db_role=spec.db_role,
-            schema_owner=spec.schema_owner,
-            policy=policy,
-            db_name=spec.name,
-        )
-        plan = plan_recovery(result, context.capability)
-        print(
-            f"{spec.name} | DRY-RUN | action={plan.action.value} "
-            f"| boots={plan.boots}"
-        )
-        print(f"  reason: {plan.reason}")
-        if plan.recovery_command:
-            print(f"  recovery: {plan.recovery_command}")
-        return 0
+    checks, ctx, cleanup = (), None, lambda: None
+    if (spec.db_role == "governance" and policy_result.source != "fallback"
+            and spec.manifest_path is not None):
+        checks, ctx, cleanup = _startup_semantic(spec, db_registry)
+    try:
+        if args.dry_run:
+            result = classify(
+                spec.db_path,
+                expected_version=expected,
+                db_role=spec.db_role,
+                schema_owner=spec.schema_owner,
+                policy=policy,
+                db_name=spec.name,
+                semantic_checks=checks,
+                semantic_context=ctx,
+            )
+            plan = plan_recovery(result, context.capability)
+            print(
+                f"{spec.name} | DRY-RUN | action={plan.action.value} "
+                f"| boots={plan.boots}"
+            )
+            print(f"  reason: {plan.reason}")
+            if plan.recovery_command:
+                print(f"  recovery: {plan.recovery_command}")
+            return 0
 
-    result = recover_database(
-        context, policy, reset_breaker=args.reset_breaker
-    )
-    return _render_recovery_result(spec.name, result)
+        result = recover_database(
+            context, policy, reset_breaker=args.reset_breaker,
+            semantic_checks=checks, semantic_context=ctx,
+        )
+        return _render_recovery_result(spec.name, result)
+    finally:
+        cleanup()
 
 
 # ==========================================================================
@@ -685,7 +870,18 @@ def cmd_preflight(
     specs = [db_registry[name] for name in sorted(db_registry)]
     worst = 0
     for spec in specs:
-        worst = max(worst, _preflight_one(spec, policy, dry_run=args.dry_run))
+        # Semantic family runs once per boot, on the governance leg only (never
+        # the registry leg -> no double-execute). Skipped under policy fallback.
+        checks, ctx, cleanup = (), None, lambda: None
+        if (spec.db_role == "governance" and not fallback
+                and spec.manifest_path is not None):
+            checks, ctx, cleanup = _startup_semantic(spec, db_registry)
+        try:
+            worst = max(worst, _preflight_one(
+                spec, policy, dry_run=args.dry_run,
+                semantic_checks=checks, semantic_context=ctx))
+        finally:
+            cleanup()
 
     mode = "DRY-RUN" if args.dry_run else "preflight"
     print(f"{mode} | {len(specs)} DB(s) checked | exit={worst}")
@@ -693,14 +889,16 @@ def cmd_preflight(
 
 
 def _preflight_one(
-    spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool
+    spec: DbSpec, policy: ResiliencePolicy, *, dry_run: bool,
+    semantic_checks=(), semantic_context=None,
 ) -> int:
     """Recover (or, in dry-run, plan) one DB. Print its block; return 0/1.
 
     ``0`` = (dry-run: would be) bootable; ``1`` = not. Driven by the all-DB
     preflight loop and never resets the breaker. In dry-run the exit reflects
     the *plan* disposition (``plan.boots``); execute-time source availability
-    is only discovered on a live run.
+    is only discovered on a live run. Semantic checks (governance leg only) are
+    forwarded to classify.
     """
     try:
         expected = _expected_version(spec)
@@ -715,6 +913,7 @@ def _preflight_one(
             spec.db_path, expected_version=expected,
             db_role=spec.db_role, schema_owner=spec.schema_owner,
             policy=policy, db_name=spec.name,
+            semantic_checks=semantic_checks, semantic_context=semantic_context,
         )
         plan = plan_recovery(result, context.capability)
         print(
@@ -726,7 +925,10 @@ def _preflight_one(
             print(f"  recovery: {plan.recovery_command}")
         return 0 if plan.boots else 1
 
-    result = recover_database(context, policy)
+    result = recover_database(
+        context, policy,
+        semantic_checks=semantic_checks, semantic_context=semantic_context,
+    )
     return _render_recovery_result(spec.name, result)
 
 

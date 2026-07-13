@@ -74,6 +74,7 @@ _REQUIRED_FAILURE_CLASSES = frozenset({
     "schema_drift",
     "cross_db_fk_inconsistency",
     "data_drift",
+    "semantic_validation_unavailable",
     "non_authoritative_db",
 })
 
@@ -316,6 +317,8 @@ _FALLBACK_RAW: dict = {
         "cross_db_fk_inconsistency":
             {"boot": False, "degraded": False, "fail_closed": True},
         "data_drift": {"boot": False, "degraded": False, "fail_closed": True},
+        "semantic_validation_unavailable":
+            {"boot": False, "degraded": False, "fail_closed": True},
         "non_authoritative_db":
             {"boot": False, "degraded": False, "fail_closed": True},
     },

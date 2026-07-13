@@ -61,7 +61,7 @@ Split from BL-054 (2026-06-28): structural gates prove file intactness; nothing 
 
 Counterpart or oracle unavailable ⇒ blocking `semantic_validation_unavailable` — never a silent skip. Same fault on data_version change (Premises quiescence guard).
 
-**Checks + ownership.** C1 (owner EC/registry, narrow MK client-existence read): full-table scan, accumulates all violations; `client_id IS NULL` = legitimate unbound (matches 2.4; explicit decision). New scan module; `_validate_client_fk` untouched. C2 (owner MK): manifest-generic — every `required:true` entry exists with declared protected properties. C3 (owner MK): roster set diff (extra/missing member as distinct faults) + field diff of the **durable-curated projection** (same projection the baseline export uses — one projection truth, both sides real DBs) between subject and oracle. **Single-report rule:** a row already faulted by C1 (orphan) or C3 roster-diff (unexpected/missing member) is skipped by field-diff — each logical fault reported exactly once. Aggregation + blocking = persistence, neutral GateFaults only.
+**Checks + ownership.** C1 (owner EC/registry, narrow MK client-existence read): full-table scan, accumulates all violations; `client_id IS NULL` = legitimate unbound (matches 2.4; explicit decision). New scan module; `_validate_client_fk` untouched. C2 (owner MK): manifest-generic — every `required:true` entry exists with declared protected properties. C3 (owner MK): roster set diff (extra/missing member as distinct faults) + field diff of the **durable-curated projection** (same projection the baseline export uses — one projection truth, both sides real DBs) between subject and oracle. **Single-report rule:** a row already faulted by C1 (orphan) or C3 roster-diff (unexpected/missing member) is skipped by field-diff — each logical fault reported exactly once. C2/C3 dual reporting on a required-row absence (required_row_missing + roster_member_missing) is ACCEPTED, not suppressed: C2 carries the bootstrap criticality C3 cannot know, and suppression would couple the checks (ratified at AP-6 live-smoke). Aggregation + blocking = persistence, neutral GateFaults only.
 
 **Fault taxonomy + GateFault extension.** Subcodes: cross_db_orphan_reference, required_row_missing, required_field_mismatch, roster_member_unexpected, roster_member_missing, field_drift, semantic_validation_unavailable. `GateFault` gains an optional structured `detail` (frozen dataclass: check, owner, db/table, row identity, field?, expected, actual, expected_source) — **no JSON-string payloads** (Coding Invariant #8). None forceable (`_FORCEABLE` unchanged).
 
@@ -104,6 +104,9 @@ Emission enters via classify running the same check family with `operation=START
 | Cleanup before arming; reference scan by **method** (every table with a `client_id` column, schema-enumerated) | hardcoded table list = drift-prone; governance schema not fully in IST |
 | Seed `internal_0.worker_authorized` 1→0 | operator ruling: internal_0 = admin interface; worker = internal_2 |
 | Baselines = test subject; governance baseline regenerated post-cleanup | reference role belongs to the oracle |
+| **(Addendum 2026-07-12, operator rulings post AP-2)** Read/write approvals = operational state: reconstruction revokes to 0/0 for ALL clients, **no exception — internal_0 included** (operator-confirmed; /ops admin surface hangs on bootstrap-protected gov=1, not on read — self-lockout structurally impossible, http_common.py:315-354, access_service.py:745-762); columns reclassified seedable-public → **runtime-never-seed** (the column-class vocabulary; "transient-runtime" in earlier wording was table-class vocabulary — corrected per AP-3 finding) (out of durable-curated projection, baseline, C3) | post-incident fail-safe posture — rights instantly re-grantable via UI; keeping them drift-comparable would permanently alarm on legitimate operational grants |
+| **(Addendum)** display_name declared in topology, durable-curated, C3-comparable | reconstruction-owned UI legibility; same disease as visible_in_ui, same home |
+| **(Addendum)** AP-3 completeness sweep: every durable-curated `clients` column names its reconstruction source (seed / topology / manifest / column-default); sourceless → declared or flagged, never silent | ends per-field whack-a-mole; C3 arms against a fully-sourced projection |
 
 Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty over elegance — do not resurrect pure-derivation, it duplicates the seed); **stored visible_in_ui** (deliberate: Triangle-rejected derived variant requires column removal, a scope this BL does not carry); **internal_2 non-promotion**; **non-forceability**.
 
@@ -132,6 +135,8 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 6. Work Packages
+
+**Definition of done (per AP):** no dead code — replaced code deleted in the same commit; comments per root CLAUDE.md / master.md §2 Comment Rule — default none, hard cap 2 lines, no narration or provenance tags; an AP ships with neither.
 
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
@@ -168,14 +173,14 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 9. Handoff (cold-start contract)
-- **Status:** APPROVED — operator GO 2026-07-12 (Triangle v2 CONDITIONAL APPROVE; delta-check waived). Blockers for AP-0: none.
+- **Status:** **CLOSED 2026-07-13** — merged to master `--no-ff`, tag `bl-079-data-consistency`. All 10 APs + AP-5x delivered; both slices live and operator-verified (export smoke 7/7 subcodes; boot smoke: silent clean / conditional on drift / exit 0). Final suite 3066+1 (canonical). Three real drift finds fixed en route (worker flag, visible_in_ui, description). Residual refactors → BL-108.
 - **Decided (do not reopen):** §4; flagged: tempfile oracle, stored visible_in_ui, internal_2 non-promotion, non-forceability.
 - **Frozen ground truth:** §2 (Phase-A WO 2026-07-12); deliberate re-verify exception: 2.12 apply-coverage (AP-2).
-- **Open:** AP-2's approval-coverage verification outcome decides authz extension yes/no.
-- **Next:** AP-0 (branch) → WO for AP-1.
+- **Open:** none — AP-2's approval-coverage question was answered in AP-2 (approvals were NOT apply-covered; manifest extended).
+- **Next:** — (closed). Residuals: BL-108 (refactors); intents parked at BL-036/BL-094 cards.
 - **Sequencing:** APs in order; AP-3 strictly after AP-2 (oracle must exist to prove 4-state); per-AP Golden-Path gate; Mirko runs git/pytest/smoke.
-- **Baseline:** tests **2968 (+1 skipped)** (post BL-063); branch `master` → cut `feature/bl-079`.
-- **Reference:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` BL-079 card; cross-cards BL-094, BL-036, BL-087, BL-054, BL-062, BL-088.
+- **Baseline:** tests 2968 (+1) at branch cut → **3066 (+1)** at close; branch `feature/bl-079` merged.
+- **Reference:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` (BL-079 card dissolved at close — residuals: BL-108; cross-cards BL-094, BL-036, BL-087).
 
 ### Breakout sessions
 Per Concept-Master: parent + `x` suffix, own concept, parent branch, closed on integration.

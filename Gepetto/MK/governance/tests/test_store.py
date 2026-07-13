@@ -115,7 +115,8 @@ class TestGetClient:
         assert len(mkstore.list_clients()) == 1
 
     def test_internal_0_carries_bootstrap_admin_identity(self, mkstore):
-        """Post-seed, internal_0 is the Gepetto_UI admin with all authz set."""
+        """Post-seed, internal_0 is the Gepetto_UI admin: gov+registry set,
+        worker revoked (BL-079: admin interface, not a worker target)."""
         client = mkstore.get_client("internal_0")
         assert client is not None
         assert client.display_name == "Gepetto_UI"
@@ -123,7 +124,7 @@ class TestGetClient:
         assert client.visible_in_ui is False
         assert client.governance_authorized is True
         assert client.registry_authorized is True
-        assert client.worker_authorized is True
+        assert client.worker_authorized is False
 
     def test_workspace_root_is_null_post_seed(self, mkstore):
         """Migration 003 is schema-only, no pre-fill. The seeded

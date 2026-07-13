@@ -184,6 +184,30 @@ class GovernanceTooling:
             slot=slot,
         )
 
+    def set_description(
+        self,
+        slot: str,
+        description: Optional[str],
+        *,
+        actor: str,
+    ) -> None:
+        """Set the ``description`` for a slot. ``None`` clears it; empty /
+        whitespace-only is rejected (ambiguous unset/typo)."""
+        self._require_nonempty_actor(actor)
+        if description is not None and not description.strip():
+            raise ValueError(
+                "description must be a non-empty, non-whitespace string; "
+                "use None to clear"
+            )
+        self._require_existing_client(slot)
+        self._execute_update(
+            "UPDATE clients SET description = ?, "
+            "updated_at = datetime('now'), updated_by = ? "
+            "WHERE client_id = ?",
+            (description, actor, slot),
+            slot=slot,
+        )
+
     def set_workspace_root(
         self,
         slot: str,
@@ -422,6 +446,7 @@ class GovernanceTooling:
         bindings: Sequence[BindingSpec],
         *,
         display_name: Optional[str] = None,
+        description: Optional[str] = None,
         actor: str,
     ) -> None:
         """Atomically create a client + its ``client_bindings`` rows.
@@ -462,11 +487,11 @@ class GovernanceTooling:
                 conn.execute("BEGIN")
                 conn.execute(
                     "INSERT INTO clients "
-                    "(client_id, display_name, client_type, client_kind, "
-                    "status, created_at, updated_at, updated_by) "
-                    "VALUES (?, ?, ?, ?, 'active', datetime('now'), "
+                    "(client_id, display_name, description, client_type, "
+                    "client_kind, status, created_at, updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, ?, 'active', datetime('now'), "
                     "datetime('now'), ?)",
-                    (client_id, display_name, kind, kind, actor),
+                    (client_id, display_name, description, kind, kind, actor),
                 )
                 for b in bindings:
                     conn.execute(
@@ -685,8 +710,8 @@ class GovernanceTooling:
         clause, not rows whose values changed. Setting a column to
         its current value therefore still returns ``rowcount == 1``
         — idempotent writes are safe. A zero-rowcount result implies
-        a DB-integrity break (the seed guarantees all seven slot rows
-        exist). Surfacing it as ``RuntimeError`` prevents silent
+        a DB-integrity break (the caller-checked target row is gone).
+        Surfacing it as ``RuntimeError`` prevents silent
         no-ops from masking a corrupted database.
         """
         with closing(connect_write(self._db_path)) as conn:
