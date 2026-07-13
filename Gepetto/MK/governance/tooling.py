@@ -710,8 +710,8 @@ class GovernanceTooling:
         clause, not rows whose values changed. Setting a column to
         its current value therefore still returns ``rowcount == 1``
         — idempotent writes are safe. A zero-rowcount result implies
-        a DB-integrity break (the seed guarantees all seven slot rows
-        exist). Surfacing it as ``RuntimeError`` prevents silent
+        a DB-integrity break (the caller-checked target row is gone).
+        Surfacing it as ``RuntimeError`` prevents silent
         no-ops from masking a corrupted database.
         """
         with closing(connect_write(self._db_path)) as conn:

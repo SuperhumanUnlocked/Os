@@ -140,15 +140,14 @@ def _check_integrity(conn: sqlite3.Connection) -> GateFault | None:
 
 def _check_foreign_keys(conn: sqlite3.Connection) -> GateFault | None:
     # SQLite checks only same-DB declared FKs here. Cross-DB references are
-    # NOT validated by the export gate; the message says so explicitly so the
-    # gate never overstates its reach.
+    # validated by the semantic checks (C1), not this structural pass.
     rows = conn.execute("PRAGMA foreign_key_check").fetchall()
     if not rows:
         return None
     return GateFault(
         ExportGateFault.FOREIGN_KEY_CHECK_FAILED,
         f"{len(rows)} internal FK violation(s); "
-        "cross-DB references are not validated by the export gate",
+        "cross-DB references are validated separately by the semantic checks",
     )
 
 

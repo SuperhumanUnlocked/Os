@@ -112,8 +112,8 @@ def test_internal_fk_violation_blocks_and_not_forceable(tmp_path):
         if f.code is ExportGateFault.FOREIGN_KEY_CHECK_FAILED
     )
     assert fk.forceable is False
-    # The message must not overstate the gate's reach.
-    assert "cross-DB references are not validated" in fk.detail
+    # The structural pass covers same-DB FKs; cross-DB is the semantic checks'.
+    assert "cross-DB references are validated separately" in fk.detail
 
 
 def test_min_row_shrink_blocks_and_is_forceable(tmp_path):

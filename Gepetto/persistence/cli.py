@@ -500,6 +500,15 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
     return (), None, (), noop, ()
 
 
+def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
+    """True iff the two baselines match on everything except ``exported_at`` (the
+    last-content-change marker) -- so an identical re-export is a no-op write."""
+    if existing is None:
+        return False
+    drop = lambda d: {k: v for k, v in d.items() if k != "exported_at"}
+    return drop(new) == drop(existing)
+
+
 def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     """Build the STARTUP semantic run for the governance leg: C1+C2+C3 over the
     LIVE governance projection vs live registry + reconstruction oracle. Boot is
@@ -633,11 +642,6 @@ def cmd_export_baseline(
             )
         return 1
 
-    spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
-    spec.baseline_path.write_text(
-        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
     n_tables = len(data["tables"])
     n_rows = sum(len(t["rows"]) for t in data["tables"].values())
     if spec.db_role == "governance":
@@ -647,6 +651,22 @@ def cmd_export_baseline(
         note = "structural + semantic (C1 cross-DB refs vs governance oracle) gate passed"
     else:
         note = "structural gate only \u2014 cross-DB/owner invariants not validated"
+
+    # Skip the rewrite when only ``exported_at`` would move: keeps git quiet and
+    # makes ``exported_at`` mean "last content change", not "last run".
+    if _baseline_content_equal(data, last_seed):
+        print(
+            f"{spec.name}: baseline unchanged -> {spec.baseline_path} "
+            f"({n_tables} table(s), {n_rows} row(s); {note}; content identical, "
+            f"not rewritten)"
+        )
+        return 0
+
+    spec.baseline_path.parent.mkdir(parents=True, exist_ok=True)
+    spec.baseline_path.write_text(
+        json.dumps(data, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
     print(
         f"{spec.name}: baseline exported -> {spec.baseline_path} "
         f"({n_tables} table(s), {n_rows} row(s); {note})"

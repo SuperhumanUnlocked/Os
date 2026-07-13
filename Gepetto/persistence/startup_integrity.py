@@ -28,12 +28,12 @@ severity gradient. It does NOT act — it classifies and reports, read-only.
 Two axes, deliberately separate so setup states never pollute the integrity
 failure_class vocabulary:
 
-  - integrity_fault -> one of the seven policy failure classes (ok / missing_empty
-    / file_header_corruption / schema_drift / cross_db_fk_inconsistency /
-    data_drift / non_authoritative_db). Each carries the policy rule
-    (boot/degraded/fail_closed). cross_db_fk_inconsistency and data_drift are
-    owner-semantic and not produced here, but the result model carries any policy
-    class, so future work can emit them without reshaping this contract.
+  - integrity_fault -> one of the policy failure classes (ok / missing_empty /
+    file_header_corruption / schema_drift / cross_db_fk_inconsistency / data_drift
+    / semantic_validation_unavailable / non_authoritative_db). Each carries the
+    policy rule (boot/degraded/fail_closed). The owner-semantic classes are
+    emitted here only when the optional semantic checks are supplied; otherwise
+    this stays a structural classification.
   - operator_setup  -> needs_adoption: the DB is structurally readable but not yet
     in the framework. A deployment/onboarding state, not damage.
 

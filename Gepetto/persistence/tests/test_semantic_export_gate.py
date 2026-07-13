@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import dataclasses
+import json
 import sqlite3
 from argparse import Namespace
 from contextlib import closing
@@ -33,6 +34,7 @@ from contextlib import closing
 from Gepetto.MK.governance.reconstruction_oracle import build_reconstruction_oracle
 from Gepetto.MK.governance.testing import make_test_governance_db
 from Gepetto.persistence.cli import (
+    _baseline_content_equal,
     _prepare_semantic_gate,
     _QuiescenceGuard,
     cmd_export_baseline,
@@ -225,3 +227,48 @@ class TestGovernanceExportEndToEnd:
             Namespace(db="governance", force_min_row_shrink=False), registry)
         assert rc == 0
         assert gov_spec.baseline_path.exists()
+
+
+class TestBaselineWriteSkip:
+    def test_content_equal_ignores_exported_at(self):
+        a = {"exported_at": "T1", "tables": {"c": {"rows": [1]}}}
+        b = {"exported_at": "T2", "tables": {"c": {"rows": [1]}}}
+        assert _baseline_content_equal(a, b) is True
+
+    def test_content_differs_on_rows(self):
+        a = {"exported_at": "T1", "tables": {"c": {"rows": [1]}}}
+        b = {"exported_at": "T1", "tables": {"c": {"rows": [2]}}}
+        assert _baseline_content_equal(a, b) is False
+
+    def test_absent_existing_is_not_equal(self):
+        assert _baseline_content_equal({"tables": {}}, None) is False
+
+    def _export(self, tmp_path):
+        e2e = TestGovernanceExportEndToEnd()
+        registry, gov_spec = e2e._registry_dict(tmp_path, "internal_0")
+        args = Namespace(db="governance", force_min_row_shrink=False)
+        return registry, gov_spec, args
+
+    def test_absent_file_is_written(self, tmp_path):
+        registry, gov_spec, args = self._export(tmp_path)
+        assert cmd_export_baseline(args, registry) == 0
+        assert gov_spec.baseline_path.exists()
+
+    def test_unchanged_content_not_rewritten(self, tmp_path, capsys):
+        registry, gov_spec, args = self._export(tmp_path)
+        cmd_export_baseline(args, registry)
+        first = gov_spec.baseline_path.read_bytes()
+        capsys.readouterr()
+        rc = cmd_export_baseline(args, registry)
+        assert rc == 0
+        assert gov_spec.baseline_path.read_bytes() == first  # not rewritten
+        assert "unchanged" in capsys.readouterr().out
+
+    def test_changed_content_is_rewritten(self, tmp_path):
+        registry, gov_spec, args = self._export(tmp_path)
+        cmd_export_baseline(args, registry)
+        stale = json.loads(gov_spec.baseline_path.read_text())
+        stale["tables"]["clients"]["rows"][0]["status"] = "STALE"
+        gov_spec.baseline_path.write_text(json.dumps(stale))
+        assert cmd_export_baseline(args, registry) == 0
+        assert "STALE" not in gov_spec.baseline_path.read_text()
