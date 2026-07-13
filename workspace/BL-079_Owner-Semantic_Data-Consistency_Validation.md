@@ -173,11 +173,11 @@ Most likely to be wrongly reopened: **tempfile oracle** (deliberate: honesty ove
 ---
 
 ## 9. Handoff (cold-start contract)
-- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-3 complete** (planner + oracle + model closure + operator cleanup done; live == oracle == baseline, 4-slot roster; UI verified; canonical suite 2997+1). Blockers for AP-4: none.
+- **Status:** APPROVED — operator GO 2026-07-12. **Progress: AP-0..AP-4 complete** (semantic gate live: C1+C2 bound at governance/registry export, candidate-based, fail-closed + quiescence guard; canonical suite 3019+1). Blockers for AP-5: none.
 - **Decided (do not reopen):** §4; flagged: tempfile oracle, stored visible_in_ui, internal_2 non-promotion, non-forceability.
 - **Frozen ground truth:** §2 (Phase-A WO 2026-07-12); deliberate re-verify exception: 2.12 apply-coverage (AP-2).
 - **Open:** AP-2's approval-coverage verification outcome decides authz extension yes/no.
-- **Next:** AP-4 (semantic contract + C1/C2) → AP-5 (C3). Detail carried forward: the export-baseline CLI message "structural gate only — cross-DB/owner invariants not validated" becomes stale when AP-4 binds — update it there.
+- **Next:** AP-5 (C3) → AP-6 (Live-Smoke, fault injection per subcode). AP-9 collector note: `make_test_governance_db` docstring still claims 7-slot seed (stale post-BL-088).
 - **Sequencing:** APs in order; AP-3 strictly after AP-2 (oracle must exist to prove 4-state); per-AP Golden-Path gate; Mirko runs git/pytest/smoke.
 - **Baseline:** tests **2968 (+1 skipped)** (post BL-063); branch `master` → cut `feature/bl-079`.
 - **Reference:** this concept; `workspace/master.md` §3; `workspace/BacklogMaster.md` BL-079 card; cross-cards BL-094, BL-036, BL-087, BL-054, BL-062, BL-088.
