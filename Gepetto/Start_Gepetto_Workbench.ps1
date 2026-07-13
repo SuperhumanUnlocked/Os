@@ -53,7 +53,8 @@ if (-not (Test-Path $MarkerFile)) {
 }
 
 # Load merged config via Python loader (runtime.json + local + ENV)
-$VenvPython = Join-Path (Join-Path (Join-Path $Root "venv") "Scripts") "python.exe"
+$RepoRoot = Split-Path $Root -Parent   # D:\Lab — uv project root holds .venv
+$VenvPython = Join-Path (Join-Path (Join-Path $RepoRoot ".venv") "Scripts") "python.exe"
 if (-not (Test-Path $VenvPython)) {
     Write-Host "[FATAL] Python venv not found: $VenvPython" -ForegroundColor Red
     Write-Host "        Run setup.ps1 first." -ForegroundColor Red

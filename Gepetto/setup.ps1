@@ -15,7 +15,7 @@ Maturity: "3 - Stable"
 Status: "Active"
 Summary: >
   Bootstrap script for Gepetto Workbench. Checks system prerequisites,
-  offers winget-based auto-install, creates venv, installs dependencies,
+  offers winget-based auto-install, syncs dependencies via uv,
   copies config template, creates runtime directories.
   Two modes: Interactive (winget available) or Diagnostic (print-only).
   Golden Path: pwsh -ExecutionPolicy Bypass -File .\setup.ps1
@@ -25,12 +25,13 @@ Visibility: "Visible"
 Calls: []
 DependsOn:
   - "file:Gepetto/config/runtime.json"
-  - "file:Gepetto/requirements.txt"
+  - "file:pyproject.toml"
+  - "file:uv.lock"
 Phase: "2.11.1"
 Contract: "Portability Contract rules 5, 6, 7"
 ---
 
-Purpose: Bootstrap for Gepetto Workbench (system checks, auto-install, venv, deps, config, dirs).
+Purpose: Bootstrap for Gepetto Workbench (system checks, auto-install, uv sync, config, dirs).
 Run: pwsh -ExecutionPolicy Bypass -File .\setup.ps1
 Flags: -CheckUpdates  — check for newer versions of installed tools (opt-in, requires winget)
 Requires: PowerShell 7.4+.
@@ -49,6 +50,7 @@ param(
 # ============================================================================
 
 $BundleRoot = $PSScriptRoot
+$RepoRoot = Split-Path $BundleRoot -Parent   # D:\Lab — uv project root (.venv + pyproject)
 $MarkerFile = Join-Path (Join-Path $BundleRoot "config") "runtime.json"
 
 if (-not (Test-Path $MarkerFile)) {
@@ -575,81 +577,72 @@ if ($CheckUpdates -and $WingetAvailable) {
 # Section C — Workbench Setup
 # ============================================================================
 
-# --- [8/11] venv ----------------------------------------------------------
+# --- [8/11] uv toolchain --------------------------------------------------
 
-Write-Host "[8/$TotalSteps] Virtual environment..." -ForegroundColor White
+Write-Host "[8/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
-$VenvDir = Join-Path $BundleRoot "venv"
-$VenvPython = Join-Path (Join-Path $VenvDir "Scripts") "python.exe"
-
-if (Test-Path $VenvPython) {
-    # Check for Python version mismatch
-    $VenvPyVer = $null
-    try {
-        $VenvPyVer = & $VenvPython -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
-    } catch { }
-
-    if ($VenvPyVer -and $PythonVersion -and ($VenvPyVer -ne $PythonVersion)) {
-        Write-Host "  [!!] venv Python: $VenvPyVer, System Python: $PythonVersion (mismatch)" -ForegroundColor Yellow
-        Write-Log "venv mismatch: venv=$VenvPyVer system=$PythonVersion"
-        if (Request-UserApproval "Rebuild venv with Python $PythonVersion? (recommended)") {
-            Write-Host "  [..] Removing old venv..." -ForegroundColor Yellow
-            Remove-Item -Recurse -Force $VenvDir
-            Write-Host "  [..] Creating venv with $PythonCmd $PythonVersion..." -ForegroundColor Yellow
-            & $PythonCmd -m venv $VenvDir
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $VenvPython)) {
-                Write-Host "  [FATAL] Failed to create venv." -ForegroundColor Red
-                Write-Log "FATAL: venv rebuild failed"
-                exit 1
-            }
-            Write-Host "  [OK] venv rebuilt with Python $PythonVersion." -ForegroundColor Green
-            Write-Log "venv rebuilt: $PythonVersion"
-        } else {
-            Write-Host "  [WARN] Keeping mismatched venv. May cause issues." -ForegroundColor Yellow
-            $script:Warns += "venv Python ($VenvPyVer) doesn't match system Python ($PythonVersion)"
-        }
-    } else {
-        Write-Host "  [OK] venv exists: $VenvDir" -ForegroundColor Green
-        Write-Log "venv exists: $VenvDir"
+$UvRequired = "0.11.28"
+$UvVersion = $null
+try {
+    $uvOut = & uv --version 2>$null
+    if ($LASTEXITCODE -eq 0 -and $uvOut -match '(\d+\.\d+\.\d+)') {
+        $UvVersion = $Matches[1]
     }
-} else {
-    Write-Host "  [..] Creating venv..." -ForegroundColor Yellow
-    Write-Log "Creating venv..."
-    & $PythonCmd -m venv $VenvDir
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $VenvPython)) {
-        Write-Host "  [FATAL] Failed to create venv." -ForegroundColor Red
-        Write-Log "FATAL: venv creation failed"
+} catch { }
+
+if (-not $UvVersion) {
+    Write-Host "  [!!] uv not found." -ForegroundColor Red
+    Write-Log "uv: not found"
+    if ($WingetAvailable) {
+        if (Request-UserApproval "Install uv $UvRequired via winget?") {
+            $installed = Invoke-WingetInstall "astral-sh.uv"
+            if ($installed) {
+                try {
+                    $uvOut = & uv --version 2>$null
+                    if ($LASTEXITCODE -eq 0 -and $uvOut -match '(\d+\.\d+\.\d+)') {
+                        $UvVersion = $Matches[1]
+                    }
+                } catch { }
+            }
+        }
+    }
+    if (-not $UvVersion) {
+        Write-Host "  [FATAL] uv is required. Install: winget install astral-sh.uv" -ForegroundColor Red
+        Write-Log "FATAL: uv not available"
         exit 1
     }
-    Write-Host "  [OK] venv created." -ForegroundColor Green
-    Write-Log "venv created: $VenvDir"
 }
 
-# --- [9/11] pip install ---------------------------------------------------
-
-Write-Host "[9/$TotalSteps] Installing dependencies..." -ForegroundColor White
-
-$RequirementsFile = Join-Path $BundleRoot "requirements.txt"
-
-if (-not (Test-Path $RequirementsFile)) {
-    Write-Host "  [FATAL] requirements.txt not found: $RequirementsFile" -ForegroundColor Red
-    Write-Log "FATAL: requirements.txt not found"
+if ($UvVersion -ne $UvRequired) {
+    Write-Host "  [FATAL] uv $UvVersion found, but $UvRequired is required." -ForegroundColor Red
+    Write-Host "         Pin: winget install --id astral-sh.uv --version $UvRequired" -ForegroundColor Gray
+    Write-Log "FATAL: uv version mismatch (found $UvVersion, need $UvRequired)"
     exit 1
 }
 
-Write-Log "Installing from: $RequirementsFile"
-$pipLog = Join-Path $LogDir "pip_install.log"
-& $VenvPython -m pip install --disable-pip-version-check --no-warn-script-location -q -r $RequirementsFile 2>&1 | Out-File -FilePath $pipLog -Encoding UTF8
+Write-Host "  [OK] uv $UvVersion" -ForegroundColor Green
+Write-Log "uv: $UvVersion"
+$script:EnvReport["uv"] = $UvVersion
 
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  [FAIL] pip install failed. See: $pipLog" -ForegroundColor Red
-    Write-Host "         Or run manually: $VenvPython -m pip install -r $RequirementsFile" -ForegroundColor Yellow
-    Write-Log "FAIL: pip install failed (exit code $LASTEXITCODE) — details in $pipLog"
-    $script:Warns += "pip install failed (exit code $LASTEXITCODE) — see $pipLog"
-} else {
-    Write-Host "  [OK] Dependencies installed." -ForegroundColor Green
-    Write-Log "Dependencies installed successfully"
+# --- [9/11] Dependencies (uv sync) ----------------------------------------
+
+Write-Host "[9/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
+
+$syncLog = Join-Path $LogDir "uv_sync.log"
+Push-Location $RepoRoot
+& uv sync --locked --python $PythonCmd 2>&1 | Out-File -FilePath $syncLog -Encoding UTF8
+$syncExit = $LASTEXITCODE
+Pop-Location
+
+if ($syncExit -ne 0) {
+    Write-Host "  [FATAL] uv sync failed. See: $syncLog" -ForegroundColor Red
+    Write-Host "         Or run manually from ${RepoRoot}: uv sync --locked" -ForegroundColor Yellow
+    Write-Log "FATAL: uv sync failed (exit $syncExit) — details in $syncLog"
+    exit 1
 }
+
+Write-Host "  [OK] Dependencies synced to .venv." -ForegroundColor Green
+Write-Log "uv sync completed successfully"
 
 # --- [10/11] Config Template ----------------------------------------------
 
