@@ -17,6 +17,7 @@ dev = [
     "pytest>=9.0,<10.0",
     "pytest-asyncio>=1.0,<2.0",
     "httpx2>=2.5,<3.0",
+    "psutil>=6,<8",
 ]
 
 [tool.uv]
