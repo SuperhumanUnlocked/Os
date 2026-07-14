@@ -138,7 +138,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
-| BL-114 | Granian server adoption (uvicorn+uvloop/asyncio replacement, fleet-wide) | INFRA | — | FEAT | CROSS | L | IDEA | 2026-07-13 |
 
 ### Cluster G — Research & Spikes
 
@@ -593,19 +592,3 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **E³ self-improvement sandbox (operator, 2026-07-13) — a likely strong σ-consumer:** the planned E³ module does autonomous self-improvement in a **mirrored, isolated Gepetto instance** (E³ edits + tests Gepetto's own code in a sandbox before promotion). That IS the container use-case: a deterministic, host-isolated, fast-to-spin-up, throwaway Gepetto copy — exactly what `uv.lock` (BL-109) + container isolation (this BL) provide. If E³ reaches the roadmap, it fires this READY-Gate. **Secondary link to the package-mode question:** if E³'s sandbox wants Gepetto as a BUILT, installed package (not a copied source tree), that is the concrete consumer that flips `package = false` and justifies the `src/` layout — turning the deferred structural decision (see the structural-debt andock above) from cosmetic into technically-driven. Do NOT design E³ or the sandbox here; only recorded so the container/package decision knows its most likely caller.
 - **Cross-links:** **BL-109** (hard dependency — uv/lock foundation the container build reads); **BL-029** (current native deploy channel this would replace/augment on the Spark side); **BL-111** (Spark activate.sh + World-2 pyproject — the deploy surface a container model reshapes); **BL-036** (multi-device — the likely σ-consumer); **BL-085** (Bootstrapper — a container `up` is an alternative to the engine-independent launcher, so the two must be reconciled, not built in parallel).
 - **Why IDEA:** operating-model shift with no active consumer; the package-vs-container axes + dev-loop-under-containers + Spark-container question are all genuinely concept-level. Triangle-Pflicht: YES (ARCH — touches the whole run/deploy model).
-
----
-
-<!-- #BL-114 -->
-### BL-114 — Granian Server Adoption (uvicorn + uvloop/asyncio replacement, fleet-wide)
-
-**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `IDEA` | **Last verified:** 2026-07-13
-
-- **Genesis (operator, 2026-07-13, during BL-111 concept discussion):** raised as a possible successor to the uvicorn+uvloop stack — a Rust-based ASGI/RSGI server (hyper/tokio) that could replace uvicorn AND the loop on BOTH worlds, unifying the server/loop story. Parked as its own theme; **NO research done in the originating chat by operator direction** — this card is an IDEA stub only.
-- **Correct the model before scoping:** Granian is an **HTTP server** (replaces **uvicorn**), NOT an event loop (uvloop replaces asyncio's loop *under* uvicorn). It ships its own Rust runtime; in **RSGI** mode it drives the app without asyncio, in **ASGI** mode it can still run over asyncio. So "replaces uvloop AND async" is only fully true on the RSGI path — itself an eval question, not a given.
-- **Scope (fleet-wide):** would swap the server for the Windows services (Access/Router/S5/M²) **and** the Spark device-agent — a core server migration (systemd/launcher ExecStart, worker model, possibly ASGI→RSGI app changes), not a device tweak. Hence L + CROSS.
-- **NOT a parity measure (keep motivations distinct):** interpreter + loop parity across both worlds is already achievable via **BL-111** (3.14.6 on both; asyncio on both if uvloop is dropped on the Spark). Granian is a separate **throughput bet**, not a parity fix.
-- **READY-Gate (σ-Pivot):** no active consumer. Fires only on a **demonstrated** async-throughput bottleneck in a real service (governance is low-concurrency approval/DB/policy work — unlikely to be loop-bound) or a felt need the current uvicorn stack cannot meet. Until a trigger fires: park. Same discipline as the dissolved BL-081.
-- **Research-pending (prerequisite before this is more than IDEA):** Granian version (operator noted 2.7.9), Windows support quality, Python 3.14 support, aarch64 wheels, **real speedup for OUR load profile** (not headline benchmarks), production maturity, compatibility with our governance middleware / lifespan / MCP projection layer. Per Research Policy: Claude drafts a brief, operator sends to Perplexity/Gemini — deferred, not done here.
-- **Cross-links:** **BL-111** (owns the uvloop/asyncio loop decision this would supersede; World-2 keeps uvloop as an interim stability test, so a Granian move must reconcile with that outcome); **BL-113** (containerized stack — a server swap interacts with the container run model); **BL-085** (Bootstrapper — the start-command surface a server swap reshapes).
-- **Why IDEA:** viability unverified (research-pending), no active consumer, fleet-wide server migration = concept-level. Triangle-Pflicht: YES (CROSS — touches every service's run surface).
