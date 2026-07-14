@@ -18,7 +18,7 @@ DocID: "cdef1234567890a1b2c3d4e5f67890abc"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pytest@7.4.0"
+  - "pip:pytest"
 ---
 """
 

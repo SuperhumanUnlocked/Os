@@ -17,7 +17,7 @@
 # DocID: "f6a789012345678901abcdef12345678"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.138.2"
+#   - "pip:fastapi"
 # ---
 
 """Shared HTTP helpers for the adapter and routers: client-id identity

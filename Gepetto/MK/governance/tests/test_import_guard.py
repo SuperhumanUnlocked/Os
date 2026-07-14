@@ -22,7 +22,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Import-guard tests for MK governance.

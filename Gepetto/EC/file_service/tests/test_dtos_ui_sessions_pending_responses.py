@@ -24,8 +24,8 @@
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRejectRequest"
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.PendingRequestDetailDTO"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pytest"
+#   - "pip:pydantic"
 # ---
 
 """Tests for the S1 pending response wrapper DTOs.

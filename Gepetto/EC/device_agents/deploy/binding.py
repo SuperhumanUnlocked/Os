@@ -20,7 +20,7 @@ DocID: "da-binding-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pyyaml@6.0"
+  - "pip:pyyaml"
 ---
 """
 

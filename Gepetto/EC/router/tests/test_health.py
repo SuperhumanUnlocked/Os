@@ -20,9 +20,9 @@ Visibility: "Visible"
 Calls: []
 DependsOn:
   - "Gepetto.EC.Router.Core.Health"
-  - "pip:pytest@8.0.0"
-  - "pip:pytest-asyncio@0.23.0"
-  - "pip:httpx@0.27.0"
+  - "pip:pytest"
+  - "pip:pytest-asyncio"
+  - "pip:httpx"
 ---
 """
 

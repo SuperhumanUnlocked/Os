@@ -17,7 +17,7 @@
 # Calls:
 #   - "Gepetto.EC.FileService.AccessService"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 """6 granular-action cases (see per-test 'Case N'). Regression: existence/type checks run BEFORE the session gate, so non-existent paths never create a session request."""

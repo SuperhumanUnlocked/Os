@@ -18,7 +18,7 @@
 # DocID: "test-bl051-ap4-ui-param-schema-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """Contract tests for the S2 UI parameter schema constants — strict: drift in the

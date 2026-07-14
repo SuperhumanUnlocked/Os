@@ -21,8 +21,8 @@
 # Calls:
 #   - "Gepetto.M2.Service"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:fastapi@0.104.1"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """M2 /execute -> S5/S2 routing integration (Heavy worker, ollama, unavailable)."""

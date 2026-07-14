@@ -27,7 +27,7 @@
 # DocID: "bl05y-ap4-dto-discipline-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@>=8.0"
+#   - "pip:pytest"
 # ---
 
 from __future__ import annotations

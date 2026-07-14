@@ -17,7 +17,7 @@
 # DocID: "a789012345678901abcdef1234567890"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
+#   - "pip:fastapi"
 # ---
 
 """HTTP router for /ops/pending/* — list, detail, approve, reject pending

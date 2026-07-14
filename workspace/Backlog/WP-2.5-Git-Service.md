@@ -17,10 +17,10 @@ DocID: "b2c3d4e5f6a7890123456789012345678901bcde"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:uvicorn@0.24.0"
-  - "pip:pyyaml@6.0.1"
-  - "pip:gitpython@3.1.40"
+  - "pip:fastapi"
+  - "pip:uvicorn"
+  - "pip:pyyaml"
+  - "pip:gitpython"
 ---
 
 # WP-2.5 – Git Service

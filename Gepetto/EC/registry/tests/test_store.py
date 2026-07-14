@@ -14,7 +14,7 @@
 # DocID: "d3e4f5a6b7c8901234567890123def01"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 """
 Unit tests for RegistryStore.

@@ -19,7 +19,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.Preflight"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

@@ -18,7 +18,7 @@
 # DocID: "bl069-ap7-surface-projection-tests-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 """Audit suppression — projection-layer unit tests.

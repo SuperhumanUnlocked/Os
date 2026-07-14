@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ToolDecode"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 import logging

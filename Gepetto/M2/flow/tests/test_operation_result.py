@@ -18,7 +18,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:pytest@7.4.0"
+#   - "pip:pytest"
 # ---
 
 """Unit tests for the OperationResult contract: frozen+slots discipline,

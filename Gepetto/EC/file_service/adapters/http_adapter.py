@@ -20,9 +20,9 @@
 # Calls:
 #   - "Gepetto.EC.FileService.AccessService"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
-#   - "pip:uvicorn@0.24.0"
-#   - "pip:pyyaml@6.0.1"
+#   - "pip:fastapi"
+#   - "pip:uvicorn"
+#   - "pip:pyyaml"
 # ---
 
 """

@@ -19,7 +19,7 @@
 # DocID: "bca6510a230000000000000000000000"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 from __future__ import annotations

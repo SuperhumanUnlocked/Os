@@ -21,7 +21,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ToolExecutor"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 import json

@@ -16,8 +16,8 @@
 # DocID: "test-client-settings-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:fastapi@0.104.1"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """

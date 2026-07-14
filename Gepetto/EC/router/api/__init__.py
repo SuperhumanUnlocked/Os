@@ -19,7 +19,7 @@ DocID: "90abcdef1234567890a1b2c3d4e5f6789"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
+  - "pip:fastapi"
 ---
 """
 

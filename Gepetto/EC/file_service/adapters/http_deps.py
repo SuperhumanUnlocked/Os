@@ -17,7 +17,7 @@
 # DocID: "d4e5f6a789012345678901abcdef1234"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
+#   - "pip:fastapi"
 # ---
 
 """Depends-compatible accessors for app.state components — keeps routers

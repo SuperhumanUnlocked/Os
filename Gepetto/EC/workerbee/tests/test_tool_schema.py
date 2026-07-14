@@ -18,7 +18,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ToolSchema"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """Tests for the tool-schema contract: OpenAI format, subset filtering, governance-field exclusion."""

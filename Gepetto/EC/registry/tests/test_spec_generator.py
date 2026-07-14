@@ -14,7 +14,7 @@
 # DocID: "c3d4e5f6a7b8901234567890123cdef3"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 """
 Unit tests for S0 Spec Generator.

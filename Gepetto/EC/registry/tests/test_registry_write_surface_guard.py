@@ -19,7 +19,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Write-surface guard for RegistryStore raw mutators.

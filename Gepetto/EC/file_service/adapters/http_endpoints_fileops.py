@@ -18,7 +18,7 @@
 # DocID: "e5f6a789012345678901abcdef123456"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.138.2"
+#   - "pip:fastapi"
 # ---
 
 """HTTP router for the /access_* FileOps endpoints — reads plus writes.

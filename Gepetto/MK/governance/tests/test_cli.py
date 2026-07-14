@@ -23,7 +23,7 @@
 #   - "Gepetto.MK.Governance.Tooling"
 #   - "Gepetto.Persistence"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Unit tests for ``Gepetto.MK.governance.cli``.

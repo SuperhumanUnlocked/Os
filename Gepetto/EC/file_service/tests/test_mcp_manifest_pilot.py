@@ -26,7 +26,7 @@
 #   - "Gepetto.EC.Contracts.CapabilityManifest"
 # DependsOn:
 #   - "pip:pytest"
-#   - "pip:mcp@1.28.1"
+#   - "pip:mcp"
 # ---
 
 """Canonical MCP baseline (all 15) + manifest-driven access_read pilot."""

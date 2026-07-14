@@ -21,7 +21,7 @@
 # DocID: "dtos-init-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 """Root package for S2 Router UI DTOs."""

@@ -21,7 +21,7 @@
 #   - "Gepetto.M2.Service"
 #   - "Gepetto.EC.WorkerBee.HttpAdapter"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

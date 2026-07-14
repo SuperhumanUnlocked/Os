@@ -19,9 +19,9 @@ DocID: "a1b2c3d4e5f67890abcdef1234567890"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:uvicorn@0.24.0"
-  - "pip:pydantic@2.5.0"
+  - "pip:fastapi"
+  - "pip:uvicorn"
+  - "pip:pydantic"
 ---
 """
 

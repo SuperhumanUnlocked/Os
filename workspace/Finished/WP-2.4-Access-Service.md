@@ -17,10 +17,10 @@ DocID: "a1b2c3d4e5f6789012345678901234567890abcd"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:uvicorn@0.24.0"
-  - "pip:pyyaml@6.0.1"
-  - "pip:fastmcp@2.14.0"
+  - "pip:fastapi"
+  - "pip:uvicorn"
+  - "pip:pyyaml"
+  - "pip:fastmcp"
 ---
 
 # WP-2.4 – Access Service

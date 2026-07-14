@@ -20,7 +20,7 @@
 #   - "Gepetto.EC.Router.Config.RuntimesLoader.load_from_registry"
 #   - "Gepetto.EC.Registry"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

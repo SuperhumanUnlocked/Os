@@ -22,7 +22,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:httpx@0.27.0"
+#   - "pip:httpx"
 # ---
 
 """

@@ -20,7 +20,7 @@
 # DocID: "e1f2a3b4c5d6789012345678901234ef"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.0"
+#   - "pip:pytest"
 # ---
 
 """SQLiteResultStore unit tests."""

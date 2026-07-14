@@ -19,8 +19,8 @@ DocID: "api-ollama-2925-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:httpx@0.25.0"
+  - "pip:fastapi"
+  - "pip:httpx"
 ---
 
 """

@@ -25,7 +25,7 @@ Calls:
   - "Gepetto.EC.Router.Core.AgentHelpers"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
-  - "pip:httpx@0.25.0"
+  - "pip:httpx"
 ---
 
 """

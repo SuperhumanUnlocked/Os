@@ -22,7 +22,7 @@ Calls:
   - "Gepetto.EC.DeviceAgents"
 DependsOn:
   - "pip:fastapi"
-  - "pip:pydantic@2.5.0"
+  - "pip:pydantic"
 Phase: "2.9.6.4"
 ---
 

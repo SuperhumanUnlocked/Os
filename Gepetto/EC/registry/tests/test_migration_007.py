@@ -14,7 +14,7 @@
 # DocID: "e4f5a6b7c8d9012345678901234ef012"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 """
 Migration 007 tests.

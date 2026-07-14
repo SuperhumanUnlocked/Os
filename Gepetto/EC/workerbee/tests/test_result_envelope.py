@@ -19,7 +19,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

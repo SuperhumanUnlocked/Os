@@ -22,7 +22,7 @@
 # DocID: "bl061-dto-profiles-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 from typing import List, Optional

@@ -14,7 +14,7 @@
 # DocID: "f5a6b7c8d9e0123456789012345f0123"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 """
 Tests for the UI-value and bounds write surfaces on RegistryStore:

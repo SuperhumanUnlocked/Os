@@ -17,10 +17,10 @@ DocID: "b3c4d5e6f7a8901234567890abcdef12"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:uvicorn@0.24.0"
-  - "pip:pyyaml@6.0.1"
-  - "pip:fastmcp@2.14.0"
+  - "pip:fastapi"
+  - "pip:uvicorn"
+  - "pip:pyyaml"
+  - "pip:fastmcp"
 ---
 
 # WP-2.4-ACCESS-3 – Confirmation Flow + Admin CLI

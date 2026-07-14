@@ -16,7 +16,7 @@
 # DocID: "a1b2c3d4e5f6789001config0test0001"
 # Visibility: "Visible"
 # Calls: ["Gepetto.Config.Loader"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 
 """

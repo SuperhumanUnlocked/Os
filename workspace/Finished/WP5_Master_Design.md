@@ -18,8 +18,8 @@ Calls: ["Gepetto.WorkerBee.Core", "Gepetto.CORDIS.API"]
 DependsOn:
   - "service:OpenAI.API"
   - "service:Anthropic.API"
-  - "pip:httpx@0.27.0"
-  - "pip:pydantic@2.10.3"
+  - "pip:httpx"
+  - "pip:pydantic"
 ---
 ```
 

@@ -18,7 +18,7 @@
 # DocID: "test-mk-governance-testing-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """Contract tests for the MK governance test-DB factory. Scope: workspace_root resolution heuristic (other fields covered indirectly by repo fixtures)."""

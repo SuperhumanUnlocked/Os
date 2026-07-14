@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.M2.Service"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """GET /api/worker/models: filter worker_capable=True AND runtime != 'ollama'; worker_ready = S5 reachability."""

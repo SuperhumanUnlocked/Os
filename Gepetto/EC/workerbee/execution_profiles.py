@@ -20,7 +20,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:pyyaml@6.0.1"
+#   - "pip:pyyaml"
 # ---
 
 """

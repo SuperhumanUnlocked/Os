@@ -20,8 +20,8 @@ Visibility: "Visible"
 Calls:
   - "Gepetto.EC.Router.ConfigSchema"
 DependsOn:
-  - "pip:pydantic@2.5.0"
-  - "pip:pyyaml@6.0.1"
+  - "pip:pydantic"
+  - "pip:pyyaml"
 ---
 """
 

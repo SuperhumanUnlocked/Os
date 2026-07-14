@@ -20,7 +20,7 @@ DocID: "bl051-ap7-gamma-test-api-clients-001"
 Visibility: "Visible"
 DependsOn:
   - "pip:pytest"
-  - "pip:fastapi@0.104.1"
+  - "pip:fastapi"
 ---
 """
 

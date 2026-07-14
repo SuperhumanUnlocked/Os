@@ -21,7 +21,7 @@
 #   - "Gepetto.M2.Flow.ExecutionRouter.forward_to_s5"
 #   - "Gepetto.EC.Registry"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

@@ -28,10 +28,10 @@
 #   - "Gepetto.M2.Policy.WorkerPolicy"
 #   - "Gepetto.EC.Registry.Store"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
-#   - "pip:uvicorn@0.24.0"
-#   - "pip:pyyaml@6.0.1"
-#   - "pip:httpx@0.27.0"
+#   - "pip:fastapi"
+#   - "pip:uvicorn"
+#   - "pip:pyyaml"
+#   - "pip:httpx"
 # ---
 
 """

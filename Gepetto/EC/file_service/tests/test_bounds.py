@@ -19,8 +19,8 @@
 # DocID: "a1b2c3d4e5f60718293a4b5c6d7e8f90"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@9.1.1"
-#   - "pip:fastapi@0.138.2"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """Per-call sanity bounds — constants guard + MCP/HTTP symmetric rejection.

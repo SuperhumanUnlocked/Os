@@ -20,8 +20,8 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.LoopControl"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:pyyaml@6.0"
+#   - "pip:pytest"
+#   - "pip:pyyaml"
 # ---
 
 """Tests for the semantic loop controller."""

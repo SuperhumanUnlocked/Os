@@ -22,7 +22,7 @@
 #   - "Gepetto.Persistence"
 #   - "Gepetto.MK.Governance.Slots"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Governance DbSpec integration against the real migration/seed source files under ``Gepetto/MK/governance/``; tmp_path DB, production governance.db never created or modified."""
