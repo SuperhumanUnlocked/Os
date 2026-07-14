@@ -21,7 +21,7 @@
 #   - "Gepetto.EC.FileService.AccessService"
 # DependsOn:
 #   - "pip:fastapi@0.104.1"
-#   - "pip:granian@2.7.9"
+#   - "pip:uvicorn@0.24.0"
 #   - "pip:pyyaml@6.0.1"
 # ---
 
@@ -39,6 +39,7 @@ Security layers:
 from fastapi import FastAPI, Request, Depends
 from fastapi.responses import JSONResponse
 from contextlib import asynccontextmanager
+import uvicorn
 import uuid
 from pathlib import Path
 
@@ -250,10 +251,6 @@ def create_app(
 
 def main():
     import yaml
-    # granian imported here, not module-top, so the in-process TestClient suite
-    # can import `app` without loading granian's Rust extension.
-    from granian import Granian
-    from granian.constants import HTTPModes, Interfaces, Loops
 
     config_path = Path(__file__).parent.parent / "config" / "service.yaml"
     with open(config_path) as f:
@@ -262,15 +259,13 @@ def main():
     host = config["http"]["host"]
     port = config["http"]["port"]
 
-    Granian(
-        "Gepetto.EC.file_service.adapters.http_adapter:app",
-        address=host,
+    uvicorn.run(
+        app,
+        host=host,
         port=port,
-        interface=Interfaces.ASGI,
-        workers=1,
-        loop=Loops.asyncio,
-        http=HTTPModes.http1,
-    ).serve()
+        reload=False,
+        log_level="info",
+    )
 
 
 if __name__ == "__main__":
