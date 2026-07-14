@@ -29,8 +29,9 @@ _VALID = {
     "target_type": "dgx_spark", "host": "spark-1", "ssh_user": "gep",
     "client_id": "internal_2", "agent_id": "a_i2",
     "device_id": "dev-xyz", "device_name": "spark-1",
+    "uv_bin": "/home/gepetto/.local/bin/uv",
 }
-_MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name"]
+_MANDATORY = ["target_type", "host", "ssh_user", "client_id", "agent_id", "device_id", "device_name", "uv_bin"]
 
 
 def _write(tmp_path, targets):
@@ -47,6 +48,7 @@ def test_binding_happy(tmp_path):
     assert b.host == "spark-1" and b.ssh_user == "gep"
     assert b.service_user == "svc" and b.service_group == "grp"
     assert b.client_id == "internal_2" and b.device_id == "dev-xyz"
+    assert b.uv_bin == "/home/gepetto/.local/bin/uv"
     assert b.defaults_applied == []
 
 
@@ -95,7 +97,11 @@ def test_render_unit_full():
     assert "Environment=GEPETTO_SPECS_DIR=/opt/gepetto/profiles/current/specs" in out
     assert "Environment=GEPETTO_SCRIPTS_DIR=/opt/gepetto/profiles/current/scripts" in out
     assert "Environment=GEPETTO_IDENTITY_FILE=/opt/gepetto/device-agent/config/identity.json" in out
-    assert "--host 0.0.0.0 --port 8000" in out
+    assert "--host 0.0.0.0 --port 8000 --loop $GEPETTO_LOOP" in out  # unbraced survives format_map
+    assert "Environment=GEPETTO_LOOP=auto" in out
+    assert "EnvironmentFile=-/opt/gepetto/device-agent/config/agent.env" in out  # leading - = optional
+    assert "UnsetEnvironment=PYTHONASYNCIODEBUG" in out
+    assert "current/venv/bin/uvicorn" in out                          # venv path unchanged
     assert "WantedBy=multi-user.target" in out
 
 

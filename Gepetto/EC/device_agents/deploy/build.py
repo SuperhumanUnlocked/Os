@@ -145,8 +145,9 @@ def build_bundle(
         # tests, targets, deploy, and __pycache__ are excluded.
         ignore = shutil.ignore_patterns("__pycache__")
         shutil.copytree(_DA_ROOT / "app", agent_dir / "app", ignore=ignore)
-        shutil.copy2(_DA_ROOT / "requirements.txt", agent_dir / "requirements.txt")
-        shutil.copy2(_DA_ROOT / "requirements.lock.txt", agent_dir / "requirements.lock.txt")
+        shutil.copy2(_DA_ROOT / "pyproject.toml", agent_dir / "pyproject.toml")
+        shutil.copy2(_DA_ROOT / "uv.lock", agent_dir / "uv.lock")
+        shutil.copy2(_DA_ROOT / ".python-version", agent_dir / ".python-version")
 
         shutil.copytree(scripts_dir, profiles_dir / "scripts")
         shutil.copytree(specs_dir, profiles_dir / "specs")

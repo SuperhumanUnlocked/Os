@@ -28,6 +28,7 @@ Phase: "2.9.6.4"
 ---
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -37,6 +38,7 @@ import logging
 from .api.resolve import router as resolve_router
 from .api.failure import router as failure_router
 from .api.runtime import router as runtime_router
+from .loop_guard import assert_loop_safe
 from . import __version__
 from .core.models import HealthResponse, InfoResponse
 from .core.spec_loader import list_available_specs, get_specs_path
@@ -63,6 +65,7 @@ async def lifespan(app):
     logger.info(f"Spark-Agent v{APP_VERSION} starting")
     logger.info(f"Specs directory: {get_specs_path()}")
     logger.info(f"Available specs: {specs}")
+    assert_loop_safe(asyncio.get_running_loop())
     yield
     logger.info("Spark-Agent shutting down")
 

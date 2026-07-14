@@ -39,7 +39,8 @@ def _binding():
     return Binding(
         name="spark", target_type="dgx_spark", host="spark-1", ssh_user="gep",
         service_user="svc", service_group="grp", client_id="internal_2",
-        agent_id="a_i2", device_id="dev-xyz", device_name="spark-1", defaults_applied=[],
+        agent_id="a_i2", device_id="dev-xyz", device_name="spark-1",
+        uv_bin="/home/gepetto/.local/bin/uv", defaults_applied=[],
     )
 
 
@@ -89,8 +90,9 @@ def test_deploy_command_construction(bundle):
     assert "--profiles-root /opt/gepetto/profiles" in remote
     assert "--service gepetto-device-agent" in remote
     assert "--port 8000" in remote
-    assert "--release-id agent-1.0.1_profiles-2026.07.11.1" in remote
+    assert "--release-id agent-1.0.2_profiles-2026.07.11.1" in remote
     assert "--bundle-id 2026.07.11.1" in remote
+    assert "--uv-bin /home/gepetto/.local/bin/uv" in remote
     assert ssh_kw.get("timeout") == 123
     assert ssh_kw.get("capture_output") is True
 
@@ -130,9 +132,9 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys):
     ssh_calls = [a for a in argvs if a[0] == "ssh"]
     scp_calls = [a for a in argvs if a[0] == "scp"]
 
-    # 8 ops: s1 ssh, s2 ssh, s3 scp+ssh, s4 scp+ssh, s5 scp+ssh
-    assert len(runner.calls) == 8
-    assert len(ssh_calls) == 5 and len(scp_calls) == 3
+    # 10 ops: s1 ssh, s2 ssh, s3 scp+ssh (identity), s3b scp+ssh (agent.env), s4 scp+ssh (unit), s5 scp+ssh
+    assert len(runner.calls) == 10
+    assert len(ssh_calls) == 6 and len(scp_calls) == 4
 
     # every ssh is interactive; no scp uses BatchMode (password prompts allowed)
     assert all("-t" in a for a in ssh_calls)
@@ -151,6 +153,14 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys):
     # provisioning scp destinations
     assert any(a[-1] == "gep@spark-1:~/.gepetto-identity.json" for a in scp_calls)
     assert any(a[-1] == "gep@spark-1:~/.gepetto-unit.service" for a in scp_calls)
+    assert any(a[-1] == "gep@spark-1:~/.gepetto-agent.env" for a in scp_calls)
+
+    # agent.env is seeded only-if-absent (must not clobber an active asyncio fallback)
+    assert any(
+        "test -f /opt/gepetto/device-agent/config/agent.env ||" in a[-1]
+        and "cp ~/.gepetto-agent.env /opt/gepetto/device-agent/config/agent.env" in a[-1]
+        for a in ssh_calls
+    )
 
     # echo-before-run: step headers + a "+ " announce per executed command
     out = capsys.readouterr().out

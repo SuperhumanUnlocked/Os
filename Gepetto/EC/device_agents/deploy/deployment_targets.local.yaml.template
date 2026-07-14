@@ -13,3 +13,4 @@ spark:                              # free deployment name = key (pass via --tar
   agent_id: agent_internal_2       # │ written once into identity.json by bootstrap.
   device_id: <provisioned-id>      # │ provisioned value, not the hostname
   device_name: spark-509a          # ┘ human label
+  uv_bin: /home/gepetto/.local/bin/uv  # mandatory; absolute path to uv 0.11.28 (NOT $HOME-derived; exec user varies)

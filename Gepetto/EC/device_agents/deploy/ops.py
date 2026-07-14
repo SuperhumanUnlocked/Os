@@ -90,7 +90,7 @@ def read_bundle_ids(bundle_path):
     return rel["release_id"], pm["bundle_version"]
 
 
-def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
+def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin):
     activate = " ".join([
         "bash", f"{REMOTE_STAGING}/bundle/activate.sh",
         "--bundle", f"{REMOTE_STAGING}/bundle",
@@ -100,6 +100,7 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
         "--bundle-id", bundle_id,
         "--service", SERVICE_NAME,
         "--port", str(agent["port"]),
+        "--uv-bin", uv_bin,
     ])
     return "\n".join([
         "set -e",
@@ -111,7 +112,7 @@ def _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id):
     ])
 
 
-def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
+def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id, uv_bin,
                        *, interactive, timeout):
     """scp the bundle then run activate.sh in one ssh. Returns the activate
     CompletedProcess, or the failed scp CompletedProcess if the copy failed."""
@@ -119,7 +120,7 @@ def _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bun
     scp = _run(runner, _scp_argv(bundle_path, f"{host}:{bundle_name}", batch=not interactive))
     if scp.returncode != 0:
         return scp
-    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id)
+    remote = _activate_remote_cmd(bundle_name, layout, agent, release_id, bundle_id, uv_bin)
     return _run(runner, _ssh_argv(host, remote, interactive=interactive),
                 capture=not interactive, timeout=timeout)
 
@@ -145,7 +146,7 @@ def deploy(binding, manifest, bundle_path, *, timeout=DEFAULT_TIMEOUT, runner=su
     layout, agent = manifest["layout"], manifest["agent"]
     print(f"deploy {release_id} / {bundle_id} -> {host} (service {SERVICE_NAME})")
     result = _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
-                                interactive=False, timeout=timeout)
+                                binding.uv_bin, interactive=False, timeout=timeout)
     if result.returncode != 0 and getattr(result, "stdout", None) is None:
         print(f"scp failed (exit {result.returncode})", file=sys.stderr)
         return result.returncode
@@ -154,14 +155,19 @@ def deploy(binding, manifest, bundle_path, *, timeout=DEFAULT_TIMEOUT, runner=su
 
 # === bootstrap (interactive; ssh -t) ===
 
-def _provision_file(runner, host, content, home_name, dest, owner, *, extra_after=""):
+def _provision_file(runner, host, content, home_name, dest, owner, *, extra_after="", only_if_absent=False):
     # Render locally, scp to the operator's home, then sudo-place with correct owner.
+    # only_if_absent: skip cp/chown when dest exists (re-bootstrap must not clobber
+    # an active fallback); the home-temp cleanup still runs unconditionally.
     fd, tmp = tempfile.mkstemp(suffix=".provision")
     os.close(fd)
     try:
         Path(tmp).write_text(content, encoding="utf-8")
         _run(runner, _scp_argv(tmp, f"{host}:{home_name}", batch=False))
-        cmd = f"sudo cp {home_name} {dest} && sudo chown {owner} {dest} && rm -f {home_name}"
+        place = f"sudo cp {home_name} {dest} && sudo chown {owner} {dest}"
+        if only_if_absent:
+            place = f"test -f {dest} || ( {place} )"
+        cmd = f"{place} && rm -f {home_name}"
         if extra_after:
             cmd += " && " + extra_after
         _run(runner, _ssh_argv(host, cmd, interactive=True))
@@ -204,6 +210,11 @@ def bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     _provision_file(runner, host, identity, "~/.gepetto-identity.json",
                     f"{agent_root}/config/identity.json", owner)
 
+    # Step 3b - loop fallback seed: agent.env=auto, only if absent (D5). A re-bootstrap
+    # must never overwrite an operator's active GEPETTO_LOOP=asyncio fallback.
+    _provision_file(runner, host, "GEPETTO_LOOP=auto\n", "~/.gepetto-agent.env",
+                    f"{agent_root}/config/agent.env", owner, only_if_absent=True)
+
     # Step 4 - systemd unit.
     print("== step 4: install systemd unit ==")
     unit_text = render_unit({
@@ -224,5 +235,5 @@ def bootstrap(binding, manifest, bundle_path, *, runner=subprocess.run) -> int:
     print("== step 5: first deploy ==")
     release_id, bundle_id = read_bundle_ids(bundle_path)
     result = _push_and_activate(runner, host, layout, agent, bundle_path, release_id, bundle_id,
-                                interactive=True, timeout=DEFAULT_TIMEOUT)
+                                binding.uv_bin, interactive=True, timeout=DEFAULT_TIMEOUT)
     return _report_activation(result)
