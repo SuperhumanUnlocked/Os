@@ -255,7 +255,7 @@ def main():
     config_path = Path(__file__).parent.parent / "config" / "service.yaml"
     with open(config_path) as f:
         config = yaml.safe_load(f)
-    
+
     host = config["http"]["host"]
     port = config["http"]["port"]
 
@@ -264,7 +264,7 @@ def main():
         host=host,
         port=port,
         reload=False,
-        log_level="info"
+        log_level="info",
     )
 
 

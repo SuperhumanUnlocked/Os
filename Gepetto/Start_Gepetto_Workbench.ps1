@@ -53,7 +53,7 @@ if (-not (Test-Path $MarkerFile)) {
 }
 
 # Load merged config via Python loader (runtime.json + local + ENV)
-$RepoRoot = Split-Path $Root -Parent   # D:\Lab — uv project root holds .venv
+$RepoRoot = Split-Path $Root -Parent   # D:\Lab - uv project root holds .venv
 $VenvPython = Join-Path (Join-Path (Join-Path $RepoRoot ".venv") "Scripts") "python.exe"
 if (-not (Test-Path $VenvPython)) {
     Write-Host "[FATAL] Python venv not found: $VenvPython" -ForegroundColor Red
@@ -156,6 +156,8 @@ function Write-StartupLog($msg) {
 Write-StartupLog "=== Gepetto Workbench starting ==="
 Write-StartupLog "BundleRoot:    $Root"
 Write-StartupLog "RepoRoot:      $PythonPathParent"
+Write-StartupLog "Python svc cwd: $PythonPathParent"
+Write-StartupLog "Caddy cwd:      $CaddyDir"
 Write-StartupLog "Access:        ${AccessHost}:${AccessPort}"
 Write-StartupLog "Router:        ${RouterHost}:${RouterPort}"
 Write-StartupLog "Caddy:         ${CaddyHost}:${CaddyPort}"
@@ -365,26 +367,26 @@ function Start-ServicesLegacy {
         -Name "Access Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.EC.file_service.adapters.http_adapter") `
-        -WorkingDirectory $Root | Out-Null
+        -WorkingDirectory $PythonPathParent | Out-Null
     
     Start-GepettoProcessLegacy `
         -Name "Router Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
-        -WorkingDirectory $Root | Out-Null
+        -WorkingDirectory $PythonPathParent | Out-Null
     
     # WP 3.3: S5 Worker Bee + M2 Service (no hard dependency between them)
     Start-GepettoProcessLegacy `
         -Name "S5 Worker Bee" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.EC.workerbee.http_adapter") `
-        -WorkingDirectory $Root | Out-Null
+        -WorkingDirectory $PythonPathParent | Out-Null
     
     Start-GepettoProcessLegacy `
         -Name "M2 Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.M2.service") `
-        -WorkingDirectory $Root | Out-Null
+        -WorkingDirectory $PythonPathParent | Out-Null
     
     Start-GepettoProcessLegacy `
         -Name "Caddy Proxy" `
@@ -475,26 +477,26 @@ function Start-ServicesWindowsTerminal {
         -Name "Access Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.EC.file_service.adapters.http_adapter") `
-        -WorkingDirectory $Root
+        -WorkingDirectory $PythonPathParent
     
     $routerScript = New-ServiceScript `
         -Name "Router Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "uvicorn", "Gepetto.EC.router.service:app", "--host", $RouterHost, "--port", $RouterPort) `
-        -WorkingDirectory $Root
+        -WorkingDirectory $PythonPathParent
     
     # WP 3.3: S5 Worker Bee + M2 Service
     $workerScript = New-ServiceScript `
         -Name "S5 Worker Bee" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.EC.workerbee.http_adapter") `
-        -WorkingDirectory $Root
+        -WorkingDirectory $PythonPathParent
     
     $m2Script = New-ServiceScript `
         -Name "M2 Service" `
         -FilePath $VenvPython `
         -ArgumentList @("-m", "Gepetto.M2.service") `
-        -WorkingDirectory $Root
+        -WorkingDirectory $PythonPathParent
     
     $caddyScript = New-ServiceScript `
         -Name "Caddy Proxy" `
