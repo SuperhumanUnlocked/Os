@@ -172,6 +172,7 @@ Migrate the HTTP server uvicorn→**Granian 2.7.9** fleet-wide, reversibly; the 
 - **BL-114B — Granian Burn-in Exit & Uvicorn Retirement** (real card, created at AP-N): on burn-in pass (§7), retire `uvicorn[standard]`, loosen pin `~=2.7.9`. Trigger: fleet cutover complete. Keeps uvicorn from lingering as an invisible dep.
 - **Granian tuning** (winloop, loop final, HTTP/2, threads) — Trigger: AP-Opt IDEA card → READY on observed potential.
 - **Bet B (RSGI)** — Trigger: measured material ASGI-protocol overhead.
+- **Permanent live-server test suite** — lift `smoke_granian_compat.py` into an opt-in pytest marker (`-m liveserver`, NOT in the blocking Golden-Path gate — a real server per gate-run risks port/leak instability) that runs server-agnostic (uvicorn + granian), giving the server layer durable regression cover (the Golden-Path suite is in-process TestClient → covers none of it). Trigger: pilot proceeds (AP-5). Owner: BL-114B / AP-Opt. Rationale: don't cement a live-server test rig before the pilot confirms the migration stays (σ-Pivot).
 
 ---
 
