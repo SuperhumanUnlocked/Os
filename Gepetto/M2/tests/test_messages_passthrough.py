@@ -18,8 +18,8 @@
 # Calls:
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:httpx@0.25.0"
+#   - "pip:pytest"
+#   - "pip:httpx"
 # ---
 
 import asyncio

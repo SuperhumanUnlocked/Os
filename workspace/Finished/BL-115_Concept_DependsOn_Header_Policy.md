@@ -3,8 +3,8 @@
 **Version:** v0.1 · **Date:** 2026-07-14
 
 ## Premises (read first)
-- **AI-for-AI.** Concept + handoff written by AI for AI (implementer = Claude Code for AP-2; Chat direct for AP-1/AP-4). Token-efficient, precise.
-- **Delegation model.** Chat = PM/architect/reviewer; implements only trivial edits (≤30 LOC / clear pattern per master.md §Roles). AP-1 (docs, ~35 LOC across two files, clear pattern) is Chat direct. AP-2 (mechanical codebase sweep, ~40 files) is delegated to Claude Code via WO (§10).
+- **AI-for-AI.** Concept + handoff written by AI for AI (implementer = Claude Code for AP-1/AP-2/AP-3; Chat direct only for AP-4 trivial one-liner). Token-efficient, precise.
+- **Delegation model.** Chat = PM/architect/reviewer. Every implementation AP is delegated to Claude Code via a WO (§10). Only strictly trivial doc adjustments (≤30 LOC / one file / clear pattern per master.md §Roles) may be Chat direct — in this BL, ONLY AP-4's one-line `master.md` §6 Last-Completed addition qualifies. AP-1 (docs at 8 sites across two files) → WO. AP-2 (mechanical sweep, ~40 files) → WO. AP-3 → WO iff non-empty.
 - **Artifact lifecycle.** This concept persisted to `workspace/` after Mirko approval (Triangle skipped by operator authority; ChatGPT reviewed β+ policy 2026-07-14, convergent with Chat). §9 persists; WOs (§10) live as separate chat artifacts.
 - **Cold-start contract.** A fresh chat implements from this doc alone. Frozen IST §2; closed decisions §4.
 - **Operating constraints.** Docs + header-comment edits only. No runtime services affected. Vacuous liveness — nothing runs during a header sweep.
@@ -80,8 +80,8 @@ BL-114 close-out (2026-07-14) surfaced ~40 files with stale `pip:<name>@<version
 
 | File | Repo | Change | ~Lines |
 |---|---|---|---|
-| `workspace/Header_Template.md` | Gepetto | AP-1: β+ grammar (L44 + L237–267 + L366), section rename + enforcement paragraph (L278), false-enforcement corrections (L45, L74–90, L215), migration entry (L420–425) | ~35 |
-| `workspace/BacklogMaster.md` | Gepetto | AP-1: BL-001 detail-card andock (one new bullet, ~3 lines) | ~3 |
+| `workspace/Header_Template.md` | Gepetto | AP-1 (via WO): β+ grammar (L44 + L237–267 + L366), section rename + enforcement paragraph (L278), false-enforcement corrections (L45, L74–90, L215), migration entry (L420–425) | ~35 |
+| `workspace/BacklogMaster.md` | Gepetto | AP-1 (via WO): BL-001 detail-card andock (one new bullet, ~3 lines) | ~3 |
 | **Codebase header comments across ~40 files** in `Gepetto/**` (World-1 + World-2) | Gepetto | AP-2: `pip/npm/nuget:<name>@<tail>` → `<name>`; `service:` per-entry classification | ~1–4 per file |
 | `workspace/master.md` | Gepetto | AP-4: §6 Last Completed update | ~1 |
 
@@ -94,7 +94,7 @@ BL-114 close-out (2026-07-14) surfaced ~40 files with stale `pip:<name>@<version
 | AP | Title | Content | Commit |
 |----|-------|---------|--------|
 | **AP-0** | Branch | `feature/bl-115-depends-on-beta` from `master` | — |
-| **AP-1** | β+ policy + honest enforcement (docs) | Chat direct edits per master.md §Roles (≤30 LOC / clear pattern). Header_Template.md six sites per §2.4 (verify line-hints via gepetto-access before each edit); BacklogMaster.md BL-001 andock. Golden Path green (should be unaffected — docs only). | `docs(headers): β+ policy + honest enforcement status + BL-001 andock (BL-115)` |
+| **AP-1** | β+ policy + honest enforcement (docs) | WO to Claude Code (§10). Fenced to `workspace/Header_Template.md` (8 sites per §2.4) + `workspace/BacklogMaster.md` (BL-001 andock). WO mandates IST-verify each line-hint before edit. Golden Path green (docs only — should be unaffected). | `docs(headers): β+ policy + honest enforcement status + BL-001 andock (BL-115)` |
 | **AP-2** | Codebase sweep | WO to Claude Code (§10). Mechanical `pip/npm/nuget:<name>@<tail>` strip; per-entry `service:` classification with justification report; STOP-and-report on `service:X.<version>` dot-notation outside Header_Template.md. Non-header lines byte-identical. Golden Path green. | `chore(headers): β+ sweep — strip pip/npm/nuget version suffixes; classify service constraints (BL-115)` |
 | **AP-3** | Findings Collector | Triage anything CC surfaced in AP-2 (dead pip deps not in pyproject, unexpected non-pip `@`-tags, service dot-notation edge cases). Small fixes inline; large → BL-001 andock or new card per master.md Stray-Find Cascade. Golden Path green. | `chore(headers): BL-115 findings cleanup` *(commit only if non-empty)* |
 | **AP-4** | Docs + Merge | master.md §6 Last Completed update; `--no-ff` merge to master; tag `bl-115-depends-on-beta`. | `docs: BL-115 complete` |
@@ -132,7 +132,7 @@ BL-114 close-out (2026-07-14) surfaced ~40 files with stale `pip:<name>@<version
 - **What is decided (do not reopen):** §4. Watch: (a) broad Header_Template.md scope — do not narrow to DependsOn-only; (b) no transitional parser — do not re-add; (c) BL-001 andock, not new BL.
 - **What is frozen ground truth (do not re-scan):** §2 IST — parser absence, mixed-state pre-existence, template L-line inventory, BL-114 audit inventory. Chat verified 2026-07-14 via read-only `gepetto-access:access_search_content` + `access_read` runs.
 - **What is open:** none for AP-1. For AP-2: whether CC will surface `service:` dot-notation entries outside Header_Template.md — the STOP-and-report gate fires; Chat decides per entry.
-- **What comes next:** AP-1 (Chat direct edits; ~35 LOC across two files).
+- **What comes next:** AP-1 (WO to Claude Code — docs edits at 8 sites per §2.4 + BacklogMaster.md BL-001 andock).
 - **Sequencing:** AP-0 branch → AP-1 docs → AP-2 sweep WO → AP-3 findings (if any) → AP-4 close. Golden-Path gate per AP. Mirko runs all git.
 - **Baseline:** 3070 passed + 1 skipped (per master.md §6, after BL-111 close; BL-114 kept-on-master items — cwd fix, bench harness — do not change the count). Branch `feature/bl-115-depends-on-beta` cut from current master.
 - **Reference files:** this concept; `workspace/master.md` §2 (Roles) + §5 (Concept Master); `workspace/DevelopmentconceptMaster.md`; `workspace/BacklogMaster.md` BL-115 + BL-001 detail cards; `workspace/Header_Template.md`.
@@ -145,10 +145,10 @@ None planned. If AP-2's STOP-gate fires on a hard-to-classify `service:` entry, 
 ## 10. Work Orders (chat → Claude Code)
 
 - **AP-0** — no WO (Chat gives git branch command; Mirko runs).
-- **AP-1** — no WO (Chat direct edits per master.md §Roles; ~35 LOC clear pattern across two files; Chat verifies each L-line site in §2.4 via gepetto-access before edit; Mirko commits).
-- **AP-2** — one implementation WO, delivered as separate chat artifact when AP-2 begins. Coverage: fenced to header blocks; regex sweep for pip/npm/nuget; per-entry service classification with justification report; STOP-and-report on `service:X.<version>` dot-notation; Golden-Path acceptance; ready-to-run git commands. Approx. 3.5 KiB. References this concept §2.4 (IST), §3 (design), §6 (AP-2 mechanical detail) — does not restate.
+- **AP-1** — one docs WO, delivered as separate chat artifact when AP-0 closes. Coverage: fenced to `workspace/Header_Template.md` + `workspace/BacklogMaster.md`; explicit per-site edit list referencing §2.4 (WO mandates IST-verify each line-hint via `gepetto-access` before edit — line-hints may have drifted); BL-001 andock text; acceptance = Golden Path green (docs only) + repo-wide grep sanity that `pip:*@*` count is unchanged (this AP is docs only, not sweep). Approx. 3–4 KiB. References §2.4 (IST) + §3 (design) — does not restate.
+- **AP-2** — one implementation WO, delivered as separate chat artifact when AP-1 closes. Coverage: fenced to header blocks; regex sweep for pip/npm/nuget; per-entry service classification with justification report; STOP-and-report on `service:X.<version>` dot-notation; Golden-Path acceptance; ready-to-run git commands. Approx. 3.5 KiB. References this concept §2.4 (IST), §3 (design), §6 (AP-2 mechanical detail) — does not restate.
 - **AP-3** — Findings-Collector WO only if AP-2 delivers non-empty findings. Otherwise skipped, note in AP-4 commit.
-- **AP-4** — no WO (Chat direct edits to `workspace/master.md` §6; Mirko runs merge + tag).
+- **AP-4** — no WO (Chat direct: one-line addition to `workspace/master.md` §6 Last-Completed entry, invokes trivial-edit exception per master.md §Roles; Mirko commits + runs merge + tag).
 
 ---
 

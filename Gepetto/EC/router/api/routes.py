@@ -22,7 +22,7 @@ Calls:
   - "Gepetto.EC.Router.HealthProbe"
   - "Gepetto.EC.Router.APIModels"
 DependsOn:
-  - "pip:fastapi@0.104.1"
+  - "pip:fastapi"
 ---
 """
 

@@ -21,8 +21,8 @@
 # DocID: "bl05y-ap2b-iii-wire-tests-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
-#   - "pip:fastapi@0.104.1"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """

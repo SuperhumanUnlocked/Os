@@ -4,7 +4,7 @@
 **Date:** 2026-07-13  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-113  
+**Last assigned BL-ID:** BL-115  
 
 
 
@@ -138,7 +138,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
-| BL-115 | V1.4 DependsOn version-tag refresh (codebase-wide stale provenance tags) | INFRA | — | CHORE | CROSS | S | IDEA | 2026-07-14 |
 
 ### Cluster G — Research & Spikes
 
@@ -176,6 +175,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 - **Why INSUFFICIENT:** the XL subsystem as a whole has no concept; only Slice 1 is scope-able, and it reaches READY after BL-026 Slice A closes (its data source). Other slices stay IDEA-level until evidenced.
 - **Andock (BL-089 dissolution, 2026-07-09) — governance-diagnostic absence taxonomy:** BL-089 (absence-state enumization for `approval_mode`/`approval_outcome`/`requested_path_kind`, spawned by BL-086 Triangle Gemini #2) was dissolved after its IST (`Finished/BL-089_IST.md`) showed the premise was a phantom: the approval fields are never Python `None` in production (all 14 `check_access` paths set enum members); only `requested_path_kind` is `None` on the 4 identity-only denials, and no consumer branches on any of these values — key-membership only, no audit persistence exists. Real residual findings for whenever an Epoptis audit-persistence consumer materializes: (a) whole-dict absence is ambiguous — S1-crash vs poll-by-design are wire-indistinguishable (IST F3); (b) `ApprovalMode.NONE` absorbs two causes — identity-only vs post-resolution-pre-gate denial (F4). σ-Pivot: no absence taxonomy without that consumer; design it with the audit-event contract, not before.
+- **Andock (BL-115 close, 2026-07-14) — DependsOn β+ enforcement handoff:** V1.4 header contract has no active parser today. When Epoptis Slice 1 or successor tooling consumes `DependsOn`, β+ grammar validation is part of its input contract: pip/npm/nuget MUST be versionless; service MAY carry `@<constraint>` iff functionally justified. Prevents drift re-opening after BL-115 sweep.
 
 ---
 
@@ -593,20 +593,4 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **E³ self-improvement sandbox (operator, 2026-07-13) — a likely strong σ-consumer:** the planned E³ module does autonomous self-improvement in a **mirrored, isolated Gepetto instance** (E³ edits + tests Gepetto's own code in a sandbox before promotion). That IS the container use-case: a deterministic, host-isolated, fast-to-spin-up, throwaway Gepetto copy — exactly what `uv.lock` (BL-109) + container isolation (this BL) provide. If E³ reaches the roadmap, it fires this READY-Gate. **Secondary link to the package-mode question:** if E³'s sandbox wants Gepetto as a BUILT, installed package (not a copied source tree), that is the concrete consumer that flips `package = false` and justifies the `src/` layout — turning the deferred structural decision (see the structural-debt andock above) from cosmetic into technically-driven. Do NOT design E³ or the sandbox here; only recorded so the container/package decision knows its most likely caller.
 - **Cross-links:** **BL-109** (hard dependency — uv/lock foundation the container build reads); **BL-029** (current native deploy channel this would replace/augment on the Spark side); **BL-111** (Spark activate.sh + World-2 pyproject — the deploy surface a container model reshapes); **BL-036** (multi-device — the likely σ-consumer); **BL-085** (Bootstrapper — a container `up` is an alternative to the engine-independent launcher, so the two must be reconciled, not built in parallel).
 - **Why IDEA:** operating-model shift with no active consumer; the package-vs-container axes + dev-loop-under-containers + Spark-container question are all genuinely concept-level. Triangle-Pflicht: YES (ARCH — touches the whole run/deploy model).
-
----
-
-<!-- #BL-115 -->
-### BL-115 — V1.4 DependsOn Version-Tag Refresh (codebase-wide stale provenance tags)
-
-**Type:** `CHORE` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `IDEA` | **Last verified:** 2026-07-14
-
-- **Genesis (BL-114 version audit, 2026-07-14):** during the BL-114 close-out version-IST the operator was surprised by a `pip:uvicorn@0.24.0` tag in a file header while the live env runs 0.51.0. Investigation (Windows-CC) found this is **codebase-wide**: the V1.4 `DependsOn:` provenance tags carry stale pinned versions across ~20+ files while the resolved environment is all-latest. Not a BL-114 artifact — a pre-existing metadata-hygiene item, surfaced (not caused) by BL-114.
-- **Scope (the stale distinct tags found):** `pip:fastapi@0.104.1` (~20 files: M2, router, workerbee, file_service, tests) + `pip:fastapi@0.138.2` (http_common.py, http_endpoints_fileops.py, test_bounds.py, test_http_adapter.py) — env 0.139.0; `pip:uvicorn@0.24.0` (M2/service.py, workerbee/{__init__,http_adapter}.py, router/{__init__,service}.py, file_service/adapters/http_adapter.py) — env 0.51.0; `pip:httpx@0.27.0`/`@0.25.0` (workerbee, router/api+core, M2/flow, tests) — env 0.28.1; `pip:pydantic@2.5.0`/`@2.5.3`/`@2` (router/{config,api}, device_agents/app/*, file_service ops_clients.py, registry/tooling.py) — env 2.13.4. **Both worlds** (World-1 Windows + World-2 `device_agents/`) are affected. Range-form tags (`pip:pydantic@>=2.0,<3.0`) are already satisfied → NOT in scope.
-- **The real question first (correct the model before scoping):** decide what the `DependsOn:` version suffix is FOR. Options: (a) pin the exact resolved version (then it must be auto-synced from `uv.lock`, or it re-rots on every bump — a maintenance treadmill); (b) drop the version suffix entirely and let `pyproject.toml`+`uv.lock` be the single source of dependency truth (headers name the dep, not its version); (c) use only range/floor form matching the pyproject constraint. **(b) or (c) is likely right** — a hand-maintained exact-version mirror of the lockfile in ~40 headers is exactly the kind of duplicated truth that rots. This is the decision the BL owns; the mechanical sweep is trivial once it's made.
-- **σ-Pivot / why not just do it now:** it's a genuine cleanup with a real consumer (header accuracy / provenance trust), but it's a CROSS mechanical edit across many files and it should ride the same pass as any other header-format work to avoid touching every file twice. Natural andock: **BL-112 (ruff adoption)** already sweeps the codebase — if BL-112's tooling or a follow-on touches headers, fold this in; otherwise a standalone S chore once the version-suffix policy is decided.
-- **Cross-links:** **BL-109/110/111** (established the all-latest uv-resolved env that these tags now lag); **BL-112** (codebase-wide sweep — likely andock host); the V1.4 header spec in `master.md §5` (owns the `DependsOn:` format — the policy decision lands there).
-- **Why IDEA:** needs the version-suffix policy decision (a→b→c) before it's more than a mechanical sweep; CROSS mechanical edit best ridden on an existing pass. Triangle-Pflicht: light — the policy call (what the suffix is for) is worth one Triangle round; the sweep itself is mechanical.
-
----
 

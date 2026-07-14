@@ -28,7 +28,7 @@
 #   - "Gepetto.EC.FileService.WriteExecutor"
 #   - "Gepetto.MK.Governance.Store"
 # DependsOn:
-#   - "pip:pyyaml@6.0.1"
+#   - "pip:pyyaml"
 # ---
 
 """

@@ -21,8 +21,8 @@
 # DocID: "f0a1b2c3d4e5f60718293a4b5c6d7e8f"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
-#   - "pip:fastapi@0.104.1"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """

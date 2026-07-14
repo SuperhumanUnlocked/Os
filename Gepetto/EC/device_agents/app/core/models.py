@@ -20,7 +20,7 @@ DocID: "agent-models-2964-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pydantic@2.5.0"
+  - "pip:pydantic"
 Phase: "2.9.6.4"
 ---
 """

@@ -20,7 +20,7 @@ DocID: "runtimes-schema-2925-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pydantic@2.5.0"
+  - "pip:pydantic"
 ---
 """
 

@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.TurnDegeneration"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker

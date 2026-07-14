@@ -20,7 +20,7 @@ Calls:
   - "Gepetto.EC.Router.ConfigLoader"
   - "Gepetto.EC.Router.ConfigSchema"
 DependsOn:
-  - "pip:pytest@7.4.0"
+  - "pip:pytest"
 ---
 """
 

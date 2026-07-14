@@ -22,7 +22,7 @@ DocID: "bl064-ap4-test-resolve-preview-001"
 Visibility: "Visible"
 DependsOn:
   - "pip:pytest"
-  - "pip:fastapi@0.104.1"
+  - "pip:fastapi"
 ---
 """
 

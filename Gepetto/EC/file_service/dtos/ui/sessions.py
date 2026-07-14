@@ -22,7 +22,7 @@
 # DocID: "bl051-ap3-dto-sessions-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 from datetime import datetime

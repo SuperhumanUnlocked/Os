@@ -20,8 +20,8 @@ Visibility: "Visible"
 Calls:
   - "Gepetto.EC.Router.Core.RuntimeManager"
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:httpx@0.25.0"
+  - "pip:fastapi"
+  - "pip:httpx"
 ---
 
 """

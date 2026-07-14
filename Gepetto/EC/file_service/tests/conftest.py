@@ -17,7 +17,7 @@
 # DocID: "e5f6a7b8c9d0123456789012345678ef"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 import pytest

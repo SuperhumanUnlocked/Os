@@ -21,7 +21,7 @@
 # Calls:
 #   - "Agent2 HTTP API (/runtime/*, /resolve, /report-failure)"
 # DependsOn:
-#   - "pip:httpx@0.25.0"
+#   - "pip:httpx"
 # ---
 
 import asyncio

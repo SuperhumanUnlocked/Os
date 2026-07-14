@@ -21,7 +21,7 @@
 # DocID: "bl061-dtos-ui-init-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 from Gepetto.M2.dtos.ui.profiles import (

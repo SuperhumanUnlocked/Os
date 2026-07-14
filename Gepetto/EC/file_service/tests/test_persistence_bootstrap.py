@@ -22,8 +22,8 @@
 #   - "Gepetto.EC.FileService.AccessService"
 #   - "Gepetto.EC.FileService.TestSupport"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
-#   - "pip:pyyaml@6.0.1"
+#   - "pip:pytest"
+#   - "pip:pyyaml"
 # ---
 
 """

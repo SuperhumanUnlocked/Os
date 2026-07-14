@@ -25,7 +25,7 @@ Calls:
   - "Gepetto.MK.Governance.Store"
   - "Gepetto.EC.Router.Dtos.Ui.Factory"
 DependsOn:
-  - "pip:fastapi@0.104.1"
+  - "pip:fastapi"
 ---
 """
 

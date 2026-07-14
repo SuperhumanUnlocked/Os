@@ -17,7 +17,7 @@
 #   - "Gepetto.M2.Identity.SessionManager"
 #   - "Gepetto.M2.Identity.Stores.InMemoryStore"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 import pytest

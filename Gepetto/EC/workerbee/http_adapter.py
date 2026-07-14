@@ -24,8 +24,8 @@
 #   - "Gepetto.EC.WorkerBee.ResultEnvelope"
 #   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
-#   - "pip:uvicorn@0.24.0"
+#   - "pip:fastapi"
+#   - "pip:uvicorn"
 # ---
 
 """

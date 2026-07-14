@@ -18,8 +18,8 @@
 # DocID: "test-bl051-ap4-dtos-ui-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pytest"
+#   - "pip:pydantic"
 # ---
 
 """Contract tests pinning the public shape of S2 UI DTOs. Drift in field

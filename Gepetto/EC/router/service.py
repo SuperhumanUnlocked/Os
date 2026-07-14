@@ -26,8 +26,8 @@ Calls:
   - "Gepetto.EC.Router.Core.RuntimeManager"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
-  - "pip:fastapi@0.104.1"
-  - "pip:uvicorn@0.24.0"
+  - "pip:fastapi"
+  - "pip:uvicorn"
 ---
 
 Run: python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000

@@ -22,7 +22,7 @@
 #   - "Gepetto.EC.FileService.FileOps"
 #   - "Gepetto.EC.FileService.PathResolver"
 # DependsOn:
-#   - "pip:pytest@9.1.1"
+#   - "pip:pytest"
 # ---
 
 """Unit tests for file_ops. Workspace-stateless: every path-taking method

@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.Config.Loader"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Unit tests for ``loader.spark_endpoint_is_defaulted`` / ``spark_defaulted_warning``."""

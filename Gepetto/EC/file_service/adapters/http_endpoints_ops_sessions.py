@@ -17,7 +17,7 @@
 # DocID: "c901234567890123def34567890123de"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
+#   - "pip:fastapi"
 # ---
 
 """HTTP router for /ops/sessions/* — list active sessions (read-only),

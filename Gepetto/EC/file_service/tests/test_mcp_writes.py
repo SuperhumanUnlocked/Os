@@ -17,7 +17,7 @@
 # DocID: "a7b8c9d0e1f2345678901234567890a1"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 from unittest.mock import patch

@@ -23,7 +23,7 @@
 #   - "Gepetto.MK.Governance.Slots"
 #   - "Gepetto.Persistence"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 from __future__ import annotations

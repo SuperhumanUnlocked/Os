@@ -20,7 +20,7 @@
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 import pytest

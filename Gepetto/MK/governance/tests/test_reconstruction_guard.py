@@ -25,7 +25,7 @@
 #   - "Gepetto.MK.Governance.Store"
 #   - "Gepetto.Persistence"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 """Reconstruction visibility guard.

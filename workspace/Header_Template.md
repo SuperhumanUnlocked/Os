@@ -40,8 +40,8 @@ DependsOn: []
 - **C4_Level**: Required for DocType in {Code, Config, Diagram, ADR, Spec, Test}
 - **Summary**: ≤320 chars or ≤3 sentences
 - **Calls vs DependsOn**: Internal Components → Calls; External packages/services → DependsOn
-- **Calls**: Internal Components only (System.Subsystem.Component format); list each once; empty [] only for leaf nodes. Enforced by build_structurizr_map.py
-- **DependsOn**: External deps only (pip/npm/nuget/service:name@version); no system libs, no OS package managers
+- **Calls**: Internal Components only (System.Subsystem.Component format); list each once; empty [] only for leaf nodes. validated at review-time; automated enforcement deferred to BL-001 (Epoptis self-inventory) or replacement tooling
+- **DependsOn** — external deps only (pip/npm/nuget/service). Two-tier grammar: pip/npm/nuget versionless; service optionally `@<constraint>` for functional runtime requirements. Full grammar in Appendix → DependsOn Format. No system libs, no OS package managers.
 - **CalledBy**: Auto-derived; **NEVER write manually** (builder overwrites)
 - **Cycles**: Builder warns; stops on errors
 - **Exempt files**: venv/, .gitignore, requirements*, lockfiles → no header
@@ -70,6 +70,8 @@ DependsOn: []
 ---
 
 ## Tools
+
+**Historical / not currently active** — part of the earlier V1.3/CORDIS ingestion pipeline (see `Z_Archiv/tools_legacy/`). No current CI reads V1.4 headers; replacement planned under BL-001.
 
 **build_structurizr_map.py**
 - Scans repo for YAML headers
@@ -210,7 +212,7 @@ Calls: ["Gepetto.Security.Gateway", "CORDIS.Storage.Database"]
 - ❌ No function names (`Gepetto.Security.Gateway.validate` is WRONG)
 
 **Validation:**
-- Enforced by `build_structurizr_map.py`
+- Validated at review-time; automated enforcement deferred to BL-001 (Epoptis self-inventory) or replacement tooling
 - Empty `Calls` allowed only for leaf nodes (no imports detected)
 - Warns if referenced Component doesn't exist
 
@@ -235,34 +237,35 @@ Calls:
 ---
 
 ### DependsOn Format
+
+**Package-manager (pip / npm / nuget) — versionless.** `pyproject.toml` / `package-lock.json` / `.csproj` own the constraint; `uv.lock` / `package-lock.json` own the resolved version. Header-side version = forbidden mirror.
+
 ```yaml
 DependsOn:
-  - "pip:requests@2.32.3"
-  - "pip:fastapi@0.104.1"
-  - "service:PowerShell.7.4+"
-  - "service:Ollama.Server"
-  - "npm:react@18.2.0"
-  - "nuget:Newtonsoft.Json@13.0.1"
+  - "pip:fastapi"
+  - "npm:react"
+  - "nuget:Newtonsoft.Json"
 ```
 
-**Format:** `<type>:<name>@<version>`
+**Service — semantic compatibility contract.** `@<constraint>` optional and iff functional (e.g. PowerShell 7.4+ language feature). MUST NOT mirror observed/installed version.
 
-**Allowed types:**
-- **pip:** Python packages
-- **npm:** Node packages
-- **nuget:** .NET packages
-- **service:** External services/tools
+```yaml
+DependsOn:
+  - "service:Ollama.Server"
+  - "service:PowerShell@>=7.4"
+```
+
+**Grammar:** `pip:<name>` · `npm:<name>` · `nuget:<name>` · `service:<name>[@<constraint>]`
 
 **Rules:**
-- ✅ External dependencies only
-- ❌ No internal Components (→ Calls)
-- ❌ No system libraries (`libc`, `kernel`)
-- ❌ No OS package managers (`apt:`, `yum:`)
-- ❌ No stdlib
+- External deps only (internal → Calls).
+- No stdlib, system libs, OS package managers.
+- pip/npm/nuget: `@version` forbidden.
+- service: `@<constraint>` = functional requirement, never observed/installed version.
 
 ---
 
-## CI Validation Rules
+## Normative Validation Rules
 
 1. ✅ All required fields present
 2. ✅ `Header_Standard` first field
@@ -275,9 +278,12 @@ DependsOn:
 9. ✅ `C4_Level` required for Code/Config/Diagram/ADR/Spec/Test
 10. ✅ `Calls` format: `System.Subsystem.Component`
 11. ⚠️ `Calls` should reference existing components
-12. ✅ `DependsOn` format: `type:name@version` (only pip/npm/nuget/service)
+12a. ✅ `DependsOn` pip/npm/nuget: `<type>:<name>` — no version suffix.
+12b. ✅ `DependsOn` service: `service:<name>` or `service:<name>@<constraint>` (constraint = functional runtime requirement).
 13. ✅ `CalledBy` must NOT exist in file (auto-generated)
 14. ⚠️ Cycles detected → warning in build_report.json
+
+**Enforcement status:** These rules are specification-enforced and review-enforced. No active repository parser or CI check validates `DependsOn` entries. Automated enforcement is deferred to BL-001 (Epoptis self-inventory) or replacement header tooling.
 
 ---
 
@@ -364,8 +370,8 @@ Calls:
   - "Gepetto.Security.Gateway"
 
 DependsOn:
-  - "service:PowerShell.7.4+"
-  - "pip:fastapi@0.104.1"
+  - "service:PowerShell@>=7.4"
+  - "pip:fastapi"
 
 Usage_Context: "System initialization; triggered by user double-click or scheduled task."
 Test_Coverage: 85
@@ -418,12 +424,14 @@ Test_Coverage: 85
 4. **DocID pattern formalized**: Explicit regex `^[a-f0-9]{32,64}$` with examples
 5. **Validation enforcement documented**: Calls validation by build_structurizr_map.py clarified
 6. **DependsOn restrictions**: No system libs, no OS package managers (only pip/npm/nuget/service)
+7. **DependsOn β+ (BL-115)**: pip/npm/nuget strip `@version` (lockfile is truth); service normalized to `<name>[@<constraint>]`, dot-notation replaced by `@`-syntax; constraint = functional, never observed.
 
 ### Migration Steps
 1. Remove `Criticality` field from all headers
 2. Update `Header_Standard: "V1.4"`
 3. Verify `DependsOn` entries don't contain system libs or OS packages
 4. Run builder, check build_report.json
+5. BL-115 β+ sweep applies mechanically to header entries (see BL-115 AP-2).
 
 ---
 

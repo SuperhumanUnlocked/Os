@@ -15,7 +15,7 @@
 # DocID: "d3e4f5a6b7c8901234567890123def01"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry", "Gepetto.MK.Governance"]
-# DependsOn: ["pip:pydantic@2"]
+# DependsOn: ["pip:pydantic"]
 # ---
 """
 S0 Registry Tooling — validated write-side library for runtime_instances.

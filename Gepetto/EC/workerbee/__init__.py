@@ -20,11 +20,11 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
-#   - "pip:uvicorn@0.24.0"
-#   - "pip:httpx@0.27.0"
-#   - "pip:pydantic@2.5.0"
-#   - "pip:pyyaml@6.0.1"
+#   - "pip:fastapi"
+#   - "pip:uvicorn"
+#   - "pip:httpx"
+#   - "pip:pydantic"
+#   - "pip:pyyaml"
 # ---
 
 """

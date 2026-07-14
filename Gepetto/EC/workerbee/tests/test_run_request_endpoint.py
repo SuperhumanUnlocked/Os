@@ -18,7 +18,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.HttpAdapter.RunRequest"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """Lives in EC/workerbee/tests/ (not M2): AD-3.8 forbids M2 importing EC.workerbee, even in tests."""

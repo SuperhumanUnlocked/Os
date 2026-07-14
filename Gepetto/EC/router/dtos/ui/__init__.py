@@ -26,7 +26,7 @@
 # DocID: "dtos-ui-init-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 """UI-facing DTOs for S2 Router."""

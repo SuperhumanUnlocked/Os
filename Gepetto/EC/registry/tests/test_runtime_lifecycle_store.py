@@ -14,7 +14,7 @@
 # DocID: "06b7c8d9e0f12345678901234560abcd"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pytest@8.0.0"]
+# DependsOn: ["pip:pytest"]
 # ---
 """
 Facade over RegistryStore.update_status: tests pin delegation, same-status

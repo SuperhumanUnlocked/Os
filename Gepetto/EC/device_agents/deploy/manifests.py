@@ -20,9 +20,9 @@ DocID: "da-deploy-manifests-001"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pydantic@2.5.0"
-  - "pip:pyyaml@6.0"
-  - "pip:packaging@24.0"
+  - "pip:pydantic"
+  - "pip:pyyaml"
+  - "pip:packaging"
 ---
 """
 

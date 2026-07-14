@@ -17,7 +17,7 @@
 # Visibility: "Visible"
 # Calls: []
 # DependsOn:
-#   - "pip:pytest@7.4.0"
+#   - "pip:pytest"
 # ---
 
 """

@@ -22,7 +22,7 @@ Calls:
   - "Gepetto.EC.Registry.Store"
   - "Gepetto.Config.Loader"
 DependsOn:
-  - "pip:pydantic@2.5.0"
+  - "pip:pydantic"
 ---
 """
 

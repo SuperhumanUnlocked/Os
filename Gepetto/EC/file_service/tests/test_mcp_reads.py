@@ -17,7 +17,7 @@
 # DocID: "f6a7b8c9d0e1234567890123456789f0"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 from .conftest import create_session

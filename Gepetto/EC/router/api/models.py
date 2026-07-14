@@ -19,7 +19,7 @@ DocID: "0abcdef1234567890a1b2c3d4e5f67890"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pydantic@2.5.0"
+  - "pip:pydantic"
 ---
 """
 

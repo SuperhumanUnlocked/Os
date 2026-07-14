@@ -23,7 +23,7 @@
 #   - "Gepetto.MK.Governance.Tooling"
 #   - "Gepetto.MK.Governance.Store"
 # DependsOn:
-#   - "pip:pytest@8.3.3"
+#   - "pip:pytest"
 # ---
 
 from __future__ import annotations

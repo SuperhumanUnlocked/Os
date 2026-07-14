@@ -17,7 +17,7 @@
 # Calls:
 #   - "Gepetto.M2.Identity.Stores.SQLiteSessionRequestStore"
 # DependsOn:
-#   - "pip:pytest@7.4.3"
+#   - "pip:pytest"
 # ---
 
 import pytest

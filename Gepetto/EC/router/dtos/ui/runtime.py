@@ -28,7 +28,7 @@
 # DocID: "dto-runtime-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pydantic"
 # ---
 
 """S2 UI DTOs covering the runtime/lifecycle surface."""

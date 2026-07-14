@@ -20,8 +20,8 @@
 # DocID: "ops-clients-001"
 # Visibility: "Visible"
 # DependsOn:
-#   - "pip:fastapi@0.104.1"
-#   - "pip:pydantic@2.5.3"
+#   - "pip:fastapi"
+#   - "pip:pydantic"
 # ---
 
 """HTTP router for /ops/clients/* — list slots, set per-slot auto-approve

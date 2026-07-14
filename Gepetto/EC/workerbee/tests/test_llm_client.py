@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.LlmClient"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 from unittest.mock import MagicMock

@@ -20,8 +20,8 @@ DocID: "b2c3d4e5f67890abcdef1234567890a1"
 Visibility: "Visible"
 Calls: []
 DependsOn:
-  - "pip:pydantic@2.5.0"
-  - "pip:pyyaml@6.0.1"
+  - "pip:pydantic"
+  - "pip:pyyaml"
 ---
 """
 

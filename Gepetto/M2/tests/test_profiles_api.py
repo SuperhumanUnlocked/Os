@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.M2.Service._build_profiles_from_registry"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """

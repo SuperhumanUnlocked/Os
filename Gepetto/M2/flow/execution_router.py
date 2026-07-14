@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 # DependsOn:
-#   - "pip:httpx@0.27.0"
+#   - "pip:httpx"
 # ---
 
 """

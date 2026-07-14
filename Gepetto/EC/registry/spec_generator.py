@@ -15,7 +15,7 @@
 # DocID: "a1b2c3d4e5f6789012345678901abcd1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.EC.Registry"]
-# DependsOn: ["pip:pyyaml@6.0"]
+# DependsOn: ["pip:pyyaml"]
 # ---
 """
 S0 Spec Generator — Registry → Agent Spec YAML.

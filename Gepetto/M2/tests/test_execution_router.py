@@ -20,9 +20,9 @@
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 #   - "Gepetto.M2.Service"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:fastapi@0.104.1"
-#   - "pip:httpx@0.27.0"
+#   - "pip:pytest"
+#   - "pip:fastapi"
+#   - "pip:httpx"
 # ---
 
 """

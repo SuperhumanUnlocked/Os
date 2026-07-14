@@ -19,8 +19,8 @@
 # Calls:
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
-#   - "pip:pytest@9.1.1"
-#   - "pip:fastapi@0.138.2"
+#   - "pip:pytest"
+#   - "pip:fastapi"
 # ---
 
 """

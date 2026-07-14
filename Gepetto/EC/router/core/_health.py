@@ -22,7 +22,7 @@
 #   - "Agent2 HTTP API (/runtime/container/*/running)"
 #   - "LLM endpoint (/v1/chat/completions)"
 # DependsOn:
-#   - "pip:httpx@0.25.0"
+#   - "pip:httpx"
 # ---
 
 """

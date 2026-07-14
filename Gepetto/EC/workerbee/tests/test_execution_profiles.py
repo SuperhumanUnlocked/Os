@@ -18,7 +18,7 @@
 # Calls:
 #   - "Gepetto.EC.WorkerBee.ExecutionProfiles"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
+#   - "pip:pytest"
 # ---
 
 """Execution profiles: YAML load, missing profile → preflight error (profile_not_found), validation, frozen, default path."""

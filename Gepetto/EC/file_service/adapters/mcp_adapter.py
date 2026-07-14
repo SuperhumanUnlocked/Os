@@ -23,7 +23,7 @@
 #   - "Gepetto.M2.Flow.OperationRouter"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
-#   - "pip:mcp@1.28.1"
+#   - "pip:mcp"
 # ---
 
 """MCP server adapter for external LLM clients (Claude/ChatGPT Desktop).

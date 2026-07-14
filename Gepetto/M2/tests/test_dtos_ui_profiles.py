@@ -21,8 +21,8 @@
 #   - "Gepetto.M2.Dtos.Ui.Profiles.UnifiedProfileDTO"
 #   - "Gepetto.M2.Dtos.Ui.Profiles.WorkerModelDTO"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pytest"
+#   - "pip:pydantic"
 # ---
 
 import pytest

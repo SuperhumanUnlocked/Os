@@ -24,7 +24,7 @@ Visibility: "Visible"
 Calls:
   - "httpx.AsyncClient"
 DependsOn:
-  - "pip:httpx@0.27.0"
+  - "pip:httpx"
 ---
 """
 

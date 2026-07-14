@@ -25,9 +25,9 @@ Calls:
   - "Gepetto.Router.Adapters"
 
 DependsOn:
-  - "pip:fastapi@0.109.0"
-  - "pip:httpx@0.26.0"
-  - "pip:pyyaml@6.0.1"
+  - "pip:fastapi"
+  - "pip:httpx"
+  - "pip:pyyaml"
   - "service:Ollama.Server"
 ---
 

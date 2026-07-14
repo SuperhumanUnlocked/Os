@@ -28,8 +28,8 @@
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestDenyResponse"
 #   - "Gepetto.EC.FileService.Dtos.Ui.Sessions.SessionRequestActionRequest"
 # DependsOn:
-#   - "pip:pytest@8.0.0"
-#   - "pip:pydantic@>=2.0,<3.0"
+#   - "pip:pytest"
+#   - "pip:pydantic"
 # ---
 
 """Tests for the S1 sessions action response wrapper DTOs.
