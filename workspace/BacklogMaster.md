@@ -137,7 +137,6 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-085 | Gepetto Bootstrapper (robust engine-independent start) | INFRA | — | FEAT | LOCAL | M | IDEA | 2026-07-03 |
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
-| BL-111 | Python 3.13 interpreter bump (uv-managed, Win + Spark + deploy) | INFRA | — | OPS | CROSS | M | READY | 2026-07-13 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 | BL-114 | Granian server adoption (uvicorn+uvloop/asyncio replacement, fleet-wide) | INFRA | — | FEAT | CROSS | L | IDEA | 2026-07-13 |
 
@@ -561,30 +560,13 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 ---
 
-<!-- #BL-111 -->
-### BL-111 — Python 3.13 Interpreter Bump (uv-managed)
-
-**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `READY` | **Last verified:** 2026-07-13
-
-- **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decision D2).
-- **Decision (D2 — do not re-litigate without new evidence):** target **3.13, latest patch (≥3.13.14)**, NOT 3.14. Blockers recorded 2026-07: **uvloop crash on 3.14** (frame-introspection change → AttributeError/segfault at async-generator finalization; unresolved on aarch64 — exactly the Spark runtime where uvloop runs) + the 3.14.5 emergency GC revert (incremental GC rolled back after production memory-pressure reports). Re-evaluate 3.14 only with an own trigger + fresh research — under uv a later bump is a cheap own mini-cycle.
-- **Goal:** interpreter via `uv python install 3.13` on both devices; `requires-python` + `.python-version` bumped; setup.ps1 min-version check updated; deploy bundle rebuilt on the new interpreter.
-- **Sequencing:** after **BL-110** — current lib versions are what carry support for the newer interpreter; bumping first fails on old wheels.
-- **Standalone-build caveat (research):** python-build-standalone CPython is statically linked (own OpenSSL/CA path, glibc-2.17 baseline, bundled libedit) — deltas vs. distro CPython are minor for the FastAPI workload but belong in the live smoke, not assumed away.
-- **Acceptance (riskiest tranche of the sweep — own full gate):** full suite green on 3.13 on Windows AND Spark; live smoke on both; deploy build + verify cycle green.
-- **Dependencies:** **BL-109 + BL-110 closed** (hard).
-- **Why READY:** target decided, mechanism (`uv python install`) decided; execution-only.
-- **Andock (BL-109 close, 2026-07-13) — D2 CONFLICTS with live reality; re-scope needed at concept start.** BL-109 froze the Windows machine at its ACTUAL interpreter, **Python 3.14.6** (the winget path had already pulled 3.14 before anyone looked — IST beat the assumed 3.12). This contradicts D2's "target 3.13, NOT 3.14" head-on: Windows is *already past* the version D2 wants to move it to. **The unbundling D2 missed:** the uvloop-3.14 blocker + GC-revert are **Spark-only** concerns — uvloop runs only on the Spark (Linux/aarch64); Windows uses the Proactor loop and is provably fine on 3.14.6 (BL-109 suite 3066 green). So this BL splits into two decoupled questions the card currently conflates: **(World 1 / Windows)** already on 3.14.6, green — nothing to bump; the only question is a *deliberate future* move, not a catch-up. **(World 2 / Spark)** still on its own pip interpreter; THIS is where D2's uvloop-3.14 caution actually bites, and where the real BL-111 work lives — migrate the Spark device-agent to a uv-managed interpreter + `pyproject.toml`/`uv.lock`, and decide its target (3.13 to dodge the uvloop crash, OR 3.14 IF uvloop-on-aarch64 has since been fixed — verify live at concept start, do not trust this note's date). **First real aarch64 lock verification also lands here** (BL-109 kept the lock universal precisely so the Spark path inherits it, but never tested it on-device — the known-pitfall source-build-on-sync risk is unretired). **Action for BL-111 concept:** re-verify uvloop/3.14 aarch64 status fresh; rewrite D2 to be per-world; do NOT down-migrate Windows off 3.14.6 without a real reason.
-
----
-
 <!-- #BL-112 -->
 ### BL-112 — ruff Adoption (sole linter + formatter)
 
 **Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `LOCAL` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-13
 
 - **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decisions D4 + D5). Last step of the sweep by operator sequence.
-- **Goal (D4):** ruff as the sole linter + formatter — no black, ever (mixing formats churns). Minimal low-noise core in pyproject.toml: `select = ["F", "E4", "E7", "E9", "I"]`, `ignore = ["E501"]` (line length stays the formatter's job), `target-version` = the live interpreter at execution time (py313 after BL-111). Rule-family expansion (`B`, `UP`, `SIM`) later, separately, only on felt need.
+- **Goal (D4):** ruff as the sole linter + formatter — no black, ever (mixing formats churns). Minimal low-noise core in pyproject.toml: `select = ["F", "E4", "E7", "E9", "I"]`, `ignore = ["E501"]` (line length stays the formatter's job), `target-version` = the live interpreter at execution time (py314 — BL-111 landed World-2 on 3.14.6, matching World-1; not the originally-assumed 3.13). Rule-family expansion (`B`, `UP`, `SIM`) later, separately, only on felt need.
 - **Rollout:** `ruff format` sweep over the whole repo as **one isolated commit** (zero logic mixed in — reviewability), then `ruff check --fix` in small reviewed batches. Deliberately a NEW quality gate, not a replacement of an existing one — the initial churn cost is accepted (operator decision 2026-07-13).
 - **ty decision (D5 — recorded here, deliberately NO own card):** type-checking is NOT introduced. ty is beta (~53% typing-conformance vs. ~98% pyright; no plugin system → cannot model Pydantic-v2 synthesized classes). If type-checking is ever wanted → **pyright first** (native PEP 681 = Pydantic v2 without a plugin); ty only when its plugin system + conformance mature. Own trigger required; no parked card.
 - **Acceptance:** ruff config in pyproject.toml; format-sweep commit + lint-fix commits; full suite green after each; how-to line in master.md if ruff joins the routine loop.

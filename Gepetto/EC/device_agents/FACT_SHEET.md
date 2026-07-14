@@ -3,7 +3,7 @@
 # Component: "Gepetto.EC.DeviceAgents"
 # FilePath: "Gepetto/EC/device_agents/FACT_SHEET.md"
 # Title: "Device Agent — Fact Sheet & Deploy Guide"
-# Version: "1.0.1"
+# Version: "1.0.2"
 # Status: "Production (live on spark-509a)"
 # Summary: >
 #   Authoritative component doc for the device agent: structure, API, deploy
@@ -28,7 +28,7 @@
 `/health` (liveness: status, version = `app.__version__`, specs_path, specs_count) · `/info` (inventory, 9 nullable fields from three sources: release-manifest code-adjacent, profile-manifest at parent of `GEPETTO_SCRIPTS_DIR`, identity at `GEPETTO_IDENTITY_FILE`) · resolve/failure/runtime routes (unchanged from origin).
 
 ## Env contract (bound by the systemd unit)
-`GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Dev default (env unset): repo-local `targets/dgx_spark/specs`.
+`GEPETTO_SPECS_DIR` → `<profiles_root>/current/specs` · `GEPETTO_SCRIPTS_DIR` → `<profiles_root>/current/scripts` · `GEPETTO_IDENTITY_FILE` → `<agent_root>/config/identity.json`. Loop: `GEPETTO_LOOP` (unit default `auto`; `EnvironmentFile=-<agent_root>/config/agent.env` override; ExecStart `--loop $GEPETTO_LOOP`); `UnsetEnvironment=PYTHONASYNCIODEBUG`. Dev default (env unset): repo-local `targets/dgx_spark/specs`.
 
 ## Versioning
 Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code change**. Profile bundle: `YYYY.MM.DD.N` (build flag or default). `release_id = agent-<v>_profiles-<bv>`. `min_agent_version` (profile manifest) defaults to the paired agent version; compared PARSED (packaging on Windows, dotted-int tuples in the dependency-free on-device verifier).
@@ -43,14 +43,14 @@ curl http://192.168.50.151:8000/info
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.local.yaml` at the **device_agents package root** (`parents[1]` of `deploy/`) — NOT inside `deploy/`, where only the template lives.
 - `deploy` is non-interactive (ssh BatchMode); precondition on device: 3 NOPASSWD rules `systemctl stop|start|restart gepetto-device-agent` (set at bootstrap time via `sudoers.d/gepetto-device-agent`).
 - `bootstrap --target <n> --bundle <b>`: one-time interactive provisioning (layout+chown, identity.json, unit install, first deploy). Port 8000 must be free first. **sudo over ssh needs `-t`.**
-- On-target `activate.sh` (ships in every bundle, exit codes 0/10–15 in its header): flock, idempotent UNCHANGED short-circuit, hash+version validation (`bundle_verify.py`, stdlib-only), staged per-release venv from `requirements.lock.txt`, atomic dual current/previous flip, health gate (`HEALTH_TIMEOUT` env, default 60), dual rollback, first-deploy semantics, retention current+previous.
+- On-target `activate.sh` (ships in every bundle, exit codes 0/10–15 in its header): flock, idempotent UNCHANGED short-circuit, hash+version validation (`bundle_verify.py`, stdlib-only), staged per-release venv via `uv sync --locked --no-build` (interpreter pinned by `.python-version=3.14.6`, `UV_BIN` passed via `--uv-bin`, `UV_PROJECT_ENVIRONMENT=venv`, device-scoped `UV_CACHE_DIR`), atomic dual current/previous flip, health gate (`HEALTH_TIMEOUT` env, default 60), dual rollback, first-deploy semantics, retention current+previous.
 - Rollback = redeploy the previous bundle (bidirectional flip, proven live).
 
-## Dependency lock
-`requirements.lock.txt` = full pin set resolved on the TARGET CLASS (linux/aarch64/py3.12) in a clean venv — **never `pip freeze` of a live venv** (the old live venv carried 51 phantom packages / ~4.7G torch-CUDA bench contamination). Regeneration: clean venv → install `requirements.txt` directs → freeze → validate in a second clean venv via the agent tests → commit. Refresh cadence: BL-039 andock.
+## Dependency lock (uv)
+`pyproject.toml` (direct deps + `requires-python=">=3.14,<3.15"` + `[tool.uv] required-version==0.11.28`, `package=false`) + `uv.lock` (universal — plain `uv lock`, carries linux-aarch64 cp314 wheels) + `.python-version=3.14.6` (exact pin). On-device install = `uv sync --locked --no-build` (BL-111). Regeneration: edit `pyproject.toml` → `uv lock` → validate via the agent tests → commit. Lesson retained: the lock is authoritative precisely because a live `pip freeze` once carried 51 phantom packages / ~4.7G torch-CUDA contamination. Refresh cadence: BL-039 andock.
 
-## Device state (spark-509a, 2026-07-11)
-Unit `gepetto-device-agent.service` (enabled/active), agent 1.0.1 @ bundle 2026.07.11.5. Layout: `/opt/gepetto/device-agent/{releases,current,previous,config}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
+## Device state (spark-509a, 2026-07-14)
+Unit `gepetto-device-agent.service` (enabled/active), agent 1.0.2 @ bundle 2026.07.14.1, **Python 3.14.6 under uv** (BL-111). Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` (one-line asyncio fallback via `config/agent.env`); `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715 debug-path barred). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.
