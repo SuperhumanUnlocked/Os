@@ -12,9 +12,10 @@
 # Status: "Active"
 # Summary: >
 #   Measurement instrument for the BL-114 server A/B: launches ONE ASGI app under
-#   a chosen server (uvicorn|granian) with forced-constant config, drives 3 routes
-#   at c1/2/4/8, records p50/p95/error-rate/CPU/RSS. Server is the only variable.
-# Version: "1.0.0"
+#   a chosen server (uvicorn|granian) with forced-constant config, drives a route
+#   suite (fileservice|instrument) at c1/4/8/16, records p50/p95/err/CPU/RSS.
+#   Server and --loop are the only intended variables.
+# Version: "1.1.0"
 # Visibility: "Visible"
 # ---
 """Server-agnostic latency/throughput bench for BL-114.
@@ -50,6 +51,7 @@ except ImportError:  # pragma: no cover - environment probe
     _HAVE_PSUTIL = False
 
 DEFAULT_APP = "Gepetto.EC.file_service.adapters.http_adapter:app"
+INSTRUMENT_APP = "scripts._bench_app:app"
 
 
 def _repo_root() -> Path:
@@ -60,12 +62,20 @@ def _repo_root() -> Path:
     return root
 
 
-def _routes(client_id: str) -> list[dict]:
-    # IST-verified against file_service's live app (AP-3a):
-    #   health  -> no auth, tiny JSON, light governance.db read
-    #   small   -> no auth, no DB, pure ASGI serialization (FastAPI openapi)
-    #   sqlite  -> access.db `sessions` read; governance-gated, needs an
-    #              ip-allowlisted + governance_authorized client header.
+def _routes(suite: str, client_id: str) -> list[dict]:
+    # instrument = server-neutral control app (scripts/_bench_app.py):
+    #   health -> readiness; sleep -> 50ms await (loop/concurrency regime);
+    #   big    -> ~256KB (serialization regime).
+    if suite == "instrument":
+        return [
+            {"name": "health", "path": "/health", "headers": {}},
+            {"name": "sleep", "path": "/sleep", "headers": {}},
+            {"name": "big", "path": "/big", "headers": {}},
+        ]
+    # fileservice = real S1 app (IST-verified AP-3a):
+    #   health -> light governance.db read; small_json -> openapi serialization;
+    #   sqlite -> access.db `sessions` read, governance-gated (needs an
+    #             ip-allowlisted + governance_authorized client header).
     ops_hdr = {"X-Access-Client-Id": client_id}
     return [
         {"name": "health", "path": "/health", "headers": {}},
@@ -319,7 +329,7 @@ def _run_cell(base: str, route: dict, concurrency: int, requests: int,
 
 def run_bench(args) -> dict:
     root = _repo_root()
-    routes = _routes(args.client_id)
+    routes = _routes(args.suite, args.client_id)
     concurrencies = [int(c) for c in args.concurrencies.split(",") if c.strip()]
     base = f"http://{args.host}:{args.port}"
     cells: list[dict] = []
@@ -333,7 +343,11 @@ def run_bench(args) -> dict:
                     _tree_kill(proc)
                     raise SystemExit(
                         f"server not ready for {route['name']}@c{conc}: {' '.join(argv)}")
-                cell = _run_cell(base, route, conc, args.requests, args.runs,
+                # /sleep must sustain C concurrent waiters across the window; a
+                # fixed small count would finish before C are ever in-flight
+                # through the 50ms wait, so scale requests with concurrency.
+                req = max(args.requests, conc * 20) if route["path"] == "/sleep" else args.requests
+                cell = _run_cell(base, route, conc, req, args.runs,
                                  args.warmup, args.timeout, proc.pid)
             finally:
                 _tree_kill(proc)
@@ -352,7 +366,7 @@ def run_bench(args) -> dict:
                     f"teardown — aborting (leaked worker).")
     return {
         "server": args.server, "app": args.app, "loop": args.loop,
-        "host": args.host, "port": args.port,
+        "suite": args.suite, "host": args.host, "port": args.port,
         "requests_per_cell": args.requests, "runs_per_cell": args.runs,
         "psutil": _HAVE_PSUTIL, "cells": cells,
     }
@@ -381,8 +395,10 @@ def main(argv=None) -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--loop", default="asyncio")
+    ap.add_argument("--suite", choices=["fileservice", "instrument"],
+                    default="fileservice", help="route set to drive")
     ap.add_argument("--runs", type=int, default=5)
-    ap.add_argument("--concurrencies", default="1,2,4,8")
+    ap.add_argument("--concurrencies", default="1,4,8,16")
     ap.add_argument("--requests", type=int, default=200, help="requests per cell")
     ap.add_argument("--warmup", type=int, default=20, help="discarded warm-up requests")
     ap.add_argument("--timeout", type=float, default=10.0, help="per-request timeout (s)")
@@ -392,8 +408,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out", default=None, help="write JSON result to this path")
     args = ap.parse_args(argv)
 
+    # instrument suite targets the control app unless the operator overrode --app.
+    if args.suite == "instrument" and args.app == DEFAULT_APP:
+        args.app = INSTRUMENT_APP
+
     print(f"[bench] server={args.server} app={args.app} loop={args.loop} "
-          f"runs={args.runs} req/cell={args.requests} psutil={_HAVE_PSUTIL}")
+          f"suite={args.suite} runs={args.runs} req/cell={args.requests} "
+          f"psutil={_HAVE_PSUTIL}")
     result = run_bench(args)
     _print_table(result)
     if args.out:
