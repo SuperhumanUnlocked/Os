@@ -1,8 +1,30 @@
-# BL-114 — Granian Server Adoption (migration, reversible on visible disadvantage) — Concept
+# BL-114 — Granian Server Adoption — Concept  [OUTCOME: NOT ADOPTED — pilot measured, benefit not justified 2026-07-14]
 
-**Version:** v0.6 · **Date:** 2026-07-14 · Triangle rounds 1+2 integrated. **Execution progress:** AP-0/1/2/3a/3b DONE + **AP-4 pilot DONE & CONFIRMED** (S1 on granian; cwd trap fixed via AP-4x/4y/4z; 4 live-smokes green incl. internal vLLM/Spark worker path + external MCP path). Next: AP-5 pilot A/B. Operator-set thresholds (§3) carry Triangle defaults.
+**Version:** v1.0 (CLOSED) · **Date:** 2026-07-14 · **Status: WITHDRAWN after pilot.** S1 pilot ran end-to-end on granian (all live-smokes green), AP-5 A/B measured on Windows/file_service, and the operator decided to revert S1 to uvicorn and NOT proceed fleet-wide. Rationale below (§0-Outcome). The reusable artifacts (canonical-cwd launcher fix, server-agnostic bench + compat-smoke instruments) are kept on master; only the granian server swap is reverted.
 
-> Lifecycle Step-3 concept. Triangle-APPROVED (rounds 1+2) + persisted 2026-07-14. §9 handoff is the cold-start contract.
+## 0. OUTCOME — why BL-114 was withdrawn (read this first)
+
+**Decision:** revert S1 to uvicorn; keep the AP-4z launcher cwd fix + the bench/smoke instruments; do NOT migrate the fleet or the Spark. Archive to `workspace/Finished/`.
+
+**What the pilot proved (all positive):** granian 2.7.9 carries S1's real server layer — 13/13 compat assertions, the full internal governance chain (vLLM/Spark→M²→S5→S1 READ-approval), and the external MCP path (Claude Desktop→S1) all green. The #216 middleware risk did NOT bite. So granian is *technically viable* for this stack. It was not a functional failure.
+
+**Why it was still withdrawn — AP-5 A/B (Windows/file_service, 3 configs × 4 routes × c1/4/8/16, 5 runs/cell median, err=0.000 everywhere):**
+- **Latency: a wash.** On the real gated SQLite route (`/ops/sessions/list`) p95 uvicorn vs granian-asyncio: c1 6.3/7.5 · c4 20.3/23.8 · c8 31.3/33.6 · c16 109/101. Granian slightly worse at low c, slightly better at c16 — direction flips, differences ~1-3 ms. Formal regression zone (§3: >10% AND >1ms in ≥3/4 levels) NOT breached, but no advantage either.
+- **Loop is irrelevant at this concurrency.** The 50 ms `/sleep` route is near-identical across uvicorn / granian-asyncio / granian-winloop (~60 ms p50, ~68-87 ms p95 for all). asyncio vs winloop shows no material separation at c≤16 → **winloop rejected on Windows** (measured, not assumed). winloop also silently flips `--loop auto` fleet-wide if installed — a cost with no benefit here.
+- **HTTP-layer edge not visible at this profile.** The 256 KB `/big` route is equal to c8 and slightly worse for granian at c16 — granian's Rust-transfer strength needs c64+ / larger streams, which this deployment does not run.
+- **RSS: +~40 MB per service, constant** (uvicorn ~42-68 MB vs granian ~80-106 MB across all cells). Stable under load (no leak), but **over the operator-set ≤32 MB tolerance (§3)** — the one measured disadvantage.
+
+**Net:** on the real Windows profile (c≤16, small payloads, DB-bound routes) granian is performance-neutral and costs ~40 MB/service. The BL's justification was strategic substrate for a future local-inference stack, not a measured bottleneck; with no measured benefit and an over-budget RSS price, the operator judged the strategic bet not firm enough to pay that cost now. A successful pilot: it bought the answer cheaply before a fleet migration.
+
+**Scope of the measurement (do not over-read):** Windows/file_service only. The **Spark (aarch64, uvloop)** was never migrated or measured — its loop lever (uvloop) is real and untested, so a future Spark-specific evaluation could land differently.
+
+**Reactivation triggers (if BL-114 is ever reopened):** the local-inference stack starts serving (a) large/streaming payloads or (b) genuine c64+ concurrency where the Rust HTTP layer / loop separate; or (c) a Spark-side A/B shows uvloop+granian materially beating uvicorn on aarch64. The bench + compat-smoke instruments (kept on master) make a re-run cheap.
+
+**Reusable outputs kept on master:** `Start_Gepetto_Workbench.ps1` canonical cwd = `D:\Lab` (D-114-CWD, Triangle-ruled, independent of granian); `scripts/bench_granian.py` + `scripts/_bench_app.py` (server-agnostic A/B harness); `scripts/smoke_granian_compat.py` (server-agnostic server-layer smoke); psutil dev-dep. Reverted: S1 `http_adapter.py` back to `uvicorn.run`; `granian` removed from deps.
+
+---
+
+**Version (historical):** v0.6 · Triangle rounds 1+2 integrated. Pilot AP-0..4 executed; AP-5 measured; withdrawn at AP-5 decision. Original concept preserved below for the governance record.
 
 ## Premises (read first)
 - **AI-for-AI**, precise + actionable. Implementer = Claude Code via Work Orders (§10); chat = PM/reviewer.
