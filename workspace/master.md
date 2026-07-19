@@ -160,9 +160,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** none (BL-115 closed). Next: BL-112 (ruff adoption) to finish the toolchain sweep, or pull a big theme.
-**Sequence (toolchain sweep, do BEFORE the next big themes):** ~~BL-109 (uv + pyproject migration)~~ DONE → ~~BL-110 (dependency floors hardened under uv)~~ DONE → ~~BL-111 (Spark/World-2 interpreter 3.12.3→3.14.6 + full uv migration — World-1 already 3.14.6/green, so Spark-side only)~~ DONE → BL-112 (ruff adoption). Rationale: uv is the tool the later steps are done WITH; refresh then bump on a deterministic, instantly-revertable base. BL-111/112 READY (decisions closed by the dissolved BL-081 research: reports Perplexity/Gemini/Grok + operator D1–D5). Sweep prepares BL-085 (Bootstrapper designs against the uv world) + BL-036 (deterministic cross-device installs).
-**Next (after the sweep):** BL-085 (Bootstrapper), BL-084 (move/rename), BL-106 (Client & Agent Registration).
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** (umbrella). Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (Triangle-approved + operator-activated 2026-07-19). Current step: **W0** (W0-A Live Inventory, Executor read-only + W0-B Role Synthesis, chat).
+**Sequence:** BL-052 program per framework: W0 → (W1‖W2‖W3 research) → W4/W5 → W6/W7 → W8 → W9 → W10 → W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112 (ruff, toolchain-sweep rest), BL-085, BL-084, BL-106, BL-036.
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
 ### Last Completed (3)

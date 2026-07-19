@@ -120,7 +120,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-07-12 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
-| BL-052 | Phase 4.1.1 Reactivation: Profile + Runtime Refresh | CROSS | — | OPS | CROSS | L | IDEA | 2026-04-29 |
+| BL-052 | Local Model Assessment & Runtime Renewal Program (umbrella, ACTIVE) | CROSS | — | OPS | CROSS | XL | ACTIVE | 2026-07-19 |
 | BL-078 | Governed multi-prompt set + per-channel resolution/delivery (MK/M2 → S2/S5) | MK+M2 | — | NEW | CROSS | L | IDEA | 2026-06-25 |
 | BL-106 | Client & Agent Registration (device model, client↔agent link, agents registry) | CROSS | — | NEW | ARCH | L | IDEA | 2026-07-11 |
 | BL-113 | Gepetto as containerized stack (full-system Docker/Compose operating model) | INFRA | — | RESEARCH | ARCH | XL | IDEA | 2026-07-13 |
@@ -290,7 +290,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-29
 
-- **Strategic coupling (decided 2026-04-29):** BL-050 and BL-052 (Phase 4.1.1 Reactivation) are **executed as a coupled pair** at sequence position #6. The Generator is built and immediately deployed as the productive tool for the Profile + Runtime Refresh use case. This avoids two failure modes: (a) building the Generator on hypotheses without a real use case, then waiting weeks for first productive use, and (b) running 4.1.1 with three manual layers (per Slice-2-Übergangsklausel) and then having no productive trigger left to test the Generator on. The coupling makes the Generator's Round-trip-Verifikation a real Live-Smoke and gives 4.1.1 the tooling it would otherwise force into manual mode. BL-052 acts as fallback if the Generator design proves blocked: 4.1.1 can always retreat to the manual three-layer mode under the Slice-2-Übergangsklausel.
+- **SUPERSEDED (2026-07-19):** BL-050 execution is now **W6 (Generator Slice)** of the BL-052 program — minimal slice built after the W5 parameter contract, used productively in the W8 campaign, hardened by campaign findings. SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (§4 W6, I7). The coupling paragraph below is kept as historical record only.
+- **Strategic coupling (decided 2026-04-29, HISTORICAL):** BL-050 and BL-052 (Phase 4.1.1 Reactivation) are **executed as a coupled pair** at sequence position #6. The Generator is built and immediately deployed as the productive tool for the Profile + Runtime Refresh use case. This avoids two failure modes: (a) building the Generator on hypotheses without a real use case, then waiting weeks for first productive use, and (b) running 4.1.1 with three manual layers (per Slice-2-Übergangsklausel) and then having no productive trigger left to test the Generator on. The coupling makes the Generator's Round-trip-Verifikation a real Live-Smoke and gives 4.1.1 the tooling it would otherwise force into manual mode. BL-052 acts as fallback if the Generator design proves blocked: 4.1.1 can always retreat to the manual three-layer mode under the Slice-2-Übergangsklausel.
 - **Trigger:** Originally Charter §11 Slice 3, deferred during BL-046 Slice 2 planning (2026-04-26) to reduce Slice-2 complexity. Additional trigger: when profile count > ~50 OR Multi-Device (ProArt productive) OR drift incidents between Script/Spec and DB-Row become recurring. **Scope expanded 2026-04-27** to include Spec-YAML generation — see Charter v0.7.6 KR-14 transitional clause.
 - **Vision:** Strategy-Pattern-Generator per Runtime (vLLM, TensorRT, SGLang). Reads a `runtime_instances` row from `EC/registry.db`, produces **two outputs in a single pass**: (1) a runnable shell script on the target device, (2) a Spark-Agent spec-YAML for the resolver. Idempotent. Hand-edit detection (warns or overwrites — TBD).
 - **Why two outputs in one generator:** Both are derived artifacts from the same DB row, both consume the same runtime-specific configuration (`cli_flags`, `quirks`, KV-cache fields, context bounds). Splitting into two generators would duplicate the runtime-strategy dispatch and the DB-read path. Single Profile-Generator with two output emitters per runtime keeps the responsibility unified.
@@ -328,38 +329,19 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 ---
 
 <!-- #BL-052 -->
-### BL-052 — Phase 4.1.1 Reactivation: Profile + Runtime Refresh
+### BL-052 — Local Model Assessment and Runtime Renewal Program
 
-**Type:** `OPS` | **Maturity:** `IDEA` | **Last verified:** 2026-04-29
+**Type:** `OPS` | **Maturity:** `ACTIVE` | **Last verified:** 2026-07-19
 
-- **Stub note (2026-04-29):** This is a stub entry. The detailed scope is intentionally deferred to the moment when BL-052 becomes current (after BL-051 close-out). The stub records the strategic intent, the coupling with BL-050, and the historical link to the unfinished Phase 4.1.1 work, so that none of this context is reconstructed from memory at execution time.
-- **Vision:** End-to-end refresh of LLM models, runtime profiles, and container images on the Spark deployment, using the BL-050 Profile-Generator as the productive tool. First real exercise of the BL-046 DB-truth + BL-051 UI-consumer-DTO + BL-050 Generator chain in a single use case.
-- **Genesis:** Phase 4.1.1 ("LLM Assessment Center, erster Epoptis-Bewohner") was the originally-scheduled next phase before BL-032 broke out and pulled focus into the data architecture rebuild (BL-046). The Phase 4.1.1 documents (`WP_4.1.1_Assessment_Center.md`, `WP_4.1_Second_Node.md`) remain in the active workspace and are the starting reference for the reactivation scope.
-- **Coupling with BL-050:** Per the strategic sequence decision of 2026-04-29, BL-050 (Profile Generator) and BL-052 (4.1.1 Reactivation) are executed as a coupled pair at sequence position #6. BL-050 builds the Generator; BL-052 deploys it productively for the first time. Without this coupling, either BL-050 ends up built on hypothesis (no productive use case for weeks) or BL-052 ends up executed manually (defeating the purpose of having a Generator). The coupling is the synthesis. See BL-050 Detail Card → "Strategic coupling".
-- **Anticipated scope (placeholder, not authoritative):**
-  - Update model handles to current NVFP4 conventions (resolves residual FP4→NVFP4 references that BL-047 explicitly did NOT clean up).
-  - Refresh container images per Section 4 of master.md (vLLM, TRT, SGLang) to current pinned versions.
-  - Re-import affected `runtime_instances` rows via Generator round-trip.
-  - Verify all currently-deployed profiles produce green smoke.
-  - Discover and document any DB-structure weaknesses that only surface under real refresh load (this is the operator-stated value-driver for the reactivation: stress-test of the BL-046 backend in actual use).
-  - Catch-up on any FP4→NVFP4 stale references in tests/docstrings exposed by the refresh.
-  - **Hardcoded Spark IP in `Epoptis/assessment/config.py:35`** (`"host": "192.168.50.151"`) — a real machine-IP hardcode surfaced by BL-062 AP-3.5d (which scrubbed the runtime-config sites but left this one, owned here). Already flagged in `WP_4.1.1_Assessment_Center.md:27` for a full rewrite ("Komplett neu: Device-Config-Profil"). Resolve as part of the reactivation rewrite, not a mechanical scrub — the Assessment Center config gets rebuilt, so the IP should move to the same runtime.local.json/ENV channel AP-3.5d established, not just get placeholdered.
-- **Why IDEA:**
-  - Detailed scope deliberately deferred until execution time (per stub-style policy agreed 2026-04-29).
-  - Generator behavior (BL-050) not yet known — actual scope will adapt to what the Generator produces or fails to produce.
-  - Phase 4.1.1 documents may need updating to reflect the BL-046 + BL-051 architecture changes; that update is part of BL-052 execution, not pre-work.
-- **Dependencies:**
-  - BL-051 fully merged (UI consumer migration done).
-  - BL-050 implementation ready to deploy (Generator is the productive tool for this BL).
-  - All four catch-up sources merged and stable (BL-047, BL-048, BL-049, any organic Catch-Up BL).
-- **Estimated Aufwand:** L. Comparable to a Slice-level effort. Mostly OPS work (run the Generator, refresh profiles, re-deploy, verify), but with discovery overhead that is hard to estimate up front — this is the first end-to-end productive use of the new architecture.
-- **Not in scope:**
-  - Multi-Device productive (ProArt rollout — separate item).
-  - Adding new LLM models beyond the current refresh set.
-  - Container update automation (BL-039).
-- **Input from BL-053 Phase III (2026-05-13):**
-  - **Epoptis AC (PIII-17):** drei Beschreibungs-Schichten unharmonisiert (Phase-4.1.1-Konzept / Assessment Catalog / Block-Kommentare in `Gepetto/Epoptis/assessment/assessments/`). Mini-Item: `assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` als Modul-Konstante → CLI-Flag oder Device-Profile.
-  - **Spark-Repo (PIII-18):** AP-I-11 ohne Code-Touch geschlossen. `agent/` + `specs/` + `profiles/` = Production. `tools/` (~240k) + `docs/` (~182k) = Sediment-Verdacht. Konkret: 3 parallele Model-Matrix-Docs in `docs/`, FACT_SHEET-Doppel (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), Sprint-Spuren in `tools/` (phase1/phase2-Skripte, parity-Skripte, `benchmark_results_2025-12-08.json`), >1000-LOC-Files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k). Cleanup bundled mit Agent-Restarts im 4.1.1-Vollzug.
+- **Framework (SSOT):** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` — Triangle-approved + operator-activated 2026-07-19. Umbrella program: sequence W0–W11, invariants I1–I8, gates G0–G8. This card is pointer + andock collector only. The 2026-04-29 stub (Phase 4.1.1 Reactivation + BL-050 coupled-pair model) is superseded — fresh planning, live IST only. BL-050 execution = W6 (Generator Slice) inside the program.
+- **Status:** ACTIVE Strategic Sequence (operator ruling 2026-07-19); all other BLs postponed until further notice. Current step: W0 (W0-A Live Inventory + W0-B Role Synthesis).
+- **Andock findings carried into steps:**
+  - **Hardcoded Spark IP `Epoptis/assessment/config.py:35`** (`"host": "192.168.50.151"`, BL-062 AP-3.5d origin; flagged in `WP_4.1.1_Assessment_Center.md:27`) → **W7**: resolve during Assessment Center v1 rebuild via the runtime.local.json/ENV channel, not a mechanical scrub.
+  - **`assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` module constant** (BL-053 PIII-17) → **W7**: CLI flag or device profile.
+  - **Three unharmonized Epoptis description layers** (Phase-4.1.1 concept / Assessment Catalog / block comments in `Gepetto/Epoptis/assessment/assessments/`, PIII-17) → **W0-A** inventory, resolved in **W4/W7**.
+  - **Spark repo sediment** (PIII-18): `agent/` + `specs/` + `profiles/` = production; `tools/` (~240k) + `docs/` (~182k) = sediment suspicion — 3 parallel model-matrix docs, FACT_SHEET double (`Spark/agent/FACT_SHEET.md` vs. `workspace/FACT_SHEET_SparkAgent.md`), sprint traces in `tools/` (phase1/phase2 scripts, parity scripts, `benchmark_results_2025-12-08.json`), >1000-LOC files `tools/benchmark_trtllm.py` (~37k) + `tools/benchmark_vllm.py` (~36k) → **W0-A** drift/sediment inventory; cleanup lands with **W9/W11**.
+  - **FP4→NVFP4 residual references** (BL-047 leftover, tests/docstrings/model handles) → **W9/W11** catch-up.
+  - **DB-structure weaknesses under real refresh load** (operator value-driver from the original stub: stress-test of the BL-046 backend in actual use) → observed throughout **W6–W11**, schema deltas only via I7 (own concept + Triangle).
 
 ---
 
