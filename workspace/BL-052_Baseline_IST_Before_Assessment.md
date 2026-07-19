@@ -25,7 +25,9 @@
 | Framework | Triangle-approved + activated 2026-07-19; BL-052 sole Strategic Sequence, all other BLs postponed |
 | W0-A / W0-B | DONE / RATIFIED → **G0 CLOSED** |
 | W1 / W2 | Research consolidated; Shortlist v0 + primary paths drafted |
-| **G1** | **OPEN** (§8) — Gemini recommendation: approve with hard PRP-1 dependency |
+| **G1** | **CLOSED 2026-07-19** — all six decision items resolved (§8) |
+| W3 Methodology | Research consolidated → `BL-052_W3_Assessment_Methodology_Report.md` |
+| **W4 / G2 (measurement semantics)** | **assessment-contract@v1 FROZEN 2026-07-19** → persisted `Gepetto/Epoptis/assessment/MEASUREMENT_LOGIC.md` (Triangle: 2× ChatGPT rounds + Gemini, all corrections applied). Integration side: `BL-052A Integration Requirements` (chat artifact) → operator special requirements → BL-052A concept |
 | Downloads in flight | ocicek + ThinkingCap Qwen3.6-27B-NVFP4 (both platforms); optional nvidia/Qwen3.5-122B-A10B-NVFP4 (repo existence verified; Gemini recommends pulling). **Process note:** non-destructive artifact acquisition may begin before G1; it implies no shortlist approval. |
 | Next | Pre-probe prerequisites (§6.0) → PRP probes → W3 brief → W4/W5 |
 
