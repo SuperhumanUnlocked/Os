@@ -72,7 +72,7 @@ Program axis = hardware platform (BV-3). Far-goal roles = W4 background lens onl
 
 ## 6. Pre-Contract Runtime Probes (PRP) — renamed per review
 **Status fence:** hypothesis-driven technical spikes, NOT part of the versioned Assessment Contract, NOT comparable with campaign results, NOT portfolio evidence; input for W4/W5 only; each probe still records a full probe manifest + raw data (I8).
-**§6.0 Prerequisites (before PRP-1):** (a) identify + resolve the port-11000 uvicorn (kill/document — it can distort every measurement); (b) determine the effective cache path + model-revision resolution per runtime/container (mount → HF_HOME → snapshot), so manifests cannot claim model A while the container loads another local revision.
+**§6.0 Prerequisites (before PRP-1):** (a) ~~identify port-11000 uvicorn~~ **RESOLVED 2026-07-19: NVIDIA DGX Dashboard Service** (`/opt/nvidia/dgx-dashboard-service/dashboard-service -port 11000`, own system user, systemd-managed, localhost-only, negligible load — factory service, stays running, no measurement risk); (b) determine the effective cache path + model-revision resolution per runtime/container (mount → HF_HOME → snapshot), so manifests cannot claim model A while the container loads another local revision.
 **PRP-1** backend A/B marlin vs flashinfer_b12x (Spark, one hybrid NVFP4; correctness/NaN + tok/s + RSS) — **campaign gate for NVFP4 models**. **PRP-2** TRT rc21 FC (`tool_calls` populated?) — high priority. **PRP-3** Gemma-4 stock container + 8k prefill. **PRP-4** hybrid-Mamba allocation on ProArt/WSL2. **PRP-5** per-model parser sanity (log ACTIVE parser/backend, not requested). **PRP-6** startup time per profile (timeout budgets).
 
 ## 7. Standing risk/ops notes
@@ -81,10 +81,10 @@ UMA freeze = worst failure mode → conservative pre-alloc is a hard profile rul
 ## 8. G1 decision package (operator)
 1. Approve Shortlist v0 (§4) — with hard PRP-1 dependency for NVFP4 campaign start.
 2. Confirm primary paths + PRP list + §6.0 prerequisites.
-3. Llama-4-Scout license check: owner + timing.
-4. Qwen3.5-122B-A10B download yes/no (~75 GB; Gemini: yes).
-5. FP4-duplicate exemption from deletion ruling: yes/no (default no).
-6. Port-11000 resolution: operator or Spark-CC WO.
+3. ~~Llama-4-Scout license check~~ **RESOLVED 2026-07-19:** operator domiciled + operating outside the EU → Llama-4 EU-restriction clause not applicable by its terms; Scout stays P1 (note recorded, no further action).
+4. ~~Qwen3.5-122B-A10B download~~ **RESOLVED:** downloaded (operator, 2026-07-19) → P2 candidate, joins L0/L1 round.
+5. ~~FP4-duplicate exemption~~ **RESOLVED 2026-07-19 (operator):** no immediate deletions. Three double-bound pairs (Llama-3.3-70B, Phi-4-r+, Qwen3-32B: FP4 name → TRT profile, NVFP4 name → vLLM profile, identical revisions) → repoint-then-delete in the legacy slice. Scout: nvidia-NVFP4 (rev be≠) is a DIFFERENT artifact from RedHatAI-NVFP4 (ModelOpt vs. LLM-Compressor pipeline) → **I4 publisher-A/B in the campaign** (winner stays, loser retires via W9/W11); nvidia-FP4 name stays bound to the TRT rc2 profile until legacy slice. Naming background: NVIDIA FP4→NVFP4 rebrand (BL-047 residue) — confirm via quant_config compare in legacy slice (10-sec check).
+6. ~~Port-11000 resolution~~ **RESOLVED 2026-07-19:** NVIDIA DGX Dashboard Service (factory, localhost-only, stays running) — see §6.0.
 
 ## 9. Next steps
 §6.0 prerequisites → PRP probes → W3 brief (methodology) → W4 (Assessment Delta + Contract; BV-2 boundary inversion = primary delta) + W5 (three-state reconstruction → canonical central LLM DB per operator directive) → W6/W7 → campaign.
