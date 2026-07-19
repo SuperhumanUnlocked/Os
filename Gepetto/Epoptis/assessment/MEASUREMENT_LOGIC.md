@@ -1,7 +1,7 @@
 # Epoptis Assessment Measurement Logic (assessment-contract v1)
 
-**Version:** v1.0 — **FROZEN as `assessment-contract@v1`** (G2 measurement semantics, operator approval 2026-07-19; Triangle: ChatGPT APPROVE-after-corrections applied, Gemini APPROVE)
-**Nature:** Standard Epoptis document. Defines the MEASUREMENT LOGIC only: what is measured, how it is scored, what a result means. Contains NO implementation or Gepetto-integration decisions — those live in the BL-052A Integration Requirements / concept. Operator special requirements attach to the integration side; any requirement touching measurement semantics ⇒ contract v2 per rule J2.
+**Version:** v1.1 — **FROZEN as `assessment-contract@v1`** (G2 2026-07-19; Triangle: 2× ChatGPT + Gemini). v1.1 amendment 2026-07-19 (operator): ownership nouns neutralized — the Assessment Center is an **E³ resident** (candidate qualification), Epoptis's charter = operational observation of production/legacy. Measurement semantics unchanged (see J4); physical relocation of this document to the E³ tree happens with BL-052A Stage 1.
+**Nature:** Normative document of the Assessment Center. Defines the MEASUREMENT LOGIC only: what is measured, how it is scored, what a result means. Contains NO implementation, placement, or ownership decisions — those live in the BL-052A Integration Requirements / concept.
 **Rule IDs stable for reference/audit.**
 
 ---
@@ -23,7 +23,7 @@
 | ID | Rule |
 |---|---|
 | B1 | **Calibration Cycle** may change: runtime flags, memory fraction, context cap, KV dtype, batching, parser, structured-output backend, sampling, spec-decode, compat options. Uses ONLY Boot + Calibration Set. Never sees Evaluation/Holdout. |
-| B2 | Calibration output: frozen assessment profile + profile hash + parameter-rationale reference. Calibration evidence (runs, sweeps, traces, measurements) is Epoptis-owned. |
+| B2 | Calibration output: frozen assessment profile + profile hash + parameter-rationale reference. Calibration evidence (runs, sweeps, traces, measurements) stays in the **assessment evidence store** (owner: Integration doc), never in the production DB. |
 | B3 | **Qualification Cycle:** runtime profile, system prompt, tool schema, task versions, sampling params immutable. Failures diagnosed, never repaired in-campaign. Any change ⇒ new profile/campaign ID + restart of affected layers. |
 
 ## C — Run Validity (axis 1) vs. Assessment Outcome (axis 2)
@@ -93,7 +93,7 @@
 |---|---|
 | H1 | No composite score. Per subject: contract · capability · reliability · efficiency · context curves · language · failure distribution · known limits · evidence completeness. Comparison: hard gates, side-by-side vectors, Pareto per platform, operator priorities at W10. |
 | H2 | Manifest per run (emission mechanics: Integration doc). Minimum fields: expanded subject_id · device state at start · request params (regime+values, ctx limits, guided mode) · task_id@version + partition + origin class + suite version + pack · layer · run_spec_id + run_event_id + attempt + seed · timestamps (queue/start/first-token/end) · confirmed active backend+parser · run_validity + invalid_reason · assessment_outcome + failure_class/indeterminate_reason · measured metrics · `judged_*` separate · evidence refs · harness commit + assessment-code version · qualification_id where applicable. |
-| H3 | The central LLM DB / Registry stores ONLY: selected structured profile, profile hash, model/runtime identity, stable references to Epoptis evidence, and the operator decision record. Run manifests, traces, measurements, campaign summaries, and assessment results remain exclusively Epoptis-owned. |
+| H3 | The central LLM DB / Registry stores ONLY: selected structured profile, profile hash, model/runtime identity, stable references to assessment evidence, and the operator decision record. Run manifests, traces, measurements, campaign summaries, and assessment results remain exclusively in the assessment evidence store (owner: Integration doc). |
 
 ## J — Freeze & Versioning
 
@@ -102,3 +102,4 @@
 | J1 | **Frozen 2026-07-19** by operator approval as `assessment-contract@v1`; operator special requirements attach to the integration side (BL-052A). Task instances are authored under this contract. |
 | J2 | PRP outcomes may adjust subject flags/backends, never this contract. Contract change ⇒ v2; results never mixed. |
 | J3 | v1 scope: identities incl. qualification_id · spec/event split · immutable manifests · two-axis validity gate · calibration/qualification separation · L0+L1 hard gates · private Core Evaluation Set · state-transition tool validators · C1+C2 code execution · dual context curves · DE+EN tasks · adaptive repetition · runtime-native perf wrappers · typed outcome semantics · qualification_status lifecycle · vector summaries · complete evidence bundles. Deferred: large public catalogs · permanent multi-judge panels · automated rotation · metrics warehouse · auto-recommendations · auto-parameter-optimization · auto-promotion · full SWE-bench · composite leaderboards. |
+| J4 | **Change note v1.0→v1.1 (2026-07-19):** ownership nouns "Epoptis-owned" removed from B2/H3 and header — boundary leak of integration content into the measurement doc, surfaced by the operator's E³ placement decision. Zero measurement-semantic change; therefore v1.1, not v2. Triangle notified via BL-052A concept review. |
