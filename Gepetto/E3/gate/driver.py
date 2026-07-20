@@ -6,6 +6,7 @@ a typed result; exceptions are reserved for defects.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +30,78 @@ DEFAULT_PROBE_PAYLOAD = {
     "temperature": 0.0,
     "stream": False,
 }
+
+# Versioned FC probe specs (PROBE_PLANS.md §W2). A spec is a fixed ordered set of
+# requests; the driver runs each and scores the pair. The probe version rides on
+# the snapshot (sampling_regime_defaults.probe_version), never in driver logic.
+_GET_WEATHER_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string", "description": "City name"}},
+            "required": ["city"],
+        },
+    },
+}
+
+
+def _fc_payload(prompt: str) -> dict:
+    return {
+        "model": "subject",
+        "messages": [{"role": "user", "content": prompt}],
+        "tools": [_GET_WEATHER_TOOL],
+        "tool_choice": "auto",
+        # v2 raised max_tokens 64→512 so reasoning tokens no longer truncate content (finding 22).
+        "max_tokens": 512,
+        "temperature": 0.0,
+        "stream": False,
+    }
+
+
+PROBE_SPECS = {
+    "PROBE-2-v2": {
+        "version": "PROBE-2-v2",
+        "requests": (
+            {"name": "fc-positive", "kind": "positive", "payload": _fc_payload("What is the weather in Berlin right now?")},
+            {"name": "fc-negative", "kind": "negative", "payload": _fc_payload("What is the capital of France?")},
+        ),
+    },
+}
+
+# Finding 29: a pseudo-call is a call-SHAPED payload rendered into content, not the
+# bare function name appearing while the model reasons. Match shape, scope to content.
+_CALL_SHAPE_RE = re.compile(
+    r'<tool_call\b|"name"\s*:\s*"[^"]+"\s*,\s*"arguments"|"arguments"\s*:\s*[\[{]|"function"\s*:\s*\{'
+)
+
+
+def pseudo_call_in_content(content: str) -> bool:
+    return bool(_CALL_SHAPE_RE.search(content or ""))
+
+
+def score_fc_probe(version: str, request: dict, result) -> dict:
+    """FC verdict for one request. Positive expects a structured call; negative a clean decline."""
+    has_tool_call = bool(getattr(result, "tool_calls", ()))
+    content = getattr(result, "content", "") or ""
+    if request["kind"] == "positive":
+        verdict = "PASS" if has_tool_call else "FAIL"
+    else:
+        verdict = "PASS" if (not has_tool_call and content.strip()) else "FAIL"
+    return {
+        "probe_id": f"{version}:{request['name']}",
+        "kind": request["kind"],
+        "carried_by": result.carried_by,
+        "finish_reason": result.finish_reason,
+        "status": result.status,
+        "latency_s": result.latency_s,
+        "tool_calls_present": has_tool_call,
+        "tool_calls_count": len(getattr(result, "tool_calls", ())),
+        "pseudo_call_in_content": pseudo_call_in_content(content),
+        "verdict": verdict,
+    }
 
 
 class DriverError(RuntimeError):
@@ -115,7 +188,7 @@ class GateDriver:
                     prepared, ("DEVICE_PRECONDITION",), "runtime never became ready"
                 )
             if launch.get("probe_url"):
-                probes.append(self._probe(launch["probe_url"]))
+                probes.extend(self._run_probe_plan(launch))
 
         store.update_manifest(
             prepared.bundle_path,
@@ -191,6 +264,16 @@ class GateDriver:
             )
         raise DriverError(f"no bundle found for run_event_id {run_event_id!r}")
 
+    def _run_probe_plan(self, launch: dict) -> list[dict]:
+        """FC pair when the snapshot names a known spec; otherwise the single boot probe."""
+        spec = PROBE_SPECS.get(launch.get("probe_version"))
+        if spec is None:
+            return [self._probe(launch["probe_url"])]
+        return [
+            score_fc_probe(spec["version"], request, self.client.probe(launch["probe_url"], request["payload"]))
+            for request in spec["requests"]
+        ]
+
     def _probe(self, url: str) -> dict:
         result = self.client.probe(url, self.probe_payload)
         return {
@@ -249,6 +332,7 @@ def _launch_block(snapshot: dict, prepared: PreparedRun) -> dict:
         "readiness_budget": prepared.instruction.readiness_budget,
         "readiness_url": snapshot.get("readiness_url", ""),
         "probe_url": snapshot.get("probe_url", ""),
+        "probe_version": (snapshot.get("sampling_regime_defaults") or {}).get("probe_version", ""),
     }
 
 
@@ -259,4 +343,9 @@ def _metrics(readiness, probes: list[dict]) -> dict:
         metrics["readiness_polls"] = readiness.polls
     if probes:
         metrics["probe_latency_s"] = probes[0]["latency_s"]
+    fc_rows = [row for row in probes if "verdict" in row]
+    if fc_rows:
+        # Pair-level FC verdict: PASS only if every request in the plan passed.
+        metrics["fc_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in fc_rows) else "FAIL"
+        metrics["fc_requests"] = len(fc_rows)
     return metrics

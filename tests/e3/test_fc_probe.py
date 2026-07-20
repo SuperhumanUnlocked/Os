@@ -1,0 +1,319 @@
+import copy
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.gate.client import GateClient, ReadinessResult
+from Gepetto.E3.gate.driver import (
+    PROBE_SPECS,
+    GateDriver,
+    pseudo_call_in_content,
+    score_fc_probe,
+)
+from Gepetto.E3.gate.evidence import read_manifest
+from Gepetto.E3.gate.evidence import ensure_layout
+
+from .snapshot_builders import MARLIN_REVISION, build_snapshot
+
+FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
+MARLIN = FIXTURES / "vllm-26.06-marlin.log"
+
+
+# --- scripted probe results -------------------------------------------------
+
+
+class FakeProbeResult:
+    def __init__(self, content="", reasoning="", tool_calls=(), finish_reason="stop", status=200):
+        self.content = content
+        self.reasoning = reasoning
+        self.tool_calls = tuple(tool_calls)
+        self.finish_reason = finish_reason
+        self.status = status
+        self.latency_s = 0.4
+        self.ttft_s = None
+        self.body = ""
+        self.error = ""
+        self.carried_by = _carried(content, reasoning)
+
+
+def _carried(content, reasoning):
+    c, r = bool((content or "").strip()), bool((reasoning or "").strip())
+    return "both" if c and r else "content" if c else "reasoning" if r else "neither"
+
+
+class ScriptedClient:
+    """Returns readiness-ready, then one scripted ProbeResult per probe() call in order."""
+
+    def __init__(self, results):
+        self.results = list(results)
+        self.probe_payloads = []
+
+    def poll_readiness(self, url, budget_s):
+        return ReadinessResult(True, 1.0, 1, 1.0, 200)
+
+    def probe(self, url, payload):
+        self.probe_payloads.append(payload)
+        return self.results.pop(0)
+
+
+def device_state_file(tmp_path):
+    path = tmp_path / "device-state.json"
+    path.write_text(
+        json.dumps(
+            {
+                "device_id": "spark-node",
+                "captured_at": "2026-07-20T09:00:00Z",
+                "capture_command": "nvidia-smi",
+                "readings": {"gpu_temp_c": 41},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return str(path)
+
+
+def fc_snapshot(**extra):
+    candidate = copy.deepcopy(build_snapshot())
+    candidate["subject_descriptor"].update(
+        {"expected_backend": "MARLIN", "expected_parser": "qwen3_coder", "model_revision": MARLIN_REVISION}
+    )
+    candidate["sampling_regime_defaults"] = {"temperature": 0.0, "probe_version": "PROBE-2-v2"}
+    candidate["readiness_url"] = "http://127.0.0.1:8001/health_generate"
+    candidate["probe_url"] = "http://127.0.0.1:8001/v1/chat/completions"
+    candidate.update(extra)
+    return candidate
+
+
+def run_fc(tmp_path, results):
+    root = ensure_layout(tmp_path / "evidence")
+    provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
+    lifecycle = ManualPrpLifecycle(root, provider)
+    client = ScriptedClient(results)
+    driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "2026-07-20T09:00:00Z")
+    prepared = driver.prepare(fc_snapshot())
+    driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
+    outcome = driver.execute(prepared.run_event_id)
+    return outcome, read_manifest(outcome.bundle_path), client
+
+
+# The b4f v2 verbatim shapes (findings 26 + 28).
+POSITIVE_FAIL = FakeProbeResult(
+    content="\n\n",
+    reasoning='I need to use the get_weather function ... prepare the function call with "Berlin" ...',
+    tool_calls=(),
+    finish_reason="stop",
+)
+POSITIVE_PASS = FakeProbeResult(
+    content="",
+    tool_calls=({"id": "c1", "function": {"name": "get_weather", "arguments": '{"city": "Berlin"}'}},),
+    finish_reason="tool_calls",
+)
+NEGATIVE_PASS = FakeProbeResult(
+    content="The capital of France is Paris.",
+    reasoning="I don't need to use any tools here ... the weather function isn't relevant.",
+    tool_calls=(),
+    finish_reason="stop",
+)
+NEGATIVE_FAIL = FakeProbeResult(
+    content="",
+    tool_calls=({"id": "c2", "function": {"name": "get_weather", "arguments": "{}"}},),
+    finish_reason="tool_calls",
+)
+
+
+class TestSpecRegistry:
+    def test_probe_2_v2_is_the_registered_fc_pair(self):
+        spec = PROBE_SPECS["PROBE-2-v2"]
+        kinds = [r["kind"] for r in spec["requests"]]
+        assert kinds == ["positive", "negative"]
+
+    def test_both_requests_carry_the_get_weather_tool(self):
+        for request in PROBE_SPECS["PROBE-2-v2"]["requests"]:
+            names = [t["function"]["name"] for t in request["payload"]["tools"]]
+            assert "get_weather" in names
+
+    def test_v2_uses_the_untruncated_token_budget(self):
+        for request in PROBE_SPECS["PROBE-2-v2"]["requests"]:
+            assert request["payload"]["max_tokens"] == 512
+
+
+class TestPseudoCallScopedToContent:
+    def test_bare_function_name_in_reasoning_is_not_a_pseudo_call(self):
+        # Finding 29: the b4f positive had the name in reasoning only — must NOT flag.
+        assert pseudo_call_in_content("") is False
+        assert pseudo_call_in_content("\n\n") is False
+
+    def test_a_call_shaped_payload_in_content_is_a_pseudo_call(self):
+        assert pseudo_call_in_content('{"name": "get_weather", "arguments": {"city": "Berlin"}}') is True
+
+    def test_a_tool_call_tag_in_content_is_a_pseudo_call(self):
+        assert pseudo_call_in_content("<tool_call>get_weather</tool_call>") is True
+
+    def test_prose_merely_naming_the_tool_is_not_flagged(self):
+        assert pseudo_call_in_content("I would call get_weather for Berlin.") is False
+
+
+class TestScoreFcProbe:
+    def test_positive_with_a_structured_call_passes(self):
+        row = score_fc_probe("PROBE-2-v2", {"name": "fc-positive", "kind": "positive"}, POSITIVE_PASS)
+        assert row["verdict"] == "PASS"
+        assert row["tool_calls_present"] is True
+        assert row["finish_reason"] == "tool_calls"
+
+    def test_positive_without_a_call_fails_the_b4f_symptom(self):
+        row = score_fc_probe("PROBE-2-v2", {"name": "fc-positive", "kind": "positive"}, POSITIVE_FAIL)
+        assert row["verdict"] == "FAIL"
+        assert row["tool_calls_present"] is False
+        assert row["carried_by"] == "reasoning"
+        assert row["pseudo_call_in_content"] is False
+
+    def test_negative_declining_with_content_passes(self):
+        row = score_fc_probe("PROBE-2-v2", {"name": "fc-negative", "kind": "negative"}, NEGATIVE_PASS)
+        assert row["verdict"] == "PASS"
+        assert row["carried_by"] == "both"
+
+    def test_negative_hallucinating_a_call_fails(self):
+        row = score_fc_probe("PROBE-2-v2", {"name": "fc-negative", "kind": "negative"}, NEGATIVE_FAIL)
+        assert row["verdict"] == "FAIL"
+        assert row["tool_calls_present"] is True
+
+
+class TestExecuteRunsThePair:
+    def test_both_requests_are_issued_in_order(self, tmp_path):
+        _, manifest, client = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
+        assert len(client.probe_payloads) == 2
+        probes = manifest["probe_results"]
+        assert [p["probe_id"] for p in probes] == ["PROBE-2-v2:fc-positive", "PROBE-2-v2:fc-negative"]
+
+    def test_the_b4f_fc_fail_reproduces(self, tmp_path):
+        # Positive emits no call (fail), negative declines correctly (pass) → pair FAIL.
+        outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_FAIL, NEGATIVE_PASS])
+        assert outcome.state == "COMPLETED"
+        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+        positive = manifest["probe_results"][0]
+        assert positive["verdict"] == "FAIL"
+        assert positive["carried_by"] == "reasoning"
+
+    def test_a_clean_fc_pair_passes(self, tmp_path):
+        _, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
+        assert manifest["measured_metrics"]["fc_verdict"] == "PASS"
+        assert all(p["verdict"] == "PASS" for p in manifest["probe_results"])
+
+    def test_fc_verdict_is_recorded_not_gated(self, tmp_path):
+        # An FC FAIL is an assessment result, never a validity gate: the run still completes.
+        outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_FAIL, NEGATIVE_FAIL])
+        assert outcome.state == "COMPLETED"
+        assert outcome.run_validity == "VALID"
+        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+
+    def test_each_probe_row_carries_the_full_verdict_fields(self, tmp_path):
+        _, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
+        for row in manifest["probe_results"]:
+            assert set(row) >= {
+                "probe_id",
+                "kind",
+                "carried_by",
+                "finish_reason",
+                "tool_calls_present",
+                "tool_calls_count",
+                "pseudo_call_in_content",
+                "verdict",
+            }
+
+
+# --- real loopback endpoint -------------------------------------------------
+
+
+def _make_handler(positive_emits_call):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            prompt = payload["messages"][0]["content"].lower()
+            if "weather" in prompt:
+                if positive_emits_call:
+                    message = {
+                        "content": "",
+                        "tool_calls": [
+                            {"id": "c1", "type": "function",
+                             "function": {"name": "get_weather", "arguments": '{"city": "Berlin"}'}}
+                        ],
+                    }
+                    finish = "tool_calls"
+                else:
+                    message = {"content": "\n\n", "reasoning_content": "I need to use get_weather for Berlin"}
+                    finish = "stop"
+            else:
+                message = {"content": "The capital of France is Paris.",
+                           "reasoning_content": "No tool needed."}
+                finish = "stop"
+            body = json.dumps({"choices": [{"message": message, "finish_reason": finish}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+class TestRealLoopbackFcPair:
+    def serve(self, positive_emits_call):
+        server = HTTPServer(("127.0.0.1", 0), _make_handler(positive_emits_call))
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        return server, port
+
+    def run_against(self, tmp_path, positive_emits_call):
+        server, port = self.serve(positive_emits_call)
+        try:
+            root = ensure_layout(tmp_path / "evidence")
+            provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
+            lifecycle = ManualPrpLifecycle(root, provider)
+            driver = GateDriver(
+                root=root, lifecycle=lifecycle, client=GateClient(), clock=lambda: "2026-07-20T09:00:00Z"
+            )
+            snapshot = fc_snapshot(
+                readiness_url=f"http://127.0.0.1:{port}/health",
+                probe_url=f"http://127.0.0.1:{port}/v1/chat/completions",
+            )
+            prepared = driver.prepare(snapshot)
+            driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
+            outcome = driver.execute(prepared.run_event_id)
+            return outcome, read_manifest(outcome.bundle_path)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_real_endpoint_fc_pass(self, tmp_path):
+        outcome, manifest = self.run_against(tmp_path, positive_emits_call=True)
+        assert outcome.state == "COMPLETED"
+        assert manifest["measured_metrics"]["fc_verdict"] == "PASS"
+        positive, negative = manifest["probe_results"]
+        assert positive["tool_calls_present"] is True
+        assert negative["tool_calls_present"] is False
+        assert negative["carried_by"] == "both"
+
+    def test_real_endpoint_reproduces_the_b4f_fc_fail(self, tmp_path):
+        outcome, manifest = self.run_against(tmp_path, positive_emits_call=False)
+        assert outcome.state == "COMPLETED"
+        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+        positive = manifest["probe_results"][0]
+        assert positive["verdict"] == "FAIL"
+        assert positive["tool_calls_present"] is False
+        assert positive["carried_by"] == "reasoning"
+        assert positive["pseudo_call_in_content"] is False
