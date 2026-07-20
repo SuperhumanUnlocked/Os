@@ -18,10 +18,11 @@
   Assumes the SSH tunnel to spark-509a is already up.
 
   Overridable via environment (defaults in parens):
-    GATE_REMOTE_HOST  (spark-509a)          scp source host / tunnel alias
-    GATE_REMOTE_DIR   (~/gate-capture/w2)   remote capture directory
+    GATE_REMOTE_HOST  (gepetto@spark-509a)  scp source host / tunnel alias
+    GATE_REMOTE_DIR   (gate-capture/ap2b)   remote capture directory
     GATE_CLI          (uv run --locked python -m Gepetto.E3.gate)
     GATE_SCP          (scp)                 scp executable (shimmed in tests)
+    GATE_TRANSFER_DIR (workspace\transfer\w2)  local landing dir for scp
 #>
 [CmdletBinding()]
 param(
@@ -40,8 +41,8 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot   = Split-Path $PSScriptRoot -Parent
 $TransferDir = if ($env:GATE_TRANSFER_DIR) { $env:GATE_TRANSFER_DIR } else { Join-Path $RepoRoot 'workspace\transfer\w2' }
-$RemoteHost = if ($env:GATE_REMOTE_HOST) { $env:GATE_REMOTE_HOST } else { 'spark-509a' }
-$RemoteDir  = if ($env:GATE_REMOTE_DIR)  { $env:GATE_REMOTE_DIR }  else { '~/gate-capture/w2' }
+$RemoteHost = if ($env:GATE_REMOTE_HOST) { $env:GATE_REMOTE_HOST } else { 'gepetto@spark-509a' }
+$RemoteDir  = if ($env:GATE_REMOTE_DIR)  { $env:GATE_REMOTE_DIR }  else { 'gate-capture/ap2b' }
 $ScpExe     = if ($env:GATE_SCP) { $env:GATE_SCP } else { 'scp' }
 
 function Get-CliInvocation {

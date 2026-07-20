@@ -147,6 +147,38 @@ class TestProbeProgress:
         assert "fc-negative" in probe_lines[1]
 
 
+class TestCliVerdictDisplay:
+    """A3 — execute-prp surfaces fc_verdict + per-probe summary before the RESULT line."""
+
+    def test_execute_prints_fc_verdict_and_per_probe(self, tmp_path, monkeypatch):
+        import io
+
+        import Gepetto.E3.gate.cli as cli
+
+        root = ensure_layout(tmp_path / "evidence")
+        provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())
+        lifecycle = ManualPrpLifecycle(root, provider)
+        client = ScriptedClient([POSITIVE_PASS, NEGATIVE_PASS])
+        driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
+        prepared = driver.prepare(fc_snapshot())
+        driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
+
+        monkeypatch.setattr(cli, "resolve_root", lambda *a, **k: root)
+        out = io.StringIO()
+        code = cli.main(
+            ["execute-prp", prepared.run_event_id],
+            driver_factory=lambda *a, **k: driver,
+            stdout=out,
+        )
+        text = out.getvalue()
+        assert code == 0
+        assert "fc_verdict     PASS" in text
+        assert "PROBE-2-v2:fc-positive" in text
+        assert "carried_by=" in text
+        # RESULT stays the stable last line.
+        assert text.strip().splitlines()[-1].startswith("RESULT COMPLETED")
+
+
 class TestSpecRegistry:
     def test_probe_2_v2_is_the_registered_fc_pair(self):
         spec = PROBE_SPECS["PROBE-2-v2"]

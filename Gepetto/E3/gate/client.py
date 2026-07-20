@@ -14,14 +14,14 @@ import urllib.request
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOSTS
+
 READINESS_FAST_INTERVAL_S = 2.0
 READINESS_SLOW_INTERVAL_S = 10.0
 READINESS_FAST_WINDOW_S = 60.0
 READINESS_REQUEST_TIMEOUT_S = 5.0
 
 PROBE_REQUEST_TIMEOUT_S = 300.0
-
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 CARRIED_BY_CONTENT = "content"
 CARRIED_BY_REASONING = "reasoning"

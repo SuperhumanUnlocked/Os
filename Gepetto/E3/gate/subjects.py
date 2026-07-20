@@ -11,6 +11,7 @@ import re
 from urllib.parse import urlsplit
 
 from Gepetto.E3.gate.identity import sha256_id
+from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOST
 
 SNAPSHOT_SCHEMA_VERSION = 1
 
@@ -88,7 +89,6 @@ TRT_DUAL_IDENTITY_FIELDS = ("container_release", "trtllm_version")
 # never derives them. Absent stays legal — the driver simply skips those steps.
 SNAPSHOT_URL_FIELDS = ("readiness_url", "probe_url")
 
-LOOPBACK_HOST = "127.0.0.1"
 URL_SCHEMES = ("http", "https")
 
 # Allowlist is stricter than a metachar denylist: a procedure ID never needs

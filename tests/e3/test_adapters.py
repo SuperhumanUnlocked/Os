@@ -165,6 +165,53 @@ class TestLifecycleFlow:
             adapter.attach_evidence(prepared, str(MARLIN), str(device_state_file(tmp_path)))
 
 
+class TestAttachAtomicity:
+    """A2 — attach validates everything BEFORE any transition; a failure is retryable."""
+
+    def prepared_run(self, tmp_path):
+        root, adapter = lifecycle(tmp_path)
+        return root, adapter, adapter.prepare(vllm_snapshot())
+
+    def test_missing_init_log_leaves_state_unchanged(self, tmp_path):
+        root, adapter, prepared = self.prepared_run(tmp_path)
+        with pytest.raises(FileNotFoundError):
+            adapter.attach_evidence(prepared, str(tmp_path / "absent.log"), device_state_file(tmp_path))
+        assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
+
+    def test_missing_device_state_leaves_state_unchanged(self, tmp_path):
+        root, adapter, prepared = self.prepared_run(tmp_path)
+        with pytest.raises(FileNotFoundError):
+            adapter.attach_evidence(prepared, str(MARLIN), str(tmp_path / "absent.json"))
+        assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
+
+    def test_malformed_device_state_leaves_state_unchanged(self, tmp_path):
+        from Gepetto.E3.gate.ports.device_state import DeviceStateError
+
+        root, adapter, prepared = self.prepared_run(tmp_path)
+        bad = tmp_path / "bad.json"
+        bad.write_text("{not json", encoding="utf-8")
+        with pytest.raises(DeviceStateError):
+            adapter.attach_evidence(prepared, str(MARLIN), str(bad))
+        assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
+
+    def test_wrong_runtime_log_leaves_state_unchanged(self, tmp_path):
+        from Gepetto.E3.gate.ports.runtime_evidence import IngestError
+
+        root, adapter = lifecycle(tmp_path, family="trtllm")  # trtllm parser, vLLM log
+        prepared = adapter.prepare(vllm_snapshot())
+        with pytest.raises(IngestError):
+            adapter.attach_evidence(prepared, str(MARLIN), device_state_file(tmp_path))
+        assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
+
+    def test_a_second_attach_succeeds_after_a_failed_one(self, tmp_path):
+        root, adapter, prepared = self.prepared_run(tmp_path)
+        with pytest.raises(FileNotFoundError):
+            adapter.attach_evidence(prepared, str(tmp_path / "absent.log"), device_state_file(tmp_path))
+        # The run was never advanced, so a correct retry works.
+        result = adapter.attach_evidence(prepared, str(MARLIN), device_state_file(tmp_path))
+        assert result.run_state == "READY"
+
+
 class TestPrpOnlyGuard:
     def test_qualification_eligible_snapshot_is_rejected(self, tmp_path):
         _, adapter = lifecycle(tmp_path)

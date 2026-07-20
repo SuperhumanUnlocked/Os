@@ -80,6 +80,61 @@ class TestFullLogIngestReachesReady:
         assert "BACKEND_SUBSTITUTION" not in result.invalid_reasons
 
 
+class TestManifestIsPopulated:
+    """A1 — the governance record must CARRY its confirming evidence, not just benefit."""
+
+    def completed_manifest(self, tmp_path):
+        root = store.ensure_layout(tmp_path / "evidence")
+        provider = ManualRuntimeEvidence("trtllm", "docker logs prp-h1", LocalDeviceState())
+        lifecycle = ManualPrpLifecycle(root, provider, clock=lambda: "2026-07-20T15:33:32+00:00")
+        prepared = lifecycle.prepare(copy.deepcopy(load_snapshot()))
+        lifecycle.attach_evidence(prepared, str(H1_LOG), str(H1_DEVICE))
+        result = lifecycle.execute(prepared)
+        return store.read_manifest(result.bundle_path)
+
+    def test_confirmed_backend_parser_is_populated(self, tmp_path):
+        cbp = self.completed_manifest(tmp_path)["confirmed_backend_parser"]
+        assert cbp["backend"] == "PyTorch"
+        assert cbp["parser"] == "LEGITIMATELY_ABSENT"
+        assert cbp["backend_evidence_kind"] == "registration_confirmed"
+        assert cbp["parser_evidence_kind"] == "LEGITIMATELY_ABSENT"
+
+    def test_evidence_refs_carry_the_stored_hashes(self, tmp_path):
+        refs = self.completed_manifest(tmp_path)["evidence_refs"]
+        assert len(refs) == 2
+        for ref in refs:
+            assert ref["path"].startswith("raw/")
+            assert len(ref["sha256"]) == 64
+            assert ref["byte_size"] > 0
+
+    def test_device_state_at_start_is_populated(self, tmp_path):
+        device = self.completed_manifest(tmp_path)["device_state_at_start"]
+        assert device["device_id"]
+        assert device["captured_at"]
+
+    def test_effective_config_diff_has_requested_and_effective(self, tmp_path):
+        diff = self.completed_manifest(tmp_path)["effective_config_diff"]
+        assert diff["requested"]["backend"] == "pytorch"
+        assert diff["effective"]["model_reference"] == "nvidia/Qwen3-32B-FP4"
+        assert diff["effective"]["runtime_version"] == "1.3.0rc21"
+        # PyTorch vs pytorch is case-only, so it is NOT a divergence.
+        assert not any(d["field"] == "backend" for d in diff["divergences"])
+
+    def test_timestamps_are_populated(self, tmp_path):
+        ts = self.completed_manifest(tmp_path)["timestamps"]
+        assert ts["queued_at"]
+        assert ts["started_at"]
+        assert ts["ended_at"]
+
+    def test_no_governance_field_is_left_empty_after_a_completed_cycle(self, tmp_path):
+        manifest = self.completed_manifest(tmp_path)
+        assert manifest["confirmed_backend_parser"]
+        assert manifest["evidence_refs"]
+        assert manifest["device_state_at_start"]
+        assert manifest["effective_config_diff"]["effective"]
+        assert manifest["timestamps"]["ended_at"]
+
+
 class TestRuntimeKeyDerivation:
     def test_rc21_tag_maps_to_the_exemption_key(self):
         assert runtime_key({"runtime_family": "trtllm", "trtllm_version": "1.3.0rc21"}) == "trtllm-rc21"

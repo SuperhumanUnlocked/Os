@@ -13,6 +13,11 @@ RUNTIME_FAMILY_SGLANG = "sglang"
 RUNTIME_FAMILY_TRTLLM = "trtllm"
 RUNTIME_FAMILIES = (RUNTIME_FAMILY_VLLM, RUNTIME_FAMILY_SGLANG, RUNTIME_FAMILY_TRTLLM)
 
+# Single source for loopback identity — S1 only ever measures a locally hosted subject.
+# The canonical address (validation) plus the hostnames a client may dial (runtime).
+LOOPBACK_HOST = "127.0.0.1"
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
 # A stated fact, not a missing value: the runtime provably never emits the line.
 LEGITIMATELY_ABSENT = "LEGITIMATELY_ABSENT"
 

@@ -134,7 +134,28 @@ def _execute(args, driver_factory, root, out) -> int:
         driver.progress = lambda message: print(f"... {message}", file=sys.stderr, flush=True)
     outcome = driver.execute(args.run_event_id)
     _render(outcome, out)
+    _print_assessment(outcome.bundle_path, out)
     return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _print_assessment(bundle_path: str, out) -> None:
+    """A3 — surface the assessment outcome that exists; no more hand-reading the manifest."""
+    try:
+        manifest = store.read_manifest(bundle_path)
+    except (OSError, ValueError):
+        return
+    metrics = manifest.get("measured_metrics") or {}
+    probes = manifest.get("probe_results") or []
+    fc_rows = [p for p in probes if "verdict" in p]
+    if "fc_verdict" in metrics:
+        print(f"fc_verdict     {metrics['fc_verdict']}", file=out)
+    for probe in fc_rows:
+        print(
+            f"  probe        {probe.get('probe_id', '?')} -> {probe.get('verdict')} "
+            f"(carried_by={probe.get('carried_by')}, finish={probe.get('finish_reason')}, "
+            f"tool_calls={probe.get('tool_calls_count', 0)})",
+            file=out,
+        )
 
 
 def _abort(args, driver_factory, root, out) -> int:
@@ -169,7 +190,9 @@ def _verdict(bundle_path: str) -> str:
         return "unreadable"
     validity = manifest.get("run_validity") or manifest.get("run_state", "")
     reasons = manifest.get("invalid_reasons") or []
-    return f"{validity}" + (f" [{','.join(reasons)}]" if reasons else "")
+    fc = (manifest.get("measured_metrics") or {}).get("fc_verdict")
+    suffix = f" [{','.join(reasons)}]" if reasons else (f" fc={fc}" if fc else "")
+    return f"{validity}{suffix}"
 
 
 def _render(outcome, out) -> None:

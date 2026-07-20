@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "tools" / "gate-run.ps1"
 PWSH = shutil.which("pwsh")
 
+# SKIP-CONDITION: whole module skips when pwsh is not on PATH (the script needs it).
 pytestmark = pytest.mark.skipif(PWSH is None, reason="pwsh not available")
 
 UUID = "019f8888-aaaa-7bbb-8ccc-ddddeeeeffff"
@@ -40,6 +41,7 @@ switch ($sub) {
 
 SCP_SHIM = r"""
 param($Src, $Dest)
+Add-Content -Path (Join-Path $Dest 'scp-calls.txt') -Value $Src
 if ($env:GATE_FAIL_STEP -eq 'scp') { [Console]::Error.WriteLine('scp: connection refused'); exit 1 }
 $pattern = ($Src -split ':', 2)[1]
 $name = (Split-Path $pattern -Leaf) -replace '\*', 'trtllm'
@@ -58,7 +60,7 @@ def _shims(tmp_path):
     return cli_cmd, scp_cmd
 
 
-def run(argv, tmp_path, fail_step=""):
+def run(argv, tmp_path, fail_step="", use_default_remote=False):
     cli_cmd, scp_cmd = _shims(tmp_path)
     transfer = tmp_path / "transfer"
     transfer.mkdir(exist_ok=True)
@@ -67,10 +69,15 @@ def run(argv, tmp_path, fail_step=""):
         "GATE_CLI": str(cli_cmd),
         "GATE_SCP": str(scp_cmd),
         "GATE_TRANSFER_DIR": str(transfer),
-        "GATE_REMOTE_HOST": "fake-host",
-        "GATE_REMOTE_DIR": "~/gate-capture/w2",
         "GATE_FAIL_STEP": fail_step,
     }
+    if not use_default_remote:
+        env["GATE_REMOTE_HOST"] = "fake-host"
+        env["GATE_REMOTE_DIR"] = "~/gate-capture/w2"
+    else:
+        # Exercise the script's built-in defaults.
+        env.pop("GATE_REMOTE_HOST", None)
+        env.pop("GATE_REMOTE_DIR", None)
     proc = subprocess.run(
         [PWSH, "-NoProfile", "-File", str(SCRIPT), *argv],
         capture_output=True, text=True, env=env, cwd=str(tmp_path),
@@ -115,6 +122,17 @@ class TestIngestHappyPath:
         proc, transfer = run(["ingest", UUID, "20260720T153332-h1"], tmp_path)
         assert (transfer / "runtime-init-trtllm-20260720T153332-h1.log").is_file()
         assert (transfer / "device-state-20260720T153332-h1.json").is_file()
+
+
+class TestDefaultRemote:
+    def test_scp_uses_the_canonical_host_and_dir_defaults(self, tmp_path):
+        proc, transfer = run(
+            ["ingest", UUID, "20260720T153332-h1"], tmp_path, use_default_remote=True
+        )
+        assert proc.returncode == 0, proc.stderr
+        calls = (transfer / "scp-calls.txt").read_text(encoding="utf-8")
+        assert "gepetto@spark-509a:gate-capture/ap2b/runtime-init-" in calls
+        assert "gepetto@spark-509a:gate-capture/ap2b/device-state-" in calls
 
 
 class TestHardStop:

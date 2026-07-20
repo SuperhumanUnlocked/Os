@@ -97,6 +97,7 @@ class TestSchema:
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
     def test_kv_budget_floor_is_the_historical_constant(self, path):
+        # SKIP-CONDITION: subject set no fraction (b4f, h1) -> no kv_budget block to check.
         parameters = load(path)["evidence_provenance"]["parameters"]
         if "kv_budget" not in parameters:
             pytest.skip("no fraction was set for this subject")
@@ -104,6 +105,7 @@ class TestSchema:
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
     def test_no_ceiling_is_claimed_without_an_evidence_run(self, path):
+        # SKIP-CONDITION: subject set no fraction (b4f, h1) -> no kv_budget block to check.
         parameters = load(path)["evidence_provenance"]["parameters"]
         block = parameters.get("kv_budget")
         if block is None:
@@ -138,6 +140,7 @@ class TestIdentity:
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
     def test_trt_subjects_carry_dual_identity(self, path):
+        # SKIP-CONDITION: non-TRT subject (the 3 vllm/sglang) -> no dual identity to assert.
         descriptor = load(path)["subject_descriptor"]
         if descriptor["runtime_family"] != "trtllm":
             pytest.skip("not a TRT subject")

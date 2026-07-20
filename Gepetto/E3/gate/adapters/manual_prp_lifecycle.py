@@ -6,6 +6,8 @@ exists before the operator is told to launch, so evidence always has a home.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from Gepetto.E3.gate import evidence as store
 from Gepetto.E3.gate.identity import campaign_id, run_event_id, sha256_id
 from Gepetto.E3.gate.manifest import create_manifest, transition
@@ -27,12 +29,16 @@ S1_SAMPLING_REGIME = "canonical"
 ABORTABLE_STATES = ("PLANNED", "AWAITING_MANUAL_LAUNCH", "AWAITING_EVIDENCE", "READY")
 
 
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
 class ManualPrpLifecycle:
     def __init__(self, root, evidence_port, audit_port=None, clock=None):
         self._root = root
         self._evidence = evidence_port
         self._audit = audit_port
-        self._clock = clock or (lambda: "")
+        self._clock = clock or _utc_now
 
     def prepare(self, snapshot: dict) -> PreparedRun:
         validate_snapshot(snapshot)
@@ -98,20 +104,25 @@ class ManualPrpLifecycle:
                 f"evidence may only be attached while awaiting launch, state is {manifest['run_state']}"
             )
 
-        # Ingest BEFORE transitioning: a loud IngestError leaves the run in
-        # AWAITING_MANUAL_LAUNCH, so the operator can fix the input and retry.
-        ingested = self._evidence.ingest(prepared.bundle_path, init_log_path, device_state_path)
-        store.update_manifest(prepared.bundle_path, transition(manifest, "AWAITING_EVIDENCE"))
+        # A2 — validate EVERYTHING before ANY state transition. ingest reads/stores
+        # the files, applies the device-state contract, and runs the parser; on any
+        # failure it raises and the run stays AWAITING_MANUAL_LAUNCH, retryable.
         expectation = manifest["_expected"]
-        verdict = evaluate_run_validity(_evidence_record(ingested, expectation))
+        ingested = self._evidence.ingest(prepared.bundle_path, init_log_path, device_state_path)
+        record = _evidence_record(ingested, expectation)
+        verdict = evaluate_run_validity(record)
 
+        # Only now, with a full verdict in hand, does the run advance.
+        store.update_manifest(prepared.bundle_path, transition(manifest, "AWAITING_EVIDENCE"))
         manifest = store.read_manifest(prepared.bundle_path)
         target = "READY" if verdict["run_validity"] == "VALID" else "INVALID"
+        # A1 — the governance record CARRIES its confirming evidence, not merely benefits.
         updated = {
             **transition(manifest, target),
             "run_validity": verdict["run_validity"],
             "invalid_reasons": verdict["invalid_reasons"],
             "observability_gaps": verdict["observability_gaps"],
+            **_attach_governance_fields(ingested, record, expectation),
         }
         store.update_manifest(prepared.bundle_path, updated)
 
@@ -127,12 +138,25 @@ class ManualPrpLifecycle:
         manifest = store.read_manifest(prepared.bundle_path)
         if manifest["run_state"] != "READY":
             raise LifecycleError(f"execute requires READY, state is {manifest['run_state']}")
-        running = transition(manifest, "RUNNING")
+        started_at = self._clock()
+        running = {
+            **transition(manifest, "RUNNING"),
+            "timestamps": {**manifest.get("timestamps", {}), "started_at": started_at},
+        }
         store.update_manifest(prepared.bundle_path, running)
         # AP-4 chain order: index closes the artifact set BEFORE the manifest
         # claims COMPLETED, so no window exists where the pair is inconsistent.
         store.write_hash_index(prepared.bundle_path)
-        store.update_manifest(prepared.bundle_path, transition(running, "COMPLETED"))
+        current = store.read_manifest(prepared.bundle_path)
+        completed = {
+            **transition(current, "COMPLETED"),
+            "timestamps": {
+                **current.get("timestamps", {}),
+                "first_token_at": current.get("timestamps", {}).get("first_token_at", ""),
+                "ended_at": self._clock(),
+            },
+        }
+        store.update_manifest(prepared.bundle_path, completed)
         final = store.finalize_bundle(self._root, prepared.bundle_path)
         return AttachResult(
             run_state="COMPLETED",
@@ -245,3 +269,62 @@ def _evidence_record(ingested, expectation: dict) -> dict:
         if extraction.model_revision != expectation["model_revision"]:
             record["manifest_mismatch"] = True
     return record
+
+
+def _attach_governance_fields(ingested, record: dict, expectation: dict) -> dict:
+    """The confirming evidence written back at attach (ML H2 manifest minimum)."""
+    extraction = ingested.extraction
+    return {
+        "confirmed_backend_parser": {
+            "backend": record["observed_backend"],
+            "parser": record["observed_parser"],
+            "backend_evidence_kind": record["backend_evidence_kind"],
+            "parser_evidence_kind": record["parser_evidence_kind"],
+        },
+        "evidence_refs": [
+            {"path": ref.relative_path, "sha256": ref.sha256, "byte_size": ref.byte_size}
+            for ref in ingested.files
+        ],
+        "device_state_at_start": dict(ingested.device_state),
+        "effective_config_diff": _effective_config_diff(extraction, expectation),
+    }
+
+
+def _effective_config_diff(extraction, expectation: dict) -> dict:
+    requested = {
+        "backend": expectation["expected_backend"],
+        "parser": expectation["expected_parser"],
+        "model_revision": expectation.get("model_revision"),
+        "runtime_image_digest": expectation.get("runtime_image_digest"),
+    }
+    effective = {
+        "runtime_version": extraction.runtime_version,
+        "container_release": extraction.container_release,
+        "model_reference": extraction.model_reference,
+        "model_revision": extraction.model_revision,
+        "quantization": extraction.quantization,
+        "backend": record_backend(extraction),
+        "attention_backend": extraction.active_attention_backend,
+        "linear_backend": extraction.active_linear_backend,
+        "reasoning_parser": extraction.reasoning_parser,
+        "tool_parser": extraction.tool_parser,
+    }
+    divergences = []
+    if _differs(effective["backend"], requested["backend"]):
+        divergences.append({"field": "backend", "requested": requested["backend"], "effective": effective["backend"]})
+    if _differs(effective["tool_parser"], requested["parser"]):
+        divergences.append({"field": "parser", "requested": requested["parser"], "effective": effective["tool_parser"]})
+    if requested["model_revision"] and effective["model_revision"]:
+        if effective["model_revision"] != requested["model_revision"]:
+            divergences.append(
+                {"field": "model_revision", "requested": requested["model_revision"], "effective": effective["model_revision"]}
+            )
+    return {"requested": requested, "effective": effective, "divergences": divergences}
+
+
+def record_backend(extraction) -> str | None:
+    return extraction.active_moe_backend or extraction.active_execution_backend or extraction.active_attention_backend
+
+
+def _differs(observed, expected) -> bool:
+    return str(observed).casefold() != str(expected).casefold()
