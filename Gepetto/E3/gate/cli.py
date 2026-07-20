@@ -1,1 +1,177 @@
-"""Operator-facing gate commands (concept §3.8)."""
+"""Operator-facing gate commands (concept §3.8).
+
+Five one-shot commands. State lives in the evidence store, so resumability across
+separate invocations is the design, not a daemon.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from Gepetto.E3.gate import evidence as store
+from Gepetto.E3.gate.adapters.file_audit_outbox import FileAuditOutbox
+from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.gate.client import GateClient
+from Gepetto.E3.gate.driver import GateDriver
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_CONFIG = 3
+EXIT_FAILED = 4
+
+RESULT_PREFIX = "RESULT"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="Gepetto.E3.gate", description="S1 measurement gate")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    prepare = subcommands.add_parser("prepare-prp", help="validate a snapshot and open a bundle")
+    prepare.add_argument("snapshot", help="path to the subject snapshot JSON")
+
+    attach = subcommands.add_parser("attach-evidence", help="ingest captured runtime evidence")
+    attach.add_argument("run_event_id")
+    attach.add_argument("init_log", help="path to the captured runtime init log")
+    attach.add_argument("device_state", help="path to the captured device-state JSON")
+
+    execute = subcommands.add_parser("execute-prp", help="poll readiness, probe, finalize")
+    execute.add_argument("run_event_id")
+
+    abort = subcommands.add_parser("abort", help="abort a run before it reaches RUNNING")
+    abort.add_argument("run_event_id")
+    abort.add_argument("--reason", default="operator abort")
+
+    subcommands.add_parser("status", help="list known runs and their state")
+    return parser
+
+
+def build_driver(root: Path, runtime_family: str = "vllm") -> GateDriver:
+    provider = ManualRuntimeEvidence(runtime_family, "operator capture", LocalDeviceState())
+    lifecycle = ManualPrpLifecycle(root, provider)
+    return GateDriver(root=root, lifecycle=lifecycle, client=GateClient(), audit=FileAuditOutbox(root))
+
+
+def resolve_root(config=None, env=None) -> Path:
+    return store.ensure_layout(store.resolve_root(config, env))
+
+
+def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
+    out = stdout or sys.stdout
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        root = resolve_root()
+    except store.EvidenceRootError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+
+    try:
+        if args.command == "prepare-prp":
+            return _prepare(args, driver_factory, root, out)
+        if args.command == "attach-evidence":
+            return _attach(args, driver_factory, root, out)
+        if args.command == "execute-prp":
+            return _execute(args, driver_factory, root, out)
+        if args.command == "abort":
+            return _abort(args, driver_factory, root, out)
+        if args.command == "status":
+            return _status(args, driver_factory, root, out)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    except Exception as exc:  # a defect, not a run outcome
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    parser.error(f"unknown command {args.command!r}")
+    return EXIT_USAGE
+
+
+def _prepare(args, driver_factory, root, out) -> int:
+    snapshot = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+    driver = driver_factory(root, snapshot.get("subject_descriptor", {}).get("runtime_family", "vllm"))
+    prepared = driver.prepare(snapshot)
+    print(f"subject_id     {prepared.subject_id}", file=out)
+    print(f"campaign_id    {prepared.campaign_id}", file=out)
+    print(f"run_event_id   {prepared.run_event_id}", file=out)
+    print(f"bundle         {prepared.bundle_path}", file=out)
+    print("", file=out)
+    print("Run the approved launch procedure, then attach the captured evidence.", file=out)
+    print(f"  launch procedure : {prepared.instruction.launch_reference}", file=out)
+    print(f"  endpoint         : {prepared.instruction.endpoint_reference}", file=out)
+    print(f"  readiness budget : {prepared.instruction.readiness_budget}s", file=out)
+    return _result(out, "AWAITING_MANUAL_LAUNCH", prepared.run_event_id)
+
+
+def _attach(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    outcome = driver.attach(args.run_event_id, args.init_log, args.device_state)
+    _render(outcome, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _execute(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    outcome = driver.execute(args.run_event_id)
+    _render(outcome, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _abort(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    outcome = driver.abort(args.run_event_id, args.reason)
+    _render(outcome, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _status(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    rows = driver.status()
+    if not rows:
+        print("no runs found", file=out)
+        return _result(out, "EMPTY", "-")
+    print(f"{'RUN_EVENT_ID':<38} {'STATE':<10} {'SUBJECT':<18} VERDICT", file=out)
+    for row in rows:
+        subject = Path(row.bundle_path).parts[-3][:16]
+        print(
+            f"{row.run_event_id:<38} {row.classification:<10} {subject:<18} "
+            f"{_verdict(row.bundle_path)}",
+            file=out,
+        )
+    return _result(out, "LISTED", "-")
+
+
+def _verdict(bundle_path: str) -> str:
+    """Scan classification is the bundle's shape; the verdict is what the run decided."""
+    try:
+        manifest = store.read_manifest(bundle_path)
+    except (OSError, ValueError):
+        return "unreadable"
+    validity = manifest.get("run_validity") or manifest.get("run_state", "")
+    reasons = manifest.get("invalid_reasons") or []
+    return f"{validity}" + (f" [{','.join(reasons)}]" if reasons else "")
+
+
+def _render(outcome, out) -> None:
+    print(f"state          {outcome.state}", file=out)
+    print(f"bundle         {outcome.bundle_path}", file=out)
+    if outcome.run_validity:
+        print(f"run_validity   {outcome.run_validity}", file=out)
+    if outcome.invalid_reasons:
+        print(f"invalid        {', '.join(outcome.invalid_reasons)}", file=out)
+    if outcome.observability_gaps:
+        print(f"gaps           {', '.join(outcome.observability_gaps)}", file=out)
+    if outcome.detail:
+        print(f"detail         {outcome.detail}", file=out)
+
+
+def _result(out, state: str, run_event_id: str) -> int:
+    """Exit 0 means the command ran. A recorded INVALID is a completed command."""
+    print(f"{RESULT_PREFIX} {state} {run_event_id}", file=out)
+    return EXIT_OK
