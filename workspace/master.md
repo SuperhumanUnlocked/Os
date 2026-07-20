@@ -125,7 +125,6 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | Repo | Branch Policy | Merge Trigger |
 |------|--------------|---------------|
 | Main (`D:\Lab`) | `feature/*` → `master` | WP complete + tests pass |
-| Spark (`D:\Lab\Spark`) | Direct to `main` (config), `feature/*` (major) | Deploy + verify |
 
 **Branch Rule:** Complex sub-projects MUST open a feature branch. If multiple repos are affected, open a branch in each affected repo.
 
@@ -202,8 +201,6 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 | `D:\Lab\Gepetto\MK\policies\` | Policy configs (worker_policy.yaml, resilience_policy.yaml, worker_instructions.yaml). Client state lives in `Gepetto/MK/governance/data/governance.db` (not `clients.yaml`). |
 | `D:\Lab\Gepetto\config\` | Config Layer (runtime.json, loader.py) |
 | `D:\Lab\Z_Archiv\` | Archived legacy code + old root files (gitignored) |
-| `D:\Lab\Spark\profiles\` | Shell scripts per runtime profile |
-| `D:\Lab\Spark\agent\` | Spark Agent (resolver, specs) |
 
 ### Golden Path: Setup (First Run / New Machine)
 
@@ -402,10 +399,10 @@ Machine-specific values live in `config/runtime.json` + `runtime.local.json` (gi
 
 ### Runtime Configuration
 
-Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Spark/agent/specs/`. Profile details change frequently with container/runtime updates.
+Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Gepetto/EC/device_agents/targets/dgx_spark/specs/`. Profile details change frequently with container/runtime updates.
 
 **Source of Truth for model/runtime data:** S0 Registry DB (`EC/registry/data/registry.db`). Agent Specs generated from Registry.
-**Source of Truth for Spark deployment scripts:** `Spark/profiles/*.sh` (manual)
+**Source of Truth for Spark deployment scripts:** `Gepetto/EC/device_agents/targets/dgx_spark/scripts/*.sh` (deployed to device via the device-agent bundle channel, BL-029)
 **Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)
 **Source of Truth for tool declaration (what LLMs see):** Tool Capability Manifest (`Gepetto/EC/contracts/capability_manifest.py`) — neutral owner of tool name/description/param-schema; MCP + Worker projections read from it, HTTP parity-guarded (BL-090). Distinct from the runtime Capability Store above.
 **Source of Truth for runtime dependencies:** `Gepetto/requirements.txt`
