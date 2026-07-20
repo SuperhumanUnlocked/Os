@@ -6,7 +6,8 @@ import ast
 import re
 
 from Gepetto.E3.gate.ports.runtime_evidence import (
-    PARSER_EVIDENCE_ARGS_ECHO,
+    EVIDENCE_KIND_ARGS_ECHO,
+    EVIDENCE_KIND_REGISTRATION,
     RUNTIME_FAMILY_VLLM,
     ExtractionFailure,
     ExtractionResult,
@@ -103,7 +104,9 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         active_linear_backend=found.get("active_linear_backend"),  # type: ignore[arg-type]
         reasoning_parser=found.get("reasoning_parser"),  # type: ignore[arg-type]
         tool_parser=found.get("tool_parser"),  # type: ignore[arg-type]
-        parser_evidence_kind=PARSER_EVIDENCE_ARGS_ECHO,
+        parser_evidence_kind=EVIDENCE_KIND_ARGS_ECHO,
+        # The Using-line is the runtime naming the backend it actually selected.
+        backend_evidence_kind=EVIDENCE_KIND_REGISTRATION,
         fp4_compat_warning=bool(found.get("fp4_compat_warning", False)),
         line_refs=tuple(refs),
     )

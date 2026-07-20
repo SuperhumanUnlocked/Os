@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 
 from Gepetto.E3.gate.ports.runtime_evidence import (
-    PARSER_EVIDENCE_ARGS_ECHO,
+    EVIDENCE_KIND_ARGS_ECHO,
+    EVIDENCE_KIND_REGISTRATION,
     RUNTIME_FAMILY_SGLANG,
     ExtractionFailure,
     ExtractionResult,
@@ -93,7 +94,9 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         active_linear_backend=found.get("active_linear_backend"),  # type: ignore[arg-type]
         reasoning_parser=found.get("reasoning_parser"),  # type: ignore[arg-type]
         tool_parser=found.get("tool_parser"),  # type: ignore[arg-type]
-        parser_evidence_kind=PARSER_EVIDENCE_ARGS_ECHO,
+        parser_evidence_kind=EVIDENCE_KIND_ARGS_ECHO,
+        # SGLang names the backend it defaulted to, which is an active-selection record.
+        backend_evidence_kind=EVIDENCE_KIND_REGISTRATION,
         line_refs=tuple(refs),
     )
 

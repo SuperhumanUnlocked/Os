@@ -16,15 +16,20 @@ RUNTIME_FAMILIES = (RUNTIME_FAMILY_VLLM, RUNTIME_FAMILY_SGLANG, RUNTIME_FAMILY_T
 # A stated fact, not a missing value: the runtime provably never emits the line.
 LEGITIMATELY_ABSENT = "LEGITIMATELY_ABSENT"
 
-# How strongly the log backs a parser claim. ML C5 wants registration evidence;
-# an args echo is the runtime repeating the request, which is weaker.
-PARSER_EVIDENCE_REGISTRATION = "registration_confirmed"
-PARSER_EVIDENCE_ARGS_ECHO = "requested_args_echo"
-PARSER_EVIDENCE_KINDS = (
-    PARSER_EVIDENCE_REGISTRATION,
-    PARSER_EVIDENCE_ARGS_ECHO,
+# How strongly the log backs a claim, on either the parser or the backend axis.
+# ML C5 wants registration evidence; an args echo is the runtime repeating the
+# request back, which is weaker. One vocabulary, both axes.
+EVIDENCE_KIND_REGISTRATION = "registration_confirmed"
+EVIDENCE_KIND_ARGS_ECHO = "requested_args_echo"
+EVIDENCE_KINDS = (
+    EVIDENCE_KIND_REGISTRATION,
+    EVIDENCE_KIND_ARGS_ECHO,
     LEGITIMATELY_ABSENT,
 )
+
+# A LEGITIMATELY_ABSENT backend claim rests on the sectioned fixtures, not a full
+# runtime log; it stays provisional until a complete capture confirms it.
+EVIDENCE_PROVISIONAL = "PROVISIONAL"
 
 EXTRACTION_FAILURE_CLASSES = ("TELEMETRY_INCOMPLETE", "WRONG_RUNTIME", "MALFORMED")
 
@@ -68,7 +73,9 @@ class ExtractionResult:
     active_linear_backend: str | None = None
     reasoning_parser: str | None = None
     tool_parser: str | None = None
-    parser_evidence_kind: str = PARSER_EVIDENCE_ARGS_ECHO
+    parser_evidence_kind: str = EVIDENCE_KIND_ARGS_ECHO
+    backend_evidence_kind: str = EVIDENCE_KIND_ARGS_ECHO
+    backend_evidence_provisional: bool = False
     fp4_compat_warning: bool = False
     line_refs: tuple[LineRef, ...] = ()
 

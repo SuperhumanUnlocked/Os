@@ -112,10 +112,15 @@ class TestRc21ParserException:
         assert verdict["run_validity"] == "INVALID"
         assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
 
-    def test_rc21_exemption_does_not_excuse_a_missing_backend(self):
+    def test_rc21_missing_backend_now_has_its_own_provisional_exemption(self):
         verdict = evaluate_run_validity(
             evidence(runtime="trtllm-rc21", observed_parser=None, observed_backend=None)
         )
+        assert verdict["run_validity"] == "VALID"
+        assert any("PROVISIONAL" in gap for gap in verdict["observability_gaps"])
+
+    def test_a_non_exempt_runtime_missing_its_backend_is_still_invalid(self):
+        verdict = evaluate_run_validity(evidence(runtime="vllm-26.06", observed_backend=None))
         assert verdict["run_validity"] == "INVALID"
         assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
 
@@ -238,6 +243,146 @@ class TestParserEvidenceKindQualification:
             )
         )
         assert verdict["invalid_reasons"] == ["BACKEND_SUBSTITUTION", "TELEMETRY_INCOMPLETE"]
+
+
+class TestBackendEvidenceKindPrp:
+    def test_registration_confirmed_is_clean(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                backend_evidence_kind="registration_confirmed",
+                parser_evidence_kind="registration_confirmed",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["observability_gaps"] == []
+
+    def test_args_echo_is_valid_but_recorded_on_the_backend_axis(self):
+        verdict = evaluate_run_validity(evidence(backend_evidence_kind="requested_args_echo"))
+        assert verdict["run_validity"] == "VALID"
+        assert any("backend_evidence:requested_args_echo" in g for g in verdict["observability_gaps"])
+
+    def test_legitimately_absent_backend_on_rc21_is_valid_and_provisional(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                runtime="trtllm-rc21",
+                observed_backend=None,
+                backend_evidence_kind="LEGITIMATELY_ABSENT",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+        gap = next(g for g in verdict["observability_gaps"] if g.startswith("backend_registration"))
+        assert gap.endswith("PROVISIONAL")
+
+    def test_legitimately_absent_backend_on_a_non_exempt_runtime_is_incomplete(self):
+        verdict = evaluate_run_validity(
+            evidence(runtime="vllm-26.06", backend_evidence_kind="LEGITIMATELY_ABSENT")
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_legitimately_absent_backend_is_not_compared_to_the_expected_backend(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                runtime="trtllm-rc21",
+                expected_backend="trtllm",
+                observed_backend="LEGITIMATELY_ABSENT",
+                backend_evidence_kind="LEGITIMATELY_ABSENT",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert "BACKEND_SUBSTITUTION" not in verdict["invalid_reasons"]
+
+
+class TestBackendEvidenceKindQualification:
+    def test_registration_confirmed_on_both_axes_is_accepted(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                backend_evidence_kind="registration_confirmed",
+                parser_evidence_kind="registration_confirmed",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+
+    @pytest.mark.parametrize("weak", ["requested_args_echo", "LEGITIMATELY_ABSENT"])
+    def test_weak_backend_evidence_fails_qualification(self, weak):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                backend_evidence_kind=weak,
+                parser_evidence_kind="registration_confirmed",
+            )
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_registration_on_backend_alone_does_not_rescue_a_weak_parser(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                backend_evidence_kind="registration_confirmed",
+                parser_evidence_kind="requested_args_echo",
+            )
+        )
+        assert verdict["run_validity"] == "INVALID"
+
+    def test_both_axes_weak_still_reports_one_deduped_code(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                backend_evidence_kind="requested_args_echo",
+                parser_evidence_kind="requested_args_echo",
+            )
+        )
+        assert verdict["invalid_reasons"] == ["TELEMETRY_INCOMPLETE"]
+
+
+class TestMultiSignalNonMasking:
+    def test_backend_substitution_and_weak_backend_evidence_both_surface(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                observed_backend="triton",
+                backend_evidence_kind="requested_args_echo",
+                parser_evidence_kind="registration_confirmed",
+            )
+        )
+        assert verdict["invalid_reasons"] == ["BACKEND_SUBSTITUTION", "TELEMETRY_INCOMPLETE"]
+
+    def test_substitution_on_both_axes_plus_weak_evidence(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                observed_backend="triton",
+                observed_parser="hermes",
+                backend_evidence_kind="requested_args_echo",
+                parser_evidence_kind="requested_args_echo",
+            )
+        )
+        assert verdict["invalid_reasons"] == ["BACKEND_SUBSTITUTION", "TELEMETRY_INCOMPLETE"]
+
+    def test_prp_gaps_from_both_axes_are_both_recorded(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                backend_evidence_kind="requested_args_echo",
+                parser_evidence_kind="requested_args_echo",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert len(verdict["observability_gaps"]) == 2
+
+    def test_a_hard_flag_is_not_masked_by_clean_evidence_kinds(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                backend_evidence_kind="registration_confirmed",
+                parser_evidence_kind="registration_confirmed",
+                harness_defect=True,
+            )
+        )
+        assert verdict["invalid_reasons"] == ["HARNESS_DEFECT"]
 
 
 class TestParserEvidenceKindOptional:

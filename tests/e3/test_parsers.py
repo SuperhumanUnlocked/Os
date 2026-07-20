@@ -6,7 +6,7 @@ import pytest
 from Gepetto.E3.gate.parsers import sglang_init, trtllm_init, vllm_init
 from Gepetto.E3.gate.ports.runtime_evidence import (
     LEGITIMATELY_ABSENT,
-    PARSER_EVIDENCE_ARGS_ECHO,
+    EVIDENCE_KIND_ARGS_ECHO,
     ExtractionFailure,
     ExtractionResult,
 )
@@ -59,7 +59,7 @@ class TestVllmMarlin:
         r = self.result()
         assert r.tool_parser == "qwen3_coder"
         assert r.reasoning_parser == "qwen3"
-        assert r.parser_evidence_kind == PARSER_EVIDENCE_ARGS_ECHO
+        assert r.parser_evidence_kind == EVIDENCE_KIND_ARGS_ECHO
 
     def test_fp4_compat_warning_present(self):
         assert self.result().fp4_compat_warning is True
@@ -178,6 +178,35 @@ class TestTrtllmFailedRun:
     def test_version_alone_is_not_enough(self):
         assert "1.3.0rc21" in load(TRT_FAILED)
         assert isinstance(self.result(), ExtractionFailure)
+
+
+class TestBackendEvidenceKind:
+    def test_vllm_using_line_is_a_registration_record(self):
+        for fixture in (MARLIN, B12X):
+            result = vllm_init.parse(load(fixture))
+            assert result.backend_evidence_kind == "registration_confirmed"
+            assert result.backend_evidence_provisional is False
+
+    def test_sglang_default_announcement_is_a_registration_record(self):
+        assert sglang_init.parse(load(SGLANG)).backend_evidence_kind == "registration_confirmed"
+
+    def test_trtllm_backend_is_legitimately_absent_and_provisional(self):
+        result = trtllm_init.parse(load(TRT_SERVED))
+        assert result.backend_evidence_kind == LEGITIMATELY_ABSENT
+        assert result.backend_evidence_provisional is True
+
+    def test_parser_and_backend_axes_are_independent(self):
+        result = vllm_init.parse(load(MARLIN))
+        assert result.parser_evidence_kind == EVIDENCE_KIND_ARGS_ECHO
+        assert result.backend_evidence_kind == "registration_confirmed"
+
+    def test_both_axes_share_one_vocabulary(self):
+        from Gepetto.E3.gate.ports.runtime_evidence import EVIDENCE_KINDS
+
+        for fixture, parse in [(MARLIN, vllm_init.parse), (SGLANG, sglang_init.parse), (TRT_SERVED, trtllm_init.parse)]:
+            result = parse(load(fixture))
+            assert result.parser_evidence_kind in EVIDENCE_KINDS
+            assert result.backend_evidence_kind in EVIDENCE_KINDS
 
 
 class TestNegatives:

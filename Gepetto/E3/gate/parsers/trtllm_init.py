@@ -90,5 +90,9 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         tool_parser=LEGITIMATELY_ABSENT,
         reasoning_parser=found.get("reasoning_parser", LEGITIMATELY_ABSENT),  # type: ignore[arg-type]
         parser_evidence_kind=LEGITIMATELY_ABSENT,
+        # No MoE/attention selection record exists in either capture. Provisional:
+        # the fixtures are sectioned extracts, not full logs.
+        backend_evidence_kind=LEGITIMATELY_ABSENT,
+        backend_evidence_provisional=True,
         line_refs=tuple(refs),
     )

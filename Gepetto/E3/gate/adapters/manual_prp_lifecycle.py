@@ -212,6 +212,7 @@ def _evidence_record(ingested, expectation: dict) -> dict:
         "observed_backend": None,
         "observed_parser": None,
         "parser_evidence_kind": None,
+        "backend_evidence_kind": None,
     }
     extraction = ingested.extraction
     if extraction is None:
@@ -220,6 +221,7 @@ def _evidence_record(ingested, expectation: dict) -> dict:
     record["observed_backend"] = extraction.active_moe_backend or extraction.active_attention_backend
     record["observed_parser"] = extraction.tool_parser
     record["parser_evidence_kind"] = extraction.parser_evidence_kind
+    record["backend_evidence_kind"] = extraction.backend_evidence_kind
     if extraction.model_revision and expectation.get("model_revision"):
         if extraction.model_revision != expectation["model_revision"]:
             record["manifest_mismatch"] = True

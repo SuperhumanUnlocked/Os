@@ -234,16 +234,26 @@ class TestTrtllmThroughTheLifecycle:
         )
         assert "BACKEND_SUBSTITUTION" not in attached.invalid_reasons
 
-    def test_trtllm_logs_no_backend_selection_so_backend_stays_unconfirmable(self, tmp_path):
-        # Neither trtllm fixture carries a MoE/attention selection record, so ML C5
-        # backend confirmation cannot be satisfied for this runtime at all.
+    def test_trtllm_reaches_ready_with_both_axes_recorded_as_provisional_gaps(self, tmp_path):
+        # Neither trtllm fixture carries a MoE/attention selection record; under PRP
+        # that is now an exempt, provisionally-recorded gap rather than INVALID.
         root, adapter = lifecycle(tmp_path, family="trtllm")
         prepared = adapter.prepare(self.trt_snapshot())
         attached = adapter.attach_evidence(
             prepared, str(SERVED), str(device_state_file(tmp_path))
         )
-        assert attached.run_state == "INVALID"
-        assert "TELEMETRY_INCOMPLETE" in attached.invalid_reasons
+        assert attached.run_state == "READY"
+        assert attached.run_validity == "VALID"
+        assert any("backend_registration" in g and "PROVISIONAL" in g for g in attached.observability_gaps)
+        assert any("parser_registration" in g for g in attached.observability_gaps)
+
+    def test_trtllm_run_completes_end_to_end(self, tmp_path):
+        root, adapter = lifecycle(tmp_path, family="trtllm")
+        prepared = adapter.prepare(self.trt_snapshot())
+        adapter.attach_evidence(prepared, str(SERVED), str(device_state_file(tmp_path)))
+        executed = adapter.execute(prepared)
+        assert executed.run_state == "COMPLETED"
+        assert [f["classification"] for f in scan(root)] == ["COMPLETED"]
 
 
 class TestAbort:
