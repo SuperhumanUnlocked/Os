@@ -343,14 +343,19 @@ class TestRuntimeEvidenceProvider:
         assert result.extraction.line_refs
         assert all(ref.line_number > 0 for ref in result.extraction.line_refs)
 
-    def test_failed_extraction_is_surfaced_as_a_failure_not_a_result(self, tmp_path):
+    def test_failed_extraction_raises_a_typed_ingest_error(self, tmp_path):
+        # A parse failure is loud and typed — never a silent empty record.
+        from Gepetto.E3.gate.ports.runtime_evidence import IngestError
+
         root, adapter = lifecycle(tmp_path, family="trtllm")
         prepared = adapter.prepare(vllm_snapshot())
         provider = ManualRuntimeEvidence("trtllm", "cmd", LocalDeviceState())
         failed = FIXTURES / "trtllm-rc21.log"
-        result = provider.ingest(prepared.bundle_path, str(failed), str(device_state_file(tmp_path)))
-        assert result.extraction is None
-        assert result.failure.failure_class == "TELEMETRY_INCOMPLETE"
+        with pytest.raises(IngestError) as excinfo:
+            provider.ingest(prepared.bundle_path, str(failed), str(device_state_file(tmp_path)))
+        assert excinfo.value.stage == "parse"
+        assert excinfo.value.failure_class == "TELEMETRY_INCOMPLETE"
+        assert "model_reference" in excinfo.value.missing_fields
 
     def test_missing_capture_file_raises(self, tmp_path):
         root, adapter = lifecycle(tmp_path)

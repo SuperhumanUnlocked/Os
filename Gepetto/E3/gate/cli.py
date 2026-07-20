@@ -110,10 +110,21 @@ def _prepare(args, driver_factory, root, out) -> int:
 
 
 def _attach(args, driver_factory, root, out) -> int:
-    driver = driver_factory(root)
+    # The runtime family selects the parser; read it back from the run's own manifest
+    # so a TRT log is never handed to the vLLM parser (the empty-record defect).
+    driver = driver_factory(root, _runtime_family_for(root, args.run_event_id))
     outcome = driver.attach(args.run_event_id, args.init_log, args.device_state)
     _render(outcome, out)
     return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _runtime_family_for(root, run_event_id: str) -> str:
+    for finding in store.scan(root):
+        bundle = Path(finding["path"])
+        if bundle.name == run_event_id:
+            launch = store.read_manifest(bundle).get("_launch") or {}
+            return launch.get("runtime_family") or "vllm"
+    return "vllm"
 
 
 def _execute(args, driver_factory, root, out) -> int:

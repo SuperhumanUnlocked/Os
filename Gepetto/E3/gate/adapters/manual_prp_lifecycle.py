@@ -97,9 +97,11 @@ class ManualPrpLifecycle:
             raise LifecycleError(
                 f"evidence may only be attached while awaiting launch, state is {manifest['run_state']}"
             )
-        store.update_manifest(prepared.bundle_path, transition(manifest, "AWAITING_EVIDENCE"))
 
+        # Ingest BEFORE transitioning: a loud IngestError leaves the run in
+        # AWAITING_MANUAL_LAUNCH, so the operator can fix the input and retry.
         ingested = self._evidence.ingest(prepared.bundle_path, init_log_path, device_state_path)
+        store.update_manifest(prepared.bundle_path, transition(manifest, "AWAITING_EVIDENCE"))
         expectation = manifest["_expected"]
         verdict = evaluate_run_validity(_evidence_record(ingested, expectation))
 
@@ -168,7 +170,9 @@ class ManualPrpLifecycle:
         descriptor = snapshot["subject_descriptor"]
         return {
             "run_kind": RUN_KIND_PRP,
-            "runtime": descriptor["runtime_image_tag"],
+            # A normalized runtime KEY, not the image tag: the validity exemptions are
+            # keyed on keys like "trtllm-rc21", which a raw tag never matched.
+            "runtime": runtime_key(descriptor),
             "expected_backend": descriptor["expected_backend"],
             "expected_parser": descriptor["expected_parser"],
             "model_revision": descriptor["model_revision"],
@@ -202,21 +206,30 @@ class ManualPrpLifecycle:
         }
 
 
+def runtime_key(descriptor: dict) -> str:
+    """Normalized runtime key for validity exemptions (e.g. the rc21 parser carve-out)."""
+    family = descriptor.get("runtime_family", "")
+    if family == "trtllm":
+        version = str(descriptor.get("trtllm_version", ""))
+        if "rc21" in version:
+            return "trtllm-rc21"
+        return f"trtllm-{version}" if version else "trtllm"
+    return family
+
+
 def _evidence_record(ingested, expectation: dict) -> dict:
-    """Maps an extraction onto validity.py's evidence contract (ML C5 confirmation)."""
+    """Maps an extraction onto validity.py's evidence contract (ML C5 confirmation).
+
+    Extraction is always present — a parse failure raises IngestError upstream — so
+    there is no empty-record path here.
+    """
     record = {
         "run_kind": expectation["run_kind"],
         "runtime": expectation["runtime"],
         "expected_backend": expectation["expected_backend"],
         "expected_parser": expectation["expected_parser"],
-        "observed_backend": None,
-        "observed_parser": None,
-        "parser_evidence_kind": None,
-        "backend_evidence_kind": None,
     }
     extraction = ingested.extraction
-    if extraction is None:
-        return record
 
     # MoE selection is the sharpest vLLM/SGLang signal; trtllm confirms via its
     # execution backend. Attention is the last resort.

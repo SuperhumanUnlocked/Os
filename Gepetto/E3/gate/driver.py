@@ -163,7 +163,9 @@ class GateDriver:
         prepared = self.resolve(run_event_id)
         result = self.lifecycle.attach_evidence(prepared, init_log_path, device_state_path)
         if result.run_validity != "VALID":
-            return self._finalize_invalid(prepared, result.invalid_reasons, "evidence gate")
+            return self._finalize_invalid(
+                prepared, result.invalid_reasons, gaps=result.observability_gaps
+            )
         return GateOutcome(
             state=result.run_state,
             run_event_id=run_event_id,
@@ -185,7 +187,7 @@ class GateDriver:
             )
             if not readiness.ready:
                 return self._finalize_invalid(
-                    prepared, ("DEVICE_PRECONDITION",), "runtime never became ready"
+                    prepared, ("DEVICE_PRECONDITION",), detail="runtime never became ready"
                 )
             if launch.get("probe_url"):
                 probes.extend(self._run_probe_plan(launch))
@@ -284,7 +286,7 @@ class GateDriver:
             "latency_s": result.latency_s,
         }
 
-    def _finalize_invalid(self, prepared: PreparedRun, reasons, detail: str) -> GateOutcome:
+    def _finalize_invalid(self, prepared: PreparedRun, reasons, gaps=(), detail: str = "") -> GateOutcome:
         manifest = store.read_manifest(prepared.bundle_path)
         if manifest["run_state"] != "INVALID":
             store.update_manifest(
@@ -294,6 +296,7 @@ class GateDriver:
                     "run_state": "INVALID",
                     "run_validity": "INVALID",
                     "invalid_reasons": list(reasons),
+                    "observability_gaps": list(gaps),
                 },
             )
         store.write_hash_index(prepared.bundle_path)
@@ -316,6 +319,7 @@ class GateDriver:
             bundle_path=str(final),
             run_validity="INVALID",
             invalid_reasons=tuple(reasons),
+            observability_gaps=tuple(gaps),
             detail=detail,
         )
 
@@ -328,6 +332,7 @@ def _launch_block(snapshot: dict, prepared: PreparedRun) -> dict:
     """Readiness/probe URLs are snapshot data — the client never derives per-runtime paths."""
     return {
         "launch_reference": prepared.instruction.launch_reference,
+        "runtime_family": snapshot.get("subject_descriptor", {}).get("runtime_family", ""),
         "endpoint_reference": prepared.instruction.endpoint_reference,
         "readiness_budget": prepared.instruction.readiness_budget,
         "readiness_url": snapshot.get("readiness_url", ""),

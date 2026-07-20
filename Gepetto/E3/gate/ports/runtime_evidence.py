@@ -90,8 +90,25 @@ class IngestedEvidence:
     files: tuple[RawFileRef, ...] = ()
     provenance: EvidenceProvenance | None = None
     extraction: ExtractionResult | None = None
-    failure: ExtractionFailure | None = None
     device_state: dict = field(default_factory=dict)
+
+
+class IngestError(RuntimeError):
+    """Ingestion could not produce an extraction — loud and typed, never a silent empty record.
+
+    Carries the stage that failed and the parser's own failure classification so the
+    operator sees *why* (wrong runtime, malformed log, missing telemetry), not a blank.
+    """
+
+    def __init__(self, stage: str, failure: ExtractionFailure):
+        self.stage = stage
+        self.failure_class = failure.failure_class
+        self.runtime_family = failure.runtime_family
+        self.missing_fields = tuple(failure.missing_fields)
+        detail = failure.message
+        if failure.missing_fields:
+            detail += f" (missing: {', '.join(failure.missing_fields)})"
+        super().__init__(f"ingest failed at stage={stage}: {failure.failure_class}: {detail}")
 
 
 @runtime_checkable

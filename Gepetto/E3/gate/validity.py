@@ -79,6 +79,11 @@ def _get(evidence: dict, key: str) -> object:
     return evidence.get(key)
 
 
+def _differs(observed: object, expected: object) -> bool:
+    """Backend/parser identifiers are not case-significant ('PyTorch' == 'pytorch')."""
+    return str(observed).casefold() != str(expected).casefold()
+
+
 def parser_registration_exempt(runtime: object, run_kind: object) -> bool:
     """Fails closed: an absent or non-PRP run_kind gets the strict ML C5 reading."""
     return run_kind == EXEMPTION_RUN_KIND and runtime in PARSER_REGISTRATION_EXEMPT_RUNTIMES
@@ -128,7 +133,7 @@ def evaluate_run_validity(evidence: dict) -> dict:
         # No backend carve-out exists: every supported runtime emits a selection record.
         reasons.append("TELEMETRY_INCOMPLETE")
     else:
-        if expected_backend is not None and observed_backend != expected_backend:
+        if expected_backend is not None and _differs(observed_backend, expected_backend):
             reasons.append("BACKEND_SUBSTITUTION")
         if backend_kind is not None:
             reasons.extend(_evidence_kind_reasons(backend_kind, run_kind, AXIS_BACKEND, gaps))
@@ -151,7 +156,7 @@ def evaluate_run_validity(evidence: dict) -> dict:
         else:
             reasons.append("TELEMETRY_INCOMPLETE")
     else:
-        if expected_parser is not None and observed_parser != expected_parser:
+        if expected_parser is not None and _differs(observed_parser, expected_parser):
             reasons.append("BACKEND_SUBSTITUTION")
         if parser_kind is not None:
             reasons.extend(_evidence_kind_reasons(parser_kind, run_kind, AXIS_PARSER, gaps))

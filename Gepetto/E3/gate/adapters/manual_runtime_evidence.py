@@ -18,8 +18,8 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     RUNTIME_FAMILY_VLLM,
     EvidenceProvenance,
     ExtractionFailure,
-    ExtractionResult,
     IngestedEvidence,
+    IngestError,
     RawFileRef,
 )
 
@@ -56,6 +56,9 @@ class ManualRuntimeEvidence:
             encoding="utf-8", errors="replace"
         )
         outcome = _PARSERS[self._family](text)
+        if isinstance(outcome, ExtractionFailure):
+            # Never fall through to an empty record — a parse failure is loud and typed.
+            raise IngestError("parse", outcome)
 
         device_state = {}
         if self._device_state_port is not None:
@@ -80,8 +83,7 @@ class ManualRuntimeEvidence:
             bundle_path=str(bundle_path),
             files=tuple(stored),
             provenance=provenance,
-            extraction=outcome if isinstance(outcome, ExtractionResult) else None,
-            failure=outcome if isinstance(outcome, ExtractionFailure) else None,
+            extraction=outcome,
             device_state=device_state,
         )
 
