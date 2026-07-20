@@ -1,1 +1,319 @@
-"""Measurement subject definitions and resolution (concept §3.1)."""
+"""Measurement subject snapshot contract (concept §3.2, ML A1).
+
+A snapshot is the frozen, hashable description of what was measured. It must
+be complete enough that subject_id and startup_profile_hash are reproducible
+from it alone, and must never carry a secret or an executable string.
+"""
+
+from __future__ import annotations
+
+import re
+
+from Gepetto.E3.gate.identity import sha256_id
+
+SNAPSHOT_SCHEMA_VERSION = 1
+
+SNAPSHOT_ORIGINS = ("MANUAL_PRP",)
+PROFILE_HASH_AUTHORITIES = ("MANUAL_PRP", "W5_PROFILE")
+
+PROVENANCE_SOURCES = (
+    "runtime_default_verified",
+    "installed_profile",
+    "ec_reference",
+    "publisher_card",
+    "operator_ruling",
+    "w2_hypothesis",
+)
+
+CONTEXT_CAP_MODEL_DEFAULT = "model_default"
+
+KV_BUDGET_ABSOLUTE_MAX = 0.85
+
+SNAPSHOT_FIELDS = (
+    "snapshot_schema_version",
+    "snapshot_origin",
+    "subject_descriptor",
+    "device_id",
+    "profile_reference",
+    "startup_profile_hash",
+    "profile_hash_authority",
+    "launch_reference",
+    "endpoint_reference",
+    "readiness_budget",
+    "context_cap",
+    "sampling_regime_defaults",
+    "evidence_provenance",
+    "qualification_eligible",
+)
+
+SUBJECT_DESCRIPTOR_FIELDS = (
+    "model_repo",
+    "model_revision",
+    "artifact_identity",
+    "local_artifact_reference",
+    "quantization_build",
+    "runtime_image_tag",
+    "runtime_image_digest",
+    "execution_mode",
+    "expected_backend",
+    "expected_parser",
+)
+
+LAUNCH_DESCRIPTOR_FIELDS = (
+    "runtime_image_tag",
+    "runtime_image_digest",
+    "launch_params",
+    "environment_names",
+    "mounts",
+    "model_path",
+    "model_revision",
+    "parser",
+    "backend",
+    "context_cap",
+    "endpoint_reference",
+    "device_id",
+)
+
+TRT_DUAL_IDENTITY_FIELDS = ("container_release", "trtllm_version")
+
+# Allowlist is stricter than a metachar denylist: a procedure ID never needs
+# anything outside this set, and nothing here is shell-active.
+_REFERENCE_RE = re.compile(r"\A[A-Za-z0-9._:@/-]+\Z")
+_DOTTED_QUAD_RE = re.compile(r"\A\d{1,3}(?:\.\d{1,3}){3}\Z")
+_ENV_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+class SubjectValidationError(ValueError):
+    """Snapshot or launch descriptor violates the §3.2 contract."""
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise SubjectValidationError(message)
+
+
+def _require_mapping(value: object, label: str) -> dict:
+    _require(isinstance(value, dict), f"{label} must be a mapping, got {type(value).__name__}")
+    return value  # type: ignore[return-value]
+
+
+def validate_device_id(value: object) -> str:
+    _require(isinstance(value, str) and bool(value), "device_id must be a non-empty string")
+    _require(
+        not _DOTTED_QUAD_RE.fullmatch(value),  # type: ignore[arg-type]
+        f"device_id must be a stable device identity, never an IP address: {value!r}",
+    )
+    _require(
+        bool(_REFERENCE_RE.fullmatch(value)),  # type: ignore[arg-type]
+        f"device_id contains disallowed characters: {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def validate_reference(value: object, label: str) -> str:
+    """Reference strings are identifiers, never executable shell fragments."""
+    _require(isinstance(value, str) and bool(value), f"{label} must be a non-empty string")
+    _require(
+        bool(_REFERENCE_RE.fullmatch(value)),  # type: ignore[arg-type]
+        f"{label} must be a procedure identifier, not an executable string: {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def validate_environment_names(value: object) -> list[str]:
+    """Names only — a value-bearing entry is how secrets leak into a hash."""
+    _require(isinstance(value, list), "environment_names must be a list")
+    names: list[str] = []
+    for entry in value:  # type: ignore[union-attr]
+        _require(
+            isinstance(entry, str),
+            f"environment_names entries must be strings, got {type(entry).__name__}",
+        )
+        _require(
+            "=" not in entry,
+            f"environment_names must carry names only, found value-bearing entry: {entry!r}",
+        )
+        _require(
+            bool(_ENV_NAME_RE.fullmatch(entry)),
+            f"environment_names entry is not a valid env var name: {entry!r}",
+        )
+        names.append(entry)
+    _require(names == sorted(names), "environment_names must be sorted before serialization")
+    return names
+
+
+def validate_context_cap(value: object) -> object:
+    """Omission is a validation error; 'model_default' must be stated explicitly."""
+    if value == CONTEXT_CAP_MODEL_DEFAULT:
+        return value
+    _require(
+        isinstance(value, int) and not isinstance(value, bool) and value > 0,
+        f"context_cap must be a positive int or {CONTEXT_CAP_MODEL_DEFAULT!r}, got {value!r}",
+    )
+    return value
+
+
+def validate_kv_budget(value: object) -> dict:
+    kv = _require_mapping(value, "kv_budget")
+    for field in ("floor_declared", "ceiling_tested", "chosen"):
+        _require(field in kv, f"kv_budget missing required field: {field}")
+
+    floor = kv["floor_declared"]
+    chosen = kv["chosen"]
+    for name, number in (("floor_declared", floor), ("chosen", chosen)):
+        _require(
+            isinstance(number, (int, float)) and not isinstance(number, bool),
+            f"kv_budget.{name} must be numeric, got {type(number).__name__}",
+        )
+
+    ceiling_block = kv["ceiling_tested"]
+    ceiling = None
+    if ceiling_block is not None:
+        block = _require_mapping(ceiling_block, "kv_budget.ceiling_tested")
+        for field in ("value", "evidence_run_ref"):
+            _require(field in block, f"kv_budget.ceiling_tested missing required field: {field}")
+        ceiling = block["value"]
+        _require(
+            isinstance(ceiling, (int, float)) and not isinstance(ceiling, bool),
+            "kv_budget.ceiling_tested.value must be numeric",
+        )
+        _require(
+            isinstance(block["evidence_run_ref"], str) and bool(block["evidence_run_ref"]),
+            "kv_budget.ceiling_tested.value requires a non-empty evidence_run_ref",
+        )
+
+    _require(floor <= chosen, f"kv_budget: floor_declared ({floor}) must be <= chosen ({chosen})")
+    if ceiling is not None:
+        _require(chosen <= ceiling, f"kv_budget: chosen ({chosen}) must be <= ceiling_tested ({ceiling})")
+        _require(
+            ceiling <= KV_BUDGET_ABSOLUTE_MAX,
+            f"kv_budget: ceiling_tested ({ceiling}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
+        )
+    else:
+        _require(
+            chosen <= KV_BUDGET_ABSOLUTE_MAX,
+            f"kv_budget: chosen ({chosen}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
+        )
+    return kv
+
+
+def validate_parameter_provenance(value: object) -> dict:
+    block = _require_mapping(value, "parameter_provenance")
+    for field in ("parameters", "deliberately_unset"):
+        _require(field in block, f"parameter_provenance missing required field: {field}")
+
+    parameters = _require_mapping(block["parameters"], "parameter_provenance.parameters")
+    for name, entry in parameters.items():
+        record = _require_mapping(entry, f"parameter_provenance.parameters.{name}")
+        for field in ("value", "source", "note"):
+            _require(field in record, f"parameter_provenance.parameters.{name} missing field: {field}")
+        _require(
+            record["source"] in PROVENANCE_SOURCES,
+            f"parameter_provenance.parameters.{name}.source invalid: {record['source']!r}",
+        )
+        if name == "kv_budget":
+            validate_kv_budget(record["value"])
+
+    unset = block["deliberately_unset"]
+    _require(isinstance(unset, list), "parameter_provenance.deliberately_unset must be a list")
+    for entry in unset:  # type: ignore[union-attr]
+        record = _require_mapping(entry, "parameter_provenance.deliberately_unset entry")
+        for field in ("name", "reason"):
+            _require(field in record, f"deliberately_unset entry missing field: {field}")
+        _require(
+            isinstance(record["reason"], str) and bool(record["reason"]),
+            f"deliberately_unset.{record.get('name')!r} requires a non-empty reason",
+        )
+    return block
+
+
+def _is_trt(descriptor: dict) -> bool:
+    marker = f"{descriptor.get('runtime_image_tag', '')} {descriptor.get('expected_backend', '')}".lower()
+    return "trt" in marker or "tensorrt" in marker
+
+
+def validate_subject_descriptor(value: object) -> dict:
+    descriptor = _require_mapping(value, "subject_descriptor")
+    missing = [name for name in SUBJECT_DESCRIPTOR_FIELDS if name not in descriptor]
+    _require(not missing, f"subject_descriptor missing required field(s): {', '.join(missing)}")
+    if _is_trt(descriptor):
+        absent = [name for name in TRT_DUAL_IDENTITY_FIELDS if not descriptor.get(name)]
+        _require(
+            not absent,
+            f"TRT subject requires dual identity, missing: {', '.join(absent)}",
+        )
+    return descriptor
+
+
+def validate_launch_descriptor(value: object) -> dict:
+    descriptor = _require_mapping(value, "launch_descriptor")
+    missing = [name for name in LAUNCH_DESCRIPTOR_FIELDS if name not in descriptor]
+    _require(not missing, f"launch_descriptor missing required field(s): {', '.join(missing)}")
+    validate_environment_names(descriptor["environment_names"])
+    validate_context_cap(descriptor["context_cap"])
+    validate_device_id(descriptor["device_id"])
+    validate_reference(descriptor["endpoint_reference"], "launch_descriptor.endpoint_reference")
+    return descriptor
+
+
+def startup_profile_hash(launch_descriptor: dict) -> str:
+    return sha256_id(validate_launch_descriptor(launch_descriptor))
+
+
+def validate_snapshot(value: object) -> dict:
+    snapshot = _require_mapping(value, "snapshot")
+    missing = [name for name in SNAPSHOT_FIELDS if name not in snapshot]
+    _require(not missing, f"snapshot missing required field(s): {', '.join(missing)}")
+
+    _require(
+        snapshot["snapshot_schema_version"] == SNAPSHOT_SCHEMA_VERSION,
+        f"unsupported snapshot_schema_version: {snapshot['snapshot_schema_version']!r}",
+    )
+    _require(
+        snapshot["snapshot_origin"] in SNAPSHOT_ORIGINS,
+        f"snapshot_origin invalid: {snapshot['snapshot_origin']!r}",
+    )
+    _require(
+        snapshot["profile_hash_authority"] in PROFILE_HASH_AUTHORITIES,
+        f"profile_hash_authority invalid: {snapshot['profile_hash_authority']!r}",
+    )
+    _require(
+        snapshot["qualification_eligible"] is False,
+        "S1 snapshots are never qualification_eligible",
+    )
+
+    validate_subject_descriptor(snapshot["subject_descriptor"])
+    validate_device_id(snapshot["device_id"])
+    validate_reference(snapshot["launch_reference"], "launch_reference")
+    validate_reference(snapshot["endpoint_reference"], "endpoint_reference")
+    validate_reference(snapshot["profile_reference"], "profile_reference")
+    validate_context_cap(snapshot["context_cap"])
+    validate_parameter_provenance(snapshot["evidence_provenance"])
+
+    readiness = snapshot["readiness_budget"]
+    _require(
+        isinstance(readiness, int) and not isinstance(readiness, bool) and readiness > 0,
+        f"readiness_budget must be a positive int (seconds), got {readiness!r}",
+    )
+    _require_mapping(snapshot["sampling_regime_defaults"], "sampling_regime_defaults")
+    return snapshot
+
+
+def snapshot_subject_id(snapshot: dict) -> str:
+    """ML A1 fixes which axes identify a subject; the rest of the snapshot is context."""
+    validate_snapshot(snapshot)
+    descriptor = snapshot["subject_descriptor"]
+    return sha256_id(
+        {
+            "model_revision": descriptor["model_revision"],
+            "artifact_quant": descriptor["quantization_build"],
+            "runtime_image_digest": descriptor["runtime_image_digest"],
+            "execution_mode": descriptor["execution_mode"],
+            "parser_backend": {
+                "parser": descriptor["expected_parser"],
+                "backend": descriptor["expected_backend"],
+            },
+            "startup_profile_hash": snapshot["startup_profile_hash"],
+            "device_id": snapshot["device_id"],
+        }
+    )

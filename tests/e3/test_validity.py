@@ -1,0 +1,182 @@
+import pytest
+
+from Gepetto.E3.gate.validity import (
+    INVALID_REASONS,
+    LEGITIMATELY_ABSENT,
+    ValidityContractError,
+    counts_toward_statistics,
+    evaluate_assessment_outcome,
+    evaluate_run_validity,
+    parser_registration_exempt,
+)
+
+
+def evidence(**overrides):
+    base = {
+        "runtime": "vllm-26.06",
+        "expected_backend": "flashinfer",
+        "observed_backend": "flashinfer",
+        "expected_parser": "qwen3_coder",
+        "observed_parser": "qwen3_coder",
+    }
+    base.update(overrides)
+    return base
+
+
+class TestAxisOneValidity:
+    def test_complete_matching_telemetry_is_valid(self):
+        verdict = evaluate_run_validity(evidence())
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["invalid_reasons"] == []
+        assert verdict["observability_gaps"] == []
+
+    def test_missing_backend_is_telemetry_incomplete(self):
+        verdict = evaluate_run_validity(evidence(observed_backend=None))
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_substituted_backend_is_backend_substitution(self):
+        verdict = evaluate_run_validity(evidence(observed_backend="triton"))
+        assert verdict["run_validity"] == "INVALID"
+        assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
+
+    def test_substituted_parser_is_backend_substitution(self):
+        verdict = evaluate_run_validity(evidence(observed_parser="hermes"))
+        assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
+
+    def test_missing_parser_on_non_exempt_runtime_is_telemetry_incomplete(self):
+        verdict = evaluate_run_validity(evidence(observed_parser=None))
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_aborted_short_circuits(self):
+        verdict = evaluate_run_validity(evidence(aborted=True, observed_backend=None))
+        assert verdict["run_validity"] == "ABORTED"
+        assert verdict["invalid_reasons"] == []
+
+    @pytest.mark.parametrize(
+        "flag,code",
+        [
+            ("manifest_mismatch", "MANIFEST_MISMATCH"),
+            ("profile_hash_mismatch", "PROFILE_MISMATCH"),
+            ("foreign_load", "FOREIGN_LOAD"),
+            ("device_precondition_violated", "DEVICE_PRECONDITION"),
+            ("harness_defect", "HARNESS_DEFECT"),
+            ("fixture_invalid", "FIXTURE_INVALID"),
+            ("uncontrolled_restart", "UNCONTROLLED_RESTART"),
+        ],
+    )
+    def test_each_evidence_flag_maps_to_its_reason_code(self, flag, code):
+        verdict = evaluate_run_validity(evidence(**{flag: True}))
+        assert verdict["run_validity"] == "INVALID"
+        assert code in verdict["invalid_reasons"]
+        assert code in INVALID_REASONS
+
+    def test_multiple_reasons_are_deduped_and_sorted(self):
+        verdict = evaluate_run_validity(
+            evidence(observed_backend=None, observed_parser=None, harness_defect=True)
+        )
+        assert verdict["invalid_reasons"] == ["HARNESS_DEFECT", "TELEMETRY_INCOMPLETE"]
+
+    def test_non_mapping_evidence_is_a_contract_error(self):
+        with pytest.raises(ValidityContractError, match="must be a mapping"):
+            evaluate_run_validity(["not", "a", "mapping"])
+
+
+class TestRc21ParserException:
+    def test_rc21_is_exempt(self):
+        assert parser_registration_exempt("trtllm-rc21") is True
+        assert parser_registration_exempt("vllm-26.06") is False
+
+    def test_absent_parser_on_rc21_is_not_invalid(self):
+        verdict = evaluate_run_validity(
+            evidence(runtime="trtllm-rc21", observed_parser=None, expected_parser="qwen3_coder")
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert "TELEMETRY_INCOMPLETE" not in verdict["invalid_reasons"]
+
+    def test_absent_parser_on_rc21_is_recorded_as_an_observability_gap(self):
+        verdict = evaluate_run_validity(evidence(runtime="trtllm-rc21", observed_parser=None))
+        assert any(LEGITIMATELY_ABSENT in gap for gap in verdict["observability_gaps"])
+
+    def test_rc21_exemption_does_not_excuse_a_substituted_parser(self):
+        verdict = evaluate_run_validity(
+            evidence(runtime="trtllm-rc21", observed_parser="hermes")
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
+
+    def test_rc21_exemption_does_not_excuse_a_missing_backend(self):
+        verdict = evaluate_run_validity(
+            evidence(runtime="trtllm-rc21", observed_parser=None, observed_backend=None)
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+
+class TestAxisTwoOutcome:
+    VALID = {"run_validity": "VALID", "invalid_reasons": [], "observability_gaps": []}
+
+    def test_pass_is_accepted(self):
+        result = evaluate_assessment_outcome(self.VALID, {"outcome": "PASS"})
+        assert result["assessment_outcome"] == "PASS"
+        assert result["failure_class"] is None
+
+    def test_fail_requires_a_primary_failure_class(self):
+        result = evaluate_assessment_outcome(self.VALID, {"outcome": "FAIL", "failure_class": "PARSER"})
+        assert result["failure_class"] == "PARSER"
+
+    def test_fail_without_failure_class_is_rejected(self):
+        with pytest.raises(ValidityContractError, match="exactly one primary failure_class"):
+            evaluate_assessment_outcome(self.VALID, {"outcome": "FAIL"})
+
+    def test_fail_accepts_secondary_classes(self):
+        result = evaluate_assessment_outcome(
+            self.VALID,
+            {"outcome": "FAIL", "failure_class": "PARSER", "secondary_failure_classes": ["SCHEMA"]},
+        )
+        assert result["secondary_failure_classes"] == ["SCHEMA"]
+
+    def test_unknown_secondary_class_is_rejected(self):
+        with pytest.raises(ValidityContractError, match="unknown secondary"):
+            evaluate_assessment_outcome(
+                self.VALID,
+                {"outcome": "FAIL", "failure_class": "PARSER", "secondary_failure_classes": ["NOPE"]},
+            )
+
+    def test_indeterminate_requires_a_reason(self):
+        with pytest.raises(ValidityContractError, match="requires an indeterminate_reason"):
+            evaluate_assessment_outcome(self.VALID, {"outcome": "INDETERMINATE"})
+
+    def test_indeterminate_is_never_a_failure(self):
+        with pytest.raises(ValidityContractError, match="never a FAIL"):
+            evaluate_assessment_outcome(
+                self.VALID,
+                {
+                    "outcome": "INDETERMINATE",
+                    "indeterminate_reason": "JUDGE_DISAGREEMENT",
+                    "failure_class": "PARSER",
+                },
+            )
+
+    def test_pass_must_not_carry_a_failure_class(self):
+        with pytest.raises(ValidityContractError, match="PASS carries neither"):
+            evaluate_assessment_outcome(self.VALID, {"outcome": "PASS", "failure_class": "PARSER"})
+
+    def test_unknown_outcome_is_rejected(self):
+        with pytest.raises(ValidityContractError, match="assessment_outcome invalid"):
+            evaluate_assessment_outcome(self.VALID, {"outcome": "MAYBE"})
+
+    @pytest.mark.parametrize("verdict", ["INVALID", "ABORTED"])
+    def test_outcome_is_undefined_for_non_valid_runs(self, verdict):
+        with pytest.raises(ValidityContractError, match="only defined for VALID runs"):
+            evaluate_assessment_outcome({"run_validity": verdict}, {"outcome": "PASS"})
+
+
+class TestStatisticsEligibility:
+    @pytest.mark.parametrize(
+        "verdict,expected",
+        [("VALID", True), ("INVALID", False), ("ABORTED", False)],
+    )
+    def test_only_valid_runs_are_aggregated(self, verdict, expected):
+        assert counts_toward_statistics({"run_validity": verdict}) is expected

@@ -1,1 +1,146 @@
-"""Canonical hashing + subject/campaign/run-spec IDs (concept §3.1)."""
+"""Canonical hashing + subject/campaign/run-spec IDs (concept §3.1, ML A1-A6).
+
+Canonical form is the hash contract: two descriptors that differ in any
+semantically meaningful way must not collide, and re-serializing an
+already-canonical descriptor must be a fixed point.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import uuid
+
+HEX_ID_LENGTH = 64
+
+_HEX_ID_RE = re.compile(r"\A[0-9a-f]+\Z")
+
+SUBJECT_DESCRIPTOR_FIELDS = (
+    "model_revision",
+    "artifact_quant",
+    "runtime_image_digest",
+    "execution_mode",
+    "parser_backend",
+    "startup_profile_hash",
+    "device_id",
+)
+
+CAMPAIGN_DESCRIPTOR_FIELDS = (
+    "subject_id",
+    "suite_version",
+    "capability_pack",
+    "sampling_regime",
+)
+
+RUN_SPEC_DESCRIPTOR_FIELDS = (
+    "campaign_id",
+    "task_id_version",
+    "trial_index",
+    "seed",
+    "controlled_runtime_params",
+)
+
+
+class CanonicalizationError(ValueError):
+    """Descriptor cannot be reduced to a single unambiguous byte form."""
+
+
+class IdValidationError(ValueError):
+    """Identifier failed strict validation."""
+
+
+def _check_canonicalizable(obj: object, path: str = "$") -> None:
+    if isinstance(obj, (set, frozenset)):
+        raise CanonicalizationError(
+            f"{path}: {type(obj).__name__} has no canonical order; "
+            "caller must sort it into a list before serialization"
+        )
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if not isinstance(key, str):
+                raise CanonicalizationError(f"{path}: non-string key {key!r}")
+            _check_canonicalizable(value, f"{path}.{key}")
+        return
+    if isinstance(obj, (list, tuple)):
+        for index, value in enumerate(obj):
+            _check_canonicalizable(value, f"{path}[{index}]")
+        return
+    if isinstance(obj, bool) or obj is None or isinstance(obj, (str, int)):
+        return
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            raise CanonicalizationError(f"{path}: NaN/Infinity has no canonical JSON form")
+        return
+    raise CanonicalizationError(f"{path}: unsupported type {type(obj).__name__}")
+
+
+def canonical_bytes(obj: object) -> bytes:
+    """UTF-8, lexicographically sorted keys, no insignificant whitespace."""
+    _check_canonicalizable(obj)
+    return json.dumps(
+        obj,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def sha256_id(obj: object) -> str:
+    return hashlib.sha256(canonical_bytes(obj)).hexdigest()
+
+
+def _require_fields(descriptor: object, fields: tuple[str, ...], kind: str) -> None:
+    if not isinstance(descriptor, dict):
+        raise CanonicalizationError(f"{kind} descriptor must be a mapping, got {type(descriptor).__name__}")
+    # Absent key and present-but-null are different states; only absence is a contract breach here.
+    missing = [name for name in fields if name not in descriptor]
+    if missing:
+        raise CanonicalizationError(f"{kind} descriptor missing required field(s): {', '.join(missing)}")
+
+
+def subject_id(descriptor: dict) -> str:
+    _require_fields(descriptor, SUBJECT_DESCRIPTOR_FIELDS, "subject")
+    return sha256_id(descriptor)
+
+
+def campaign_id(descriptor: dict) -> str:
+    _require_fields(descriptor, CAMPAIGN_DESCRIPTOR_FIELDS, "campaign")
+    return sha256_id(descriptor)
+
+
+def run_spec_id(descriptor: dict) -> str:
+    _require_fields(descriptor, RUN_SPEC_DESCRIPTOR_FIELDS, "run_spec")
+    return sha256_id(descriptor)
+
+
+def run_event_id() -> str:
+    """ML A4: one spec may carry many events; time-ordered UUIDv7 keeps them sortable."""
+    return str(uuid.uuid7())
+
+
+def validate_id(value: object, *, length: int = HEX_ID_LENGTH) -> str:
+    """Strict lowercase-hex check; must run before any identifier reaches a path."""
+    if not isinstance(value, str):
+        raise IdValidationError(f"id must be str, got {type(value).__name__}")
+    if not value:
+        raise IdValidationError("id must not be empty")
+    if len(value) != length:
+        raise IdValidationError(f"id must be exactly {length} chars, got {len(value)}")
+    if not _HEX_ID_RE.fullmatch(value):
+        raise IdValidationError(f"id must be lowercase hex, got {value!r}")
+    return value
+
+
+def validate_run_event_id(value: object) -> str:
+    if not isinstance(value, str):
+        raise IdValidationError(f"run_event_id must be str, got {type(value).__name__}")
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError as exc:
+        raise IdValidationError(f"run_event_id is not a UUID: {value!r}") from exc
+    if str(parsed) != value:
+        raise IdValidationError(f"run_event_id must be canonical lowercase UUID form, got {value!r}")
+    return value
