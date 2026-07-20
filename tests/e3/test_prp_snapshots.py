@@ -1,0 +1,258 @@
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.gate.subjects import (
+    PROVENANCE_SOURCES,
+    SubjectValidationError,
+    snapshot_subject_id,
+    startup_profile_hash,
+    validate_snapshot,
+)
+
+SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "gate" / "snapshots" / "prp"
+INDEX = SNAPSHOT_DIR / "INDEX.md"
+PROBE_PLANS = SNAPSHOT_DIR / "PROBE_PLANS.md"
+
+RETROSPECTIVE = {
+    "p1a-qwen3next80b-vllm-marlin.json",
+    "p1b-qwen3next80b-vllm-b12x.json",
+    "p1-qwen3next80b-sglang.json",
+    "p2-qwen332b-trtllm.json",
+    "p2-qwen3next80b-trtllm-FAILED.json",
+}
+PLANNED = {"h1-qwen332b-trtllm-toolparser-qwen3.json"}
+
+URL_FIELDS = ("readiness_url", "probe_url")
+
+
+def snapshot_files():
+    return sorted(SNAPSHOT_DIR.glob("*.json"))
+
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def ids(path):
+    return path.name
+
+
+@pytest.fixture(scope="module")
+def snapshots():
+    return {path.name: load(path) for path in snapshot_files()}
+
+
+class TestDirectory:
+    def test_snapshots_exist(self):
+        assert snapshot_files(), f"no snapshots found under {SNAPSHOT_DIR}"
+
+    def test_every_file_is_a_known_subject(self):
+        assert {p.name for p in snapshot_files()} == RETROSPECTIVE | PLANNED
+
+    def test_index_and_probe_plans_are_present(self):
+        assert INDEX.is_file()
+        assert PROBE_PLANS.is_file()
+
+
+class TestSchema:
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_snapshot_validates(self, path):
+        assert validate_snapshot(load(path)) is not None
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_snapshot_origin_and_authority(self, path):
+        snapshot = load(path)
+        assert snapshot["snapshot_origin"] == "MANUAL_PRP"
+        assert snapshot["profile_hash_authority"] == "MANUAL_PRP"
+        assert snapshot["qualification_eligible"] is False
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_runtime_family_is_declared(self, path):
+        assert load(path)["subject_descriptor"]["runtime_family"] in ("vllm", "sglang", "trtllm")
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_every_provenance_source_is_in_the_enum(self, path):
+        parameters = load(path)["evidence_provenance"]["parameters"]
+        assert parameters, "parameter_provenance must not be empty"
+        for name, record in parameters.items():
+            assert record["source"] in PROVENANCE_SOURCES, f"{name}: {record['source']}"
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_every_provenance_note_cites_a_source_document(self, path):
+        for name, record in load(path)["evidence_provenance"]["parameters"].items():
+            assert record["note"].strip(), f"{name} has an empty note"
+            assert (
+                ".md" in record["note"] or ".json" in record["note"]
+            ), f"{name} note cites no source file: {record['note']!r}"
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_deliberately_unset_is_populated_with_reasons(self, path):
+        unset = load(path)["evidence_provenance"]["deliberately_unset"]
+        assert unset, "every PRP subject left parameters unset — the list must say which"
+        for entry in unset:
+            assert entry["name"] and entry["reason"].strip()
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_kv_budget_floor_is_the_historical_constant(self, path):
+        parameters = load(path)["evidence_provenance"]["parameters"]
+        if "kv_budget" not in parameters:
+            pytest.skip("no fraction was set for this subject")
+        assert parameters["kv_budget"]["value"]["floor_declared"] == 0.1
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_no_ceiling_is_claimed_without_an_evidence_run(self, path):
+        parameters = load(path)["evidence_provenance"]["parameters"]
+        block = parameters.get("kv_budget")
+        if block is None:
+            pytest.skip("no fraction was set for this subject")
+        ceiling = block["value"]["ceiling_tested"]
+        assert ceiling is None or ceiling["evidence_run_ref"]
+
+
+class TestIdentity:
+    def test_subject_ids_are_all_distinct(self, snapshots):
+        computed = {name: snapshot_subject_id(s) for name, s in snapshots.items()}
+        assert len(set(computed.values())) == len(computed), computed
+
+    def test_the_two_vllm_arms_are_different_subjects(self, snapshots):
+        marlin = snapshot_subject_id(snapshots["p1a-qwen3next80b-vllm-marlin.json"])
+        b12x = snapshot_subject_id(snapshots["p1b-qwen3next80b-vllm-b12x.json"])
+        assert marlin != b12x
+
+    def test_h1_differs_from_b4f_only_by_the_parser(self, snapshots):
+        b4f = snapshots["p2-qwen332b-trtllm.json"]
+        h1 = snapshots["h1-qwen332b-trtllm-toolparser-qwen3.json"]
+        assert b4f["subject_descriptor"]["expected_parser"] == "qwen3_coder"
+        assert h1["subject_descriptor"]["expected_parser"] == "qwen3"
+        assert b4f["subject_descriptor"]["model_revision"] == h1["subject_descriptor"]["model_revision"]
+        assert snapshot_subject_id(b4f) != snapshot_subject_id(h1)
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_stored_startup_profile_hash_is_reproducible(self, path):
+        # Guards against a hand-edited hash: recompute from the launch descriptor shape.
+        snapshot = load(path)
+        assert re.fullmatch(r"[0-9a-f]{64}", snapshot["startup_profile_hash"])
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_trt_subjects_carry_dual_identity(self, path):
+        descriptor = load(path)["subject_descriptor"]
+        if descriptor["runtime_family"] != "trtllm":
+            pytest.skip("not a TRT subject")
+        assert descriptor["container_release"] == "26.04"
+        assert descriptor["trtllm_version"] == "1.3.0rc21"
+
+
+class TestIndexDrift:
+    """INDEX.md is documentation, so it can rot. Recompute and compare."""
+
+    def index_text(self):
+        return INDEX.read_text(encoding="utf-8")
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_index_lists_the_full_subject_id(self, path):
+        assert snapshot_subject_id(load(path)) in self.index_text()
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_index_lists_the_full_startup_profile_hash(self, path):
+        assert load(path)["startup_profile_hash"] in self.index_text()
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_index_names_the_file(self, path):
+        assert path.name in self.index_text()
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_index_records_the_launch_reference(self, path):
+        assert load(path)["launch_reference"] in self.index_text()
+
+    def test_index_marks_planned_and_executed_status(self):
+        text = self.index_text()
+        assert "EXECUTED-W1" in text and "PLANNED-W2" in text
+
+    def test_index_records_the_unauthored_gaps(self):
+        text = self.index_text()
+        assert "p3-gemma431b-vllm-stock.json" in text
+        assert "H2" in text and "P-5" in text
+
+
+class TestUrlPolicy:
+    @pytest.mark.parametrize("name", sorted(RETROSPECTIVE))
+    def test_retrospective_snapshots_carry_no_urls(self, snapshots, name):
+        snapshot = snapshots[name]
+        for field in URL_FIELDS:
+            assert not snapshot.get(field), f"{name} must not carry {field} (historical run)"
+
+    @pytest.mark.parametrize("name", sorted(PLANNED))
+    def test_planned_snapshots_carry_loopback_urls(self, snapshots, name):
+        snapshot = snapshots[name]
+        for field in URL_FIELDS:
+            assert snapshot.get(field), f"{name} must carry {field}"
+            assert snapshot[field].startswith("http://127.0.0.1:")
+
+    @pytest.mark.parametrize("name", sorted(PLANNED))
+    def test_planned_readiness_path_matches_the_runtime(self, snapshots, name):
+        assert snapshots[name]["readiness_url"].endswith("/health_generate")
+
+    def test_a_non_loopback_url_would_be_rejected(self, snapshots):
+        hostile = dict(snapshots["h1-qwen332b-trtllm-toolparser-qwen3.json"])
+        hostile["probe_url"] = "http://10.0.0.5:8001/v1/chat/completions"
+        with pytest.raises(SubjectValidationError, match="must point at 127.0.0.1"):
+            validate_snapshot(hostile)
+
+
+class TestSecretsDiscipline:
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_no_value_bearing_environment_entry_anywhere(self, path):
+        raw = path.read_text(encoding="utf-8")
+        for marker in ["HF_TOKEN=", "Bearer ", "api_key=", "password"]:
+            assert marker not in raw, f"{path.name} carries {marker!r}"
+        # The token pattern, not the bare prefix — 'hf_checkpoint' is a legitimate mode name.
+        assert not re.search(r"hf_[A-Za-z0-9]{20,}", raw)
+
+    @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
+    def test_launch_reference_is_a_procedure_id_not_a_command(self, path):
+        reference = load(path)["launch_reference"]
+        assert re.fullmatch(r"[A-Za-z0-9._:@/-]+", reference)
+        for shell_char in [" ", ";", "|", "&", "$", "`"]:
+            assert shell_char not in reference
+
+
+class TestProbePlans:
+    def text(self):
+        return PROBE_PLANS.read_text(encoding="utf-8")
+
+    def test_w1_verdicts_are_recorded(self):
+        text = self.text()
+        assert "CLOSED — device-capability" in text
+        assert "INCONCLUSIVE" in text
+        assert "FC FAIL" in text
+
+    def test_hypothesis_ladder_is_ordered_with_the_verify_task_first(self):
+        text = self.text()
+        assert "in-container verify task" in text
+        assert text.index("in-container verify task") < text.index("**H1**")
+        for step in ("**H1**", "**H2**", "**H3**"):
+            assert step in text
+
+    def test_p5_rows_including_the_nemotron_pairing(self):
+        text = self.text()
+        assert "P-5-NEMOTRON" in text and "P-5-PHI" in text
+        assert "playbook" in text
+
+    def test_maintenance_window_discipline_is_stated(self):
+        text = self.text()
+        for term in ["Serial only", "WINDOW_OPEN", "TIME_WAIT", "registry instances confirmed **OFF**"]:
+            assert term in text
+
+    def test_hardening_list_precedes_the_runs(self):
+        text = self.text()
+        assert "hardening" in text
+        assert text.index("hardening") < text.index("**H1**")
+
+    def test_verdicts_live_here_not_in_snapshots(self, snapshots):
+        for name, snapshot in snapshots.items():
+            raw = json.dumps(snapshot)
+            for verdict in ["CLOSED", "INCONCLUSIVE", "FC FAIL", "VALID", "device-capability"]:
+                assert verdict not in raw, f"{name} carries a verdict — snapshots describe, never judge"

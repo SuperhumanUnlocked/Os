@@ -1,0 +1,63 @@
+{
+  "context_cap": "model_default",
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "max_seq_len",
+        "reason": "not carried by run-b4-fallback.sh; inferred 40960 (finding 25, findings.md)"
+      },
+      {
+        "name": "free_gpu_memory_fraction",
+        "reason": "not set; rc21 default 0.9 applied (finding 21, findings.md)"
+      }
+    ],
+    "parameters": {
+      "backend": {
+        "note": "held constant vs B4F (BL-052A-S1_PRP_Launch_Procedures.md \u00a76)",
+        "source": "operator_ruling",
+        "value": "pytorch"
+      },
+      "reasoning_parser": {
+        "note": "rc21 LlmArgs dump (finding 24, findings.md)",
+        "source": "runtime_default_verified",
+        "value": "qwen3"
+      },
+      "tool_parser": {
+        "note": "finding-27 H1: single variable vs B4F (BL-052A-S1_PRP_Launch_Procedures.md \u00a76)",
+        "source": "w2_hypothesis",
+        "value": "qwen3"
+      }
+    }
+  },
+  "launch_reference": "H1",
+  "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-h1",
+  "qualification_eligible": false,
+  "readiness_budget": 120,
+  "readiness_url": "http://127.0.0.1:8001/health_generate",
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 0.0
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 1,
+  "startup_profile_hash": "9cd3c084ac3bd656e3491b63a706794fed6cde5552f42a51dd095f46c553dbe1",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/Qwen3-32B-FP4@16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "container_release": "26.04",
+    "execution_mode": "hf_checkpoint_pytorch",
+    "expected_backend": "pytorch",
+    "expected_parser": "qwen3",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--Qwen3-32B-FP4/snapshots/16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "model_repo": "nvidia/Qwen3-32B-FP4",
+    "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "quantization_build": "FP4",
+    "runtime_family": "trtllm",
+    "runtime_image_digest": "sha256:13fec2fefd5e10cad82ecdc0fe6fa142080941e4b89ac6b5f3e74895d8db1342",
+    "runtime_image_tag": "nvcr.io/nvidia/tensorrt-llm/release:1.3.0rc21",
+    "trtllm_version": "1.3.0rc21"
+  }
+}
