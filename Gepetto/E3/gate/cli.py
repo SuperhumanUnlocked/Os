@@ -129,6 +129,9 @@ def _runtime_family_for(root, run_event_id: str) -> str:
 
 def _execute(args, driver_factory, root, out) -> int:
     driver = driver_factory(root)
+    # Live progress to stderr so stdout stays clean for the RESULT line.
+    if hasattr(driver, "progress"):
+        driver.progress = lambda message: print(f"... {message}", file=sys.stderr, flush=True)
     outcome = driver.execute(args.run_event_id)
     _render(outcome, out)
     return _result(out, outcome.state, outcome.run_event_id)

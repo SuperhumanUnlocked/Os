@@ -111,6 +111,23 @@ class TestReadinessCadence:
         assert calls == []
 
 
+class TestReadinessProgress:
+    URL = "http://127.0.0.1:8001/health"
+
+    def test_progress_fires_once_per_poll(self):
+        client, clock, calls = client_with([(503, "")] * 3 + [(200, "ok")])
+        seen = []
+        client.progress = seen.append
+        client.poll_readiness(self.URL, 600)
+        assert len(seen) == 4
+        assert all("readiness poll #" in line for line in seen)
+
+    def test_progress_defaults_to_a_noop(self):
+        client, clock, calls = client_with([(200, "ok")])
+        # No progress set — must not raise.
+        assert client.poll_readiness(self.URL, 600).ready is True
+
+
 class TestCarriedBy:
     @pytest.mark.parametrize(
         "content,reasoning,expected",

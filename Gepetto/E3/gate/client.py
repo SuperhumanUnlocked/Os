@@ -77,6 +77,10 @@ def _default_transport(method: str, url: str, body: bytes | None, timeout: float
         return exc.code, exc.read().decode("utf-8", errors="replace")
 
 
+def _no_progress(_message: str) -> None:
+    pass
+
+
 @dataclass
 class GateClient:
     transport: object = _default_transport
@@ -86,6 +90,7 @@ class GateClient:
     slow_interval_s: float = READINESS_SLOW_INTERVAL_S
     fast_window_s: float = READINESS_FAST_WINDOW_S
     probe_payload_version: str = ""
+    progress: object = _no_progress
     _unused: tuple = field(default=(), repr=False)
 
     def poll_readiness(self, url: str, budget_s: float) -> ReadinessResult:
@@ -103,6 +108,7 @@ class GateClient:
             polls += 1
             status = self._try_once(url)
             last_status = status if status is not None else last_status
+            self.progress(f"readiness poll #{polls} t={now - start:.0f}s status={status}")
             if status is not None and 200 <= status < 300:
                 ready_time = self.clock()
                 return ReadinessResult(True, ready_time, polls, ready_time - start, status)

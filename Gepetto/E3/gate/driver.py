@@ -128,6 +128,7 @@ class GateDriver:
     clock: object = lambda: ""
     correlation_id: str = "s1"
     probe_payload: dict = field(default_factory=lambda: dict(DEFAULT_PROBE_PAYLOAD))
+    progress: object = staticmethod(lambda _message: None)
 
     def prepare(self, snapshot: dict) -> PreparedRun:
         prepared = self.lifecycle.prepare(snapshot)
@@ -182,6 +183,9 @@ class GateDriver:
         readiness = None
         probes: list[dict] = []
         if self.client is not None and launch.get("readiness_url"):
+            self.progress(f"readiness: polling {launch['readiness_url']} ...")
+            if hasattr(self.client, "progress"):
+                self.client.progress = self.progress
             readiness = self.client.poll_readiness(
                 launch["readiness_url"], float(launch.get("readiness_budget") or 0)
             )
@@ -270,11 +274,14 @@ class GateDriver:
         """FC pair when the snapshot names a known spec; otherwise the single boot probe."""
         spec = PROBE_SPECS.get(launch.get("probe_version"))
         if spec is None:
+            self.progress("probe: boot")
             return [self._probe(launch["probe_url"])]
-        return [
-            score_fc_probe(spec["version"], request, self.client.probe(launch["probe_url"], request["payload"]))
-            for request in spec["requests"]
-        ]
+        rows = []
+        for index, request in enumerate(spec["requests"], start=1):
+            self.progress(f"probe {index}/{len(spec['requests'])}: {request['name']} ({request['kind']})")
+            result = self.client.probe(launch["probe_url"], request["payload"])
+            rows.append(score_fc_probe(spec["version"], request, result))
+        return rows
 
     def _probe(self, url: str) -> dict:
         result = self.client.probe(url, self.probe_payload)

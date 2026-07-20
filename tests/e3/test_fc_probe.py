@@ -127,6 +127,26 @@ NEGATIVE_FAIL = FakeProbeResult(
 )
 
 
+class TestProbeProgress:
+    def test_a_line_is_emitted_per_probe_request(self, tmp_path):
+        root = ensure_layout(tmp_path / "evidence")
+        provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())
+        lifecycle = ManualPrpLifecycle(root, provider)
+        client = ScriptedClient([POSITIVE_PASS, NEGATIVE_PASS])
+        seen = []
+        driver = GateDriver(
+            root=root, lifecycle=lifecycle, client=client,
+            clock=lambda: "2026-07-20T09:00:00Z", progress=seen.append,
+        )
+        prepared = driver.prepare(fc_snapshot())
+        driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
+        driver.execute(prepared.run_event_id)
+        probe_lines = [line for line in seen if line.startswith("probe ")]
+        assert len(probe_lines) == 2
+        assert "fc-positive" in probe_lines[0]
+        assert "fc-negative" in probe_lines[1]
+
+
 class TestSpecRegistry:
     def test_probe_2_v2_is_the_registered_fc_pair(self):
         spec = PROBE_SPECS["PROBE-2-v2"]
