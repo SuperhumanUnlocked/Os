@@ -48,7 +48,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | Dimension | Values | Purpose |
 |-----------|--------|---------|
-| **Module** | `EC` · `M2` · `MK` · `EPOPTIS` · `CORDIS` · `SPARK` · `INFRA` · `CROSS` | Where in Target Architecture |
+| **Module** | `EC` · `M2` · `MK` · `E3` · `EPOPTIS` · `CORDIS` · `SPARK` · `INFRA` · `CROSS` | Where in Target Architecture |
 | **Component** | `S0`–`S5` · `UI` · `Agent` · `—` | Granular location (within Module) |
 | **Type** | `BUG` · `REF` · `FEAT` · `NEW` · `OPS` · `SPIKE` · `RESEARCH` | What kind of change |
 | **Scope** | `LOCAL` · `CROSS` · `ARCH` | Blast radius |
@@ -98,6 +98,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-107 | UI Caller Principals (caller↔slot binding on M² UI rails) | M2+EC | — | ARCH | CROSS | M | IDEA | 2026-07-12 |
+| BL-115 | GATE evidence archive UI (archive-location picker, bundle/results viewer; installed-product default = in-install-root — dev default stays outside working tree) | E3 | — | FEAT | CROSS | L | IDEA | 2026-07-20 |
 
 ### Cluster C — Governance & Security
 
