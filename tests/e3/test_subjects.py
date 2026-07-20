@@ -223,8 +223,8 @@ class TestKvBudget:
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
             validate_kv_budget({"floor_declared": 0.1, "ceiling_tested": None, "chosen": 0.9})
 
-    def test_ordering_still_binds_regardless_of_origin(self):
-        for origin in ("MANUAL_PRP", "W5_PROFILE"):
+    def test_ordering_still_binds_regardless_of_authority(self):
+        for authority in ("MANUAL_PRP", "W5_PROFILE"):
             with pytest.raises(SubjectValidationError, match="must be <= ceiling_tested"):
                 validate_kv_budget(
                     {
@@ -232,7 +232,7 @@ class TestKvBudget:
                         "ceiling_tested": {"value": 0.4, "evidence_run_ref": "run:1"},
                         "chosen": 0.7,
                     },
-                    snapshot_origin=origin,
+                    profile_hash_authority=authority,
                 )
 
     def test_tested_ceiling_requires_evidence_reference(self):
@@ -246,8 +246,8 @@ class TestKvBudget:
             )
 
 
-class TestKvCapIsManualPrpScoped:
-    """The 0.85 guard is a MANUAL_PRP-domain rule; W5 profiles carry their own authority."""
+class TestKvCapIsKeyedOffProfileHashAuthority:
+    """The 0.85 guard binds operator-chosen numbers; a W5 profile vouches for its own."""
 
     OVER_CAP = {
         "floor_declared": 0.1,
@@ -258,24 +258,38 @@ class TestKvCapIsManualPrpScoped:
 
     def test_manual_prp_enforces_the_cap(self):
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
-            validate_kv_budget(self.OVER_CAP, snapshot_origin="MANUAL_PRP")
+            validate_kv_budget(self.OVER_CAP, profile_hash_authority="MANUAL_PRP")
 
     def test_w5_profile_is_uncapped(self):
-        assert validate_kv_budget(self.OVER_CAP, snapshot_origin="W5_PROFILE") is not None
+        assert validate_kv_budget(self.OVER_CAP, profile_hash_authority="W5_PROFILE") is not None
 
     def test_manual_prp_enforces_the_cap_on_an_untested_ceiling(self):
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
-            validate_kv_budget(self.OVER_CAP_UNTESTED, snapshot_origin="MANUAL_PRP")
+            validate_kv_budget(self.OVER_CAP_UNTESTED, profile_hash_authority="MANUAL_PRP")
 
     def test_w5_profile_is_uncapped_on_an_untested_ceiling(self):
-        assert validate_kv_budget(self.OVER_CAP_UNTESTED, snapshot_origin="W5_PROFILE") is not None
+        assert (
+            validate_kv_budget(self.OVER_CAP_UNTESTED, profile_hash_authority="W5_PROFILE")
+            is not None
+        )
 
-    def test_default_origin_fails_closed_to_capped(self):
+    def test_default_authority_fails_closed_to_capped(self):
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
             validate_kv_budget(self.OVER_CAP)
 
+    def test_w5_profile_still_requires_an_evidence_reference(self):
+        with pytest.raises(SubjectValidationError, match="evidence_run_ref"):
+            validate_kv_budget(
+                {
+                    "floor_declared": 0.1,
+                    "ceiling_tested": {"value": 0.9, "evidence_run_ref": ""},
+                    "chosen": 0.85,
+                },
+                profile_hash_authority="W5_PROFILE",
+            )
+
     def test_live_ec_reference_values_are_rejected_under_manual_prp(self):
-        # vllm-gptoss120b in the EC registry sits at ui_max 0.9 — above the PRP guard.
+        # vllm-gptoss120b in the EC registry sits at ui_max 0.9 — above the operator guard.
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
             validate_kv_budget(
                 {
@@ -283,13 +297,33 @@ class TestKvCapIsManualPrpScoped:
                     "ceiling_tested": {"value": 0.9, "evidence_run_ref": "ec:vllm-gptoss120b"},
                     "chosen": 0.7,
                 },
-                snapshot_origin="MANUAL_PRP",
+                profile_hash_authority="MANUAL_PRP",
             )
 
+
+class TestKvCapThroughTheSnapshot:
+    """Both authority branches are reachable end-to-end; snapshot_origin stays MANUAL_PRP-only."""
+
+    def over_cap_snapshot(self, authority):
+        candidate = copy.deepcopy(snapshot(profile_hash_authority=authority))
+        candidate["evidence_provenance"]["parameters"]["kv_budget"]["value"] = {
+            "floor_declared": 0.1,
+            "ceiling_tested": {"value": 0.9, "evidence_run_ref": "run:1"},
+            "chosen": 0.85,
+        }
+        return candidate
+
     def test_manual_prp_snapshot_rejects_an_over_cap_budget(self):
-        broken = copy.deepcopy(snapshot())
-        broken["evidence_provenance"]["parameters"]["kv_budget"]["value"] = self.OVER_CAP
         with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+            validate_snapshot(self.over_cap_snapshot("MANUAL_PRP"))
+
+    def test_w5_profile_snapshot_accepts_an_over_cap_budget(self):
+        assert validate_snapshot(self.over_cap_snapshot("W5_PROFILE")) is not None
+
+    def test_w5_profile_snapshot_still_enforces_ordering(self):
+        broken = self.over_cap_snapshot("W5_PROFILE")
+        broken["evidence_provenance"]["parameters"]["kv_budget"]["value"]["chosen"] = 0.05
+        with pytest.raises(SubjectValidationError, match="floor_declared"):
             validate_snapshot(broken)
 
     def test_manual_prp_snapshot_accepts_a_budget_at_the_cap(self):
@@ -300,6 +334,13 @@ class TestKvCapIsManualPrpScoped:
             "chosen": 0.85,
         }
         assert validate_snapshot(candidate) is not None
+
+    def test_snapshot_origin_enum_is_unchanged(self):
+        from Gepetto.E3.gate.subjects import SNAPSHOT_ORIGINS
+
+        assert SNAPSHOT_ORIGINS == ("MANUAL_PRP",)
+        with pytest.raises(SubjectValidationError, match="snapshot_origin invalid"):
+            validate_snapshot(snapshot(snapshot_origin="W5_PROFILE"))
 
 
 class TestParameterProvenance:

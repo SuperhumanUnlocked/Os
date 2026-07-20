@@ -29,6 +29,10 @@ CONTEXT_CAP_MODEL_DEFAULT = "model_default"
 
 KV_BUDGET_ABSOLUTE_MAX = 0.85
 
+# The cap guards operator-chosen numbers. A W5-generated profile carries its own
+# measured authority, so it is bound by ordering and evidence, not by this ceiling.
+KV_CAP_AUTHORITY = "MANUAL_PRP"
+
 SNAPSHOT_FIELDS = (
     "snapshot_schema_version",
     "snapshot_origin",
@@ -153,10 +157,10 @@ def validate_context_cap(value: object) -> object:
     return value
 
 
-def validate_kv_budget(value: object, *, snapshot_origin: str = "MANUAL_PRP") -> dict:
-    """Ordering always binds; the 0.85 absolute cap is a MANUAL_PRP-domain guard only."""
+def validate_kv_budget(value: object, *, profile_hash_authority: str = KV_CAP_AUTHORITY) -> dict:
+    """Ordering always binds; the 0.85 absolute cap applies only to MANUAL_PRP authority."""
     kv = _require_mapping(value, "kv_budget")
-    cap_applies = snapshot_origin == "MANUAL_PRP"
+    cap_applies = profile_hash_authority == KV_CAP_AUTHORITY
     for field in ("floor_declared", "ceiling_tested", "chosen"):
         _require(field in kv, f"kv_budget missing required field: {field}")
 
@@ -200,7 +204,9 @@ def validate_kv_budget(value: object, *, snapshot_origin: str = "MANUAL_PRP") ->
     return kv
 
 
-def validate_parameter_provenance(value: object, *, snapshot_origin: str = "MANUAL_PRP") -> dict:
+def validate_parameter_provenance(
+    value: object, *, profile_hash_authority: str = KV_CAP_AUTHORITY
+) -> dict:
     block = _require_mapping(value, "parameter_provenance")
     for field in ("parameters", "deliberately_unset"):
         _require(field in block, f"parameter_provenance missing required field: {field}")
@@ -215,7 +221,7 @@ def validate_parameter_provenance(value: object, *, snapshot_origin: str = "MANU
             f"parameter_provenance.parameters.{name}.source invalid: {record['source']!r}",
         )
         if name == "kv_budget":
-            validate_kv_budget(record["value"], snapshot_origin=snapshot_origin)
+            validate_kv_budget(record["value"], profile_hash_authority=profile_hash_authority)
 
     unset = block["deliberately_unset"]
     _require(isinstance(unset, list), "parameter_provenance.deliberately_unset must be a list")
@@ -292,7 +298,8 @@ def validate_snapshot(value: object) -> dict:
     validate_reference(snapshot["profile_reference"], "profile_reference")
     validate_context_cap(snapshot["context_cap"])
     validate_parameter_provenance(
-        snapshot["evidence_provenance"], snapshot_origin=snapshot["snapshot_origin"]
+        snapshot["evidence_provenance"],
+        profile_hash_authority=snapshot["profile_hash_authority"],
     )
 
     readiness = snapshot["readiness_budget"]
