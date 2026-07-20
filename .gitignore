@@ -173,3 +173,6 @@ AGENTS.md
 # ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
 # tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.
 Gepetto/EC/Tools/OpenAITunnelclient/
+
+# Temporary BL-052 operator spreadsheet (delete file + this line at BL-052 close)
+workspace/Spark_LLM_Runtime_Overview.ods
