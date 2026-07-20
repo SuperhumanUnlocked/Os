@@ -168,14 +168,14 @@ Gepetto/EC/workerbee/
 ```powershell
 cd D:\Lab\Gepetto
 $env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.EC.workerbee.http_adapter
+uv run --locked python -m Gepetto.EC.workerbee.http_adapter
 ```
 
 ## Test/Smoke
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\workerbee\tests\ -v
+uv run --locked python -m pytest Gepetto\EC\workerbee\tests\ -v
 
 curl http://127.0.0.1:8300/health
 ```

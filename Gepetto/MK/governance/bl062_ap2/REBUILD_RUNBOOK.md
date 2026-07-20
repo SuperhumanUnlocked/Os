@@ -31,32 +31,32 @@ $env:PYTHONPATH = "D:\Lab"
 
 **1. Rehearse (must print `REHEARSAL: GREEN`, exit 0). Read-only — builds temp DBs only.**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap2.rehearse
+uv run --locked python -m Gepetto.MK.governance.bl062_ap2.rehearse
 ```
 
 **2. Capture the delta to a durable file (read-only). Inspect: 3 workspace_root, 6 bindings.**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap2.capture_delta capture --out .\bl062_delta.json
+uv run --locked python -m Gepetto.MK.governance.bl062_ap2.capture_delta capture --out .\bl062_delta.json
 ```
 
 **3. Take an explicit pre-rebuild snapshot (BL-054 restore point).**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence snapshot --db governance
+uv run --locked python -m Gepetto.persistence snapshot --db governance
 ```
 
 **4. Migrate the live DB (in-place rebuild via 006; auto-takes a pre-migration snapshot too).**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence migrate up --db governance
+uv run --locked python -m Gepetto.persistence migrate up --db governance
 ```
 
 **5. Apply the captured delta (populates `client_bindings`; `workspace_root` re-applied idempotently).**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap2.capture_delta apply --db .\Gepetto\MK\governance\data\governance.db --delta .\bl062_delta.json
+uv run --locked python -m Gepetto.MK.governance.bl062_ap2.capture_delta apply --db .\Gepetto\MK\governance\data\governance.db --delta .\bl062_delta.json
 ```
 
 **6. Verify the live rebuild (must print `VERIFY: GREEN`, exit 0).**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap2.capture_delta verify --db .\Gepetto\MK\governance\data\governance.db --delta .\bl062_delta.json
+uv run --locked python -m Gepetto.MK.governance.bl062_ap2.capture_delta verify --db .\Gepetto\MK\governance\data\governance.db --delta .\bl062_delta.json
 ```
 
 **7. Bring the Workbench up and smoke `internal_2` File-Ops (still gated by `service.yaml` until AP-4).**
@@ -64,9 +64,9 @@ $env:PYTHONPATH = "D:\Lab"
 ## Rollback (if step 6 is RED or anything looks wrong)
 Restore the pre-rebuild snapshot (governance recovery is snapshot-only binary restore):
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db governance
+uv run --locked python -m Gepetto.persistence recover --db governance
 ```
-Then re-verify status: `.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence status`.
+Then re-verify status: `uv run --locked python -m Gepetto.persistence status`.
 
 ## Post-rebuild expected state
 - `_schema_version` = **6**; `clients` = 7 rows (authz + `workspace_root` unchanged from live).

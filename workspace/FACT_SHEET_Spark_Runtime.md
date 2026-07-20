@@ -355,7 +355,7 @@ Agent Specs regenerieren (von Windows):
 
 ```powershell
 $env:PYTHONPATH = "D:\Lab"
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.admin generate-specs --output D:\Lab\Spark\agent\specs\
+uv run --locked python -m Gepetto.EC.registry.admin generate-specs --output D:\Lab\Spark\agent\specs\
 ```
 
 ---

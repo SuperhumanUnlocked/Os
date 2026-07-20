@@ -100,7 +100,7 @@ Status writes target only the named instance; no cross-instance side-effects. Si
 
 ```powershell
 $env:PYTHONPATH = "D:\Lab"
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.EC.registry.cli <subcommand>
+uv run --locked python -m Gepetto.EC.registry.cli <subcommand>
 ```
 
 Subcommands:
@@ -157,5 +157,5 @@ Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all mig
 Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Lab`:
 
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto/EC/registry -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=C:\Temp\pytest-gepetto
 ```
