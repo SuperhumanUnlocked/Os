@@ -219,7 +219,7 @@ class TestTrtllmThroughTheLifecycle:
                 "runtime_image_digest": "sha256:bbbb",
                 "container_release": "26.04",
                 "trtllm_version": "1.3.0rc21",
-                "expected_backend": "trtllm",
+                "expected_backend": "PyTorch",
                 "expected_parser": "qwen3_coder",
                 "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
             }
@@ -234,9 +234,9 @@ class TestTrtllmThroughTheLifecycle:
         )
         assert "BACKEND_SUBSTITUTION" not in attached.invalid_reasons
 
-    def test_trtllm_reaches_ready_with_both_axes_recorded_as_provisional_gaps(self, tmp_path):
-        # Neither trtllm fixture carries a MoE/attention selection record; under PRP
-        # that is now an exempt, provisionally-recorded gap rather than INVALID.
+    def test_trtllm_reaches_ready_with_a_confirmed_backend(self, tmp_path):
+        # The re-cut execution-backend record confirms the backend outright; only the
+        # tool-parser axis remains a recorded gap.
         root, adapter = lifecycle(tmp_path, family="trtllm")
         prepared = adapter.prepare(self.trt_snapshot())
         attached = adapter.attach_evidence(
@@ -244,8 +244,8 @@ class TestTrtllmThroughTheLifecycle:
         )
         assert attached.run_state == "READY"
         assert attached.run_validity == "VALID"
-        assert any("backend_registration" in g and "PROVISIONAL" in g for g in attached.observability_gaps)
         assert any("parser_registration" in g for g in attached.observability_gaps)
+        assert not any("backend_registration" in g for g in attached.observability_gaps)
 
     def test_trtllm_run_completes_end_to_end(self, tmp_path):
         root, adapter = lifecycle(tmp_path, family="trtllm")

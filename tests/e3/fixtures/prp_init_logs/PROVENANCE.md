@@ -1,79 +1,160 @@
 # fixtures/PROVENANCE.md — AP-2b-B2v2 (BL-052A-S1)
 
-Generated 2026-07-20 on spark-509a from the operator window captures. Read-only derivation.
+Re-cut 2026-07-20 from ONE shared section spec after full-log verification found that the
+previous per-fixture specs missed 12 selection/registration records and left the A/B arms
+asymmetric. Read-only derivation from the raw init logs on spark-509a.
 
-## Redaction policy applied
+## Curation rule (now enforced)
 
-- Scanned all source logs for: `hf_[A-Za-z0-9]{20,}`, `Bearer `, `api[_-]?key`, hostname `spark-509a`, host paths under `/home/gepetto`.
-- **Result: zero redactions were necessary.** The only pattern hit was the literal string `api_key=None`
-  in the SGLang `ServerArgs` dump, which carries no secret; per the never-rewrite-kept-lines rule it was left verbatim.
-- No hostnames and no host paths appear in any runtime log: containers run with the HF cache bind-mounted at
-  `/root/.cache/huggingface`, so every path the runtimes log is already the canonical in-container path.
-- Loopback `127.0.0.1` retained as permitted.
+**One shared section spec per fixture set — never per fixture.** The previous cut used a
+different pattern list for the marlin arm than for the b12x arm, so the marlin fixture
+contained `Using FlashInferCutlassNvFp4LinearKernel for NVFP4 GEMM` and the b12x fixture did
+not. A consumer comparing the pair would have inferred a difference that the full logs show
+does not exist. Asymmetric cuts of a comparison pair are a correctness defect, not a
+cosmetic one.
 
-## Extraction method
+## Shared section spec
 
-Each fixture is a **non-contiguous** extract: every kept line is a complete, self-contained log record copied
-verbatim with no modification. Section headers (`## [name]`) are added around them. Original line numbers are
-listed below so any line can be traced back to its source.
+| Section | Pattern (case-insensitive) |
+|---|---|
+| `version-banner` | `NVIDIA Release|vLLM Version|version 0\.22\.1|TensorRT LLM version|sglang 0\.|SGLang` |
+| `model-resolution` | `HF_HUB_OFFLINE is True, replace model_id|Found local HF snapshot|revision='[0-9a-f]{40}'` |
+| `quant-detect` | `Detected ModelOpt NVFP4 checkpoint|Detected nvfp4 checkpoint|Using ModelOptModelLoader|quant_algo=NVFP4` |
+| `linear-kernel-selection` | `Using FlashInfer\w*Kernel|for NVFP4 GEMM|Nvfp4GemmConfig` |
+| `moe-backend-selection` | `NvFp4 MoE backend out of potential|Using MoEPrepareAndFinalize|MoeConfig\(backend=|moe_runner_backend` |
+| `attention-backend-selection` | `attention backend out of potential|Attention backend not specified|Using hybrid linear attention backend|ATTENTION RUNTIME FEATURES|attn_backend=` |
+| `execution-backend` | `Using LLM with PyTorch backend|backend='pytorch'` |
+| `ir-op-priority` | `Final IR op priority` |
+| `autotune-status` | `Skipping FlashInfer autotune|enable_flashinfer_autotune|disable_flashinfer_autotune` |
+| `model-defaults` | `Applied model defaults for` |
+| `kv-cache-sizing` | `Primary/secondary blocks for window sizes|max_seq_len is not specified|max_gpu_total_bytes|kv_cache_dtype` |
+| `compat-warnings` | `does not have native support for FP4|q scaling factor|KV cache scaling factor|Partial reuse is not supported|Skipping device transfer` |
+| `sampling-defaults` | `sampling parameters have been overridden|default chat sampling params` |
+| `parser-records` | `tool_call_parser|reasoning_parser|tool_parser` |
+| `readiness` | `Available routes are|Application startup complete|Uvicorn running|server is fired up|Route: /health` |
+
+Cap: 6 lines per section per fixture. Sections with no match are emitted
+as `ABSENT`, which is itself reportable evidence (see `parser-records` on the TRT fixtures).
+
+## Redaction policy
+
+Scanned for `hf_[A-Za-z0-9]{20,}`, `Bearer <tok>`, hostname `spark-509a`, host paths under
+`/home/gepetto`.
+**Result: zero redactions necessary** — no tokens, hostnames or host paths occur in any kept line.
+Containers log the in-container path `/root/.cache/huggingface`, so no host path is ever emitted.
+The literal `api_key=None` in the SGLang `ServerArgs` dump carries no secret and is kept verbatim
+per the never-rewrite-kept-lines rule. Loopback `127.0.0.1` retained as permitted.
+
+## Note on line sizes
+
+`parser-records`, `attention-backend-selection` and `moe-backend-selection` may capture the
+runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB, TRT `LlmArgs`
+~4.7 KB) because those dumps are the ONLY place parser values appear. They are kept whole.
+
+## Fixtures
 
 ### vllm-26.06-marlin.log
+- subject: vLLM 26.06, --moe-backend marlin (A arm)
 - source: `runtime-init-vllm-20260720T072822-b1.log`  sha256 `71f5c768c54707ebd14ff0fb6df0252c7a1827344a301ec1d89be4ab019eb656`
-- fixture sha256: `f3515bc5a6f853869fb5a0b93643f994c37a0eb9d9589c29fd31e83e45264f25`
+- fixture sha256: `8c9717deb14aeed7a1350a5a7e37ccec462f1d97f7b908af0dea124fa83b25c2`
 - sections (source line numbers):
-  - `[version-banner]` 3 line(s), lines 6–23: [6, 7, 23]
-  - `[model-resolution]` 2 line(s), lines 27–28: [27, 28]
-  - `[quant-detect]` 1 line(s), lines 34–34: [34]
-  - `[backend-selection]` 3 line(s), lines 43–46: [43, 45, 46]
-  - `[fp4-compat-warning]` 1 line(s), lines 75–75: [75]
-  - `[kv-scale-warning]` 2 line(s), lines 77–78: [77, 78]
-  - `[sampling-override]` 1 line(s), lines 164–164: [164]
-  - `[readiness]` 3 line(s), lines 167–198: [167, 176, 198]
+  - `[version-banner]` [6, 7, 23]
+  - `[model-resolution]` [28]
+  - `[quant-detect]` [34]
+  - `[linear-kernel-selection]` [43]
+  - `[moe-backend-selection]` [45, 76]
+  - `[attention-backend-selection]` [46]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` [36, 160]
+  - `[autotune-status]` [38, 95]
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [38]
+  - `[compat-warnings]` [75, 77, 78]
+  - `[sampling-defaults]` [164]
+  - `[parser-records]` [27, 38]
+  - `[readiness]` [167, 176, 198]
 
 ### vllm-26.06-b12x.log
+- subject: vLLM 26.06, --moe-backend flashinfer_b12x (B arm)
 - source: `runtime-init-vllm-20260720T073824-b2.log`  sha256 `ccc493a746a8c359c5278318a3c15f18d57f26caf04f93d7eae7773b56fa71e1`
-- fixture sha256: `efc151eb3e0926d1ac46957dadedacbba3eeb79cc2be54c6aafb63937407e49e`
+- fixture sha256: `483c60abbfb05f602a92f949ebd16928ffb99aa38d4bdde4ba31abcd672257cc`
 - sections (source line numbers):
-  - `[version-banner]` 3 line(s), lines 6–23: [6, 7, 23]
-  - `[model-resolution]` 2 line(s), lines 27–28: [27, 28]
-  - `[backend-selection]` 3 line(s), lines 45–75: [45, 46, 75]
-  - `[readiness]` 2 line(s), lines 198–229: [198, 229]
+  - `[version-banner]` [6, 7, 23]
+  - `[model-resolution]` [28]
+  - `[quant-detect]` [34]
+  - `[linear-kernel-selection]` [43]
+  - `[moe-backend-selection]` [45, 75]
+  - `[attention-backend-selection]` [46]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` [36, 191]
+  - `[autotune-status]` [38, 94]
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [38]
+  - `[compat-warnings]` [76, 77]
+  - `[sampling-defaults]` [195]
+  - `[parser-records]` [27, 38]
+  - `[readiness]` [198, 207, 229]
 
 ### sglang-26.06.log
+- subject: SGLang 26.06, --quantization modelopt_fp4
 - source: `runtime-init-sglang-20260720T075027-b3.log`  sha256 `f6eb05ab99d945fce7a0f21dd0b2fc812f0bbbbeb9c04769e4e867b31cdcdf17`
-- fixture sha256: `17626d270f2162516c18528b080a9342e8cdce5bc6e206f25b7ebeb40b75a5a2`
+- fixture sha256: `cdf5831b5bcdb58404dd165d3bd1f51c5a5ea405a172090006d590d9f40a897c`
 - sections (source line numbers):
-  - `[version-banner]` 4 line(s), lines 3–37: [3, 7, 29, 37]
-  - `[quant-loader]` 3 line(s), lines 39–42: [39, 40, 42]
-  - `[model-resolution]` 1 line(s), lines 45–45: [45]
-  - `[load-complete]` 1 line(s), lines 60–60: [60]
-  - `[backend-selection]` 2 line(s), lines 28–66: [28, 66]
-  - `[sampling-defaults]` 1 line(s), lines 112–112: [112]
-  - `[readiness]` 2 line(s), lines 114–119: [114, 119]
+  - `[version-banner]` [3, 6, 7, 29, 37]
+  - `[model-resolution]` [45]
+  - `[quant-detect]` [39, 42, 60]
+  - `[linear-kernel-selection]` ABSENT
+  - `[moe-backend-selection]` [29]
+  - `[attention-backend-selection]` [28, 29, 66]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` ABSENT
+  - `[autotune-status]` [29]
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [29]
+  - `[compat-warnings]` ABSENT
+  - `[sampling-defaults]` [112]
+  - `[parser-records]` [29]
+  - `[readiness]` [113, 114, 119]
 
 ### trtllm-rc21.log
+- subject: TRT-LLM rc21, 80B hybrid — FAILED at kvCache
 - source: `runtime-init-trtllm-20260720T075945-b4.log`  sha256 `7821562cd49c19ebff6fab1a31979aa2f8375c02b2c5764f09d809f7fc32f4a6`
-- fixture sha256: `420fa301d1ae7cc0a667f6c1423fa240fb79d245f3769280499a10556a83cc63`
+- fixture sha256: `0bc0fb233f49f41e56cd79bcd30bc10aed6da9f88c72c6679b376bf3971b330f`
 - sections (source line numbers):
-  - `[version-banner]` 2 line(s), lines 36–57: [36, 57]
-  - `[model-defaults]` 1 line(s), lines 66–66: [66]
-  - `[quant-divergence]` 4 line(s), lines 45–71: [45, 64, 69, 71]
-  - `[seq-len-inference]` 1 line(s), lines 351–351: [351]
-  - `[kv-cache-failure]` 7 line(s), lines 357–432: [357, 358, 391, 393, 428, 430, 432]
-  - `[hybrid-notice]` 1 line(s), lines 356–356: [356]
+  - `[version-banner]` [6, 36, 57]
+  - `[model-resolution]` ABSENT
+  - `[quant-detect]` ABSENT
+  - `[linear-kernel-selection]` ABSENT
+  - `[moe-backend-selection]` ABSENT
+  - `[attention-backend-selection]` [68]
+  - `[execution-backend]` [39]
+  - `[ir-op-priority]` ABSENT
+  - `[autotune-status]` ABSENT
+  - `[model-defaults]` [66]
+  - `[kv-cache-sizing]` [73, 351, 357]
+  - `[compat-warnings]` [127, 356]
+  - `[sampling-defaults]` ABSENT
+  - `[parser-records]` ABSENT
+  - `[readiness]` ABSENT
 
-
-### trtllm-rc21-served.log  (added by AP-2b-B2v2 follow-up)
+### trtllm-rc21-served.log
+- subject: TRT-LLM rc21, Qwen3-32B-FP4 — SERVED
 - source: `runtime-init-trtllm-20260720T090947-b4f.log`  sha256 `2b19f16018baaec21d33015c7d687a7d0fdd535e059c0b68c97e5a298d14e3ee`
-- fixture sha256: `cca1ca0e09f6b7ec0f52404b8091007cd5ce88dce969e9f1a5f9d0d33f53459a`
-- the only rc21 run that reached readiness; parser-registration + kv-cache-sizing sections are the
-  contrast set against the failed 80B fixture.
+- fixture sha256: `5806ca83d55152b26a0557d93c0c6cc957d930d93042b6ee525b63f36932ed05`
 - sections (source line numbers):
-  - `[version-banner]` lines [6, 36, 57]
-  - `[model-resolution]` lines [76, 77, 78, 79, 80, 81]
-  - `[quant-selection]` lines [44, 64, 68, 70, 73, 320]
-  - `[seq-len-inference]` lines [304, 315, 332, 334, 335, 336]
-  - `[kv-cache-sizing]` lines [309]
-  - `[parser-registration]` lines []
-  - `[warmup]` lines [332, 334, 335, 336, 337, 338]
-  - `[readiness]` lines [447, 449]
+  - `[version-banner]` [6, 36, 57]
+  - `[model-resolution]` [441]
+  - `[quant-detect]` ABSENT
+  - `[linear-kernel-selection]` [441]
+  - `[moe-backend-selection]` [441]
+  - `[attention-backend-selection]` [67, 441]
+  - `[execution-backend]` [39, 441]
+  - `[ir-op-priority]` ABSENT
+  - `[autotune-status]` ABSENT
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [72, 304, 309, 441]
+  - `[compat-warnings]` [94]
+  - `[sampling-defaults]` ABSENT
+  - `[parser-records]` [441]
+  - `[readiness]` [449]
+

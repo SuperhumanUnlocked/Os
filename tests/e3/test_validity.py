@@ -112,12 +112,14 @@ class TestRc21ParserException:
         assert verdict["run_validity"] == "INVALID"
         assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
 
-    def test_rc21_missing_backend_now_has_its_own_provisional_exemption(self):
+    def test_rc21_exemption_does_not_extend_to_the_backend_axis(self):
+        # Every supported runtime emits a backend selection record, so there is no
+        # backend carve-out — not even for rc21.
         verdict = evaluate_run_validity(
             evidence(runtime="trtllm-rc21", observed_parser=None, observed_backend=None)
         )
-        assert verdict["run_validity"] == "VALID"
-        assert any("PROVISIONAL" in gap for gap in verdict["observability_gaps"])
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
 
     def test_a_non_exempt_runtime_missing_its_backend_is_still_invalid(self):
         verdict = evaluate_run_validity(evidence(runtime="vllm-26.06", observed_backend=None))
@@ -261,39 +263,24 @@ class TestBackendEvidenceKindPrp:
         assert verdict["run_validity"] == "VALID"
         assert any("backend_evidence:requested_args_echo" in g for g in verdict["observability_gaps"])
 
-    def test_legitimately_absent_backend_on_rc21_is_valid_and_provisional(self):
+    @pytest.mark.parametrize("runtime", ["trtllm-rc21", "vllm-26.06"])
+    def test_legitimately_absent_backend_is_incomplete_on_every_runtime(self, runtime):
         verdict = evaluate_run_validity(
-            evidence(
-                runtime="trtllm-rc21",
-                observed_backend=None,
-                backend_evidence_kind="LEGITIMATELY_ABSENT",
-                observed_parser="LEGITIMATELY_ABSENT",
-                parser_evidence_kind="LEGITIMATELY_ABSENT",
-            )
-        )
-        assert verdict["run_validity"] == "VALID"
-        gap = next(g for g in verdict["observability_gaps"] if g.startswith("backend_registration"))
-        assert gap.endswith("PROVISIONAL")
-
-    def test_legitimately_absent_backend_on_a_non_exempt_runtime_is_incomplete(self):
-        verdict = evaluate_run_validity(
-            evidence(runtime="vllm-26.06", backend_evidence_kind="LEGITIMATELY_ABSENT")
+            evidence(runtime=runtime, backend_evidence_kind="LEGITIMATELY_ABSENT")
         )
         assert verdict["run_validity"] == "INVALID"
         assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
 
-    def test_legitimately_absent_backend_is_not_compared_to_the_expected_backend(self):
+    def test_absent_backend_is_never_read_as_a_substitution(self):
         verdict = evaluate_run_validity(
             evidence(
-                runtime="trtllm-rc21",
                 expected_backend="trtllm",
                 observed_backend="LEGITIMATELY_ABSENT",
                 backend_evidence_kind="LEGITIMATELY_ABSENT",
-                observed_parser="LEGITIMATELY_ABSENT",
-                parser_evidence_kind="LEGITIMATELY_ABSENT",
             )
         )
         assert "BACKEND_SUBSTITUTION" not in verdict["invalid_reasons"]
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
 
 
 class TestBackendEvidenceKindQualification:

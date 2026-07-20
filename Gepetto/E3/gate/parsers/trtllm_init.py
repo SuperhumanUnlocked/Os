@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 
 from Gepetto.E3.gate.ports.runtime_evidence import (
+    EVIDENCE_KIND_REGISTRATION,
     LEGITIMATELY_ABSENT,
     RUNTIME_FAMILY_TRTLLM,
     ExtractionFailure,
@@ -19,16 +20,22 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
 
 _CONTAINER_RE = re.compile(r"^NVIDIA Release (\S+)")
 _VERSION_RE = re.compile(r"\[TensorRT-LLM\] TensorRT LLM version:\s*(\S+)")
-_PREFETCH_RE = re.compile(r"Prefetching (\S+?/snapshots/[0-9a-f]+)/")
-_SNAPSHOT_REV_RE = re.compile(r"/snapshots/([0-9a-f]{8,})")
-_KV_QUANT_RE = re.compile(r'KV cache quantization set to "([^"]+)"')
-_NVFP4_RE = re.compile(r"trtllm::(nvfp4)_gemm")
+_EXECUTION_BACKEND_RE = re.compile(r"Using LLM with (\S+) backend")
+_MODEL_RE = re.compile(r"\bmodel='([^']+)'")
+_REVISION_RE = re.compile(r"\brevision='([0-9a-f]{8,})'")
+_ATTN_BACKEND_RE = re.compile(r"\battn_backend='([^']+)'")
+_KV_QUANT_RE = re.compile(r'kv_cache_dtype="([^"]+)"')
+_REASONING_RE = re.compile(r"\breasoning_parser='([^']+)'")
 _MODEL_DEFAULTS_RE = re.compile(r"Applied model defaults for (\S+?):")
-_REASONING_RE = re.compile(r"reasoning_parser['\"]?[=:]\s*['\"]?(\S+?)['\"]?[,\s]")
 
-MODEL_SOURCE_LOCAL_SNAPSHOT = "local_hf_snapshot"
+MODEL_SOURCE_EFFECTIVE_CONFIG = "effective_config"
 
-MANDATORY_FIELDS = ("container_release", "runtime_version", "model_reference")
+MANDATORY_FIELDS = (
+    "container_release",
+    "runtime_version",
+    "model_reference",
+    "active_execution_backend",
+)
 
 
 def parse(text: str) -> ExtractionResult | ExtractionFailure:
@@ -47,26 +54,34 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         if (match := _CONTAINER_RE.match(line)) and "container_release" not in found:
             found["container_release"] = match.group(1)
             refs.append(LineRef(number, line))
-        elif (match := _VERSION_RE.search(line)) and "runtime_version" not in found:
+            continue
+        if (match := _VERSION_RE.search(line)) and "runtime_version" not in found:
             found["runtime_version"] = match.group(1)
             refs.append(LineRef(number, line))
-        elif (match := _PREFETCH_RE.search(line)) and "model_reference" not in found:
-            found["model_reference"] = match.group(1)
-            found["model_source_mode"] = MODEL_SOURCE_LOCAL_SNAPSHOT
-            if revision := _SNAPSHOT_REV_RE.search(match.group(1)):
-                found["model_revision"] = revision.group(1)
+            continue
+        if (match := _EXECUTION_BACKEND_RE.search(line)) and "active_execution_backend" not in found:
+            found["active_execution_backend"] = match.group(1)
             refs.append(LineRef(number, line))
-        elif (match := _KV_QUANT_RE.search(line)) and "kv_cache_quantization" not in found:
-            found["kv_cache_quantization"] = match.group(1)
-            refs.append(LineRef(number, line))
-        elif (match := _NVFP4_RE.search(line)) and "quantization" not in found:
-            found["quantization"] = match.group(1)
-            refs.append(LineRef(number, line))
-        elif (match := _MODEL_DEFAULTS_RE.search(line)) and "model_architecture" not in found:
+            continue
+        if (match := _MODEL_DEFAULTS_RE.search(line)) and "model_architecture" not in found:
             found["model_architecture"] = match.group(1)
             refs.append(LineRef(number, line))
-        elif (match := _REASONING_RE.search(line)) and "reasoning_parser" not in found:
-            found["reasoning_parser"] = match.group(1)
+            continue
+
+        # The effective-config dump is a single record carrying several facts at once.
+        if (match := _MODEL_RE.search(line)) and "model_reference" not in found:
+            found["model_reference"] = match.group(1)
+            found["model_source_mode"] = MODEL_SOURCE_EFFECTIVE_CONFIG
+            if revision := _REVISION_RE.search(line):
+                found["model_revision"] = revision.group(1)
+            if attn := _ATTN_BACKEND_RE.search(line):
+                found["active_attention_backend"] = attn.group(1)
+            if reasoning := _REASONING_RE.search(line):
+                found["reasoning_parser"] = reasoning.group(1)
+            refs.append(LineRef(number, _truncate(line)))
+            continue
+        if (match := _KV_QUANT_RE.search(line)) and "kv_cache_quantization" not in found:
+            found["kv_cache_quantization"] = match.group(1)
             refs.append(LineRef(number, line))
 
     missing = tuple(name for name in MANDATORY_FIELDS if not found.get(name))
@@ -84,15 +99,18 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         model_reference=found["model_reference"],  # type: ignore[arg-type]
         container_release=found["container_release"],  # type: ignore[arg-type]
         model_revision=found.get("model_revision"),  # type: ignore[arg-type]
-        quantization=found.get("quantization"),  # type: ignore[arg-type]
-        # rc21 emits no tool-parser registration at all; that is a fact about the
-        # runtime, not a gap in this capture.
+        active_execution_backend=found["active_execution_backend"],  # type: ignore[arg-type]
+        active_attention_backend=found.get("active_attention_backend"),  # type: ignore[arg-type]
+        # rc21 emits no tool-parser record at all; that is a fact about the runtime,
+        # not a gap in this capture. reasoning_parser does appear, in the config dump.
         tool_parser=LEGITIMATELY_ABSENT,
         reasoning_parser=found.get("reasoning_parser", LEGITIMATELY_ABSENT),  # type: ignore[arg-type]
         parser_evidence_kind=LEGITIMATELY_ABSENT,
-        # No MoE/attention selection record exists in either capture. Provisional:
-        # the fixtures are sectioned extracts, not full logs.
-        backend_evidence_kind=LEGITIMATELY_ABSENT,
-        backend_evidence_provisional=True,
+        backend_evidence_kind=EVIDENCE_KIND_REGISTRATION,
         line_refs=tuple(refs),
     )
+
+
+def _truncate(line: str, limit: int = 200) -> str:
+    """The effective-config dump is one multi-KB record; the ref points at it, not copies it."""
+    return line if len(line) <= limit else line[:limit] + "…"

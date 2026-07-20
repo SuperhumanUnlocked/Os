@@ -27,10 +27,6 @@ EVIDENCE_KINDS = (
     LEGITIMATELY_ABSENT,
 )
 
-# A LEGITIMATELY_ABSENT backend claim rests on the sectioned fixtures, not a full
-# runtime log; it stays provisional until a complete capture confirms it.
-EVIDENCE_PROVISIONAL = "PROVISIONAL"
-
 EXTRACTION_FAILURE_CLASSES = ("TELEMETRY_INCOMPLETE", "WRONG_RUNTIME", "MALFORMED")
 
 
@@ -71,11 +67,11 @@ class ExtractionResult:
     candidate_list_trustworthy: bool = True
     active_attention_backend: str | None = None
     active_linear_backend: str | None = None
+    active_execution_backend: str | None = None
     reasoning_parser: str | None = None
     tool_parser: str | None = None
     parser_evidence_kind: str = EVIDENCE_KIND_ARGS_ECHO
     backend_evidence_kind: str = EVIDENCE_KIND_ARGS_ECHO
-    backend_evidence_provisional: bool = False
     fp4_compat_warning: bool = False
     line_refs: tuple[LineRef, ...] = ()
 

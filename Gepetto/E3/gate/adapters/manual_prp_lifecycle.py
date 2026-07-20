@@ -218,7 +218,13 @@ def _evidence_record(ingested, expectation: dict) -> dict:
     if extraction is None:
         return record
 
-    record["observed_backend"] = extraction.active_moe_backend or extraction.active_attention_backend
+    # MoE selection is the sharpest vLLM/SGLang signal; trtllm confirms via its
+    # execution backend. Attention is the last resort.
+    record["observed_backend"] = (
+        extraction.active_moe_backend
+        or extraction.active_execution_backend
+        or extraction.active_attention_backend
+    )
     record["observed_parser"] = extraction.tool_parser
     record["parser_evidence_kind"] = extraction.parser_evidence_kind
     record["backend_evidence_kind"] = extraction.backend_evidence_kind

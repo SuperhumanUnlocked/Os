@@ -9,7 +9,6 @@ from __future__ import annotations
 from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_KIND_ARGS_ECHO,
     EVIDENCE_KIND_REGISTRATION,
-    EVIDENCE_PROVISIONAL,
     LEGITIMATELY_ABSENT,
 )
 
@@ -59,11 +58,7 @@ INDETERMINATE_REASONS = (
 # absence is a known observability gap and must not read as TELEMETRY_INCOMPLETE.
 PARSER_REGISTRATION_EXEMPT_RUNTIMES = ("trtllm-rc21",)
 
-# Same shape on the backend axis, but resting on sectioned fixtures rather than a
-# full log — every gap it produces is stamped PROVISIONAL.
-BACKEND_REGISTRATION_EXEMPT_RUNTIMES = ("trtllm-rc21",)
-
-# The carve-outs are a PRP-domain concession only. ML C5/C2 are unconditional, so a
+# The carve-out is a PRP-domain concession only. ML C5/C2 are unconditional, so a
 # qualification run with unconfirmable telemetry stays TELEMETRY_INCOMPLETE.
 EXEMPTION_RUN_KIND = "PRP"
 PARSER_EXEMPTION_RUN_KIND = EXEMPTION_RUN_KIND
@@ -87,11 +82,6 @@ def _get(evidence: dict, key: str) -> object:
 def parser_registration_exempt(runtime: object, run_kind: object) -> bool:
     """Fails closed: an absent or non-PRP run_kind gets the strict ML C5 reading."""
     return run_kind == EXEMPTION_RUN_KIND and runtime in PARSER_REGISTRATION_EXEMPT_RUNTIMES
-
-
-def backend_registration_exempt(runtime: object, run_kind: object) -> bool:
-    """Same fail-closed rule on the backend axis."""
-    return run_kind == EXEMPTION_RUN_KIND and runtime in BACKEND_REGISTRATION_EXEMPT_RUNTIMES
 
 
 def _evidence_kind_reasons(
@@ -135,12 +125,8 @@ def evaluate_run_validity(evidence: dict) -> dict:
     )
 
     if backend_absent:
-        if backend_registration_exempt(runtime, run_kind):
-            gaps.append(
-                f"backend_registration:{LEGITIMATELY_ABSENT}:{runtime}:{EVIDENCE_PROVISIONAL}"
-            )
-        else:
-            reasons.append("TELEMETRY_INCOMPLETE")
+        # No backend carve-out exists: every supported runtime emits a selection record.
+        reasons.append("TELEMETRY_INCOMPLETE")
     else:
         if expected_backend is not None and observed_backend != expected_backend:
             reasons.append("BACKEND_SUBSTITUTION")

@@ -86,15 +86,59 @@ class TestVllmB12x:
     def test_candidate_list_is_still_captured(self):
         assert "MARLIN" in self.result().backend_candidate_list
 
-    def test_quantization_is_absent_in_this_fixture(self):
-        # The b12x capture carries no quant-detect record; absent is reported, never guessed.
-        assert self.result().quantization is None
-
-    def test_linear_backend_is_absent_in_this_fixture(self):
-        assert self.result().active_linear_backend is None
-
     def test_fp4_compat_warning_absent(self):
+        # The genuine A/B difference: the Marlin kernel warns, B12X does not.
         assert self.result().fp4_compat_warning is False
+
+
+class TestVllmArmSymmetry:
+    """The re-cut pack shares one section spec, so the arms differ only where the runtime did.
+
+    The original pack's missing b12x quant/linear records were a curation artifact,
+    not a runtime fact — the premise of AP-5 findings 3 and 4 is retracted.
+    """
+
+    A = "vllm-26.06-marlin.log"
+    B = "vllm-26.06-b12x.log"
+
+    def arms(self):
+        return vllm_init.parse(load(self.A)), vllm_init.parse(load(self.B))
+
+    @pytest.mark.parametrize(
+        "field",
+        [
+            "runtime_version",
+            "container_release",
+            "model_reference",
+            "model_revision",
+            "quantization",
+            "active_linear_backend",
+            "active_attention_backend",
+            "tool_parser",
+            "reasoning_parser",
+            "parser_evidence_kind",
+            "backend_evidence_kind",
+            "backend_candidate_list",
+        ],
+    )
+    def test_optional_and_shared_fields_are_symmetric(self, field):
+        a, b = self.arms()
+        assert getattr(a, field) == getattr(b, field), field
+
+    def test_quantization_is_present_in_both_arms(self):
+        a, b = self.arms()
+        assert a.quantization == b.quantization == "NVFP4"
+
+    def test_linear_backend_is_present_in_both_arms(self):
+        a, b = self.arms()
+        assert a.active_linear_backend == b.active_linear_backend == "FlashInferCutlassNvFp4LinearKernel"
+
+    def test_the_arms_differ_only_where_the_runtime_differed(self):
+        a, b = self.arms()
+        assert a.active_moe_backend == "MARLIN"
+        assert b.active_moe_backend == "FLASHINFER_B12X"
+        assert a.fp4_compat_warning is True
+        assert b.fp4_compat_warning is False
 
 
 class TestSglang:
@@ -144,56 +188,69 @@ class TestTrtllmServed:
         assert r.container_release == "26.04"
         assert r.runtime_version == "1.3.0rc21"
 
-    def test_model_source_is_a_local_snapshot(self):
-        r = self.result()
-        assert "models--nvidia--Qwen3-32B-FP4" in r.model_reference
-        assert r.model_revision == "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"
+    def test_model_reference_comes_from_the_effective_config(self):
+        assert self.result().model_reference == "nvidia/Qwen3-32B-FP4"
 
     def test_tool_parser_is_legitimately_absent(self):
         assert self.result().tool_parser == LEGITIMATELY_ABSENT
 
-    def test_reasoning_parser_is_also_legitimately_absent(self):
-        # Neither trtllm fixture carries any reasoning_parser record.
-        assert self.result().reasoning_parser == LEGITIMATELY_ABSENT
+    def test_reasoning_parser_comes_from_the_effective_config(self):
+        # Retracts the AP-5 finding: the re-cut config dump does carry it.
+        assert self.result().reasoning_parser == "qwen3"
 
-    def test_parser_evidence_kind_states_the_absence(self):
+    def test_parser_evidence_kind_states_the_tool_parser_absence(self):
         assert self.result().parser_evidence_kind == LEGITIMATELY_ABSENT
 
-    def test_quantization_detected(self):
-        assert self.result().quantization == "nvfp4"
+    def test_execution_backend_is_extracted(self):
+        assert self.result().active_execution_backend == "PyTorch"
+
+    def test_attention_backend_comes_from_the_effective_config(self):
+        assert self.result().active_attention_backend == "TRTLLM"
+
+    def test_model_revision_comes_from_the_effective_config(self):
+        assert self.result().model_revision == "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c"
 
 
 class TestTrtllmFailedRun:
+    """The failed 80B run never resolved a model, so extraction still fails — but on
+    model_reference alone. The re-cut banner does carry the container release, which
+    retracts the AP-5 finding that dual identity was unsatisfiable here."""
+
     def result(self):
         return trtllm_init.parse(load(TRT_FAILED))
 
-    def test_dual_identity_cannot_be_satisfied(self):
+    def test_extraction_still_fails(self):
         r = self.result()
         assert isinstance(r, ExtractionFailure)
         assert r.failure_class == "TELEMETRY_INCOMPLETE"
 
-    def test_missing_fields_name_the_container_release(self):
-        assert "container_release" in self.result().missing_fields
+    def test_it_fails_only_on_the_unresolved_model(self):
+        assert self.result().missing_fields == ("model_reference",)
 
-    def test_version_alone_is_not_enough(self):
-        assert "1.3.0rc21" in load(TRT_FAILED)
-        assert isinstance(self.result(), ExtractionFailure)
+    def test_dual_identity_is_now_present_in_the_banner(self):
+        text = load(TRT_FAILED)
+        assert "NVIDIA Release 26.04" in text
+        assert "1.3.0rc21" in text
+
+    def test_execution_backend_is_recorded_even_on_the_failed_run(self):
+        assert "Using LLM with PyTorch backend" in load(TRT_FAILED)
 
 
 class TestBackendEvidenceKind:
     def test_vllm_using_line_is_a_registration_record(self):
         for fixture in (MARLIN, B12X):
-            result = vllm_init.parse(load(fixture))
-            assert result.backend_evidence_kind == "registration_confirmed"
-            assert result.backend_evidence_provisional is False
+            assert vllm_init.parse(load(fixture)).backend_evidence_kind == "registration_confirmed"
 
     def test_sglang_default_announcement_is_a_registration_record(self):
         assert sglang_init.parse(load(SGLANG)).backend_evidence_kind == "registration_confirmed"
 
-    def test_trtllm_backend_is_legitimately_absent_and_provisional(self):
+    def test_trtllm_execution_backend_is_a_registration_record(self):
         result = trtllm_init.parse(load(TRT_SERVED))
-        assert result.backend_evidence_kind == LEGITIMATELY_ABSENT
-        assert result.backend_evidence_provisional is True
+        assert result.backend_evidence_kind == "registration_confirmed"
+
+    def test_every_runtime_now_confirms_its_backend(self):
+        for fixture, parse in [(MARLIN, vllm_init.parse), (B12X, vllm_init.parse), (SGLANG, sglang_init.parse), (TRT_SERVED, trtllm_init.parse)]:
+            assert parse(load(fixture)).backend_evidence_kind == "registration_confirmed"
 
     def test_parser_and_backend_axes_are_independent(self):
         result = vllm_init.parse(load(MARLIN))
@@ -242,7 +299,8 @@ class TestNegatives:
 
     @pytest.mark.parametrize("fixture,parse", [(MARLIN, vllm_init.parse), (SGLANG, sglang_init.parse)])
     def test_truncation_before_any_marker_is_wrong_runtime(self, fixture, parse):
-        head = "\n".join(load(fixture).splitlines()[:4])
+        # Cut above the `# subject:` header line, which names the runtime.
+        head = "\n".join(load(fixture).splitlines()[:2])
         result = parse(head)
         assert isinstance(result, ExtractionFailure)
         assert result.failure_class == "WRONG_RUNTIME"
@@ -292,11 +350,11 @@ class TestFixturesAreFrozen:
     """Guards the byte-exactness the WO fence depends on."""
 
     EXPECTED = {
-        MARLIN: "f3515bc5a6f853869fb5a0b93643f994c37a0eb9d9589c29fd31e83e45264f25",
-        B12X: "efc151eb3e0926d1ac46957dadedacbba3eeb79cc2be54c6aafb63937407e49e",
-        SGLANG: "17626d270f2162516c18528b080a9342e8cdce5bc6e206f25b7ebeb40b75a5a2",
-        TRT_FAILED: "420fa301d1ae7cc0a667f6c1423fa240fb79d245f3769280499a10556a83cc63",
-        TRT_SERVED: "cca1ca0e09f6b7ec0f52404b8091007cd5ce88dce969e9f1a5f9d0d33f53459a",
+        MARLIN: "8c9717deb14aeed7a1350a5a7e37ccec462f1d97f7b908af0dea124fa83b25c2",
+        B12X: "483c60abbfb05f602a92f949ebd16928ffb99aa38d4bdde4ba31abcd672257cc",
+        SGLANG: "cdf5831b5bcdb58404dd165d3bd1f51c5a5ea405a172090006d590d9f40a897c",
+        TRT_FAILED: "0bc0fb233f49f41e56cd79bcd30bc10aed6da9f88c72c6679b376bf3971b330f",
+        TRT_SERVED: "5806ca83d55152b26a0557d93c0c6cc957d930d93042b6ee525b63f36932ed05",
     }
 
     @pytest.mark.parametrize("name,digest", sorted(EXPECTED.items()))
