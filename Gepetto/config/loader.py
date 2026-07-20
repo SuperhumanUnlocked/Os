@@ -52,10 +52,15 @@ ENV_OVERRIDES = {
     "GEPETTO_CADDY_PORT":      ("services.caddy.port",    int),
     "GEPETTO_SPARK_ENDPOINT":  ("spark.endpoint",         str),
     "GEPETTO_UI_ROOT":         ("paths.ui_root",          str),
+    "GEPETTO_GATE_EVIDENCE_ROOT": ("paths.gate_evidence_root", str),
 }
 
 # ENV overrides that must be absolute paths (fail-fast if relative)
-ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT"}
+ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT", "GEPETTO_GATE_EVIDENCE_ROOT"}
+
+# ENV overrides where an empty value means "not set" rather than "set to empty".
+# Opt-in per key: the loader's default remains apply-if-not-None.
+ENV_EMPTY_AS_UNSET = {"GEPETTO_GATE_EVIDENCE_ROOT"}
 
 # Keys whose values should be redacted in print_resolved_config()
 REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")
@@ -204,6 +209,8 @@ def load_config(
         for env_var, (dotted_path, cast_type) in ENV_OVERRIDES.items():
             env_value = os.environ.get(env_var)
             if env_value is not None:
+                if env_var in ENV_EMPTY_AS_UNSET and not env_value.strip():
+                    continue
                 if env_var in ENV_ABSOLUTE_ONLY and not Path(env_value).is_absolute():
                     raise ValueError(
                         f"ENV override '{env_var}' must be an absolute path, "
