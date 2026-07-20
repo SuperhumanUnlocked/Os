@@ -1,1 +1,224 @@
-"""Manual S1 implementation of the lifecycle port via operator-run PRP (concept §3.8)."""
+"""Manual S1 implementation of the lifecycle port via operator-run PRP (concept §3.8).
+
+Drives the §3.3 state machine over AP-3 manifests and AP-4 bundles. The bundle
+exists before the operator is told to launch, so evidence always has a home.
+"""
+
+from __future__ import annotations
+
+from Gepetto.E3.gate import evidence as store
+from Gepetto.E3.gate.identity import campaign_id, run_event_id, sha256_id
+from Gepetto.E3.gate.manifest import create_manifest, transition
+from Gepetto.E3.gate.ports.lifecycle import (
+    AttachResult,
+    LaunchInstruction,
+    LifecycleError,
+    PreparedRun,
+    RunStatus,
+)
+from Gepetto.E3.gate.subjects import snapshot_subject_id, validate_snapshot
+from Gepetto.E3.gate.validity import evaluate_run_validity
+
+RUN_KIND_PRP = "PRP"
+S1_SUITE_VERSION = "s1-prp@v1"
+S1_CAPABILITY_PACK = "none"
+S1_SAMPLING_REGIME = "canonical"
+
+ABORTABLE_STATES = ("PLANNED", "AWAITING_MANUAL_LAUNCH", "AWAITING_EVIDENCE", "READY")
+
+
+class ManualPrpLifecycle:
+    def __init__(self, root, evidence_port, audit_port=None, clock=None):
+        self._root = root
+        self._evidence = evidence_port
+        self._audit = audit_port
+        self._clock = clock or (lambda: "")
+
+    def prepare(self, snapshot: dict) -> PreparedRun:
+        validate_snapshot(snapshot)
+        if snapshot["qualification_eligible"] is not False:
+            raise LifecycleError("S1 lifecycle accepts PRP subjects only")
+
+        subject = snapshot_subject_id(snapshot)
+        campaign = campaign_id(
+            {
+                "subject_id": subject,
+                "suite_version": S1_SUITE_VERSION,
+                "capability_pack": S1_CAPABILITY_PACK,
+                "sampling_regime": S1_SAMPLING_REGIME,
+            }
+        )
+        event = run_event_id()
+        spec = sha256_id(
+            {
+                "campaign_id": campaign,
+                "task_id_version": "prp-boot@v1",
+                "trial_index": 0,
+                "seed": 0,
+                "controlled_runtime_params": snapshot["sampling_regime_defaults"],
+            }
+        )
+
+        manifest = create_manifest(
+            run_kind=RUN_KIND_PRP,
+            qualification_layer=None,
+            run_spec_id=spec,
+            run_event_id=event,
+            attempt=1,
+            fields=self._initial_fields(subject, snapshot),
+        )
+        bundle = store.create_working_bundle(self._root, subject, campaign, event, manifest)
+        # create_manifest keeps only H2 fields; the expectation rides alongside so
+        # attach_evidence can compare without re-reading the snapshot.
+        store.update_manifest(
+            bundle,
+            {**transition(manifest, "AWAITING_MANUAL_LAUNCH"), "_expected": self._expectation(snapshot)},
+        )
+
+        return PreparedRun(
+            subject_id=subject,
+            campaign_id=campaign,
+            run_event_id=event,
+            bundle_path=str(bundle),
+            instruction=LaunchInstruction(
+                launch_reference=snapshot["launch_reference"],
+                endpoint_reference=snapshot["endpoint_reference"],
+                readiness_budget=snapshot["readiness_budget"],
+                bundle_path=str(bundle),
+                run_event_id=event,
+            ),
+        )
+
+    def attach_evidence(
+        self, prepared: PreparedRun, init_log_path: str, device_state_path: str
+    ) -> AttachResult:
+        manifest = store.read_manifest(prepared.bundle_path)
+        if manifest["run_state"] != "AWAITING_MANUAL_LAUNCH":
+            raise LifecycleError(
+                f"evidence may only be attached while awaiting launch, state is {manifest['run_state']}"
+            )
+        store.update_manifest(prepared.bundle_path, transition(manifest, "AWAITING_EVIDENCE"))
+
+        ingested = self._evidence.ingest(prepared.bundle_path, init_log_path, device_state_path)
+        expectation = manifest["_expected"]
+        verdict = evaluate_run_validity(_evidence_record(ingested, expectation))
+
+        manifest = store.read_manifest(prepared.bundle_path)
+        target = "READY" if verdict["run_validity"] == "VALID" else "INVALID"
+        updated = {
+            **transition(manifest, target),
+            "run_validity": verdict["run_validity"],
+            "invalid_reasons": verdict["invalid_reasons"],
+            "observability_gaps": verdict["observability_gaps"],
+        }
+        store.update_manifest(prepared.bundle_path, updated)
+
+        return AttachResult(
+            run_state=target,
+            run_validity=verdict["run_validity"],
+            invalid_reasons=tuple(verdict["invalid_reasons"]),
+            observability_gaps=tuple(verdict["observability_gaps"]),
+            bundle_path=prepared.bundle_path,
+        )
+
+    def execute(self, prepared: PreparedRun) -> AttachResult:
+        manifest = store.read_manifest(prepared.bundle_path)
+        if manifest["run_state"] != "READY":
+            raise LifecycleError(f"execute requires READY, state is {manifest['run_state']}")
+        running = transition(manifest, "RUNNING")
+        store.update_manifest(prepared.bundle_path, running)
+        # AP-4 chain order: index closes the artifact set BEFORE the manifest
+        # claims COMPLETED, so no window exists where the pair is inconsistent.
+        store.write_hash_index(prepared.bundle_path)
+        store.update_manifest(prepared.bundle_path, transition(running, "COMPLETED"))
+        final = store.finalize_bundle(self._root, prepared.bundle_path)
+        return AttachResult(
+            run_state="COMPLETED",
+            run_validity=manifest.get("run_validity", "VALID"),
+            bundle_path=str(final),
+        )
+
+    def abort(self, prepared: PreparedRun, reason: str) -> AttachResult:
+        manifest = store.read_manifest(prepared.bundle_path)
+        if manifest["run_state"] not in ABORTABLE_STATES:
+            raise LifecycleError(
+                f"abort is pre-RUNNING only, state is {manifest['run_state']}"
+            )
+        store.write_hash_index(prepared.bundle_path)
+        aborted = {**transition(manifest, "ABORTED"), "abort_reason": reason}
+        final = store.abort_bundle(self._root, prepared.bundle_path, aborted)
+        return AttachResult(
+            run_state="ABORTED",
+            run_validity="ABORTED",
+            bundle_path=str(final),
+        )
+
+    def status(self) -> tuple[RunStatus, ...]:
+        return tuple(
+            RunStatus(
+                run_event_id=finding["path"].replace("\\", "/").rsplit("/", 1)[-1],
+                bundle_path=finding["path"],
+                state_dir=finding["state_dir"],
+                classification=finding["classification"],
+            )
+            for finding in store.scan(self._root)
+        )
+
+    def _expectation(self, snapshot: dict) -> dict:
+        descriptor = snapshot["subject_descriptor"]
+        return {
+            "run_kind": RUN_KIND_PRP,
+            "runtime": descriptor["runtime_image_tag"],
+            "expected_backend": descriptor["expected_backend"],
+            "expected_parser": descriptor["expected_parser"],
+            "model_revision": descriptor["model_revision"],
+            "runtime_image_digest": descriptor["runtime_image_digest"],
+        }
+
+    def _initial_fields(self, subject: str, snapshot: dict) -> dict:
+        return {
+            "expanded_subject_id": subject,
+            "device_state_at_start": {},
+            "request_params": snapshot["sampling_regime_defaults"],
+            "task_reference": {"task_id": "prp-boot@v1", "partition": "Boot", "origin": "PRIVATE_OPERATIONAL"},
+            "layer": None,
+            "seed": 0,
+            "timestamps": {
+                "queued_at": self._clock(),
+                "started_at": "",
+                "first_token_at": "",
+                "ended_at": "",
+            },
+            "confirmed_backend_parser": {},
+            "run_validity": "",
+            "invalid_reasons": [],
+            "assessment_outcome": "",
+            "measured_metrics": {},
+            "judged_results": {},
+            "evidence_refs": [],
+            "harness_commit": "",
+            "assessment_code_version": "e3-gate@0.1",
+            "qualification_id": None,
+        }
+
+
+def _evidence_record(ingested, expectation: dict) -> dict:
+    """Maps an extraction onto validity.py's evidence contract (ML C5 confirmation)."""
+    record = {
+        "run_kind": expectation["run_kind"],
+        "runtime": expectation["runtime"],
+        "expected_backend": expectation["expected_backend"],
+        "expected_parser": expectation["expected_parser"],
+        "observed_backend": None,
+        "observed_parser": None,
+    }
+    extraction = ingested.extraction
+    if extraction is None:
+        return record
+
+    record["observed_backend"] = extraction.active_moe_backend or extraction.active_attention_backend
+    record["observed_parser"] = extraction.tool_parser
+    if extraction.model_revision and expectation.get("model_revision"):
+        if extraction.model_revision != expectation["model_revision"]:
+            record["manifest_mismatch"] = True
+    return record

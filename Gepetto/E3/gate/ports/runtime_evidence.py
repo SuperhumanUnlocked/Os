@@ -1,1 +1,96 @@
 """Protocol/DTO/error contracts only: runtime evidence capture (concept §3.8)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
+
+EVIDENCE_ACQUISITION_MANUAL_VERIFIED = "MANUAL_VERIFIED"
+EVIDENCE_ACQUISITIONS = (EVIDENCE_ACQUISITION_MANUAL_VERIFIED,)
+
+RUNTIME_FAMILY_VLLM = "vllm"
+RUNTIME_FAMILY_SGLANG = "sglang"
+RUNTIME_FAMILY_TRTLLM = "trtllm"
+RUNTIME_FAMILIES = (RUNTIME_FAMILY_VLLM, RUNTIME_FAMILY_SGLANG, RUNTIME_FAMILY_TRTLLM)
+
+# A stated fact, not a missing value: the runtime provably never emits the line.
+LEGITIMATELY_ABSENT = "LEGITIMATELY_ABSENT"
+
+# How strongly the log backs a parser claim. ML C5 wants registration evidence;
+# an args echo is the runtime repeating the request, which is weaker.
+PARSER_EVIDENCE_REGISTRATION = "registration_confirmed"
+PARSER_EVIDENCE_ARGS_ECHO = "requested_args_echo"
+PARSER_EVIDENCE_KINDS = (
+    PARSER_EVIDENCE_REGISTRATION,
+    PARSER_EVIDENCE_ARGS_ECHO,
+    LEGITIMATELY_ABSENT,
+)
+
+EXTRACTION_FAILURE_CLASSES = ("TELEMETRY_INCOMPLETE", "WRONG_RUNTIME", "MALFORMED")
+
+
+@dataclass(frozen=True)
+class LineRef:
+    """Every extracted value keeps a pointer back to the line that carried it."""
+
+    line_number: int
+    text: str
+
+
+@dataclass(frozen=True)
+class RawFileRef:
+    relative_path: str
+    sha256: str
+    byte_size: int
+
+
+@dataclass(frozen=True)
+class EvidenceProvenance:
+    source_path: str
+    capture_command: str
+    captured_at: str
+    evidence_acquisition: str
+    operator_note: str = ""
+
+
+@dataclass(frozen=True)
+class ExtractionResult:
+    runtime_family: str
+    runtime_version: str
+    model_reference: str
+    container_release: str | None = None
+    model_revision: str | None = None
+    quantization: str | None = None
+    active_moe_backend: str | None = None
+    backend_candidate_list: tuple[str, ...] = ()
+    candidate_list_trustworthy: bool = True
+    active_attention_backend: str | None = None
+    active_linear_backend: str | None = None
+    reasoning_parser: str | None = None
+    tool_parser: str | None = None
+    parser_evidence_kind: str = PARSER_EVIDENCE_ARGS_ECHO
+    fp4_compat_warning: bool = False
+    line_refs: tuple[LineRef, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExtractionFailure:
+    runtime_family: str
+    failure_class: str
+    message: str
+    missing_fields: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class IngestedEvidence:
+    bundle_path: str
+    files: tuple[RawFileRef, ...] = ()
+    provenance: EvidenceProvenance | None = None
+    extraction: ExtractionResult | None = None
+    failure: ExtractionFailure | None = None
+    device_state: dict = field(default_factory=dict)
+
+
+@runtime_checkable
+class RuntimeEvidencePort(Protocol):
+    def ingest(self, bundle: str, init_log_path: str, device_state_path: str) -> IngestedEvidence: ...
