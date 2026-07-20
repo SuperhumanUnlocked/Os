@@ -13,6 +13,7 @@ from Gepetto.E3.gate.validity import (
 
 def evidence(**overrides):
     base = {
+        "run_kind": "PRP",
         "runtime": "vllm-26.06",
         "expected_backend": "flashinfer",
         "observed_backend": "flashinfer",
@@ -84,9 +85,14 @@ class TestAxisOneValidity:
 
 
 class TestRc21ParserException:
-    def test_rc21_is_exempt(self):
-        assert parser_registration_exempt("trtllm-rc21") is True
-        assert parser_registration_exempt("vllm-26.06") is False
+    def test_rc21_is_exempt_only_under_prp(self):
+        assert parser_registration_exempt("trtllm-rc21", "PRP") is True
+        assert parser_registration_exempt("trtllm-rc21", "QUALIFICATION") is False
+        assert parser_registration_exempt("vllm-26.06", "PRP") is False
+
+    @pytest.mark.parametrize("run_kind", [None, "", "QUALIFICATION", "prp", "SMOKE"])
+    def test_exemption_fails_closed_for_absent_or_non_prp_run_kind(self, run_kind):
+        assert parser_registration_exempt("trtllm-rc21", run_kind) is False
 
     def test_absent_parser_on_rc21_is_not_invalid(self):
         verdict = evaluate_run_validity(
@@ -112,6 +118,38 @@ class TestRc21ParserException:
         )
         assert verdict["run_validity"] == "INVALID"
         assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+
+class TestRc21ExemptionIsPrpScoped:
+    """ML C5/C2 are unconditional; only the PRP domain gets the §3.4 concession."""
+
+    def test_qualification_run_on_rc21_is_telemetry_incomplete(self):
+        verdict = evaluate_run_validity(
+            evidence(run_kind="QUALIFICATION", runtime="trtllm-rc21", observed_parser=None)
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+        assert verdict["observability_gaps"] == []
+
+    def test_prp_run_on_rc21_stays_valid_with_a_recorded_gap(self):
+        verdict = evaluate_run_validity(
+            evidence(run_kind="PRP", runtime="trtllm-rc21", observed_parser=None)
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["invalid_reasons"] == []
+        assert any(LEGITIMATELY_ABSENT in gap for gap in verdict["observability_gaps"])
+
+    def test_missing_run_kind_fails_closed_to_the_strict_rule(self):
+        record = evidence(runtime="trtllm-rc21", observed_parser=None)
+        del record["run_kind"]
+        verdict = evaluate_run_validity(record)
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_run_kind_does_not_affect_a_fully_telemetered_run(self):
+        for run_kind in ("PRP", "QUALIFICATION"):
+            verdict = evaluate_run_validity(evidence(run_kind=run_kind, runtime="trtllm-rc21"))
+            assert verdict["run_validity"] == "VALID"
 
 
 class TestAxisTwoOutcome:

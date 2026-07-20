@@ -153,8 +153,10 @@ def validate_context_cap(value: object) -> object:
     return value
 
 
-def validate_kv_budget(value: object) -> dict:
+def validate_kv_budget(value: object, *, snapshot_origin: str = "MANUAL_PRP") -> dict:
+    """Ordering always binds; the 0.85 absolute cap is a MANUAL_PRP-domain guard only."""
     kv = _require_mapping(value, "kv_budget")
+    cap_applies = snapshot_origin == "MANUAL_PRP"
     for field in ("floor_declared", "ceiling_tested", "chosen"):
         _require(field in kv, f"kv_budget missing required field: {field}")
 
@@ -185,11 +187,12 @@ def validate_kv_budget(value: object) -> dict:
     _require(floor <= chosen, f"kv_budget: floor_declared ({floor}) must be <= chosen ({chosen})")
     if ceiling is not None:
         _require(chosen <= ceiling, f"kv_budget: chosen ({chosen}) must be <= ceiling_tested ({ceiling})")
-        _require(
-            ceiling <= KV_BUDGET_ABSOLUTE_MAX,
-            f"kv_budget: ceiling_tested ({ceiling}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
-        )
-    else:
+        if cap_applies:
+            _require(
+                ceiling <= KV_BUDGET_ABSOLUTE_MAX,
+                f"kv_budget: ceiling_tested ({ceiling}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
+            )
+    elif cap_applies:
         _require(
             chosen <= KV_BUDGET_ABSOLUTE_MAX,
             f"kv_budget: chosen ({chosen}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
@@ -197,7 +200,7 @@ def validate_kv_budget(value: object) -> dict:
     return kv
 
 
-def validate_parameter_provenance(value: object) -> dict:
+def validate_parameter_provenance(value: object, *, snapshot_origin: str = "MANUAL_PRP") -> dict:
     block = _require_mapping(value, "parameter_provenance")
     for field in ("parameters", "deliberately_unset"):
         _require(field in block, f"parameter_provenance missing required field: {field}")
@@ -212,7 +215,7 @@ def validate_parameter_provenance(value: object) -> dict:
             f"parameter_provenance.parameters.{name}.source invalid: {record['source']!r}",
         )
         if name == "kv_budget":
-            validate_kv_budget(record["value"])
+            validate_kv_budget(record["value"], snapshot_origin=snapshot_origin)
 
     unset = block["deliberately_unset"]
     _require(isinstance(unset, list), "parameter_provenance.deliberately_unset must be a list")
@@ -288,7 +291,9 @@ def validate_snapshot(value: object) -> dict:
     validate_reference(snapshot["endpoint_reference"], "endpoint_reference")
     validate_reference(snapshot["profile_reference"], "profile_reference")
     validate_context_cap(snapshot["context_cap"])
-    validate_parameter_provenance(snapshot["evidence_provenance"])
+    validate_parameter_provenance(
+        snapshot["evidence_provenance"], snapshot_origin=snapshot["snapshot_origin"]
+    )
 
     readiness = snapshot["readiness_budget"]
     _require(

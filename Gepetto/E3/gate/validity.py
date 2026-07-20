@@ -52,6 +52,10 @@ INDETERMINATE_REASONS = (
 # absence is a known observability gap and must not read as TELEMETRY_INCOMPLETE.
 PARSER_REGISTRATION_EXEMPT_RUNTIMES = ("trtllm-rc21",)
 
+# The carve-out is a PRP-domain concession only. ML C5/C2 are unconditional, so a
+# qualification run with unconfirmable parser telemetry stays TELEMETRY_INCOMPLETE.
+PARSER_EXEMPTION_RUN_KIND = "PRP"
+
 LEGITIMATELY_ABSENT = "LEGITIMATELY_ABSENT"
 
 
@@ -65,8 +69,9 @@ def _get(evidence: dict, key: str) -> object:
     return evidence.get(key)
 
 
-def parser_registration_exempt(runtime: object) -> bool:
-    return runtime in PARSER_REGISTRATION_EXEMPT_RUNTIMES
+def parser_registration_exempt(runtime: object, run_kind: object) -> bool:
+    """Fails closed: an absent or non-PRP run_kind gets the strict ML C5 reading."""
+    return run_kind == PARSER_EXEMPTION_RUN_KIND and runtime in PARSER_REGISTRATION_EXEMPT_RUNTIMES
 
 
 def evaluate_run_validity(evidence: dict) -> dict:
@@ -84,6 +89,7 @@ def evaluate_run_validity(evidence: dict) -> dict:
     reasons: list[str] = []
     gaps: list[str] = []
     runtime = evidence.get("runtime")
+    run_kind = evidence.get("run_kind")
 
     expected_backend = _get(evidence, "expected_backend")
     observed_backend = _get(evidence, "observed_backend")
@@ -95,7 +101,7 @@ def evaluate_run_validity(evidence: dict) -> dict:
     expected_parser = _get(evidence, "expected_parser")
     observed_parser = _get(evidence, "observed_parser")
     if observed_parser is None:
-        if parser_registration_exempt(runtime):
+        if parser_registration_exempt(runtime, run_kind):
             gaps.append(f"parser_registration:{LEGITIMATELY_ABSENT}:{runtime}")
         else:
             reasons.append("TELEMETRY_INCOMPLETE")
