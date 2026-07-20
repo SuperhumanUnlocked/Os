@@ -23,7 +23,16 @@ RETROSPECTIVE = {
     "p2-qwen332b-trtllm.json",
     "p2-qwen3next80b-trtllm-FAILED.json",
 }
-PLANNED = {"h1-qwen332b-trtllm-toolparser-qwen3.json"}
+PLANNED = {
+    "h1-qwen332b-trtllm-toolparser-qwen3.json",
+    "p3-gemma431b-vllm-stock.json",
+    "p5-qwen-vllm.json",
+    "p5-nemotron-super-vllm.json",
+    "p5-scout-vllm.json",
+    "p5-mistral-vllm.json",
+    "p5-phi-vllm.json",
+    "p5-gemma-vllm.json",
+}
 
 URL_FIELDS = ("readiness_url", "probe_url")
 
@@ -174,10 +183,11 @@ class TestIndexDrift:
         text = self.index_text()
         assert "EXECUTED-W1" in text and "PLANNED-W2" in text
 
-    def test_index_records_the_unauthored_gaps(self):
+    def test_index_records_the_remaining_open_gap(self):
+        # p3 + all six P-5 are now authored; H2/H3 stay probe-plan rows, not descriptors.
         text = self.index_text()
-        assert "p3-gemma431b-vllm-stock.json" in text
-        assert "H2" in text and "P-5" in text
+        assert "H2 / H3" in text
+        assert "p3-gemma431b-vllm-stock.json" in text  # now a listed subject, not a gap
 
 
 class TestUrlPolicy:
@@ -196,7 +206,11 @@ class TestUrlPolicy:
 
     @pytest.mark.parametrize("name", sorted(PLANNED))
     def test_planned_readiness_path_matches_the_runtime(self, snapshots, name):
-        assert snapshots[name]["readiness_url"].endswith("/health_generate")
+        snapshot = snapshots[name]
+        family = snapshot["subject_descriptor"]["runtime_family"]
+        # vLLM readiness is /health; SGLang + TRT use /health_generate (procedures §1).
+        expected = "/health" if family == "vllm" else "/health_generate"
+        assert snapshot["readiness_url"].endswith(expected)
 
     def test_a_non_loopback_url_would_be_rejected(self, snapshots):
         hostile = dict(snapshots["h1-qwen332b-trtllm-toolparser-qwen3.json"])

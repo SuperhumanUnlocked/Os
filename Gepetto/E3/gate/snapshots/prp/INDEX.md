@@ -14,6 +14,13 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 | `p2-qwen332b-trtllm.json` | `c4785a869a103c07` | `05288e910d4413f3` | B4F | EXECUTED-W1 |
 | `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837e` | `2d6a7a8456a8cab3` | B4 | EXECUTED-W1 |
 | `h1-qwen332b-trtllm-toolparser-qwen3.json` | `480c9ee21ea394bc` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
+| `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
+| `p5-qwen-vllm.json` | `a2d79bb806b2cd42` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
+| `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
+| `p5-scout-vllm.json` | `e09f1bda5c883d8b` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
+| `p5-mistral-vllm.json` | `e69ac8c168081e5a` | `766f16da8ffe9364` | P-5-MISTRAL | PLANNED-W2 |
+| `p5-phi-vllm.json` | `80bff0b839f09447` | `ef6975b349f95973` | P-5-PHI | PLANNED-W2 |
+| `p5-gemma-vllm.json` | `fe14ce20ef87c36e` | `6a28864d8d9c6032` | P-5-GEMMA | PLANNED-W2 |
 
 IDs are truncated to 16 chars for reading; the test asserts the full 64-char values.
 
@@ -27,14 +34,33 @@ Full hashes:
 | `p1b-qwen3next80b-vllm-b12x.json` | `23211533d4a3c1f1188058fc7844669f954ab5f3aa269afa0b66e5394ba5805e` | `81c03bd64211d911218bb464342f64bdddb614efb02e824dfca8e319e198b918` |
 | `p2-qwen332b-trtllm.json` | `c4785a869a103c07099685797307720efd00e671cecd33d2666053daf15df3d5` | `05288e910d4413f342ed2d16f7810140d90f9fa3699d49e18843b1f032244267` |
 | `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837ebae7010a0ea92e859368c12ba83b88d4a06dbdb6f022cd68` | `2d6a7a8456a8cab39cb3762571fb9f747359bc56c1674febb7779ada7475ac43` |
+| `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d6be58771cde35f3f55c4c62def57d4455876306d62786f85` | `4437ab1acff4d25b9ae494a0ddd6e817e2073ade76e18d8c045cf6757169270b` |
+| `p5-qwen-vllm.json` | `a2d79bb806b2cd4224739037e3869e4f38c17d6ac6db4b2bd43264580fa8b1fa` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
+| `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324e17ca5f5e10fff766cd13d4de2220fc86d4ccdf5a59b89c5` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
+| `p5-scout-vllm.json` | `e09f1bda5c883d8be791fba6da873f7183c73da92289765dd8a1106cc8a01560` | `bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1` |
+| `p5-mistral-vllm.json` | `e69ac8c168081e5a84338784910178d0dc559b48c6bc1a92edea3bcd49f72893` | `766f16da8ffe9364a54e207a6ca426e1beed94775e669c8c816afc69e1f92f2e` |
+| `p5-phi-vllm.json` | `80bff0b839f09447285fdc89d7ea1469ded0c8671ca51cda89555a65fcd4a36e` | `ef6975b349f95973fa4197a674210f2171f34b3b97fb8bf5f51f39cc71f240d3` |
+| `p5-gemma-vllm.json` | `fe14ce20ef87c36e346df8f41a9685584773bdf7aa063985f507d4b9d5eb6482` | `6a28864d8d9c6032c1d10ebe5088c905e1afdabfb98d8a5464327c9ca799a641` |
 
-## Not authored — open gaps
+## Authoring rulings folded here (AP-9-PREP-2)
+
+- **P-3 Gemma artifact (was an AP-7 gap):** resolved to `nvidia/Gemma-4-31B-IT-NVFP4`
+  (`b5f38c021d…`, NVFP4). "Stock" reads as the stock *container* (vs the `gemma4-cu130` control
+  in launch-procedures), not stock/BF16 weights; the NVFP4 artifact is the vLLM-bound member and
+  matches every P-5 pick. **If "stock" meant google BF16 weights, flip repo+revision — one field.**
+- **P-5-SCOUT:** two NVFP4 Scout repos exist (`nvidia/…` `9417590…` and `RedHatAI/…` `be2c265…`).
+  Picked the nvidia one — it is the vLLM member of the nvidia FP4↔NVFP4 twin; RedHatAI has no FP4
+  twin. Alternate flagged.
+- **P-5-PHI:** `no_parser` minimal start (`expected_parser: none`), leading hypothesis stands —
+  only `phi4_mini_json` exists and it is a mismatch; the discovery sequence stays in PROBE_PLANS.
+- **P-5-NEMOTRON-SUPER:** `MIXED_PRECISION` quant is legitimate here (parser sanity, not the NVFP4
+  gate); tool parser `qwen3_coder` marked AS-HYPOTHESIS (playbook pairing).
+
+## Still not authored — open gaps
 
 | Planned file | Blocker |
 |---|---|
-| `p3-gemma431b-vllm-stock.json` | **Model repo ambiguous.** `cache-resolution.md` §5 lists two cached Gemma-4-31B repos — `google/gemma-4-31B-it` (`439edf5652646a0d1bd8b46bfdc1d3645761a445`, BF16, 59G) and `nvidia/Gemma-4-31B-IT-NVFP4` (`b5f38c021d5e9ac761943255d7fc07c65adace8e`, 31G). Procedures §4 P-3 says only "Gemma stock+8k, minimal params, no parser flag" and does not name the repo or the quantization. Model repo + revision are hashed into `subject_id`; choosing between them would be a guess. |
 | H2 / H3 | Flag names unverified — the in-container verify task is the first item of the W2 ladder (procedures §6). Probe-plan rows, not descriptors. |
-| P-5 (6 subjects) | Parser picks confirm at W2 prep (procedures §6). Probe-plan rows, not descriptors. |
 
 ## Field-level caveat carried by every snapshot
 

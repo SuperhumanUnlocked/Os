@@ -1,0 +1,75 @@
+{
+  "context_cap": 32768,
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "quantization",
+        "reason": "not requested; checkpoint-carried per hf_quant_config (cache-echo.md)"
+      },
+      {
+        "name": "dtype",
+        "reason": "not requested; NVFP4 requires bf16 compute (cache-echo.md)"
+      }
+    ],
+    "parameters": {
+      "gpu_memory_utilization": {
+        "note": "util 0.80 all P-5 subjects (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "source": "operator_ruling",
+        "value": 0.8
+      },
+      "kv_budget": {
+        "note": "floor 0.1 historical EC constant (ec-kv-reference.md); no ceiling probe run yet",
+        "source": "ec_reference",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.8,
+          "floor_declared": 0.1
+        }
+      },
+      "max_num_seqs": {
+        "note": "standing precaution for the 120B super (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "source": "operator_ruling",
+        "value": 4
+      },
+      "reasoning_parser": {
+        "note": "W2 \u00a73 verified parser list (flag-verification.md)",
+        "source": "operator_ruling",
+        "value": "nemotron_v3"
+      },
+      "tool_call_parser": {
+        "note": "playbook pairing nano-v3/nemotron-v3 + qwen3_coder \u2014 AS-HYPOTHESIS (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "source": "publisher_card",
+        "value": "qwen3_coder"
+      }
+    }
+  },
+  "launch_reference": "P-5-NEMOTRON-SUPER",
+  "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-p5-nemotron-super",
+  "qualification_eligible": false,
+  "readiness_budget": 120,
+  "readiness_url": "http://127.0.0.1:8001/health",
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 0.0
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 1,
+  "startup_profile_hash": "7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4@0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+    "execution_mode": "served",
+    "expected_backend": "vllm",
+    "expected_parser": "qwen3_coder",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4/snapshots/0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+    "model_repo": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+    "model_revision": "0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+    "quantization_build": "MIXED_PRECISION",
+    "runtime_family": "vllm",
+    "runtime_image_digest": "sha256:bebcf9576b1720214319ee5c7ee4f7661954cbbf59ed3fcd188cd79a67f1967e",
+    "runtime_image_tag": "nvcr.io/nvidia/vllm:26.06-py3"
+  }
+}

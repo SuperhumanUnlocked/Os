@@ -6,6 +6,7 @@ a typed result; exceptions are reserved for defects.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,12 +62,55 @@ def _fc_payload(prompt: str) -> dict:
     }
 
 
+PREFILL_MIN_PROMPT_TOKENS = 8000
+
+# One deterministic sentence, repeated to a large fixed input. The exact token count
+# varies per tokenizer, so the criterion reads the RESPONSE (prompt_tokens), not the
+# input length. Repeated enough that any reasonable tokenizer clears 8000.
+_PREFILL_SENTENCE = (
+    "The assessment gate records what a runtime actually did, so every measured claim "
+    "carries the evidence that confirms it rather than merely benefiting from it. "
+)
+
+
+def _prefill_payload() -> dict:
+    long_input = _PREFILL_SENTENCE * 600
+    return {
+        "model": "subject",
+        "messages": [
+            {"role": "user", "content": long_input + "\n\nReply with the single word: acknowledged."}
+        ],
+        "max_tokens": 64,
+        "temperature": 0.0,
+        "stream": False,
+    }
+
+
+def _boot_payload() -> dict:
+    return {
+        "model": "subject",
+        "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
+        "max_tokens": 16,
+        "temperature": 0.0,
+        "stream": False,
+    }
+
+
 PROBE_SPECS = {
     "PROBE-2-v2": {
         "version": "PROBE-2-v2",
+        "scorer": "fc",
         "requests": (
             {"name": "fc-positive", "kind": "positive", "payload": _fc_payload("What is the weather in Berlin right now?")},
             {"name": "fc-negative", "kind": "negative", "payload": _fc_payload("What is the capital of France?")},
+        ),
+    },
+    "PROBE-3-v1": {
+        "version": "PROBE-3-v1",
+        "scorer": "prefill",
+        "requests": (
+            {"name": "boot", "kind": "boot", "payload": _boot_payload()},
+            {"name": "prefill", "kind": "prefill", "payload": _prefill_payload()},
         ),
     },
 }
@@ -102,6 +146,49 @@ def score_fc_probe(version: str, request: dict, result) -> dict:
         "pseudo_call_in_content": pseudo_call_in_content(content),
         "verdict": verdict,
     }
+
+
+def _prompt_tokens(result) -> int | None:
+    """Usage lives only in the raw body; the client DTO does not surface it."""
+    body = getattr(result, "body", "") or ""
+    try:
+        usage = (json.loads(body) or {}).get("usage") or {}
+    except ValueError:
+        return None
+    value = usage.get("prompt_tokens")
+    return value if isinstance(value, int) else None
+
+
+def score_prefill_probe(version: str, request: dict, result) -> dict:
+    """P-3 prefill. Boot request is recorded plainly; prefill request gets the verdict."""
+    base = {
+        "probe_id": f"{version}:{request['name']}",
+        "kind": request["kind"],
+        "carried_by": getattr(result, "carried_by", ""),
+        "finish_reason": result.finish_reason,
+        "status": result.status,
+        "latency_s": result.latency_s,
+        "ttft_s": getattr(result, "ttft_s", None),
+    }
+    if request["kind"] != "prefill":
+        return base
+
+    content = getattr(result, "content", "") or ""
+    prompt_tokens = _prompt_tokens(result)
+    completed = result.status is not None and 200 <= result.status < 300 and not getattr(result, "error", "")
+    non_empty = bool(content.strip())
+    verdict = "PASS" if (completed and prompt_tokens is not None and prompt_tokens >= PREFILL_MIN_PROMPT_TOKENS and non_empty) else "FAIL"
+    base.update(
+        {
+            "prompt_tokens": prompt_tokens,
+            "completion_non_empty": non_empty,
+            "verdict": verdict,
+        }
+    )
+    return base
+
+
+_SCORERS = {"fc": score_fc_probe, "prefill": score_prefill_probe}
 
 
 class DriverError(RuntimeError):
@@ -276,11 +363,12 @@ class GateDriver:
         if spec is None:
             self.progress("probe: boot")
             return [self._probe(launch["probe_url"])]
+        scorer = _SCORERS[spec["scorer"]]
         rows = []
         for index, request in enumerate(spec["requests"], start=1):
             self.progress(f"probe {index}/{len(spec['requests'])}: {request['name']} ({request['kind']})")
             result = self.client.probe(launch["probe_url"], request["payload"])
-            rows.append(score_fc_probe(spec["version"], request, result))
+            rows.append(scorer(spec["version"], request, result))
         return rows
 
     def _probe(self, url: str) -> dict:
@@ -355,9 +443,13 @@ def _metrics(readiness, probes: list[dict]) -> dict:
         metrics["readiness_polls"] = readiness.polls
     if probes:
         metrics["probe_latency_s"] = probes[0]["latency_s"]
-    fc_rows = [row for row in probes if "verdict" in row]
+    fc_rows = [row for row in probes if row.get("kind") in ("positive", "negative")]
     if fc_rows:
         # Pair-level FC verdict: PASS only if every request in the plan passed.
         metrics["fc_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in fc_rows) else "FAIL"
         metrics["fc_requests"] = len(fc_rows)
+    prefill_rows = [row for row in probes if row.get("kind") == "prefill"]
+    if prefill_rows:
+        metrics["prefill_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in prefill_rows) else "FAIL"
+        metrics["prefill_prompt_tokens"] = prefill_rows[0].get("prompt_tokens")
     return metrics

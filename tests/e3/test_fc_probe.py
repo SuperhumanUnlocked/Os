@@ -179,6 +179,77 @@ class TestCliVerdictDisplay:
         assert text.strip().splitlines()[-1].startswith("RESULT COMPLETED")
 
 
+class TestProbe3Prefill:
+    """PROBE-3-v1 — P-3 prefill probe. Same recorded-not-gated semantics as fc_verdict."""
+
+    def prefill_snapshot(self):
+        candidate = copy.deepcopy(build_snapshot())
+        candidate["subject_descriptor"].update(
+            {"expected_backend": "MARLIN", "expected_parser": "qwen3_coder", "model_revision": MARLIN_REVISION}
+        )
+        candidate["sampling_regime_defaults"] = {"temperature": 0.0, "probe_version": "PROBE-3-v1"}
+        candidate["readiness_url"] = "http://127.0.0.1:8001/health"
+        candidate["probe_url"] = "http://127.0.0.1:8001/v1/chat/completions"
+        return candidate
+
+    def run(self, tmp_path, prefill_result):
+        root = ensure_layout(tmp_path / "evidence")
+        provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())
+        lifecycle = ManualPrpLifecycle(root, provider)
+        boot = FakeProbeResult(content="ready", finish_reason="stop")
+        client = ScriptedClient([boot, prefill_result])
+        driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
+        prepared = driver.prepare(self.prefill_snapshot())
+        driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
+        outcome = driver.execute(prepared.run_event_id)
+        return outcome, read_manifest(outcome.bundle_path)
+
+    def test_spec_lookup_by_probe_version(self):
+        spec = PROBE_SPECS["PROBE-3-v1"]
+        assert spec["scorer"] == "prefill"
+        assert [r["kind"] for r in spec["requests"]] == ["boot", "prefill"]
+
+    def test_prefill_pass(self, tmp_path):
+        result = FakeProbeResult(content="acknowledged", finish_reason="stop")
+        result.body = json.dumps({"usage": {"prompt_tokens": 8192}})
+        outcome, manifest = self.run(tmp_path, result)
+        assert outcome.state == "COMPLETED"
+        metrics = manifest["measured_metrics"]
+        assert metrics["prefill_verdict"] == "PASS"
+        assert metrics["prefill_prompt_tokens"] == 8192
+
+    def test_prefill_fails_when_prompt_tokens_below_floor(self, tmp_path):
+        result = FakeProbeResult(content="acknowledged", finish_reason="stop")
+        result.body = json.dumps({"usage": {"prompt_tokens": 4000}})
+        _, manifest = self.run(tmp_path, result)
+        assert manifest["measured_metrics"]["prefill_verdict"] == "FAIL"
+
+    def test_prefill_fails_on_timeout_empty(self, tmp_path):
+        # Transport failure: status None, empty completion — the timeout/fail path.
+        result = FakeProbeResult(content="", finish_reason=None, status=None)
+        result.error = "TimeoutError: read timed out"
+        result.body = ""
+        _, manifest = self.run(tmp_path, result)
+        prefill = [p for p in manifest["probe_results"] if p["kind"] == "prefill"][0]
+        assert prefill["verdict"] == "FAIL"
+        assert manifest["measured_metrics"]["prefill_verdict"] == "FAIL"
+
+    def test_prefill_verdict_is_recorded_not_gated(self, tmp_path):
+        result = FakeProbeResult(content="", finish_reason="stop")
+        result.body = json.dumps({"usage": {"prompt_tokens": 100}})
+        outcome, manifest = self.run(tmp_path, result)
+        assert outcome.state == "COMPLETED"
+        assert outcome.run_validity == "VALID"
+        assert manifest["measured_metrics"]["prefill_verdict"] == "FAIL"
+
+    def test_boot_row_carries_no_verdict(self, tmp_path):
+        result = FakeProbeResult(content="acknowledged")
+        result.body = json.dumps({"usage": {"prompt_tokens": 9000}})
+        _, manifest = self.run(tmp_path, result)
+        boot = [p for p in manifest["probe_results"] if p["kind"] == "boot"][0]
+        assert "verdict" not in boot
+
+
 class TestSpecRegistry:
     def test_probe_2_v2_is_the_registered_fc_pair(self):
         spec = PROBE_SPECS["PROBE-2-v2"]
