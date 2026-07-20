@@ -50,7 +50,10 @@ SNAPSHOT_FIELDS = (
     "qualification_eligible",
 )
 
+RUNTIME_FAMILIES = ("vllm", "sglang", "trtllm")
+
 SUBJECT_DESCRIPTOR_FIELDS = (
+    "runtime_family",
     "model_repo",
     "model_revision",
     "artifact_identity",
@@ -237,14 +240,18 @@ def validate_parameter_provenance(
 
 
 def _is_trt(descriptor: dict) -> bool:
-    marker = f"{descriptor.get('runtime_image_tag', '')} {descriptor.get('expected_backend', '')}".lower()
-    return "trt" in marker or "tensorrt" in marker
+    """Declared family only — vLLM's FLASHINFER_TRTLLM kernel is not a TRT runtime."""
+    return descriptor.get("runtime_family") == "trtllm"
 
 
 def validate_subject_descriptor(value: object) -> dict:
     descriptor = _require_mapping(value, "subject_descriptor")
     missing = [name for name in SUBJECT_DESCRIPTOR_FIELDS if name not in descriptor]
     _require(not missing, f"subject_descriptor missing required field(s): {', '.join(missing)}")
+    _require(
+        descriptor["runtime_family"] in RUNTIME_FAMILIES,
+        f"runtime_family must be one of {RUNTIME_FAMILIES}, got {descriptor['runtime_family']!r}",
+    )
     if _is_trt(descriptor):
         absent = [name for name in TRT_DUAL_IDENTITY_FIELDS if not descriptor.get(name)]
         _require(

@@ -36,6 +36,7 @@ def snapshot(**overrides):
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,
         "snapshot_origin": "MANUAL_PRP",
         "subject_descriptor": {
+            "runtime_family": "vllm",
             "model_repo": "nvidia/Qwen3-32B-NVFP4",
             "model_revision": "abc123",
             "artifact_identity": "artifact:qwen3-32b-nvfp4",
@@ -377,11 +378,39 @@ class TestParameterProvenance:
             validate_snapshot(broken)
 
 
+class TestRuntimeFamily:
+    def test_missing_runtime_family_fails(self):
+        broken = copy.deepcopy(snapshot())
+        del broken["subject_descriptor"]["runtime_family"]
+        with pytest.raises(SubjectValidationError, match="missing required field"):
+            validate_snapshot(broken)
+
+    @pytest.mark.parametrize("family", ["vllm", "sglang"])
+    def test_non_trt_families_need_no_dual_identity(self, family):
+        candidate = copy.deepcopy(snapshot())
+        candidate["subject_descriptor"]["runtime_family"] = family
+        assert validate_snapshot(candidate) is not None
+
+    @pytest.mark.parametrize("bad", ["llama.cpp", "VLLM", "", None, "tensorrt"])
+    def test_unknown_family_is_rejected(self, bad):
+        candidate = copy.deepcopy(snapshot())
+        candidate["subject_descriptor"]["runtime_family"] = bad
+        with pytest.raises(SubjectValidationError, match="runtime_family must be one of"):
+            validate_snapshot(candidate)
+
+    def test_family_participates_in_the_subject_id(self):
+        other = copy.deepcopy(snapshot())
+        other["subject_descriptor"]["runtime_family"] = "sglang"
+        # Family is descriptor context; the ML A1 axes decide identity.
+        assert snapshot_subject_id(other) == snapshot_subject_id(snapshot())
+
+
 class TestTrtDualIdentity:
     def trt_snapshot(self, **descriptor_overrides):
         candidate = copy.deepcopy(snapshot())
         candidate["subject_descriptor"].update(
             {
+                "runtime_family": "trtllm",
                 "runtime_image_tag": "tensorrt-llm:rc21",
                 "expected_backend": "trtllm",
                 "container_release": "26.06",

@@ -6,6 +6,12 @@ on a VALID run. Pure evaluation over evidence dicts — no I/O, no clock.
 
 from __future__ import annotations
 
+from Gepetto.E3.gate.ports.runtime_evidence import (
+    LEGITIMATELY_ABSENT,
+    PARSER_EVIDENCE_ARGS_ECHO,
+    PARSER_EVIDENCE_REGISTRATION,
+)
+
 RUN_VALIDITY = ("VALID", "INVALID", "ABORTED")
 
 INVALID_REASONS = (
@@ -56,7 +62,11 @@ PARSER_REGISTRATION_EXEMPT_RUNTIMES = ("trtllm-rc21",)
 # qualification run with unconfirmable parser telemetry stays TELEMETRY_INCOMPLETE.
 PARSER_EXEMPTION_RUN_KIND = "PRP"
 
-LEGITIMATELY_ABSENT = "LEGITIMATELY_ABSENT"
+QUALIFICATION_RUN_KIND = "QUALIFICATION"
+
+# ML C5 wants the runtime to confirm its parser. PRP tolerates the weaker args
+# echo (recorded as a gap); qualification does not.
+PRP_ACCEPTABLE_PARSER_EVIDENCE = (PARSER_EVIDENCE_REGISTRATION, PARSER_EVIDENCE_ARGS_ECHO)
 
 
 class ValidityContractError(ValueError):
@@ -72,6 +82,17 @@ def _get(evidence: dict, key: str) -> object:
 def parser_registration_exempt(runtime: object, run_kind: object) -> bool:
     """Fails closed: an absent or non-PRP run_kind gets the strict ML C5 reading."""
     return run_kind == PARSER_EXEMPTION_RUN_KIND and runtime in PARSER_REGISTRATION_EXEMPT_RUNTIMES
+
+
+def _parser_evidence_reasons(parser_kind: object, run_kind: object, gaps: list[str]) -> list[str]:
+    """Qualification demands registration evidence; PRP accepts an echo but records it."""
+    if run_kind == QUALIFICATION_RUN_KIND:
+        if parser_kind != PARSER_EVIDENCE_REGISTRATION:
+            return ["TELEMETRY_INCOMPLETE"]
+        return []
+    if parser_kind == PARSER_EVIDENCE_ARGS_ECHO:
+        gaps.append(f"parser_evidence:{PARSER_EVIDENCE_ARGS_ECHO}")
+    return []
 
 
 def evaluate_run_validity(evidence: dict) -> dict:
@@ -100,13 +121,26 @@ def evaluate_run_validity(evidence: dict) -> dict:
 
     expected_parser = _get(evidence, "expected_parser")
     observed_parser = _get(evidence, "observed_parser")
-    if observed_parser is None:
+    parser_kind = _get(evidence, "parser_evidence_kind")
+
+    # LEGITIMATELY_ABSENT is a stated fact about the runtime, never a parser name,
+    # so it must not be compared against the expected parser.
+    parser_absent = (
+        observed_parser is None
+        or observed_parser == LEGITIMATELY_ABSENT
+        or parser_kind == LEGITIMATELY_ABSENT
+    )
+
+    if parser_absent:
         if parser_registration_exempt(runtime, run_kind):
             gaps.append(f"parser_registration:{LEGITIMATELY_ABSENT}:{runtime}")
         else:
             reasons.append("TELEMETRY_INCOMPLETE")
-    elif expected_parser is not None and observed_parser != expected_parser:
-        reasons.append("BACKEND_SUBSTITUTION")
+    else:
+        if expected_parser is not None and observed_parser != expected_parser:
+            reasons.append("BACKEND_SUBSTITUTION")
+        if parser_kind is not None:
+            reasons.extend(_parser_evidence_reasons(parser_kind, run_kind, gaps))
 
     if evidence.get("manifest_mismatch"):
         reasons.append("MANIFEST_MISMATCH")

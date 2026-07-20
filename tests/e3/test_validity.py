@@ -152,6 +152,103 @@ class TestRc21ExemptionIsPrpScoped:
             assert verdict["run_validity"] == "VALID"
 
 
+class TestParserEvidenceKindPrp:
+    """PRP accepts registration, an args echo (noted), or a legitimate absence."""
+
+    def test_registration_confirmed_is_clean(self):
+        verdict = evaluate_run_validity(
+            evidence(parser_evidence_kind="registration_confirmed")
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["observability_gaps"] == []
+
+    def test_args_echo_is_valid_but_recorded_as_a_gap(self):
+        verdict = evaluate_run_validity(evidence(parser_evidence_kind="requested_args_echo"))
+        assert verdict["run_validity"] == "VALID"
+        assert any("requested_args_echo" in gap for gap in verdict["observability_gaps"])
+
+    def test_legitimately_absent_on_rc21_is_valid(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                runtime="trtllm-rc21",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert any(LEGITIMATELY_ABSENT in gap for gap in verdict["observability_gaps"])
+
+    def test_legitimately_absent_is_not_compared_to_the_expected_parser(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                runtime="trtllm-rc21",
+                expected_parser="qwen3_coder",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert "BACKEND_SUBSTITUTION" not in verdict["invalid_reasons"]
+
+    def test_legitimately_absent_on_a_non_exempt_runtime_is_incomplete(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                runtime="vllm-26.06",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+
+class TestParserEvidenceKindQualification:
+    """ML C5 unconditional: only a registration record satisfies qualification."""
+
+    def test_registration_confirmed_is_accepted(self):
+        verdict = evaluate_run_validity(
+            evidence(run_kind="QUALIFICATION", parser_evidence_kind="registration_confirmed")
+        )
+        assert verdict["run_validity"] == "VALID"
+
+    def test_args_echo_is_telemetry_incomplete(self):
+        verdict = evaluate_run_validity(
+            evidence(run_kind="QUALIFICATION", parser_evidence_kind="requested_args_echo")
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_legitimately_absent_is_telemetry_incomplete_even_on_rc21(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                runtime="trtllm-rc21",
+                observed_parser="LEGITIMATELY_ABSENT",
+                parser_evidence_kind="LEGITIMATELY_ABSENT",
+            )
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_substitution_and_weak_evidence_both_surface(self):
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                observed_parser="hermes",
+                parser_evidence_kind="requested_args_echo",
+            )
+        )
+        assert verdict["invalid_reasons"] == ["BACKEND_SUBSTITUTION", "TELEMETRY_INCOMPLETE"]
+
+
+class TestParserEvidenceKindOptional:
+    def test_absent_kind_preserves_prior_behaviour(self):
+        record = evidence()
+        record.pop("parser_evidence_kind", None)
+        verdict = evaluate_run_validity(record)
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["observability_gaps"] == []
+
+
 class TestAxisTwoOutcome:
     VALID = {"run_validity": "VALID", "invalid_reasons": [], "observability_gaps": []}
 

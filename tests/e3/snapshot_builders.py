@@ -27,6 +27,7 @@ def build_snapshot(**overrides):
         "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION,
         "snapshot_origin": "MANUAL_PRP",
         "subject_descriptor": {
+            "runtime_family": "vllm",
             "model_repo": "nvidia/Qwen3-32B-NVFP4",
             "model_revision": "abc123",
             "artifact_identity": "artifact:qwen3-32b-nvfp4",

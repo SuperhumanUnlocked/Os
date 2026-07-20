@@ -183,19 +183,67 @@ class TestPrpOnlyGuard:
         assert scan(root) == []
 
 
-class TestTrtDetectionFalsePositive:
-    """AP-3's _is_trt substring match fires on vLLM's FLASHINFER_TRTLLM MoE backend.
+class TestTrtDetectionKeysOffRuntimeFamily:
+    """Fixed: family is declared, so a backend NAME containing 'trtllm' no longer misfires."""
 
-    Documents current behaviour so the follow-up fix has a failing anchor to flip.
-    """
-
-    def test_vllm_backend_named_flashinfer_trtllm_is_misread_as_a_trt_subject(self, tmp_path):
-        from Gepetto.E3.gate.subjects import SubjectValidationError, validate_snapshot
+    def test_vllm_backend_named_flashinfer_trtllm_is_not_a_trt_subject(self):
+        from Gepetto.E3.gate.subjects import validate_snapshot
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_backend"] = "FLASHINFER_TRTLLM"
+        assert validate_snapshot(candidate) is not None
+
+    def test_declared_trtllm_family_still_requires_dual_identity(self):
+        from Gepetto.E3.gate.subjects import SubjectValidationError, validate_snapshot
+
+        candidate = vllm_snapshot()
+        candidate["subject_descriptor"]["runtime_family"] = "trtllm"
         with pytest.raises(SubjectValidationError, match="dual identity"):
             validate_snapshot(candidate)
+
+    def test_image_tag_alone_no_longer_implies_trt(self):
+        from Gepetto.E3.gate.subjects import validate_snapshot
+
+        candidate = vllm_snapshot()
+        candidate["subject_descriptor"]["runtime_image_tag"] = "tensorrt-llm-adjacent:26.06"
+        assert validate_snapshot(candidate) is not None
+
+
+class TestTrtllmThroughTheLifecycle:
+    def trt_snapshot(self):
+        candidate = copy.deepcopy(build_snapshot())
+        candidate["subject_descriptor"].update(
+            {
+                "runtime_family": "trtllm",
+                "runtime_image_tag": "trtllm-rc21",
+                "runtime_image_digest": "sha256:bbbb",
+                "container_release": "26.04",
+                "trtllm_version": "1.3.0rc21",
+                "expected_backend": "trtllm",
+                "expected_parser": "qwen3_coder",
+                "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+            }
+        )
+        return candidate
+
+    def test_legitimately_absent_parser_is_not_read_as_substitution(self, tmp_path):
+        root, adapter = lifecycle(tmp_path, family="trtllm")
+        prepared = adapter.prepare(self.trt_snapshot())
+        attached = adapter.attach_evidence(
+            prepared, str(SERVED), str(device_state_file(tmp_path))
+        )
+        assert "BACKEND_SUBSTITUTION" not in attached.invalid_reasons
+
+    def test_trtllm_logs_no_backend_selection_so_backend_stays_unconfirmable(self, tmp_path):
+        # Neither trtllm fixture carries a MoE/attention selection record, so ML C5
+        # backend confirmation cannot be satisfied for this runtime at all.
+        root, adapter = lifecycle(tmp_path, family="trtllm")
+        prepared = adapter.prepare(self.trt_snapshot())
+        attached = adapter.attach_evidence(
+            prepared, str(SERVED), str(device_state_file(tmp_path))
+        )
+        assert attached.run_state == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in attached.invalid_reasons
 
 
 class TestAbort:
