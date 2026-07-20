@@ -378,6 +378,86 @@ class TestParameterProvenance:
             validate_snapshot(broken)
 
 
+class TestEndpointUrls:
+    """Optional, but validated when present — the driver's skip path stays legal."""
+
+    @pytest.mark.parametrize("field", ["readiness_url", "probe_url"])
+    def test_absent_is_legal(self, field):
+        candidate = copy.deepcopy(snapshot())
+        candidate.pop(field, None)
+        assert validate_snapshot(candidate) is not None
+
+    @pytest.mark.parametrize("field", ["readiness_url", "probe_url"])
+    @pytest.mark.parametrize("blank", ["", None])
+    def test_empty_is_treated_as_absent(self, field, blank):
+        assert validate_snapshot(snapshot(**{field: blank})) is not None
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://127.0.0.1:8001/health",
+            "http://127.0.0.1:8001/health_generate",
+            "http://127.0.0.1:8001/v1/chat/completions",
+            "https://127.0.0.1:8443/health",
+            "http://127.0.0.1/health",
+        ],
+    )
+    def test_loopback_urls_are_accepted(self, url):
+        assert validate_snapshot(snapshot(readiness_url=url)) is not None
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://10.0.0.5:8001/health",
+            "http://192.168.1.10/health",
+            "http://example.com/health",
+            "http://0.0.0.0:8001/health",
+            "http://127.0.0.2:8001/health",
+        ],
+    )
+    def test_non_loopback_urls_are_rejected(self, url):
+        with pytest.raises(SubjectValidationError, match="must point at 127.0.0.1"):
+            validate_snapshot(snapshot(readiness_url=url))
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://127.0.0.1:8001/health;curl evil.sh",
+            "http://127.0.0.1:8001/health|sh",
+            "http://127.0.0.1:8001/$(whoami)",
+            "http://127.0.0.1:8001/`id`",
+            "http://127.0.0.1:8001/health&&reboot",
+            "http://127.0.0.1:8001/health?x=1",
+            "http://127.0.0.1:8001/health with space",
+        ],
+    )
+    def test_shell_metacharacters_are_rejected(self, url):
+        with pytest.raises(SubjectValidationError, match="disallowed characters"):
+            validate_snapshot(snapshot(probe_url=url))
+
+    @pytest.mark.parametrize("url", ["ftp://127.0.0.1/x", "file://127.0.0.1/etc"])
+    def test_non_http_schemes_are_rejected(self, url):
+        with pytest.raises(SubjectValidationError, match="must use http or https"):
+            validate_snapshot(snapshot(readiness_url=url))
+
+    def test_non_string_is_rejected(self):
+        with pytest.raises(SubjectValidationError, match="non-empty string"):
+            validate_snapshot(snapshot(readiness_url=8001))
+
+    def test_both_fields_are_validated_independently(self):
+        with pytest.raises(SubjectValidationError, match="probe_url"):
+            validate_snapshot(
+                snapshot(
+                    readiness_url="http://127.0.0.1:8001/health",
+                    probe_url="http://10.0.0.5/v1/chat/completions",
+                )
+            )
+
+    def test_urls_do_not_change_the_subject_id(self):
+        with_urls = snapshot(readiness_url="http://127.0.0.1:8001/health")
+        assert snapshot_subject_id(with_urls) == snapshot_subject_id(snapshot())
+
+
 class TestRuntimeFamily:
     def test_missing_runtime_family_fails(self):
         broken = copy.deepcopy(snapshot())

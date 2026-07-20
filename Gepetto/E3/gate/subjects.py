@@ -8,6 +8,7 @@ from it alone, and must never carry a secret or an executable string.
 from __future__ import annotations
 
 import re
+from urllib.parse import urlsplit
 
 from Gepetto.E3.gate.identity import sha256_id
 
@@ -83,6 +84,13 @@ LAUNCH_DESCRIPTOR_FIELDS = (
 
 TRT_DUAL_IDENTITY_FIELDS = ("container_release", "trtllm_version")
 
+# Optional: per-runtime readiness/probe paths are snapshot data, so the client
+# never derives them. Absent stays legal — the driver simply skips those steps.
+SNAPSHOT_URL_FIELDS = ("readiness_url", "probe_url")
+
+LOOPBACK_HOST = "127.0.0.1"
+URL_SCHEMES = ("http", "https")
+
 # Allowlist is stricter than a metachar denylist: a procedure ID never needs
 # anything outside this set, and nothing here is shell-active.
 _REFERENCE_RE = re.compile(r"\A[A-Za-z0-9._:@/-]+\Z")
@@ -123,6 +131,25 @@ def validate_reference(value: object, label: str) -> str:
     _require(
         bool(_REFERENCE_RE.fullmatch(value)),  # type: ignore[arg-type]
         f"{label} must be a procedure identifier, not an executable string: {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def validate_endpoint_url(value: object, label: str) -> str:
+    """Loopback-only, and screened for shell metacharacters before it is ever parsed."""
+    _require(isinstance(value, str) and bool(value), f"{label} must be a non-empty string")
+    _require(
+        bool(_REFERENCE_RE.fullmatch(value)),  # type: ignore[arg-type]
+        f"{label} contains disallowed characters: {value!r}",
+    )
+    parsed = urlsplit(value)  # type: ignore[arg-type]
+    _require(
+        parsed.scheme in URL_SCHEMES,
+        f"{label} must use http or https, got {value!r}",
+    )
+    _require(
+        parsed.hostname == LOOPBACK_HOST,
+        f"{label} must point at {LOOPBACK_HOST}, got {value!r}",
     )
     return value  # type: ignore[return-value]
 
@@ -304,6 +331,9 @@ def validate_snapshot(value: object) -> dict:
     validate_reference(snapshot["endpoint_reference"], "endpoint_reference")
     validate_reference(snapshot["profile_reference"], "profile_reference")
     validate_context_cap(snapshot["context_cap"])
+    for field in SNAPSHOT_URL_FIELDS:
+        if snapshot.get(field):
+            validate_endpoint_url(snapshot[field], field)
     validate_parameter_provenance(
         snapshot["evidence_provenance"],
         profile_hash_authority=snapshot["profile_hash_authority"],
