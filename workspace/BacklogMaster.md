@@ -98,7 +98,8 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
 | BL-107 | UI Caller Principals (caller↔slot binding on M² UI rails) | M2+EC | — | ARCH | CROSS | M | IDEA | 2026-07-12 |
-| BL-115 | GATE evidence archive UI (archive-location picker, bundle/results viewer; installed-product default = in-install-root — dev default stays outside working tree) | E3 | — | FEAT | CROSS | L | IDEA | 2026-07-20 |
+| BL-116 | GATE evidence archive UI (archive-location picker, bundle/results viewer; installed-product default = in-install-root — dev default stays outside working tree) | E3 | — | FEAT | CROSS | L | IDEA | 2026-07-20 |
+| BL-117 | Acquisition-time guidance harvest: on every model/runtime download, automatically crawl+archive deployment conditions (model card/README/generation_config, vendor playbook entry, container-embedded docs scan, known-issues) as a versioned deployment-conditions record stored with the artifact; W5 contract + W6 generator consume it and REFUSE profiles without it (operator process ruling 2026-07-21) | EC+E3 | — | FEAT | ARCH | M | IDEA | 2026-07-21 |
 
 ### Cluster C — Governance & Security
 

@@ -146,6 +146,15 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 **Cut:** provenance/history (BL/AP/Concept/person tags → git + concept docs), restating the next line, risk-theater.
 **Exempt:** the V1.4 header block (`Calls`/`DependsOn`/…) — structured machine-orientation, not prose.
 
+### Concept & Runbook Rules
+
+- **One truth per document:** corrections during implementation overrule and fold IN-PLACE with dated markers; approval/interim states live in git history, never as parallel text. Append-only addenda retired (2026-07-20).
+- **Guidance before Authorization (assessment scope):** no subject snapshot hashed without per-combination harvest (model card / vendor playbook / container-docs scan / known-issues), each FOUND or ABSENT_VERIFIED. Divergence from vendor recipe = labeled out-of-vendor-spec at authoring. (Concept §3.2; automation → BL-117.)
+- **BL IDs:** next-free = highest EVER used + 1 (closed IDs live on in git tags; index deletion ≠ ID free). Highest used: BL-117.
+- **Runbook dry-run duty:** operator runbooks get one end-to-end dry cycle against the real CLI (fake endpoint ok) BEFORE a maintenance window.
+- **Config defaults need real smoke:** shim-tested logic ≠ tested configuration; every connection/path default fires once against reality before operator use.
+- **Terminal labels in runbooks:** never collide with project taxonomy (W#/S# reserved) — use WIN-CMD / WIN-TUNNEL / SPARK style.
+
 ### Definition of Done (per Work Package)
 
 - All APs complete (implemented, committed, checks pass)
@@ -159,8 +168,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** (umbrella). Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (Triangle-approved + operator-activated 2026-07-19). Current step: **W0** (W0-A Live Inventory, Executor read-only + W0-B Role Synthesis, chat).
-**Sequence:** BL-052 program per framework: W0 → (W1‖W2‖W3 research) → W4/W5 → W6/W7 → W8 → W9 → W10 → W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112 (ruff, toolchain-sweep rest), BL-085, BL-084, BL-106, BL-036.
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** (umbrella). Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (incl. W↔S crosswalk + amended I2/I4). Current step: **BL-052A-S1** (machinery build track, stage 1) on `feature/bl-052a-s1` — GATE machine COMPLETE (AP-0…AP-7 + AP-10 committed; suite 3760+11 at AP-10). Windows 1–3: PRP-1 gate PASSED · PRP-2 FC first-evidence PASS (TRT rc21 + `--tool_parser qwen3`, run 019f8194) · P-3 stock cell closed out-of-vendor-spec (prefill unschedulable, run 019f84f4). Remaining: **Vendor-Validation-2** (P-3c gemma4-cu130 + P-5-NEMOTRON per playbook) → AP-11 close (merge + tag `bl-052a-s1`). Then W5 (guidance harvest mandatory, ceiling-first single-pass) → W6 → S2.
+**Sequence:** W0–W4 DONE. Merged order per framework crosswalk: W4 → S1 → W5 → W6 → S2 → W8-matrix → S3 → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
 ### Last Completed (3)
