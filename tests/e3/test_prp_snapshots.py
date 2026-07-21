@@ -26,6 +26,7 @@ RETROSPECTIVE = {
 PLANNED = {
     "h1-qwen332b-trtllm-toolparser-qwen3.json",
     "p3-gemma431b-vllm-stock.json",
+    "p3b-gemma431b-vllm-ctxcap.json",
     "p5-qwen-vllm.json",
     "p5-nemotron-super-vllm.json",
     "p5-scout-vllm.json",
@@ -140,6 +141,37 @@ class TestIdentity:
         assert h1["subject_descriptor"]["expected_parser"] == "qwen3"
         assert b4f["subject_descriptor"]["model_revision"] == h1["subject_descriptor"]["model_revision"]
         assert snapshot_subject_id(b4f) != snapshot_subject_id(h1)
+
+    def test_p3b_differs_from_p3_in_exactly_one_field(self, snapshots):
+        p3 = snapshots["p3-gemma431b-vllm-stock.json"]
+        p3b = snapshots["p3b-gemma431b-vllm-ctxcap.json"]
+        # Labels are not variables; everything else must be identical for the escalation
+        # to be attributable to the cap alone.
+        labels = {"launch_reference", "profile_reference", "startup_profile_hash", "context_cap"}
+        differing = {k for k in p3 if k not in labels and p3[k] != p3b.get(k)}
+        assert differing == {"evidence_provenance"}, differing
+        assert p3["context_cap"] == "model_default"
+        assert p3b["context_cap"] == 32768
+
+    def test_p3b_is_a_distinct_subject_from_p3(self, snapshots):
+        p3 = snapshots["p3-gemma431b-vllm-stock.json"]
+        p3b = snapshots["p3b-gemma431b-vllm-ctxcap.json"]
+        assert p3["subject_descriptor"] == p3b["subject_descriptor"]
+        # Same descriptor, different startup profile — the cap alone must move the identity.
+        assert p3["startup_profile_hash"] != p3b["startup_profile_hash"]
+        assert snapshot_subject_id(p3) != snapshot_subject_id(p3b)
+
+    def test_p3b_keeps_the_prefill_probe(self, snapshots):
+        p3b = snapshots["p3b-gemma431b-vllm-ctxcap.json"]
+        assert p3b["sampling_regime_defaults"]["probe_version"] == "PROBE-3-v1"
+
+    def test_p3b_does_not_claim_the_cap_was_unset(self, snapshots):
+        p3b = snapshots["p3b-gemma431b-vllm-ctxcap.json"]
+        unset = {entry["name"] for entry in p3b["evidence_provenance"]["deliberately_unset"]}
+        assert "max_seq_len" not in unset
+        cap = p3b["evidence_provenance"]["parameters"]["context_cap"]
+        assert cap["value"] == 32768
+        assert cap["source"] == "operator_ruling"
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
     def test_stored_startup_profile_hash_is_reproducible(self, path):

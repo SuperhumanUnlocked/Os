@@ -15,6 +15,7 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 | `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837e` | `2d6a7a8456a8cab3` | B4 | EXECUTED-W1 |
 | `h1-qwen332b-trtllm-toolparser-qwen3.json` | `480c9ee21ea394bc` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
 | `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
+| `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd42` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
 | `p5-scout-vllm.json` | `e09f1bda5c883d8b` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
@@ -35,6 +36,7 @@ Full hashes:
 | `p2-qwen332b-trtllm.json` | `c4785a869a103c07099685797307720efd00e671cecd33d2666053daf15df3d5` | `05288e910d4413f342ed2d16f7810140d90f9fa3699d49e18843b1f032244267` |
 | `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837ebae7010a0ea92e859368c12ba83b88d4a06dbdb6f022cd68` | `2d6a7a8456a8cab39cb3762571fb9f747359bc56c1674febb7779ada7475ac43` |
 | `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d6be58771cde35f3f55c4c62def57d4455876306d62786f85` | `4437ab1acff4d25b9ae494a0ddd6e817e2073ade76e18d8c045cf6757169270b` |
+| `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04d01c21f836398ebea7636298f89ff568ba81e8aca60af53e` | `54d857cfea70c6effe1374a2776f6189b4c40c02a0e33c982895028dfd02792b` |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd4224739037e3869e4f38c17d6ac6db4b2bd43264580fa8b1fa` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324e17ca5f5e10fff766cd13d4de2220fc86d4ccdf5a59b89c5` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
 | `p5-scout-vllm.json` | `e09f1bda5c883d8be791fba6da873f7183c73da92289765dd8a1106cc8a01560` | `bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1` |
@@ -53,6 +55,15 @@ Full hashes:
   twin. Alternate flagged.
 - **P-5-PHI:** `no_parser` minimal start (`expected_parser: none`), leading hypothesis stands —
   only `phi4_mini_json` exists and it is a mismatch; the discovery sequence stays in PROBE_PLANS.
+- **P-3b context-cap escalation:** `p3b` is `p3` with exactly one variable moved —
+  `context_cap` `model_default` → `32768` (serve flag `--max-model-len 32768`), which is the
+  only field of the launch descriptor that differs, so the differing `startup_profile_hash`
+  and `subject_id` are attributable to that one change and nothing else. Its
+  `deliberately_unset` drops p3's `max_seq_len` entry: the cap IS requested here, so
+  "not requested" would be a false provenance claim. `launch_reference` / `profile_reference`
+  are labels, not variables, and were moved to `P-3b` / `profile:prp-p3b` so a distinct
+  startup profile does not share p3's identifiers — **operator confirm** (neither is hashed;
+  flipping either is a one-field edit).
 - **P-5-NEMOTRON-SUPER:** `MIXED_PRECISION` quant is legitimate here (parser sanity, not the NVFP4
   gate); tool parser `qwen3_coder` marked AS-HYPOTHESIS (playbook pairing).
 
