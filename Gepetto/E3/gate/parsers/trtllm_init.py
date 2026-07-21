@@ -13,6 +13,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_KIND_REGISTRATION,
     LEGITIMATELY_ABSENT,
     RUNTIME_FAMILY_TRTLLM,
+    EvidenceExpectation,
     ExtractionFailure,
     ExtractionResult,
     LineRef,
@@ -38,7 +39,13 @@ MANDATORY_FIELDS = (
 )
 
 
-def parse(text: str) -> ExtractionResult | ExtractionFailure:
+def parse(
+    text: str, expectation: EvidenceExpectation | None = None
+) -> ExtractionResult | ExtractionFailure:
+    # Every mandatory field here is unconditional: the dual identity and the execution
+    # backend are emitted whatever the subject asked for, and the tool parser is
+    # LEGITIMATELY_ABSENT by construction. The expectation is accepted for a uniform
+    # parser signature and is deliberately not consulted.
     if not isinstance(text, str) or not text.strip():
         return ExtractionFailure(RUNTIME_FAMILY_TRTLLM, "MALFORMED", "empty log text")
 

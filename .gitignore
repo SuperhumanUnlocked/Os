@@ -23,6 +23,9 @@ ENV/
 # ============================================
 logs/
 *.log
+# Frozen measurement fixtures are evidence, not runtime logs: the E3 suite reads them
+# byte-exact and pins their hashes, so *.log above must not swallow them.
+!tests/e3/fixtures/**/*.log
 *.tmp
 *.temp
 *.bak

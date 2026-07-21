@@ -16,6 +16,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     RUNTIME_FAMILY_SGLANG,
     RUNTIME_FAMILY_TRTLLM,
     RUNTIME_FAMILY_VLLM,
+    EvidenceExpectation,
     EvidenceProvenance,
     ExtractionFailure,
     IngestedEvidence,
@@ -41,7 +42,13 @@ class ManualRuntimeEvidence:
         self._capture_command = capture_command
         self._device_state_port = device_state_port
 
-    def ingest(self, bundle: str, init_log_path: str, device_state_path: str) -> IngestedEvidence:
+    def ingest(
+        self,
+        bundle: str,
+        init_log_path: str,
+        device_state_path: str,
+        expectation: EvidenceExpectation | None = None,
+    ) -> IngestedEvidence:
         bundle_path = Path(bundle)
         source_log = Path(init_log_path)
         source_state = Path(device_state_path)
@@ -55,7 +62,8 @@ class ManualRuntimeEvidence:
         text = (bundle_path / RAW_DIR_NAME / INIT_LOG_NAME).read_text(
             encoding="utf-8", errors="replace"
         )
-        outcome = _PARSERS[self._family](text)
+        # The expectation decides which evidence is required, not the parser alone.
+        outcome = _PARSERS[self._family](text, expectation)
         if isinstance(outcome, ExtractionFailure):
             # Never fall through to an empty record — a parse failure is loud and typed.
             raise IngestError("parse", outcome)

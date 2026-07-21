@@ -12,9 +12,11 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_KIND_ARGS_ECHO,
     EVIDENCE_KIND_REGISTRATION,
     RUNTIME_FAMILY_SGLANG,
+    EvidenceExpectation,
     ExtractionFailure,
     ExtractionResult,
     LineRef,
+    parser_requested,
 )
 
 _VERSION_RE = re.compile(r"^SGLang Version (\S+)")
@@ -25,7 +27,17 @@ _LOAD_COMPLETE_RE = re.compile(r"Load weight end\..*quant=(\S+?),\s*quant_algo=(
 _ATTENTION_RE = re.compile(r"Attention backend not specified\. Use (\S+) backend by default")
 _LINEAR_RE = re.compile(r"Using (hybrid linear attention) backend for hybrid GDN models")
 
-MANDATORY_FIELDS = ("runtime_version", "model_reference", "quantization", "tool_parser")
+BASE_MANDATORY_FIELDS = ("runtime_version", "model_reference", "quantization")
+MANDATORY_FIELDS = BASE_MANDATORY_FIELDS + ("tool_parser",)
+
+
+def _required_fields(expectation: EvidenceExpectation | None) -> tuple[str, ...]:
+    """An unflagged start registers no parser; no expectation means the strict reading."""
+    if expectation is None:
+        return MANDATORY_FIELDS
+    if parser_requested(expectation.expected_parser):
+        return MANDATORY_FIELDS
+    return BASE_MANDATORY_FIELDS
 
 
 def _server_arg(dump: str, key: str) -> str | None:
@@ -35,7 +47,9 @@ def _server_arg(dump: str, key: str) -> str | None:
     return None if re.search(rf"\b{re.escape(key)}=None\b", dump) is None else None
 
 
-def parse(text: str) -> ExtractionResult | ExtractionFailure:
+def parse(
+    text: str, expectation: EvidenceExpectation | None = None
+) -> ExtractionResult | ExtractionFailure:
     if not isinstance(text, str) or not text.strip():
         return ExtractionFailure(RUNTIME_FAMILY_SGLANG, "MALFORMED", "empty log text")
 
@@ -75,7 +89,7 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
             found["active_linear_backend"] = match.group(1)
             refs.append(LineRef(number, line))
 
-    missing = tuple(name for name in MANDATORY_FIELDS if not found.get(name))
+    missing = tuple(name for name in _required_fields(expectation) if not found.get(name))
     if missing:
         return ExtractionFailure(
             RUNTIME_FAMILY_SGLANG,

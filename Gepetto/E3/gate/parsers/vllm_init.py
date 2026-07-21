@@ -9,9 +9,12 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_KIND_ARGS_ECHO,
     EVIDENCE_KIND_REGISTRATION,
     RUNTIME_FAMILY_VLLM,
+    EvidenceExpectation,
     ExtractionFailure,
     ExtractionResult,
     LineRef,
+    kernel_backend_expected,
+    parser_requested,
 )
 
 _VERSION_RE = re.compile(r"^vLLM Version (\S+)")
@@ -23,14 +26,39 @@ _QUANT_RE = re.compile(r"Detected ModelOpt (\S+) checkpoint \(quant_algo=([^)]+)
 _MOE_RE = re.compile(
     r"Using '([^']+)' NvFp4 MoE backend out of potential backends: (\[[^\]]*\])"
 )
-_ATTENTION_RE = re.compile(r"Using (\S+) attention backend out of potential backends")
+_ATTENTION_RE = re.compile(
+    r"Using (\S+) attention backend out of potential backends"
+    r"|Using AttentionBackendEnum\.(\S+) backend"
+)
 _LINEAR_RE = re.compile(r"Using (\S+) for NVFP4 GEMM")
 _FP4_COMPAT_RE = re.compile(r"does not have native support for FP4 computation")
 
-MANDATORY_FIELDS = ("runtime_version", "model_reference", "active_moe_backend", "tool_parser")
+# Always required: the log must identify the runtime and the artifact it loaded.
+BASE_MANDATORY_FIELDS = ("runtime_version", "model_reference")
+# Required only when the subject asked for them (see _required_fields).
+CONDITIONAL_MANDATORY_FIELDS = ("active_moe_backend", "tool_parser")
+MANDATORY_FIELDS = BASE_MANDATORY_FIELDS + CONDITIONAL_MANDATORY_FIELDS
 
 
-def parse(text: str) -> ExtractionResult | ExtractionFailure:
+def _required_fields(expectation: EvidenceExpectation | None) -> tuple[str, ...]:
+    """A dense model emits no MoE line and an unflagged start registers no parser.
+
+    No expectation means the caller cannot say what was asked for, so the strict
+    reading applies.
+    """
+    if expectation is None:
+        return MANDATORY_FIELDS
+    required = list(BASE_MANDATORY_FIELDS)
+    if kernel_backend_expected(expectation.expected_backend):
+        required.append("active_moe_backend")
+    if parser_requested(expectation.expected_parser):
+        required.append("tool_parser")
+    return tuple(required)
+
+
+def parse(
+    text: str, expectation: EvidenceExpectation | None = None
+) -> ExtractionResult | ExtractionFailure:
     if not isinstance(text, str) or not text.strip():
         return ExtractionFailure(RUNTIME_FAMILY_VLLM, "MALFORMED", "empty log text")
 
@@ -62,7 +90,7 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
             found["backend_candidate_list"] = _parse_candidates(match.group(2))
             refs.append(LineRef(number, line))
         elif (match := _ATTENTION_RE.search(line)) and "active_attention_backend" not in found:
-            found["active_attention_backend"] = match.group(1)
+            found["active_attention_backend"] = match.group(1) or match.group(2)
             refs.append(LineRef(number, line))
         elif (match := _LINEAR_RE.search(line)) and "active_linear_backend" not in found:
             found["active_linear_backend"] = match.group(1)
@@ -78,7 +106,7 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
                 found["reasoning_parser"] = args.get("reasoning_parser")
                 refs.append(LineRef(number, line))
 
-    missing = tuple(name for name in MANDATORY_FIELDS if not found.get(name))
+    missing = tuple(name for name in _required_fields(expectation) if not found.get(name))
     if missing:
         return ExtractionFailure(
             RUNTIME_FAMILY_VLLM,
@@ -95,7 +123,7 @@ def parse(text: str) -> ExtractionResult | ExtractionFailure:
         container_release=found.get("container_release"),  # type: ignore[arg-type]
         model_revision=found.get("model_revision"),  # type: ignore[arg-type]
         quantization=found.get("quantization"),  # type: ignore[arg-type]
-        active_moe_backend=found["active_moe_backend"],  # type: ignore[arg-type]
+        active_moe_backend=found.get("active_moe_backend"),  # type: ignore[arg-type]
         backend_candidate_list=candidates,  # type: ignore[arg-type]
         # Window finding 6: the active backend can be absent from its own candidate
         # list, so the list is never a basis for validating the selection.

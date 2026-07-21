@@ -10,6 +10,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_KIND_ARGS_ECHO,
     EVIDENCE_KIND_REGISTRATION,
     LEGITIMATELY_ABSENT,
+    parser_requested,
 )
 
 RUN_VALIDITY = ("VALID", "INVALID", "ABORTED")
@@ -150,7 +151,12 @@ def evaluate_run_validity(evidence: dict) -> dict:
         or parser_kind == LEGITIMATELY_ABSENT
     )
 
-    if parser_absent:
+    if parser_absent and not parser_requested(expected_parser):
+        # Nothing was requested, so there is nothing for the runtime to confirm:
+        # consistent, not a gap. A parser appearing anyway still reads as a
+        # substitution below.
+        pass
+    elif parser_absent:
         if parser_registration_exempt(runtime, run_kind):
             gaps.append(f"parser_registration:{LEGITIMATELY_ABSENT}:{runtime}")
         else:

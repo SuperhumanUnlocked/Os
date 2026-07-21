@@ -159,6 +159,49 @@ class TestRc21ExemptionIsPrpScoped:
             assert verdict["run_validity"] == "VALID"
 
 
+class TestParserExpectationIsRelative:
+    """Nothing requested means nothing to confirm — a runtime cannot register a
+    parser the operator never flagged."""
+
+    @pytest.mark.parametrize("expected", ["none", "NONE", None, ""])
+    def test_no_parser_requested_and_none_observed_is_valid(self, expected):
+        verdict = evaluate_run_validity(
+            evidence(expected_parser=expected, observed_parser=None)
+        )
+        assert verdict["run_validity"] == "VALID"
+        assert verdict["invalid_reasons"] == []
+
+    def test_no_parser_requested_and_none_observed_records_no_gap(self):
+        verdict = evaluate_run_validity(evidence(expected_parser="none", observed_parser=None))
+        assert verdict["observability_gaps"] == []
+
+    def test_a_requested_parser_that_never_registered_is_still_incomplete(self):
+        verdict = evaluate_run_validity(
+            evidence(expected_parser="qwen3_coder", observed_parser=None)
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "TELEMETRY_INCOMPLETE" in verdict["invalid_reasons"]
+
+    def test_a_parser_appearing_unrequested_is_a_substitution(self):
+        verdict = evaluate_run_validity(
+            evidence(expected_parser="none", observed_parser="hermes")
+        )
+        assert verdict["run_validity"] == "INVALID"
+        assert "BACKEND_SUBSTITUTION" in verdict["invalid_reasons"]
+
+    def test_the_concession_holds_under_qualification_too(self):
+        # C5 asks for confirmation of what was configured; nothing was configured.
+        verdict = evaluate_run_validity(
+            evidence(
+                run_kind="QUALIFICATION",
+                expected_parser="none",
+                observed_parser=None,
+                backend_evidence_kind="registration_confirmed",
+            )
+        )
+        assert verdict["run_validity"] == "VALID"
+
+
 class TestParserEvidenceKindPrp:
     """PRP accepts registration, an args echo (noted), or a legitimate absence."""
 

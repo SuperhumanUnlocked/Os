@@ -18,6 +18,10 @@ from Gepetto.E3.gate.ports.lifecycle import (
     PreparedRun,
     RunStatus,
 )
+from Gepetto.E3.gate.ports.runtime_evidence import (
+    EvidenceExpectation,
+    kernel_backend_expected,
+)
 from Gepetto.E3.gate.subjects import snapshot_subject_id, validate_snapshot
 from Gepetto.E3.gate.validity import evaluate_run_validity
 
@@ -108,7 +112,15 @@ class ManualPrpLifecycle:
         # the files, applies the device-state contract, and runs the parser; on any
         # failure it raises and the run stays AWAITING_MANUAL_LAUNCH, retryable.
         expectation = manifest["_expected"]
-        ingested = self._evidence.ingest(prepared.bundle_path, init_log_path, device_state_path)
+        ingested = self._evidence.ingest(
+            prepared.bundle_path,
+            init_log_path,
+            device_state_path,
+            EvidenceExpectation(
+                expected_backend=expectation["expected_backend"],
+                expected_parser=expectation["expected_parser"],
+            ),
+        )
         record = _evidence_record(ingested, expectation)
         verdict = evaluate_run_validity(record)
 
@@ -255,13 +267,7 @@ def _evidence_record(ingested, expectation: dict) -> dict:
     }
     extraction = ingested.extraction
 
-    # MoE selection is the sharpest vLLM/SGLang signal; trtllm confirms via its
-    # execution backend. Attention is the last resort.
-    record["observed_backend"] = (
-        extraction.active_moe_backend
-        or extraction.active_execution_backend
-        or extraction.active_attention_backend
-    )
+    record["observed_backend"] = _observed_backend(extraction, expectation["expected_backend"])
     record["observed_parser"] = extraction.tool_parser
     record["parser_evidence_kind"] = extraction.parser_evidence_kind
     record["backend_evidence_kind"] = extraction.backend_evidence_kind
@@ -269,6 +275,22 @@ def _evidence_record(ingested, expectation: dict) -> dict:
         if extraction.model_revision != expectation["model_revision"]:
             record["manifest_mismatch"] = True
     return record
+
+
+def _observed_backend(extraction, expected_backend) -> str | None:
+    """Confirms the expectation at the granularity it was stated.
+
+    A kernel expectation needs a kernel selection record; a family expectation
+    ("vllm", "pytorch") is confirmed by the runtime naming itself, which a dense
+    model's log does without ever emitting a MoE line.
+    """
+    if kernel_backend_expected(expected_backend):
+        return (
+            extraction.active_moe_backend
+            or extraction.active_execution_backend
+            or extraction.active_attention_backend
+        )
+    return extraction.active_execution_backend or extraction.runtime_family
 
 
 def _attach_governance_fields(ingested, record: dict, expectation: dict) -> dict:
@@ -286,11 +308,13 @@ def _attach_governance_fields(ingested, record: dict, expectation: dict) -> dict
             for ref in ingested.files
         ],
         "device_state_at_start": dict(ingested.device_state),
-        "effective_config_diff": _effective_config_diff(extraction, expectation),
+        "effective_config_diff": _effective_config_diff(
+            extraction, expectation, record["observed_backend"]
+        ),
     }
 
 
-def _effective_config_diff(extraction, expectation: dict) -> dict:
+def _effective_config_diff(extraction, expectation: dict, observed_backend) -> dict:
     requested = {
         "backend": expectation["expected_backend"],
         "parser": expectation["expected_parser"],
@@ -303,7 +327,8 @@ def _effective_config_diff(extraction, expectation: dict) -> dict:
         "model_reference": extraction.model_reference,
         "model_revision": extraction.model_revision,
         "quantization": extraction.quantization,
-        "backend": record_backend(extraction),
+        "backend": observed_backend,
+        "moe_backend": extraction.active_moe_backend,
         "attention_backend": extraction.active_attention_backend,
         "linear_backend": extraction.active_linear_backend,
         "reasoning_parser": extraction.reasoning_parser,
@@ -320,10 +345,6 @@ def _effective_config_diff(extraction, expectation: dict) -> dict:
                 {"field": "model_revision", "requested": requested["model_revision"], "effective": effective["model_revision"]}
             )
     return {"requested": requested, "effective": effective, "divergences": divergences}
-
-
-def record_backend(extraction) -> str | None:
-    return extraction.active_moe_backend or extraction.active_execution_backend or extraction.active_attention_backend
 
 
 def _differs(observed, expected) -> bool:

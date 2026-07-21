@@ -7,6 +7,7 @@ from Gepetto.E3.gate.parsers import sglang_init, trtllm_init, vllm_init
 from Gepetto.E3.gate.ports.runtime_evidence import (
     LEGITIMATELY_ABSENT,
     EVIDENCE_KIND_ARGS_ECHO,
+    EvidenceExpectation,
     ExtractionFailure,
     ExtractionResult,
 )
@@ -344,6 +345,35 @@ class TestPurity:
     def test_parsing_is_deterministic(self, fixture):
         parse = PARSERS[OWNER[fixture]]
         assert parse(load(fixture)) == parse(load(fixture))
+
+
+class TestRequirementsAreExpectationRelative:
+    """Requirements shrink with the expectation; extraction never does."""
+
+    FAMILY_ONLY = EvidenceExpectation(expected_backend="vllm", expected_parser="none")
+
+    def test_a_relaxed_expectation_does_not_stop_the_kernel_being_extracted(self):
+        r = vllm_init.parse(load(MARLIN), self.FAMILY_ONLY)
+        assert r.active_moe_backend == "MARLIN"
+        assert r.tool_parser == "qwen3_coder"
+
+    def test_a_relaxed_expectation_changes_nothing_on_a_complete_log(self):
+        assert vllm_init.parse(load(B12X), self.FAMILY_ONLY) == vllm_init.parse(load(B12X))
+
+    @pytest.mark.parametrize("fixture", [MARLIN, SGLANG])
+    def test_a_mismatched_expectation_is_validitys_ruling_not_the_parsers(self, fixture):
+        # Each fixture carries its own kernel/parser; the expectation naming a different
+        # one is a substitution, which validity.py rules on — extraction still succeeds.
+        parse = PARSERS[OWNER[fixture]]
+        r = parse(load(fixture), EvidenceExpectation(expected_backend="marlin", expected_parser="hermes"))
+        assert isinstance(r, ExtractionResult)
+
+    def test_sglang_without_a_requested_parser_no_longer_demands_one(self):
+        stripped = load(SGLANG).replace("tool_call_parser='qwen3_coder'", "tool_call_parser=None")
+        assert isinstance(sglang_init.parse(stripped), ExtractionFailure)
+        result = sglang_init.parse(stripped, EvidenceExpectation(expected_parser="none"))
+        assert isinstance(result, ExtractionResult)
+        assert result.tool_parser is None
 
 
 class TestFixturesAreFrozen:

@@ -34,6 +34,25 @@ EVIDENCE_KINDS = (
 
 EXTRACTION_FAILURE_CLASSES = ("TELEMETRY_INCOMPLETE", "WRONG_RUNTIME", "MALFORMED")
 
+# What the snapshot asked for. Evidence requirements are relative to it: a runtime
+# cannot confirm a parser nobody requested, nor a MoE kernel a dense model never loads.
+NO_PARSER_REQUESTED = "none"
+
+# A backend expectation that names the runtime's own execution backend rather than a
+# specific kernel — a kernel selection line is then not required evidence.
+FAMILY_BACKEND_EXPECTATIONS = ("vllm", "sglang", "trtllm", "pytorch")
+
+
+def parser_requested(expected_parser: object) -> bool:
+    return bool(expected_parser) and str(expected_parser).casefold() != NO_PARSER_REQUESTED
+
+
+def kernel_backend_expected(expected_backend: object) -> bool:
+    return (
+        bool(expected_backend)
+        and str(expected_backend).casefold() not in FAMILY_BACKEND_EXPECTATIONS
+    )
+
 
 @dataclass(frozen=True)
 class LineRef:
@@ -57,6 +76,14 @@ class EvidenceProvenance:
     captured_at: str
     evidence_acquisition: str
     operator_note: str = ""
+
+
+@dataclass(frozen=True)
+class EvidenceExpectation:
+    """The subject's own claim, carried into extraction so requirements can be relative to it."""
+
+    expected_backend: str | None = None
+    expected_parser: str | None = None
 
 
 @dataclass(frozen=True)
@@ -118,4 +145,10 @@ class IngestError(RuntimeError):
 
 @runtime_checkable
 class RuntimeEvidencePort(Protocol):
-    def ingest(self, bundle: str, init_log_path: str, device_state_path: str) -> IngestedEvidence: ...
+    def ingest(
+        self,
+        bundle: str,
+        init_log_path: str,
+        device_state_path: str,
+        expectation: EvidenceExpectation | None = None,
+    ) -> IngestedEvidence: ...
