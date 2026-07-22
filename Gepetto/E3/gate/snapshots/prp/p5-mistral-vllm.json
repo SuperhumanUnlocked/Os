@@ -1,7 +1,7 @@
 {
   "api_identity": {
     "rule": "gate-served-model-name@v1",
-    "served_model_name": "gate-mistral-small-3-2-24b-instruct-2506-nvfp4-vllm-e69ac8c16808"
+    "served_model_name": "gate-mistral-small-3-2-24b-instruct-2506-nvfp4-vllm-e0b9c9e2eed0"
   },
   "context_cap": "model_default",
   "device_id": "spark-509a",

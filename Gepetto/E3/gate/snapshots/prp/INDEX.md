@@ -8,22 +8,22 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 
 | File | subject_id | startup_profile_hash | launch_reference | Status |
 |---|---|---|---|---|
-| `p1a-qwen3next80b-vllm-marlin.json` | `9912405253c2f9ce` | `865ada0d88f2a162` | P-1A | EXECUTED-W1 |
-| `p1b-qwen3next80b-vllm-b12x.json` | `23211533d4a3c1f1` | `81c03bd64211d911` | P-1B | EXECUTED-W1 |
-| `p1-qwen3next80b-sglang.json` | `b1c979ae51c1d2a2` | `5b1bb9206cd6e35d` | B3 | EXECUTED-W1 |
-| `p2-qwen332b-trtllm.json` | `c4785a869a103c07` | `05288e910d4413f3` | B4F | EXECUTED-W1 |
-| `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837e` | `2d6a7a8456a8cab3` | B4 | EXECUTED-W1 |
-| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `480c9ee21ea394bc` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
-| `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
-| `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
-| `p3c-gemma-vendor.json` | `6c6ff11c4f207d12` | `65a64781d0d81175` | P-3c | PLANNED-W2 |
-| `p5-qwen-vllm.json` | `a2d79bb806b2cd42` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
-| `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
-| `p5-nemotron-vendor.json` | `1c367b9833f33faa` | `50785fa8571af04f` | P-5-NEMOTRON-VENDOR | PLANNED-W2 |
-| `p5-scout-vllm.json` | `e09f1bda5c883d8b` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
-| `p5-mistral-vllm.json` | `e69ac8c168081e5a` | `766f16da8ffe9364` | P-5-MISTRAL | PLANNED-W2 |
-| `p5-phi-vllm.json` | `80bff0b839f09447` | `ef6975b349f95973` | P-5-PHI | PLANNED-W2 |
-| `p5-gemma-vllm.json` | `fe14ce20ef87c36e` | `6a28864d8d9c6032` | P-5-GEMMA | PLANNED-W2 |
+| `p1a-qwen3next80b-vllm-marlin.json` | `5c3bc0b64b99fb34` | `865ada0d88f2a162` | P-1A | EXECUTED-W1 |
+| `p1b-qwen3next80b-vllm-b12x.json` | `1accb068e090ffc1` | `81c03bd64211d911` | P-1B | EXECUTED-W1 |
+| `p1-qwen3next80b-sglang.json` | `662b722f56b96b59` | `5b1bb9206cd6e35d` | B3 | EXECUTED-W1 |
+| `p2-qwen332b-trtllm.json` | `6f4f6c8ddd451811` | `05288e910d4413f3` | B4F | EXECUTED-W1 |
+| `p2-qwen3next80b-trtllm-FAILED.json` | `aa063cde5941f8e0` | `2d6a7a8456a8cab3` | B4 | EXECUTED-W1 |
+| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `19646397bf2164e0` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
+| `p3-gemma431b-vllm-stock.json` | `3c485fdb73d85b44` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
+| `p3b-gemma431b-vllm-ctxcap.json` | `d6df560009641980` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
+| `p3c-gemma-vendor.json` | `a67045ed141bb03a` | `65a64781d0d81175` | P-3c | PLANNED-W2 |
+| `p5-qwen-vllm.json` | `6833c5cb336f0854` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
+| `p5-nemotron-super-vllm.json` | `209df06b0faf47a3` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
+| `p5-nemotron-vendor.json` | `891489aef247174d` | `50785fa8571af04f` | P-5-NEMOTRON-VENDOR | PLANNED-W2 |
+| `p5-scout-vllm.json` | `d5e1dd197980907a` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
+| `p5-mistral-vllm.json` | `e0b9c9e2eed013c2` | `766f16da8ffe9364` | P-5-MISTRAL | PLANNED-W2 |
+| `p5-phi-vllm.json` | `d2fbdf2000579037` | `ef6975b349f95973` | P-5-PHI | PLANNED-W2 |
+| `p5-gemma-vllm.json` | `32788a8fa4e9078e` | `6a28864d8d9c6032` | P-5-GEMMA | PLANNED-W2 |
 
 IDs are truncated to 16 chars for reading; the test asserts the full 64-char values.
 
@@ -31,22 +31,22 @@ Full hashes:
 
 | File | subject_id | startup_profile_hash |
 |---|---|---|
-| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `480c9ee21ea394bcf96b8a9a64f7447b7c5a899cf54cdcd673d3f6ea7f0ab851` | `9cd3c084ac3bd656e3491b63a706794fed6cde5552f42a51dd095f46c553dbe1` |
-| `p1-qwen3next80b-sglang.json` | `b1c979ae51c1d2a286fcaa43924a9ce06c8f8c08e79da9ddd76f7ce49a1d2837` | `5b1bb9206cd6e35df1329cb8b1be07fe6562dd51e515198b303d0fd5cce34c4a` |
-| `p1a-qwen3next80b-vllm-marlin.json` | `9912405253c2f9ce6b1ccc7b0e8eaac70d9d7fe8cf09c05f1628ae47fc61e174` | `865ada0d88f2a162b5cc63295eee371ea682a12dfd0a7e92fdb68618c6423943` |
-| `p1b-qwen3next80b-vllm-b12x.json` | `23211533d4a3c1f1188058fc7844669f954ab5f3aa269afa0b66e5394ba5805e` | `81c03bd64211d911218bb464342f64bdddb614efb02e824dfca8e319e198b918` |
-| `p2-qwen332b-trtllm.json` | `c4785a869a103c07099685797307720efd00e671cecd33d2666053daf15df3d5` | `05288e910d4413f342ed2d16f7810140d90f9fa3699d49e18843b1f032244267` |
-| `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837ebae7010a0ea92e859368c12ba83b88d4a06dbdb6f022cd68` | `2d6a7a8456a8cab39cb3762571fb9f747359bc56c1674febb7779ada7475ac43` |
-| `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d6be58771cde35f3f55c4c62def57d4455876306d62786f85` | `4437ab1acff4d25b9ae494a0ddd6e817e2073ade76e18d8c045cf6757169270b` |
-| `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04d01c21f836398ebea7636298f89ff568ba81e8aca60af53e` | `54d857cfea70c6effe1374a2776f6189b4c40c02a0e33c982895028dfd02792b` |
-| `p3c-gemma-vendor.json` | `6c6ff11c4f207d1248ec2a791617f98ef3c7d645cf1effe4794615a59866f751` | `65a64781d0d811750c8ec692a2cd61c0e2da69dbde47eac60751e44b0b77692d` |
-| `p5-qwen-vllm.json` | `a2d79bb806b2cd4224739037e3869e4f38c17d6ac6db4b2bd43264580fa8b1fa` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
-| `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324e17ca5f5e10fff766cd13d4de2220fc86d4ccdf5a59b89c5` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
-| `p5-nemotron-vendor.json` | `1c367b9833f33faa005e15bd0fd224e33f116e88114cc6bf26320ab79c72c0c8` | `50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a` |
-| `p5-scout-vllm.json` | `e09f1bda5c883d8be791fba6da873f7183c73da92289765dd8a1106cc8a01560` | `bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1` |
-| `p5-mistral-vllm.json` | `e69ac8c168081e5a84338784910178d0dc559b48c6bc1a92edea3bcd49f72893` | `766f16da8ffe9364a54e207a6ca426e1beed94775e669c8c816afc69e1f92f2e` |
-| `p5-phi-vllm.json` | `80bff0b839f09447285fdc89d7ea1469ded0c8671ca51cda89555a65fcd4a36e` | `ef6975b349f95973fa4197a674210f2171f34b3b97fb8bf5f51f39cc71f240d3` |
-| `p5-gemma-vllm.json` | `fe14ce20ef87c36e346df8f41a9685584773bdf7aa063985f507d4b9d5eb6482` | `6a28864d8d9c6032c1d10ebe5088c905e1afdabfb98d8a5464327c9ca799a641` |
+| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `19646397bf2164e0e520e127e81ae3f0307b4c7ba2406c1b52f68e74fc0a3e84` | `9cd3c084ac3bd656e3491b63a706794fed6cde5552f42a51dd095f46c553dbe1` |
+| `p1-qwen3next80b-sglang.json` | `662b722f56b96b5973947b7caa080b0f10cce85a2dcfcc7fc3c714a9aefb719f` | `5b1bb9206cd6e35df1329cb8b1be07fe6562dd51e515198b303d0fd5cce34c4a` |
+| `p1a-qwen3next80b-vllm-marlin.json` | `5c3bc0b64b99fb349d02b977685a169619b640e74205e670c632285a57c87bf1` | `865ada0d88f2a162b5cc63295eee371ea682a12dfd0a7e92fdb68618c6423943` |
+| `p1b-qwen3next80b-vllm-b12x.json` | `1accb068e090ffc19a3db525746b2c338d937607661791d4740d87f9257d8204` | `81c03bd64211d911218bb464342f64bdddb614efb02e824dfca8e319e198b918` |
+| `p2-qwen332b-trtllm.json` | `6f4f6c8ddd45181139b9799da7dff7cc311ef4acf8547ec732c53ca991aa5d35` | `05288e910d4413f342ed2d16f7810140d90f9fa3699d49e18843b1f032244267` |
+| `p2-qwen3next80b-trtllm-FAILED.json` | `aa063cde5941f8e06a7adc4823e8f35220755852f89c485e986fada99cebe3e6` | `2d6a7a8456a8cab39cb3762571fb9f747359bc56c1674febb7779ada7475ac43` |
+| `p3-gemma431b-vllm-stock.json` | `3c485fdb73d85b4459de0fbbb2efcd11c52686c0b32cc8e53dd6524d66f6c35c` | `4437ab1acff4d25b9ae494a0ddd6e817e2073ade76e18d8c045cf6757169270b` |
+| `p3b-gemma431b-vllm-ctxcap.json` | `d6df5600096419802d66aff4ad212fff9b2ddef0fe715bebbe1a4bf019f04360` | `54d857cfea70c6effe1374a2776f6189b4c40c02a0e33c982895028dfd02792b` |
+| `p3c-gemma-vendor.json` | `a67045ed141bb03ae6d5254d15eb4336233050ce4a2ad93ac614f3cf4e5957c4` | `65a64781d0d811750c8ec692a2cd61c0e2da69dbde47eac60751e44b0b77692d` |
+| `p5-qwen-vllm.json` | `6833c5cb336f08541e9f02a439b5b53f911387e27df85a5585c2d7bcefa1b633` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
+| `p5-nemotron-super-vllm.json` | `209df06b0faf47a38cca67bf0db63ace81272360c7550342001365d2b8d416d6` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
+| `p5-nemotron-vendor.json` | `891489aef247174d76ba375ac787b0b039c46bda21b63e89c42e89eb08ac77b3` | `50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a` |
+| `p5-scout-vllm.json` | `d5e1dd197980907a8161b067d77796e97ba7c4814c31ac4d2e10e91ed7ec393a` | `bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1` |
+| `p5-mistral-vllm.json` | `e0b9c9e2eed013c232518b6da70ca56ba8f3052aba01742a932e54ad76773464` | `766f16da8ffe9364a54e207a6ca426e1beed94775e669c8c816afc69e1f92f2e` |
+| `p5-phi-vllm.json` | `d2fbdf200057903700043a0c53f1f7f096efbd40e652c0c98663afb54458cbc6` | `ef6975b349f95973fa4197a674210f2171f34b3b97fb8bf5f51f39cc71f240d3` |
+| `p5-gemma-vllm.json` | `32788a8fa4e9078eddddb23ca921e805fac242058b1d4530cce44f9e115f1890` | `6a28864d8d9c6032c1d10ebe5088c905e1afdabfb98d8a5464327c9ca799a641` |
 
 ## Authoring rulings folded here (AP-9-PREP-2)
 

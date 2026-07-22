@@ -27,8 +27,10 @@ SUBJECT_ID_PREFIX_WIDTH = 12
 _SERVED_MODEL_NAME_RE = re.compile(r"\Agate-[a-z0-9][a-z0-9-]*-[a-f0-9]{12}\Z")
 _SLUG_SEPARATOR_RE = re.compile(r"[^a-z0-9]+")
 
+# The model axis is provenance-qualified: a bare revision is repo-unqualified, so two
+# checkpoints sharing a commit string would be one subject.
 SUBJECT_DESCRIPTOR_FIELDS = (
-    "model_revision",
+    "artifact_identity",
     "artifact_quant",
     "runtime_image_digest",
     "execution_mode",

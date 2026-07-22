@@ -83,7 +83,7 @@ class TestKnownVectors:
 
 class TestDescriptorIds:
     SUBJECT = {
-        "model_revision": "nvidia/Qwen3-32B-NVFP4@abc123",
+        "artifact_identity": "hf:nvidia/Qwen3-32B-NVFP4@abc123",
         "artifact_quant": "NVFP4",
         "runtime_image_digest": "sha256:deadbeef",
         "execution_mode": "served",

@@ -1,7 +1,7 @@
 {
   "api_identity": {
     "rule": "gate-served-model-name@v1",
-    "served_model_name": "gate-qwen3-32b-fp4-trtllm-c4785a869a10"
+    "served_model_name": "gate-qwen3-32b-fp4-trtllm-6f4f6c8ddd45"
   },
   "context_cap": "model_default",
   "device_id": "spark-509a",

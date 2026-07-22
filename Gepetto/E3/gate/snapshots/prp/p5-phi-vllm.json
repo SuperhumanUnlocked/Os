@@ -1,7 +1,7 @@
 {
   "api_identity": {
     "rule": "gate-served-model-name@v1",
-    "served_model_name": "gate-phi-4-reasoning-plus-nvfp4-vllm-80bff0b839f0"
+    "served_model_name": "gate-phi-4-reasoning-plus-nvfp4-vllm-d2fbdf200057"
   },
   "context_cap": "model_default",
   "device_id": "spark-509a",

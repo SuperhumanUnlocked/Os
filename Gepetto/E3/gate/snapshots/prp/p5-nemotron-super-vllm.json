@@ -1,7 +1,7 @@
 {
   "api_identity": {
     "rule": "gate-served-model-name@v1",
-    "served_model_name": "gate-nvidia-nemotron-3-super-mixed-precision-vllm-f6d101a9e06d"
+    "served_model_name": "gate-nvidia-nemotron-3-super-mixed-precision-vllm-209df06b0faf"
   },
   "context_cap": 32768,
   "device_id": "spark-509a",

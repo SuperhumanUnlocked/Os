@@ -1,7 +1,7 @@
 {
   "api_identity": {
     "rule": "gate-served-model-name@v1",
-    "served_model_name": "gate-gemma-4-31b-it-nvfp4-vllm-6c6ff11c4f20"
+    "served_model_name": "gate-gemma-4-31b-it-nvfp4-vllm-a67045ed141b"
   },
   "context_cap": 262144,
   "device_id": "spark-509a",

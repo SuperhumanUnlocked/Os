@@ -47,7 +47,7 @@ def snapshot(**overrides):
             "runtime_family": "vllm",
             "model_repo": "nvidia/Qwen3-32B-NVFP4",
             "model_revision": "abc123",
-            "artifact_identity": "artifact:qwen3-32b-nvfp4",
+            "artifact_identity": "hf:nvidia/Qwen3-32B-NVFP4@abc123",
             "local_artifact_reference": "local:qwen3-32b",
             "quantization_build": "NVFP4",
             "runtime_image_tag": "vllm:26.06",

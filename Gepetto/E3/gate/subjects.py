@@ -44,6 +44,10 @@ PROVENANCE_SOURCES = (
 # ceiling-first run start above the blanket guard; an operator's number does not.
 VENDOR_HARVESTED_SOURCES = ("publisher_card", "vendor_playbook")
 
+# Where an artifact came from is part of what it is: the same bytes pulled from the hub and
+# from a local mirror are different subjects, because only one of them has a publisher behind it.
+ARTIFACT_SCHEMES = ("hf", "local", "registry")
+
 CONTEXT_CAP_MODEL_DEFAULT = "model_default"
 
 KV_BUDGET_BLANKET_MAX = 0.85
@@ -118,6 +122,10 @@ _REFERENCE_RE = re.compile(r"\A[A-Za-z0-9._:@/-]+\Z")
 _DOTTED_QUAD_RE = re.compile(r"\A\d{1,3}(?:\.\d{1,3}){3}\Z")
 _ENV_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 
+# Location may carry path separators, a revision never does.
+_ARTIFACT_LOCATION_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
+_ARTIFACT_REVISION_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+
 
 class SubjectValidationError(ValueError):
     """Snapshot or launch descriptor violates the §3.2 contract."""
@@ -159,6 +167,54 @@ def validate_reference(value: object, label: str) -> str:
         f"{label} must be a procedure identifier, not an executable string: {value!r}",
     )
     return value  # type: ignore[return-value]
+
+
+def parse_artifact_identity(value: object) -> dict:
+    """Grammar is `<scheme>:<location>@<revision>`, exactly one of each separator."""
+    _require(isinstance(value, str) and bool(value), "artifact_identity must be a non-empty string")
+    text: str = value  # type: ignore[assignment]
+    _require(
+        not any(character.isspace() for character in text),
+        f"artifact_identity must not contain whitespace: {text!r}",
+    )
+    _require(".." not in text, f"artifact_identity must not contain '..': {text!r}")
+    _require(
+        text.count(":") == 1,
+        f"artifact_identity must carry exactly one ':' separating scheme from location: {text!r}",
+    )
+    _require(
+        text.count("@") == 1,
+        f"artifact_identity must carry exactly one '@' separating location from revision: {text!r}",
+    )
+
+    raw_scheme, _, rest = text.partition(":")
+    scheme = raw_scheme.lower()
+    _require(
+        scheme in ARTIFACT_SCHEMES,
+        f"artifact_identity scheme must be one of {ARTIFACT_SCHEMES}, got {raw_scheme!r}",
+    )
+    location, _, revision = rest.partition("@")
+    _require(bool(location), f"artifact_identity location must be non-empty: {text!r}")
+    _require(bool(revision), f"artifact_identity revision must be non-empty: {text!r}")
+    _require(
+        bool(_ARTIFACT_LOCATION_RE.fullmatch(location)),
+        f"artifact_identity location contains disallowed characters: {location!r}",
+    )
+    _require(
+        all(location.split("/")),
+        f"artifact_identity location must not have an empty path segment: {location!r}",
+    )
+    _require(
+        bool(_ARTIFACT_REVISION_RE.fullmatch(revision)),
+        f"artifact_identity revision contains disallowed characters: {revision!r}",
+    )
+    return {"scheme": scheme, "location": location, "revision": revision}
+
+
+def canonical_artifact_identity(value: object) -> str:
+    """The reconstruction is what gets hashed, so two spellings of one artifact cannot fork it."""
+    parts = parse_artifact_identity(value)
+    return f"{parts['scheme']}:{parts['location']}@{parts['revision']}"
 
 
 def validate_endpoint_url(value: object, label: str) -> str:
@@ -339,6 +395,7 @@ def validate_subject_descriptor(value: object) -> dict:
         descriptor["runtime_family"] in RUNTIME_FAMILIES,
         f"runtime_family must be one of {RUNTIME_FAMILIES}, got {descriptor['runtime_family']!r}",
     )
+    parse_artifact_identity(descriptor["artifact_identity"])
     if _is_trt(descriptor):
         absent = [name for name in TRT_DUAL_IDENTITY_FIELDS if not descriptor.get(name)]
         _require(
@@ -367,7 +424,7 @@ def _subject_id_axes(snapshot: dict) -> dict:
     """ML A1 fixes which axes identify a subject; the rest of the snapshot is context."""
     descriptor = snapshot["subject_descriptor"]
     return {
-        "model_revision": descriptor["model_revision"],
+        "artifact_identity": canonical_artifact_identity(descriptor["artifact_identity"]),
         "artifact_quant": descriptor["quantization_build"],
         "runtime_image_digest": descriptor["runtime_image_digest"],
         "execution_mode": descriptor["execution_mode"],
