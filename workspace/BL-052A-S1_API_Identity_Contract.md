@@ -23,7 +23,9 @@ The driver hard-codes `"model":"subject"`. That generic alias (a) resolves only 
 
 **Exclusion — scoped, not universal:** `served_model_name` does not change the **inference identity of a single-base-model S1 subject**: weights, artifact, quantization, runtime backend, parser, memory params, generated-token semantics all unchanged. It *does* change the API addressing contract (accepted names, response `model`, metric label) and — with LoRA adapters / multi-model / proxy remap — could gain a routing role. So it is versioned and validated separately, and excluded from `subject_id` **only under the S1 API-identity mode below**. Not a universal rule for future runtime/deployment forms.
 
-**S1 API-identity mode (validity precondition):** exactly one base model · no LoRA/adapters · no proxy-side model-name remapping · model-name validation enabled and proven by negative control (§6.A.4).
+**S1 API-identity mode (validity precondition):** exactly one base model · no LoRA/adapters · no proxy-side model-name remapping · model-name validation enabled and proven by negative control (§6.A.4) · no repo-collision pair in the catalog (see below).
+
+**Known latent identity defect — repo-unqualified `model_revision` (scheduled AP-13, verified 2026-07-22):** `snapshot_subject_id`'s seven axes take `model_revision` as the bare commit hash; `model_repo`/`artifact_identity` sit in the descriptor but do NOT enter the hash. Two different repos sharing a revision string and identical on all other axes would collapse to one `subject_id`. **Probe result: theoretical, not actual** — all 16 committed subjects have pairwise-distinct full `subject_id`s, zero repo-only pairs; a standing test (`tests/e3/`) now fails loudly if such a pair ever appears. **Fix = qualify the revision axis (moves every `subject_id`) → AP-13, isolated, immediately after AP-12 and BEFORE the W8 campaign** (community quants with overlapping revisions are where it would first bite). Not deferred to open backlog.
 
 ## 4. Derivation rule — `gate-served-model-name@v1`
 ```
