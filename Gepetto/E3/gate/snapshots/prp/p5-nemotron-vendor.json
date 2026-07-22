@@ -6,11 +6,7 @@
     "deliberately_unset": [
       {
         "name": "speculative_config",
-        "reason": "not requested; the vendor recipe sets MTP spec-decode, held out so the parser read is not confounded by the spec-decode tool_calls class (PROBE_PLANS.md TRT register)"
-      },
-      {
-        "name": "kv_budget",
-        "reason": "no KV-fraction flag exists in vLLM \u2014 gpu_memory_utilization is the only allocator lever (workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5); mirroring 0.90 into kv_budget would also breach the <=0.85 MANUAL_PRP cap in subjects.py"
+        "reason": "not requested; ABSENT from the card's 'vLLM on DGX Spark' block, which is this subject's recipe (workspace/transfer/toplist-doc-scan.md \u00a7B6). The playbook's Step 5 does add MTP spec-decode (workspace/Spark Playbooks/nvidia/nemotron/README.md) \u2014 the two vendor sources disagree and the card governs here, so this is not counted as a divergence"
       },
       {
         "name": "swap_space",
@@ -43,6 +39,15 @@
         "status": "FOUND"
       }
     },
+    "out_of_vendor_spec": [
+      {
+        "chosen_value": 1,
+        "parameter": "max_num_seqs",
+        "reason": "single-user (batch width 1 by construction)",
+        "vendor_source": "workspace/transfer/toplist-doc-scan.md \u00a7B6",
+        "vendor_value": 4
+      }
+    ],
     "parameters": {
       "context_cap": {
         "note": "card-documented 256K default; the 1M opt-in is deferred to W5 (workspace/transfer/toplist-doc-scan.md \u00a7B6)",
@@ -50,9 +55,18 @@
         "value": 262144
       },
       "gpu_memory_utilization": {
-        "note": "vendor Spark recipe value, ceiling-first start (workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5); exceeds the util/fraction <=0.85 UMA rule in BL-052A-S1_PRP_Launch_Procedures.md \u00a71 \u2014 operator ruling requested",
+        "note": "vendor Spark recipe value, ceiling-first start (workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5); above the 0.85 blanket on vendor-harvested authority per the amended UMA rule (BL-052A-S1_PRP_Launch_Procedures.md \u00a71) \u2014 freeze_watch set",
         "source": "publisher_card",
         "value": 0.9
+      },
+      "kv_budget": {
+        "note": "vendor-harvested ceiling-first start at the card's Spark value (workspace/transfer/toplist-doc-scan.md \u00a7B6, workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5); above the 0.85 blanket on vendor authority, so freeze_watch is set. Floor 0.1 is the historical EC constant (ec-kv-reference.md); no ceiling probe run yet",
+        "source": "publisher_card",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.9,
+          "floor_declared": 0.1
+        }
       },
       "kv_cache_dtype": {
         "note": "smaller KV footprint for long context in unified memory (workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5)",
@@ -65,7 +79,7 @@
         "value": "float32"
       },
       "max_num_seqs": {
-        "note": "vendor value is 4; single-user reality, batch width 1 by construction \u2014 not a throughput test (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "note": "vendor value is 4; single-user reality, batch width 1 by construction \u2014 not a throughput test (BL-052A-S1_PRP_Launch_Procedures.md \u00a75). Labelled out-of-vendor-spec",
         "source": "operator_ruling",
         "value": 1
       },
@@ -114,6 +128,7 @@
       }
     }
   },
+  "freeze_watch": true,
   "launch_reference": "P-5-NEMOTRON-VENDOR",
   "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
   "profile_hash_authority": "MANUAL_PRP",
@@ -128,7 +143,7 @@
   },
   "snapshot_origin": "MANUAL_PRP",
   "snapshot_schema_version": 1,
-  "startup_profile_hash": "ee3875f85ef85691fbe94e23fba0f7f9cdfaff2b10a11b686b161e70a7d7f6a8",
+  "startup_profile_hash": "50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4@0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
     "execution_mode": "served",

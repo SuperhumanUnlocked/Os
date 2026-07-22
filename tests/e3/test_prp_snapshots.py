@@ -52,14 +52,13 @@ def gemma_vendor_launch_descriptor():
             "sha256:0d152595cd940ea1e0890fa190a37b7a86e3f7f0f5048ac3e2e4c14529fea833"
         ),
         "launch_params": {
-            "host": "0.0.0.0",
+            "host": "127.0.0.1",
             "port": 8001,
             "quantization": "modelopt",
-            "gpu_memory_utilization": 0.90,
+            "gpu_memory_utilization": 0.80,
             "max_model_len": 262144,
-            "max_num_seqs": 1,
         },
-        "environment_names": ["HF_TOKEN"],
+        "environment_names": ["HF_HUB_OFFLINE", "HF_TOKEN"],
         "mounts": ["/root/.cache/huggingface"],
         "model_path": "nvidia/Gemma-4-31B-IT-NVFP4",
         "model_revision": "b5f38c021d5e9ac761943255d7fc07c65adace8e",
@@ -106,6 +105,7 @@ def nemotron_vendor_launch_descriptor():
             "tool_call_parser": "qwen3_coder",
         },
         "environment_names": [
+            "HF_HUB_OFFLINE",
             "HF_TOKEN",
             "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
             "VLLM_FLASHINFER_ALLREDUCE_BACKEND",
@@ -287,7 +287,25 @@ class TestIdentity:
         record = snapshots[GEMMA_VENDOR]["evidence_provenance"]["parameters"][
             "card_silent_parameters"
         ]
-        assert set(record["value"]) == {"gpu_memory_utilization", "max_num_seqs", "context_cap"}
+        assert set(record["value"]) == {"gpu_memory_utilization", "context_cap"}
+
+    def test_gemma_vendor_moves_only_the_image_against_p3(self, snapshots):
+        """P-3's own init log fixes the values a routing test must hold."""
+        params = gemma_vendor_launch_descriptor()["launch_params"]
+        assert params["gpu_memory_utilization"] == 0.80
+        assert params["host"] == "127.0.0.1"
+        assert "max_num_seqs" not in params
+        unset = {
+            entry["name"]
+            for entry in snapshots[GEMMA_VENDOR]["evidence_provenance"]["deliberately_unset"]
+        }
+        assert "max_num_seqs" in unset
+        assert snapshots[GEMMA_VENDOR]["evidence_provenance"]["rationale"].strip()
+
+    def test_gemma_vendor_carries_a_kv_budget_inside_the_blanket(self, snapshots):
+        gemma = snapshots[GEMMA_VENDOR]
+        assert gemma["evidence_provenance"]["parameters"]["kv_budget"]["value"]["chosen"] == 0.80
+        assert gemma.get("freeze_watch", False) is False
 
     def test_nemotron_vendor_hash_is_reproducible_from_the_vendor_recipe(self, snapshots):
         stored = snapshots[NEMOTRON_VENDOR]["startup_profile_hash"]
@@ -326,12 +344,23 @@ class TestIdentity:
             for entry in snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["deliberately_unset"]
         }
         assert "speculative_config" in unset
-        # kv_budget is absent by construction, not by oversight: vLLM has no fraction flag.
-        assert "kv_budget" in unset
+        assert "kv_budget" not in unset
 
-    def test_nemotron_vendor_carries_the_contested_vendor_utilization(self, snapshots):
-        # Pins the open ruling: if 0.85 is later enforced, this fails loudly instead of drifting.
+    def test_nemotron_vendor_labels_its_one_divergence(self, snapshots):
+        labels = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["out_of_vendor_spec"]
+        assert len(labels) == 1
+        label = labels[0]
+        assert label["parameter"] == "max_num_seqs"
+        assert (label["vendor_value"], label["chosen_value"]) == (4, 1)
+        assert label["reason"].strip() and label["vendor_source"].strip()
+
+    def test_nemotron_vendor_carries_the_vendor_utilization_under_freeze_watch(self, snapshots):
+        # The 0.90 is legal only as a vendor-harvested value, and only while it is watched.
         vendor = snapshots[NEMOTRON_VENDOR]
+        kv = vendor["evidence_provenance"]["parameters"]["kv_budget"]
+        assert kv["value"]["chosen"] == 0.90
+        assert kv["source"] in ("publisher_card", "vendor_playbook")
+        assert vendor["freeze_watch"] is True
         assert vendor["evidence_provenance"]["parameters"]["gpu_memory_utilization"]["value"] == 0.90
         assert vendor["readiness_budget"] == 1500
         assert vendor["sampling_regime_defaults"] == {
