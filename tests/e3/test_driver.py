@@ -13,7 +13,7 @@ from Gepetto.E3.gate.evidence import ensure_layout, read_manifest, scan
 from Gepetto.E3.gate.ports.audit import AUDIT_EVENT_TYPES, AuditEventPort
 from Gepetto.E3.gate.ports.lifecycle import ManualPrpLifecyclePort
 
-from .snapshot_builders import MARLIN_REVISION, build_snapshot
+from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
 MARLIN = FIXTURES / "vllm-26.06-marlin.log"
@@ -80,7 +80,7 @@ def vllm_snapshot(**extra):
         {"expected_backend": "MARLIN", "expected_parser": "qwen3_coder", "model_revision": MARLIN_REVISION}
     )
     candidate.update(extra)
-    return candidate
+    return rederive(candidate)
 
 
 def make_driver(tmp_path, client=None, audit=None):
@@ -166,6 +166,7 @@ class TestInvalidPath:
         root, driver = make_driver(tmp_path, client=FakeClient(), audit=audit)
         snapshot = vllm_snapshot()
         snapshot["subject_descriptor"]["expected_backend"] = "EMULATION"
+        rederive(snapshot)
         prepared = driver.prepare(snapshot)
         outcome = driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
         return root, outcome
@@ -220,6 +221,7 @@ class TestDefectVsContractOutcome:
         root, driver = make_driver(tmp_path, client=FakeClient())
         snapshot = vllm_snapshot()
         snapshot["subject_descriptor"]["expected_parser"] = "hermes"
+        rederive(snapshot)
         prepared = driver.prepare(snapshot)
         outcome = driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
         assert outcome.state == "INVALID"

@@ -19,7 +19,7 @@ from Gepetto.E3.gate.driver import (
 from Gepetto.E3.gate.evidence import read_manifest
 from Gepetto.E3.gate.evidence import ensure_layout
 
-from .snapshot_builders import MARLIN_REVISION, build_snapshot
+from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
 MARLIN = FIXTURES / "vllm-26.06-marlin.log"
@@ -87,7 +87,7 @@ def fc_snapshot(**extra):
     candidate["readiness_url"] = "http://127.0.0.1:8001/health_generate"
     candidate["probe_url"] = "http://127.0.0.1:8001/v1/chat/completions"
     candidate.update(extra)
-    return candidate
+    return rederive(candidate)
 
 
 def run_fc(tmp_path, results):
@@ -190,7 +190,7 @@ class TestProbe3Prefill:
         candidate["sampling_regime_defaults"] = {"temperature": 0.0, "probe_version": "PROBE-3-v1"}
         candidate["readiness_url"] = "http://127.0.0.1:8001/health"
         candidate["probe_url"] = "http://127.0.0.1:8001/v1/chat/completions"
-        return candidate
+        return rederive(candidate)
 
     def run(self, tmp_path, prefill_result):
         root = ensure_layout(tmp_path / "evidence")

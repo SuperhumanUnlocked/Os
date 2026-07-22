@@ -1,8 +1,19 @@
 """Shared snapshot builders, imported relatively so no test depends on sys.path shape."""
 
-from Gepetto.E3.gate.subjects import SNAPSHOT_SCHEMA_VERSION, startup_profile_hash
+from Gepetto.E3.gate.subjects import (
+    SNAPSHOT_SCHEMA_VERSION,
+    derived_api_identity,
+    startup_profile_hash,
+)
 
 MARLIN_REVISION = "8fb2682f136cf94d932a498f18cb1e428832a912"
+
+
+def rederive(snapshot):
+    """A test that moves an identity axis must move the API projection with it — the
+    derived-field validator rejects a snapshot whose name no longer reproduces."""
+    snapshot["api_identity"] = derived_api_identity(snapshot)
+    return snapshot
 
 
 def build_launch_descriptor():
@@ -65,4 +76,6 @@ def build_snapshot(**overrides):
         "qualification_eligible": False,
     }
     base.update(overrides)
+    # Derived last: an override that moves an identity axis must move the projection with it.
+    base.setdefault("api_identity", derived_api_identity(base))
     return base

@@ -12,10 +12,20 @@ import json
 import math
 import re
 import uuid
+from collections.abc import Iterable
 
 HEX_ID_LENGTH = 64
 
 _HEX_ID_RE = re.compile(r"\A[0-9a-f]+\Z")
+
+SERVED_MODEL_NAME_RULE = "gate-served-model-name@v1"
+SERVED_MODEL_NAME_SOURCE_FIELDS = ("model_repo", "quantization_build", "runtime_family")
+SERVED_MODEL_NAME_SLUG_MAX = 48
+SERVED_MODEL_NAME_MAX = 80
+SUBJECT_ID_PREFIX_WIDTH = 12
+
+_SERVED_MODEL_NAME_RE = re.compile(r"\Agate-[a-z0-9][a-z0-9-]*-[a-f0-9]{12}\Z")
+_SLUG_SEPARATOR_RE = re.compile(r"[^a-z0-9]+")
 
 SUBJECT_DESCRIPTOR_FIELDS = (
     "model_revision",
@@ -104,6 +114,66 @@ def _require_fields(descriptor: object, fields: tuple[str, ...], kind: str) -> N
 def subject_id(descriptor: dict) -> str:
     _require_fields(descriptor, SUBJECT_DESCRIPTOR_FIELDS, "subject")
     return sha256_id(descriptor)
+
+
+def normalize_slug(raw: str) -> str:
+    """Lowercase, one dash per run of non-alphanumerics, capped — and a fixed point on itself."""
+    slug = _SLUG_SEPARATOR_RE.sub("-", raw.lower()).strip("-")
+    return slug[:SERVED_MODEL_NAME_SLUG_MAX].strip("-")
+
+
+def _reject_prefix_collision(subject_id: str, prefix: str, catalog: Iterable[str]) -> None:
+    """12 hex is a legibility choice, so a real clash stops the run rather than aliasing two subjects."""
+    clash = sorted(
+        other
+        for other in catalog
+        if other != subject_id and other[:SUBJECT_ID_PREFIX_WIDTH] == prefix
+    )
+    if clash:
+        raise IdValidationError(
+            f"served_model_name prefix {prefix!r} of subject {subject_id} collides with "
+            f"{', '.join(clash)}; a wider prefix is a new rule version, not a longer name here"
+        )
+
+
+def derive_served_model_name(
+    subject_descriptor: dict,
+    subject_id: str,
+    *,
+    rule: str = SERVED_MODEL_NAME_RULE,
+    catalog: Iterable[str] = (),
+) -> str:
+    """The API projection of an already-fixed identity — derived from it, never an input to it."""
+    if rule != SERVED_MODEL_NAME_RULE:
+        raise IdValidationError(f"unknown served_model_name rule: {rule!r}")
+    if not isinstance(subject_descriptor, dict):
+        raise IdValidationError(
+            f"subject_descriptor must be a mapping, got {type(subject_descriptor).__name__}"
+        )
+    missing = [name for name in SERVED_MODEL_NAME_SOURCE_FIELDS if name not in subject_descriptor]
+    if missing:
+        raise IdValidationError(
+            f"subject_descriptor missing served_model_name source field(s): {', '.join(missing)}"
+        )
+    validate_id(subject_id)
+    prefix = subject_id[:SUBJECT_ID_PREFIX_WIDTH]
+    _reject_prefix_collision(subject_id, prefix, catalog)
+
+    repo_basename = str(subject_descriptor["model_repo"]).rsplit("/", 1)[-1]
+    slug = normalize_slug(
+        f"{repo_basename}-{subject_descriptor['quantization_build']}"
+        f"-{subject_descriptor['runtime_family']}"
+    )
+    name = f"gate-{slug}-{prefix}"
+    if not _SERVED_MODEL_NAME_RE.fullmatch(name):
+        raise IdValidationError(
+            f"derived served_model_name violates the name contract: {name!r}"
+        )
+    if len(name) > SERVED_MODEL_NAME_MAX:
+        raise IdValidationError(
+            f"derived served_model_name is {len(name)} chars, over the {SERVED_MODEL_NAME_MAX} cap: {name!r}"
+        )
+    return name
 
 
 def campaign_id(descriptor: dict) -> str:

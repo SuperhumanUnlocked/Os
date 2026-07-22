@@ -31,7 +31,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EVIDENCE_ACQUISITION_MANUAL_VERIFIED,
     RuntimeEvidencePort,
 )
-from .snapshot_builders import MARLIN_REVISION, build_snapshot
+from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
 MARLIN = FIXTURES / "vllm-26.06-marlin.log"
@@ -63,7 +63,7 @@ def vllm_snapshot():
             "model_revision": MARLIN_REVISION,
         }
     )
-    return candidate
+    return rederive(candidate)
 
 
 def lifecycle(tmp_path, family="vllm", audit=None):
@@ -127,6 +127,7 @@ class TestLifecycleFlow:
         root, adapter = lifecycle(tmp_path)
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_backend"] = "VLLM_CUTLASS"
+        rederive(candidate)
         prepared = adapter.prepare(candidate)
         attached = adapter.attach_evidence(prepared, str(MARLIN), str(device_state_file(tmp_path)))
         assert attached.run_state == "INVALID"
@@ -136,6 +137,7 @@ class TestLifecycleFlow:
         root, adapter = lifecycle(tmp_path)
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_parser"] = "hermes"
+        rederive(candidate)
         prepared = adapter.prepare(candidate)
         attached = adapter.attach_evidence(prepared, str(MARLIN), str(device_state_file(tmp_path)))
         assert attached.run_state == "INVALID"
@@ -145,6 +147,7 @@ class TestLifecycleFlow:
         root, adapter = lifecycle(tmp_path)
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_backend"] = "EMULATION"
+        rederive(candidate)
         prepared = adapter.prepare(candidate)
         adapter.attach_evidence(prepared, str(MARLIN), str(device_state_file(tmp_path)))
         manifest = read_manifest(prepared.bundle_path)
@@ -238,6 +241,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_backend"] = "FLASHINFER_TRTLLM"
+        rederive(candidate)
         assert validate_snapshot(candidate) is not None
 
     def test_declared_trtllm_family_still_requires_dual_identity(self):
@@ -245,6 +249,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["runtime_family"] = "trtllm"
+        rederive(candidate)
         with pytest.raises(SubjectValidationError, match="dual identity"):
             validate_snapshot(candidate)
 
@@ -253,6 +258,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["runtime_image_tag"] = "tensorrt-llm-adjacent:26.06"
+        rederive(candidate)
         assert validate_snapshot(candidate) is not None
 
 
@@ -271,7 +277,7 @@ class TestTrtllmThroughTheLifecycle:
                 "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
             }
         )
-        return candidate
+        return rederive(candidate)
 
     def test_legitimately_absent_parser_is_not_read_as_substitution(self, tmp_path):
         root, adapter = lifecycle(tmp_path, family="trtllm")

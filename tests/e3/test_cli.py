@@ -10,7 +10,7 @@ from Gepetto.E3.gate.driver import GateOutcome
 from Gepetto.E3.gate.evidence import EvidenceRootError, ensure_layout
 from Gepetto.E3.gate.ports.lifecycle import LaunchInstruction, PreparedRun
 
-from .snapshot_builders import build_snapshot
+from .snapshot_builders import build_snapshot, rederive
 
 RUN_EVENT_ID = "019f807f-4c60-753f-8fc1-859348d8b18f"
 
@@ -260,6 +260,7 @@ class TestRealEndToEnd:
                 "model_revision": MARLIN_REVISION,
             }
         )
+        rederive(snapshot)
         snap = tmp_path / "snapshot.json"
         snap.write_text(json.dumps(snapshot), encoding="utf-8")
         device = tmp_path / "device-state.json"

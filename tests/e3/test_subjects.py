@@ -3,6 +3,8 @@ import copy
 import pytest
 
 from Gepetto.E3.gate.identity import validate_id
+
+from .snapshot_builders import rederive
 from Gepetto.E3.gate.subjects import (
     FREEZE_WATCH_FIELD,
     KV_BUDGET_BLANKET_MAX,
@@ -11,6 +13,7 @@ from Gepetto.E3.gate.subjects import (
     SNAPSHOT_SCHEMA_VERSION,
     VENDOR_HARVESTED_SOURCES,
     SubjectValidationError,
+    derived_api_identity,
     snapshot_subject_id,
     startup_profile_hash,
     validate_environment_names,
@@ -79,6 +82,8 @@ def snapshot(**overrides):
         "qualification_eligible": False,
     }
     base.update(overrides)
+    # Derived last: an override that moves an identity axis must move the projection with it.
+    base.setdefault("api_identity", derived_api_identity(base))
     return base
 
 
@@ -95,6 +100,7 @@ class TestSnapshotHappyPath:
     def test_subject_id_tracks_a_quantization_change(self):
         other = snapshot()
         other["subject_descriptor"] = {**other["subject_descriptor"], "quantization_build": "FP8"}
+        rederive(other)
         assert snapshot_subject_id(other) != snapshot_subject_id(snapshot())
 
     def test_startup_profile_hash_is_order_independent(self):
@@ -558,6 +564,7 @@ class TestRuntimeFamily:
     def test_non_trt_families_need_no_dual_identity(self, family):
         candidate = copy.deepcopy(snapshot())
         candidate["subject_descriptor"]["runtime_family"] = family
+        rederive(candidate)
         assert validate_snapshot(candidate) is not None
 
     @pytest.mark.parametrize("bad", ["llama.cpp", "VLLM", "", None, "tensorrt"])
@@ -570,6 +577,7 @@ class TestRuntimeFamily:
     def test_family_participates_in_the_subject_id(self):
         other = copy.deepcopy(snapshot())
         other["subject_descriptor"]["runtime_family"] = "sglang"
+        rederive(other)
         # Family is descriptor context; the ML A1 axes decide identity.
         assert snapshot_subject_id(other) == snapshot_subject_id(snapshot())
 
@@ -587,7 +595,7 @@ class TestTrtDualIdentity:
             }
         )
         candidate["subject_descriptor"].update(descriptor_overrides)
-        return candidate
+        return rederive(candidate)
 
     def test_trt_subject_with_both_identities_passes(self):
         assert validate_snapshot(self.trt_snapshot()) is not None

@@ -10,10 +10,23 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from Gepetto.E3.gate.identity import sha256_id
+from Gepetto.E3.gate.identity import (
+    SERVED_MODEL_NAME_RULE,
+    IdValidationError,
+    derive_served_model_name,
+    sha256_id,
+)
 from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOST
 
-SNAPSHOT_SCHEMA_VERSION = 1
+SNAPSHOT_SCHEMA_VERSION = 2
+
+# AP-12b materializes api_identity into the committed snapshots. Until it lands the reader
+# still accepts the unmigrated v1 documents; closing that window is deleting this tuple.
+LEGACY_SNAPSHOT_SCHEMA_VERSIONS = (1,)
+SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS = LEGACY_SNAPSHOT_SCHEMA_VERSIONS + (SNAPSHOT_SCHEMA_VERSION,)
+
+API_IDENTITY_FIELD = "api_identity"
+API_IDENTITY_FIELDS = ("rule", "served_model_name")
 
 SNAPSHOT_ORIGINS = ("MANUAL_PRP",)
 PROFILE_HASH_AUTHORITIES = ("MANUAL_PRP", "W5_PROFILE")
@@ -43,7 +56,7 @@ FREEZE_WATCH_FIELD = "freeze_watch"
 # measured authority, so it is bound by ordering and evidence, not by this ceiling.
 KV_CAP_AUTHORITY = "MANUAL_PRP"
 
-SNAPSHOT_FIELDS = (
+SNAPSHOT_FIELDS_V1 = (
     "snapshot_schema_version",
     "snapshot_origin",
     "subject_descriptor",
@@ -59,6 +72,8 @@ SNAPSHOT_FIELDS = (
     "evidence_provenance",
     "qualification_eligible",
 )
+
+SNAPSHOT_FIELDS = SNAPSHOT_FIELDS_V1 + (API_IDENTITY_FIELD,)
 
 RUNTIME_FAMILIES = ("vllm", "sglang", "trtllm")
 
@@ -345,15 +360,67 @@ def startup_profile_hash(launch_descriptor: dict) -> str:
     return sha256_id(validate_launch_descriptor(launch_descriptor))
 
 
+def _subject_id_axes(snapshot: dict) -> dict:
+    """ML A1 fixes which axes identify a subject; the rest of the snapshot is context."""
+    descriptor = snapshot["subject_descriptor"]
+    return {
+        "model_revision": descriptor["model_revision"],
+        "artifact_quant": descriptor["quantization_build"],
+        "runtime_image_digest": descriptor["runtime_image_digest"],
+        "execution_mode": descriptor["execution_mode"],
+        "parser_backend": {
+            "parser": descriptor["expected_parser"],
+            "backend": descriptor["expected_backend"],
+        },
+        "startup_profile_hash": snapshot["startup_profile_hash"],
+        "device_id": snapshot["device_id"],
+    }
+
+
+def derived_api_identity(snapshot: dict) -> dict:
+    """The v2 projection block, recomputed from the snapshot's own identity axes."""
+    return {
+        "rule": SERVED_MODEL_NAME_RULE,
+        "served_model_name": derive_served_model_name(
+            snapshot["subject_descriptor"], sha256_id(_subject_id_axes(snapshot))
+        ),
+    }
+
+
+def validate_api_identity(snapshot: dict) -> dict:
+    """Reproduced from source, not merely fingerprinted — a stale name cannot survive here."""
+    block = _require_mapping(snapshot[API_IDENTITY_FIELD], API_IDENTITY_FIELD)
+    missing = [name for name in API_IDENTITY_FIELDS if name not in block]
+    _require(not missing, f"{API_IDENTITY_FIELD} missing required field(s): {', '.join(missing)}")
+    _require(
+        block["rule"] == SERVED_MODEL_NAME_RULE,
+        f"{API_IDENTITY_FIELD}.rule must be {SERVED_MODEL_NAME_RULE!r}, got {block['rule']!r}",
+    )
+    try:
+        expected = derived_api_identity(snapshot)["served_model_name"]
+    except IdValidationError as exc:
+        raise SubjectValidationError(f"{API_IDENTITY_FIELD}: {exc}") from exc
+    _require(
+        block["served_model_name"] == expected,
+        f"{API_IDENTITY_FIELD}.served_model_name does not reproduce from the subject identity: "
+        f"materialized {block['served_model_name']!r}, derived {expected!r}",
+    )
+    return block
+
+
 def validate_snapshot(value: object) -> dict:
     snapshot = _require_mapping(value, "snapshot")
-    missing = [name for name in SNAPSHOT_FIELDS if name not in snapshot]
+    version = snapshot.get("snapshot_schema_version")
+    _require(
+        isinstance(version, int)
+        and not isinstance(version, bool)  # True == 1 would read as the legacy version
+        and version in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS,
+        f"unsupported snapshot_schema_version: {version!r}",
+    )
+    required = SNAPSHOT_FIELDS if version == SNAPSHOT_SCHEMA_VERSION else SNAPSHOT_FIELDS_V1
+    missing = [name for name in required if name not in snapshot]
     _require(not missing, f"snapshot missing required field(s): {', '.join(missing)}")
 
-    _require(
-        snapshot["snapshot_schema_version"] == SNAPSHOT_SCHEMA_VERSION,
-        f"unsupported snapshot_schema_version: {snapshot['snapshot_schema_version']!r}",
-    )
     _require(
         snapshot["snapshot_origin"] in SNAPSHOT_ORIGINS,
         f"snapshot_origin invalid: {snapshot['snapshot_origin']!r}",
@@ -369,6 +436,8 @@ def validate_snapshot(value: object) -> dict:
 
     validate_subject_descriptor(snapshot["subject_descriptor"])
     validate_device_id(snapshot["device_id"])
+    if API_IDENTITY_FIELD in snapshot:
+        validate_api_identity(snapshot)
     validate_reference(snapshot["launch_reference"], "launch_reference")
     validate_reference(snapshot["endpoint_reference"], "endpoint_reference")
     validate_reference(snapshot["profile_reference"], "profile_reference")
@@ -406,20 +475,5 @@ def validate_snapshot(value: object) -> dict:
 
 
 def snapshot_subject_id(snapshot: dict) -> str:
-    """ML A1 fixes which axes identify a subject; the rest of the snapshot is context."""
     validate_snapshot(snapshot)
-    descriptor = snapshot["subject_descriptor"]
-    return sha256_id(
-        {
-            "model_revision": descriptor["model_revision"],
-            "artifact_quant": descriptor["quantization_build"],
-            "runtime_image_digest": descriptor["runtime_image_digest"],
-            "execution_mode": descriptor["execution_mode"],
-            "parser_backend": {
-                "parser": descriptor["expected_parser"],
-                "backend": descriptor["expected_backend"],
-            },
-            "startup_profile_hash": snapshot["startup_profile_hash"],
-            "device_id": snapshot["device_id"],
-        }
-    )
+    return sha256_id(_subject_id_axes(snapshot))
