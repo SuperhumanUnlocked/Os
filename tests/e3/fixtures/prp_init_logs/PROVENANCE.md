@@ -36,6 +36,18 @@ cosmetic one.
 Cap: 6 lines per section per fixture. Sections with no match are emitted
 as `ABSENT`, which is itself reportable evidence (see `parser-records` on the TRT fixtures).
 
+### Spec addendum — Docker-Hub nightly images (2026-07-22)
+
+The 26.06 pack is NGC-only, so three patterns were written tighter than the record class they
+name. The `cu130-nightly` cut widens exactly those three; the twelve others are unchanged, so
+the nightly fixture is still cut from one spec rather than a per-fixture one.
+
+| Section | 26.06 pattern fragment | Widened to | Why |
+|---|---|---|---|
+| `version-banner` | `version 0\.22\.1` | `version 0\.\d`, plus `Initializing a V1 LLM engine` | The version literal was pinned to one release, and the nightly prints no `vLLM Version` banner at all — the engine-init record is its only version statement. |
+| `quant-detect` | `Detected ModelOpt NVFP4 checkpoint` | `Detected ModelOpt \S+ checkpoint`, `quant_algo=` | A mixed-precision checkpoint emits one detection per format; keeping only the NVFP4 one would hide the FP8 record. |
+| `linear-kernel-selection` | `Using FlashInfer\w*Kernel` | `(Using\|Selected) \S*Kernel` | This build says `Selected …Kernel` for the FP8 method and `Using …Kernel` for NVFP4; matching only one verb drops a real selection record. |
+
 ## Redaction policy
 
 Scanned for `hf_[A-Za-z0-9]{20,}`, `Bearer <tok>`, hostname `spark-509a`, host paths under
@@ -44,6 +56,12 @@ Scanned for `hf_[A-Za-z0-9]{20,}`, `Bearer <tok>`, hostname `spark-509a`, host p
 Containers log the in-container path `/root/.cache/huggingface`, so no host path is ever emitted.
 The literal `api_key=None` in the SGLang `ServerArgs` dump carries no secret and is kept verbatim
 per the never-rewrite-kept-lines rule. Loopback `127.0.0.1` retained as permitted.
+
+The `cu130-nightly` cut added a non-loopback IPv4 scan to the same gate, run over every
+candidate line *before* writing. It fired zero times on kept lines, but the source does carry
+the device's LAN address in its `parallel_state` record (`distributed_init_method=tcp://…`) —
+no section pattern selects that line, so the exclusion is incidental, not designed. Any future
+widening of `attention-backend-selection` or a new `distributed` section must keep the scan.
 
 ## Note on line sizes
 
@@ -94,6 +112,29 @@ runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB
   - `[sampling-defaults]` [195]
   - `[parser-records]` [27, 38]
   - `[readiness]` [198, 207, 229]
+
+### vllm-cu130-nightly-nemotron.log
+- subject: vLLM `cu130-nightly` (Docker Hub), Nemotron-3-Super-120B plugin-class start (P-5-NEMOTRON-VENDOR)
+- source: `runtime-init-vllm-20260722T080202-p5-nemotron-vendor.log`  sha256 `7da9cea9e94807ffaf4c1353a628c0d6cae5aa3753fa52e5a3d9cb6c8bfa6988`
+- fixture sha256: `9acaee950c5a1fbf781ad487afdcd6b4920b0a9fe428441b4124b056cbd2ba8d`
+- cut with the spec addendum above; source line numbers are `str.splitlines()` indices, which
+  split on the bare CR the progress-bar records carry — the same indexing the parser uses
+- sections (source line numbers):
+  - `[version-banner]` [3, 19]
+  - `[model-resolution]` [8]
+  - `[quant-detect]` [14, 15]
+  - `[linear-kernel-selection]` [23, 24]
+  - `[moe-backend-selection]` [25, 69]
+  - `[attention-backend-selection]` [26]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` [17, 140]
+  - `[autotune-status]` [19]
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [7, 19]
+  - `[compat-warnings]` [67, 68, 70, 71]
+  - `[sampling-defaults]` [143]
+  - `[parser-records]` [7, 19]
+  - `[readiness]` [146, 155, 177]
 
 ### sglang-26.06.log
 - subject: SGLang 26.06, --quantization modelopt_fp4

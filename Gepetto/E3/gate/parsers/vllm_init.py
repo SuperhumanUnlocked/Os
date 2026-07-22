@@ -17,7 +17,10 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     parser_requested,
 )
 
-_VERSION_RE = re.compile(r"^vLLM Version (\S+)")
+# NGC images print a standalone version banner; Docker-Hub nightlies name the version
+# only inside the engine-init record, so both spellings are load-bearing.
+_VERSION_RE = re.compile(r"vLLM Version (\S+)")
+_ENGINE_INIT_VERSION_RE = re.compile(r"Initializing a V1 LLM engine \(v(\S+?)\) with config")
 _CONTAINER_RE = re.compile(r"^NVIDIA Release (\S+)")
 _NON_DEFAULT_ARGS_RE = re.compile(r"non-default args:\s*(\{.*\})\s*$")
 _MODEL_PATH_RE = re.compile(r"replace model_id \[([^\]]+)\] to model_path \[([^\]]+)\]")
@@ -56,6 +59,10 @@ def _required_fields(expectation: EvidenceExpectation | None) -> tuple[str, ...]
     return tuple(required)
 
 
+def _version_match(line: str) -> re.Match[str] | None:
+    return _VERSION_RE.search(line) or _ENGINE_INIT_VERSION_RE.search(line)
+
+
 def parse(
     text: str, expectation: EvidenceExpectation | None = None
 ) -> ExtractionResult | ExtractionFailure:
@@ -71,7 +78,7 @@ def parse(
     found: dict[str, object] = {}
 
     for number, line in enumerate(text.splitlines(), start=1):
-        if (match := _VERSION_RE.match(line)) and "runtime_version" not in found:
+        if (match := _version_match(line)) and "runtime_version" not in found:
             found["runtime_version"] = match.group(1)
             refs.append(LineRef(number, line))
         elif (match := _CONTAINER_RE.match(line)) and "container_release" not in found:

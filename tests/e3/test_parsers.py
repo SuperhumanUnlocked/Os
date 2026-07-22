@@ -16,12 +16,20 @@ FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
 
 MARLIN = "vllm-26.06-marlin.log"
 B12X = "vllm-26.06-b12x.log"
+NIGHTLY = "vllm-cu130-nightly-nemotron.log"
 SGLANG = "sglang-26.06.log"
 TRT_FAILED = "trtllm-rc21.log"
 TRT_SERVED = "trtllm-rc21-served.log"
 
 PARSERS = {"vllm": vllm_init.parse, "sglang": sglang_init.parse, "trtllm": trtllm_init.parse}
-OWNER = {MARLIN: "vllm", B12X: "vllm", SGLANG: "sglang", TRT_FAILED: "trtllm", TRT_SERVED: "trtllm"}
+OWNER = {
+    MARLIN: "vllm",
+    B12X: "vllm",
+    NIGHTLY: "vllm",
+    SGLANG: "sglang",
+    TRT_FAILED: "trtllm",
+    TRT_SERVED: "trtllm",
+}
 
 
 def load(name):
@@ -140,6 +148,50 @@ class TestVllmArmSymmetry:
         assert b.active_moe_backend == "FLASHINFER_B12X"
         assert a.fp4_compat_warning is True
         assert b.fp4_compat_warning is False
+
+
+class TestVllmNightlyVersionForms:
+    """Docker-Hub nightlies print no `vLLM Version` banner — the engine-init record is the only
+    place the version appears, and it is prefixed by the process/timestamp decoration."""
+
+    NEMOTRON = EvidenceExpectation(expected_backend="marlin", expected_parser="qwen3_coder")
+
+    def result(self):
+        return vllm_init.parse(load(NIGHTLY), self.NEMOTRON)
+
+    def test_the_rc_dev_version_is_extracted_from_the_engine_init_record(self):
+        assert self.result().runtime_version == "0.19.2rc1.dev134+gfe9c3d6c5"
+
+    def test_no_ngc_banner_means_no_container_release(self):
+        r = self.result()
+        assert r.container_release is None
+        assert "vLLM Version" not in load(NIGHTLY)
+
+    def test_the_run_extracts_rather_than_failing_telemetry_incomplete(self):
+        r = self.result()
+        assert isinstance(r, ExtractionResult)
+        assert (r.active_moe_backend, r.tool_parser) == ("MARLIN", "qwen3_coder")
+
+    def test_plugin_reasoning_parser_is_echoed(self):
+        assert self.result().reasoning_parser == "super_v3"
+
+    def test_model_revision_matches_the_snapshot_the_run_was_authored_against(self):
+        assert self.result().model_revision == "0d6fa3ecad422a12f475b6896dd68e6bb79460b5"
+
+    def test_quantization_reports_the_first_modelopt_detection_verbatim(self):
+        # Mixed-precision checkpoint: this build drops the `(quant_algo=...)` suffix from its
+        # NVFP4 line, so only the FP8 detection is machine-readable. Reported, not corrected.
+        assert self.result().quantization == "FP8"
+
+    def test_a_log_prefixed_banner_still_extracts(self):
+        prefixed = load(MARLIN).replace(
+            "vLLM Version 0.22.1+7b9cb5b7",
+            "(APIServer pid=1) INFO 07-20 13:28:31 [utils.py:344] vLLM Version 0.22.1+7b9cb5b7",
+        )
+        assert vllm_init.parse(prefixed).runtime_version == "0.22.1+7b9cb5b7"
+
+    def test_the_ngc_banner_still_wins_where_both_forms_are_present(self):
+        assert vllm_init.parse(load(MARLIN)).runtime_version == "0.22.1+7b9cb5b7"
 
 
 class TestSglang:
@@ -278,7 +330,7 @@ class TestNegatives:
     def test_non_string_is_a_typed_failure(self, family, parse):
         assert isinstance(parse(None), ExtractionFailure)
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, SGLANG, TRT_FAILED, TRT_SERVED])
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, SGLANG, TRT_FAILED, TRT_SERVED])
     @pytest.mark.parametrize("family", list(PARSERS))
     def test_cross_feeding_every_pair_never_raises_and_never_guesses(self, fixture, family):
         result = PARSERS[family](load(fixture))
@@ -341,7 +393,7 @@ class TestPurity:
         for junk in ["", "   ", "\x00\x01", "a" * 10000, json.dumps({"a": 1})]:
             assert isinstance(parse(junk), (ExtractionResult, ExtractionFailure))
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, SGLANG, TRT_SERVED])
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, SGLANG, TRT_SERVED])
     def test_parsing_is_deterministic(self, fixture):
         parse = PARSERS[OWNER[fixture]]
         assert parse(load(fixture)) == parse(load(fixture))
@@ -382,6 +434,7 @@ class TestFixturesAreFrozen:
     EXPECTED = {
         MARLIN: "8c9717deb14aeed7a1350a5a7e37ccec462f1d97f7b908af0dea124fa83b25c2",
         B12X: "483c60abbfb05f602a92f949ebd16928ffb99aa38d4bdde4ba31abcd672257cc",
+        NIGHTLY: "9acaee950c5a1fbf781ad487afdcd6b4920b0a9fe428441b4124b056cbd2ba8d",
         SGLANG: "cdf5831b5bcdb58404dd165d3bd1f51c5a5ea405a172090006d590d9f40a897c",
         TRT_FAILED: "0bc0fb233f49f41e56cd79bcd30bc10aed6da9f88c72c6679b376bf3971b330f",
         TRT_SERVED: "5806ca83d55152b26a0557d93c0c6cc957d930d93042b6ee525b63f36932ed05",
