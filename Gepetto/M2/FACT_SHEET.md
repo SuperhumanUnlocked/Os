@@ -172,14 +172,14 @@ Gepetto/M2/
 ```powershell
 cd D:\Lab\Gepetto
 $env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m Gepetto.M2.service
+uv run --locked python -m Gepetto.M2.service
 ```
 
 ## Test / Smoke
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
 
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles

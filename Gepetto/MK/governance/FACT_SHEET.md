@@ -233,5 +233,5 @@ db = make_test_governance_db(
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\MK\governance\tests -v
+uv run --locked python -m pytest Gepetto\MK\governance\tests -v
 ```

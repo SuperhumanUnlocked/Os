@@ -1,0 +1,85 @@
+{
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-qwen3-next-80b-a3b-instruct-nvfp4-sglang-662b722f56b9"
+  },
+  "context_cap": "model_default",
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "context_length",
+        "reason": "not requested; effective None/uncapped (effective-config-diff.md)"
+      },
+      {
+        "name": "attention_backend",
+        "reason": "not requested; defaulted to flashinfer (effective-config-diff.md)"
+      },
+      {
+        "name": "kv_cache_dtype",
+        "reason": "not requested; effective auto (effective-config-diff.md)"
+      },
+      {
+        "name": "random_seed",
+        "reason": "not requested; random per run \u2014 reproducibility hazard (effective-config-diff.md)"
+      }
+    ],
+    "parameters": {
+      "kv_budget": {
+        "note": "mem_fraction_static is SGLang's fraction knob; floor 0.1 (ec-kv-reference.md)",
+        "source": "ec_reference",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.8,
+          "floor_declared": 0.1
+        }
+      },
+      "mem_fraction_static": {
+        "note": "requested 0.80, effective 0.8 (effective-config-diff.md)",
+        "source": "operator_ruling",
+        "value": 0.8
+      },
+      "quantization": {
+        "note": "requested and NOT remapped (effective-config-diff.md)",
+        "source": "operator_ruling",
+        "value": "modelopt_fp4"
+      },
+      "reasoning_parser": {
+        "note": "requested/effective match (effective-config-diff.md)",
+        "source": "operator_ruling",
+        "value": "qwen3"
+      },
+      "tool_call_parser": {
+        "note": "requested/effective match (effective-config-diff.md)",
+        "source": "operator_ruling",
+        "value": "qwen3_coder"
+      }
+    }
+  },
+  "launch_reference": "B3",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-b3",
+  "qualification_eligible": false,
+  "readiness_budget": 120,
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-1",
+    "temperature": 0.0
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 2,
+  "startup_profile_hash": "5b1bb9206cd6e35df1329cb8b1be07fe6562dd51e515198b303d0fd5cce34c4a",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4@8fb2682f136cf94d932a498f18cb1e428832a912",
+    "execution_mode": "served",
+    "expected_backend": "flashinfer",
+    "expected_parser": "qwen3_coder",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--Qwen3-Next-80B-A3B-Instruct-NVFP4/snapshots/8fb2682f136cf94d932a498f18cb1e428832a912",
+    "model_repo": "nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4",
+    "model_revision": "8fb2682f136cf94d932a498f18cb1e428832a912",
+    "quantization_build": "NVFP4",
+    "runtime_family": "sglang",
+    "runtime_image_digest": "sha256:f1e23b1c96d7e04d061c76b179f81aa32fcef367590a90f6079a0bf899dc4300",
+    "runtime_image_tag": "nvcr.io/nvidia/sglang:26.06-py3"
+  }
+}

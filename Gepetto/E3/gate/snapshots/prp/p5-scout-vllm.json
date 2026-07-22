@@ -1,0 +1,73 @@
+{
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-llama-4-scout-17b-16e-instruct-nvfp4-vllm-d5e1dd197980"
+  },
+  "context_cap": "model_default",
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "max_seq_len",
+        "reason": "not requested; model_default context, engine-inferred (cache-echo.md)"
+      },
+      {
+        "name": "quantization",
+        "reason": "not requested; checkpoint-carried per hf_quant_config (cache-echo.md)"
+      },
+      {
+        "name": "dtype",
+        "reason": "not requested; NVFP4 requires bf16 compute (cache-echo.md)"
+      }
+    ],
+    "parameters": {
+      "gpu_memory_utilization": {
+        "note": "util 0.80 all P-5 subjects (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "source": "operator_ruling",
+        "value": 0.8
+      },
+      "kv_budget": {
+        "note": "floor 0.1 historical EC constant (ec-kv-reference.md); no ceiling probe run yet",
+        "source": "ec_reference",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.8,
+          "floor_declared": 0.1
+        }
+      },
+      "tool_call_parser": {
+        "note": "W2 \u00a73 verified parser list; chat-template note per W2 (flag-verification.md)",
+        "source": "operator_ruling",
+        "value": "llama4_pythonic"
+      }
+    }
+  },
+  "launch_reference": "P-5-SCOUT",
+  "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-p5-scout",
+  "qualification_eligible": false,
+  "readiness_budget": 120,
+  "readiness_url": "http://127.0.0.1:8001/health",
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 0.0
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 2,
+  "startup_profile_hash": "bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/Llama-4-Scout-17B-16E-Instruct-NVFP4@9417590c9bc99b359f3ac66d1346ecd54249888e",
+    "execution_mode": "served",
+    "expected_backend": "vllm",
+    "expected_parser": "llama4_pythonic",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--Llama-4-Scout-17B-16E-Instruct-NVFP4/snapshots/9417590c9bc99b359f3ac66d1346ecd54249888e",
+    "model_repo": "nvidia/Llama-4-Scout-17B-16E-Instruct-NVFP4",
+    "model_revision": "9417590c9bc99b359f3ac66d1346ecd54249888e",
+    "quantization_build": "NVFP4",
+    "runtime_family": "vllm",
+    "runtime_image_digest": "sha256:bebcf9576b1720214319ee5c7ee4f7661954cbbf59ed3fcd188cd79a67f1967e",
+    "runtime_image_tag": "nvcr.io/nvidia/vllm:26.06-py3"
+  }
+}

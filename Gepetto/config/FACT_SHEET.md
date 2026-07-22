@@ -138,5 +138,5 @@ Gepetto/config/
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\config\tests -v
+uv run --locked python -m pytest Gepetto\config\tests -v
 ```

@@ -170,7 +170,7 @@ Gepetto/EC/router/
 
 ```powershell
 cd D:\Lab
-.\Gepetto\venv\Scripts\python.exe -m pytest Gepetto\EC\router\tests\ -v
+uv run --locked python -m pytest Gepetto\EC\router\tests\ -v
 
 curl http://127.0.0.1:8000/api/health
 curl http://127.0.0.1:8000/api/heavy/status
@@ -189,5 +189,5 @@ cd D:\Lab\Gepetto
 # Standalone
 cd D:\Lab\Gepetto
 $env:PYTHONPATH = "D:\Lab"
-.\venv\Scripts\python.exe -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
+uv run --locked python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
 ```

@@ -31,22 +31,22 @@ Test-Path .\Gepetto\MK\governance\config\client_topology.local.json
 
 **2. Rehearse on a COPY (must print `REHEARSAL: GREEN`; writes nothing live)**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap6_rehearse
+uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse
 ```
 
 **3. Snapshot the live DB (restore point before the live write)**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence snapshot --db governance
+uv run --locked python -m Gepetto.persistence snapshot --db governance
 ```
 
 **4. Apply live** (delete+insert per client; externals -> process_anchor; internals unchanged; authz manifest applied)
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance apply-topology
+uv run --locked python -m Gepetto.MK.governance apply-topology
 ```
 
 **5. Verify the live DB (read-only; must print `VERIFY: GREEN`)**
 ```powershell
-.\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap6_rehearse verify
+uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse verify
 ```
 
 **6. Update Claude Desktop's REAL config** — the load-bearing edit. Open
@@ -71,7 +71,7 @@ The cutover **cannot** lock out the operator: `internal_0` (Workbench UI, loopba
 2. **Re-check the anchor match** — the Desktop `ACCESS_ADAPTER_ANCHOR` must equal the DB
    `process_anchor` value. Print the DB side:
    ```powershell
-   .\Gepetto\venv\Scripts\python.exe -m Gepetto.MK.governance.bl062_ap6_rehearse verify
+   uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse verify
    ```
    Compare its `external_1` value against `ACCESS_ADAPTER_ANCHOR` in
    `%APPDATA%\Claude\claude_desktop_config.json`. They must be **identical**
@@ -82,7 +82,7 @@ The cutover **cannot** lock out the operator: `internal_0` (Workbench UI, loopba
    fix it and restart (step 6-7).
 4. **Full restore (last resort)** — roll back to the step-3 snapshot:
    ```powershell
-   .\Gepetto\venv\Scripts\python.exe -m Gepetto.persistence recover --db governance
+   uv run --locked python -m Gepetto.persistence recover --db governance
    ```
 
 ## Expected post-cutover state (what step 5 confirms)

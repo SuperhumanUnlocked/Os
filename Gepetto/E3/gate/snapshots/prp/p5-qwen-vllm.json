@@ -1,0 +1,78 @@
+{
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-qwen3-32b-nvfp4-vllm-6833c5cb336f"
+  },
+  "context_cap": "model_default",
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "max_seq_len",
+        "reason": "not requested; model_default context, engine-inferred (cache-echo.md)"
+      },
+      {
+        "name": "quantization",
+        "reason": "not requested; checkpoint-carried per hf_quant_config (cache-echo.md)"
+      },
+      {
+        "name": "dtype",
+        "reason": "not requested; NVFP4 requires bf16 compute (cache-echo.md)"
+      }
+    ],
+    "parameters": {
+      "gpu_memory_utilization": {
+        "note": "util 0.80 all P-5 subjects (BL-052A-S1_PRP_Launch_Procedures.md \u00a75)",
+        "source": "operator_ruling",
+        "value": 0.8
+      },
+      "kv_budget": {
+        "note": "floor 0.1 historical EC constant (ec-kv-reference.md); no ceiling probe run yet",
+        "source": "ec_reference",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.8,
+          "floor_declared": 0.1
+        }
+      },
+      "reasoning_parser": {
+        "note": "W2 \u00a73 verified parser list (flag-verification.md)",
+        "source": "operator_ruling",
+        "value": "qwen3"
+      },
+      "tool_call_parser": {
+        "note": "W2 \u00a73 verified parser list (flag-verification.md)",
+        "source": "operator_ruling",
+        "value": "qwen3_coder"
+      }
+    }
+  },
+  "launch_reference": "P-5-QWEN",
+  "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-p5-qwen",
+  "qualification_eligible": false,
+  "readiness_budget": 120,
+  "readiness_url": "http://127.0.0.1:8001/health",
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 0.0
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 2,
+  "startup_profile_hash": "f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/Qwen3-32B-NVFP4@16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "execution_mode": "served",
+    "expected_backend": "vllm",
+    "expected_parser": "qwen3_coder",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--Qwen3-32B-NVFP4/snapshots/16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "model_repo": "nvidia/Qwen3-32B-NVFP4",
+    "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "quantization_build": "NVFP4",
+    "runtime_family": "vllm",
+    "runtime_image_digest": "sha256:bebcf9576b1720214319ee5c7ee4f7661954cbbf59ed3fcd188cd79a67f1967e",
+    "runtime_image_tag": "nvcr.io/nvidia/vllm:26.06-py3"
+  }
+}

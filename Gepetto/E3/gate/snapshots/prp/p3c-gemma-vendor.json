@@ -1,0 +1,147 @@
+{
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-gemma-4-31b-it-nvfp4-vllm-a67045ed141b"
+  },
+  "context_cap": 262144,
+  "device_id": "spark-509a",
+  "endpoint_reference": "endpoint:127.0.0.1:8001",
+  "evidence_provenance": {
+    "deliberately_unset": [
+      {
+        "name": "tool_call_parser",
+        "reason": "not requested; routing/schedulability test, not a function-calling cell (BL-052A-S1_PRP_Launch_Procedures.md \u00a74 P-3)"
+      },
+      {
+        "name": "reasoning_parser",
+        "reason": "not requested; routing/schedulability test, not a function-calling cell (BL-052A-S1_PRP_Launch_Procedures.md \u00a74 P-3)"
+      },
+      {
+        "name": "kv_cache_dtype",
+        "reason": "not requested; checkpoint carries kv FP8 and the vendor image applies its own default (workspace/transfer/toplist-doc-scan.md \u00a7B8)"
+      },
+      {
+        "name": "enable_chunked_prefill",
+        "reason": "not requested; the standard image auto-enabled it at P-3 \u2014 leaving it unset is what makes the vendor image's own scheduling default observable (workspace/transfer/toplist-doc-scan.md \u00a7B8)"
+      },
+      {
+        "name": "max_num_batched_tokens",
+        "reason": "not requested; the standard image auto-raised it to 2496 for prefix-LM video input at P-3 \u2014 the value under observation, never pinned (workspace/transfer/toplist-doc-scan.md \u00a7B8)"
+      },
+      {
+        "name": "dtype",
+        "reason": "not requested; NVFP4 requires bf16 compute (workspace/transfer/toplist-doc-scan.md \u00a7B8)"
+      },
+      {
+        "name": "max_num_seqs",
+        "reason": "not requested; held at the engine default exactly as P-3 left it, so batch width cannot confound the schedulability read (workspace/transfer/toplist-doc-scan.md \u00a7B8 is silent on it)"
+      }
+    ],
+    "guidance_harvest": {
+      "container_docs": {
+        "note": "five stray in-package READMEs, no docs/ or examples/; embedded vLLM 0.19.1.dev6+g6d4a8e6d2",
+        "reference": "workspace/transfer/toplist-doc-scan.md \u00a7A3",
+        "status": "ABSENT_VERIFIED"
+      },
+      "known_issues": {
+        "note": "P-3 on the standard image: max_num_batched_tokens auto-raised 2048->2496 for prefix-LM video input, chunked prefill enabled at 2496, max_seq_len 262144 \u2014 an ~8k-token prompt has no schedulable window. This image is the vendor remedy under test",
+        "reference": "tests/e3/fixtures/prp_full_logs/runtime-init-vllm-20260721T075429-p3.log",
+        "status": "FOUND"
+      },
+      "model_card": {
+        "note": "a single serving line (--quantization modelopt --tensor-parallel-size 8) and a generation_config; the thinnest card of the ten, with no parser or sampling section",
+        "reference": "workspace/transfer/toplist-doc-scan.md \u00a7B8",
+        "status": "FOUND"
+      },
+      "vendor_playbook": {
+        "note": "pull vllm/vllm-openai:gemma4-cu130 for the Gemma 4 family, then run it bare with only the model handle \u2014 the playbook supplies no flags at all",
+        "reference": "workspace/Spark Playbooks/nvidia/vllm/README.md L160, L214",
+        "status": "FOUND"
+      }
+    },
+    "parameters": {
+      "card_silent_parameters": {
+        "note": "deliberately set where the card is silent \u2014 no vendor value exists to violate, so no out-of-vendor-spec label attaches (workspace/transfer/toplist-doc-scan.md \u00a7B8 is a single serving line). Both are held at P-3's effective values",
+        "source": "operator_ruling",
+        "value": [
+          "gpu_memory_utilization",
+          "context_cap"
+        ]
+      },
+      "context_cap": {
+        "note": "vendor default context, stated explicitly rather than left to inference; P-3's engine inferred the same 262144, so this restates rather than moves it (workspace/transfer/toplist-doc-scan.md \u00a7B8)",
+        "source": "publisher_card",
+        "value": 262144
+      },
+      "gpu_memory_utilization": {
+        "note": "card silent \u2014 held at P-3's 0.80 so the image stays the only variable (workspace/transfer/toplist-doc-scan.md \u00a7B8); inside the 0.85 blanket, no freeze_watch",
+        "source": "operator_ruling",
+        "value": 0.8
+      },
+      "kv_budget": {
+        "note": "floor 0.1 historical EC constant (ec-kv-reference.md); no ceiling probe run yet",
+        "source": "ec_reference",
+        "value": {
+          "ceiling_tested": null,
+          "chosen": 0.8,
+          "floor_declared": 0.1
+        }
+      },
+      "quantization": {
+        "note": "the card's single serving line (workspace/transfer/toplist-doc-scan.md \u00a7B8); P-3 reached modelopt_fp4 anyway as a checkpoint-carried value, so requesting it changes nothing effective",
+        "source": "publisher_card",
+        "value": "modelopt"
+      },
+      "readiness_budget": {
+        "note": "standard vLLM class, <=10 min; W1 observed 231-672 s on this device (BL-052A-S1_PRP_Launch_Procedures.md \u00a74 P-6)",
+        "source": "operator_ruling",
+        "value": 600
+      },
+      "runtime_image": {
+        "note": "THE VARIABLE UNDER TEST: vendor custom container for the Gemma 4 family, pulled and run bare per the playbook (workspace/Spark Playbooks/nvidia/vllm/README.md L160 pull, L214 run); embedded vLLM 0.19.1.dev6+g6d4a8e6d2 (workspace/transfer/toplist-doc-scan.md \u00a7A3) \u2014 an older build line than the 0.22.1 that ran P-3",
+        "source": "publisher_card",
+        "value": "vllm/vllm-openai:gemma4-cu130"
+      },
+      "sampling_regime": {
+        "note": "generation_config.json of the checkpoint, corroborated by the sibling card (workspace/transfer/toplist-doc-scan.md \u00a7B8/\u00a7B9)",
+        "source": "publisher_card",
+        "value": {
+          "temperature": 1.0,
+          "top_k": 64,
+          "top_p": 0.95
+        }
+      }
+    },
+    "rationale": "controlled routing test \u2014 only the container image differs from P-3; gmu/seqs/host held at P-3 values so a scheduling change is attributable to the image alone."
+  },
+  "launch_reference": "P-3c",
+  "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+  "profile_hash_authority": "MANUAL_PRP",
+  "profile_reference": "profile:prp-p3c",
+  "qualification_eligible": false,
+  "readiness_budget": 600,
+  "readiness_url": "http://127.0.0.1:8001/health",
+  "sampling_regime_defaults": {
+    "probe_version": "PROBE-3-v1",
+    "temperature": 1.0,
+    "top_k": 64,
+    "top_p": 0.95
+  },
+  "snapshot_origin": "MANUAL_PRP",
+  "snapshot_schema_version": 2,
+  "startup_profile_hash": "65a64781d0d811750c8ec692a2cd61c0e2da69dbde47eac60751e44b0b77692d",
+  "subject_descriptor": {
+    "artifact_identity": "hf:nvidia/Gemma-4-31B-IT-NVFP4@b5f38c021d5e9ac761943255d7fc07c65adace8e",
+    "execution_mode": "served",
+    "expected_backend": "vllm",
+    "expected_parser": "none",
+    "local_artifact_reference": "/root/.cache/huggingface/hub/models--nvidia--Gemma-4-31B-IT-NVFP4/snapshots/b5f38c021d5e9ac761943255d7fc07c65adace8e",
+    "model_repo": "nvidia/Gemma-4-31B-IT-NVFP4",
+    "model_revision": "b5f38c021d5e9ac761943255d7fc07c65adace8e",
+    "quantization_build": "NVFP4",
+    "runtime_family": "vllm",
+    "runtime_image_digest": "sha256:0d152595cd940ea1e0890fa190a37b7a86e3f7f0f5048ac3e2e4c14529fea833",
+    "runtime_image_id": "db59febc6c47",
+    "runtime_image_tag": "vllm/vllm-openai:gemma4-cu130"
+  }
+}

@@ -1,0 +1,247 @@
+"""Operator-facing gate commands (concept §3.8).
+
+Five one-shot commands. State lives in the evidence store, so resumability across
+separate invocations is the design, not a daemon.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from Gepetto.E3.gate import evidence as store
+from Gepetto.E3.gate import identity_migration
+from Gepetto.E3.gate.adapters.file_audit_outbox import FileAuditOutbox
+from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.gate.client import GateClient
+from Gepetto.E3.gate.driver import GateDriver
+
+EXIT_OK = 0
+EXIT_USAGE = 2
+EXIT_CONFIG = 3
+EXIT_FAILED = 4
+
+RESULT_PREFIX = "RESULT"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="Gepetto.E3.gate", description="S1 measurement gate")
+    subcommands = parser.add_subparsers(dest="command", required=True)
+
+    prepare = subcommands.add_parser("prepare-prp", help="validate a snapshot and open a bundle")
+    prepare.add_argument("snapshot", help="path to the subject snapshot JSON")
+
+    attach = subcommands.add_parser("attach-evidence", help="ingest captured runtime evidence")
+    attach.add_argument("run_event_id")
+    attach.add_argument("init_log", help="path to the captured runtime init log")
+    attach.add_argument("device_state", help="path to the captured device-state JSON")
+
+    execute = subcommands.add_parser("execute-prp", help="poll readiness, probe, finalize")
+    execute.add_argument("run_event_id")
+
+    abort = subcommands.add_parser("abort", help="abort a run before it reaches RUNNING")
+    abort.add_argument("run_event_id")
+    abort.add_argument("--reason", default="operator abort")
+
+    subcommands.add_parser("status", help="list known runs and their state")
+    return parser
+
+
+def build_driver(root: Path, runtime_family: str = "vllm") -> GateDriver:
+    provider = ManualRuntimeEvidence(runtime_family, "operator capture", LocalDeviceState())
+    lifecycle = ManualPrpLifecycle(root, provider)
+    return GateDriver(root=root, lifecycle=lifecycle, client=GateClient(), audit=FileAuditOutbox(root))
+
+
+def resolve_root(config=None, env=None) -> Path:
+    return store.ensure_layout(store.resolve_root(config, env))
+
+
+def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
+    out = stdout or sys.stdout
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    try:
+        root = resolve_root()
+    except store.EvidenceRootError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
+
+    try:
+        if args.command == "prepare-prp":
+            return _prepare(args, driver_factory, root, out)
+        if args.command == "attach-evidence":
+            return _attach(args, driver_factory, root, out)
+        if args.command == "execute-prp":
+            return _execute(args, driver_factory, root, out)
+        if args.command == "abort":
+            return _abort(args, driver_factory, root, out)
+        if args.command == "status":
+            return _status(args, driver_factory, root, out)
+    except FileNotFoundError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    except Exception as exc:  # a defect, not a run outcome
+        print(f"ERROR: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return EXIT_FAILED
+
+    parser.error(f"unknown command {args.command!r}")
+    return EXIT_USAGE
+
+
+def _prepare(args, driver_factory, root, out) -> int:
+    snapshot = json.loads(Path(args.snapshot).read_text(encoding="utf-8"))
+    driver = driver_factory(root, snapshot.get("subject_descriptor", {}).get("runtime_family", "vllm"))
+    prepared = driver.prepare(snapshot)
+    print(f"subject_id     {prepared.subject_id}", file=out)
+    print(f"campaign_id    {prepared.campaign_id}", file=out)
+    print(f"run_event_id   {prepared.run_event_id}", file=out)
+    print(f"bundle         {prepared.bundle_path}", file=out)
+    print("", file=out)
+    print("Run the approved launch procedure, then attach the captured evidence.", file=out)
+    print(f"  launch procedure : {prepared.instruction.launch_reference}", file=out)
+    print(f"  endpoint         : {prepared.instruction.endpoint_reference}", file=out)
+    print(f"  readiness budget : {prepared.instruction.readiness_budget}s", file=out)
+    return _result(out, "AWAITING_MANUAL_LAUNCH", prepared.run_event_id)
+
+
+def _attach(args, driver_factory, root, out) -> int:
+    # The runtime family selects the parser; read it back from the run's own manifest
+    # so a TRT log is never handed to the vLLM parser (the empty-record defect).
+    driver = driver_factory(root, _runtime_family_for(root, args.run_event_id))
+    outcome = driver.attach(args.run_event_id, args.init_log, args.device_state)
+    _render(outcome, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _runtime_family_for(root, run_event_id: str) -> str:
+    for finding in store.scan(root):
+        bundle = Path(finding["path"])
+        if bundle.name == run_event_id:
+            launch = store.read_manifest(bundle).get("_launch") or {}
+            return launch.get("runtime_family") or "vllm"
+    return "vllm"
+
+
+def _execute(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    # Live progress to stderr so stdout stays clean for the RESULT line.
+    if hasattr(driver, "progress"):
+        driver.progress = lambda message: print(f"... {message}", file=sys.stderr, flush=True)
+    outcome = driver.execute(args.run_event_id)
+    _render(outcome, out)
+    _print_assessment(outcome.bundle_path, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _print_assessment(bundle_path: str, out) -> None:
+    """A3 — surface the assessment outcome that exists; no more hand-reading the manifest."""
+    try:
+        manifest = store.read_manifest(bundle_path)
+    except (OSError, ValueError):
+        return
+    metrics = manifest.get("measured_metrics") or {}
+    probes = manifest.get("probe_results") or []
+    fc_rows = [p for p in probes if "verdict" in p]
+    if "fc_verdict" in metrics:
+        print(f"fc_verdict     {metrics['fc_verdict']}", file=out)
+    for probe in fc_rows:
+        print(
+            f"  probe        {probe.get('probe_id', '?')} -> {probe.get('verdict')} "
+            f"(carried_by={probe.get('carried_by')}, finish={probe.get('finish_reason')}, "
+            f"tool_calls={probe.get('tool_calls_count', 0)})",
+            file=out,
+        )
+
+
+def _abort(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    outcome = driver.abort(args.run_event_id, args.reason)
+    _render(outcome, out)
+    return _result(out, outcome.state, outcome.run_event_id)
+
+
+def _status(args, driver_factory, root, out) -> int:
+    driver = driver_factory(root)
+    rows = driver.status()
+    if not rows:
+        print("no runs found", file=out)
+        return _result(out, "EMPTY", "-")
+    # Additive identity overlay: absent record => no column, output identical to before.
+    imap = identity_migration.load_identity_map(root)
+    for warning in imap.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+    annotate = imap.has_records
+    header = f"{'RUN_EVENT_ID':<38} {'STATE':<10} {'SUBJECT':<18} VERDICT"
+    print(f"{header}{'  IDENTITY' if annotate else ''}", file=out)
+    for row in rows:
+        subject_full = Path(row.bundle_path).parts[-3]
+        line = (
+            f"{row.run_event_id:<38} {row.classification:<10} {subject_full[:16]:<18} "
+            f"{_verdict(root, row.bundle_path, row.run_event_id)}"
+        )
+        if annotate:
+            line = f"{line}  {_identity_annotation(imap, subject_full)}"
+        print(line, file=out)
+    return _result(out, "LISTED", "-")
+
+
+def _identity_annotation(imap, subject_id: str) -> str:
+    """The identity status of the bundle's own (path) subject_id — never re-keys the row."""
+    try:
+        overlay = identity_migration.resolve_identity(imap, subject_id)
+    except identity_migration.IdentitySupersessionCycle as exc:
+        return f"CYCLE ({exc})"
+    status = overlay["identity_status"]
+    current = overlay.get("current_subject_id")
+    if status == identity_migration.IDENTITY_SUPERSEDED:
+        return f"SUPERSEDED -> {current[:12]}"
+    if status == identity_migration.IDENTITY_TARGET_MISSING:
+        superseded_by = overlay.get("superseded_by")
+        tail = f" -> {superseded_by[:12]}?" if superseded_by else ""
+        return f"SUPERSESSION_TARGET_MISSING{tail}"
+    return status
+
+
+def _verdict(root, bundle_path: str, run_event_id: str) -> str:
+    """Scan classification is the bundle's shape; the verdict is what the run means now —
+    a reclassification if one was recorded, with the superseded reading kept visible."""
+    try:
+        overlay = store.effective_verdict(root, bundle_path, run_event_id)
+    except (OSError, ValueError):
+        return "unreadable"
+    rendered = _render_verdict(overlay["effective"])
+    if not overlay["superseded"]:
+        return rendered
+    return f"{rendered} (SUPERSEDES {_render_verdict(overlay['recorded'])})"
+
+
+def _render_verdict(verdict: dict) -> str:
+    reasons = verdict.get("invalid_reasons") or []
+    fc = verdict.get("fc")
+    suffix = f" [{','.join(reasons)}]" if reasons else (f" fc={fc}" if fc else "")
+    return f"{verdict.get('run_validity', '')}{suffix}"
+
+
+def _render(outcome, out) -> None:
+    print(f"state          {outcome.state}", file=out)
+    print(f"bundle         {outcome.bundle_path}", file=out)
+    if outcome.run_validity:
+        print(f"run_validity   {outcome.run_validity}", file=out)
+    if outcome.invalid_reasons:
+        print(f"invalid        {', '.join(outcome.invalid_reasons)}", file=out)
+    if outcome.observability_gaps:
+        print(f"gaps           {', '.join(outcome.observability_gaps)}", file=out)
+    if outcome.detail:
+        print(f"detail         {outcome.detail}", file=out)
+
+
+def _result(out, state: str, run_event_id: str) -> int:
+    """Exit 0 means the command ran. A recorded INVALID is a completed command."""
+    print(f"{RESULT_PREFIX} {state} {run_event_id}", file=out)
+    return EXIT_OK
