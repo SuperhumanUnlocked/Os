@@ -47,6 +47,7 @@ the nightly fixture is still cut from one spec rather than a per-fixture one.
 | `version-banner` | `version 0\.22\.1` | `version 0\.\d`, plus `Initializing a V1 LLM engine` | The version literal was pinned to one release, and the nightly prints no `vLLM Version` banner at all — the engine-init record is its only version statement. |
 | `quant-detect` | `Detected ModelOpt NVFP4 checkpoint` | `Detected ModelOpt \S+ checkpoint`, `quant_algo=` | A mixed-precision checkpoint emits one detection per format; keeping only the NVFP4 one would hide the FP8 record. |
 | `linear-kernel-selection` | `Using FlashInfer\w*Kernel` | `(Using\|Selected) \S*Kernel` | This build says `Selected …Kernel` for the FP8 method and `Using …Kernel` for NVFP4; matching only one verb drops a real selection record. |
+| `attention-backend-selection` | `attention backend out of potential` | plus `Forcing \S+ backend` | Gemma-4's heterogeneous head dimensions make the runtime *force* a backend rather than select one from candidates; it is the same class of record. |
 
 ## Redaction policy
 
@@ -135,6 +136,30 @@ runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB
   - `[sampling-defaults]` [143]
   - `[parser-records]` [7, 19]
   - `[readiness]` [146, 155, 177]
+
+### vllm-gemma4-cu130-gemma.log
+- subject: vLLM `gemma4-cu130` (Docker Hub), Gemma-4-31B dense start (P-3c)
+- source: `runtime-init-vllm-20260722T125236-p3c.log`  sha256 `a51f5e3b595af5d1040ad6e1454aec5ffac9013fba2ac747ce624ad73bd5f635`
+- fixture sha256: `4c283592f6d9d1a6c50c6c28ca49d551fdae9a49b65084e6db217e9f83ee6de4`
+- the marker fixture: carries NEITHER `vLLM Version` NOR `NvFp4 MoE backend`, which is why the
+  runtime guard had to gain the engine-init marker. Its `[moe-backend-selection] ABSENT` is a
+  dense-model fact, not a curation omission
+- sections (source line numbers):
+  - `[version-banner]` [3, 16]
+  - `[model-resolution]` [8]
+  - `[quant-detect]` [13]
+  - `[linear-kernel-selection]` [29]
+  - `[moe-backend-selection]` ABSENT
+  - `[attention-backend-selection]` [12]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` ABSENT
+  - `[autotune-status]` ABSENT
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [16]
+  - `[compat-warnings]` [45, 46]
+  - `[sampling-defaults]` [162]
+  - `[parser-records]` [16]
+  - `[readiness]` [166, 175, 196]
 
 ### sglang-26.06.log
 - subject: SGLang 26.06, --quantization modelopt_fp4

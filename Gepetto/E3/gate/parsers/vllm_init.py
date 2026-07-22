@@ -20,7 +20,13 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
 # NGC images print a standalone version banner; Docker-Hub nightlies name the version
 # only inside the engine-init record, so both spellings are load-bearing.
 _VERSION_RE = re.compile(r"vLLM Version (\S+)")
-_ENGINE_INIT_VERSION_RE = re.compile(r"Initializing a V1 LLM engine \(v(\S+?)\) with config")
+_ENGINE_INIT_MARKER = "Initializing a V1 LLM engine"
+_ENGINE_INIT_VERSION_RE = re.compile(rf"{_ENGINE_INIT_MARKER} \(v(\S+?)\) with config")
+
+# WRONG_RUNTIME must mean "not vLLM at all", never "vLLM without a MoE layer": the first
+# two markers are absent from a dense model on a Docker-Hub image, which still starts an
+# engine. Any one of the three identifies the runtime.
+RUNTIME_MARKERS = ("vLLM Version", "NvFp4 MoE backend", _ENGINE_INIT_MARKER)
 _CONTAINER_RE = re.compile(r"^NVIDIA Release (\S+)")
 _NON_DEFAULT_ARGS_RE = re.compile(r"non-default args:\s*(\{.*\})\s*$")
 _MODEL_PATH_RE = re.compile(r"replace model_id \[([^\]]+)\] to model_path \[([^\]]+)\]")
@@ -69,7 +75,7 @@ def parse(
     if not isinstance(text, str) or not text.strip():
         return ExtractionFailure(RUNTIME_FAMILY_VLLM, "MALFORMED", "empty log text")
 
-    if "vLLM Version" not in text and "NvFp4 MoE backend" not in text:
+    if not any(marker in text for marker in RUNTIME_MARKERS):
         return ExtractionFailure(
             RUNTIME_FAMILY_VLLM, "WRONG_RUNTIME", "no vLLM markers found in log text"
         )

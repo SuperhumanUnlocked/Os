@@ -17,6 +17,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
 MARLIN = "vllm-26.06-marlin.log"
 B12X = "vllm-26.06-b12x.log"
 NIGHTLY = "vllm-cu130-nightly-nemotron.log"
+DENSE = "vllm-gemma4-cu130-gemma.log"
 SGLANG = "sglang-26.06.log"
 TRT_FAILED = "trtllm-rc21.log"
 TRT_SERVED = "trtllm-rc21-served.log"
@@ -26,6 +27,7 @@ OWNER = {
     MARLIN: "vllm",
     B12X: "vllm",
     NIGHTLY: "vllm",
+    DENSE: "vllm",
     SGLANG: "sglang",
     TRT_FAILED: "trtllm",
     TRT_SERVED: "trtllm",
@@ -194,6 +196,78 @@ class TestVllmNightlyVersionForms:
         assert vllm_init.parse(load(MARLIN)).runtime_version == "0.22.1+7b9cb5b7"
 
 
+class TestDenseModelOnDockerHub:
+    """A dense model emits no MoE line and a Docker-Hub image no `vLLM Version` banner, so
+    the two original markers are both absent from a perfectly ordinary vLLM start."""
+
+    GEMMA = EvidenceExpectation(expected_backend="vllm", expected_parser="none")
+
+    def result(self):
+        return vllm_init.parse(load(DENSE), self.GEMMA)
+
+    def test_neither_original_marker_is_present(self):
+        text = load(DENSE)
+        assert "vLLM Version" not in text
+        assert "NvFp4 MoE backend" not in text
+
+    def test_it_is_not_read_as_a_foreign_runtime(self):
+        result = self.result()
+        assert isinstance(result, ExtractionResult)
+        assert result.runtime_family == "vllm"
+
+    def test_the_version_comes_from_the_engine_init_record(self):
+        assert self.result().runtime_version == "0.19.1.dev6+g6d4a8e6d2"
+
+    def test_model_revision_matches_the_snapshot_the_run_was_authored_against(self):
+        assert self.result().model_revision == "b5f38c021d5e9ac761943255d7fc07c65adace8e"
+
+    def test_the_absent_moe_line_is_a_dense_model_fact_not_a_gap(self):
+        result = self.result()
+        assert result.active_moe_backend is None
+        assert result.backend_candidate_list == ()
+
+    def test_an_unrequested_parser_is_not_demanded(self):
+        assert self.result().tool_parser is None
+
+    def test_the_strict_reading_still_demands_the_moe_line(self):
+        # No expectation means the caller cannot say what was asked for, so the run fails
+        # on missing evidence — TELEMETRY_INCOMPLETE, which is not WRONG_RUNTIME.
+        result = vllm_init.parse(load(DENSE))
+        assert isinstance(result, ExtractionFailure)
+        assert result.failure_class == "TELEMETRY_INCOMPLETE"
+
+
+class TestTheRuntimeGuardIsNotARubberStamp:
+    """Widening the marker set must not turn WRONG_RUNTIME into a dead branch."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "some entirely unrelated program starting up\nlistening on port 8001\n",
+            "Initializing a V2 LLM engine (v9.9.9) with config: model='x'",
+            "the words engine and vLLM appear but no marker does",
+            json.dumps({"model": "x", "engine": "started"}),
+        ],
+    )
+    def test_text_without_any_marker_is_wrong_runtime(self, text):
+        result = vllm_init.parse(text)
+        assert isinstance(result, ExtractionFailure)
+        assert result.failure_class == "WRONG_RUNTIME"
+
+    @pytest.mark.parametrize("fixture", [SGLANG, TRT_FAILED, TRT_SERVED])
+    def test_another_runtimes_log_is_still_wrong_runtime(self, fixture):
+        result = vllm_init.parse(load(fixture))
+        assert isinstance(result, ExtractionFailure)
+        assert result.failure_class == "WRONG_RUNTIME"
+
+    def test_the_marker_set_is_exactly_the_three_documented_forms(self):
+        assert vllm_init.RUNTIME_MARKERS == (
+            "vLLM Version",
+            "NvFp4 MoE backend",
+            "Initializing a V1 LLM engine",
+        )
+
+
 class TestSglang:
     def result(self):
         return sglang_init.parse(load(SGLANG))
@@ -330,7 +404,7 @@ class TestNegatives:
     def test_non_string_is_a_typed_failure(self, family, parse):
         assert isinstance(parse(None), ExtractionFailure)
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, SGLANG, TRT_FAILED, TRT_SERVED])
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, DENSE, SGLANG, TRT_FAILED, TRT_SERVED])
     @pytest.mark.parametrize("family", list(PARSERS))
     def test_cross_feeding_every_pair_never_raises_and_never_guesses(self, fixture, family):
         result = PARSERS[family](load(fixture))
@@ -393,7 +467,7 @@ class TestPurity:
         for junk in ["", "   ", "\x00\x01", "a" * 10000, json.dumps({"a": 1})]:
             assert isinstance(parse(junk), (ExtractionResult, ExtractionFailure))
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, SGLANG, TRT_SERVED])
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, DENSE, SGLANG, TRT_SERVED])
     def test_parsing_is_deterministic(self, fixture):
         parse = PARSERS[OWNER[fixture]]
         assert parse(load(fixture)) == parse(load(fixture))
@@ -435,6 +509,7 @@ class TestFixturesAreFrozen:
         MARLIN: "8c9717deb14aeed7a1350a5a7e37ccec462f1d97f7b908af0dea124fa83b25c2",
         B12X: "483c60abbfb05f602a92f949ebd16928ffb99aa38d4bdde4ba31abcd672257cc",
         NIGHTLY: "9acaee950c5a1fbf781ad487afdcd6b4920b0a9fe428441b4124b056cbd2ba8d",
+        DENSE: "4c283592f6d9d1a6c50c6c28ca49d551fdae9a49b65084e6db217e9f83ee6de4",
         SGLANG: "cdf5831b5bcdb58404dd165d3bd1f51c5a5ea405a172090006d590d9f40a897c",
         TRT_FAILED: "0bc0fb233f49f41e56cd79bcd30bc10aed6da9f88c72c6679b376bf3971b330f",
         TRT_SERVED: "5806ca83d55152b26a0557d93c0c6cc957d930d93042b6ee525b63f36932ed05",
