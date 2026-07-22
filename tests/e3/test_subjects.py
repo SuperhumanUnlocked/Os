@@ -4,7 +4,12 @@ import pytest
 
 from Gepetto.E3.gate.identity import validate_id
 from Gepetto.E3.gate.subjects import (
+    FREEZE_WATCH_FIELD,
+    KV_BUDGET_BLANKET_MAX,
+    KV_BUDGET_PHYSICAL_MAX,
+    PROVENANCE_SOURCES,
     SNAPSHOT_SCHEMA_VERSION,
+    VENDOR_HARVESTED_SOURCES,
     SubjectValidationError,
     snapshot_subject_id,
     startup_profile_hash,
@@ -207,8 +212,8 @@ class TestKvBudget:
                 }
             )
 
-    def test_ceiling_above_absolute_max_fails(self):
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+    def test_ceiling_above_the_blanket_maximum_fails(self):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget(
                 {
                     "floor_declared": 0.1,
@@ -221,7 +226,7 @@ class TestKvBudget:
         assert validate_kv_budget(
             {"floor_declared": 0.1, "ceiling_tested": None, "chosen": 0.7}
         ) is not None
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget({"floor_declared": 0.1, "ceiling_tested": None, "chosen": 0.9})
 
     def test_ordering_still_binds_regardless_of_authority(self):
@@ -258,14 +263,14 @@ class TestKvCapIsKeyedOffProfileHashAuthority:
     OVER_CAP_UNTESTED = {"floor_declared": 0.1, "ceiling_tested": None, "chosen": 0.9}
 
     def test_manual_prp_enforces_the_cap(self):
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget(self.OVER_CAP, profile_hash_authority="MANUAL_PRP")
 
     def test_w5_profile_is_uncapped(self):
         assert validate_kv_budget(self.OVER_CAP, profile_hash_authority="W5_PROFILE") is not None
 
     def test_manual_prp_enforces_the_cap_on_an_untested_ceiling(self):
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget(self.OVER_CAP_UNTESTED, profile_hash_authority="MANUAL_PRP")
 
     def test_w5_profile_is_uncapped_on_an_untested_ceiling(self):
@@ -275,7 +280,7 @@ class TestKvCapIsKeyedOffProfileHashAuthority:
         )
 
     def test_default_authority_fails_closed_to_capped(self):
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget(self.OVER_CAP)
 
     def test_w5_profile_still_requires_an_evidence_reference(self):
@@ -291,7 +296,7 @@ class TestKvCapIsKeyedOffProfileHashAuthority:
 
     def test_live_ec_reference_values_are_rejected_under_manual_prp(self):
         # vllm-gptoss120b in the EC registry sits at ui_max 0.9 — above the operator guard.
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_kv_budget(
                 {
                     "floor_declared": 0.1,
@@ -300,6 +305,92 @@ class TestKvCapIsKeyedOffProfileHashAuthority:
                 },
                 profile_hash_authority="MANUAL_PRP",
             )
+
+
+def budget(chosen, ceiling=None):
+    block = None if ceiling is None else {"value": ceiling, "evidence_run_ref": "run:1"}
+    return {"floor_declared": 0.1, "ceiling_tested": block, "chosen": chosen}
+
+
+def provenance(chosen, source, ceiling=None):
+    return {
+        "parameters": {"kv_budget": {"value": budget(chosen, ceiling), "source": source, "note": "n"}},
+        "deliberately_unset": [{"name": "max_num_seqs", "reason": "runtime default accepted"}],
+    }
+
+
+class TestVendorHarvestedBudgetsAreTiered:
+    """Above 0.85 the question stops being 'how high' and becomes 'who vouched for it'."""
+
+    def test_vendor_playbook_is_a_provenance_source(self):
+        assert "vendor_playbook" in PROVENANCE_SOURCES
+        assert set(VENDOR_HARVESTED_SOURCES) == {"publisher_card", "vendor_playbook"}
+
+    @pytest.mark.parametrize("source", ["operator_ruling", "ec_reference", "w2_hypothesis", None])
+    def test_a_number_nobody_harvested_stays_capped_at_the_blanket(self, source):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
+            validate_kv_budget(budget(0.90), source=source)
+
+    @pytest.mark.parametrize("source", VENDOR_HARVESTED_SOURCES)
+    def test_a_harvested_number_may_start_above_the_blanket(self, source):
+        assert validate_kv_budget(budget(0.90), source=source) is not None
+        assert validate_kv_budget(budget(0.80, ceiling=0.90), source=source) is not None
+
+    @pytest.mark.parametrize("source", list(VENDOR_HARVESTED_SOURCES) + ["operator_ruling"])
+    def test_the_physical_maximum_binds_even_when_harvested(self, source):
+        with pytest.raises(SubjectValidationError, match="exceeds the physical maximum"):
+            validate_kv_budget(budget(0.96), source=source)
+        with pytest.raises(SubjectValidationError, match="exceeds the physical maximum"):
+            validate_kv_budget(budget(0.80, ceiling=0.96), source=source)
+
+    def test_the_blanket_edge_needs_no_harvest(self):
+        assert validate_kv_budget(budget(KV_BUDGET_BLANKET_MAX), source=None) is not None
+
+    def test_the_physical_edge_is_inclusive(self):
+        assert validate_kv_budget(budget(KV_BUDGET_PHYSICAL_MAX), source="publisher_card") is not None
+
+    def test_w5_profile_is_untouched_by_the_tiering(self):
+        # Its own ceiling_tested governs, so neither tier applies at any source.
+        assert (
+            validate_kv_budget(budget(0.96), profile_hash_authority="W5_PROFILE", source=None)
+            is not None
+        )
+
+
+class TestFreezeWatchMarksAHarvestedOverride:
+    def test_a_harvested_override_must_declare_freeze_watch(self):
+        over = snapshot(evidence_provenance=provenance(0.90, "vendor_playbook"))
+        with pytest.raises(SubjectValidationError, match=FREEZE_WATCH_FIELD):
+            validate_snapshot(over)
+
+        over[FREEZE_WATCH_FIELD] = True
+        assert validate_snapshot(over) is not None
+
+    def test_declaring_it_false_is_not_enough(self):
+        over = snapshot(evidence_provenance=provenance(0.90, "publisher_card"))
+        over[FREEZE_WATCH_FIELD] = False
+        with pytest.raises(SubjectValidationError, match=FREEZE_WATCH_FIELD):
+            validate_snapshot(over)
+
+    def test_a_budget_inside_the_blanket_needs_no_marker(self):
+        inside = snapshot(evidence_provenance=provenance(0.80, "vendor_playbook"))
+        assert FREEZE_WATCH_FIELD not in inside
+        assert validate_snapshot(inside) is not None
+
+    def test_a_subject_with_no_kv_budget_needs_no_marker(self):
+        no_budget = snapshot(
+            evidence_provenance={
+                "parameters": {"max_model_len": {"value": 8192, "source": "publisher_card", "note": "n"}},
+                "deliberately_unset": [{"name": "kv_budget", "reason": "no fraction flag"}],
+            }
+        )
+        assert validate_snapshot(no_budget) is not None
+
+    def test_the_marker_must_be_a_bool(self):
+        broken = snapshot()
+        broken[FREEZE_WATCH_FIELD] = "yes"
+        with pytest.raises(SubjectValidationError, match="must be a bool"):
+            validate_snapshot(broken)
 
 
 class TestKvCapThroughTheSnapshot:
@@ -315,7 +406,7 @@ class TestKvCapThroughTheSnapshot:
         return candidate
 
     def test_manual_prp_snapshot_rejects_an_over_cap_budget(self):
-        with pytest.raises(SubjectValidationError, match="exceeds absolute max"):
+        with pytest.raises(SubjectValidationError, match="exceeds the blanket maximum"):
             validate_snapshot(self.over_cap_snapshot("MANUAL_PRP"))
 
     def test_w5_profile_snapshot_accepts_an_over_cap_budget(self):
@@ -352,8 +443,6 @@ class TestParameterProvenance:
             validate_snapshot(broken)
 
     def test_every_declared_source_is_accepted(self):
-        from Gepetto.E3.gate.subjects import PROVENANCE_SOURCES
-
         for source in PROVENANCE_SOURCES:
             candidate = copy.deepcopy(snapshot())
             candidate["evidence_provenance"]["parameters"]["kv_budget"]["source"] = source

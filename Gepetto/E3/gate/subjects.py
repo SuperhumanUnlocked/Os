@@ -23,13 +23,21 @@ PROVENANCE_SOURCES = (
     "installed_profile",
     "ec_reference",
     "publisher_card",
+    "vendor_playbook",
     "operator_ruling",
     "w2_hypothesis",
 )
 
+# A harvested number carries the publisher's own authority, which is what lets a
+# ceiling-first run start above the blanket guard; an operator's number does not.
+VENDOR_HARVESTED_SOURCES = ("publisher_card", "vendor_playbook")
+
 CONTEXT_CAP_MODEL_DEFAULT = "model_default"
 
-KV_BUDGET_ABSOLUTE_MAX = 0.85
+KV_BUDGET_BLANKET_MAX = 0.85
+KV_BUDGET_PHYSICAL_MAX = 0.95
+
+FREEZE_WATCH_FIELD = "freeze_watch"
 
 # The cap guards operator-chosen numbers. A W5-generated profile carries its own
 # measured authority, so it is bound by ordering and evidence, not by this ceiling.
@@ -187,8 +195,45 @@ def validate_context_cap(value: object) -> object:
     return value
 
 
-def validate_kv_budget(value: object, *, profile_hash_authority: str = KV_CAP_AUTHORITY) -> dict:
-    """Ordering always binds; the 0.85 absolute cap applies only to MANUAL_PRP authority."""
+def _governing_fraction(kv: object) -> float:
+    """What the cap guards: the tested ceiling if one exists, otherwise the chosen value."""
+    if not isinstance(kv, dict):
+        return 0.0
+    block = kv.get("ceiling_tested")
+    number = block.get("value") if isinstance(block, dict) else kv.get("chosen")
+    if isinstance(number, (int, float)) and not isinstance(number, bool):
+        return float(number)
+    return 0.0
+
+
+def _require_within_tier(name: str, number: float, source: object) -> None:
+    _require(
+        number <= KV_BUDGET_PHYSICAL_MAX,
+        f"kv_budget: {name} ({number}) exceeds the physical maximum {KV_BUDGET_PHYSICAL_MAX}",
+    )
+    if number > KV_BUDGET_BLANKET_MAX:
+        _require(
+            source in VENDOR_HARVESTED_SOURCES,
+            f"kv_budget: {name} ({number}) exceeds the blanket maximum {KV_BUDGET_BLANKET_MAX} "
+            f"and is sourced {source!r}; only a vendor-harvested value "
+            f"({', '.join(VENDOR_HARVESTED_SOURCES)}) may go higher",
+        )
+
+
+def kv_budget_needs_freeze_watch(provenance: object, *, profile_hash_authority: str) -> bool:
+    """Above the blanket guard on vendor authority alone — such a run is watched, not assumed."""
+    if profile_hash_authority != KV_CAP_AUTHORITY or not isinstance(provenance, dict):
+        return False
+    record = (provenance.get("parameters") or {}).get("kv_budget")
+    if not isinstance(record, dict):
+        return False
+    return _governing_fraction(record.get("value")) > KV_BUDGET_BLANKET_MAX
+
+
+def validate_kv_budget(
+    value: object, *, profile_hash_authority: str = KV_CAP_AUTHORITY, source: object = None
+) -> dict:
+    """Ordering always binds; under MANUAL_PRP the value passes a blanket/harvested/physical tier."""
     kv = _require_mapping(value, "kv_budget")
     cap_applies = profile_hash_authority == KV_CAP_AUTHORITY
     for field in ("floor_declared", "ceiling_tested", "chosen"):
@@ -221,16 +266,9 @@ def validate_kv_budget(value: object, *, profile_hash_authority: str = KV_CAP_AU
     _require(floor <= chosen, f"kv_budget: floor_declared ({floor}) must be <= chosen ({chosen})")
     if ceiling is not None:
         _require(chosen <= ceiling, f"kv_budget: chosen ({chosen}) must be <= ceiling_tested ({ceiling})")
-        if cap_applies:
-            _require(
-                ceiling <= KV_BUDGET_ABSOLUTE_MAX,
-                f"kv_budget: ceiling_tested ({ceiling}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
-            )
-    elif cap_applies:
-        _require(
-            chosen <= KV_BUDGET_ABSOLUTE_MAX,
-            f"kv_budget: chosen ({chosen}) exceeds absolute max {KV_BUDGET_ABSOLUTE_MAX}",
-        )
+    if cap_applies:
+        name, governing = ("ceiling_tested", ceiling) if ceiling is not None else ("chosen", chosen)
+        _require_within_tier(name, governing, source)
     return kv
 
 
@@ -251,7 +289,11 @@ def validate_parameter_provenance(
             f"parameter_provenance.parameters.{name}.source invalid: {record['source']!r}",
         )
         if name == "kv_budget":
-            validate_kv_budget(record["value"], profile_hash_authority=profile_hash_authority)
+            validate_kv_budget(
+                record["value"],
+                profile_hash_authority=profile_hash_authority,
+                source=record["source"],
+            )
 
     unset = block["deliberately_unset"]
     _require(isinstance(unset, list), "parameter_provenance.deliberately_unset must be a list")
@@ -338,6 +380,21 @@ def validate_snapshot(value: object) -> dict:
         snapshot["evidence_provenance"],
         profile_hash_authority=snapshot["profile_hash_authority"],
     )
+
+    freeze_watch = snapshot.get(FREEZE_WATCH_FIELD, False)
+    _require(
+        isinstance(freeze_watch, bool),
+        f"{FREEZE_WATCH_FIELD} must be a bool, got {type(freeze_watch).__name__}",
+    )
+    if kv_budget_needs_freeze_watch(
+        snapshot["evidence_provenance"],
+        profile_hash_authority=snapshot["profile_hash_authority"],
+    ):
+        _require(
+            freeze_watch,
+            f"a vendor-harvested kv_budget above {KV_BUDGET_BLANKET_MAX} requires "
+            f"{FREEZE_WATCH_FIELD}=true on the snapshot",
+        )
 
     readiness = snapshot["readiness_budget"]
     _require(
