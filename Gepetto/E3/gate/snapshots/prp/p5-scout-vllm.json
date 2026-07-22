@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-llama-4-scout-17b-16e-instruct-nvfp4-vllm-e09f1bda5c88"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -51,7 +55,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/Llama-4-Scout-17B-16E-Instruct-NVFP4@9417590c9bc99b359f3ac66d1346ecd54249888e",

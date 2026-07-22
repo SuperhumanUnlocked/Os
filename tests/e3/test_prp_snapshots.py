@@ -230,9 +230,16 @@ class TestIdentity:
     def test_p3b_differs_from_p3_in_exactly_one_field(self, snapshots):
         p3 = snapshots["p3-gemma431b-vllm-stock.json"]
         p3b = snapshots["p3b-gemma431b-vllm-ctxcap.json"]
-        # Labels are not variables; everything else must be identical for the escalation
-        # to be attributable to the cap alone.
-        labels = {"launch_reference", "profile_reference", "startup_profile_hash", "context_cap"}
+        # Labels and derived values are not variables; everything else must be identical for
+        # the escalation to be attributable to the cap alone. api_identity is a projection of
+        # subject_id, so it necessarily moves whenever any identity axis does.
+        labels = {
+            "launch_reference",
+            "profile_reference",
+            "startup_profile_hash",
+            "context_cap",
+            "api_identity",
+        }
         differing = {k for k in p3 if k not in labels and p3[k] != p3b.get(k)}
         assert differing == {"evidence_provenance"}, differing
         assert p3["context_cap"] == "model_default"

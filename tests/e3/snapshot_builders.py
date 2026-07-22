@@ -9,13 +9,6 @@ from Gepetto.E3.gate.subjects import (
 MARLIN_REVISION = "8fb2682f136cf94d932a498f18cb1e428832a912"
 
 
-def as_migrated(snapshot):
-    """The AP-12b form of a committed v1 document, in memory only — the execution door
-    refuses v1, so a test that drives a real snapshot must migrate it first."""
-    migrated = {**snapshot, "snapshot_schema_version": SNAPSHOT_SCHEMA_VERSION}
-    return rederive(migrated)
-
-
 def rederive(snapshot):
     """A test that moves an identity axis must move the API projection with it — the
     derived-field validator rejects a snapshot whose name no longer reproduces."""

@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-qwen3-32b-fp4-trtllm-c4785a869a10"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -41,7 +45,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "05288e910d4413f342ed2d16f7810140d90f9fa3699d49e18843b1f032244267",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/Qwen3-32B-FP4@16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",

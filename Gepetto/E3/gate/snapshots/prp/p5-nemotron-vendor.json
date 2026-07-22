@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-nvidia-nemotron-3-super-mixed-precision-vllm-1c367b9833f3"
+  },
   "context_cap": 262144,
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -153,7 +157,7 @@
     "top_p": 0.95
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4@0d6fa3ecad422a12f475b6896dd68e6bb79460b5",

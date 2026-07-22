@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-gemma-4-31b-it-nvfp4-vllm-fe14ce20ef87"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -51,7 +55,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "6a28864d8d9c6032c1d10ebe5088c905e1afdabfb98d8a5464327c9ca799a641",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/Gemma-4-31B-IT-NVFP4@b5f38c021d5e9ac761943255d7fc07c65adace8e",

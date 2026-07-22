@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-mistral-small-3-2-24b-instruct-2506-nvfp4-vllm-e69ac8c16808"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -58,7 +62,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "766f16da8ffe9364a54e207a6ca426e1beed94775e669c8c816afc69e1f92f2e",
   "subject_descriptor": {
     "artifact_identity": "hf:RedHatAI/Mistral-Small-3.2-24B-Instruct-2506-NVFP4@5102662a785ad4f2c47eb54624bf3132ee620a58",

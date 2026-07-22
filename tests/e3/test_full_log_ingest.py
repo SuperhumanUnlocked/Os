@@ -22,7 +22,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     IngestError,
 )
 
-from .snapshot_builders import as_migrated, rederive
+from .snapshot_builders import rederive
 
 FULL_LOGS = Path(__file__).parent / "fixtures" / "prp_full_logs"
 H1_LOG = FULL_LOGS / "runtime-init-trtllm-20260720T153332-h1.log"
@@ -34,13 +34,12 @@ H1_SNAPSHOT = SNAPSHOTS / "h1-qwen332b-trtllm-toolparser-qwen3.json"
 P3_SNAPSHOT = SNAPSHOTS / "p3-gemma431b-vllm-stock.json"
 
 
-# The committed files are still v1; the execution door only runs the migrated form.
 def load_snapshot():
-    return as_migrated(json.loads(H1_SNAPSHOT.read_text(encoding="utf-8")))
+    return json.loads(H1_SNAPSHOT.read_text(encoding="utf-8"))
 
 
 def load_p3_snapshot():
-    return as_migrated(json.loads(P3_SNAPSHOT.read_text(encoding="utf-8")))
+    return json.loads(P3_SNAPSHOT.read_text(encoding="utf-8"))
 
 
 class TestFullLogParses:

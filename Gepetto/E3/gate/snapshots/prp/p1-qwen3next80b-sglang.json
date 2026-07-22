@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-qwen3-next-80b-a3b-instruct-nvfp4-sglang-b1c979ae51c1"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -63,7 +67,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "5b1bb9206cd6e35df1329cb8b1be07fe6562dd51e515198b303d0fd5cce34c4a",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4@8fb2682f136cf94d932a498f18cb1e428832a912",

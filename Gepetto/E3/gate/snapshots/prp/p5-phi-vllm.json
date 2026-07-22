@@ -1,4 +1,8 @@
 {
+  "api_identity": {
+    "rule": "gate-served-model-name@v1",
+    "served_model_name": "gate-phi-4-reasoning-plus-nvfp4-vllm-80bff0b839f0"
+  },
   "context_cap": "model_default",
   "device_id": "spark-509a",
   "endpoint_reference": "endpoint:127.0.0.1:8001",
@@ -55,7 +59,7 @@
     "temperature": 0.0
   },
   "snapshot_origin": "MANUAL_PRP",
-  "snapshot_schema_version": 1,
+  "snapshot_schema_version": 2,
   "startup_profile_hash": "ef6975b349f95973fa4197a674210f2171f34b3b97fb8bf5f51f39cc71f240d3",
   "subject_descriptor": {
     "artifact_identity": "hf:nvidia/Phi-4-reasoning-plus-NVFP4@cb950fd61cdbfa8e0f467ace3087c7d32ea8a47b",

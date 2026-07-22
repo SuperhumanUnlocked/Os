@@ -20,10 +20,9 @@ from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOST
 
 SNAPSHOT_SCHEMA_VERSION = 2
 
-# AP-12b materializes api_identity into the committed snapshots. Until it lands the reader
-# still accepts the unmigrated v1 documents; closing that window is deleting this tuple.
-LEGACY_SNAPSHOT_SCHEMA_VERSIONS = (1,)
-SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS = LEGACY_SNAPSHOT_SCHEMA_VERSIONS + (SNAPSHOT_SCHEMA_VERSION,)
+# v1 is closed: every committed snapshot carries api_identity, so an unmigrated document is
+# neither readable nor runnable. A future migration widens this tuple for its own window.
+SNAPSHOT_SCHEMA_VERSIONS = (SNAPSHOT_SCHEMA_VERSION,)
 
 API_IDENTITY_FIELD = "api_identity"
 API_IDENTITY_FIELDS = ("rule", "served_model_name")
@@ -56,7 +55,7 @@ FREEZE_WATCH_FIELD = "freeze_watch"
 # measured authority, so it is bound by ordering and evidence, not by this ceiling.
 KV_CAP_AUTHORITY = "MANUAL_PRP"
 
-SNAPSHOT_FIELDS_V1 = (
+SNAPSHOT_FIELDS = (
     "snapshot_schema_version",
     "snapshot_origin",
     "subject_descriptor",
@@ -71,9 +70,8 @@ SNAPSHOT_FIELDS_V1 = (
     "sampling_regime_defaults",
     "evidence_provenance",
     "qualification_eligible",
+    API_IDENTITY_FIELD,
 )
-
-SNAPSHOT_FIELDS = SNAPSHOT_FIELDS_V1 + (API_IDENTITY_FIELD,)
 
 RUNTIME_FAMILIES = ("vllm", "sglang", "trtllm")
 
@@ -417,11 +415,10 @@ def validate_snapshot(value: object) -> dict:
     snapshot = _require_mapping(value, "snapshot")
     version = snapshot.get("snapshot_schema_version")
     _require(
-        _is_int(version) and version in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS,
+        _is_int(version) and version in SNAPSHOT_SCHEMA_VERSIONS,
         f"unsupported snapshot_schema_version: {version!r}",
     )
-    required = SNAPSHOT_FIELDS if version == SNAPSHOT_SCHEMA_VERSION else SNAPSHOT_FIELDS_V1
-    missing = [name for name in required if name not in snapshot]
+    missing = [name for name in SNAPSHOT_FIELDS if name not in snapshot]
     _require(not missing, f"snapshot missing required field(s): {', '.join(missing)}")
 
     _require(
@@ -439,8 +436,7 @@ def validate_snapshot(value: object) -> dict:
 
     validate_subject_descriptor(snapshot["subject_descriptor"])
     validate_device_id(snapshot["device_id"])
-    if API_IDENTITY_FIELD in snapshot:
-        validate_api_identity(snapshot)
+    validate_api_identity(snapshot)
     validate_reference(snapshot["launch_reference"], "launch_reference")
     validate_reference(snapshot["endpoint_reference"], "endpoint_reference")
     validate_reference(snapshot["profile_reference"], "profile_reference")
@@ -487,11 +483,6 @@ def load_snapshot_for_execution(value: object) -> dict:
         f"{SNAPSHOT_SCHEMA_VERSION} — migrate the snapshot first",
     )
     return snapshot
-
-
-def load_snapshot_for_migration(value: object) -> dict:
-    """The only door a legacy document comes through — the reproduction gate and AP-12b."""
-    return validate_snapshot(value)
 
 
 def snapshot_subject_id(snapshot: dict) -> str:

@@ -15,18 +15,17 @@ from Gepetto.E3.gate.identity import (
     IdValidationError,
     derive_served_model_name,
     normalize_slug,
+    sha256_id,
 )
 from Gepetto.E3.gate.subjects import (
     API_IDENTITY_FIELD,
     LAUNCH_DESCRIPTOR_FIELDS,
-    LEGACY_SNAPSHOT_SCHEMA_VERSIONS,
     SNAPSHOT_FIELDS,
-    SNAPSHOT_FIELDS_V1,
     SNAPSHOT_SCHEMA_VERSION,
+    SNAPSHOT_SCHEMA_VERSIONS,
     SubjectValidationError,
     derived_api_identity,
     load_snapshot_for_execution,
-    load_snapshot_for_migration,
     snapshot_subject_id,
     validate_snapshot,
 )
@@ -214,11 +213,24 @@ class TestApiIdentityStaysOutsideEveryHash:
     def test_it_is_not_a_subject_id_axis(self):
         assert API_IDENTITY_FIELD not in SUBJECT_DESCRIPTOR_FIELDS
 
-    def test_a_snapshot_with_and_without_the_field_share_one_subject_id(self):
-        with_field = build_snapshot()
-        without = {k: v for k, v in with_field.items() if k != API_IDENTITY_FIELD}
-        without["snapshot_schema_version"] = LEGACY_SNAPSHOT_SCHEMA_VERSIONS[0]
-        assert snapshot_subject_id(without) == snapshot_subject_id(with_field)
+    def test_the_subject_id_is_the_seven_axes_and_nothing_else(self):
+        # Computed independently of the snapshot reader, so no validation rule can hide a leak.
+        snapshot = build_snapshot()
+        descriptor = snapshot["subject_descriptor"]
+        assert snapshot_subject_id(snapshot) == sha256_id(
+            {
+                "model_revision": descriptor["model_revision"],
+                "artifact_quant": descriptor["quantization_build"],
+                "runtime_image_digest": descriptor["runtime_image_digest"],
+                "execution_mode": descriptor["execution_mode"],
+                "parser_backend": {
+                    "parser": descriptor["expected_parser"],
+                    "backend": descriptor["expected_backend"],
+                },
+                "startup_profile_hash": snapshot["startup_profile_hash"],
+                "device_id": snapshot["device_id"],
+            }
+        )
 
 
 class TestTheDerivedFieldValidator:
@@ -283,7 +295,6 @@ class TestSchemaVersionGuard:
 
     def test_api_identity_is_required_at_v2(self):
         assert API_IDENTITY_FIELD in SNAPSHOT_FIELDS
-        assert API_IDENTITY_FIELD not in SNAPSHOT_FIELDS_V1
         broken = {k: v for k, v in build_snapshot().items() if k != API_IDENTITY_FIELD}
         with pytest.raises(SubjectValidationError, match=API_IDENTITY_FIELD):
             validate_snapshot(broken)
@@ -299,39 +310,39 @@ class TestSchemaVersionGuard:
         with pytest.raises(SubjectValidationError, match=field):
             validate_snapshot(build_snapshot(**{field: bad}))
 
-    def test_the_v1_window_is_open_only_until_ap_12b_migrates_the_files(self):
-        # Pinned so closing the window is a deliberate edit, not a silent drift.
-        assert LEGACY_SNAPSHOT_SCHEMA_VERSIONS == (1,)
-        legacy = {k: v for k, v in build_snapshot().items() if k != API_IDENTITY_FIELD}
-        legacy["snapshot_schema_version"] = 1
-        assert validate_snapshot(legacy) is not None
+    def test_the_v1_window_is_closed(self):
+        # AP-12b migrated every file, so an unmigrated document is now unreadable, not merely
+        # unrunnable. Widening this tuple again is what the next migration window would do.
+        assert SNAPSHOT_SCHEMA_VERSIONS == (SNAPSHOT_SCHEMA_VERSION,)
 
 
-class TestExecutionAndMigrationAreSeparateDoors:
-    """Legacy readability must not mean legacy executability — a v1 document can be reproduced
-    and migrated, but never addressed at a live runtime."""
+class TestTheLegacyDoorIsGone:
+    """v1 was readable-but-not-runnable for exactly one AP; now it is neither."""
 
     def legacy(self):
         snapshot = {k: v for k, v in build_snapshot().items() if k != API_IDENTITY_FIELD}
-        snapshot["snapshot_schema_version"] = LEGACY_SNAPSHOT_SCHEMA_VERSIONS[0]
+        snapshot["snapshot_schema_version"] = 1
         return snapshot
 
-    def test_migration_accepts_a_legacy_snapshot(self):
-        assert load_snapshot_for_migration(self.legacy()) is not None
+    @pytest.mark.parametrize("door", [validate_snapshot, load_snapshot_for_execution])
+    def test_both_doors_refuse_a_v1_snapshot(self, door):
+        with pytest.raises(SubjectValidationError, match="unsupported snapshot_schema_version"):
+            door(self.legacy())
 
-    def test_execution_refuses_a_legacy_snapshot(self):
-        with pytest.raises(SubjectValidationError, match="cannot be executed"):
-            load_snapshot_for_execution(self.legacy())
+    def test_there_is_no_migration_door_left_to_call(self):
+        import Gepetto.E3.gate.subjects as subjects
+
+        assert not hasattr(subjects, "load_snapshot_for_migration")
+        assert not hasattr(subjects, "LEGACY_SNAPSHOT_SCHEMA_VERSIONS")
 
     def test_execution_accepts_the_current_schema(self):
         assert load_snapshot_for_execution(build_snapshot()) is not None
 
-    def test_both_doors_still_enforce_the_full_contract(self):
-        for door in (load_snapshot_for_execution, load_snapshot_for_migration):
-            with pytest.raises(SubjectValidationError, match="never qualification_eligible"):
-                door(build_snapshot(qualification_eligible=True))
+    def test_the_execution_door_still_enforces_the_full_contract(self):
+        with pytest.raises(SubjectValidationError, match="never qualification_eligible"):
+            load_snapshot_for_execution(build_snapshot(qualification_eligible=True))
 
-    def test_the_driver_refuses_a_legacy_snapshot(self, tmp_path):
+    def test_the_driver_refuses_a_legacy_snapshot_and_prepares_a_current_one(self, tmp_path):
         from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
         from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
         from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
@@ -341,19 +352,20 @@ class TestExecutionAndMigrationAreSeparateDoors:
         root = ensure_layout(tmp_path / "evidence")
         lifecycle = ManualPrpLifecycle(root, ManualRuntimeEvidence("vllm", "op", LocalDeviceState()))
         driver = GateDriver(root=root, lifecycle=lifecycle, clock=lambda: "2026-07-20T09:00:00Z")
-        with pytest.raises(SubjectValidationError, match="cannot be executed"):
+        # v1 now dies at the outer shape gate, before the execution-only check is reached.
+        with pytest.raises(SubjectValidationError, match="unsupported snapshot_schema_version"):
             driver.prepare(self.legacy())
+        assert driver.prepare(build_snapshot()).run_event_id
 
-    def test_every_committed_snapshot_is_currently_unrunnable(self):
-        # The whole point of the window: nothing runs until AP-12b materializes the names.
+    def test_every_committed_snapshot_is_runnable_again(self):
+        # The window's purpose, discharged: AP-12b materialized the names, so the machine runs.
         for path in SNAPSHOT_DIR.glob("*.json"):
             committed = json.loads(path.read_text(encoding="utf-8"))
-            assert load_snapshot_for_migration(committed) is not None
-            with pytest.raises(SubjectValidationError, match="cannot be executed"):
-                load_snapshot_for_execution(committed)
+            assert load_snapshot_for_execution(committed) is not None
 
 
-# §8.3 — every committed subject_id as it stands before AP-12b touches a single file.
+# §8.3 — the subject_ids as they stood BEFORE AP-12b wrote a single byte. Pinned pre-migration,
+# so the committed files still matching them is the proof that api_identity moved no hash.
 COMMITTED_SUBJECT_IDS = {
     "h1-qwen332b-trtllm-toolparser-qwen3.json": "480c9ee21ea394bcf96b8a9a64f7447b7c5a899cf54cdcd673d3f6ea7f0ab851",
     "p1-qwen3next80b-sglang.json": "b1c979ae51c1d2a286fcaa43924a9ce06c8f8c08e79da9ddd76f7ce49a1d2837",
