@@ -29,6 +29,7 @@ PLANNED = {
     "p3b-gemma431b-vllm-ctxcap.json",
     "p5-qwen-vllm.json",
     "p5-nemotron-super-vllm.json",
+    "p5-nemotron-vendor.json",
     "p5-scout-vllm.json",
     "p5-mistral-vllm.json",
     "p5-phi-vllm.json",
@@ -36,6 +37,61 @@ PLANNED = {
 }
 
 URL_FIELDS = ("readiness_url", "probe_url")
+
+NEMOTRON_VENDOR = "p5-nemotron-vendor.json"
+NEMOTRON_PLUGIN = "/app/super_v3_reasoning_parser.py"
+
+
+def nemotron_vendor_launch_descriptor():
+    """The vendor Spark recipe as a launch descriptor.
+
+    Descriptors are not stored in snapshots, only their hash — so without this literal the
+    recipe behind `startup_profile_hash` is unrecoverable from the repo.
+    """
+    return {
+        "runtime_image_tag": "vllm/vllm-openai:cu130-nightly",
+        "runtime_image_digest": (
+            "sha256:3dbe092ec5b2cef63b6104d33fa75d6ce53a7870962529ada69f78bbbc38e776"
+        ),
+        "launch_params": {
+            "served_model_name": "nemotron-3-super",
+            "host": "0.0.0.0",
+            "port": 8001,
+            "async_scheduling": True,
+            "dtype": "auto",
+            "kv_cache_dtype": "fp8",
+            "tensor_parallel_size": 1,
+            "pipeline_parallel_size": 1,
+            "data_parallel_size": 1,
+            "trust_remote_code": True,
+            "gpu_memory_utilization": 0.90,
+            "max_model_len": 262144,
+            "max_num_seqs": 1,
+            "enable_chunked_prefill": True,
+            "moe_backend": "marlin",
+            "mamba_ssm_cache_dtype": "float32",
+            "quantization": "fp4",
+            "reasoning_parser_plugin": NEMOTRON_PLUGIN,
+            "reasoning_parser": "super_v3",
+            "enable_auto_tool_choice": True,
+            "tool_call_parser": "qwen3_coder",
+        },
+        "environment_names": [
+            "HF_TOKEN",
+            "VLLM_ALLOW_LONG_MAX_MODEL_LEN",
+            "VLLM_FLASHINFER_ALLREDUCE_BACKEND",
+            "VLLM_NVFP4_GEMM_BACKEND",
+            "VLLM_USE_FLASHINFER_MOE_FP4",
+        ],
+        "mounts": [NEMOTRON_PLUGIN, "/root/.cache/huggingface"],
+        "model_path": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+        "model_revision": "0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+        "parser": "qwen3_coder",
+        "backend": "marlin",
+        "context_cap": 262144,
+        "endpoint_reference": "endpoint:127.0.0.1:8001",
+        "device_id": "spark-509a",
+    }
 
 
 def snapshot_files():
@@ -172,6 +228,56 @@ class TestIdentity:
         cap = p3b["evidence_provenance"]["parameters"]["context_cap"]
         assert cap["value"] == 32768
         assert cap["source"] == "operator_ruling"
+
+    def test_nemotron_vendor_hash_is_reproducible_from_the_vendor_recipe(self, snapshots):
+        stored = snapshots[NEMOTRON_VENDOR]["startup_profile_hash"]
+        assert startup_profile_hash(nemotron_vendor_launch_descriptor()) == stored
+
+    def test_nemotron_vendor_is_a_distinct_subject_from_the_in_house_recipe(self, snapshots):
+        vendor = snapshots[NEMOTRON_VENDOR]
+        in_house = snapshots["p5-nemotron-super-vllm.json"]
+        # Same checkpoint, different launch mechanism — the image and backend must carry it.
+        assert (
+            vendor["subject_descriptor"]["model_revision"]
+            == in_house["subject_descriptor"]["model_revision"]
+        )
+        assert vendor["subject_descriptor"]["runtime_image_tag"].startswith("vllm/vllm-openai:")
+        assert vendor["subject_descriptor"]["expected_backend"] == "marlin"
+        assert snapshot_subject_id(vendor) != snapshot_subject_id(in_house)
+
+    def test_nemotron_vendor_registers_the_reasoning_parser_as_a_plugin(self, snapshots):
+        parameters = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["parameters"]
+        assert parameters["reasoning_parser"]["value"] == "super_v3"
+        assert parameters["reasoning_parser_plugin"]["value"] == NEMOTRON_PLUGIN
+        # expected_parser is single-valued and holds the tool parser the FC probe confirms.
+        assert snapshots[NEMOTRON_VENDOR]["subject_descriptor"]["expected_parser"] == "qwen3_coder"
+
+    def test_nemotron_vendor_records_all_four_guidance_channels(self, snapshots):
+        harvest = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["guidance_harvest"]
+        assert set(harvest) == {"model_card", "vendor_playbook", "container_docs", "known_issues"}
+        for channel, record in harvest.items():
+            assert record["status"] in ("FOUND", "ABSENT_VERIFIED"), channel
+            assert record["reference"].strip(), channel
+
+    def test_nemotron_vendor_holds_out_speculative_decoding(self, snapshots):
+        unset = {
+            entry["name"]: entry["reason"]
+            for entry in snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["deliberately_unset"]
+        }
+        assert "speculative_config" in unset
+        # kv_budget is absent by construction, not by oversight: vLLM has no fraction flag.
+        assert "kv_budget" in unset
+
+    def test_nemotron_vendor_carries_the_contested_vendor_utilization(self, snapshots):
+        # Pins the open ruling: if 0.85 is later enforced, this fails loudly instead of drifting.
+        vendor = snapshots[NEMOTRON_VENDOR]
+        assert vendor["evidence_provenance"]["parameters"]["gpu_memory_utilization"]["value"] == 0.90
+        assert vendor["readiness_budget"] == 1500
+        assert vendor["sampling_regime_defaults"] == {
+            "temperature": 1.0,
+            "top_p": 0.95,
+            "probe_version": "PROBE-2-v2",
+        }
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
     def test_stored_startup_profile_hash_is_reproducible(self, path):

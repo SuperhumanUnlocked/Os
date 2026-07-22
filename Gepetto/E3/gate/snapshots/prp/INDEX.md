@@ -18,6 +18,7 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 | `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd42` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
+| `p5-nemotron-vendor.json` | `dad013ba2b726422` | `ee3875f85ef85691` | P-5-NEMOTRON-VENDOR | PLANNED-W2 |
 | `p5-scout-vllm.json` | `e09f1bda5c883d8b` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
 | `p5-mistral-vllm.json` | `e69ac8c168081e5a` | `766f16da8ffe9364` | P-5-MISTRAL | PLANNED-W2 |
 | `p5-phi-vllm.json` | `80bff0b839f09447` | `ef6975b349f95973` | P-5-PHI | PLANNED-W2 |
@@ -39,6 +40,7 @@ Full hashes:
 | `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04d01c21f836398ebea7636298f89ff568ba81e8aca60af53e` | `54d857cfea70c6effe1374a2776f6189b4c40c02a0e33c982895028dfd02792b` |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd4224739037e3869e4f38c17d6ac6db4b2bd43264580fa8b1fa` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324e17ca5f5e10fff766cd13d4de2220fc86d4ccdf5a59b89c5` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
+| `p5-nemotron-vendor.json` | `dad013ba2b7264228647ecc46442327dc20fdb3c15d099953d3523b14e5ca860` | `ee3875f85ef85691fbe94e23fba0f7f9cdfaff2b10a11b686b161e70a7d7f6a8` |
 | `p5-scout-vllm.json` | `e09f1bda5c883d8be791fba6da873f7183c73da92289765dd8a1106cc8a01560` | `bcebe1c46aafd445a205e7316fbf200428f01de57132dbbce0f5ace7eb67bfc1` |
 | `p5-mistral-vllm.json` | `e69ac8c168081e5a84338784910178d0dc559b48c6bc1a92edea3bcd49f72893` | `766f16da8ffe9364a54e207a6ca426e1beed94775e669c8c816afc69e1f92f2e` |
 | `p5-phi-vllm.json` | `80bff0b839f09447285fdc89d7ea1469ded0c8671ca51cda89555a65fcd4a36e` | `ef6975b349f95973fa4197a674210f2171f34b3b97fb8bf5f51f39cc71f240d3` |
@@ -66,6 +68,33 @@ Full hashes:
   flipping either is a one-field edit).
 - **P-5-NEMOTRON-SUPER:** `MIXED_PRECISION` quant is legitimate here (parser sanity, not the NVFP4
   gate); tool parser `qwen3_coder` marked AS-HYPOTHESIS (playbook pairing).
+- **P-5-NEMOTRON-VENDOR (Vendor-Validation-2, plugin-class mechanism):** same checkpoint as
+  P-5-NEMOTRON-SUPER, different launch mechanism — vendor `vllm/vllm-openai:cu130-nightly` image,
+  reasoning-parser *plugin* registration, vendor flag set. **It does not supersede
+  `p5-nemotron-super-vllm.json`**; that subject is the in-house `nvcr.io` recipe and stays as the
+  contrast arm. Four points need an operator ruling before launch:
+  1. **`gpu_memory_utilization` 0.90 breaches the `<=0.85` UMA rule** (procedures §1, and
+     `KV_BUDGET_ABSOLUTE_MAX` in `subjects.py`). The WO authorizes the vendor value as a
+     ceiling-first start; the rule is unamended. Recorded at 0.90 with the tension in its own note.
+     Because vLLM has no KV-fraction flag, `kv_budget` is listed in `deliberately_unset` rather than
+     mirrored — mirroring 0.90 would make the snapshot fail validation outright.
+  2. **`HF_HUB_OFFLINE` is not in `environment_names`.** The WO's env list is the vendor recipe
+     verbatim; procedures §1 mandates offline for all runtimes and every sibling descriptor carries
+     it. Authored per the WO. Adding it yields `startup_profile_hash`
+     `50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a` /
+     `subject_id 1c367b9833f33faa005e15bd0fd224e33f116e88114cc6bf26320ab79c72c0c8`.
+  3. **`speculative_config` (MTP) is held out** of an otherwise verbatim vendor recipe, so the
+     parser read is not confounded by the spec-decode tool_calls class. This is a deliberate
+     departure from "vendor recipe as published" — see `deliberately_unset`.
+  4. **`readiness_budget` is 1500 s**, the first real budget in this set (the other subjects carry
+     the 120 s placeholder below). Derived from the WO's "Nemotron-class >= 25 min".
+
+  Two authoring notes that need no ruling: `mounts` are recorded container-side
+  (`/root/.cache/huggingface`, `/app/super_v3_reasoning_parser.py`) exactly as every sibling
+  descriptor does, so resolving the host-side plugin path in the run WO **does not move the hash**;
+  and `expected_parser` carries the *tool* parser only (`qwen3_coder`) because the field is
+  single-valued — the `super_v3` reasoning parser and its plugin path live in
+  `evidence_provenance.parameters`.
 
 ## Still not authored — open gaps
 
