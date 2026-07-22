@@ -13,6 +13,7 @@ from Gepetto.E3.gate.evidence import ensure_layout, read_manifest, scan
 from Gepetto.E3.gate.ports.audit import AUDIT_EVENT_TYPES, AuditEventPort
 from Gepetto.E3.gate.ports.lifecycle import ManualPrpLifecyclePort
 
+from .identity_fakes import IdentityAwareClient, StubResult, served_name
 from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
@@ -31,26 +32,48 @@ class RecordingAudit:
         return [e.event_type for e in self.events]
 
 
-class FakeClient:
-    def __init__(self, ready=True, carried="content"):
-        self.ready = ready
+class FakeClient(IdentityAwareClient):
+    def __init__(self, ready=True, carried="content", served_model_name="", **kwargs):
+        # Defaults to the name this file's subject actually carries, so the happy path
+        # exercises a runtime that advertises and resolves the right id.
+        super().__init__(
+            served_model_name=served_model_name or served_name(vllm_snapshot()),
+            ready=ready,
+            **kwargs,
+        )
         self.carried = carried
         self.calls = []
 
     def poll_readiness(self, url, budget_s):
         self.calls.append(("readiness", url, budget_s))
-        return ReadinessResult(self.ready, 1.0 if self.ready else None, 1, 1.0, 200 if self.ready else None)
+        return super().poll_readiness(url, budget_s)
 
     def probe(self, url, payload):
         self.calls.append(("probe", url, payload))
+        result = super().probe(url, payload)
+        result.carried_by = self.carried
+        return result
 
-        class R:
-            carried_by = self.carried
-            finish_reason = "stop"
-            status = 200
-            latency_s = 0.5
+    def _functional(self):
+        return StubResult(status=200)
 
-        return R()
+    @property
+    def results(self):
+        return _Endless(self._functional)
+
+    @results.setter
+    def results(self, _value):
+        pass
+
+
+class _Endless:
+    """The boot probe has no script; the fake simply always answers."""
+
+    def __init__(self, factory):
+        self._factory = factory
+
+    def pop(self, _index):
+        return self._factory()
 
 
 class ExplodingLifecycle:

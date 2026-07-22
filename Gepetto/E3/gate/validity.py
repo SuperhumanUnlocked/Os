@@ -69,6 +69,15 @@ QUALIFICATION_RUN_KIND = "QUALIFICATION"
 AXIS_PARSER = "parser"
 AXIS_BACKEND = "backend"
 
+# §6.A.4 — a name no runtime can be serving. Its ACCEPTANCE is the finding, not its rejection.
+IDENTITY_CONTROL_MODEL = "gate-nonexistent-identity-control"
+# A detail field, never a new invalid_reason: adding to that enum needs an ML amendment.
+IDENTITY_CONTROL_DISABLED = "MODEL_NAME_VALIDATION_DISABLED"
+
+CONTROL_PASS = "PASS"
+CONTROL_FAIL = "FAIL"
+CONTROL_NOT_PERFORMED = "NOT_PERFORMED"
+
 
 class ValidityContractError(ValueError):
     """Evidence record is malformed in a way the gate cannot rule on."""
@@ -191,6 +200,97 @@ def evaluate_run_validity(evidence: dict) -> dict:
         "run_validity": "INVALID" if deduped else "VALID",
         "invalid_reasons": deduped,
         "observability_gaps": gaps,
+    }
+
+
+def evaluate_identity_validity(observation: dict) -> dict:
+    """§6.A. Was the intended experiment correctly addressed? A failure here is an
+    invalidity, so the functional probe is never evaluated — the subject was never asked.
+
+    An unperformed check is a recorded gap, never a silent pass: the manifest must not
+    read as if an identity the gate could not confirm had been confirmed.
+    """
+    if not isinstance(observation, dict):
+        raise ValidityContractError(f"observation must be a mapping, got {type(observation).__name__}")
+
+    expected = observation.get("expected_model_id")
+    if not isinstance(expected, str) or not expected:
+        raise ValidityContractError("identity observation requires a non-empty expected_model_id")
+
+    reasons: list[str] = []
+    gaps: list[str] = []
+    detail = ""
+
+    if observation.get("derived_model_id") != expected:
+        reasons.append("PROFILE_MISMATCH")
+
+    requested = list(observation.get("request_model_ids") or ())
+    if any(model != expected for model in requested):
+        reasons.append("PROFILE_MISMATCH")
+
+    advertised = observation.get("advertised_model_ids")
+    present: bool | None = None
+    unexpected: list[str] = []
+    if advertised is None:
+        gaps.append("identity_membership:not_performed")
+    else:
+        advertised = list(advertised)
+        present = expected in advertised
+        # Membership, not exclusivity: a runtime may advertise base-path or adapter
+        # aliases, and an alias the gate did not expect is recorded, not invalidating.
+        unexpected = [model for model in advertised if model != expected]
+        if not present:
+            reasons.append("PROFILE_MISMATCH")
+
+    resolves = observation.get("expected_model_resolves")
+    if resolves is None:
+        gaps.append("identity_resolution:not_performed")
+    elif not resolves:
+        reasons.append("PROFILE_MISMATCH")
+
+    rejected = observation.get("negative_control_rejected")
+    if rejected is None:
+        control = CONTROL_NOT_PERFORMED
+        gaps.append("identity_control:not_performed")
+    elif rejected:
+        control = CONTROL_PASS
+    else:
+        control = CONTROL_FAIL
+        reasons.append("PROFILE_MISMATCH")
+        detail = IDENTITY_CONTROL_DISABLED
+
+    deduped = sorted(set(reasons))
+    for code in deduped:
+        if code not in INVALID_REASONS:
+            raise ValidityContractError(f"unknown invalid_reason produced: {code}")
+
+    return {
+        "run_validity": "INVALID" if deduped else "VALID",
+        "invalid_reasons": deduped,
+        "identity_control_detail": detail,
+        "observability_gaps": gaps,
+        "advertised_model_ids": list(advertised or ()),
+        "expected_model_id_present": present,
+        "unexpected_model_ids": unexpected,
+        "negative_identity_control": control,
+    }
+
+
+def evaluate_response_contract(expected_model_id: str, response_model_ids) -> dict:
+    """§6.B. A wrong `response.model` is a runtime-quality measurement of a VALID run,
+    never an experiment-validity gate — the right subject answered, imperfectly."""
+    if not isinstance(expected_model_id, str) or not expected_model_id:
+        raise ValidityContractError("response contract requires a non-empty expected_model_id")
+    mismatched = [
+        model for model in (response_model_ids or ()) if model is not None and model != expected_model_id
+    ]
+    if not mismatched:
+        return {"honoured": True, "mismatched_response_models": []}
+    return {
+        "honoured": False,
+        "mismatched_response_models": mismatched,
+        "assessment_outcome": "FAIL",
+        "failure_class": "API_PROTOCOL",
     }
 
 

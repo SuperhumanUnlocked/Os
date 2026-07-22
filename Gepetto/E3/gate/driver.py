@@ -11,7 +11,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from urllib.parse import urlsplit, urlunsplit
+
 from Gepetto.E3.gate import evidence as store
+from Gepetto.E3.gate.identity import (
+    SERVED_MODEL_NAME_SOURCE_FIELDS,
+    IdValidationError,
+    derive_served_model_name,
+)
 from Gepetto.E3.gate.manifest import validate_probe_results
 from Gepetto.E3.gate.ports.audit import (
     AssessmentCompleted,
@@ -21,11 +28,20 @@ from Gepetto.E3.gate.ports.audit import (
     RuntimeStartRequested,
 )
 from Gepetto.E3.gate.ports.lifecycle import LaunchInstruction, PreparedRun
+from Gepetto.E3.gate.subjects import API_IDENTITY_FIELD
+from Gepetto.E3.gate.validity import (
+    IDENTITY_CONTROL_MODEL,
+    evaluate_identity_validity,
+    evaluate_response_contract,
+)
 
 PROBE_PAYLOAD_VERSION = "s1-boot-probe@v1"
 
+MODELS_PATH = "/v1/models"
+
+# No model key: the served_model_name rides on the snapshot and is injected at send time,
+# so no payload in this module can address a subject it was not prepared for.
 DEFAULT_PROBE_PAYLOAD = {
-    "model": "subject",
     "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
     "max_tokens": 16,
     "temperature": 0.0,
@@ -51,7 +67,6 @@ _GET_WEATHER_TOOL = {
 
 def _fc_payload(prompt: str) -> dict:
     return {
-        "model": "subject",
         "messages": [{"role": "user", "content": prompt}],
         "tools": [_GET_WEATHER_TOOL],
         "tool_choice": "auto",
@@ -76,7 +91,6 @@ _PREFILL_SENTENCE = (
 def _prefill_payload() -> dict:
     long_input = _PREFILL_SENTENCE * 600
     return {
-        "model": "subject",
         "messages": [
             {"role": "user", "content": long_input + "\n\nReply with the single word: acknowledged."}
         ],
@@ -88,7 +102,6 @@ def _prefill_payload() -> dict:
 
 def _boot_payload() -> dict:
     return {
-        "model": "subject",
         "messages": [{"role": "user", "content": "Reply with the single word: ready"}],
         "max_tokens": 16,
         "temperature": 0.0,
@@ -281,7 +294,24 @@ class GateDriver:
                     prepared, ("DEVICE_PRECONDITION",), detail="runtime never became ready"
                 )
             if launch.get("probe_url"):
+                # §6.A runs first and in full: a run that addressed the wrong subject must
+                # never reach the functional probe, or a FAIL would be attributed to a model
+                # that was never asked.
+                identity = self._verify_identity(prepared, launch)
+                self._record_identity(prepared, identity)
+                if identity["run_validity"] != "VALID":
+                    return self._finalize_invalid(
+                        prepared,
+                        identity["invalid_reasons"],
+                        gaps=identity["observability_gaps"],
+                        detail=identity["identity_control_detail"],
+                    )
                 probes.extend(self._run_probe_plan(launch))
+
+        response_contract = evaluate_response_contract(
+            launch.get("served_model_name") or "",
+            [row.get("response_model") for row in probes],
+        ) if probes and launch.get("served_model_name") else {"honoured": True}
 
         store.update_manifest(
             prepared.bundle_path,
@@ -289,6 +319,7 @@ class GateDriver:
                 **store.read_manifest(prepared.bundle_path),
                 "probe_results": validate_probe_results(probes),
                 "measured_metrics": _metrics(readiness, probes),
+                **_response_contract_fields(response_contract),
             },
         )
 
@@ -357,28 +388,81 @@ class GateDriver:
             )
         raise DriverError(f"no bundle found for run_event_id {run_event_id!r}")
 
+    def _verify_identity(self, prepared: PreparedRun, launch: dict) -> dict:
+        """§6.A observations, in order: recompute, listing, positive resolve, negative control."""
+        expected = launch.get("served_model_name") or ""
+        probe_url = launch["probe_url"]
+        models_url, source = _models_url(launch)
+
+        advertised = None
+        if models_url:
+            self.progress(f"identity: listing {models_url}")
+            advertised = self.client.advertised_models(models_url)
+
+        self.progress(f"identity: resolving {expected}")
+        resolves = _resolved(self.client.probe(probe_url, self._control_payload(expected)))
+
+        # The bogus name goes LAST of the identity steps but still before any functional
+        # request: its acceptance would mean every earlier resolution proved nothing.
+        self.progress("identity: negative control")
+        rejected = not _resolved(
+            self.client.probe(probe_url, self._control_payload(IDENTITY_CONTROL_MODEL))
+        )
+
+        verdict = evaluate_identity_validity(
+            {
+                "expected_model_id": expected,
+                "derived_model_id": _rederived(launch, prepared.subject_id),
+                "request_model_ids": [expected],
+                "advertised_model_ids": advertised,
+                "expected_model_resolves": resolves,
+                "negative_control_rejected": rejected,
+            }
+        )
+        return {**verdict, "advertised_models_source": source}
+
+    def _control_payload(self, model: str) -> dict:
+        """Smallest request that still exercises model-name resolution."""
+        return {**DEFAULT_PROBE_PAYLOAD, "model": model, "max_tokens": 1}
+
+    def _record_identity(self, prepared: PreparedRun, identity: dict) -> None:
+        store.update_manifest(
+            prepared.bundle_path,
+            {
+                **store.read_manifest(prepared.bundle_path),
+                "advertised_model_ids": identity["advertised_model_ids"],
+                "expected_model_id_present": identity["expected_model_id_present"],
+                "unexpected_model_ids": identity["unexpected_model_ids"],
+                "negative_identity_control": identity["negative_identity_control"],
+                "identity_control_detail": identity["identity_control_detail"],
+                "advertised_models_source": identity["advertised_models_source"],
+            },
+        )
+
     def _run_probe_plan(self, launch: dict) -> list[dict]:
         """FC pair when the snapshot names a known spec; otherwise the single boot probe."""
         spec = PROBE_SPECS.get(launch.get("probe_version"))
         if spec is None:
             self.progress("probe: boot")
-            return [self._probe(launch["probe_url"])]
+            return [self._probe(launch["probe_url"], launch.get("served_model_name") or "")]
         scorer = _SCORERS[spec["scorer"]]
+        model = launch.get("served_model_name") or ""
         rows = []
         for index, request in enumerate(spec["requests"], start=1):
             self.progress(f"probe {index}/{len(spec['requests'])}: {request['name']} ({request['kind']})")
-            result = self.client.probe(launch["probe_url"], request["payload"])
-            rows.append(scorer(spec["version"], request, result))
+            result = self.client.probe(launch["probe_url"], {**request["payload"], "model": model})
+            rows.append({**scorer(spec["version"], request, result), "response_model": _response_model(result)})
         return rows
 
-    def _probe(self, url: str) -> dict:
-        result = self.client.probe(url, self.probe_payload)
+    def _probe(self, url: str, model: str = "") -> dict:
+        result = self.client.probe(url, {**self.probe_payload, "model": model})
         return {
             "probe_id": PROBE_PAYLOAD_VERSION,
             "carried_by": result.carried_by,
             "finish_reason": result.finish_reason,
             "status": result.status,
             "latency_s": result.latency_s,
+            "response_model": _response_model(result),
         }
 
     def _finalize_invalid(self, prepared: PreparedRun, reasons, gaps=(), detail: str = "") -> GateOutcome:
@@ -425,15 +509,72 @@ class GateDriver:
 
 def _launch_block(snapshot: dict, prepared: PreparedRun) -> dict:
     """Readiness/probe URLs are snapshot data — the client never derives per-runtime paths."""
+    descriptor = snapshot.get("subject_descriptor", {})
     return {
         "launch_reference": prepared.instruction.launch_reference,
-        "runtime_family": snapshot.get("subject_descriptor", {}).get("runtime_family", ""),
+        "runtime_family": descriptor.get("runtime_family", ""),
         "endpoint_reference": prepared.instruction.endpoint_reference,
         "readiness_budget": prepared.instruction.readiness_budget,
         "readiness_url": snapshot.get("readiness_url", ""),
         "probe_url": snapshot.get("probe_url", ""),
+        "models_url": snapshot.get("models_url", ""),
         "probe_version": (snapshot.get("sampling_regime_defaults") or {}).get("probe_version", ""),
+        "served_model_name": (snapshot.get(API_IDENTITY_FIELD) or {}).get("served_model_name", ""),
+        # Carried so execute can re-derive the name independently instead of trusting
+        # the copy the manifest happens to hold.
+        "identity_sources": {
+            name: descriptor.get(name) for name in SERVED_MODEL_NAME_SOURCE_FIELDS
+        },
     }
+
+
+def _models_url(launch: dict) -> tuple[str, str]:
+    """Snapshot data wins; otherwise the OpenAI listing path the contract names by hand."""
+    stated = launch.get("models_url") or ""
+    if stated:
+        return stated, "snapshot"
+    probe_url = launch.get("probe_url") or ""
+    if not probe_url:
+        return "", "absent"
+    parts = urlsplit(probe_url)
+    return urlunsplit((parts.scheme, parts.netloc, MODELS_PATH, "", "")), "derived"
+
+
+def _resolved(result) -> bool:
+    """Model-name resolution only: a 4xx is the runtime refusing the NAME, which is the
+    signal; a 5xx or transport error says nothing about the name and is not a rejection."""
+    status = getattr(result, "status", None)
+    return status is not None and not (400 <= status < 500)
+
+
+def _rederived(launch: dict, subject_id: str) -> str:
+    """Recomputed from the sources the manifest carries, so a tampered name cannot pass."""
+    try:
+        return derive_served_model_name(launch.get("identity_sources") or {}, subject_id)
+    except IdValidationError:
+        return ""
+
+
+def _response_contract_fields(contract: dict) -> dict:
+    """§6.B never touches run_validity; a dishonoured response is a FAIL of a VALID run."""
+    if contract.get("honoured", True):
+        return {}
+    return {
+        "assessment_outcome": contract["assessment_outcome"],
+        "failure_class": contract["failure_class"],
+        "mismatched_response_models": contract["mismatched_response_models"],
+    }
+
+
+def _response_model(result) -> str | None:
+    """`model` lives only in the raw body; the client DTO does not surface it."""
+    body = getattr(result, "body", "") or ""
+    try:
+        payload = json.loads(body) or {}
+    except ValueError:
+        return None
+    model = payload.get("model")
+    return model if isinstance(model, str) else None
 
 
 def _metrics(readiness, probes: list[dict]) -> dict:

@@ -108,7 +108,7 @@ TRT_DUAL_IDENTITY_FIELDS = ("container_release", "trtllm_version")
 
 # Optional: per-runtime readiness/probe paths are snapshot data, so the client
 # never derives them. Absent stays legal — the driver simply skips those steps.
-SNAPSHOT_URL_FIELDS = ("readiness_url", "probe_url")
+SNAPSHOT_URL_FIELDS = ("readiness_url", "probe_url", "models_url")
 
 URL_SCHEMES = ("http", "https")
 

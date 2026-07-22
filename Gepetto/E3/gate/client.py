@@ -132,6 +132,27 @@ class GateClient:
             # A refused connection during startup is expected, not a defect.
             return None
 
+    def advertised_models(self, url: str) -> tuple[str, ...]:
+        """The ids the runtime says it serves. An unreachable or malformed listing returns
+        None so the caller records a gap rather than reading silence as an empty catalog."""
+        require_loopback(url)
+        try:
+            status, text = self.transport("GET", url, None, READINESS_REQUEST_TIMEOUT_S)
+        except Exception:
+            return None
+        if status is None or not (200 <= status < 300):
+            return None
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return None
+        entries = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            return None
+        return tuple(
+            entry["id"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+        )
+
     def probe(self, url: str, payload: dict) -> ProbeResult:
         require_loopback(url)
         body = json.dumps(payload).encode("utf-8")

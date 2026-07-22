@@ -19,6 +19,7 @@ from Gepetto.E3.gate.driver import (
 from Gepetto.E3.gate.evidence import read_manifest
 from Gepetto.E3.gate.evidence import ensure_layout
 
+from .identity_fakes import IdentityAwareClient, served_name
 from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
 
 FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
@@ -47,19 +48,15 @@ def _carried(content, reasoning):
     return "both" if c and r else "content" if c else "reasoning" if r else "neither"
 
 
-class ScriptedClient:
-    """Returns readiness-ready, then one scripted ProbeResult per probe() call in order."""
+class ScriptedClient(IdentityAwareClient):
+    """Identity phase answered from the fake; one scripted result per functional probe."""
 
-    def __init__(self, results):
-        self.results = list(results)
-        self.probe_payloads = []
-
-    def poll_readiness(self, url, budget_s):
-        return ReadinessResult(True, 1.0, 1, 1.0, 200)
-
-    def probe(self, url, payload):
-        self.probe_payloads.append(payload)
-        return self.results.pop(0)
+    def __init__(self, results, served_model_name="", **kwargs):
+        super().__init__(
+            results,
+            served_model_name=served_model_name or served_name(fc_snapshot()),
+            **kwargs,
+        )
 
 
 def device_state_file(tmp_path):
@@ -310,7 +307,7 @@ class TestScoreFcProbe:
 class TestExecuteRunsThePair:
     def test_both_requests_are_issued_in_order(self, tmp_path):
         _, manifest, client = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
-        assert len(client.probe_payloads) == 2
+        assert len(client.functional_payloads) == 2
         probes = manifest["probe_results"]
         assert [p["probe_id"] for p in probes] == ["PROBE-2-v2:fc-positive", "PROBE-2-v2:fc-negative"]
 
@@ -353,9 +350,20 @@ class TestExecuteRunsThePair:
 # --- real loopback endpoint -------------------------------------------------
 
 
-def _make_handler(positive_emits_call):
+def _make_handler(positive_emits_call, served, validates_model_name=True):
+    """A runtime that behaves like vLLM: it lists what it serves and refuses what it does not."""
+
     class Handler(BaseHTTPRequestHandler):
+        def _json(self, status, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self):
+            if self.path == "/v1/models":
+                return self._json(200, {"object": "list", "data": [{"id": served}, {"id": "base-alias"}]})
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
@@ -363,6 +371,8 @@ def _make_handler(positive_emits_call):
         def do_POST(self):
             length = int(self.headers.get("Content-Length", 0))
             payload = json.loads(self.rfile.read(length) or b"{}")
+            if validates_model_name and payload.get("model") != served:
+                return self._json(404, {"error": {"message": "The model does not exist.", "code": 404}})
             prompt = payload["messages"][0]["content"].lower()
             if "weather" in prompt:
                 if positive_emits_call:
@@ -381,11 +391,7 @@ def _make_handler(positive_emits_call):
                 message = {"content": "The capital of France is Paris.",
                            "reasoning_content": "No tool needed."}
                 finish = "stop"
-            body = json.dumps({"choices": [{"message": message, "finish_reason": finish}]}).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+            self._json(200, {"model": served, "choices": [{"message": message, "finish_reason": finish}]})
 
         def log_message(self, *args):
             pass
@@ -394,15 +400,18 @@ def _make_handler(positive_emits_call):
 
 
 class TestRealLoopbackFcPair:
-    def serve(self, positive_emits_call):
-        server = HTTPServer(("127.0.0.1", 0), _make_handler(positive_emits_call))
+    def serve(self, positive_emits_call, validates_model_name=True):
+        server = HTTPServer(
+            ("127.0.0.1", 0),
+            _make_handler(positive_emits_call, served_name(fc_snapshot()), validates_model_name),
+        )
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         return server, port
 
-    def run_against(self, tmp_path, positive_emits_call):
-        server, port = self.serve(positive_emits_call)
+    def run_against(self, tmp_path, positive_emits_call, validates_model_name=True):
+        server, port = self.serve(positive_emits_call, validates_model_name)
         try:
             root = ensure_layout(tmp_path / "evidence")
             provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
