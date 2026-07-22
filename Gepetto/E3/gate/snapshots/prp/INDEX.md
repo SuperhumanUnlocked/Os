@@ -16,6 +16,7 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 | `h1-qwen332b-trtllm-toolparser-qwen3.json` | `480c9ee21ea394bc` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
 | `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
 | `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
+| `p3c-gemma-vendor.json` | `aa8919f6468ab24f` | `0d1cdb1cecbafa90` | P-3c | PLANNED-W2 |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd42` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
 | `p5-nemotron-vendor.json` | `dad013ba2b726422` | `ee3875f85ef85691` | P-5-NEMOTRON-VENDOR | PLANNED-W2 |
@@ -38,6 +39,7 @@ Full hashes:
 | `p2-qwen3next80b-trtllm-FAILED.json` | `685806def044837ebae7010a0ea92e859368c12ba83b88d4a06dbdb6f022cd68` | `2d6a7a8456a8cab39cb3762571fb9f747359bc56c1674febb7779ada7475ac43` |
 | `p3-gemma431b-vllm-stock.json` | `da751b376af5d03d6be58771cde35f3f55c4c62def57d4455876306d62786f85` | `4437ab1acff4d25b9ae494a0ddd6e817e2073ade76e18d8c045cf6757169270b` |
 | `p3b-gemma431b-vllm-ctxcap.json` | `b798f4b410427f04d01c21f836398ebea7636298f89ff568ba81e8aca60af53e` | `54d857cfea70c6effe1374a2776f6189b4c40c02a0e33c982895028dfd02792b` |
+| `p3c-gemma-vendor.json` | `aa8919f6468ab24fecccf96afc62a91eca9c8f3e3533d16e22af8e95435f9be9` | `0d1cdb1cecbafa90736946b72f2ad81183661986286955f5060b8f278baea0de` |
 | `p5-qwen-vllm.json` | `a2d79bb806b2cd4224739037e3869e4f38c17d6ac6db4b2bd43264580fa8b1fa` | `f44a5c12befa9fd60139472936638ab2ac61ccb444d2d2721aedfdba8b55e090` |
 | `p5-nemotron-super-vllm.json` | `f6d101a9e06d7324e17ca5f5e10fff766cd13d4de2220fc86d4ccdf5a59b89c5` | `7c36cd6679212b625c781bf7e0ce621afc2c4f8a19cf5383898ce66dcb7e080a` |
 | `p5-nemotron-vendor.json` | `dad013ba2b7264228647ecc46442327dc20fdb3c15d099953d3523b14e5ca860` | `ee3875f85ef85691fbe94e23fba0f7f9cdfaff2b10a11b686b161e70a7d7f6a8` |
@@ -66,6 +68,24 @@ Full hashes:
   are labels, not variables, and were moved to `P-3b` / `profile:prp-p3b` so a distinct
   startup profile does not share p3's identifiers — **operator confirm** (neither is hashed;
   flipping either is a one-field edit).
+- **P-3c custom-container routing test (Vendor-Validation-2):** the vendor `gemma4-cu130` image is
+  the variable under test — does it route and *schedule* the Gemma-4 checkpoint where the standard
+  image could not fit P-3's ~8k prompt. Same probe as P-3 (`PROBE-3-v1`) so the instrument is held.
+  **The image is not the only thing that moved vs P-3.** P-3's own init log records its non-default
+  args as exactly `{host: 127.0.0.1, port: 8001, model, gpu_memory_utilization: 0.8}`; P-3c also
+  moves `gpu_memory_utilization` 0.80 → **0.90**, `max_num_seqs` engine-default → **1**, and `host`
+  → `0.0.0.0`. `max_num_seqs` in particular acts on the schedulability axis, so **a P-3c success is
+  not attributable to the image alone** — operator ruling requested on whether that is intended.
+  (Two other apparent deltas are effect-neutral: `--quantization modelopt` restates the
+  checkpoint-carried `modelopt_fp4` P-3 already resolved, and the explicit `262144` restates the
+  value P-3's engine inferred.) `gpu_memory_utilization` 0.90 also breaches the `<=0.85` UMA rule —
+  same open ruling as P-5-NEMOTRON-VENDOR. `HF_HUB_OFFLINE` is again absent from the WO's env list
+  (procedures §1 mandates it); adding it yields `startup_profile_hash`
+  `d2547c5bc5931e47a79393eddfee55294a70bb9cecd9f7969494e0e6dac7c03a` /
+  `subject_id 424f3104e485b2adc699f510c79f9abf0ea288ae4d60e2fccc8fb4ca3efc6e15`.
+  No out-of-vendor-spec label attaches: the card is a single serving line and the playbook runs the
+  image bare, so the operator-chosen values have no vendor value to violate — recorded explicitly as
+  `card_silent_parameters`.
 - **P-5-NEMOTRON-SUPER:** `MIXED_PRECISION` quant is legitimate here (parser sanity, not the NVFP4
   gate); tool parser `qwen3_coder` marked AS-HYPOTHESIS (playbook pairing).
 - **P-5-NEMOTRON-VENDOR (Vendor-Validation-2, plugin-class mechanism):** same checkpoint as

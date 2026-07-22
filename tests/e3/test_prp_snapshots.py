@@ -27,6 +27,7 @@ PLANNED = {
     "h1-qwen332b-trtllm-toolparser-qwen3.json",
     "p3-gemma431b-vllm-stock.json",
     "p3b-gemma431b-vllm-ctxcap.json",
+    "p3c-gemma-vendor.json",
     "p5-qwen-vllm.json",
     "p5-nemotron-super-vllm.json",
     "p5-nemotron-vendor.json",
@@ -40,6 +41,34 @@ URL_FIELDS = ("readiness_url", "probe_url")
 
 NEMOTRON_VENDOR = "p5-nemotron-vendor.json"
 NEMOTRON_PLUGIN = "/app/super_v3_reasoning_parser.py"
+GEMMA_VENDOR = "p3c-gemma-vendor.json"
+
+
+def gemma_vendor_launch_descriptor():
+    """The vendor gemma4-cu130 recipe as a launch descriptor. See the nemotron twin for why."""
+    return {
+        "runtime_image_tag": "vllm/vllm-openai:gemma4-cu130",
+        "runtime_image_digest": (
+            "sha256:0d152595cd940ea1e0890fa190a37b7a86e3f7f0f5048ac3e2e4c14529fea833"
+        ),
+        "launch_params": {
+            "host": "0.0.0.0",
+            "port": 8001,
+            "quantization": "modelopt",
+            "gpu_memory_utilization": 0.90,
+            "max_model_len": 262144,
+            "max_num_seqs": 1,
+        },
+        "environment_names": ["HF_TOKEN"],
+        "mounts": ["/root/.cache/huggingface"],
+        "model_path": "nvidia/Gemma-4-31B-IT-NVFP4",
+        "model_revision": "b5f38c021d5e9ac761943255d7fc07c65adace8e",
+        "parser": "none",
+        "backend": "vllm",
+        "context_cap": 262144,
+        "endpoint_reference": "endpoint:127.0.0.1:8001",
+        "device_id": "spark-509a",
+    }
 
 
 def nemotron_vendor_launch_descriptor():
@@ -229,6 +258,37 @@ class TestIdentity:
         assert cap["value"] == 32768
         assert cap["source"] == "operator_ruling"
 
+    def test_gemma_vendor_hash_is_reproducible_from_the_vendor_recipe(self, snapshots):
+        stored = snapshots[GEMMA_VENDOR]["startup_profile_hash"]
+        assert startup_profile_hash(gemma_vendor_launch_descriptor()) == stored
+
+    def test_gemma_vendor_holds_the_probe_and_checkpoint_of_p3(self, snapshots):
+        vendor = snapshots[GEMMA_VENDOR]
+        p3 = snapshots["p3-gemma431b-vllm-stock.json"]
+        # Same subject, same instrument — only then does the image comparison mean anything.
+        for field in ("model_repo", "model_revision", "quantization_build"):
+            assert vendor["subject_descriptor"][field] == p3["subject_descriptor"][field]
+        assert vendor["sampling_regime_defaults"]["probe_version"] == "PROBE-3-v1"
+        assert vendor["subject_descriptor"]["runtime_image_tag"] != p3["subject_descriptor"][
+            "runtime_image_tag"
+        ]
+        assert snapshot_subject_id(vendor) != snapshot_subject_id(p3)
+
+    def test_gemma_vendor_stays_a_routing_test_not_a_parser_test(self, snapshots):
+        vendor = snapshots[GEMMA_VENDOR]
+        assert vendor["subject_descriptor"]["expected_parser"] == "none"
+        # Family-level backend: the image's own choice is evidence to record, not a demand.
+        assert vendor["subject_descriptor"]["expected_backend"] == "vllm"
+        unset = {entry["name"] for entry in vendor["evidence_provenance"]["deliberately_unset"]}
+        assert {"tool_call_parser", "reasoning_parser"} <= unset
+        assert {"enable_chunked_prefill", "max_num_batched_tokens"} <= unset
+
+    def test_gemma_vendor_names_the_parameters_the_card_is_silent_on(self, snapshots):
+        record = snapshots[GEMMA_VENDOR]["evidence_provenance"]["parameters"][
+            "card_silent_parameters"
+        ]
+        assert set(record["value"]) == {"gpu_memory_utilization", "max_num_seqs", "context_cap"}
+
     def test_nemotron_vendor_hash_is_reproducible_from_the_vendor_recipe(self, snapshots):
         stored = snapshots[NEMOTRON_VENDOR]["startup_profile_hash"]
         assert startup_profile_hash(nemotron_vendor_launch_descriptor()) == stored
@@ -252,8 +312,9 @@ class TestIdentity:
         # expected_parser is single-valued and holds the tool parser the FC probe confirms.
         assert snapshots[NEMOTRON_VENDOR]["subject_descriptor"]["expected_parser"] == "qwen3_coder"
 
-    def test_nemotron_vendor_records_all_four_guidance_channels(self, snapshots):
-        harvest = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["guidance_harvest"]
+    @pytest.mark.parametrize("name", [NEMOTRON_VENDOR, GEMMA_VENDOR])
+    def test_vendor_subjects_record_all_four_guidance_channels(self, snapshots, name):
+        harvest = snapshots[name]["evidence_provenance"]["guidance_harvest"]
         assert set(harvest) == {"model_card", "vendor_playbook", "container_docs", "known_issues"}
         for channel, record in harvest.items():
             assert record["status"] in ("FOUND", "ABSENT_VERIFIED"), channel
