@@ -95,12 +95,15 @@ Full hashes:
      `gpu_memory_utilization` carries the same number as a plain parameter.
   2. **`HF_HUB_OFFLINE` is in `environment_names`**, restoring the procedures §1 common frame that
      every sibling descriptor already followed.
-  3. **`max_num_seqs` 4 → 1 is the one labelled divergence** (`evidence_provenance.out_of_vendor_spec`,
-     concept §3.39): single-user, batch width 1 by construction.
-  4. **`speculative_config` (MTP) is not a divergence.** The card's "vLLM on DGX Spark" block — this
-     subject's recipe — does not set it; the playbook's Step 5 does. The two vendor sources disagree
-     and the card governs, so the omission is recorded as a note, not a label. **If the playbook is
-     taken as co-equal, this needs a second label** — one array entry, no hash effect.
+  3. **Two labelled divergences** in `evidence_provenance.out_of_vendor_spec` (concept §3.39):
+     `max_num_seqs` 4 → 1 (single-user, batch width 1 by construction), and `speculative_config`
+     MTP → unset.
+  4. **The MTP label follows the operator ruling that card and playbook are co-equal Spark sources**
+     (2026-07-21). The playbook's Step 5 *is* a Spark run and sets
+     `{"method":"mtp","num_speculative_tokens":3,"moe_backend":"triton"}`; the card's DGX-Spark block
+     omits it. Under co-equality the omission is a divergence from one of two sources, not a
+     source-selection question, so it is labelled rather than noted. `deliberately_unset` still lists
+     the parameter but defers to the label as the authoritative record.
   5. **`readiness_budget` is 1500 s**, the first real budget in this set (the other subjects carry
      the 120 s placeholder below). Derived from the WO's "Nemotron-class >= 25 min".
 

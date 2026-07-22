@@ -6,7 +6,7 @@
     "deliberately_unset": [
       {
         "name": "speculative_config",
-        "reason": "not requested; ABSENT from the card's 'vLLM on DGX Spark' block, which is this subject's recipe (workspace/transfer/toplist-doc-scan.md \u00a7B6). The playbook's Step 5 does add MTP spec-decode (workspace/Spark Playbooks/nvidia/nemotron/README.md) \u2014 the two vendor sources disagree and the card governs here, so this is not counted as a divergence"
+        "reason": "not requested; a labelled divergence from the playbook under the co-equal-sources ruling \u2014 out_of_vendor_spec carries the authoritative record"
       },
       {
         "name": "swap_space",
@@ -46,6 +46,17 @@
         "reason": "single-user (batch width 1 by construction)",
         "vendor_source": "workspace/transfer/toplist-doc-scan.md \u00a7B6",
         "vendor_value": 4
+      },
+      {
+        "chosen_value": null,
+        "parameter": "speculative_config",
+        "reason": "MTP held out \u2014 spec-decode is orthogonal to the plugin-class mechanism under test and adds FC-interference risk (#16377 class); card-omission taken as the conservative baseline.",
+        "vendor_source": "workspace/Spark Playbooks/nvidia/nemotron/README.md Step 5; workspace/transfer/toplist-doc-scan.md \u00a7B6 omits it (sources disagree)",
+        "vendor_value": {
+          "method": "mtp",
+          "moe_backend": "triton",
+          "num_speculative_tokens": 3
+        }
       }
     ],
     "parameters": {

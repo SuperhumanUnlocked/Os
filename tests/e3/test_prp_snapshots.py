@@ -346,13 +346,31 @@ class TestIdentity:
         assert "speculative_config" in unset
         assert "kv_budget" not in unset
 
-    def test_nemotron_vendor_labels_its_one_divergence(self, snapshots):
+    def test_nemotron_vendor_labels_both_divergences(self, snapshots):
         labels = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]["out_of_vendor_spec"]
-        assert len(labels) == 1
-        label = labels[0]
-        assert label["parameter"] == "max_num_seqs"
-        assert (label["vendor_value"], label["chosen_value"]) == (4, 1)
-        assert label["reason"].strip() and label["vendor_source"].strip()
+        assert len(labels) == 2
+        by_parameter = {label["parameter"]: label for label in labels}
+
+        seqs = by_parameter["max_num_seqs"]
+        assert (seqs["vendor_value"], seqs["chosen_value"]) == (4, 1)
+
+        # Card and playbook are co-equal Spark sources, so dropping the playbook's MTP is a
+        # divergence to label, not a source-selection question to note.
+        mtp = by_parameter["speculative_config"]
+        assert mtp["chosen_value"] is None
+        assert mtp["vendor_value"] == {
+            "method": "mtp",
+            "num_speculative_tokens": 3,
+            "moe_backend": "triton",
+        }
+        for label in labels:
+            assert label["reason"].strip() and label["vendor_source"].strip()
+
+    def test_nemotron_vendor_keeps_one_authoritative_mtp_record(self, snapshots):
+        provenance = snapshots[NEMOTRON_VENDOR]["evidence_provenance"]
+        unset = {entry["name"]: entry["reason"] for entry in provenance["deliberately_unset"]}
+        assert "speculative_config" in unset
+        assert "out_of_vendor_spec" in unset["speculative_config"]
 
     def test_nemotron_vendor_carries_the_vendor_utilization_under_freeze_watch(self, snapshots):
         # The 0.90 is legal only as a vendor-harvested value, and only while it is watched.
