@@ -135,6 +135,11 @@ def _require_mapping(value: object, label: str) -> dict:
     return value  # type: ignore[return-value]
 
 
+def _is_int(value: object) -> bool:
+    """bool subclasses int, so `True == 1` would satisfy every int contract in this file."""
+    return type(value) is int
+
+
 def validate_device_id(value: object) -> str:
     _require(isinstance(value, str) and bool(value), "device_id must be a non-empty string")
     _require(
@@ -204,7 +209,7 @@ def validate_context_cap(value: object) -> object:
     if value == CONTEXT_CAP_MODEL_DEFAULT:
         return value
     _require(
-        isinstance(value, int) and not isinstance(value, bool) and value > 0,
+        _is_int(value) and value > 0,
         f"context_cap must be a positive int or {CONTEXT_CAP_MODEL_DEFAULT!r}, got {value!r}",
     )
     return value
@@ -412,9 +417,7 @@ def validate_snapshot(value: object) -> dict:
     snapshot = _require_mapping(value, "snapshot")
     version = snapshot.get("snapshot_schema_version")
     _require(
-        isinstance(version, int)
-        and not isinstance(version, bool)  # True == 1 would read as the legacy version
-        and version in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS,
+        _is_int(version) and version in SUPPORTED_SNAPSHOT_SCHEMA_VERSIONS,
         f"unsupported snapshot_schema_version: {version!r}",
     )
     required = SNAPSHOT_FIELDS if version == SNAPSHOT_SCHEMA_VERSION else SNAPSHOT_FIELDS_V1
@@ -467,11 +470,28 @@ def validate_snapshot(value: object) -> dict:
 
     readiness = snapshot["readiness_budget"]
     _require(
-        isinstance(readiness, int) and not isinstance(readiness, bool) and readiness > 0,
+        _is_int(readiness) and readiness > 0,
         f"readiness_budget must be a positive int (seconds), got {readiness!r}",
     )
     _require_mapping(snapshot["sampling_regime_defaults"], "sampling_regime_defaults")
     return snapshot
+
+
+def load_snapshot_for_execution(value: object) -> dict:
+    """Readable is not runnable: only a current-schema snapshot may address a live runtime."""
+    snapshot = validate_snapshot(value)
+    version = snapshot["snapshot_schema_version"]
+    _require(
+        version == SNAPSHOT_SCHEMA_VERSION,
+        f"snapshot_schema_version {version!r} cannot be executed; a run requires version "
+        f"{SNAPSHOT_SCHEMA_VERSION} — migrate the snapshot first",
+    )
+    return snapshot
+
+
+def load_snapshot_for_migration(value: object) -> dict:
+    """The only door a legacy document comes through — the reproduction gate and AP-12b."""
+    return validate_snapshot(value)
 
 
 def snapshot_subject_id(snapshot: dict) -> str:

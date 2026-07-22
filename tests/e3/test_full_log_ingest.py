@@ -22,6 +22,8 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     IngestError,
 )
 
+from .snapshot_builders import as_migrated, rederive
+
 FULL_LOGS = Path(__file__).parent / "fixtures" / "prp_full_logs"
 H1_LOG = FULL_LOGS / "runtime-init-trtllm-20260720T153332-h1.log"
 H1_DEVICE = FULL_LOGS / "device-state-20260720T153332-h1.json"
@@ -32,12 +34,13 @@ H1_SNAPSHOT = SNAPSHOTS / "h1-qwen332b-trtllm-toolparser-qwen3.json"
 P3_SNAPSHOT = SNAPSHOTS / "p3-gemma431b-vllm-stock.json"
 
 
+# The committed files are still v1; the execution door only runs the migrated form.
 def load_snapshot():
-    return json.loads(H1_SNAPSHOT.read_text(encoding="utf-8"))
+    return as_migrated(json.loads(H1_SNAPSHOT.read_text(encoding="utf-8")))
 
 
 def load_p3_snapshot():
-    return json.loads(P3_SNAPSHOT.read_text(encoding="utf-8"))
+    return as_migrated(json.loads(P3_SNAPSHOT.read_text(encoding="utf-8")))
 
 
 class TestFullLogParses:
@@ -229,6 +232,7 @@ class TestCliInvalidPrintsReasonsAndGaps:
         # A snapshot whose expected backend cannot match, forcing a populated INVALID.
         snap = copy.deepcopy(load_snapshot())
         snap["subject_descriptor"]["expected_backend"] = "cuda_graph"
+        rederive(snap)
         snap_path = tmp_path / "snapshot.json"
         snap_path.write_text(json.dumps(snap), encoding="utf-8")
 
@@ -367,6 +371,7 @@ class TestDenseNoParserSubjectAttaches:
         # The concession is expectation-relative, not a blanket relaxation.
         snapshot = load_p3_snapshot()
         snapshot["subject_descriptor"]["expected_backend"] = "marlin"
+        rederive(snapshot)
         root = store.ensure_layout(tmp_path / "evidence")
         provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())
         lifecycle = ManualPrpLifecycle(root, provider)

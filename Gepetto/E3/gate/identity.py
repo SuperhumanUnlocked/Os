@@ -20,7 +20,7 @@ _HEX_ID_RE = re.compile(r"\A[0-9a-f]+\Z")
 
 SERVED_MODEL_NAME_RULE = "gate-served-model-name@v1"
 SERVED_MODEL_NAME_SOURCE_FIELDS = ("model_repo", "quantization_build", "runtime_family")
-SERVED_MODEL_NAME_SLUG_MAX = 48
+READABLE_SLUG_MAX = 48
 SERVED_MODEL_NAME_MAX = 80
 SUBJECT_ID_PREFIX_WIDTH = 12
 
@@ -117,9 +117,37 @@ def subject_id(descriptor: dict) -> str:
 
 
 def normalize_slug(raw: str) -> str:
-    """Lowercase, one dash per run of non-alphanumerics, capped — and a fixed point on itself."""
-    slug = _SLUG_SEPARATOR_RE.sub("-", raw.lower()).strip("-")
-    return slug[:SERVED_MODEL_NAME_SLUG_MAX].strip("-")
+    """Lowercase, one dash per run of non-alphanumerics — and a fixed point on itself."""
+    return _SLUG_SEPARATOR_RE.sub("-", str(raw).lower()).strip("-")
+
+
+def _trim_to_budget(slug: str, budget: int) -> str:
+    """Cut at a dash where one is reachable, so a truncated repo reads as whole words."""
+    if budget <= 0:
+        return ""
+    if len(slug) <= budget:
+        return slug
+    cut = slug[:budget]
+    if slug[budget] != "-" and "-" in cut:
+        cut = cut[: cut.rindex("-")]
+    return cut.strip("-")
+
+
+def _readable_slug(subject_descriptor: dict) -> str:
+    """Quant and family carry the §4 legibility purpose, so only the repo absorbs the cap."""
+    quant_slug = normalize_slug(subject_descriptor["quantization_build"])
+    family_slug = normalize_slug(subject_descriptor["runtime_family"])
+    repo_slug = normalize_slug(str(subject_descriptor["model_repo"]).rsplit("/", 1)[-1])
+
+    # Exact equality only: a repo tail of "nvfp4" under quant "nvfp4" is one assertion said
+    # twice, but under quant "mixed-precision" the two say different things and both stay.
+    head, _, tail = repo_slug.rpartition("-")
+    if head and tail == quant_slug:
+        repo_slug = head
+
+    budget = READABLE_SLUG_MAX - len(quant_slug) - len(family_slug) - 2
+    parts = (_trim_to_budget(repo_slug, budget), quant_slug, family_slug)
+    return "-".join(part for part in parts if part)
 
 
 def _reject_prefix_collision(subject_id: str, prefix: str, catalog: Iterable[str]) -> None:
@@ -159,12 +187,7 @@ def derive_served_model_name(
     prefix = subject_id[:SUBJECT_ID_PREFIX_WIDTH]
     _reject_prefix_collision(subject_id, prefix, catalog)
 
-    repo_basename = str(subject_descriptor["model_repo"]).rsplit("/", 1)[-1]
-    slug = normalize_slug(
-        f"{repo_basename}-{subject_descriptor['quantization_build']}"
-        f"-{subject_descriptor['runtime_family']}"
-    )
-    name = f"gate-{slug}-{prefix}"
+    name = f"gate-{_readable_slug(subject_descriptor)}-{prefix}"
     if not _SERVED_MODEL_NAME_RE.fullmatch(name):
         raise IdValidationError(
             f"derived served_model_name violates the name contract: {name!r}"

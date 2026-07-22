@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.gate.identity import (
+    READABLE_SLUG_MAX,
     SERVED_MODEL_NAME_MAX,
     SERVED_MODEL_NAME_RULE,
-    SERVED_MODEL_NAME_SLUG_MAX,
     SERVED_MODEL_NAME_SOURCE_FIELDS,
     SUBJECT_DESCRIPTOR_FIELDS,
     SUBJECT_ID_PREFIX_WIDTH,
@@ -25,6 +25,8 @@ from Gepetto.E3.gate.subjects import (
     SNAPSHOT_SCHEMA_VERSION,
     SubjectValidationError,
     derived_api_identity,
+    load_snapshot_for_execution,
+    load_snapshot_for_migration,
     snapshot_subject_id,
     validate_snapshot,
 )
@@ -39,7 +41,7 @@ DESCRIPTOR = {
     "runtime_family": "vllm",
 }
 SUBJECT_ID = "9912405253c2f9ce6b1ccc7b0e8eaac70d9d7fe8cf09c05f1628ae47fc61e174"
-DERIVED = "gate-qwen3-next-80b-a3b-instruct-nvfp4-nvfp4-vllm-9912405253c2"
+DERIVED = "gate-qwen3-next-80b-a3b-instruct-nvfp4-vllm-9912405253c2"
 
 
 class TestDerivationIsDeterministic:
@@ -80,11 +82,67 @@ class TestDerivationIsDeterministic:
         once = normalize_slug(raw)
         assert normalize_slug(once) == once
 
-    def test_the_slug_cap_never_leaves_a_dangling_separator(self):
-        # Truncation lands mid-separator here; a trailing dash would put "--" in the name.
-        long_repo = {**DESCRIPTOR, "model_repo": "a" * 41}
-        assert normalize_slug("a" * 41 + "-NVFP4-vllm") == "a" * 41 + "-nvfp4"
-        assert "--" not in derive_served_model_name(long_repo, SUBJECT_ID)
+    def test_normalize_no_longer_caps_on_its_own(self):
+        # The cap is a name-assembly concern; normalize is pure shape.
+        assert normalize_slug("a" * 200) == "a" * 200
+
+
+class TestQuantAndFamilySurviveTheCap:
+    """§4 puts quant and runtime_family in the name for operator legibility; only the repo,
+    which the hash suffix already disambiguates, may be spent on the budget."""
+
+    NEMOTRON = {
+        "model_repo": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+        "quantization_build": "MIXED_PRECISION",
+        "runtime_family": "vllm",
+    }
+    MISTRAL = {
+        "model_repo": "RedHatAI/Mistral-Small-3.2-24B-Instruct-2506-NVFP4",
+        "quantization_build": "NVFP4",
+        "runtime_family": "vllm",
+    }
+
+    @pytest.mark.parametrize("descriptor", [NEMOTRON, MISTRAL, DESCRIPTOR])
+    def test_the_name_always_ends_in_quant_then_family_then_suffix(self, descriptor):
+        name = derive_served_model_name(descriptor, SUBJECT_ID)
+        quant = normalize_slug(descriptor["quantization_build"])
+        family = normalize_slug(descriptor["runtime_family"])
+        assert name.endswith(f"-{quant}-{family}-{SUBJECT_ID[:SUBJECT_ID_PREFIX_WIDTH]}")
+
+    def test_the_repo_absorbs_the_budget_the_other_components_never_do(self):
+        assert derive_served_model_name(self.NEMOTRON, SUBJECT_ID) == (
+            "gate-nvidia-nemotron-3-super-mixed-precision-vllm-9912405253c2"
+        )
+
+    def test_a_truncated_repo_is_cut_at_a_word_boundary(self):
+        name = derive_served_model_name(self.NEMOTRON, SUBJECT_ID)
+        assert "-3-super-" in name and "120" not in name
+
+    def test_the_cut_falls_back_to_a_hard_cut_when_no_boundary_is_reachable(self):
+        single_token = {**DESCRIPTOR, "model_repo": "z" * 60}
+        assert derive_served_model_name(single_token, SUBJECT_ID).startswith(f"gate-{'z' * 37}-")
+
+    def test_an_exactly_repeated_quant_is_said_once(self):
+        assert "nvfp4-nvfp4" not in derive_served_model_name(self.MISTRAL, SUBJECT_ID)
+        assert derive_served_model_name(self.MISTRAL, SUBJECT_ID) == (
+            "gate-mistral-small-3-2-24b-instruct-2506-nvfp4-vllm-9912405253c2"
+        )
+
+    def test_a_differing_repo_tail_and_quant_are_two_assertions_and_both_stay(self):
+        # nemotron's repo says NVFP4 while the build is MIXED_PRECISION — not the same claim.
+        short = {**self.NEMOTRON, "model_repo": "nvidia/Nemotron-NVFP4"}
+        assert derive_served_model_name(short, SUBJECT_ID) == (
+            "gate-nemotron-nvfp4-mixed-precision-vllm-9912405253c2"
+        )
+
+    def test_dedup_is_exact_equality_not_a_substring_search(self):
+        # "nvfp4a" merely contains the quant; it is a different token and must survive.
+        near = {**DESCRIPTOR, "model_repo": "nvidia/Model-NVFP4A"}
+        assert derive_served_model_name(near, SUBJECT_ID).startswith("gate-model-nvfp4a-nvfp4-vllm-")
+
+    def test_a_repo_that_is_only_the_quant_is_not_dedup_ed_into_nothing(self):
+        only = {**DESCRIPTOR, "model_repo": "nvidia/NVFP4"}
+        assert derive_served_model_name(only, SUBJECT_ID) == "gate-nvfp4-nvfp4-vllm-9912405253c2"
 
 
 class TestTheNameContractIsEnforced:
@@ -99,10 +157,16 @@ class TestTheNameContractIsEnforced:
         with pytest.raises(IdValidationError, match="violates the name contract"):
             derive_served_model_name(empty, SUBJECT_ID)
 
-    def test_the_slug_is_capped_so_the_name_can_never_reach_the_overall_cap(self):
+    def test_an_unbounded_repo_is_capped_at_the_readable_budget(self):
         longest = derive_served_model_name({**DESCRIPTOR, "model_repo": "z" * 300}, SUBJECT_ID)
-        assert len(longest) == len("gate-") + SERVED_MODEL_NAME_SLUG_MAX + 1 + SUBJECT_ID_PREFIX_WIDTH
+        assert longest == f"gate-{'z' * 37}-nvfp4-vllm-{SUBJECT_ID[:SUBJECT_ID_PREFIX_WIDTH]}"
+        assert len(longest) - len("gate--") - SUBJECT_ID_PREFIX_WIDTH == READABLE_SLUG_MAX
         assert len(longest) <= SERVED_MODEL_NAME_MAX
+
+    def test_an_absurd_quant_string_trips_the_overall_cap_rather_than_silently_truncating(self):
+        # Only the repo absorbs the budget, so quant/family can now reach the 80-char guard.
+        with pytest.raises(IdValidationError, match="over the 80 cap"):
+            derive_served_model_name({**DESCRIPTOR, "quantization_build": "q" * 70}, SUBJECT_ID)
 
     @pytest.mark.parametrize("bad", ["", "not-hex", "A" * 64, SUBJECT_ID[:63], None])
     def test_a_subject_id_that_is_not_a_full_hex_id_is_refused(self, bad):
@@ -192,6 +256,26 @@ class TestTheDerivedFieldValidator:
         with pytest.raises(SubjectValidationError, match="missing required field"):
             validate_snapshot(broken)
 
+    @pytest.mark.parametrize(
+        "mutate",
+        [
+            lambda s: s["subject_descriptor"].update({"quantization_build": "FP8"}),
+            lambda s: s["subject_descriptor"].update({"model_repo": "nvidia/Other-Model"}),
+            lambda s: s["subject_descriptor"].update({"runtime_family": "sglang"}),
+            lambda s: s["subject_descriptor"].update({"expected_backend": "EMULATION"}),
+            lambda s: s.update({"device_id": "spark-other"}),
+            lambda s: s.update({"startup_profile_hash": "0" * 64}),
+        ],
+    )
+    def test_a_moved_axis_without_a_rederive_is_always_rejected(self, mutate):
+        # The guard cannot rot into decoration: every source of the name is watched, and the
+        # test helper's rederive() is the only sanctioned way to move one.
+        candidate = build_snapshot()
+        mutate(candidate)
+        with pytest.raises(SubjectValidationError, match="does not reproduce"):
+            validate_snapshot(candidate)
+        assert validate_snapshot(rederive(candidate)) is not None
+
 
 class TestSchemaVersionGuard:
     def test_the_current_version_is_two(self):
@@ -204,10 +288,16 @@ class TestSchemaVersionGuard:
         with pytest.raises(SubjectValidationError, match=API_IDENTITY_FIELD):
             validate_snapshot(broken)
 
-    @pytest.mark.parametrize("version", [0, 3, 99, "2", None, True])
+    @pytest.mark.parametrize("version", [0, 3, 99, "2", None, True, False, 2.0])
     def test_an_unsupported_version_is_refused_rather_than_read_as_the_current_one(self, version):
         with pytest.raises(SubjectValidationError, match="unsupported snapshot_schema_version"):
             validate_snapshot(build_snapshot(snapshot_schema_version=version))
+
+    @pytest.mark.parametrize("field", ["readiness_budget", "context_cap"])
+    @pytest.mark.parametrize("bad", [True, False])
+    def test_a_bool_never_satisfies_an_int_contract(self, field, bad):
+        with pytest.raises(SubjectValidationError, match=field):
+            validate_snapshot(build_snapshot(**{field: bad}))
 
     def test_the_v1_window_is_open_only_until_ap_12b_migrates_the_files(self):
         # Pinned so closing the window is a deliberate edit, not a silent drift.
@@ -215,6 +305,52 @@ class TestSchemaVersionGuard:
         legacy = {k: v for k, v in build_snapshot().items() if k != API_IDENTITY_FIELD}
         legacy["snapshot_schema_version"] = 1
         assert validate_snapshot(legacy) is not None
+
+
+class TestExecutionAndMigrationAreSeparateDoors:
+    """Legacy readability must not mean legacy executability — a v1 document can be reproduced
+    and migrated, but never addressed at a live runtime."""
+
+    def legacy(self):
+        snapshot = {k: v for k, v in build_snapshot().items() if k != API_IDENTITY_FIELD}
+        snapshot["snapshot_schema_version"] = LEGACY_SNAPSHOT_SCHEMA_VERSIONS[0]
+        return snapshot
+
+    def test_migration_accepts_a_legacy_snapshot(self):
+        assert load_snapshot_for_migration(self.legacy()) is not None
+
+    def test_execution_refuses_a_legacy_snapshot(self):
+        with pytest.raises(SubjectValidationError, match="cannot be executed"):
+            load_snapshot_for_execution(self.legacy())
+
+    def test_execution_accepts_the_current_schema(self):
+        assert load_snapshot_for_execution(build_snapshot()) is not None
+
+    def test_both_doors_still_enforce_the_full_contract(self):
+        for door in (load_snapshot_for_execution, load_snapshot_for_migration):
+            with pytest.raises(SubjectValidationError, match="never qualification_eligible"):
+                door(build_snapshot(qualification_eligible=True))
+
+    def test_the_driver_refuses_a_legacy_snapshot(self, tmp_path):
+        from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
+        from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+        from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+        from Gepetto.E3.gate.driver import GateDriver
+        from Gepetto.E3.gate.evidence import ensure_layout
+
+        root = ensure_layout(tmp_path / "evidence")
+        lifecycle = ManualPrpLifecycle(root, ManualRuntimeEvidence("vllm", "op", LocalDeviceState()))
+        driver = GateDriver(root=root, lifecycle=lifecycle, clock=lambda: "2026-07-20T09:00:00Z")
+        with pytest.raises(SubjectValidationError, match="cannot be executed"):
+            driver.prepare(self.legacy())
+
+    def test_every_committed_snapshot_is_currently_unrunnable(self):
+        # The whole point of the window: nothing runs until AP-12b materializes the names.
+        for path in SNAPSHOT_DIR.glob("*.json"):
+            committed = json.loads(path.read_text(encoding="utf-8"))
+            assert load_snapshot_for_migration(committed) is not None
+            with pytest.raises(SubjectValidationError, match="cannot be executed"):
+                load_snapshot_for_execution(committed)
 
 
 # §8.3 — every committed subject_id as it stands before AP-12b touches a single file.
@@ -266,6 +402,27 @@ class TestReproductionGate:
         committed = self.snapshot(name)
         migrated = {**committed, API_IDENTITY_FIELD: derived_api_identity(committed)}
         assert migrated["startup_profile_hash"] == committed["startup_profile_hash"]
+
+    def test_no_two_committed_subjects_share_a_full_subject_id(self):
+        # Stronger than the prefix check: two snapshots identical on all seven axes would
+        # collide outright, and model_repo — not an axis — could not tell them apart.
+        assert len(set(COMMITTED_SUBJECT_IDS.values())) == len(COMMITTED_SUBJECT_IDS)
+
+    def test_no_two_committed_subjects_are_distinguished_only_by_model_repo(self):
+        """ACUTE if this fails: model_revision is repo-unqualified, so two different models
+        sharing a revision string and every other axis would be one subject to the gate."""
+        by_id = {}
+        for name in sorted(COMMITTED_SUBJECT_IDS):
+            snapshot = self.snapshot(name)
+            by_id.setdefault(snapshot_subject_id(snapshot), []).append(
+                (name, snapshot["subject_descriptor"]["model_repo"])
+            )
+        collisions = {
+            key: entries
+            for key, entries in by_id.items()
+            if len({repo for _, repo in entries}) > 1
+        }
+        assert not collisions, f"repo-only distinction is live, not theoretical: {collisions}"
 
     def test_no_two_committed_subjects_share_a_twelve_hex_prefix(self):
         prefixes = [value[:SUBJECT_ID_PREFIX_WIDTH] for value in COMMITTED_SUBJECT_IDS.values()]

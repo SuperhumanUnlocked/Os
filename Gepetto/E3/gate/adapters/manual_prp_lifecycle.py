@@ -22,7 +22,7 @@ from Gepetto.E3.gate.ports.runtime_evidence import (
     EvidenceExpectation,
     kernel_backend_expected,
 )
-from Gepetto.E3.gate.subjects import snapshot_subject_id, validate_snapshot
+from Gepetto.E3.gate.subjects import load_snapshot_for_execution, snapshot_subject_id
 from Gepetto.E3.gate.validity import evaluate_run_validity
 
 RUN_KIND_PRP = "PRP"
@@ -45,7 +45,7 @@ class ManualPrpLifecycle:
         self._clock = clock or _utc_now
 
     def prepare(self, snapshot: dict) -> PreparedRun:
-        validate_snapshot(snapshot)
+        load_snapshot_for_execution(snapshot)
         if snapshot["qualification_eligible"] is not False:
             raise LifecycleError("S1 lifecycle accepts PRP subjects only")
 
