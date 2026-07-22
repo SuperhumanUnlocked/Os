@@ -80,7 +80,7 @@ api_identity:
 7. Validity gate enforces §6.A + §6.B; negative control wired into the probe sequence.
 8. Re-run H1 + P-3 (+ the two vendor subjects); H1 fc=PASS MUST stay PASS (a change means the rename altered behaviour, which it must not).
 
-**Supersede, never overwrite (evidence integrity):** the original p5-nemotron-vendor run (raw evidence, `fc=FAIL`) is preserved unchanged. A **reclassification record** is added alongside:
+**Supersede, never overwrite (evidence integrity) — MECHANISM PENDING, see AP-14 (2026-07-22):** the original p5-nemotron-vendor run (raw evidence, `fc=FAIL`) is preserved unchanged. A **reclassification record** is added alongside. **IMPLEMENTATION GAP found live:** the evidence store (`evidence.py`) has NO reclassify/annotate path — `_guard_mutable()` raises `EvidenceImmutableError` on any write under `completed/`/`aborted/`. So the "never overwrite" half is enforced but the "supersede" half is unbuilt; a hand-edit would be unhashed material in an immutable bundle. Adding the sibling reclassification record (addressed by run_event_id, hashed like any artifact) is **AP-14**, scheduled before the W8 campaign. Until AP-14, run 019f8a17 stays as recorded (VALID/fc=FAIL) with this gap documented; the clean run 019f8b04 is the operative result. The reclassification shape intended:
 ```
 original:      fc = FAIL
 superseding:   run_validity = INVALID · invalid_reason = PROFILE_MISMATCH · fc = NOT_EVALUATED
