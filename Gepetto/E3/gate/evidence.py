@@ -23,6 +23,8 @@ STATE_ABORTED = "aborted"
 
 BUNDLE_STATES = (STATE_WORKING, STATE_COMPLETED, STATE_ABORTED)
 RECLASSIFICATION_DIR = "reclassifications"
+# Rule-replacement records (subject-identity cutover), distinct from run reinterpretation.
+IDENTITY_MIGRATION_DIR = "identity_migrations"
 
 LAYOUT_DIRS = (
     STATE_WORKING,
@@ -31,6 +33,7 @@ LAYOUT_DIRS = (
     "indexes",
     "outbox",
     RECLASSIFICATION_DIR,
+    IDENTITY_MIGRATION_DIR,
 )
 
 MANIFEST_NAME = "manifest.json"

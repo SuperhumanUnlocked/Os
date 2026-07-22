@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from Gepetto.E3.gate import evidence as store
+from Gepetto.E3.gate import identity_migration
 from Gepetto.E3.gate.adapters.file_audit_outbox import FileAuditOutbox
 from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
@@ -171,15 +172,40 @@ def _status(args, driver_factory, root, out) -> int:
     if not rows:
         print("no runs found", file=out)
         return _result(out, "EMPTY", "-")
-    print(f"{'RUN_EVENT_ID':<38} {'STATE':<10} {'SUBJECT':<18} VERDICT", file=out)
+    # Additive identity overlay: absent record => no column, output identical to before.
+    imap = identity_migration.load_identity_map(root)
+    for warning in imap.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr)
+    annotate = imap.has_records
+    header = f"{'RUN_EVENT_ID':<38} {'STATE':<10} {'SUBJECT':<18} VERDICT"
+    print(f"{header}{'  IDENTITY' if annotate else ''}", file=out)
     for row in rows:
-        subject = Path(row.bundle_path).parts[-3][:16]
-        print(
-            f"{row.run_event_id:<38} {row.classification:<10} {subject:<18} "
-            f"{_verdict(root, row.bundle_path, row.run_event_id)}",
-            file=out,
+        subject_full = Path(row.bundle_path).parts[-3]
+        line = (
+            f"{row.run_event_id:<38} {row.classification:<10} {subject_full[:16]:<18} "
+            f"{_verdict(root, row.bundle_path, row.run_event_id)}"
         )
+        if annotate:
+            line = f"{line}  {_identity_annotation(imap, subject_full)}"
+        print(line, file=out)
     return _result(out, "LISTED", "-")
+
+
+def _identity_annotation(imap, subject_id: str) -> str:
+    """The identity status of the bundle's own (path) subject_id — never re-keys the row."""
+    try:
+        overlay = identity_migration.resolve_identity(imap, subject_id)
+    except identity_migration.IdentitySupersessionCycle as exc:
+        return f"CYCLE ({exc})"
+    status = overlay["identity_status"]
+    current = overlay.get("current_subject_id")
+    if status == identity_migration.IDENTITY_SUPERSEDED:
+        return f"SUPERSEDED -> {current[:12]}"
+    if status == identity_migration.IDENTITY_TARGET_MISSING:
+        superseded_by = overlay.get("superseded_by")
+        tail = f" -> {superseded_by[:12]}?" if superseded_by else ""
+        return f"SUPERSESSION_TARGET_MISSING{tail}"
+    return status
 
 
 def _verdict(root, bundle_path: str, run_event_id: str) -> str:
