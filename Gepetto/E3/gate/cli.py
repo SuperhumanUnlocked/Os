@@ -176,23 +176,30 @@ def _status(args, driver_factory, root, out) -> int:
         subject = Path(row.bundle_path).parts[-3][:16]
         print(
             f"{row.run_event_id:<38} {row.classification:<10} {subject:<18} "
-            f"{_verdict(row.bundle_path)}",
+            f"{_verdict(root, row.bundle_path, row.run_event_id)}",
             file=out,
         )
     return _result(out, "LISTED", "-")
 
 
-def _verdict(bundle_path: str) -> str:
-    """Scan classification is the bundle's shape; the verdict is what the run decided."""
+def _verdict(root, bundle_path: str, run_event_id: str) -> str:
+    """Scan classification is the bundle's shape; the verdict is what the run means now —
+    a reclassification if one was recorded, with the superseded reading kept visible."""
     try:
-        manifest = store.read_manifest(bundle_path)
+        overlay = store.effective_verdict(root, bundle_path, run_event_id)
     except (OSError, ValueError):
         return "unreadable"
-    validity = manifest.get("run_validity") or manifest.get("run_state", "")
-    reasons = manifest.get("invalid_reasons") or []
-    fc = (manifest.get("measured_metrics") or {}).get("fc_verdict")
+    rendered = _render_verdict(overlay["effective"])
+    if not overlay["superseded"]:
+        return rendered
+    return f"{rendered} (SUPERSEDES {_render_verdict(overlay['recorded'])})"
+
+
+def _render_verdict(verdict: dict) -> str:
+    reasons = verdict.get("invalid_reasons") or []
+    fc = verdict.get("fc")
     suffix = f" [{','.join(reasons)}]" if reasons else (f" fc={fc}" if fc else "")
-    return f"{validity}{suffix}"
+    return f"{verdict.get('run_validity', '')}{suffix}"
 
 
 def _render(outcome, out) -> None:

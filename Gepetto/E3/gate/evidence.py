@@ -22,11 +22,30 @@ STATE_COMPLETED = "completed"
 STATE_ABORTED = "aborted"
 
 BUNDLE_STATES = (STATE_WORKING, STATE_COMPLETED, STATE_ABORTED)
-LAYOUT_DIRS = (STATE_WORKING, STATE_COMPLETED, STATE_ABORTED, "indexes", "outbox")
+RECLASSIFICATION_DIR = "reclassifications"
+
+LAYOUT_DIRS = (
+    STATE_WORKING,
+    STATE_COMPLETED,
+    STATE_ABORTED,
+    "indexes",
+    "outbox",
+    RECLASSIFICATION_DIR,
+)
 
 MANIFEST_NAME = "manifest.json"
 HASH_INDEX_NAME = "hash_index.json"
 RAW_DIR_NAME = "raw"
+RECLASSIFICATION_INDEX_NAME = "hash_index.json"
+
+RECLASSIFICATION_FIELDS = (
+    "target_run_event_id",
+    "superseding",
+    "reason",
+    "superseded_by_run_event_id",
+    "recorded_at",
+    "recorded_by",
+)
 
 # Staging must share a volume with its target for os.replace to be atomic, so
 # every temp name is a sibling of the file it will become.
@@ -185,6 +204,103 @@ def update_manifest(bundle: Path, manifest: dict) -> Path:
     target = bundle / MANIFEST_NAME
     _atomic_write_json(target, manifest)
     return target
+
+
+class ReclassificationError(ValueError):
+    """Reclassification record is malformed or contradicts an existing one."""
+
+
+def reclassification_path(root: Path, run_event_id: str) -> Path:
+    """A sibling of the bundle trees, never under one: _guard_mutable is path-based, so a
+    record inside completed/ could not be written at all. Keyed by run_event_id because
+    subject_id and campaign_id are derived values that a re-identification can move."""
+    validate_run_event_id(run_event_id)
+    return Path(root) / RECLASSIFICATION_DIR / f"{run_event_id}.json"
+
+
+def write_reclassification(root: Path, record: dict) -> Path:
+    """Supersede, never overwrite: the target bundle is not touched, and re-recording the
+    same run replaces only its own record, which is hashed like any other artifact."""
+    if not isinstance(record, dict):
+        raise ReclassificationError(f"record must be a mapping, got {type(record).__name__}")
+    missing = [name for name in RECLASSIFICATION_FIELDS if name not in record]
+    if missing:
+        raise ReclassificationError(
+            f"reclassification missing required field(s): {', '.join(missing)}"
+        )
+    for name in ("subject_id", "campaign_id"):
+        if name in record:
+            raise ReclassificationError(
+                f"reclassification must address the run by run_event_id alone; "
+                f"{name} is derived from the live bundle and would go stale"
+            )
+    target = reclassification_path(root, record["target_run_event_id"])
+    superseded_by = record["superseded_by_run_event_id"]
+    if superseded_by is not None:
+        validate_run_event_id(superseded_by)
+        if superseded_by == record["target_run_event_id"]:
+            raise ReclassificationError("a run cannot supersede itself")
+    if not isinstance(record["superseding"], dict) or not record["superseding"]:
+        raise ReclassificationError("superseding must be a non-empty mapping")
+    if not str(record.get("reason") or "").strip():
+        raise ReclassificationError("a reclassification requires a non-empty reason")
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(target, record)
+    write_reclassification_index(root)
+    return target
+
+
+def write_reclassification_index(root: Path) -> Path:
+    """Same convention as a bundle's hash index — one hashing path in this module, not two."""
+    directory = Path(root) / RECLASSIFICATION_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    entries = {
+        item.name: _sha256_file(item)
+        for item in sorted(directory.iterdir())
+        if item.is_file() and item.name != RECLASSIFICATION_INDEX_NAME
+        and not item.name.endswith(TEMP_SUFFIX)
+    }
+    target = directory / RECLASSIFICATION_INDEX_NAME
+    _atomic_write_json(target, {"algorithm": "sha256", "files": entries})
+    return target
+
+
+def read_reclassification(root: Path, run_event_id: str) -> dict | None:
+    path = reclassification_path(root, run_event_id)
+    if not path.is_file():
+        return None
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def effective_verdict(root: Path, bundle: Path, run_event_id: str) -> dict:
+    """What the run means now: the reclassification if one exists, else what the bundle
+    recorded. The raw verdict is always carried alongside, never replaced."""
+    manifest = read_manifest(bundle)
+    recorded = {
+        "run_validity": manifest.get("run_validity") or manifest.get("run_state", ""),
+        "invalid_reasons": list(manifest.get("invalid_reasons") or ()),
+        "fc": (manifest.get("measured_metrics") or {}).get("fc_verdict"),
+    }
+    record = read_reclassification(root, run_event_id)
+    if record is None:
+        return {"superseded": False, "recorded": recorded, "effective": recorded}
+    superseding = dict(record["superseding"])
+    reason = superseding.pop("invalid_reason", None)
+    effective = {
+        "run_validity": superseding.pop("run_validity", recorded["run_validity"]),
+        "invalid_reasons": [reason] if reason else recorded["invalid_reasons"],
+        "fc": superseding.pop("fc", recorded["fc"]),
+        **superseding,
+    }
+    return {
+        "superseded": True,
+        "recorded": recorded,
+        "effective": effective,
+        "superseded_by_run_event_id": record["superseded_by_run_event_id"],
+        "reason": record["reason"],
+    }
 
 
 def _move_bundle(root: Path, bundle: Path, target_state: str) -> Path:
