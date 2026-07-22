@@ -179,3 +179,9 @@ Gepetto/EC/Tools/OpenAITunnelclient/
 
 # Temporary BL-052 operator spreadsheet (delete file + this line at BL-052 close)
 workspace/Spark_LLM_Runtime_Overview.ods
+
+# BL-052A-S1 transfer scratch: scp landing zone (w2/), full external captures (fixtures-new/,
+# fixture-pack.tgz), and AP-2b analysis artifacts. Raw logs never enter git (concept 3.4); the
+# versioned/hashed copies live in the evidence root + committed docs. Decide final disposition of
+# any load-bearing docs here (toplist-doc-scan.md, PROVENANCE.md) at BL-052 close, then delete this line.
+workspace/transfer/
