@@ -14,8 +14,8 @@ from pathlib import Path
 
 from Gepetto.E3.llmac.identity import validate_id, validate_run_event_id
 
-EVIDENCE_ROOT_ENV_KEY = "GEPETTO_GATE_EVIDENCE_ROOT"
-EVIDENCE_ROOT_CONFIG_PATH = "paths.gate_evidence_root"
+EVIDENCE_ROOT_ENV_KEY = "GEPETTO_LLMAC_EVIDENCE_ROOT"
+EVIDENCE_ROOT_CONFIG_PATH = "paths.llmac_evidence_root"
 
 STATE_WORKING = "working"
 STATE_COMPLETED = "completed"
@@ -74,7 +74,7 @@ def _resolve_from_config(config: dict | None) -> str | None:
     if not config:
         return None
     section = config.get("paths") or {}
-    value = section.get("gate_evidence_root")
+    value = section.get("llmac_evidence_root")
     if isinstance(value, str) and value.strip():
         return value
     return None

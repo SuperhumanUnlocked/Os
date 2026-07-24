@@ -17,8 +17,8 @@ from Gepetto.E3.llmac.adapters.file_audit_outbox import FileAuditOutbox
 from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.llmac.client import GateClient
-from Gepetto.E3.llmac.driver import GateDriver
+from Gepetto.E3.llmac.client import LlmacClient
+from Gepetto.E3.llmac.driver import LlmacDriver
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -51,10 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_driver(root: Path, runtime_family: str = "vllm") -> GateDriver:
+def build_driver(root: Path, runtime_family: str = "vllm") -> LlmacDriver:
     provider = ManualRuntimeEvidence(runtime_family, "operator capture", LocalDeviceState())
     lifecycle = ManualPrpLifecycle(root, provider)
-    return GateDriver(root=root, lifecycle=lifecycle, client=GateClient(), audit=FileAuditOutbox(root))
+    return LlmacDriver(root=root, lifecycle=lifecycle, client=LlmacClient(), audit=FileAuditOutbox(root))
 
 
 def resolve_root(config=None, env=None) -> Path:

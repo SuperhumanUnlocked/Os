@@ -10,7 +10,7 @@ from Gepetto.E3.llmac.client import (
     CARRIED_BY_NEITHER,
     CARRIED_BY_REASONING,
     ClientContractError,
-    GateClient,
+    LlmacClient,
     carried_by,
     require_loopback,
 )
@@ -38,7 +38,7 @@ def client_with(responses, clock=None):
             raise result
         return result
 
-    return GateClient(transport=transport, clock=clock, sleeper=clock.sleep), clock, calls
+    return LlmacClient(transport=transport, clock=clock, sleeper=clock.sleep), clock, calls
 
 
 class TestLoopbackGuard:
@@ -232,7 +232,7 @@ class TestLoopbackIntegration:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            client = GateClient()
+            client = LlmacClient()
             readiness = client.poll_readiness(f"http://127.0.0.1:{port}/health", 10)
             assert readiness.ready is True
             assert readiness.polls == 1

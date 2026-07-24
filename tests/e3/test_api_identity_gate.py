@@ -13,7 +13,7 @@ from Gepetto.E3.llmac import driver as driver_module
 from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.llmac.driver import GateDriver
+from Gepetto.E3.llmac.driver import LlmacDriver
 from Gepetto.E3.llmac.evidence import ensure_layout, read_manifest
 from Gepetto.E3.llmac.validity import (
     IDENTITY_CONTROL_DISABLED,
@@ -140,7 +140,7 @@ class TestResponseContractIsSection6B:
 def run_gate(tmp_path, client, snapshot=None):
     root = ensure_layout(tmp_path / "evidence")
     lifecycle = ManualPrpLifecycle(root, ManualRuntimeEvidence("vllm", "op", LocalDeviceState()))
-    driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "2026-07-20T09:00:00Z")
+    driver = LlmacDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "2026-07-20T09:00:00Z")
     prepared = driver.prepare(snapshot or fc_snapshot())
     driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
     outcome = driver.execute(prepared.run_event_id)

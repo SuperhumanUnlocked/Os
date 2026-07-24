@@ -40,7 +40,7 @@ def h2_fields(**overrides):
         "judged_results": {},
         "evidence_refs": ["evidence:run-1"],
         "harness_commit": "d036a277",
-        "assessment_code_version": "e3-gate@0.1",
+        "assessment_code_version": "e3-llmac@0.2",
         "qualification_id": None,
     }
     base.update(overrides)

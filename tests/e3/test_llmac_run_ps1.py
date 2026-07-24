@@ -1,7 +1,7 @@
-"""Drives tools/gate-run.ps1 through pwsh with shimmed CLI + scp (no real network).
+"""Drives tools/llmac-run.ps1 through pwsh with shimmed CLI + scp (no real network).
 
 The script wraps ONLY the official CLI; these tests verify arg handling and the
-hard-stop-on-any-failing-step contract without invoking the real gate.
+hard-stop-on-any-failing-step contract without invoking the real LLMAC.
 """
 
 import os
@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-SCRIPT = REPO / "tools" / "gate-run.ps1"
+SCRIPT = REPO / "tools" / "llmac-run.ps1"
 PWSH = shutil.which("pwsh")
 
 # SKIP-CONDITION: whole module skips when pwsh is not on PATH (the script needs it).
@@ -22,7 +22,7 @@ UUID = "019f8888-aaaa-7bbb-8ccc-ddddeeeeffff"
 
 CLI_SHIM = r"""
 $sub = $args[0]
-if ($env:GATE_FAIL_STEP -eq $sub) { Write-Output "boom in $sub"; exit 7 }
+if ($env:LLMAC_FAIL_STEP -eq $sub) { Write-Output "boom in $sub"; exit 7 }
 switch ($sub) {
   'prepare-prp' {
     Write-Output 'run_event_id   %UUID%'
@@ -42,7 +42,7 @@ switch ($sub) {
 SCP_SHIM = r"""
 param($Src, $Dest)
 Add-Content -Path (Join-Path $Dest 'scp-calls.txt') -Value $Src
-if ($env:GATE_FAIL_STEP -eq 'scp') { [Console]::Error.WriteLine('scp: connection refused'); exit 1 }
+if ($env:LLMAC_FAIL_STEP -eq 'scp') { [Console]::Error.WriteLine('scp: connection refused'); exit 1 }
 $pattern = ($Src -split ':', 2)[1]
 $name = (Split-Path $pattern -Leaf) -replace '\*', 'trtllm'
 New-Item -ItemType File -Path (Join-Path $Dest $name) -Force | Out-Null
@@ -66,18 +66,18 @@ def run(argv, tmp_path, fail_step="", use_default_remote=False):
     transfer.mkdir(exist_ok=True)
     env = {
         **os.environ,
-        "GATE_CLI": str(cli_cmd),
-        "GATE_SCP": str(scp_cmd),
-        "GATE_TRANSFER_DIR": str(transfer),
-        "GATE_FAIL_STEP": fail_step,
+        "LLMAC_CLI": str(cli_cmd),
+        "LLMAC_SCP": str(scp_cmd),
+        "LLMAC_TRANSFER_DIR": str(transfer),
+        "LLMAC_FAIL_STEP": fail_step,
     }
     if not use_default_remote:
-        env["GATE_REMOTE_HOST"] = "fake-host"
-        env["GATE_REMOTE_DIR"] = "~/gate-capture/w2"
+        env["LLMAC_REMOTE_HOST"] = "fake-host"
+        env["LLMAC_REMOTE_DIR"] = "~/gate-capture/w2"
     else:
         # Exercise the script's built-in defaults.
-        env.pop("GATE_REMOTE_HOST", None)
-        env.pop("GATE_REMOTE_DIR", None)
+        env.pop("LLMAC_REMOTE_HOST", None)
+        env.pop("LLMAC_REMOTE_DIR", None)
     proc = subprocess.run(
         [PWSH, "-NoProfile", "-File", str(SCRIPT), *argv],
         capture_output=True, text=True, env=env, cwd=str(tmp_path),

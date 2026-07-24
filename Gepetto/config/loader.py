@@ -52,15 +52,15 @@ ENV_OVERRIDES = {
     "GEPETTO_CADDY_PORT":      ("services.caddy.port",    int),
     "GEPETTO_SPARK_ENDPOINT":  ("spark.endpoint",         str),
     "GEPETTO_UI_ROOT":         ("paths.ui_root",          str),
-    "GEPETTO_GATE_EVIDENCE_ROOT": ("paths.gate_evidence_root", str),
+    "GEPETTO_LLMAC_EVIDENCE_ROOT": ("paths.llmac_evidence_root", str),
 }
 
 # ENV overrides that must be absolute paths (fail-fast if relative)
-ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT", "GEPETTO_GATE_EVIDENCE_ROOT"}
+ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT", "GEPETTO_LLMAC_EVIDENCE_ROOT"}
 
 # ENV overrides where an empty value means "not set" rather than "set to empty".
 # Opt-in per key: the loader's default remains apply-if-not-None.
-ENV_EMPTY_AS_UNSET = {"GEPETTO_GATE_EVIDENCE_ROOT"}
+ENV_EMPTY_AS_UNSET = {"GEPETTO_LLMAC_EVIDENCE_ROOT"}
 
 # Keys whose values should be redacted in print_resolved_config()
 REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")

@@ -82,7 +82,7 @@ def _no_progress(_message: str) -> None:
 
 
 @dataclass
-class GateClient:
+class LlmacClient:
     transport: object = _default_transport
     clock: object = time.monotonic
     sleeper: object = time.sleep

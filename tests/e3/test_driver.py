@@ -8,7 +8,7 @@ from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import ReadinessResult
-from Gepetto.E3.llmac.driver import DriverError, GateDriver, GateOutcome
+from Gepetto.E3.llmac.driver import DriverError, LlmacDriver, LlmacOutcome
 from Gepetto.E3.llmac.evidence import ensure_layout, read_manifest, scan
 from Gepetto.E3.llmac.ports.audit import AUDIT_EVENT_TYPES, AuditEventPort
 from Gepetto.E3.llmac.ports.lifecycle import ManualPrpLifecyclePort
@@ -110,7 +110,7 @@ def make_driver(tmp_path, client=None, audit=None):
     root = ensure_layout(tmp_path / "evidence")
     provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
     lifecycle = ManualPrpLifecycle(root, provider)
-    driver = GateDriver(
+    driver = LlmacDriver(
         root=root,
         lifecycle=lifecycle,
         client=client,
@@ -196,7 +196,7 @@ class TestInvalidPath:
 
     def test_invalid_is_a_typed_result_not_an_exception(self, tmp_path):
         _, outcome = self.run_invalid(tmp_path)
-        assert isinstance(outcome, GateOutcome)
+        assert isinstance(outcome, LlmacOutcome)
         assert outcome.state == "INVALID"
         assert "BACKEND_SUBSTITUTION" in outcome.invalid_reasons
 
@@ -231,7 +231,7 @@ class TestInvalidPath:
 class TestDefectVsContractOutcome:
     def test_an_adapter_defect_raises(self, tmp_path):
         root = ensure_layout(tmp_path / "evidence")
-        driver = GateDriver(root=root, lifecycle=ExplodingLifecycle())
+        driver = LlmacDriver(root=root, lifecycle=ExplodingLifecycle())
         with pytest.raises(RuntimeError, match="adapter defect"):
             driver.prepare(vllm_snapshot())
 

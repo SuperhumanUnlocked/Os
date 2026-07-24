@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-  Operator helper for the E3 gate. Wraps ONLY the official CLI
-  (python -m Gepetto.E3.llmac); it never touches the gate internals.
+  Operator helper for the E3 LLMAC. Wraps ONLY the official CLI
+  (python -m Gepetto.E3.llmac); it never touches the CLI internals.
 
 .DESCRIPTION
   Two subcommands:
 
-    gate-run.ps1 new <snapshot-path>
+    llmac-run.ps1 new <snapshot-path>
       Runs prepare-prp and prints the run_event_id (UUID) + launch
       instruction prominently, so the operator can start the runtime.
 
-    gate-run.ps1 ingest <uuid> <wrapper-id>
+    llmac-run.ps1 ingest <uuid> <wrapper-id>
       scp's the two evidence files for <wrapper-id> from spark-509a into
       workspace\transfer\w2, then runs attach-evidence -> execute-prp ->
       status. Any failing step is a HARD STOP with the full error.
@@ -18,11 +18,11 @@
   Assumes the SSH tunnel to spark-509a is already up.
 
   Overridable via environment (defaults in parens):
-    GATE_REMOTE_HOST  (gepetto@spark-509a)  scp source host / tunnel alias
-    GATE_REMOTE_DIR   (gate-capture/ap2b)   remote capture directory
-    GATE_CLI          (uv run --locked python -m Gepetto.E3.llmac)
-    GATE_SCP          (scp)                 scp executable (shimmed in tests)
-    GATE_TRANSFER_DIR (workspace\transfer\w2)  local landing dir for scp
+    LLMAC_REMOTE_HOST  (gepetto@spark-509a)  scp source host / tunnel alias
+    LLMAC_REMOTE_DIR   (gate-capture/ap2b)   remote capture directory
+    LLMAC_CLI          (uv run --locked python -m Gepetto.E3.llmac)
+    LLMAC_SCP          (scp)                 scp executable (shimmed in tests)
+    LLMAC_TRANSFER_DIR (workspace\transfer\w2)  local landing dir for scp
 #>
 [CmdletBinding()]
 param(
@@ -40,15 +40,15 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot   = Split-Path $PSScriptRoot -Parent
-$TransferDir = if ($env:GATE_TRANSFER_DIR) { $env:GATE_TRANSFER_DIR } else { Join-Path $RepoRoot 'workspace\transfer\w2' }
-$RemoteHost = if ($env:GATE_REMOTE_HOST) { $env:GATE_REMOTE_HOST } else { 'gepetto@spark-509a' }
-$RemoteDir  = if ($env:GATE_REMOTE_DIR)  { $env:GATE_REMOTE_DIR }  else { 'gate-capture/ap2b' }
-$ScpExe     = if ($env:GATE_SCP) { $env:GATE_SCP } else { 'scp' }
+$TransferDir = if ($env:LLMAC_TRANSFER_DIR) { $env:LLMAC_TRANSFER_DIR } else { Join-Path $RepoRoot 'workspace\transfer\w2' }
+$RemoteHost = if ($env:LLMAC_REMOTE_HOST) { $env:LLMAC_REMOTE_HOST } else { 'gepetto@spark-509a' }
+$RemoteDir  = if ($env:LLMAC_REMOTE_DIR)  { $env:LLMAC_REMOTE_DIR }  else { 'gate-capture/ap2b' }
+$ScpExe     = if ($env:LLMAC_SCP) { $env:LLMAC_SCP } else { 'scp' }
 
 function Get-CliInvocation {
-    # Flat array @(exe, prefixArgs...). GATE_CLI (a single executable) overrides for tests.
-    if ($env:GATE_CLI) {
-        return @($env:GATE_CLI)
+    # Flat array @(exe, prefixArgs...). LLMAC_CLI (a single executable) overrides for tests.
+    if ($env:LLMAC_CLI) {
+        return @($env:LLMAC_CLI)
     }
     return @('uv', 'run', '--locked', 'python', '-m', 'Gepetto.E3.llmac')
 }
@@ -95,7 +95,7 @@ function Write-Banner {
 
 function Invoke-New {
     param([string]$SnapshotPath)
-    if (-not $SnapshotPath) { throw "usage: gate-run.ps1 new <snapshot-path>" }
+    if (-not $SnapshotPath) { throw "usage: llmac-run.ps1 new <snapshot-path>" }
     if (-not (Test-Path $SnapshotPath)) { throw "snapshot not found: $SnapshotPath" }
 
     $out = Invoke-Cli -Step 'prepare-prp' -CliArgs @('prepare-prp', $SnapshotPath)
@@ -112,14 +112,14 @@ function Invoke-New {
             "") + $launch + @(
             "",
             "Next: start the runtime, then:",
-            "  .\tools\gate-run.ps1 ingest $uuid <wrapper-id>"))
+            "  .\tools\llmac-run.ps1 ingest $uuid <wrapper-id>"))
     return $uuid
 }
 
 function Invoke-Ingest {
     param([string]$Uuid, [string]$WrapperId)
     if (-not $Uuid -or -not $WrapperId) {
-        throw "usage: gate-run.ps1 ingest <uuid> <wrapper-id>"
+        throw "usage: llmac-run.ps1 ingest <uuid> <wrapper-id>"
     }
     if (-not (Test-Path $TransferDir)) { New-Item -ItemType Directory -Path $TransferDir | Out-Null }
 

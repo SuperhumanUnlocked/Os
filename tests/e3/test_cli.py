@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.llmac import cli
-from Gepetto.E3.llmac.driver import GateOutcome
+from Gepetto.E3.llmac.driver import LlmacOutcome
 from Gepetto.E3.llmac.evidence import EvidenceRootError, ensure_layout
 from Gepetto.E3.llmac.ports.lifecycle import LaunchInstruction, PreparedRun
 
@@ -17,7 +17,7 @@ RUN_EVENT_ID = "019f807f-4c60-753f-8fc1-859348d8b18f"
 
 class FakeDriver:
     def __init__(self, outcome=None, rows=()):
-        self.outcome = outcome or GateOutcome("COMPLETED", RUN_EVENT_ID, "/bundle", "VALID")
+        self.outcome = outcome or LlmacOutcome("COMPLETED", RUN_EVENT_ID, "/bundle", "VALID")
         self.rows = rows
         self.calls = []
 
@@ -149,7 +149,7 @@ class TestResultLine:
 
     def test_invalid_run_still_produces_a_result_line(self, tmp_path, monkeypatch):
         driver = FakeDriver(
-            GateOutcome("INVALID", RUN_EVENT_ID, "/bundle", "INVALID", ("BACKEND_SUBSTITUTION",))
+            LlmacOutcome("INVALID", RUN_EVENT_ID, "/bundle", "INVALID", ("BACKEND_SUBSTITUTION",))
         )
         _, output, _ = run(
             ["execute-prp", RUN_EVENT_ID], driver=driver, monkeypatch=monkeypatch, tmp_path=tmp_path
@@ -171,7 +171,7 @@ class TestExitCodes:
     def test_recorded_invalid_also_exits_zero(self, tmp_path, monkeypatch):
         # Finding-15 semantics: the command completed; the STATE carries the verdict.
         driver = FakeDriver(
-            GateOutcome("INVALID", RUN_EVENT_ID, "/bundle", "INVALID", ("BACKEND_SUBSTITUTION",))
+            LlmacOutcome("INVALID", RUN_EVENT_ID, "/bundle", "INVALID", ("BACKEND_SUBSTITUTION",))
         )
         code, output, _ = run(
             ["execute-prp", RUN_EVENT_ID], driver=driver, monkeypatch=monkeypatch, tmp_path=tmp_path
@@ -182,14 +182,14 @@ class TestExitCodes:
     def test_missing_evidence_root_exits_with_the_config_code(self, monkeypatch, capsys):
         def boom(*args, **kwargs):
             raise EvidenceRootError(
-                "Evidence root is not configured. Set GEPETTO_GATE_EVIDENCE_ROOT to an absolute path."
+                "Evidence root is not configured. Set GEPETTO_LLMAC_EVIDENCE_ROOT to an absolute path."
             )
 
         monkeypatch.setattr(cli, "resolve_root", boom)
         code = cli.main(["status"], driver_factory=lambda *a, **k: FakeDriver())
         assert code == cli.EXIT_CONFIG
         assert code != 0
-        assert "GEPETTO_GATE_EVIDENCE_ROOT" in capsys.readouterr().err
+        assert "GEPETTO_LLMAC_EVIDENCE_ROOT" in capsys.readouterr().err
 
     def test_a_driver_defect_exits_nonzero(self, tmp_path, monkeypatch, capsys):
         class Exploding(FakeDriver):

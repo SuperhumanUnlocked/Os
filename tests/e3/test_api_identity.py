@@ -346,12 +346,12 @@ class TestTheLegacyDoorIsGone:
         from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
         from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
         from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-        from Gepetto.E3.llmac.driver import GateDriver
+        from Gepetto.E3.llmac.driver import LlmacDriver
         from Gepetto.E3.llmac.evidence import ensure_layout
 
         root = ensure_layout(tmp_path / "evidence")
         lifecycle = ManualPrpLifecycle(root, ManualRuntimeEvidence("vllm", "op", LocalDeviceState()))
-        driver = GateDriver(root=root, lifecycle=lifecycle, clock=lambda: "2026-07-20T09:00:00Z")
+        driver = LlmacDriver(root=root, lifecycle=lifecycle, clock=lambda: "2026-07-20T09:00:00Z")
         # v1 now dies at the outer shape gate, before the execution-only check is reached.
         with pytest.raises(SubjectValidationError, match="unsupported snapshot_schema_version"):
             driver.prepare(self.legacy())

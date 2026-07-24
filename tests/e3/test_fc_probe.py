@@ -9,10 +9,10 @@ import pytest
 from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.llmac.client import GateClient, ReadinessResult
+from Gepetto.E3.llmac.client import LlmacClient, ReadinessResult
 from Gepetto.E3.llmac.driver import (
     PROBE_SPECS,
-    GateDriver,
+    LlmacDriver,
     pseudo_call_in_content,
     score_fc_probe,
 )
@@ -92,7 +92,7 @@ def run_fc(tmp_path, results):
     provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
     lifecycle = ManualPrpLifecycle(root, provider)
     client = ScriptedClient(results)
-    driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "2026-07-20T09:00:00Z")
+    driver = LlmacDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "2026-07-20T09:00:00Z")
     prepared = driver.prepare(fc_snapshot())
     driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
     outcome = driver.execute(prepared.run_event_id)
@@ -131,7 +131,7 @@ class TestProbeProgress:
         lifecycle = ManualPrpLifecycle(root, provider)
         client = ScriptedClient([POSITIVE_PASS, NEGATIVE_PASS])
         seen = []
-        driver = GateDriver(
+        driver = LlmacDriver(
             root=root, lifecycle=lifecycle, client=client,
             clock=lambda: "2026-07-20T09:00:00Z", progress=seen.append,
         )
@@ -156,7 +156,7 @@ class TestCliVerdictDisplay:
         provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())
         lifecycle = ManualPrpLifecycle(root, provider)
         client = ScriptedClient([POSITIVE_PASS, NEGATIVE_PASS])
-        driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
+        driver = LlmacDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
         prepared = driver.prepare(fc_snapshot())
         driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
 
@@ -195,7 +195,7 @@ class TestProbe3Prefill:
         lifecycle = ManualPrpLifecycle(root, provider)
         boot = FakeProbeResult(content="ready", finish_reason="stop")
         client = ScriptedClient([boot, prefill_result])
-        driver = GateDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
+        driver = LlmacDriver(root=root, lifecycle=lifecycle, client=client, clock=lambda: "t")
         prepared = driver.prepare(self.prefill_snapshot())
         driver.attach(prepared.run_event_id, str(MARLIN), device_state_file(tmp_path))
         outcome = driver.execute(prepared.run_event_id)
@@ -416,8 +416,8 @@ class TestRealLoopbackFcPair:
             root = ensure_layout(tmp_path / "evidence")
             provider = ManualRuntimeEvidence("vllm", "docker logs prp-b1", LocalDeviceState())
             lifecycle = ManualPrpLifecycle(root, provider)
-            driver = GateDriver(
-                root=root, lifecycle=lifecycle, client=GateClient(), clock=lambda: "2026-07-20T09:00:00Z"
+            driver = LlmacDriver(
+                root=root, lifecycle=lifecycle, client=LlmacClient(), clock=lambda: "2026-07-20T09:00:00Z"
             )
             snapshot = fc_snapshot(
                 readiness_url=f"http://127.0.0.1:{port}/health",

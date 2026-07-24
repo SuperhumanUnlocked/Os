@@ -237,7 +237,7 @@ class ManualPrpLifecycle:
             "judged_results": {},
             "evidence_refs": [],
             "harness_commit": "",
-            "assessment_code_version": "e3-gate@0.1",
+            "assessment_code_version": "e3-llmac@0.2",
             "qualification_id": None,
         }
 

@@ -1,4 +1,4 @@
-"""Gate execution driver sequencing a measurement run (concept §3.5).
+"""LLMAC execution driver sequencing a measurement run (concept §3.5).
 
 Composes existing pieces only. A contract outcome (INVALID, readiness timeout) is
 a typed result; exceptions are reserved for defects.
@@ -209,7 +209,7 @@ class DriverError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class GateOutcome:
+class LlmacOutcome:
     state: str
     run_event_id: str
     bundle_path: str
@@ -220,7 +220,7 @@ class GateOutcome:
 
 
 @dataclass
-class GateDriver:
+class LlmacDriver:
     root: Path
     lifecycle: object
     client: object = None
@@ -260,14 +260,14 @@ class GateDriver:
         )
         return prepared
 
-    def attach(self, run_event_id: str, init_log_path: str, device_state_path: str) -> GateOutcome:
+    def attach(self, run_event_id: str, init_log_path: str, device_state_path: str) -> LlmacOutcome:
         prepared = self.resolve(run_event_id)
         result = self.lifecycle.attach_evidence(prepared, init_log_path, device_state_path)
         if result.run_validity != "VALID":
             return self._finalize_invalid(
                 prepared, result.invalid_reasons, gaps=result.observability_gaps
             )
-        return GateOutcome(
+        return LlmacOutcome(
             state=result.run_state,
             run_event_id=run_event_id,
             bundle_path=prepared.bundle_path,
@@ -275,7 +275,7 @@ class GateDriver:
             observability_gaps=tuple(result.observability_gaps),
         )
 
-    def execute(self, run_event_id: str) -> GateOutcome:
+    def execute(self, run_event_id: str) -> LlmacOutcome:
         prepared = self.resolve(run_event_id)
         manifest = store.read_manifest(prepared.bundle_path)
         launch = manifest.get("_launch") or {}
@@ -344,17 +344,17 @@ class GateDriver:
                 self.correlation_id,
             )
         )
-        return GateOutcome(
+        return LlmacOutcome(
             state=result.run_state,
             run_event_id=run_event_id,
             bundle_path=result.bundle_path,
             run_validity=result.run_validity,
         )
 
-    def abort(self, run_event_id: str, reason: str) -> GateOutcome:
+    def abort(self, run_event_id: str, reason: str) -> LlmacOutcome:
         prepared = self.resolve(run_event_id)
         result = self.lifecycle.abort(prepared, reason)
-        return GateOutcome(
+        return LlmacOutcome(
             state=result.run_state,
             run_event_id=run_event_id,
             bundle_path=result.bundle_path,
@@ -465,7 +465,7 @@ class GateDriver:
             "response_model": _response_model(result),
         }
 
-    def _finalize_invalid(self, prepared: PreparedRun, reasons, gaps=(), detail: str = "") -> GateOutcome:
+    def _finalize_invalid(self, prepared: PreparedRun, reasons, gaps=(), detail: str = "") -> LlmacOutcome:
         manifest = store.read_manifest(prepared.bundle_path)
         if manifest["run_state"] != "INVALID":
             store.update_manifest(
@@ -492,7 +492,7 @@ class GateDriver:
                 self.correlation_id,
             )
         )
-        return GateOutcome(
+        return LlmacOutcome(
             state="INVALID",
             run_event_id=prepared.run_event_id,
             bundle_path=str(final),

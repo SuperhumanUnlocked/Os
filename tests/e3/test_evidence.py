@@ -54,7 +54,7 @@ def new_bundle(root, state="PLANNED"):
 
 class TestRootResolution:
     def test_config_layer_wins_over_env(self, tmp_path):
-        config = {"paths": {"gate_evidence_root": str(tmp_path / "from_config")}}
+        config = {"paths": {"llmac_evidence_root": str(tmp_path / "from_config")}}
         env = {EVIDENCE_ROOT_ENV_KEY: str(tmp_path / "from_env")}
         assert resolve_root(config, env) == tmp_path / "from_config"
 
@@ -64,7 +64,7 @@ class TestRootResolution:
 
     @pytest.mark.parametrize("blank", ["", "   ", "\t"])
     def test_empty_config_value_is_treated_as_unset(self, tmp_path, blank):
-        config = {"paths": {"gate_evidence_root": blank}}
+        config = {"paths": {"llmac_evidence_root": blank}}
         env = {EVIDENCE_ROOT_ENV_KEY: str(tmp_path / "from_env")}
         assert resolve_root(config, env) == tmp_path / "from_env"
 
