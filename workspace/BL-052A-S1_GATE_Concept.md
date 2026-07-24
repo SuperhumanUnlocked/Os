@@ -1,5 +1,7 @@
 # BL-052A-S1 — E³ GATE Core & PRP Harness — Concept
 
+> (upd. 2026-07-25) module renamed gate→llmac; name kept as historical record. The `Gepetto/E3/gate/…` paths, `GateClient/GateDriver/GateOutcome`, `GEPETTO_GATE_EVIDENCE_ROOT`, and `gate-run.ps1` references below are the approval-time names; current code is `Gepetto/E3/llmac/…`, `Llmac*`, `GEPETTO_LLMAC_EVIDENCE_ROOT`, `llmac-run.ps1`. Frozen identity vocabulary (`gate-served-model-name@v1`, `gate-` prefix, `gate-identity-migration@v1`, `gate-nonexistent-identity-control`) and Spark-side names (`gate-prp-*`, `~/gate-capture`) are unchanged.
+
 **Version:** v1.1 · **Date:** 2026-07-20 · **Status:** APPROVED v1.0 (operator 2026-07-19; Triangle: ChatGPT round-1 MAJOR-REVISION 13 points + round-2 APPROVE-after-4-corrections — all applied; Gemini 3 risks + 2 implementation rules — all applied) · **v1.1 = AP-2b/2c IST corrections + operator rulings 2026-07-20 folded IN-PLACE** (operator ruling: one truth in the concept; corrections during implementation overrule; approval-time state = git history, commit tagged by the v1.0 doc-persist). Program frame: `BL-052A_Integration_Requirements.md` (persisted alongside).
 
 ## Premises

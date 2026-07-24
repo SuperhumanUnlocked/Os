@@ -1,6 +1,6 @@
 # BL-052A — Integration Requirements (Assessment Center → E³ GATE)
 
-**Version:** v1.0 — PERSISTED as program frame (operator approval 2026-07-19). Defines stages, dependencies, boundary contracts, shared invariants for BL-052A-S1/S2/S3. Execution concepts: `BL-052A-S1_GATE_Concept.md` (approved, persisted alongside); S2/S3 concepts authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen assessment-contract@v1; moves to `Gepetto/E3/gate/` in S1 AP-1).
+**Version:** v1.0 — PERSISTED as program frame (operator approval 2026-07-19). Defines stages, dependencies, boundary contracts, shared invariants for BL-052A-S1/S2/S3. Execution concepts: `BL-052A-S1_GATE_Concept.md` (approved, persisted alongside); S2/S3 concepts authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen assessment-contract@v1; moves to `Gepetto/E3/llmac/` in S1 AP-1 — dir renamed gate→llmac in BL-052 pre-W5 cleanup).
 
 ---
 
@@ -43,7 +43,7 @@ Standalone library (device-local scan: models incl. docker/Ollama/non-docker sto
 | System audit events (assessment_started, runtime_start_requested, run_completed, run_invalid, assessment_completed — no scores) | published by E³ via **AuditEventPort/FileAuditOutbox**; Epoptis consumes later via EpoptisAuditAdapter (no invented inbox) |
 | Production operational observation | **Epoptis** (future charter) |
 
-**Evidence lifecycle:** `WORKING / COMPLETED / SEALED / SUPERSEDED / PURGE_ELIGIBLE` (+ ABORTED/CORRUPT operational states in S1). SEALED = referenced by an operator decision: immutable, content-addressed/hash-verified, durably resolvable, retained ≥ as long as any decision/deployment references it. Evidence root lives OUTSIDE the source repo (config layer / `GEPETTO_GATE_EVIDENCE_ROOT`); repo carries only summaries, evidence reference records, hash indexes, operator-approved cleaned reports.
+**Evidence lifecycle:** `WORKING / COMPLETED / SEALED / SUPERSEDED / PURGE_ELIGIBLE` (+ ABORTED/CORRUPT operational states in S1). SEALED = referenced by an operator decision: immutable, content-addressed/hash-verified, durably resolvable, retained ≥ as long as any decision/deployment references it. Evidence root lives OUTSIDE the source repo (config layer / `GEPETTO_LLMAC_EVIDENCE_ROOT`); repo carries only summaries, evidence reference records, hash indexes, operator-approved cleaned reports.
 
 ## 5. EC-boundary adapters + request paths
 

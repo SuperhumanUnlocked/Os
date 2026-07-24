@@ -4,6 +4,9 @@ Re-cut 2026-07-20 from ONE shared section spec after full-log verification found
 previous per-fixture specs missed 12 selection/registration records and left the A/B arms
 asymmetric. Read-only derivation from the raw init logs on spark-509a.
 
+> (upd. 2026-07-25) two digests re-recorded to LF-frozen bytes per line-ending pin commit
+> (nemotron + gemma fixture sha256, previously recorded from CRLF-materialized bytes).
+
 ## Curation rule (now enforced)
 
 **One shared section spec per fixture set — never per fixture.** The previous cut used a
@@ -117,7 +120,7 @@ runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB
 ### vllm-cu130-nightly-nemotron.log
 - subject: vLLM `cu130-nightly` (Docker Hub), Nemotron-3-Super-120B plugin-class start (P-5-NEMOTRON-VENDOR)
 - source: `runtime-init-vllm-20260722T080202-p5-nemotron-vendor.log`  sha256 `7da9cea9e94807ffaf4c1353a628c0d6cae5aa3753fa52e5a3d9cb6c8bfa6988`
-- fixture sha256: `9acaee950c5a1fbf781ad487afdcd6b4920b0a9fe428441b4124b056cbd2ba8d`
+- fixture sha256: `cbe98a63c20961d430343690bcbbe4dcd3376206febd3af7ea12203444a03695`
 - cut with the spec addendum above; source line numbers are `str.splitlines()` indices, which
   split on the bare CR the progress-bar records carry — the same indexing the parser uses
 - sections (source line numbers):
@@ -140,7 +143,7 @@ runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB
 ### vllm-gemma4-cu130-gemma.log
 - subject: vLLM `gemma4-cu130` (Docker Hub), Gemma-4-31B dense start (P-3c)
 - source: `runtime-init-vllm-20260722T125236-p3c.log`  sha256 `a51f5e3b595af5d1040ad6e1454aec5ffac9013fba2ac747ce624ad73bd5f635`
-- fixture sha256: `4c283592f6d9d1a6c50c6c28ca49d551fdae9a49b65084e6db217e9f83ee6de4`
+- fixture sha256: `9d5bede6057b090676f5626162b0b61588788d52f8b4ac47eceeca23e1b2327d`
 - the marker fixture: carries NEITHER `vLLM Version` NOR `NvFp4 MoE backend`, which is why the
   runtime guard had to gain the engine-init marker. Its `[moe-backend-selection] ABSENT` is a
   dense-model fact, not a curation omission
