@@ -1,6 +1,6 @@
 import pytest
 
-from Gepetto.E3.gate.validity import (
+from Gepetto.E3.llmac.validity import (
     INVALID_REASONS,
     LEGITIMATELY_ABSENT,
     ValidityContractError,

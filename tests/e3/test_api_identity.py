@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.identity import (
+from Gepetto.E3.llmac.identity import (
     READABLE_SLUG_MAX,
     SERVED_MODEL_NAME_MAX,
     SERVED_MODEL_NAME_RULE,
@@ -17,7 +17,7 @@ from Gepetto.E3.gate.identity import (
     normalize_slug,
     sha256_id,
 )
-from Gepetto.E3.gate.subjects import (
+from Gepetto.E3.llmac.subjects import (
     API_IDENTITY_FIELD,
     LAUNCH_DESCRIPTOR_FIELDS,
     SNAPSHOT_FIELDS,
@@ -32,7 +32,7 @@ from Gepetto.E3.gate.subjects import (
 
 from .snapshot_builders import build_snapshot, rederive
 
-SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "gate" / "snapshots" / "prp"
+SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
 
 DESCRIPTOR = {
     "model_repo": "nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4",
@@ -330,7 +330,7 @@ class TestTheLegacyDoorIsGone:
             door(self.legacy())
 
     def test_there_is_no_migration_door_left_to_call(self):
-        import Gepetto.E3.gate.subjects as subjects
+        import Gepetto.E3.llmac.subjects as subjects
 
         assert not hasattr(subjects, "load_snapshot_for_migration")
         assert not hasattr(subjects, "LEGACY_SNAPSHOT_SCHEMA_VERSIONS")
@@ -343,11 +343,11 @@ class TestTheLegacyDoorIsGone:
             load_snapshot_for_execution(build_snapshot(qualification_eligible=True))
 
     def test_the_driver_refuses_a_legacy_snapshot_and_prepares_a_current_one(self, tmp_path):
-        from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-        from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-        from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-        from Gepetto.E3.gate.driver import GateDriver
-        from Gepetto.E3.gate.evidence import ensure_layout
+        from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+        from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+        from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+        from Gepetto.E3.llmac.driver import GateDriver
+        from Gepetto.E3.llmac.evidence import ensure_layout
 
         root = ensure_layout(tmp_path / "evidence")
         lifecycle = ManualPrpLifecycle(root, ManualRuntimeEvidence("vllm", "op", LocalDeviceState()))

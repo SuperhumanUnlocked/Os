@@ -5,7 +5,7 @@ Pure construction and transition validation; atomic persistence is AP-4.
 
 from __future__ import annotations
 
-from Gepetto.E3.gate.identity import validate_id, validate_run_event_id
+from Gepetto.E3.llmac.identity import validate_id, validate_run_event_id
 
 MANIFEST_SCHEMA_VERSION = 1
 

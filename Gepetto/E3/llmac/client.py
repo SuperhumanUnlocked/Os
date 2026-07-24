@@ -14,7 +14,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOSTS
+from Gepetto.E3.llmac.ports.runtime_evidence import LOOPBACK_HOSTS
 
 READINESS_FAST_INTERVAL_S = 2.0
 READINESS_SLOW_INTERVAL_S = 10.0

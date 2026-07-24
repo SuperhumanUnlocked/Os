@@ -4,7 +4,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from Gepetto.E3.gate.client import (
+from Gepetto.E3.llmac.client import (
     CARRIED_BY_BOTH,
     CARRIED_BY_CONTENT,
     CARRIED_BY_NEITHER,

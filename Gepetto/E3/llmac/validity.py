@@ -6,7 +6,7 @@ on a VALID run. Pure evaluation over evidence dicts — no I/O, no clock.
 
 from __future__ import annotations
 
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EVIDENCE_KIND_ARGS_ECHO,
     EVIDENCE_KIND_REGISTRATION,
     LEGITIMATELY_ABSENT,

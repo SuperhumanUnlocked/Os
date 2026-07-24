@@ -1,6 +1,6 @@
 """Shared snapshot builders, imported relatively so no test depends on sys.path shape."""
 
-from Gepetto.E3.gate.subjects import (
+from Gepetto.E3.llmac.subjects import (
     SNAPSHOT_SCHEMA_VERSION,
     derived_api_identity,
     startup_profile_hash,

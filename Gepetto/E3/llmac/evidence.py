@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 
-from Gepetto.E3.gate.identity import validate_id, validate_run_event_id
+from Gepetto.E3.llmac.identity import validate_id, validate_run_event_id
 
 EVIDENCE_ROOT_ENV_KEY = "GEPETTO_GATE_EVIDENCE_ROOT"
 EVIDENCE_ROOT_CONFIG_PATH = "paths.gate_evidence_root"

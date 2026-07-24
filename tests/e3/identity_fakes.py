@@ -6,8 +6,8 @@ those from its own knobs and hands only functional requests to the script, so a 
 that scripts two FC results still gets exactly those two.
 """
 
-from Gepetto.E3.gate.client import ReadinessResult
-from Gepetto.E3.gate.validity import IDENTITY_CONTROL_MODEL
+from Gepetto.E3.llmac.client import ReadinessResult
+from Gepetto.E3.llmac.validity import IDENTITY_CONTROL_MODEL
 
 
 def served_name(snapshot):

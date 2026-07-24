@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EVIDENCE_KIND_REGISTRATION,
     LEGITIMATELY_ABSENT,
     RUNTIME_FAMILY_TRTLLM,

@@ -1,7 +1,7 @@
 import pytest
 
-from Gepetto.E3.gate.identity import run_event_id
-from Gepetto.E3.gate.manifest import (
+from Gepetto.E3.llmac.identity import run_event_id
+from Gepetto.E3.llmac.manifest import (
     LEGAL_TRANSITIONS,
     RUN_STATES,
     TERMINAL_STATES,
@@ -80,7 +80,7 @@ class TestCreation:
             make(fields=fields)
 
     def test_bad_run_spec_id_is_rejected_before_use(self):
-        from Gepetto.E3.gate.identity import IdValidationError
+        from Gepetto.E3.llmac.identity import IdValidationError
 
         with pytest.raises(IdValidationError):
             make(run_spec_id="../etc/passwd")

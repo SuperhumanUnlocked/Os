@@ -6,18 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.gate.client import GateClient, ReadinessResult
-from Gepetto.E3.gate.driver import (
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.llmac.client import GateClient, ReadinessResult
+from Gepetto.E3.llmac.driver import (
     PROBE_SPECS,
     GateDriver,
     pseudo_call_in_content,
     score_fc_probe,
 )
-from Gepetto.E3.gate.evidence import read_manifest
-from Gepetto.E3.gate.evidence import ensure_layout
+from Gepetto.E3.llmac.evidence import read_manifest
+from Gepetto.E3.llmac.evidence import ensure_layout
 
 from .identity_fakes import IdentityAwareClient, served_name
 from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
@@ -150,7 +150,7 @@ class TestCliVerdictDisplay:
     def test_execute_prints_fc_verdict_and_per_probe(self, tmp_path, monkeypatch):
         import io
 
-        import Gepetto.E3.gate.cli as cli
+        import Gepetto.E3.llmac.cli as cli
 
         root = ensure_layout(tmp_path / "evidence")
         provider = ManualRuntimeEvidence("vllm", "op", LocalDeviceState())

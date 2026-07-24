@@ -8,22 +8,22 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate.identity import campaign_id, run_event_id, sha256_id
-from Gepetto.E3.gate.manifest import create_manifest, transition
-from Gepetto.E3.gate.ports.lifecycle import (
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac.identity import campaign_id, run_event_id, sha256_id
+from Gepetto.E3.llmac.manifest import create_manifest, transition
+from Gepetto.E3.llmac.ports.lifecycle import (
     AttachResult,
     LaunchInstruction,
     LifecycleError,
     PreparedRun,
     RunStatus,
 )
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EvidenceExpectation,
     kernel_backend_expected,
 )
-from Gepetto.E3.gate.subjects import load_snapshot_for_execution, snapshot_subject_id
-from Gepetto.E3.gate.validity import evaluate_run_validity
+from Gepetto.E3.llmac.subjects import load_snapshot_for_execution, snapshot_subject_id
+from Gepetto.E3.llmac.validity import evaluate_run_validity
 
 RUN_KIND_PRP = "PRP"
 S1_SUITE_VERSION = "s1-prp@v1"

@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate.evidence import (
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac.evidence import (
     RECLASSIFICATION_DIR,
     EvidenceImmutableError,
     ReclassificationError,
@@ -15,7 +15,7 @@ from Gepetto.E3.gate.evidence import (
     reclassification_path,
     write_reclassification,
 )
-from Gepetto.E3.gate.identity import run_event_id
+from Gepetto.E3.llmac.identity import run_event_id
 
 TARGET = "019f8a17-9ca3-70ec-b93b-f999f0e25019"
 CLEAN = "019f8b04-0ada-77a2-8cf9-dbaed9a8bcc9"
@@ -219,7 +219,7 @@ class TestTheStatusOverlay:
     def render(self, root):
         from io import StringIO
 
-        from Gepetto.E3.gate.cli import main
+        from Gepetto.E3.llmac.cli import main
 
         out = StringIO()
         main(["status"], stdout=out)

@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Operator helper for the E3 gate. Wraps ONLY the official CLI
-  (python -m Gepetto.E3.gate); it never touches the gate internals.
+  (python -m Gepetto.E3.llmac); it never touches the gate internals.
 
 .DESCRIPTION
   Two subcommands:
@@ -20,7 +20,7 @@
   Overridable via environment (defaults in parens):
     GATE_REMOTE_HOST  (gepetto@spark-509a)  scp source host / tunnel alias
     GATE_REMOTE_DIR   (gate-capture/ap2b)   remote capture directory
-    GATE_CLI          (uv run --locked python -m Gepetto.E3.gate)
+    GATE_CLI          (uv run --locked python -m Gepetto.E3.llmac)
     GATE_SCP          (scp)                 scp executable (shimmed in tests)
     GATE_TRANSFER_DIR (workspace\transfer\w2)  local landing dir for scp
 #>
@@ -50,7 +50,7 @@ function Get-CliInvocation {
     if ($env:GATE_CLI) {
         return @($env:GATE_CLI)
     }
-    return @('uv', 'run', '--locked', 'python', '-m', 'Gepetto.E3.gate')
+    return @('uv', 'run', '--locked', 'python', '-m', 'Gepetto.E3.llmac')
 }
 
 function Invoke-Cli {

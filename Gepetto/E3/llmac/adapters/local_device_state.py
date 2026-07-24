@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from Gepetto.E3.gate.ports.device_state import (
+from Gepetto.E3.llmac.ports.device_state import (
     DEVICE_STATE_FIELDS,
     DeviceState,
     DeviceStateError,

@@ -2,7 +2,7 @@ import uuid
 
 import pytest
 
-from Gepetto.E3.gate.identity import (
+from Gepetto.E3.llmac.identity import (
     CanonicalizationError,
     IdValidationError,
     campaign_id,

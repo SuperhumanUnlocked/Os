@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.parsers import sglang_init, trtllm_init, vllm_init
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.parsers import sglang_init, trtllm_init, vllm_init
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     LEGITIMATELY_ABSENT,
     EVIDENCE_KIND_ARGS_ECHO,
     EvidenceExpectation,
@@ -385,7 +385,7 @@ class TestBackendEvidenceKind:
         assert result.backend_evidence_kind == "registration_confirmed"
 
     def test_both_axes_share_one_vocabulary(self):
-        from Gepetto.E3.gate.ports.runtime_evidence import EVIDENCE_KINDS
+        from Gepetto.E3.llmac.ports.runtime_evidence import EVIDENCE_KINDS
 
         for fixture, parse in [(MARLIN, vllm_init.parse), (SGLANG, sglang_init.parse), (TRT_SERVED, trtllm_init.parse)]:
             result = parse(load(fixture))

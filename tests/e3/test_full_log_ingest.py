@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle, runtime_key
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.gate.cli import build_driver, main as cli_main
-from Gepetto.E3.gate.parsers import trtllm_init, vllm_init
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle, runtime_key
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.llmac.cli import build_driver, main as cli_main
+from Gepetto.E3.llmac.parsers import trtllm_init, vllm_init
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EvidenceExpectation,
     ExtractionFailure,
     ExtractionResult,
@@ -29,7 +29,7 @@ H1_LOG = FULL_LOGS / "runtime-init-trtllm-20260720T153332-h1.log"
 H1_DEVICE = FULL_LOGS / "device-state-20260720T153332-h1.json"
 P3_LOG = FULL_LOGS / "runtime-init-vllm-20260721T075429-p3.log"
 P3_DEVICE = FULL_LOGS / "device-state-20260721T075429-p3.json"
-SNAPSHOTS = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "gate" / "snapshots" / "prp"
+SNAPSHOTS = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
 H1_SNAPSHOT = SNAPSHOTS / "h1-qwen332b-trtllm-toolparser-qwen3.json"
 P3_SNAPSHOT = SNAPSHOTS / "p3-gemma431b-vllm-stock.json"
 
@@ -195,7 +195,7 @@ class TestCliSelectsTheRuntimeFamily:
         return path
 
     def invoke(self, argv, root, monkeypatch, out):
-        import Gepetto.E3.gate.cli as cli
+        import Gepetto.E3.llmac.cli as cli
 
         monkeypatch.setattr(cli, "resolve_root", lambda *a, **k: root)
         return cli.main(argv, stdout=out)
@@ -225,7 +225,7 @@ class TestCliInvalidPrintsReasonsAndGaps:
     def test_invalid_output_prints_reasons_verbatim(self, tmp_path, monkeypatch):
         import io
 
-        import Gepetto.E3.gate.cli as cli
+        import Gepetto.E3.llmac.cli as cli
 
         root = store.ensure_layout(tmp_path / "evidence")
         # A snapshot whose expected backend cannot match, forcing a populated INVALID.
@@ -351,7 +351,7 @@ class TestDenseNoParserSubjectAttaches:
         # The exact command pair that failed with stage=parse.
         import io
 
-        import Gepetto.E3.gate.cli as cli
+        import Gepetto.E3.llmac.cli as cli
 
         root = store.ensure_layout(tmp_path / "evidence")
         snap = tmp_path / "p3.json"

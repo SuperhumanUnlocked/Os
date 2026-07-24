@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.identity import SUBJECT_DESCRIPTOR_FIELDS, sha256_id
-from Gepetto.E3.gate.subjects import (
+from Gepetto.E3.llmac.identity import SUBJECT_DESCRIPTOR_FIELDS, sha256_id
+from Gepetto.E3.llmac.subjects import (
     ARTIFACT_SCHEMES,
     SubjectValidationError,
     _subject_id_axes,
@@ -18,7 +18,7 @@ from Gepetto.E3.gate.subjects import (
 
 from .snapshot_builders import build_snapshot, rederive
 
-SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "gate" / "snapshots" / "prp"
+SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
 
 # The subject_ids the committed catalog carried while the axis was the bare model_revision.
 # This gate is reversed: every one of these MUST now be dead. A match means the repo

@@ -4,14 +4,14 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.gate.client import ReadinessResult
-from Gepetto.E3.gate.driver import DriverError, GateDriver, GateOutcome
-from Gepetto.E3.gate.evidence import ensure_layout, read_manifest, scan
-from Gepetto.E3.gate.ports.audit import AUDIT_EVENT_TYPES, AuditEventPort
-from Gepetto.E3.gate.ports.lifecycle import ManualPrpLifecyclePort
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.llmac.client import ReadinessResult
+from Gepetto.E3.llmac.driver import DriverError, GateDriver, GateOutcome
+from Gepetto.E3.llmac.evidence import ensure_layout, read_manifest, scan
+from Gepetto.E3.llmac.ports.audit import AUDIT_EVENT_TYPES, AuditEventPort
+from Gepetto.E3.llmac.ports.lifecycle import ManualPrpLifecyclePort
 
 from .identity_fakes import IdentityAwareClient, StubResult, served_name
 from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive

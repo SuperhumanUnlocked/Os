@@ -2,10 +2,10 @@ import copy
 
 import pytest
 
-from Gepetto.E3.gate.identity import validate_id
+from Gepetto.E3.llmac.identity import validate_id
 
 from .snapshot_builders import rederive
-from Gepetto.E3.gate.subjects import (
+from Gepetto.E3.llmac.subjects import (
     FREEZE_WATCH_FIELD,
     KV_BUDGET_BLANKET_MAX,
     KV_BUDGET_PHYSICAL_MAX,
@@ -434,7 +434,7 @@ class TestKvCapThroughTheSnapshot:
         assert validate_snapshot(candidate) is not None
 
     def test_snapshot_origin_enum_is_unchanged(self):
-        from Gepetto.E3.gate.subjects import SNAPSHOT_ORIGINS
+        from Gepetto.E3.llmac.subjects import SNAPSHOT_ORIGINS
 
         assert SNAPSHOT_ORIGINS == ("MANUAL_PRP",)
         with pytest.raises(SubjectValidationError, match="snapshot_origin invalid"):

@@ -11,14 +11,14 @@ import json
 import sys
 from pathlib import Path
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate import identity_migration
-from Gepetto.E3.gate.adapters.file_audit_outbox import FileAuditOutbox
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.gate.client import GateClient
-from Gepetto.E3.gate.driver import GateDriver
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac import identity_migration
+from Gepetto.E3.llmac.adapters.file_audit_outbox import FileAuditOutbox
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.llmac.client import GateClient
+from Gepetto.E3.llmac.driver import GateDriver
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -29,7 +29,7 @@ RESULT_PREFIX = "RESULT"
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="Gepetto.E3.gate", description="S1 measurement gate")
+    parser = argparse.ArgumentParser(prog="Gepetto.E3.llmac", description="S1 measurement gate")
     subcommands = parser.add_subparsers(dest="command", required=True)
 
     prepare = subcommands.add_parser("prepare-prp", help="validate a snapshot and open a bundle")

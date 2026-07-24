@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.subjects import (
+from Gepetto.E3.llmac.subjects import (
     PROVENANCE_SOURCES,
     SubjectValidationError,
     snapshot_subject_id,
@@ -12,7 +12,7 @@ from Gepetto.E3.gate.subjects import (
     validate_snapshot,
 )
 
-SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "gate" / "snapshots" / "prp"
+SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
 INDEX = SNAPSHOT_DIR / "INDEX.md"
 PROBE_PLANS = SNAPSHOT_DIR / "PROBE_PLANS.md"
 

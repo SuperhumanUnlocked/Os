@@ -10,13 +10,13 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from Gepetto.E3.gate.identity import (
+from Gepetto.E3.llmac.identity import (
     SERVED_MODEL_NAME_RULE,
     IdValidationError,
     derive_served_model_name,
     sha256_id,
 )
-from Gepetto.E3.gate.ports.runtime_evidence import LOOPBACK_HOST
+from Gepetto.E3.llmac.ports.runtime_evidence import LOOPBACK_HOST
 
 SNAPSHOT_SCHEMA_VERSION = 2
 

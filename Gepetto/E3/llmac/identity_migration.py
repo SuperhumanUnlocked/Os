@@ -12,13 +12,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from Gepetto.E3.gate.evidence import (
+from Gepetto.E3.llmac.evidence import (
     IDENTITY_MIGRATION_DIR,
     TEMP_SUFFIX,
     _atomic_write_json,
     _sha256_file,
 )
-from Gepetto.E3.gate.identity import IdValidationError, validate_id, validate_run_event_id
+from Gepetto.E3.llmac.identity import IdValidationError, validate_id, validate_run_event_id
 
 IDENTITY_MIGRATION_INDEX_NAME = "hash_index.json"
 IDENTITY_MIGRATION_SCHEMA = "gate-identity-migration@v1"

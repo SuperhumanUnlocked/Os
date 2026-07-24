@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate import cli
-from Gepetto.E3.gate.driver import GateOutcome
-from Gepetto.E3.gate.evidence import EvidenceRootError, ensure_layout
-from Gepetto.E3.gate.ports.lifecycle import LaunchInstruction, PreparedRun
+from Gepetto.E3.llmac import cli
+from Gepetto.E3.llmac.driver import GateOutcome
+from Gepetto.E3.llmac.evidence import EvidenceRootError, ensure_layout
+from Gepetto.E3.llmac.ports.lifecycle import LaunchInstruction, PreparedRun
 
 from .snapshot_builders import build_snapshot, rederive
 
@@ -351,5 +351,5 @@ class TestRealEndToEnd:
 class TestEntryPoint:
     def test_main_module_delegates_to_cli_main(self):
         source = (Path(cli.__file__).parent / "__main__.py").read_text(encoding="utf-8")
-        assert "from Gepetto.E3.gate.cli import main" in source
+        assert "from Gepetto.E3.llmac.cli import main" in source
         assert "sys.exit(main())" in source

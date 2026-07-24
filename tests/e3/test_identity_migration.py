@@ -8,10 +8,10 @@ import json
 
 import pytest
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate import identity_migration as im
-from Gepetto.E3.gate.evidence import IDENTITY_MIGRATION_DIR, ensure_layout
-from Gepetto.E3.gate.identity import run_event_id
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac import identity_migration as im
+from Gepetto.E3.llmac.evidence import IDENTITY_MIGRATION_DIR, ensure_layout
+from Gepetto.E3.llmac.identity import run_event_id
 
 OLD_A = "1c" * 32
 NEW_A = "89" * 32
@@ -292,7 +292,7 @@ class TestTheStatusOverlayIsAdditive:
     def render(self, root, monkeypatch):
         from io import StringIO
 
-        from Gepetto.E3.gate.cli import main
+        from Gepetto.E3.llmac.cli import main
 
         monkeypatch.setenv(store.EVIDENCE_ROOT_ENV_KEY, str(root))
         out = StringIO()

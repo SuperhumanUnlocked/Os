@@ -13,23 +13,23 @@ from pathlib import Path
 
 from urllib.parse import urlsplit, urlunsplit
 
-from Gepetto.E3.gate import evidence as store
-from Gepetto.E3.gate.identity import (
+from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac.identity import (
     SERVED_MODEL_NAME_SOURCE_FIELDS,
     IdValidationError,
     derive_served_model_name,
 )
-from Gepetto.E3.gate.manifest import validate_probe_results
-from Gepetto.E3.gate.ports.audit import (
+from Gepetto.E3.llmac.manifest import validate_probe_results
+from Gepetto.E3.llmac.ports.audit import (
     AssessmentCompleted,
     AssessmentStarted,
     RunCompleted,
     RunInvalid,
     RuntimeStartRequested,
 )
-from Gepetto.E3.gate.ports.lifecycle import LaunchInstruction, PreparedRun
-from Gepetto.E3.gate.subjects import API_IDENTITY_FIELD
-from Gepetto.E3.gate.validity import (
+from Gepetto.E3.llmac.ports.lifecycle import LaunchInstruction, PreparedRun
+from Gepetto.E3.llmac.subjects import API_IDENTITY_FIELD
+from Gepetto.E3.llmac.validity import (
     IDENTITY_CONTROL_MODEL,
     evaluate_identity_validity,
     evaluate_response_contract,

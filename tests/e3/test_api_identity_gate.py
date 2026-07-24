@@ -9,13 +9,13 @@ import json
 
 import pytest
 
-from Gepetto.E3.gate import driver as driver_module
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import ManualRuntimeEvidence
-from Gepetto.E3.gate.driver import GateDriver
-from Gepetto.E3.gate.evidence import ensure_layout, read_manifest
-from Gepetto.E3.gate.validity import (
+from Gepetto.E3.llmac import driver as driver_module
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
+from Gepetto.E3.llmac.driver import GateDriver
+from Gepetto.E3.llmac.evidence import ensure_layout, read_manifest
+from Gepetto.E3.llmac.validity import (
     IDENTITY_CONTROL_DISABLED,
     IDENTITY_CONTROL_MODEL,
     ValidityContractError,
@@ -106,7 +106,7 @@ class TestNegativeIdentityControl:
         assert verdict["negative_identity_control"] == "FAIL"
 
     def test_the_disabled_guard_never_becomes_a_new_invalid_reason(self):
-        from Gepetto.E3.gate.validity import INVALID_REASONS
+        from Gepetto.E3.llmac.validity import INVALID_REASONS
 
         verdict = evaluate_identity_validity(observation(negative_control_rejected=False))
         assert IDENTITY_CONTROL_DISABLED not in INVALID_REASONS

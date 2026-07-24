@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.adapters.file_audit_outbox import AUDIT_LOG_NAME, FileAuditOutbox
-from Gepetto.E3.gate.adapters.local_device_state import LocalDeviceState
-from Gepetto.E3.gate.adapters.manual_prp_lifecycle import ManualPrpLifecycle
-from Gepetto.E3.gate.adapters.manual_runtime_evidence import (
+from Gepetto.E3.llmac.adapters.file_audit_outbox import AUDIT_LOG_NAME, FileAuditOutbox
+from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
+from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters.manual_runtime_evidence import (
     DEVICE_STATE_NAME,
     INIT_LOG_NAME,
     ManualRuntimeEvidence,
 )
-from Gepetto.E3.gate.evidence import RAW_DIR_NAME, ensure_layout, read_manifest, scan
-from Gepetto.E3.gate.ports.audit import (
+from Gepetto.E3.llmac.evidence import RAW_DIR_NAME, ensure_layout, read_manifest, scan
+from Gepetto.E3.llmac.ports.audit import (
     AUDIT_EVENT_DTOS,
     AUDIT_EVENT_TYPES,
     AssessmentCompleted,
@@ -25,9 +25,9 @@ from Gepetto.E3.gate.ports.audit import (
     RunInvalid,
     RuntimeStartRequested,
 )
-from Gepetto.E3.gate.ports.device_state import DeviceStateError, DeviceStatePort
-from Gepetto.E3.gate.ports.lifecycle import LifecycleError, ManualPrpLifecyclePort
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.ports.device_state import DeviceStateError, DeviceStatePort
+from Gepetto.E3.llmac.ports.lifecycle import LifecycleError, ManualPrpLifecyclePort
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EVIDENCE_ACQUISITION_MANUAL_VERIFIED,
     RuntimeEvidencePort,
 )
@@ -188,7 +188,7 @@ class TestAttachAtomicity:
         assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
 
     def test_malformed_device_state_leaves_state_unchanged(self, tmp_path):
-        from Gepetto.E3.gate.ports.device_state import DeviceStateError
+        from Gepetto.E3.llmac.ports.device_state import DeviceStateError
 
         root, adapter, prepared = self.prepared_run(tmp_path)
         bad = tmp_path / "bad.json"
@@ -198,7 +198,7 @@ class TestAttachAtomicity:
         assert read_manifest(prepared.bundle_path)["run_state"] == "AWAITING_MANUAL_LAUNCH"
 
     def test_wrong_runtime_log_leaves_state_unchanged(self, tmp_path):
-        from Gepetto.E3.gate.ports.runtime_evidence import IngestError
+        from Gepetto.E3.llmac.ports.runtime_evidence import IngestError
 
         root, adapter = lifecycle(tmp_path, family="trtllm")  # trtllm parser, vLLM log
         prepared = adapter.prepare(vllm_snapshot())
@@ -237,7 +237,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
     """Fixed: family is declared, so a backend NAME containing 'trtllm' no longer misfires."""
 
     def test_vllm_backend_named_flashinfer_trtllm_is_not_a_trt_subject(self):
-        from Gepetto.E3.gate.subjects import validate_snapshot
+        from Gepetto.E3.llmac.subjects import validate_snapshot
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["expected_backend"] = "FLASHINFER_TRTLLM"
@@ -245,7 +245,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
         assert validate_snapshot(candidate) is not None
 
     def test_declared_trtllm_family_still_requires_dual_identity(self):
-        from Gepetto.E3.gate.subjects import SubjectValidationError, validate_snapshot
+        from Gepetto.E3.llmac.subjects import SubjectValidationError, validate_snapshot
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["runtime_family"] = "trtllm"
@@ -254,7 +254,7 @@ class TestTrtDetectionKeysOffRuntimeFamily:
             validate_snapshot(candidate)
 
     def test_image_tag_alone_no_longer_implies_trt(self):
-        from Gepetto.E3.gate.subjects import validate_snapshot
+        from Gepetto.E3.llmac.subjects import validate_snapshot
 
         candidate = vllm_snapshot()
         candidate["subject_descriptor"]["runtime_image_tag"] = "tensorrt-llm-adjacent:26.06"
@@ -398,7 +398,7 @@ class TestRuntimeEvidenceProvider:
 
     def test_failed_extraction_raises_a_typed_ingest_error(self, tmp_path):
         # A parse failure is loud and typed — never a silent empty record.
-        from Gepetto.E3.gate.ports.runtime_evidence import IngestError
+        from Gepetto.E3.llmac.ports.runtime_evidence import IngestError
 
         root, adapter = lifecycle(tmp_path, family="trtllm")
         prepared = adapter.prepare(vllm_snapshot())

@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path
 
-from Gepetto.E3.gate.ports.audit import (
+from Gepetto.E3.llmac.ports.audit import (
     AUDIT_EVENT_DTOS,
     AUDIT_EVENT_TYPES,
     AuditContractError,

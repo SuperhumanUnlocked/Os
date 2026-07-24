@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.E3.gate.evidence import (
+from Gepetto.E3.llmac.evidence import (
     EVIDENCE_ROOT_ENV_KEY,
     HASH_INDEX_NAME,
     LAYOUT_DIRS,
@@ -29,7 +29,7 @@ from Gepetto.E3.gate.evidence import (
     write_hash_index,
     write_raw_artifact,
 )
-from Gepetto.E3.gate.identity import IdValidationError, run_event_id
+from Gepetto.E3.llmac.identity import IdValidationError, run_event_id
 
 SUBJECT = "a" * 64
 CAMPAIGN = "b" * 64

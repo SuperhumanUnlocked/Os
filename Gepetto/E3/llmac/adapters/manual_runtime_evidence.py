@@ -9,9 +9,9 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from Gepetto.E3.gate.evidence import RAW_DIR_NAME, write_raw_artifact
-from Gepetto.E3.gate.parsers import sglang_init, trtllm_init, vllm_init
-from Gepetto.E3.gate.ports.runtime_evidence import (
+from Gepetto.E3.llmac.evidence import RAW_DIR_NAME, write_raw_artifact
+from Gepetto.E3.llmac.parsers import sglang_init, trtllm_init, vllm_init
+from Gepetto.E3.llmac.ports.runtime_evidence import (
     EVIDENCE_ACQUISITION_MANUAL_VERIFIED,
     RUNTIME_FAMILY_SGLANG,
     RUNTIME_FAMILY_TRTLLM,
