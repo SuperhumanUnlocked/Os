@@ -1,0 +1,14 @@
+{
+  "schema_version": "relocation-locator@v1",
+  "campaign": "BL-052A-S1",
+  "historical_root": "workspace/transfer/",
+  "current_root": "D:\\Lab.evidence\\harvest\\bl-052a-s1",
+  "relocation_manifest": "D:\\Lab.evidence\\harvest\\bl-052a-s1\\RELOCATION_MANIFEST.json",
+  "manifest_sha256": "5092d3f2287aa0c1f51d214f13b744c30172645c6916fedd669467759c44f37f",
+  "reason": "pre-W5 cleanup step 3",
+  "date": "2026-07-25",
+  "relocated_file_count": 27,
+  "excluded_tracked": [
+    "workspace/transfer/toplist-doc-scan.md (retained in-repo; snapshot citations remain valid)"
+  ]
+}
