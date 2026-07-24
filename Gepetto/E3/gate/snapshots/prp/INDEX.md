@@ -123,8 +123,9 @@ Full hashes:
 ## Field-level caveat carried by every snapshot
 
 **`readiness_budget = 120` is the weakest field in this set.** It is the only readiness budget on
-disk (`readiness-behavior.md` §"Declared readiness budget": every installed spec carries
-`metadata.health_timeout: 120`), but that is the device agent's allowance for *installed* profiles,
+disk (`workspace/BL-052A-S1_PRP_Launch_Procedures.md` §1; historical capture:
+`Z_Archiv/workspace_bl052/workspace/transfer/ap2b-analysis/readiness-behavior.md`
+§"Declared readiness budget"), but that is the device agent's allowance for *installed* profiles,
 and **every W1 run exceeded it** — 521 s (B1), 672 s (B2), 401 s (B3), 231 s / 221 s (b4f). A 120 s
 budget would have aborted all five. It is recorded because the field is mandatory and 120 is the
 only sourced value; it is *not* a validated budget for these subjects, and it is not hashed into

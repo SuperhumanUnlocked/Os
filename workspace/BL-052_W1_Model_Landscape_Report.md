@@ -1,6 +1,6 @@
 # BL-052 W1 — Model Landscape Report + Research Shortlist v0
 
-**Version:** v1.0 (persisted companion of BL-052_Baseline_IST_Before_Assessment.md)
+**Version:** v1.0 (persisted companion of `Z_Archiv/workspace_bl052/workspace/BL-052_Baseline_IST_Before_Assessment.md`)
 **Sources:** R1-P (Perplexity), R1-G (Gemini), R1-X (Grok) — all responding to Research Brief R1. Source quality: all three mix priority-1 (model cards, runtime docs) with priority-3/4 (VRAM-calculator sites, Reddit). Every memory number below is **research input, not ground truth** — probes + campaign produce truth (I8).
 **Gate:** G1 draft — shortlist awaits operator approval.
 

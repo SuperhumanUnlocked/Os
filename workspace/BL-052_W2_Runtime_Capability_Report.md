@@ -1,6 +1,6 @@
 # BL-052 W2 — Runtime Capability Report
 
-**Version:** v1.0 (persisted companion of BL-052_Baseline_IST_Before_Assessment.md)
+**Version:** v1.0 (persisted companion of `Z_Archiv/workspace_bl052/workspace/BL-052_Baseline_IST_Before_Assessment.md`)
 **Sources:** R2-P (Perplexity), R2-X (Grok), R2-G (Gemini) on Research Brief R2. All memory/backend claims = research input; PRP probes + campaign produce truth (I8).
 **Feeds:** G1 (primary paths), W4 (probe list), W5 (flags/profile contract), W7 (observability, timeouts).
 

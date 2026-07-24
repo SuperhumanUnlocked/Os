@@ -1,6 +1,6 @@
 # BL-052 W3 — External Assessment Methodology Report
 
-**Version:** v1.0 (persisted companion of BL-052_Baseline_IST_Before_Assessment.md)
+**Version:** v1.0 (persisted companion of `Z_Archiv/workspace_bl052/workspace/BL-052_Baseline_IST_Before_Assessment.md`)
 **Date:** 2026-07-19
 **Sources:** R3-P (Perplexity), R3-X (Grok), R3-G (Gemini) on Research Brief R3. Unlike W1/W2, the three sources show **strong convergence** — divergences are design choices (flagged §8), not empirical conflicts; no probes required.
 **Feeds:** W4 Assessment Contract (Triangle-mandatory) → BL-052A Epoptis refactor concept (W7).

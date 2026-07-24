@@ -26,6 +26,8 @@ Renew Gepetto's local LLM portfolio, runtime stack, assessment methodology, runt
 | Registry | S0 (`EC/registry/data/registry.db`) = SoT for model identity + runtime deployment data |
 | Profiles | `Spark/profiles/*.sh` + `Spark/agent/specs/` manually maintained; docs (master.md §4) possibly stale vs. live devices |
 | Operator-stated | Spark profiles outdated + too numerous; new model artifacts on device, unassessed; runtimes/containers possibly newer than documented |
+| W5 truth reconstruction | Keep **Declared** (Registry), **Effective** (script/spec/container), and **Observed** (live activation) distinct; W5 reconstructs and canonicalizes effective truth rather than filling nominal fields. |
+| Central profile ownership | Correct per-LLM start parameters live once in the central Gepetto LLM DB/Registry and feed W6 artifact generation; no parallel profile truth. |
 
 ## 3. Invariants (bind every step)
 
@@ -66,7 +68,7 @@ Order: W0 → (W1‖W2‖W3) → W4/W5 → W6/W7 → W8 → W9 → W10 → W11. 
 
 ## 5. Deferred (reopen triggers)
 
-Auto model download · auto discovery/assessment · continuous regression monitoring · auto model replacement · multi-node inference · fine-tuning/LoRA · benchmark publication · full ProArt production integration (→ BL-036) · auto parameter optimization.
+Auto model download · auto discovery/assessment · continuous regression monitoring · auto model replacement · multi-node inference · fine-tuning/LoRA · benchmark publication · full ProArt production integration (→ BL-036) · auto parameter optimization · config-loader empty-string semantics for the remaining GATE env keys (only the evidence-root opt-in is fixed) · Registry KV-cap SQL CHECK hardening (ordering invariant is Python-only) · FP4/NVFP4 cache-twin dedup (~130 GB; alias-name A/B is a no-op; deletion ruling still applies).
 
 ## 6. Triangle Watch-Points (carried into steps)
 

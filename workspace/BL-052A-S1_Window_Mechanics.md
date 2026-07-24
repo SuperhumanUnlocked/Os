@@ -23,4 +23,4 @@ Close: `rm ~/gate-capture/ap2b/WINDOW_OPEN` then `docker ps` (expect empty).
 - Stranded runs: `uv run -m Gepetto.E3.gate abort <UUID>` (pre-RUNNING only). `status` lists all.
 
 ## Invariants
-Serial only (wrapper refuses if any `gate-prp-*` container runs). Registry instances OFF. Port 8001 loopback both sides (tunnel bridges). Evidence root env `GEPETTO_GATE_EVIDENCE_ROOT=D:\Lab.evidence\gate` (persistent via setx; new terminal after setx). Helper env overrides: GATE_REMOTE_HOST/GATE_REMOTE_DIR/GATE_TRANSFER_DIR (defaults correct since AP-10).
+Serial only (wrapper refuses if any `gate-prp-*` container runs). Registry instances OFF. Port 8001 loopback both sides (tunnel bridges). Device-agent `:8000/health` is liveness only; runtime readiness uses the descriptor endpoint from PRP Launch Procedures §1. Evidence root env `GEPETTO_GATE_EVIDENCE_ROOT=D:\Lab.evidence\gate` (persistent via setx; new terminal after setx). Helper env overrides: GATE_REMOTE_HOST/GATE_REMOTE_DIR/GATE_TRANSFER_DIR (defaults correct since AP-10).
