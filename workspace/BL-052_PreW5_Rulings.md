@@ -3,7 +3,7 @@
 **Status:** INTERIM SSOT for closed pre-W5 rulings. Superseded and archived by the Framework v1.1 consolidation (step-4 exit); until then, this file is the authoritative record of ruling wordings.
 **Language note (deliberate exception):** Ruling wordings are recorded VERBATIM in German as decided (operator + Triangle), to prevent dilution. The English rendering happens once, reviewed, at the v1.1 consolidation.
 **Process:** Each closed ruling is appended here and committed before the next ruling discussion starts. Amendments to a closed ruling = dated marker, never silent edit.
-**Open:** 4b (device hash) · 4c (anchor set). Closed: 4d, 4a.
+**Open:** 4c (anchor set). Closed: 4d, 4a, 4b.
 
 ---
 
@@ -52,10 +52,41 @@ Diese Record-Schicht wird nie gelöscht und ist die alleinige originäre Wahrhei
 
 ---
 
+## Ruling 4b — Device Identity, Hardware Declaration & Drift Handling (CLOSED 2026-07-25; v2 nach Triangle-Review, alle 6 Änderungen + Minors eingearbeitet)
+
+**Kernprinzip (Triangle):** Physische Geräte-Identität, Hardware-Fähigkeitsprofil, technischer Descriptor und Governance-Autorisierung sind **vier verschiedene Konzepte** und werden nie vermischt.
+
+**1. Vier Konzepte:**
+- **`device_id`** = opake, provisionierte Identität der physischen Geräte-*Instanz*. Physischer Tausch erzeugt eine neue `device_id`, auch bei identischem Profil (baugleiches Ersatzgerät); Lineage über `supersedes_device_id`. Bestehende Achsen-Semantik bleibt: `device_id` ist und bleibt die subject_id-Achse.
+- **Hardware-Profil** (`hardware_profile_hash`, Fähigkeits-Fingerprint, KEINE Identität): CPU-Modell + Architektur (aarch64/x86_64) · GPU-Modell, Anzahl, Compute Capability, Topologie · Speicher-Pools getrennt (UMA, VRAM, Host-RAM) · relevante Beschleuniger-/Interconnect-Eigenschaften. `device_class` (Spark, Mac Studio, …) = beschreibende Metadaten, keine Hash-Achse.
+- **Execution-Platform-Descriptor** (versioniert, `device_descriptor_id@version` + `descriptor_digest`): OS + Kernel · native/WSL2/Virtualisierungs-Modus · GPU-Treiber · Firmware · relevante Container-Runtime · Host-CUDA. Container-CUDA bleibt getrennt — ist bereits Runtime-Image-Identität. Jede Änderung = neue autorisierte Version.
+- **Governance-Autorisierung:** MK/governance-Record, der den `descriptor_digest` referenziert. HW-/Plattform-Änderung ist ein governancepflichtiger Prozess (Autorisierungs-Record), aber governance ist NICHT semantischer Owner der technischen Fakten (Coding-Invariants One-Owner; I2-Muster: Technik misst/beschreibt, Governance entscheidet).
+
+**2. Ownership:** Technischer Device-Descriptor → künftige **Device-/EC-Registry** (BL-106). Autorisierung → **MK/governance**. E³-Run-Bindung referenziert beides (Descriptor-Digest + Autorisierungs-Record). BL-106 darf beide Tabellen initial in einer physischen DB implementieren; semantische Ownership bleibt explizit getrennt.
+
+**3. Interim = Cutover, keine Ownership-Migration:** Bis BL-106 landet, lebt der Descriptor als **campaign-lokaler E³ Specification Record** mit `authority=OPERATOR_INTERIM` (kein globales Geräteregister). Nach BL-106 binden NEUE Runs an Registry-Descriptor + Governance-Autorisierung; bestehende E³-Records bleiben unveränderliche historische Records. Keine Rückmigration, kein Rewriting, keine Dual-Write-Phase (AP-13b-Cutover-Muster). BL-106-Entparkung ist NICHT Voraussetzung für die Spark-Kampagne.
+
+**4. Declared vs. Observed (Retention-konsistent mit 4a):**
+- **`device-observation.json`**: normalisierter, schema-versionierter, DAUERHAFT erhaltener Observation Record; das Run-Manifest bindet an dessen Digest.
+- **Roh-Dumps/Kommando-Outputs**, aus denen er erzeugt wird: Raw-Schicht, purgebar nach 4a §6 (verifizierte Extraktion inkl. Replay).
+
+**5. Durchsetzung (ML v1.1 bleibt eingefroren):** Run-Vorbereitung verweigert bei bekanntem Descriptor-Mismatch bereits VOR dem Runtime-Start; post-launch festgestellter Mismatch ⇒ Run INVALID. Interim-Kodierung ohne ML-Änderung: `run_validity=INVALID`, `invalid_reason=MANIFEST_MISMATCH`, `mismatch_axis=DEVICE_DESCRIPTOR`. Promotion von `DEVICE_MISMATCH` zum First-Class-Reason = **ML-v1.2-Agenda** (gemeinsame Session mit dem Parser-Telemetrie-Ruling).
+
+**6. Drift-Semantik — Gültigkeit ≠ Aktualität:** Historische Runs bleiben gültig für ihren gebundenen Descriptor. Jede Descriptor-Änderung erzeugt eine neue Version; Wirkung auf bestehende Ergebnisse: unbekannter/relevanter Impact ⇒ `STALE`; nachweislich irrelevante Änderung ⇒ `COMPATIBLE` mit autorisiertem Impact-Record; Hardware-Profil-Änderung ⇒ default `STALE`. Status wird aus unveränderlichen **Drift-/Impact-Records** abgeleitet (DB-View), nie als mutierbares Flag. Re-Test-Umfang = Kampagnen-Policy (Richtwert: neuer device_id = volle Neubewertung; Versions-Bump = gezielte L0-Revalidierung + Stichproben) — Detail S2/S3.
+
+**7. Volatiler Zustand (keine Identität, kein Descriptor):** freier Massenspeicher, Auslastung, Prozesse — pro Run/Preflight beobachtet. Freier Speicher für Erstinstallation (Runtime+LLM-Bedarf) = L0-/Installations-Feasibility-Check.
+
+**8. Kardinalität & Subjekte:** Ein Gerät : viele Clients (perspektivisch m:n mit Gültigkeitsintervallen; external_1 + external_2 teilen heute eine Maschine). Keine Re-Migration der 16 Subjekte für die Descriptor-Versions-Bindung; ein künftiger physischer Tausch (neue device_id) erzeugt naturgemäß neue subject_ids — das ist gewollte Semantik, keine Migration.
+
+**9. Umsetzung:** Descriptor-Schema (Feldliste, Kanonisierung, Digest), Observation-Schema, Gate-Prüfung, Drift-/Impact-Records = **S2-Konzept**. Erster Spark-Descriptor: Seed aus vorhandenen Captures NUR wenn schema-konform, sonst frische Capture in S2. ProArt: erster Descriptor bei der I4/WSL2-Verifikation. Devices-Spalte aus 4a §4 = `device_descriptor_id@version` + `descriptor_digest`.
+
+---
+
 ## Consolidation duties collected for Framework v1.1 (step-4 exit)
 
 - Ruling 4d → new invariant (Catalog-before-Execution) + S2/S3 staging note.
 - Ruling 4a → invariant/section amendments per above; **Integration Requirements §4: SEALED = Variante B**.
+- Ruling 4b → device-identity model (four concepts) into the Framework; BL-106 scope note (Devices table + authorization record, semantic owners separate); **ML v1.2 agenda += DEVICE_MISMATCH promotion** (with parser telemetry ruling).
 - W3 provenance reference into the Framework (never into frozen ML v1.1).
 - Framework prose naming consolidation GATE → LLMAC (proper noun).
-- Pending: 4b, 4c wordings.
+- Pending: 4c wording.
