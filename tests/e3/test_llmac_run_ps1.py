@@ -171,3 +171,18 @@ class TestArgValidation:
     def test_no_command_is_rejected(self, tmp_path):
         proc, _ = run([], tmp_path)
         assert proc.returncode != 0
+
+
+class TestLandingDir:
+    # Hermetic: the default is a hardcoded out-of-tree path; asserting it via source keeps
+    # the suite from ever writing into the real D:\Lab.evidence.
+    def test_default_landing_dir_is_out_of_tree_with_no_working_tree_fallback(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        assert r"D:\Lab.evidence\incoming\llmac" in source
+        assert "workspace\\transfer" not in source
+
+    def test_env_override_still_wins(self, tmp_path):
+        proc, transfer = run(["ingest", UUID, "20260720T153332-h1"], tmp_path)
+        assert proc.returncode == 0, proc.stderr
+        assert (transfer / "runtime-init-trtllm-20260720T153332-h1.log").is_file()
+        assert (transfer / "device-state-20260720T153332-h1.json").is_file()

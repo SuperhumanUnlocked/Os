@@ -12,7 +12,7 @@
 
     llmac-run.ps1 ingest <uuid> <wrapper-id>
       scp's the two evidence files for <wrapper-id> from spark-509a into
-      workspace\transfer\w2, then runs attach-evidence -> execute-prp ->
+      D:\Lab.evidence\incoming\llmac, then runs attach-evidence -> execute-prp ->
       status. Any failing step is a HARD STOP with the full error.
 
   Assumes the SSH tunnel to spark-509a is already up.
@@ -22,7 +22,7 @@
     LLMAC_REMOTE_DIR   (gate-capture/ap2b)   remote capture directory
     LLMAC_CLI          (uv run --locked python -m Gepetto.E3.llmac)
     LLMAC_SCP          (scp)                 scp executable (shimmed in tests)
-    LLMAC_TRANSFER_DIR (workspace\transfer\w2)  local landing dir for scp
+    LLMAC_TRANSFER_DIR (D:\Lab.evidence\incoming\llmac)  local landing dir for scp
 #>
 [CmdletBinding()]
 param(
@@ -40,7 +40,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot   = Split-Path $PSScriptRoot -Parent
-$TransferDir = if ($env:LLMAC_TRANSFER_DIR) { $env:LLMAC_TRANSFER_DIR } else { Join-Path $RepoRoot 'workspace\transfer\w2' }
+$TransferDir = if ($env:LLMAC_TRANSFER_DIR) { $env:LLMAC_TRANSFER_DIR } else { 'D:\Lab.evidence\incoming\llmac' }
 $RemoteHost = if ($env:LLMAC_REMOTE_HOST) { $env:LLMAC_REMOTE_HOST } else { 'gepetto@spark-509a' }
 $RemoteDir  = if ($env:LLMAC_REMOTE_DIR)  { $env:LLMAC_REMOTE_DIR }  else { 'gate-capture/ap2b' }
 $ScpExe     = if ($env:LLMAC_SCP) { $env:LLMAC_SCP } else { 'scp' }

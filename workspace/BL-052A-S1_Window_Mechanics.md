@@ -17,7 +17,7 @@ Close: `rm ~/gate-capture/ap2b/WINDOW_OPEN` then `docker ps` (expect empty).
 5. SPARK: `cd ~/gate-capture/ap2b/bin && ./stop-run.sh gate-prp-<wrapper-id>` (container name = `gate-prp-` + wrapper-id; graceful stop, log finalize, sha256, port-freed verify, never remove).
 
 ## Failure semantics
-- Failed attach: run stays AWAITING_MANUAL_LAUNCH, same ingest command retryable (evidence files persist in `workspace\transfer\w2`).
+- Failed attach: run stays AWAITING_MANUAL_LAUNCH, same ingest command retryable (evidence files persist in `D:\Lab.evidence\incoming\llmac`). *(upd. 2026-07-25: wrapper landing default moved out of the working tree; `workspace\transfer\w2` no longer used. Override with `LLMAC_TRANSFER_DIR`.)*
 - INVALID at attach = identity/telemetry gate; CLI prints invalid_reasons; bundle → aborted/. Diagnose before relaunch (log already local).
 - CLI exit 0 = command completed (incl. recorded FAIL verdicts); run truth = STATE + manifest, never script completion.
 - Stranded runs: `uv run -m Gepetto.E3.llmac abort <UUID>` (pre-RUNNING only). `status` lists all.
