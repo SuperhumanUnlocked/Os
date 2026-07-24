@@ -3,7 +3,7 @@
 **Status:** INTERIM SSOT for closed pre-W5 rulings. Superseded and archived by the Framework v1.1 consolidation (step-4 exit); until then, this file is the authoritative record of ruling wordings.
 **Language note (deliberate exception):** Ruling wordings are recorded VERBATIM in German as decided (operator + Triangle), to prevent dilution. The English rendering happens once, reviewed, at the v1.1 consolidation.
 **Process:** Each closed ruling is appended here and committed before the next ruling discussion starts. Amendments to a closed ruling = dated marker, never silent edit.
-**Open:** 4c (anchor set). Closed: 4d, 4a, 4b.
+**Open:** — (alle vier Rulings geschlossen). Closed: 4d, 4a, 4b, 4c. Nächster Schritt: v1.1-Konsolidierung (step-4 exit).
 
 ---
 
@@ -82,11 +82,38 @@ Diese Record-Schicht wird nie gelöscht und ist die alleinige originäre Wahrhei
 
 ---
 
+## Ruling 4c — GenesisEngine: Bootstrap-Modellset, Auswahl, Ownership, Replacement (CLOSED 2026-07-25; v2 nach Triangle-Review, alle 7 Änderungen + Interim-Cutover-Präzisierung)
+
+**Kernsatz (Triangle):** Die GenesisEngine ist ein **MK-autorisiertes, E³-evidenziertes Set plattformspezifischer, unabhängig qualifizierter Bootstrap-Routen**; Registry und Inventar zeigen Projektionen; Verfügbarkeit, Präsenz und Replacement werden getrennt modelliert.
+
+**1. Begriff & Zweck:** Die GenesisEngine ist das kuratierte, redundante Bootstrap- und Recovery-Set, das darauf ausgelegt ist, **mindestens eine lauffähige Ausführungsroute zu erhalten** („intended to preserve at least one viable execution route“ — bewusst keine Garantie-Formulierung). Die Genesis-Modelle müssen die künftigen Agentenprozesse der Selbstoptimierung (Phase-5-Update-Agent) tragen können. Zwei getrennte Ziele: **Operational Recovery** (mindestens eine bereits präsente Genesis-Route bleibt startfähig) und **Clean Install** (Installer versucht extern beziehbare Genesis-Routen; Resilienz-Ziel, keine Garantie). Phase 1 schafft die Designation, nicht die Clean-Install-Fähigkeit. Default: 3 LLMs pro Runtime pro Plattform als **Planungs-Default, kein Verfügbarkeitsbeweis**. Name ersetzt alle früheren Arbeitstitel („LegacyLLMs“, „Anchor-Set“).
+
+**2. Zulassung & Auswahl — harte Floors, dann Ranking:** Auswahl bei **W10**, evidenzbasiert. Genesis-Zulassung erfordert harte Floors über ALLE Ebenen: **L0** (Load/Start/Ressourcen-Feasibility) · **L1** (Protokoll-, Parser-, Schema-Korrektheit) · **L2** (erforderliche Genesis-Capability-Packs: Dokumentenverständnis/Constraint-Extraktion, Structured Output für Launch-Deskriptoren, Toolcall-Zuverlässigkeit, Instruction Control, vergleichendes Reasoning) · **L3** (wiederholte Full-Chain-Zuverlässigkeit + Recovery). Jede designierte Kombination muss das Genesis-Minimum **eigenständig** erfüllen. Erst nach den Floors: Ranking nach Rollen-Fit, Effizienz, Limits. **W10 bewertet korrelierte Ausfalldomänen** (distinkte Modellfamilien/Artefakte — FP4-Twins zählen als EINE —, distinkte Runtime-Familien/Images, distinkte Bezugsquellen, Lizenz + fortdauernde Beziehbarkeit, Plattform-Kompatibilität). Die Kampagne bleibt plattformoptimiert; das Genesis-Rollenprofil ist Auswahllinse, keine Kampagnen-Umkehr. Rollenprofil = W10-Input; messende Packs = reguläre Katalog-Autorierung per 4d.
+
+**3. Ownership & Autorisierung (TA-konform):** **E³** produziert den evidenzbasierten Auswahlvorschlag → **Triangle-Review** (ChatGPT + Gemini) → **Operator-Approval** → autoritativer Record ist ein **MK-owned Genesis Decision Record** (TA: Entscheidungen gehören ins MK Synthesis Ledger; E³ speichert „what works“). **Interim** bis das MK Synthesis Ledger existiert: file-backed mit `authority=OPERATOR_INTERIM`, semantisch MK-owned; bei Ledger-Landung binden NEUE Entscheidungen dorthin, bestehende Records bleiben unveränderlich — Cutover, keine Rückmigration (4b-§3-Muster). E³-DB und Registry tragen nur **Projektionen mit `decision_ref`**. Nebeneffekt: Die offene Framework-Handoff-Frage „model-role assignment storage target“ ist damit beantwortet (MK Synthesis Ledger, via Interim).
+
+**4. Designation ≠ Präsenz (drei getrennte Wahrheiten):**
+1. **Designations-Projektion:** Plattform · qualifizierte `subject_id` · Referenz auf validiertes Profil/Snapshot (Genesis referenziert die VOLLSTÄNDIGE validierte plattformspezifische Subject/Profile-Kombination — „LLM+Runtime“ allein ist zu schwach) · decision_ref@version · Designations-Status + Gültigkeitsintervall.
+2. **Beobachtete Artefakt-/Profil-Präsenz:** device_id · Artefakt-/Profil-Digest · Beobachtungszeitpunkt · Beobachtungsquelle.
+3. **Abgeleitete Compliance-View:** designated-but-absent · present-but-stale · ready · unavailable. „Muss geladen werden“ ist abgeleiteter Handlungsbedarf, nie gespeicherte Präsenz-Wahrheit. (One-Owner/Cache-Disziplin; Phase 1: Anzeige/manuell.)
+
+**5. Replacement — zwei Pfade:**
+- **Upgrade-Replacement:** zeitgleicher Vergleich unter demselben autorisierten Katalog, relevantem Device-Descriptor und äquivalenten Bedingungen; alle Genesis-Floors erhalten; Redundanz-/Ausfalldomänen-Diversität nicht reduziert; Triangle → Operator → neuer MK Decision Record. Katalogwechsel erfordert Bridge-Assessment oder Incumbent-Re-Run („dokumentierte Vergleichbarkeit“ allein genügt nicht).
+- **Protective Replacement:** ausgelöst durch Verfügbarkeits-, Kompatibilitäts-, Sicherheits-, Lizenz- oder Reproduzierbarkeits-Ausfall des Incumbents; Nachfolger muss die Genesis-Floors erfüllen, aber den ausgefallenen Incumbent NICHT übertreffen; jedes Downgrade / jede reduzierte Diversität steht explizit im Decision Record. Gleiche Autorisierungskette.
+- Taugliche, nicht übertreffende Modelle: reguläre Portfolio-Aufnahme ohne Genesis-Status.
+
+**6. Verfügbarkeitsstrategie (Operator-Ruling):** Keine lokalen Weight-Archive. Verfügbarkeit beruht auf Redundanz + Ausfalldomänen-Diversität (§2) + Präsenz-Sichtbarkeit (§4; Device-zu-Device-Kopie statt Neudownload, solange ein Gepetto-Device die Kombination trägt). **Explizit akzeptiertes Restrisiko:** Clean-Install-Verfügbarkeit ist probabilistisch (externe Beziehbarkeit), nicht absolut.
+
+**7. Phase-5-Zielbild — nur Capability-Anforderungen gebankt (keine Architektur-Vorentscheidung):** Der künftige Update-Agent muss können: Kandidaten entdecken · versionierte Guidance beschaffen und zuordnen · Launch-Hypothesen erzeugen · autorisierte Assessments ausführen · Artefakt-Gleichheit vor Device-zu-Device-Transfer verifizieren (Paket-Manifest + Payload-Digest; ob `content_digest` je subject_id-Achse wird, bleibt separat geparkt) · Genesis-Replacement vorschlagen · menschliche/MK-Autorisierung erhalten. Kadenz, UX-Flow, Transfer-Prozess: NICHT gebunden. Taxonomie-Mapping (bereits deckungsgleich mit der Maschinerie): Source facts = Harvest-Excerpts · Derived constraints = parameter_provenance-Regeln · Launch hypotheses = Snapshots · Validated profiles = W5-Profile. **Bindende Phase-1-Designpflicht daraus (W5/S2): alle Specification-/Observation-Records agent-konsumierbar strukturieren** (maschinenlesbar, quellen- und versionsgebunden). Installer-Download-Automatik bleibt Deferred.
+
+---
+
 ## Consolidation duties collected for Framework v1.1 (step-4 exit)
 
 - Ruling 4d → new invariant (Catalog-before-Execution) + S2/S3 staging note.
 - Ruling 4a → invariant/section amendments per above; **Integration Requirements §4: SEALED = Variante B**.
 - Ruling 4b → device-identity model (four concepts) into the Framework; BL-106 scope note (Devices table + authorization record, semantic owners separate); **ML v1.2 agenda += DEVICE_MISMATCH promotion** (with parser telemetry ruling).
+- Ruling 4c → GenesisEngine model into the Framework (W10 selection lens + failure-domain duty, W11 projection/presence split); Framework-Handoff open question „model-role assignment storage target“ → answered (MK Synthesis Ledger via OPERATOR_INTERIM); W5/S2 design duty „agent-consumable records“.
 - W3 provenance reference into the Framework (never into frozen ML v1.1).
 - Framework prose naming consolidation GATE → LLMAC (proper noun).
-- Pending: 4c wording.
+- ALLE vier Rulings geschlossen — Konsolidierungs-WO kann geschnitten werden.
