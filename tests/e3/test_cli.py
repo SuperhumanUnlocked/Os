@@ -353,3 +353,36 @@ class TestEntryPoint:
         source = (Path(cli.__file__).parent / "__main__.py").read_text(encoding="utf-8")
         assert "from Gepetto.E3.llmac.cli import main" in source
         assert "sys.exit(main())" in source
+
+
+class TestEvidenceRootResolution:
+    """The CLI must read the config layer, not only the ENV key (concept 3.5)."""
+
+    def test_config_layer_value_resolves(self, tmp_path, monkeypatch):
+        target = tmp_path / "from_config"
+        monkeypatch.setattr(cli, "load_config", lambda: {"paths": {"llmac_evidence_root": str(target)}})
+        root = cli.resolve_root(env={})
+        assert root == target
+        assert (root / "working").is_dir()
+
+    def test_config_layer_is_wired_into_main(self, tmp_path, monkeypatch):
+        target = tmp_path / "from_config"
+        monkeypatch.setattr(cli, "load_config", lambda: {"paths": {"llmac_evidence_root": str(target)}})
+        monkeypatch.delenv("GEPETTO_LLMAC_EVIDENCE_ROOT", raising=False)
+        code = cli.main(["status"], driver_factory=lambda *a, **k: FakeDriver(rows=()))
+        assert code == cli.EXIT_OK
+
+    def test_env_key_still_resolves_when_config_is_empty(self, tmp_path, monkeypatch):
+        target = tmp_path / "from_env"
+        monkeypatch.setattr(cli, "load_config", lambda: {})
+        root = cli.resolve_root(env={"GEPETTO_LLMAC_EVIDENCE_ROOT": str(target)})
+        assert root == target
+        assert (root / "working").is_dir()
+
+    def test_neither_source_raises_naming_both(self, monkeypatch):
+        monkeypatch.setattr(cli, "load_config", lambda: {})
+        with pytest.raises(EvidenceRootError) as ei:
+            cli.resolve_root(env={})
+        message = str(ei.value)
+        assert "GEPETTO_LLMAC_EVIDENCE_ROOT" in message
+        assert "paths.llmac_evidence_root" in message

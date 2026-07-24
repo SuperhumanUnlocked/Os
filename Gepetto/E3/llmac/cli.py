@@ -19,6 +19,7 @@ from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.config.loader import load_config
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -58,6 +59,11 @@ def build_driver(root: Path, runtime_family: str = "vllm") -> LlmacDriver:
 
 
 def resolve_root(config=None, env=None) -> Path:
+    # Standalone CLI: no launcher injects ENV, so read the config layer ourselves.
+    # load_config folds GEPETTO_LLMAC_EVIDENCE_ROOT (highest) onto paths.llmac_evidence_root,
+    # which store.resolve_root reads first — ENV override without a second read.
+    if config is None:
+        config = load_config()
     return store.ensure_layout(store.resolve_root(config, env))
 
 
