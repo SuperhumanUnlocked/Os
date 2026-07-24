@@ -25,6 +25,11 @@ docs/architecture/* text eol=lf linguist-generated
 # PowerShell: CRLF (Windows native)
 *.ps1 text eol=crlf
 
+# E3 GATE frozen init/full-log fixtures: byte-exact freeze, no EOL conversion
+# (freeze digests in tests/e3 must be deterministic across core.autocrlf settings)
+tests/e3/fixtures/prp_init_logs/*.log -text
+tests/e3/fixtures/prp_full_logs/*.log -text
+
 # Binary files: no conversion
 *.db binary
 *.sqlite binary
