@@ -18,6 +18,9 @@ from Gepetto.E3.llmac.ports.runtime_evidence import (
 )
 
 # Entrypoint and command are Launch-Descriptor fields (W5 AP-3), never parser input.
+
+# NGC images print a standalone version banner; non-NGC images name the version only
+# inside the engine-init record, so both spellings are load-bearing.
 _VERSION_RE = re.compile(r"vLLM Version (\S+)")
 _ENGINE_INIT_MARKER = "Initializing a V1 LLM engine"
 _ENGINE_INIT_VERSION_RE = re.compile(rf"{_ENGINE_INIT_MARKER} \(v(\S+?)\) with config")
