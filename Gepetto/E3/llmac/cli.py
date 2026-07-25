@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from Gepetto.E3.llmac import evidence as store
+from Gepetto.E3.llmac import harvest
 from Gepetto.E3.llmac import identity_migration
 from Gepetto.E3.llmac.adapters.file_audit_outbox import FileAuditOutbox
 from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
@@ -49,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
     abort.add_argument("--reason", default="operator abort")
 
     subcommands.add_parser("status", help="list known runs and their state")
+
+    harvest = subcommands.add_parser(
+        "harvest-validate", help="validate harvest records (read-only); a file or a directory"
+    )
+    harvest.add_argument("path", help="path to a harvest record JSON file or a directory of them")
     return parser
 
 
@@ -71,6 +77,15 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     out = stdout or sys.stdout
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    # Ahead of resolve_root: validation reads a caller-named path and must not create the
+    # evidence layout, nor fail because no evidence root is configured.
+    if args.command == "harvest-validate":
+        try:
+            return _harvest_validate(args, out)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_FAILED
 
     try:
         root = resolve_root()
@@ -98,6 +113,44 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
 
     parser.error(f"unknown command {args.command!r}")
     return EXIT_USAGE
+
+
+def _harvest_record_files(path: Path) -> list[Path]:
+    if path.is_dir():
+        return sorted(path.rglob("*.json"))
+    if path.is_file():
+        return [path]
+    raise FileNotFoundError(f"no such file or directory: {path}")
+
+
+def _load_harvest_records(path: Path) -> list[tuple[str, object]]:
+    """A file may carry one record or a list of them; the label keeps the source visible."""
+    loaded: list[tuple[str, object]] = []
+    for candidate in _harvest_record_files(path):
+        document = json.loads(candidate.read_text(encoding="utf-8"))
+        entries = document if isinstance(document, list) else [document]
+        for index, record in enumerate(entries):
+            label = candidate.name if len(entries) == 1 else f"{candidate.name}[{index}]"
+            loaded.append((label, record))
+    return loaded
+
+
+def _harvest_validate(args, out) -> int:
+    """Read-only: it validates, it never writes or moves records."""
+    loaded = _load_harvest_records(Path(args.path))
+    if not loaded:
+        print("no harvest records found", file=out)
+        return _result(out, "EMPTY", "-")
+
+    verdicts = harvest.validate_corpus(record for _, record in loaded)
+    for (label, _), verdict in zip(loaded, verdicts):
+        outcome = "PASS" if verdict.ok else f"FAIL {verdict.reason}"
+        print(f"{verdict.record_id:<64} {verdict.status:<16} {outcome}  ({label})", file=out)
+
+    failed = sum(1 for verdict in verdicts if not verdict.ok)
+    print(f"{len(verdicts)} record(s), {failed} invalid", file=out)
+    _result(out, "INVALID" if failed else "VALID", "-")
+    return EXIT_FAILED if failed else EXIT_OK
 
 
 def _prepare(args, driver_factory, root, out) -> int:

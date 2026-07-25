@@ -120,7 +120,7 @@ class TestDispatch:
         assert code == cli.EXIT_OK
         assert driver.calls[0] == ("status",)
 
-    def test_all_five_commands_are_registered(self):
+    def test_every_command_is_registered(self):
         parser = cli.build_parser()
         actions = [a for a in parser._actions if a.dest == "command"]
         assert set(actions[0].choices) == {
@@ -129,6 +129,7 @@ class TestDispatch:
             "execute-prp",
             "abort",
             "status",
+            "harvest-validate",
         }
 
 
