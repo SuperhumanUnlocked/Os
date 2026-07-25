@@ -324,7 +324,7 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 ```powershell
 cd D:\Lab
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=D:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
@@ -465,7 +465,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **4437 passed + 21 skipped standard-env** (nach 2b-0 Fixture-Freeze-Fix, 2026-07-24; davon 1370 in `tests/e3`) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3` (Pfad korrigiert 2026-07-24: `tests/e3` fehlte seit S1 im Golden-Path-Befehl — Läufe ohne diesen Teil liefern ~3070 und sind KEIN gültiges Commit-Gate). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test Baseline:** **4437 passed + 21 skipped standard-env** (nach 2b-0 Fixture-Freeze-Fix, 2026-07-24; davon 1370 in `tests/e3`) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3` (Pfad korrigiert 2026-07-24: `tests/e3` fehlte seit S1 im Golden-Path-Befehl — Läufe ohne diesen Teil liefern ~3070 und sind KEIN gültiges Commit-Gate). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheiterte außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5). **Behoben 2026-07-25:** Basetemp auf `D:\Temp\pytest-gepetto` / `D:\Temp\pytest-scoped` umgezogen (längenneutral, MAX_PATH bleibt gewahrt; `C:\Temp` manuell geräumt). Ursache war eine ACL-Sperre aus gemischten elevated/standard-Läufen, verdeckt durch `-ErrorAction SilentlyContinue` im Cleanup — der verschluckte Fehler tauchte erst als hunderte PermissionError-Setup-Fehler wieder auf. Cleanup scheitert jetzt laut. OFFEN: warum benötigen 3 Tests überhaupt Admin-Rechte (std 21 skips vs admin 18) — solange gemischt gelaufen wird, kehrt die ACL-Sperre zurück.
 
 
 ### Backlog
