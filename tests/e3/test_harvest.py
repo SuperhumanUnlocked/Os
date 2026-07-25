@@ -8,6 +8,11 @@ from Gepetto.E3.llmac.harvest import HarvestValidationError
 DROP = object()
 
 REVISION = "b5f38c021d5e9ac761943255d7fc07c65adace8e"
+IMAGE_DIGEST = "sha256:bebcf9576b1720214319ee5c7ee4f7661954cbbf59ed3fcd188cd79a67f1967e"
+
+HF_REPO = {"locator_type": "hf_repo", "repo_id": "nvidia/Gemma-4-31B-IT-NVFP4", "revision": REVISION}
+CONTAINER_IMAGE = {"locator_type": "container_image", "image_digest": IMAGE_DIGEST}
+URL = {"locator_type": "url", "url": "https://example.invalid/notes"}
 
 BASE = {
     "record_schema_version": 1,
@@ -17,15 +22,15 @@ BASE = {
         "platform": "dgx-spark",
     },
     "source_class": "model_card",
-    "source_locator": {"repo_id": "nvidia/Gemma-4-31B-IT-NVFP4", "revision": REVISION},
+    "source_locator": HF_REPO,
     "source_digest": "sha256:11ee6c6c0b2a4d2f9b1c8e7a5d3f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f",
     "retrieved_at": "2026-07-25T10:00:00Z",
     "status": "FOUND",
     "excerpt": "Recommended --gpu-memory-utilization is 0.9 for this checkpoint.",
     "target": "kv_budget",
-    "parameter_provenance": "GUIDANCE_FACT",
-    "confidence": "high",
-    "authority": "publisher",
+    "provenance_kind": "GUIDANCE_FACT",
+    "evidence_tier": "OFFICIAL_DOC",
+    "confidence": "HIGH",
     "supersedes": None,
 }
 
@@ -60,7 +65,7 @@ def not_applicable(**overrides):
 
 def derived(**overrides):
     return make(**{
-        "parameter_provenance": "DERIVED_CONSTRAINT",
+        "provenance_kind": "DERIVED_CONSTRAINT",
         "derivation_rule": "kv_budget = min(vendor_ceiling, physical_max)",
         "rule_version": "v1",
         **overrides,
@@ -78,6 +83,302 @@ class TestTheBaselineRecordIsValid:
         before = json.dumps(record, sort_keys=True)
         harvest.validate_record(record)
         assert json.dumps(record, sort_keys=True) == before
+
+
+class TestChange1ProvenanceKindRename:
+    """Change 1: the field is `provenance_kind`; `parameter_provenance` is subjects.py's."""
+
+    def test_the_field_is_named_provenance_kind(self):
+        assert "provenance_kind" in harvest.REQUIRED_FIELDS
+        assert harvest.validate_record(make())["provenance_kind"] == "GUIDANCE_FACT"
+
+    def test_the_old_name_is_now_an_unknown_field(self):
+        record = make(provenance_kind=DROP)
+        record["parameter_provenance"] = "GUIDANCE_FACT"
+        record["record_id"] = harvest.compute_record_id(record)
+        with pytest.raises(HarvestValidationError, match="missing required field"):
+            harvest.validate_record(record)
+
+    def test_the_values_are_unchanged_by_the_rename(self):
+        assert harvest.PROVENANCE_KINDS == (
+            "GUIDANCE_FACT",
+            "DERIVED_CONSTRAINT",
+            "EMPIRICAL_OBSERVATION",
+            "OPERATOR_OVERRIDE",
+            "CONTRACT_DEFAULT",
+        )
+
+    def test_it_does_not_collide_with_the_subjects_module_name(self):
+        from Gepetto.E3.llmac import subjects
+
+        # Same domain, different shape: subjects owns a block, this owns a scalar. The
+        # serialized record has no module to disambiguate it, so the names must differ.
+        assert hasattr(subjects, "validate_parameter_provenance")
+        assert "parameter_provenance" not in harvest.ALL_FIELDS
+
+
+class TestChange2EvidenceTier:
+    """Change 2: source rank is its own ordered field, implementing I8's hierarchy."""
+
+    def test_the_tiers_are_i8s_hierarchy_in_order(self):
+        assert harvest.EVIDENCE_TIERS == (
+            "OFFICIAL_DOC",
+            "REPRODUCIBLE_ISSUE",
+            "INDEPENDENT_EVAL",
+            "COMMUNITY_REPORT",
+            "FORUM_LEAD",
+        )
+
+    def test_the_rank_order_is_strictly_descending_in_strength(self):
+        ranks = [harvest.tier_rank(tier) for tier in harvest.EVIDENCE_TIERS]
+        assert ranks == sorted(ranks)
+        assert ranks == list(range(len(harvest.EVIDENCE_TIERS)))
+
+    @pytest.mark.parametrize(
+        "stronger,weaker",
+        [
+            ("OFFICIAL_DOC", "REPRODUCIBLE_ISSUE"),
+            ("REPRODUCIBLE_ISSUE", "INDEPENDENT_EVAL"),
+            ("INDEPENDENT_EVAL", "COMMUNITY_REPORT"),
+            ("COMMUNITY_REPORT", "FORUM_LEAD"),
+            ("OFFICIAL_DOC", "FORUM_LEAD"),
+        ],
+    )
+    def test_a_consumer_can_compare_two_tiers(self, stronger, weaker):
+        assert harvest.tier_rank(stronger) < harvest.tier_rank(weaker)
+
+    def test_the_rank_is_an_ordinal_not_a_score(self):
+        # Positions only; nothing claims OFFICIAL_DOC is "5x" a FORUM_LEAD.
+        assert all(isinstance(harvest.tier_rank(t), int) for t in harvest.EVIDENCE_TIERS)
+
+    def test_an_unknown_tier_has_no_rank(self):
+        with pytest.raises(HarvestValidationError, match="evidence_tier must be one of"):
+            harvest.tier_rank("BLOG_POST")
+
+    @pytest.mark.parametrize("tier", list(harvest.EVIDENCE_TIERS))
+    def test_every_tier_is_accepted_on_a_record(self, tier):
+        assert harvest.validate_record(make(evidence_tier=tier))["evidence_tier"] == tier
+
+    def test_tier_is_not_an_applicability_axis(self):
+        # Change 2 splits source rank OUT of applicability; it must not creep back in.
+        assert "evidence_tier" not in harvest.APPLICABILITY_FIELDS
+        block = {**BASE["applicability"], "evidence_tier": "OFFICIAL_DOC"}
+        with pytest.raises(HarvestValidationError, match="applicability has unknown"):
+            harvest.validate_record(make(applicability=block))
+
+
+class TestChange3Confidence:
+    """Change 3: confidence is closed, and it answers a different question than the tier."""
+
+    def test_confidence_is_a_closed_tuple(self):
+        assert harvest.CONFIDENCES == ("HIGH", "MEDIUM", "LOW")
+
+    @pytest.mark.parametrize("confidence", list(harvest.CONFIDENCES))
+    def test_every_confidence_is_accepted(self, confidence):
+        assert harvest.validate_record(make(confidence=confidence))["confidence"] == confidence
+
+    def test_a_free_text_confidence_is_no_longer_accepted(self):
+        with pytest.raises(HarvestValidationError, match="confidence must be one of"):
+            harvest.validate_record(make(confidence="fairly sure"))
+
+    @pytest.mark.parametrize(
+        "tier,confidence",
+        [
+            ("OFFICIAL_DOC", "HIGH"),
+            ("OFFICIAL_DOC", "LOW"),
+            ("REPRODUCIBLE_ISSUE", "HIGH"),
+            ("REPRODUCIBLE_ISSUE", "LOW"),
+        ],
+    )
+    def test_tier_and_confidence_vary_independently(self, tier, confidence):
+        # All four corners are legal: an official card can state TP=4 for a single-GPU
+        # platform (OFFICIAL_DOC + LOW); one reproducible observation can be decisive for
+        # one image (REPRODUCIBLE_ISSUE + HIGH).
+        record = make(evidence_tier=tier, confidence=confidence)
+        assert harvest.validate_record(record)
+
+    def test_the_four_corners_are_four_distinct_records(self):
+        corners = {
+            harvest.compute_record_id(make(evidence_tier=tier, confidence=confidence))
+            for tier in ("OFFICIAL_DOC", "REPRODUCIBLE_ISSUE")
+            for confidence in ("HIGH", "LOW")
+        }
+        assert len(corners) == 4
+
+
+class TestChange4AuthorityRemoved:
+    """Change 4: `authority` is gone by operator ruling, not by oversight."""
+
+    def test_authority_is_not_a_field(self):
+        assert "authority" not in harvest.ALL_FIELDS
+
+    def test_a_record_carrying_authority_is_rejected(self):
+        record = make()
+        record["authority"] = "publisher"
+        record["record_id"] = harvest.compute_record_id(record)
+        with pytest.raises(HarvestValidationError, match="unknown field\\(s\\): authority"):
+            harvest.validate_record(record)
+
+    def test_a_record_without_authority_is_complete(self):
+        assert harvest.validate_record(make())
+
+    def test_source_class_still_carries_the_speaker(self):
+        # The reason authority could go: three of four classes name their speaker.
+        assert harvest.SOURCE_CLASSES == (
+            "model_card",
+            "vendor_playbook",
+            "container_docs",
+            "known_issues",
+        )
+
+
+class TestChange5LocatorUnion:
+    """Change 5: discriminated union — the type selects the shape, and both must agree."""
+
+    @pytest.mark.parametrize("locator", [HF_REPO, CONTAINER_IMAGE, URL])
+    def test_each_variant_is_accepted(self, locator):
+        assert harvest.validate_record(make(source_locator=locator))
+
+    @pytest.mark.parametrize(
+        "locator,optional,value",
+        [
+            (HF_REPO, "path_in_repo", "README.md"),
+            (CONTAINER_IMAGE, "path_in_image", "/opt/nvidia/entrypoint.d/99-banner.txt"),
+            (URL, "fragment", "#gpu-memory-utilization"),
+        ],
+    )
+    def test_each_variant_accepts_its_optional_key(self, locator, optional, value):
+        record = make(source_locator={**locator, optional: value})
+        assert harvest.validate_record(record)["source_locator"][optional] == value
+
+    def test_the_discriminator_is_required(self):
+        bare = {key: value for key, value in HF_REPO.items() if key != "locator_type"}
+        with pytest.raises(HarvestValidationError, match="missing required field: locator_type"):
+            harvest.validate_record(make(source_locator=bare))
+
+    def test_an_unlisted_locator_type_is_rejected(self):
+        with pytest.raises(HarvestValidationError, match="locator_type must be one of"):
+            harvest.validate_record(make(source_locator={"locator_type": "ftp", "url": "x"}))
+
+    @pytest.mark.parametrize(
+        "locator,missing",
+        [
+            ({"locator_type": "hf_repo", "repo_id": "nvidia/x"}, "revision"),
+            ({"locator_type": "hf_repo", "revision": REVISION}, "repo_id"),
+            ({"locator_type": "container_image"}, "image_digest"),
+            ({"locator_type": "url"}, "url"),
+        ],
+    )
+    def test_a_missing_required_key_is_rejected(self, locator, missing):
+        with pytest.raises(HarvestValidationError, match=f"missing required field\\(s\\): {missing}"):
+            harvest.validate_record(make(source_locator=locator))
+
+    def test_a_foreign_key_is_rejected(self):
+        # url inside hf_repo: the key is real, but it belongs to another variant.
+        locator = {**HF_REPO, "url": "https://example.invalid/x"}
+        with pytest.raises(HarvestValidationError, match="belongs to locator_type 'url'"):
+            harvest.validate_record(make(source_locator=locator))
+
+    def test_a_foreign_optional_key_is_rejected_too(self):
+        locator = {**HF_REPO, "path_in_image": "/opt/x"}
+        with pytest.raises(HarvestValidationError, match="belongs to locator_type 'container_image'"):
+            harvest.validate_record(make(source_locator=locator))
+
+    def test_an_unknown_key_is_rejected(self):
+        locator = {**HF_REPO, "branch": "main"}
+        with pytest.raises(HarvestValidationError, match="unknown field: 'branch'"):
+            harvest.validate_record(make(source_locator=locator))
+
+    def test_discriminator_says_hf_repo_but_shape_is_container_image(self):
+        locator = {"locator_type": "hf_repo", "image_digest": IMAGE_DIGEST}
+        with pytest.raises(HarvestValidationError) as exc:
+            harvest.validate_record(make(source_locator=locator))
+        assert "hf_repo" in str(exc.value)
+
+    def test_discriminator_says_container_image_but_shape_is_hf_repo(self):
+        locator = {"locator_type": "container_image", "repo_id": "nvidia/x", "revision": REVISION}
+        with pytest.raises(HarvestValidationError) as exc:
+            harvest.validate_record(make(source_locator=locator))
+        assert "container_image" in str(exc.value)
+
+    def test_retrieved_at_is_no_longer_a_locator_key(self):
+        # It is top-level only; source_digest is what pins the retrieved bytes.
+        locator = {**URL, "retrieved_at": "2026-07-25T10:00:00Z"}
+        with pytest.raises(HarvestValidationError, match="unknown field: 'retrieved_at'"):
+            harvest.validate_record(make(source_locator=locator))
+        assert "retrieved_at" in harvest.REQUIRED_FIELDS
+
+    def test_key_set_equality_is_not_the_rule(self):
+        # The whole point of change 5: a variant with its optional key is still that variant.
+        assert harvest.validate_record(make(source_locator={**HF_REPO, "path_in_repo": "README.md"}))
+
+    def test_an_empty_locator_is_rejected(self):
+        with pytest.raises(HarvestValidationError, match="missing required field: locator_type"):
+            harvest.validate_record(make(source_locator={}))
+
+
+class TestTheLocatorIsPartOfTheIdentity:
+    def test_locator_type_is_committed_to_by_the_record_id(self):
+        content = harvest.content_of(make())
+        assert content["source_locator"]["locator_type"] == "hf_repo"
+
+    def test_changing_an_optional_key_changes_the_record_id(self):
+        without = harvest.compute_record_id(make(source_locator=HF_REPO))
+        with_path = harvest.compute_record_id(
+            make(source_locator={**HF_REPO, "path_in_repo": "README.md"})
+        )
+        assert without != with_path
+
+    def test_changing_an_optional_keys_value_changes_the_record_id(self):
+        readme = harvest.compute_record_id(
+            make(source_locator={**HF_REPO, "path_in_repo": "README.md"})
+        )
+        config = harvest.compute_record_id(
+            make(source_locator={**HF_REPO, "path_in_repo": "config.json"})
+        )
+        assert readme != config
+
+    @pytest.mark.parametrize(
+        "left,right",
+        [(HF_REPO, CONTAINER_IMAGE), (HF_REPO, URL), (CONTAINER_IMAGE, URL)],
+    )
+    def test_switching_between_two_valid_locators_changes_the_record_id(self, left, right):
+        assert harvest.compute_record_id(make(source_locator=left)) != harvest.compute_record_id(
+            make(source_locator=right)
+        )
+
+
+class TestNearMissesOnEveryClosedVocabulary:
+    """Every closed vocabulary must reject a case variant and a typo, not absorb them."""
+
+    CASES = [
+        ("status", "found", "Found"),
+        ("source_class", "MODEL_CARD", "model_cart"),
+        ("provenance_kind", "guidance_fact", "GUIDENCE_FACT"),
+        ("evidence_tier", "official_doc", "OFFICAL_DOC"),
+        ("confidence", "high", "HIGHH"),
+    ]
+
+    @pytest.mark.parametrize("field,case_variant,typo", CASES)
+    def test_a_case_variant_is_rejected(self, field, case_variant, typo):
+        with pytest.raises(HarvestValidationError, match=f"{field} must be one of"):
+            harvest.validate_record(make(**{field: case_variant}))
+
+    @pytest.mark.parametrize("field,case_variant,typo", CASES)
+    def test_a_typo_is_rejected(self, field, case_variant, typo):
+        with pytest.raises(HarvestValidationError, match=f"{field} must be one of"):
+            harvest.validate_record(make(**{field: typo}))
+
+    def test_a_locator_type_case_variant_is_rejected(self):
+        with pytest.raises(HarvestValidationError, match="locator_type must be one of"):
+            harvest.validate_record(make(source_locator={**HF_REPO, "locator_type": "HF_REPO"}))
+
+    def test_the_runtime_all_sentinel_is_case_sensitive_too(self):
+        # `all` is not `ALL`; a lowercase spelling would silently bind to a runtime named "all".
+        assert harvest.RUNTIME_ALL == "ALL"
+        bound = make(applicability={**BASE["applicability"], "runtime": "all"})
+        reusable = make(applicability={**BASE["applicability"], "runtime": "ALL"})
+        assert bound["record_id"] != reusable["record_id"]
 
 
 class TestRule1ConditionalRequirements:
@@ -100,7 +401,6 @@ class TestRule1ConditionalRequirements:
             harvest.validate_record(derived(rule_version=DROP))
 
     def test_an_excerpt_on_an_absent_verified_record_is_rejected(self):
-        # "iff", not "if": a verbatim excerpt cannot exist for something proven absent.
         with pytest.raises(HarvestValidationError, match="'excerpt' is not permitted"):
             harvest.validate_record(absent_verified(excerpt="something"))
 
@@ -111,6 +411,10 @@ class TestRule1ConditionalRequirements:
     def test_a_derivation_rule_without_derived_constraint_is_rejected(self):
         with pytest.raises(HarvestValidationError, match="'derivation_rule' is not permitted"):
             harvest.validate_record(make(derivation_rule="x", rule_version="v1"))
+
+    def test_the_conditional_message_names_the_renamed_field(self):
+        with pytest.raises(HarvestValidationError, match="provenance_kind="):
+            harvest.validate_record(make(excerpt=DROP))
 
     @pytest.mark.parametrize("blank", ["", "   "])
     def test_a_blank_conditional_does_not_satisfy_the_requirement(self, blank):
@@ -166,11 +470,8 @@ class TestRule3NotApplicableIsFirstClass:
             harvest.validate_record(make(reason="because"))
 
     def test_the_w2_case_records_cleanly_on_both_unsupported_runtimes(self):
-        # W2 marks Gemma-4 unsupported on TRT and SGLang; each is its own stated record.
         for runtime in ("trtllm", "sglang"):
-            record = not_applicable(
-                applicability={**BASE["applicability"], "runtime": runtime}
-            )
+            record = not_applicable(applicability={**BASE["applicability"], "runtime": runtime})
             assert harvest.validate_record(record)["status"] == "NOT_APPLICABLE"
 
 
@@ -189,8 +490,8 @@ class TestRule4Determinism:
     def test_nested_key_order_does_not_change_the_id(self):
         record = make()
         flipped = dict(record)
-        flipped["applicability"] = {
-            key: record["applicability"][key] for key in reversed(list(record["applicability"]))
+        flipped["source_locator"] = {
+            key: record["source_locator"][key] for key in reversed(list(record["source_locator"]))
         }
         assert harvest.compute_record_id(flipped) == harvest.compute_record_id(record)
 
@@ -198,8 +499,7 @@ class TestRule4Determinism:
         assert harvest.compute_record_id(make(target="context_cap")) != harvest.compute_record_id(make())
 
     def test_the_id_does_not_commit_to_itself(self):
-        record = make()
-        assert harvest.RECORD_ID_FIELD not in harvest.content_of(record)
+        assert harvest.RECORD_ID_FIELD not in harvest.content_of(make())
 
     def test_a_stated_id_that_does_not_reproduce_is_rejected(self):
         with pytest.raises(HarvestValidationError, match="does not reproduce"):
@@ -207,7 +507,7 @@ class TestRule4Determinism:
 
     def test_editing_a_field_without_resealing_the_id_is_caught(self):
         tampered = make()
-        tampered["confidence"] = "low"
+        tampered["confidence"] = "LOW"
         with pytest.raises(HarvestValidationError, match="does not reproduce"):
             harvest.validate_record(tampered)
 
@@ -220,9 +520,8 @@ class TestRule5UnknownFieldsAreRejected:
             harvest.validate_record(make(notes="freeform"))
 
     def test_a_misspelled_known_field_is_rejected_rather_than_absorbed(self):
-        record = make(excerpt=DROP, exerpt="typo")
         with pytest.raises(HarvestValidationError, match="unknown field\\(s\\): exerpt"):
-            harvest.validate_record(record)
+            harvest.validate_record(make(excerpt=DROP, exerpt="typo"))
 
     @pytest.mark.parametrize("field", sorted(harvest.REQUIRED_FIELDS))
     def test_every_required_field_is_actually_required(self, field):
@@ -242,20 +541,18 @@ class TestRule6Supersedes:
 
     def test_a_resolvable_pointer_passes(self):
         original = make()
-        replacement = make(confidence="medium", supersedes=original["record_id"])
-        verdicts = harvest.validate_corpus([original, replacement])
-        assert [v.ok for v in verdicts] == [True, True]
+        replacement = make(confidence="MEDIUM", supersedes=original["record_id"])
+        assert [v.ok for v in harvest.validate_corpus([original, replacement])] == [True, True]
 
     def test_a_dangling_pointer_fails(self):
-        orphan = make(supersedes="a" * 64)
-        verdicts = harvest.validate_corpus([orphan])
+        verdicts = harvest.validate_corpus([make(supersedes="a" * 64)])
         assert verdicts[0].ok is False
         assert "not a record_id in this corpus" in verdicts[0].reason
 
     def test_the_superseded_record_is_not_edited_in_place(self):
         original = make()
         before = dict(original)
-        replacement = make(confidence="medium", supersedes=original["record_id"])
+        replacement = make(confidence="MEDIUM", supersedes=original["record_id"])
         harvest.validate_corpus([original, replacement])
         assert original == before
         assert replacement["record_id"] != original["record_id"]
@@ -269,9 +566,8 @@ class TestRule6Supersedes:
 
     def test_order_does_not_matter_for_resolution(self):
         original = make()
-        replacement = make(confidence="medium", supersedes=original["record_id"])
-        verdicts = harvest.validate_corpus([replacement, original])
-        assert all(v.ok for v in verdicts)
+        replacement = make(confidence="MEDIUM", supersedes=original["record_id"])
+        assert all(v.ok for v in harvest.validate_corpus([replacement, original]))
 
 
 class TestTheClosedVocabularies:
@@ -279,65 +575,15 @@ class TestTheClosedVocabularies:
     def test_each_mandatory_source_class_is_accepted(self, source_class):
         assert harvest.validate_record(make(source_class=source_class))
 
-    def test_the_four_mandatory_classes_are_exactly_these(self):
-        assert harvest.SOURCE_CLASSES == (
-            "model_card",
-            "vendor_playbook",
-            "container_docs",
-            "known_issues",
-        )
-
-    def test_an_unlisted_source_class_is_rejected(self):
-        with pytest.raises(HarvestValidationError, match="source_class must be one of"):
-            harvest.validate_record(make(source_class="blog_post"))
-
-    @pytest.mark.parametrize("provenance", list(harvest.PARAMETER_PROVENANCES))
-    def test_each_parameter_provenance_is_accepted(self, provenance):
+    @pytest.mark.parametrize("provenance", list(harvest.PROVENANCE_KINDS))
+    def test_each_provenance_kind_is_accepted(self, provenance):
         factory = derived if provenance == harvest.PROVENANCE_DERIVED else make
-        assert harvest.validate_record(factory(parameter_provenance=provenance))
-
-    def test_an_unlisted_parameter_provenance_is_rejected(self):
-        with pytest.raises(HarvestValidationError, match="parameter_provenance must be one of"):
-            harvest.validate_record(make(parameter_provenance="VIBES"))
-
-    def test_an_unlisted_status_is_rejected(self):
-        with pytest.raises(HarvestValidationError, match="status must be one of"):
-            harvest.validate_record(make(status="MAYBE"))
+        assert harvest.validate_record(factory(provenance_kind=provenance))
 
     @pytest.mark.parametrize("version", [0, 2, "1", 1.0, True, None])
     def test_only_schema_version_one_is_supported(self, version):
         with pytest.raises(HarvestValidationError, match="record_schema_version"):
             harvest.validate_record(make(record_schema_version=version))
-
-
-class TestTheSourceLocatorIsImmutable:
-    VARIANTS = [
-        {"repo_id": "nvidia/Gemma-4-31B-IT-NVFP4", "revision": REVISION},
-        {"image_digest": "sha256:bebcf9576b1720214319ee5c7ee4f7661954cbbf59ed3fcd188cd79a67f1967e"},
-        {"url": "https://example.invalid/notes", "retrieved_at": "2026-07-25T10:00:00Z"},
-    ]
-
-    @pytest.mark.parametrize("locator", VARIANTS)
-    def test_each_immutable_variant_is_accepted(self, locator):
-        assert harvest.validate_record(make(source_locator=locator))
-
-    def test_a_bare_url_without_a_retrieval_moment_is_rejected(self):
-        # A URL alone is not immutable; the retrieval moment is what pins it.
-        with pytest.raises(HarvestValidationError, match="exactly one immutable variant"):
-            harvest.validate_record(make(source_locator={"url": "https://example.invalid/x"}))
-
-    def test_a_repo_without_a_revision_is_rejected(self):
-        with pytest.raises(HarvestValidationError, match="exactly one immutable variant"):
-            harvest.validate_record(make(source_locator={"repo_id": "nvidia/x"}))
-
-    def test_a_mixed_variant_is_ambiguous_and_rejected(self):
-        mixed = {"repo_id": "nvidia/x", "revision": REVISION, "image_digest": "sha256:aa"}
-        with pytest.raises(HarvestValidationError, match="exactly one immutable variant"):
-            harvest.validate_record(make(source_locator=mixed))
-
-    def test_an_empty_locator_is_rejected(self):
-        with pytest.raises(HarvestValidationError, match="source_locator"):
-            harvest.validate_record(make(source_locator={}))
 
 
 class TestItReusesTheOneCanonicalizer:
@@ -397,8 +643,7 @@ class TestHarvestValidateCli:
         self.write(tmp_path, "bad.json", make(notes="typo"))
         code, out = self.run(capsys, "harvest-validate", str(tmp_path / "bad.json"))
         assert code != cli.EXIT_OK
-        assert "FAIL" in out
-        assert "unknown field" in out
+        assert "FAIL" in out and "unknown field" in out
 
     def test_a_directory_is_accepted_and_every_record_gets_a_line(self, tmp_path, capsys):
         self.write(tmp_path, "a.json", make())
@@ -417,7 +662,7 @@ class TestHarvestValidateCli:
 
     def test_a_file_may_carry_a_list_of_records(self, tmp_path, capsys):
         original = make()
-        replacement = make(confidence="medium", supersedes=original["record_id"])
+        replacement = make(confidence="MEDIUM", supersedes=original["record_id"])
         self.write(tmp_path, "pack.json", [original, replacement])
         code, out = self.run(capsys, "harvest-validate", str(tmp_path / "pack.json"))
         assert code == cli.EXIT_OK
@@ -426,7 +671,9 @@ class TestHarvestValidateCli:
     def test_supersession_resolves_across_files_in_a_directory(self, tmp_path, capsys):
         original = make()
         self.write(tmp_path, "1-original.json", original)
-        self.write(tmp_path, "2-replacement.json", make(confidence="medium", supersedes=original["record_id"]))
+        self.write(
+            tmp_path, "2-replacement.json", make(confidence="MEDIUM", supersedes=original["record_id"])
+        )
         code, out = self.run(capsys, "harvest-validate", str(tmp_path))
         assert code == cli.EXIT_OK, out
 
@@ -445,8 +692,7 @@ class TestHarvestValidateCli:
         assert code == cli.EXIT_FAILED
 
     def test_validation_writes_nothing(self, tmp_path, capsys):
-        record = make()
-        target = self.write(tmp_path, "one.json", record)
+        target = self.write(tmp_path, "one.json", make())
         before = {p: p.read_bytes() for p in tmp_path.rglob("*")}
         self.run(capsys, "harvest-validate", str(tmp_path))
         after = {p: p.read_bytes() for p in tmp_path.rglob("*")}
@@ -454,7 +700,6 @@ class TestHarvestValidateCli:
         assert list(after) == [target]
 
     def test_it_does_not_need_an_evidence_root(self, tmp_path, capsys, monkeypatch):
-        # Read-only validation must not create the evidence layout, nor depend on config.
         def explode(*args, **kwargs):
             raise AssertionError("harvest-validate must not resolve the evidence root")
 

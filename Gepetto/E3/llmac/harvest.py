@@ -19,13 +19,21 @@ RECORD_SCHEMA_VERSIONS = (RECORD_SCHEMA_VERSION,)
 # `vendor_playbook` is common to both.
 SOURCE_CLASSES = ("model_card", "vendor_playbook", "container_docs", "known_issues")
 
+# No `authority` field: source_class already implies the speaker for model_card,
+# container_docs and vendor_playbook. Only known_issues stays ambiguous, which does not
+# justify freezing an enum now. Deliberate omission, not an oversight — AP-3 re-adds it if
+# wave 1 produces two same-source_class records that need different authority.
+
 STATUS_FOUND = "FOUND"
 STATUS_ABSENT_VERIFIED = "ABSENT_VERIFIED"
 STATUS_NOT_APPLICABLE = "NOT_APPLICABLE"
 STATUSES = (STATUS_FOUND, STATUS_ABSENT_VERIFIED, STATUS_NOT_APPLICABLE)
 
+# Named `provenance_kind`, not `parameter_provenance`: subjects.py already owns that name
+# for a {parameters, deliberately_unset} BLOCK over the same domain. Two modules
+# disambiguate in code; a serialized record has no module. Never re-unify these.
 PROVENANCE_DERIVED = "DERIVED_CONSTRAINT"
-PARAMETER_PROVENANCES = (
+PROVENANCE_KINDS = (
     "GUIDANCE_FACT",
     PROVENANCE_DERIVED,
     "EMPIRICAL_OBSERVATION",
@@ -33,16 +41,39 @@ PARAMETER_PROVENANCES = (
     "CONTRACT_DEFAULT",
 )
 
+# Framework I8's hierarchy verbatim, strongest first: official docs/releases >
+# reproducible issues/PRs > independent evals > reproducible community reports > forums as
+# leads only. Ordinal only — the position IS the rank, there is no numeric score.
+EVIDENCE_TIERS = (
+    "OFFICIAL_DOC",
+    "REPRODUCIBLE_ISSUE",
+    "INDEPENDENT_EVAL",
+    "COMMUNITY_REPORT",
+    "FORUM_LEAD",
+)
+
+# How strongly THIS claim applies to the bound candidate/runtime/platform — not how good
+# the source is, which is `evidence_tier`. The two vary independently: an official model
+# card stating TP=4 for a single-GPU platform is OFFICIAL_DOC + LOW, and one reproducible
+# observation can be decisive for one image at REPRODUCIBLE_ISSUE + HIGH. This REFINES I8
+# rather than diverging from it: I8 calls its hierarchy "confidence" and thereby merges two
+# questions; the schema keeps them apart and answers each once.
+CONFIDENCES = ("HIGH", "MEDIUM", "LOW")
+
 # A record bound to one runtime column, or reusable across all of them.
 RUNTIME_ALL = "ALL"
 APPLICABILITY_FIELDS = ("model", "runtime", "platform")
 
-# An immutable locator pins the source to bytes that cannot later change underneath the
-# record. Exactly one variant per record; a mixed key set is ambiguous, not permissive.
+LOCATOR_TYPE_FIELD = "locator_type"
+
+# Discriminated union. An immutable locator pins the source to bytes that cannot later
+# change underneath the record; the optional key addresses a part of those bytes without
+# weakening that. `retrieved_at` is top-level only — source_digest is what pins the
+# retrieved bytes, so a per-locator copy would be a second truth.
 LOCATOR_VARIANTS = {
-    "repo": ("repo_id", "revision"),
-    "image": ("image_digest",),
-    "url": ("url", "retrieved_at"),
+    "hf_repo": {"required": ("repo_id", "revision"), "optional": ("path_in_repo",)},
+    "container_image": {"required": ("image_digest",), "optional": ("path_in_image",)},
+    "url": {"required": ("url",), "optional": ("fragment",)},
 }
 
 RECORD_ID_FIELD = "record_id"
@@ -57,9 +88,9 @@ REQUIRED_FIELDS = (
     "retrieved_at",
     "status",
     "target",
-    "parameter_provenance",
+    "provenance_kind",
+    "evidence_tier",
     "confidence",
-    "authority",
     "supersedes",
 )
 
@@ -74,6 +105,12 @@ _STATUS_DEMANDS = {
     STATUS_FOUND: ("excerpt",),
     STATUS_ABSENT_VERIFIED: ("search_scope",),
     STATUS_NOT_APPLICABLE: ("reason",),
+}
+
+_LOCATOR_OWNER = {
+    key: name
+    for name, shape in LOCATOR_VARIANTS.items()
+    for key in shape["required"] + shape["optional"]
 }
 
 
@@ -109,6 +146,18 @@ def _require_text(value: object, label: str) -> str:
     return value  # type: ignore[return-value]
 
 
+def _require_choice(value: object, allowed: tuple[str, ...], label: str) -> str:
+    """Exact membership: a case variant or a typo is a different token, never a synonym."""
+    _require(value in allowed, f"{label} must be one of {allowed}, got {value!r}")
+    return value  # type: ignore[return-value]
+
+
+def tier_rank(tier: object) -> int:
+    """Position in EVIDENCE_TIERS, lower is stronger. An ordinal for comparison, not a score."""
+    _require_choice(tier, EVIDENCE_TIERS, "evidence_tier")
+    return EVIDENCE_TIERS.index(tier)  # type: ignore[arg-type]
+
+
 def content_of(record: dict) -> dict:
     """Everything the id commits to. record_id is excluded — it cannot contain itself."""
     return {key: value for key, value in record.items() if key != RECORD_ID_FIELD}
@@ -131,28 +180,50 @@ def _validate_applicability(value: object) -> dict:
 
 
 def _validate_source_locator(value: object) -> str:
-    """Returns the variant name; exactly one variant's key set must be present."""
+    """The discriminator selects the shape; the shape is then checked against it.
+
+    Membership, not key-set equality — equality would reject the optional keys.
+    """
     block = _require_mapping(value, "source_locator")
-    _require(bool(block), "source_locator must not be empty")
-    keys = set(block)
-    matched = [name for name, fields in LOCATOR_VARIANTS.items() if keys == set(fields)]
-    shapes = "; ".join(
-        "{}: {}".format(name, "+".join(fields)) for name, fields in LOCATOR_VARIANTS.items()
-    )
     _require(
-        len(matched) == 1,
-        f"source_locator must match exactly one immutable variant ({shapes}), "
-        f"got key(s): {', '.join(sorted(keys)) or '<none>'}",
+        LOCATOR_TYPE_FIELD in block,
+        f"source_locator missing required field: {LOCATOR_TYPE_FIELD}",
     )
-    for name in LOCATOR_VARIANTS[matched[0]]:
+    locator_type = _require_choice(
+        block[LOCATOR_TYPE_FIELD], tuple(LOCATOR_VARIANTS), f"source_locator.{LOCATOR_TYPE_FIELD}"
+    )
+    shape = LOCATOR_VARIANTS[locator_type]
+
+    missing = [name for name in shape["required"] if name not in block]
+    _require(
+        not missing,
+        f"source_locator[{locator_type}] missing required field(s): {', '.join(missing)}",
+    )
+
+    permitted = {LOCATOR_TYPE_FIELD, *shape["required"], *shape["optional"]}
+    for key in sorted(set(block) - permitted):
+        owner = _LOCATOR_OWNER.get(key)
+        if owner is not None:
+            raise HarvestValidationError(
+                f"source_locator[{locator_type}] carries {key!r}, which belongs to "
+                f"locator_type {owner!r} — the discriminator and the shape disagree"
+            )
+        raise HarvestValidationError(
+            f"source_locator[{locator_type}] has unknown field: {key!r}"
+        )
+
+    for name in shape["required"]:
         _require_text(block[name], f"source_locator.{name}")
-    return matched[0]
+    for name in shape["optional"]:
+        if name in block:
+            _require_text(block[name], f"source_locator.{name}")
+    return locator_type
 
 
 def _validate_conditionals(record: dict) -> None:
     """Every conditional field is required-iff, so presence and absence are both checked."""
     status = record["status"]
-    provenance = record["parameter_provenance"]
+    provenance = record["provenance_kind"]
 
     demanded = set(_STATUS_DEMANDS[status])
     if provenance == PROVENANCE_DERIVED:
@@ -163,14 +234,14 @@ def _validate_conditionals(record: dict) -> None:
         if name in demanded:
             _require(
                 present,
-                f"status={status} / parameter_provenance={provenance} requires {name!r}",
+                f"status={status} / provenance_kind={provenance} requires {name!r}",
             )
             _require_text(record[name], name)
         else:
             _require(
                 not present,
                 f"{name!r} is not permitted for status={status} / "
-                f"parameter_provenance={provenance}",
+                f"provenance_kind={provenance}",
             )
 
 
@@ -191,23 +262,15 @@ def validate_record(record: object) -> dict:
     unknown = sorted(set(value) - set(ALL_FIELDS))
     _require(not unknown, f"record has unknown field(s): {', '.join(unknown)}")
 
-    _require(
-        value["status"] in STATUSES,
-        f"status must be one of {STATUSES}, got {value['status']!r}",
-    )
-    _require(
-        value["source_class"] in SOURCE_CLASSES,
-        f"source_class must be one of {SOURCE_CLASSES}, got {value['source_class']!r}",
-    )
-    _require(
-        value["parameter_provenance"] in PARAMETER_PROVENANCES,
-        f"parameter_provenance must be one of {PARAMETER_PROVENANCES}, "
-        f"got {value['parameter_provenance']!r}",
-    )
+    _require_choice(value["status"], STATUSES, "status")
+    _require_choice(value["source_class"], SOURCE_CLASSES, "source_class")
+    _require_choice(value["provenance_kind"], PROVENANCE_KINDS, "provenance_kind")
+    _require_choice(value["evidence_tier"], EVIDENCE_TIERS, "evidence_tier")
+    _require_choice(value["confidence"], CONFIDENCES, "confidence")
 
     _validate_applicability(value["applicability"])
     _validate_source_locator(value["source_locator"])
-    for name in ("source_digest", "retrieved_at", "target", "confidence", "authority"):
+    for name in ("source_digest", "retrieved_at", "target"):
         _require_text(value[name], name)
 
     _validate_conditionals(value)
