@@ -10,6 +10,7 @@
 - **Reproducibility is a program requirement:** select-configure-assess must be repeatable for later automation (W6, I7, I8, I9 exist for this).
 - **Framework scope:** ONLY step sequence, cross-cutting invariants, gates. Every step is autonomous: own package, own questions, operator detail-injection at pull time.
 - **Gates = operator checkpoints in chat.** No approval documents. Artifacts exist only with an active consumer.
+- **Archive-on-Consumption (document lifecycle):** every program document names its consumer; when the consuming step closes, the document is archived in that step's close-out commit (`Z_Archiv/workspace_bl052/`; `Finished/` only at full BL close). The workspace holds only living documents. Per-document lifecycle: §4 tables.
 - Prior BL-050/BL-052 planning state is historical; only live IST matters as input.
 
 ## 2. Program premises (normative)
@@ -154,18 +155,19 @@ Completed steps (outputs live in workspace; single-line for reference):
 
 | Step | State | Output |
 |---|---|---|
-| W0-A Live Inventory · W0-B Scope | DONE — **G0 held:** inventory + scope approved; no shortlist before | frozen IST + platform-axis scope (superseded by live docs) |
-| W1 Model Landscape | DONE — **G1 held:** shortlist approved with rationale | `BL-052_W1_Model_Landscape_Report.md` (shortlist) |
-| W2 Runtime Capabilities | DONE (Spark) | `BL-052_W2_Runtime_Capability_Matrix_Spark.md` — SOLVED from S1; ProArt column pending WSL2 verify (timing: staging note) |
-| W3 External Methodology | DONE | `BL-052_W3_Assessment_Methodology_Report.md` — **methodological provenance reference** for catalog authoring; NEVER folded into frozen ML v1.1 |
-| W4 Assessment Contract | DONE — **G2 held:** contract + test shortlist frozen | ML v1.1 = `assessment-contract@v1` (FROZEN) |
+| W0-A Live Inventory · W0-B Scope | DONE — **G0 held:** inventory + scope approved; no shortlist before | frozen IST + platform-axis scope — superseded by live docs; source docs already archived (step-1 triage) |
+| W1 Model Landscape | DONE — **G1 held:** shortlist approved with rationale | `BL-052_W1_Model_Landscape_Report.md` — consumer: **W5** (candidate shortlist input) → archive at W5 close |
+| W2 Runtime Capabilities | DONE (Spark) | `BL-052_W2_Runtime_Capability_Matrix_Spark.md` — ACTIVE (guidance + empirics; empirical tables → DB views in S2, research parts stay doc) · `BL-052_W2_Runtime_Capability_Report.md` — consumer: **W5** (watch-outs) → archive at W5 close. ProArt column pending WSL2 verify (timing: staging note) |
+| W3 External Methodology | DONE | `BL-052_W3_Assessment_Methodology_Report.md` — **methodological provenance reference** for catalog authoring; NEVER folded into frozen ML v1.1; consumer: **S2/S3** → archive at S3 close |
+| W4 Assessment Contract | DONE — **G2 held:** contract + test shortlist frozen | ML v1.1 = `assessment-contract@v1` (FROZEN; lives in-module, not workspace) |
+| S1 build track | DONE — CLOSED (tag `bl-052a-s1`) | `BL-052A-S1_LLMAC_Concept.md` + `_API_Identity_Contract.md` — live machine-truth citations until the **S2 FACT_SHEET** absorbs them → then historical, archive at S2 close · `_PRP_Launch_Procedures.md` + `_Window_Mechanics.md` — consumers: **W5 descent runs + S2** → archive when S2 automation supersedes · `LLMAC_Test_Criteria_Overview.md` — consumer: operator + S2 → superseded by **catalog v1**, archive then · `BL-052A_Integration_Requirements.md` — program frame S1–S3 → archive at BL close |
 | W7 | REPLACED | by the BL-052A build track (staging note); carried item: `Epoptis/assessment/config.py:35` IP → ENV channel migrates into S2 scope |
 
 Active and future steps:
 
 | Step | Core question | Main output | Gate |
 |---|---|---|---|
-| **W5 — Parameter + Profile Contract** | Which startup configurations make the shortlist run well, and what structure describes a profile? | Parameter Research Report + Profile Contract (profile states boot → assessment → tuning variants → production candidate → production; run-manifest schema per I8; generator input requirements; records agent-consumable per §5 design duty) | **G3:** schema expresses every approved candidate without hidden manual settings |
+| **W5 — Parameter + Profile Contract** | Which startup configurations make the shortlist run well, and what structure describes a profile? | Parameter Research Report + Profile Contract (profile states boot → assessment → tuning variants → production candidate → production; run-manifest schema per I8; generator input requirements; records agent-consumable per §5 design duty). Lifecycle: consumed by W6/S2/W8 → contract content persists into generator + records; report archives at S2 close. **W5 close-out archives:** W1 report, W2 report | **G3:** schema expresses every approved candidate without hidden manual settings |
 | **W6 — Generator Slice (BL-050)** | Smallest generator that emits assessment-usable scripts + specs from structured profile data? | Minimal productive generator (per-runtime strategies, drift detection, provenance; must tolerate parameter requirements W8 discovers later; full scope hardens from campaign findings) | feeds G4 |
 | **W8 — New-Model Campaign** | Which new candidates survive L0→L5 per role? | Evidence set + failure classifications + tuning results | **G5:** survivors per role; no production decision |
 | **W9 — Legacy Triage + Campaign** | Which existing models/profiles retain a plausible distinct role? | Triage report; full assessment only for plausible legacy; retirement recommendations | **G6:** every retained legacy has demonstrated role or fallback value |
