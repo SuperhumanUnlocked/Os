@@ -164,6 +164,37 @@ runtime's full config dump (vLLM engine config ~4 KB, SGLang `ServerArgs` ~12 KB
   - `[parser-records]` [16]
   - `[readiness]` [166, 175, 196]
 
+### vllm-26.06-gemma-ngc.log
+- subject: vLLM 26.06 (NGC), Gemma-4-31B dense start (P-3) — the NGC arm of the Gemma A/B pair
+- source: `runtime-init-vllm-20260721T075429-p3.log`  sha256 `cd1827baefc9179d4766c09bbe1b37b993f84b36161868ba21bf842660f8164f`
+- run_event_id: `019f84f4-547d-7454-b3ef-be00694d76c5` (PRP evidence bundle, read-only)
+- fixture sha256: `3ab9d57965435a6545265ae4eeed3df6b9da5ee43206d6b88aa9eb5becba196b`
+- cut 2026-07-26 (W5 AP-1) with the SAME spec as `vllm-gemma4-cu130-gemma.log`, addendum
+  included. The two arms hold model and revision constant
+  (`b5f38c021d5e9ac761943255d7fc07c65adace8e`) and vary only the image, so a cut asymmetry
+  here would fabricate a runtime difference — one spec, both arms, no exceptions
+- three sections differ from the Docker-Hub arm and all three are the image's doing, not the
+  cut's: `version-banner` gains the entrypoint banner and the `vLLM Version` line;
+  `autotune-status` and `ir-op-priority` are present because this build's engine-init record
+  carries a `kernel_config=KernelConfig(...)` block the Docker-Hub build omits entirely
+- redaction scan per the policy above, plus the non-loopback IPv4 scan: zero hits on kept lines
+- sections (source line numbers, `str.splitlines()` indices):
+  - `[version-banner]` [6, 7, 23, 42]
+  - `[model-resolution]` [28]
+  - `[quant-detect]` [37]
+  - `[linear-kernel-selection]` [51]
+  - `[moe-backend-selection]` ABSENT
+  - `[attention-backend-selection]` [36]
+  - `[execution-backend]` ABSENT
+  - `[ir-op-priority]` [39, 48, 184]
+  - `[autotune-status]` [42, 87]
+  - `[model-defaults]` ABSENT
+  - `[kv-cache-sizing]` [42]
+  - `[compat-warnings]` [69, 70]
+  - `[sampling-defaults]` [186]
+  - `[parser-records]` [42]
+  - `[readiness]` [191, 200, 222]
+
 ### sglang-26.06.log
 - subject: SGLang 26.06, --quantization modelopt_fp4
 - source: `runtime-init-sglang-20260720T075027-b3.log`  sha256 `f6eb05ab99d945fce7a0f21dd0b2fc812f0bbbbeb9c04769e4e867b31cdcdf17`

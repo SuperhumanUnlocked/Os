@@ -18,6 +18,7 @@ MARLIN = "vllm-26.06-marlin.log"
 B12X = "vllm-26.06-b12x.log"
 NIGHTLY = "vllm-cu130-nightly-nemotron.log"
 DENSE = "vllm-gemma4-cu130-gemma.log"
+GEMMA_NGC = "vllm-26.06-gemma-ngc.log"
 SGLANG = "sglang-26.06.log"
 TRT_FAILED = "trtllm-rc21.log"
 TRT_SERVED = "trtllm-rc21-served.log"
@@ -28,6 +29,7 @@ OWNER = {
     B12X: "vllm",
     NIGHTLY: "vllm",
     DENSE: "vllm",
+    GEMMA_NGC: "vllm",
     SGLANG: "sglang",
     TRT_FAILED: "trtllm",
     TRT_SERVED: "trtllm",
@@ -180,10 +182,16 @@ class TestVllmNightlyVersionForms:
     def test_model_revision_matches_the_snapshot_the_run_was_authored_against(self):
         assert self.result().model_revision == "0d6fa3ecad422a12f475b6896dd68e6bb79460b5"
 
-    def test_quantization_reports_the_first_modelopt_detection_verbatim(self):
-        # Mixed-precision checkpoint: this build drops the `(quant_algo=...)` suffix from its
-        # NVFP4 line, so only the FP8 detection is machine-readable. Reported, not corrected.
-        assert self.result().quantization == "FP8"
+    def test_every_modelopt_detection_is_collected_in_log_order(self):
+        # Replaces test_quantization_reports_the_first_modelopt_detection_verbatim, which
+        # pinned "FP8" for an NVFP4 subject. Operator ruling Route B (W5 AP-1): first-match-
+        # wins reported one half of a mixed-precision checkpoint as if it were the whole.
+        assert self.result().quantization_detections == ("FP8", "NVFP4")
+
+    def test_two_formats_leave_the_scalar_unresolved_rather_than_picking_one(self):
+        # No priority rule: the log states two formats and never reconciles them, so the
+        # scalar is None. Route B forbids inventing a winner.
+        assert self.result().quantization is None
 
     def test_a_log_prefixed_banner_still_extracts(self):
         prefixed = load(MARLIN).replace(
@@ -235,6 +243,110 @@ class TestDenseModelOnDockerHub:
         result = vllm_init.parse(load(DENSE))
         assert isinstance(result, ExtractionFailure)
         assert result.failure_class == "TELEMETRY_INCOMPLETE"
+
+
+class TestGemmaSameModelTwoImages:
+    """The A/B pair that isolates the image: same model, same revision, two image origins.
+
+    Every difference between these two arms is the image's doing — the model and the cut
+    spec are held constant — so the pair is what the Docker-Hub hardening is measured on.
+    """
+
+    GEMMA = EvidenceExpectation(expected_backend="vllm", expected_parser="none")
+    REVISION = "b5f38c021d5e9ac761943255d7fc07c65adace8e"
+
+    def arms(self):
+        return (
+            vllm_init.parse(load(GEMMA_NGC), self.GEMMA),
+            vllm_init.parse(load(DENSE), self.GEMMA),
+        )
+
+    def test_both_arms_extract(self):
+        ngc, hub = self.arms()
+        assert isinstance(ngc, ExtractionResult)
+        assert isinstance(hub, ExtractionResult)
+
+    def test_both_arms_loaded_the_same_artifact(self):
+        ngc, hub = self.arms()
+        assert ngc.model_reference == hub.model_reference
+        assert ngc.model_revision == hub.model_revision == self.REVISION
+
+    def test_quantization_agrees_across_the_pair(self):
+        # The defect Route B fixes: the NGC line carries `(quant_algo=NVFP4)` and the
+        # Docker-Hub line does not, yet both announce the same NVFP4 checkpoint.
+        ngc, hub = self.arms()
+        assert ngc.quantization == hub.quantization == "NVFP4"
+
+    def test_each_arm_records_exactly_one_detection(self):
+        ngc, hub = self.arms()
+        assert ngc.quantization_detections == hub.quantization_detections == ("NVFP4",)
+
+    def test_only_the_ngc_arm_carries_a_container_release(self):
+        ngc, hub = self.arms()
+        assert ngc.container_release == "26.06"
+        assert hub.container_release is None
+
+    def test_the_suffix_is_the_only_difference_in_the_quant_record(self):
+        ngc_line = next(l for l in load(GEMMA_NGC).splitlines() if "Detected ModelOpt" in l)
+        hub_line = next(l for l in load(DENSE).splitlines() if "Detected ModelOpt" in l)
+        assert "(quant_algo=NVFP4)" in ngc_line
+        assert "quant_algo" not in hub_line
+
+    def test_the_versions_differ_because_the_images_differ(self):
+        ngc, hub = self.arms()
+        assert ngc.runtime_version == "0.22.1+7b9cb5b7"
+        assert hub.runtime_version == "0.19.1.dev6+g6d4a8e6d2"
+
+
+class TestContainerReleaseAnchorIsDeliberate:
+    """Break 5 ruling: no code change. `_CONTAINER_RE` keeps its `^` anchor and `.match`."""
+
+    def test_the_banner_is_undecorated_and_at_column_one(self):
+        # The entrypoint emits it before any Python logger starts, so it can never carry
+        # the `(APIServer pid=...)` prefix every in-process record has.
+        banners = [l for l in load(GEMMA_NGC).splitlines() if "NVIDIA Release" in l]
+        assert banners == ["NVIDIA Release 26.06 (build 348723378)"]
+        assert not banners[0].startswith((" ", "("))
+
+    def test_the_anchor_is_still_in_force(self):
+        assert vllm_init._CONTAINER_RE.pattern.startswith("^")
+
+    def test_a_decorated_banner_is_deliberately_not_matched(self):
+        decorated = load(GEMMA_NGC).replace(
+            "NVIDIA Release 26.06", "(APIServer pid=1) INFO [x] NVIDIA Release 26.06"
+        )
+        result = vllm_init.parse(decorated, TestGemmaSameModelTwoImages.GEMMA)
+        assert result.container_release is None
+
+
+class TestQuantizationDetectionsAcrossThePack:
+    """Regression pins: single-detection logs are unchanged by the multi-detection change."""
+
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, GEMMA_NGC, DENSE])
+    def test_a_single_detection_still_resolves_to_the_scalar(self, fixture):
+        result = vllm_init.parse(
+            load(fixture), EvidenceExpectation(expected_backend="vllm", expected_parser="none")
+        )
+        assert result.quantization_detections == ("NVFP4",)
+        assert result.quantization == "NVFP4"
+
+    def test_the_scalar_is_never_mandatory(self):
+        # An absent quant record is not a telemetry gap — validity rules on it, not the parser.
+        text = "\n".join(
+            l for l in load(MARLIN).splitlines() if "Detected ModelOpt" not in l
+        )
+        result = vllm_init.parse(text)
+        assert isinstance(result, ExtractionResult)
+        assert result.quantization is None
+        assert result.quantization_detections == ()
+        assert "quantization" not in vllm_init.MANDATORY_FIELDS
+
+    def test_a_repeated_identical_detection_is_deduplicated(self):
+        lines = load(MARLIN).splitlines()
+        quant = next(l for l in lines if "Detected ModelOpt" in l)
+        result = vllm_init.parse("\n".join(lines + [quant]))
+        assert result.quantization_detections == ("NVFP4",)
+        assert result.quantization == "NVFP4"
 
 
 class TestTheRuntimeGuardIsNotARubberStamp:
@@ -404,7 +516,9 @@ class TestNegatives:
     def test_non_string_is_a_typed_failure(self, family, parse):
         assert isinstance(parse(None), ExtractionFailure)
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, DENSE, SGLANG, TRT_FAILED, TRT_SERVED])
+    @pytest.mark.parametrize(
+        "fixture", [MARLIN, B12X, NIGHTLY, DENSE, GEMMA_NGC, SGLANG, TRT_FAILED, TRT_SERVED]
+    )
     @pytest.mark.parametrize("family", list(PARSERS))
     def test_cross_feeding_every_pair_never_raises_and_never_guesses(self, fixture, family):
         result = PARSERS[family](load(fixture))
@@ -467,7 +581,7 @@ class TestPurity:
         for junk in ["", "   ", "\x00\x01", "a" * 10000, json.dumps({"a": 1})]:
             assert isinstance(parse(junk), (ExtractionResult, ExtractionFailure))
 
-    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, DENSE, SGLANG, TRT_SERVED])
+    @pytest.mark.parametrize("fixture", [MARLIN, B12X, NIGHTLY, DENSE, GEMMA_NGC, SGLANG, TRT_SERVED])
     def test_parsing_is_deterministic(self, fixture):
         parse = PARSERS[OWNER[fixture]]
         assert parse(load(fixture)) == parse(load(fixture))
@@ -510,6 +624,7 @@ class TestFixturesAreFrozen:
         B12X: "483c60abbfb05f602a92f949ebd16928ffb99aa38d4bdde4ba31abcd672257cc",
         NIGHTLY: "cbe98a63c20961d430343690bcbbe4dcd3376206febd3af7ea12203444a03695",
         DENSE: "9d5bede6057b090676f5626162b0b61588788d52f8b4ac47eceeca23e1b2327d",
+        GEMMA_NGC: "3ab9d57965435a6545265ae4eeed3df6b9da5ee43206d6b88aa9eb5becba196b",
         SGLANG: "cdf5831b5bcdb58404dd165d3bd1f51c5a5ea405a172090006d590d9f40a897c",
         TRT_FAILED: "0bc0fb233f49f41e56cd79bcd30bc10aed6da9f88c72c6679b376bf3971b330f",
         TRT_SERVED: "5806ca83d55152b26a0557d93c0c6cc957d930d93042b6ee525b63f36932ed05",

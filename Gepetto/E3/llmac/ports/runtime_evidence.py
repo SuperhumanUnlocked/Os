@@ -94,6 +94,9 @@ class ExtractionResult:
     container_release: str | None = None
     model_revision: str | None = None
     quantization: str | None = None
+    # Every format the log announced, in order. A mixed-precision checkpoint names more
+    # than one, and then `quantization` is None rather than an arbitrary pick.
+    quantization_detections: tuple[str, ...] = ()
     active_moe_backend: str | None = None
     backend_candidate_list: tuple[str, ...] = ()
     candidate_list_trustworthy: bool = True

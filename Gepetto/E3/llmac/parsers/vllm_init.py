@@ -17,21 +17,21 @@ from Gepetto.E3.llmac.ports.runtime_evidence import (
     parser_requested,
 )
 
-# NGC images print a standalone version banner; Docker-Hub nightlies name the version
-# only inside the engine-init record, so both spellings are load-bearing.
+# Entrypoint and command are Launch-Descriptor fields (W5 AP-3), never parser input.
 _VERSION_RE = re.compile(r"vLLM Version (\S+)")
 _ENGINE_INIT_MARKER = "Initializing a V1 LLM engine"
 _ENGINE_INIT_VERSION_RE = re.compile(rf"{_ENGINE_INIT_MARKER} \(v(\S+?)\) with config")
 
-# WRONG_RUNTIME must mean "not vLLM at all", never "vLLM without a MoE layer": the first
-# two markers are absent from a dense model on a Docker-Hub image, which still starts an
-# engine. Any one of the three identifies the runtime.
+# WRONG_RUNTIME must mean "not vLLM at all", never "vLLM without a MoE layer": a dense
+# model emits neither of the first two and still starts an engine.
 RUNTIME_MARKERS = ("vLLM Version", "NvFp4 MoE backend", _ENGINE_INIT_MARKER)
 _CONTAINER_RE = re.compile(r"^NVIDIA Release (\S+)")
 _NON_DEFAULT_ARGS_RE = re.compile(r"non-default args:\s*(\{.*\})\s*$")
 _MODEL_PATH_RE = re.compile(r"replace model_id \[([^\]]+)\] to model_path \[([^\]]+)\]")
 _SNAPSHOT_RE = re.compile(r"/snapshots/([0-9a-f]{8,})")
-_QUANT_RE = re.compile(r"Detected ModelOpt (\S+) checkpoint \(quant_algo=([^)]+)\)")
+# The `(quant_algo=...)` suffix is optional: some builds drop it, and the format token is
+# the only field every build emits. Line numbers vary by build and are never anchored on.
+_QUANT_RE = re.compile(r"Detected ModelOpt (\S+) checkpoint(?:\s*\(quant_algo=([^)]+)\))?")
 _MOE_RE = re.compile(
     r"Using '([^']+)' NvFp4 MoE backend out of potential backends: (\[[^\]]*\])"
 )
@@ -82,6 +82,7 @@ def parse(
 
     refs: list[LineRef] = []
     found: dict[str, object] = {}
+    detections: list[str] = []
 
     for number, line in enumerate(text.splitlines(), start=1):
         if (match := _version_match(line)) and "runtime_version" not in found:
@@ -94,9 +95,6 @@ def parse(
             found["model_reference"] = match.group(2)
             if snapshot := _SNAPSHOT_RE.search(match.group(2)):
                 found["model_revision"] = snapshot.group(1)
-            refs.append(LineRef(number, line))
-        elif (match := _QUANT_RE.search(line)) and "quantization" not in found:
-            found["quantization"] = match.group(2).strip()
             refs.append(LineRef(number, line))
         elif (match := _MOE_RE.search(line)) and "active_moe_backend" not in found:
             found["active_moe_backend"] = match.group(1)
@@ -111,6 +109,13 @@ def parse(
         elif _FP4_COMPAT_RE.search(line):
             found["fp4_compat_warning"] = True
             refs.append(LineRef(number, line))
+
+        # Outside the elif chain: a mixed-precision checkpoint announces one record per
+        # format, so every match counts, not just the first.
+        for detection in _QUANT_RE.finditer(line):
+            if (token := detection.group(1).strip().upper()) and token not in detections:
+                detections.append(token)
+                refs.append(LineRef(number, line))
 
         if (match := _NON_DEFAULT_ARGS_RE.search(line)) and "tool_parser" not in found:
             args = _parse_args(match.group(1))
@@ -129,13 +134,17 @@ def parse(
         )
 
     candidates = found.get("backend_candidate_list", ())
+    # One distinct format is an answer; several is a mixed-precision checkpoint the log
+    # never resolves, and picking one would invent the value.
+    quantization = detections[0] if len(detections) == 1 else None
     return ExtractionResult(
         runtime_family=RUNTIME_FAMILY_VLLM,
         runtime_version=found["runtime_version"],  # type: ignore[arg-type]
         model_reference=found["model_reference"],  # type: ignore[arg-type]
         container_release=found.get("container_release"),  # type: ignore[arg-type]
         model_revision=found.get("model_revision"),  # type: ignore[arg-type]
-        quantization=found.get("quantization"),  # type: ignore[arg-type]
+        quantization=quantization,
+        quantization_detections=tuple(detections),
         active_moe_backend=found.get("active_moe_backend"),  # type: ignore[arg-type]
         backend_candidate_list=candidates,  # type: ignore[arg-type]
         # Window finding 6: the active backend can be absent from its own candidate
