@@ -130,9 +130,10 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ### Commit Conventions
 
-- Format: `type(scope): description` (Conventional Commits)
+- Format: `type(scope): description` (Conventional Commits) — **single-line, ≤72 chars**
 - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
-- All commits: `--no-verify` (manual governance replaces pre-commit hooks)
+- **Body: normally none.** A commit message orients; it does not summarize content — `git show` already carries the content. NEVER restate the diff: no file lists, no per-function narration, no test totals (those belong in the report to the Architect). A body is admissible only for what the diff cannot show and no document records: a ruling and its author, an overruled review point, an accepted trade-off. Two to three lines. If the body only says what a reader would learn from the diff, delete it.
+- Working commits: `--no-verify` (manual governance replaces pre-commit hooks). **Not for merges into `master`** — the `--no-ff` merge commit runs with hooks active; the merge is the gate.
 - Tags: Semantic versioning per phase (e.g., `v2.9.4f`)
 
 ### Refactor Rule
