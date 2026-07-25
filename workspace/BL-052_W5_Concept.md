@@ -60,7 +60,7 @@
 | Docs | `workspace/BL-052_W5_Concept.md` (this) · Framework v1.1 (AP-7 sync) · `workspace/master.md` |
 
 **Branch (operator ruling 2026-07-26):** `feature/bl-052-campaign` — ONE branch for the rest of BL-052 (created at AP-1 start; minimal code per package, topic stays whole). Gate anchors = tags on branch commits at stage closures (e.g. `bl-052-w5-done-spark`); `--no-ff` merge + tag at BL-052 close. AP-0 ran read-only/device-side pre-branch — no source edits occurred.
-**Test gate (every code AP):** full suite `uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=C:\Temp\pytest-gepetto` — **baseline: 4443 passed + 21 skipped (std)**; admin Golden Path (4444+18) at step closures/merge. New tests strictly additive.
+**Test gate (every code AP):** full suite `uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=C:\Temp\pytest-gepetto` — **baseline: 4443 passed + 21 skipped (std)**; admin Golden Path **4446 passed + 18 skipped** at step closures/merge (corr. 2026-07-25, measured on master before branching — the earlier 4444+18 was wrong; both figures collect the same 4464 tests, the delta is 3 admin-dependent skips flipping to passes via the `C:\Temp\pytest-gepetto` cleanup). New tests strictly additive.
 **Commit cut:** one commit per AP (AP-2 may split schema/validator vs. records-tooling); operator executes all git ops; `--no-verify`.
 
 ## 6. Coding-Invariants check (pre-declared)
