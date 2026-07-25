@@ -1,6 +1,6 @@
 # BL-052A — Integration Requirements (Assessment Center → E³ GATE)
 
-**Version:** v1.0 — PERSISTED as program frame (operator approval 2026-07-19). Defines stages, dependencies, boundary contracts, shared invariants for BL-052A-S1/S2/S3. Execution concepts: `BL-052A-S1_GATE_Concept.md` (approved, persisted alongside); S2/S3 concepts authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen assessment-contract@v1; moves to `Gepetto/E3/llmac/` in S1 AP-1 — dir renamed gate→llmac in BL-052 pre-W5 cleanup).
+**Version:** v1.0 — PERSISTED as program frame (operator approval 2026-07-19). Defines stages, dependencies, boundary contracts, shared invariants for BL-052A-S1/S2/S3. Execution concepts: `BL-052A-S1_LLMAC_Concept.md` (approved, persisted alongside; renamed 2026-07-25 from `_GATE_Concept.md`); S2/S3 concepts authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen assessment-contract@v1; moves to `Gepetto/E3/llmac/` in S1 AP-1 — dir renamed gate→llmac in BL-052 pre-W5 cleanup). **Amended 2026-07-25 (framework v1.1 consolidation):** §4 SEALED → Variante B; §8 S2-scope requirements (I9–I11) added. v1.0 program frame otherwise unchanged.
 
 ---
 
@@ -43,7 +43,7 @@ Standalone library (device-local scan: models incl. docker/Ollama/non-docker sto
 | System audit events (assessment_started, runtime_start_requested, run_completed, run_invalid, assessment_completed — no scores) | published by E³ via **AuditEventPort/FileAuditOutbox**; Epoptis consumes later via EpoptisAuditAdapter (no invented inbox) |
 | Production operational observation | **Epoptis** (future charter) |
 
-**Evidence lifecycle:** `WORKING / COMPLETED / SEALED / SUPERSEDED / PURGE_ELIGIBLE` (+ ABORTED/CORRUPT operational states in S1). SEALED = referenced by an operator decision: immutable, content-addressed/hash-verified, durably resolvable, retained ≥ as long as any decision/deployment references it. Evidence root lives OUTSIDE the source repo (config layer / `GEPETTO_LLMAC_EVIDENCE_ROOT`); repo carries only summaries, evidence reference records, hash indexes, operator-approved cleaned reports.
+**Evidence lifecycle:** `WORKING / COMPLETED / SEALED / SUPERSEDED / PURGE_ELIGIBLE` (+ ABORTED/CORRUPT operational states in S1). SEALED = referenced by an operator decision: immutable, content-addressed/hash-verified, durably resolvable, retained ≥ as long as any decision/deployment references it. **Variante B (amended 2026-07-25 — framework I10 / §3b.2):** SEALED protects exclusively the canonical Specification/Observation/Interpretation records; raw captures (init/full logs, device captures, raw dialogs) are a temporary extraction source, deletable under the I10 retention checklist even while a derived record is SEALED. Evidence root lives OUTSIDE the source repo (config layer / `GEPETTO_LLMAC_EVIDENCE_ROOT`); repo carries only summaries, evidence reference records, hash indexes, operator-approved cleaned reports.
 
 ## 5. EC-boundary adapters + request paths
 
@@ -63,3 +63,15 @@ Not in BL-052A: UI (new BL) · MK automation (vision) · model add/remove automa
 ## 7. Boundary artifacts + open items
 
 Defined in S1 concept: snapshot contract (incl. startup_profile_hash + profile_hash_authority) · canonicalization algorithm · run-state machine · evidence layout + atomic semantics · audit-event outbox. Still open (owner): S2/agent API contract capture (S2 concept pre-IST) · D-prefix collision check (S1 AP-1) · evidence purge rules (post-S2) · judge pinning + budget (operator, pre-S3) · DE coverage sizing + L1 gate-rule matrix (S3) · decision-artifact format (pre-W10).
+
+## 8. S2 scope — consolidation requirements (framework v1.1, I9–I11; added 2026-07-25)
+
+Folded from the four closed pre-W5 rulings (`BL-052_PreW5_Rulings.md`); normative detail in framework §3b. Binding on the BL-052A-S2 concept:
+
+- **Catalog mechanism (I9 / §3b.1):** versioned, immutable-after-use catalog of every qualification task + task-specific evaluator + result schema; the run-spec binds technically to catalog/task/evaluator/schema versions+digests; missing/unauthorized/divergent binding is REFUSED before runtime start. S2 builds the mechanism + the authorized L0/L1 entries (L2–L5 = S3). PRPs exempt, never qualification evidence.
+- **E³-persistence slice (I10 / §3b.2):** SQLite `--db e3` as a fully reconstructable projection over the immutable Specification/Observation/Interpretation record layer — DB schema, indexer, mandatory file-reconciliation (records win on divergence), and the views that replace the empirical campaign tables. Record-layer backup executed + restore-tested before campaign start (backup contract). No new surrogate identity; reuse existing business identities.
+- **Device descriptor + drift (I11 / §3b.3):** versioned `device_descriptor_id@version` + `descriptor_digest` schema, normalized permanently-retained `device-observation.json`, a pre-launch gate check (declared vs. observed ⇒ refuse; post-launch mismatch ⇒ run INVALID with `MANIFEST_MISMATCH` + `mismatch_axis=DEVICE_DESCRIPTOR`), and immutable drift/impact records (STALE/COMPATIBLE) surfaced as a DB view. Interim descriptor authority `OPERATOR_INTERIM`; BL-106 cutover without back-migration.
+- **Agent-consumable structuring (§3b.4 Genesis / §5 Phase-1 duty):** all Specification/Observation records structured machine-readable and source- + version-bound, so the future Phase-5 update-agent can consume them (source facts → harvest excerpts, derived constraints → `parameter_provenance`, launch hypotheses → snapshots, validated profiles → W5 profiles).
+- **Carried Epoptis item:** `Epoptis/assessment/config.py:35` IP → ENV channel migration lands in S2 scope (framework W7 row).
+
+SEALED semantics for this slice = Variante B (§4).

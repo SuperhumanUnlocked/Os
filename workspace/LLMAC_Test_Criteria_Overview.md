@@ -8,7 +8,7 @@ target contract (frozen) vs. actual machine state (S1), clearly separated.
 
 **Sources (precedence):**
 `ML` = `Gepetto/E3/llmac/MEASUREMENT_LOGIC.md` v1.1 = `assessment-contract@v1` (FROZEN 2026-07-19) — PRIMARY.
-`C` = `workspace/BL-052A-S1_GATE_Concept.md` v1.1 (validity axes §3.4, run_kind §3.7, ML v1.2 pending §8).
+`C` = `workspace/BL-052A-S1_LLMAC_Concept.md` v1.1 (renamed 2026-07-25 from `_GATE_Concept.md`; validity axes §3.4, run_kind §3.7, ML v1.2 pending §8).
 **W4 delta/contract companion doc: ABSENT** — no `*W4*` file in `workspace/`; "W4" is the BL-052 phase
 whose deliverable *is* ML v1.1 ("W0–W4 delivered … frozen measurement contract (ML v1.1)", C §1).
 Layer test lists therefore taken verbatim from ML v1.1 §D.

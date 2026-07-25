@@ -115,6 +115,7 @@ runtime/
 # ============================================
 # /gepetto_os/  # DISABLED - Gepetto_OS/ is now part of main repo
 Z_Archiv/
+Knowledgebase/
 ProjectJanitor_reports/
 tools/structurizr-cli/structurizr-cli.zip
 Gepetto/CORDIS/data/cordis.db
