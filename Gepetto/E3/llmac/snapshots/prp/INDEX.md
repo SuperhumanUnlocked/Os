@@ -1,4 +1,6 @@
-# PRP Subject Snapshots — INDEX
+# PRP Subject Snapshots — Historical INDEX
+
+**STATUS: S1 CLOSED — snapshot inventory, not run status or an execution queue.** The `PLANNED-W2` labels below are frozen historical descriptor states and are known to be stale for several executed runs. Use `uv run -m Gepetto.E3.llmac status` for evidence truth and `workspace/master.md` plus Framework v1.3 for program truth. Framework I12 forbids every new PRP/start-only execution; these descriptors are replay/fixture inputs only.
 
 `MANUAL_PRP` descriptors, `qualification_eligible=false`, S1-only. Hashes are computed by the
 gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — never by hand.

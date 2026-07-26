@@ -1,6 +1,6 @@
 # BL-052A — Integration Requirements (Assessment Center → E³ GATE)
 
-**Version:** v1.0 — PERSISTED as program frame (operator approval 2026-07-19). Defines stages, dependencies, boundary contracts, shared invariants for BL-052A-S1/S2/S3. Execution concepts: `BL-052A-S1_LLMAC_Concept.md` (approved, persisted alongside; renamed 2026-07-25 from `_GATE_Concept.md`); S2/S3 concepts authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen assessment-contract@v1; moves to `Gepetto/E3/llmac/` in S1 AP-1 — dir renamed gate→llmac in BL-052 pre-W5 cleanup). **Amended 2026-07-25 (framework v1.1 consolidation):** §4 SEALED → Variante B; §8 S2-scope requirements (I9–I11) added. v1.0 program frame otherwise unchanged.
+**Version:** v1.1 — ARCH-AMENDED 2026-07-26. Defines stages, dependencies, boundary contracts, and shared invariants for BL-052A-S1/S2/S3 under Framework v1.3/I12. Execution concepts: `BL-052A-S1_LLMAC_Concept.md` is the closed S1 record; S2, S3-A, and S3-B concepts are authored at their stage triggers. Companion to `Gepetto Assessment Measurement Logic v1.1` (frozen `assessment-contract@v1`). **Amendments:** 2026-07-25 §4 SEALED → Variante B and I9–I11; 2026-07-26 no-start-only rule, visit-based campaign depth, replay-only G4, and S3 split.
 
 ---
 
@@ -47,31 +47,35 @@ Standalone library (device-local scan: models incl. docker/Ollama/non-docker sto
 
 ## 5. EC-boundary adapters + request paths
 
-E³ never touches devices directly. Contracts: `DeviceInventoryAdapter` (agent inventory + D1; S2) · `RuntimeLifecycleAdapter` (GATE requests, S2 executes; **S2 API must offer non-blocking start/job semantics** — S2-concept requirement; S1 uses ManualPrpLifecyclePort exception, ends with S1) · `RuntimeEvidenceAdapter` (init-log evidence; S1: ManualRuntimeEvidenceProvider with full-capture retention + provenance) · `AssessmentEndpointAdapter`. Also: state-transition simulators (ML F2), manifest auto-emission, runtime-native perf wrappers, M²-governed external judge (ML F8), device-state capture + UMA watch.
+E³ never touches devices directly. Contracts: `DeviceInventoryAdapter` (agent inventory + D1; S2) · `RuntimeLifecycleAdapter` (GATE requests, S2 executes; **S2 API must offer non-blocking start/job semantics**; the S1 `ManualPrpLifecyclePort` exception is closed and may be replayed but never used for new starts) · `RuntimeEvidenceAdapter` (init-log evidence; S1 captures are historical replay/fixture inputs) · `AssessmentEndpointAdapter`. Also: state-transition simulators (ML F2), manifest auto-emission, runtime-native perf wrappers, M²-governed external judge (ML F8), device-state capture + UMA watch.
 **Dual request paths:** L0–L4 `GATE → client → isolated runtime endpoint`; L5 `GATE → real Gepetto path → M²/S2 → runtime` (failure attribution).
 
 ## 6. Stages
 
 | Stage | Content | Consumer | Legacy |
 |---|---|---|---|
-| **S1** (concept approved) | E³/GATE scaffold · identities/canonicalization · validity · manifests · evidence store (external root, atomic) · ports/adapters/parsers · client/driver/5-command CLI · PRP execution | PRP probes | untouched |
-| **S2** (trigger: PRP results + **W5 frozen + W6 minimal generator**) | agent read-only extension (init evidence + device state + inventory, ONE extension) · Discovery library + D1 · GATE delta · full L0/L1 + gate-rule matrix v1 · W5-based snapshots mandatory | operator's all-models L0/L1 round | **frozen** (no extensions) |
-| **S3** (trigger: S2 admission done) | capability packs · simulators · C1/C2 code exec · context curves · DE/EN tasks · adaptive budgets · qualification bundles + sealing · recommendation generator | W8/W9 → W10 | coverage map vs. 14 tests → **retirement** |
+| **S1 — CLOSED** | E³/GATE scaffold · identities/canonicalization · validity · manifests · evidence store · ports/adapters/parsers · client/driver/CLI · historical PRP mechanism evidence | replay/fixtures only; no execution queue | untouched |
+| **S2** (trigger: **W5 frozen + W6 minimal generator**) | agent read-only extension · Discovery library + D1 · GATE delta · immutable event ledger/projections · catalog mechanism · generic visit/cell runner · device descriptor gate · retry/visit state machine · replay/fake-endpoint G4 | machinery verification without live LLM startup | **frozen** (no extensions) |
+| **S3-A** (trigger: S2 G4 replay/restore green) | freeze and authorize the complete Visit-A/Visit-B suite; implement Visit A: L0 · complete L1 · compact common L2 Core Pack · warm/steady L4; absorb PROBE-2 v2 FC semantics | W8 vLLM Visit A | coverage map only |
+| **S3-B** (trigger: vLLM Visit-A survivors known) | implement the already-authorized survivor suite: L3 · discriminating/deep L2 · cold/burst/long-context L4 · restart/recovery · L5 evidence completion; finish before vLLM Visit B | W8 vLLM Visit B, then TRT and SGLang Visit A/B | retirement evidence later in W9 |
 
 Not in BL-052A: UI (new BL) · MK automation (vision) · model add/remove automation (= I2) · profile generation (BL-050/W6).
 
 ## 7. Boundary artifacts + open items
 
-Defined in S1 concept: snapshot contract (incl. startup_profile_hash + profile_hash_authority) · canonicalization algorithm · run-state machine · evidence layout + atomic semantics · audit-event outbox. Still open (owner): S2/agent API contract capture (S2 concept pre-IST) · D-prefix collision check (S1 AP-1) · evidence purge rules (post-S2) · judge pinning + budget (operator, pre-S3) · DE coverage sizing + L1 gate-rule matrix (S3) · decision-artifact format (pre-W10).
+Defined in S1 concept: snapshot contract (incl. startup_profile_hash + profile_hash_authority) · canonicalization algorithm · run-state machine · evidence layout + atomic semantics · audit-event outbox. Still open (owner): S2/agent API contract capture · evidence purge rules (post-S2) · judge pinning + budget (operator, pre-S3-A) · Visit-A Core Pack/DE sizing + L1 gate-rule matrix (S3-A) · survivor-suite implementation budget (S3-B) · decision-artifact format (pre-W10).
 
-## 8. S2 scope — consolidation requirements (framework v1.1, I9–I11; added 2026-07-25)
+## 8. Consolidation requirements (Framework v1.3, I9–I12)
 
 Folded from the four closed pre-W5 rulings (`BL-052_PreW5_Rulings.md`); normative detail in framework §3b. Binding on the BL-052A-S2 concept:
 
-- **Catalog mechanism (I9 / §3b.1):** versioned, immutable-after-use catalog of every qualification task + task-specific evaluator + result schema; the run-spec binds technically to catalog/task/evaluator/schema versions+digests; missing/unauthorized/divergent binding is REFUSED before runtime start. S2 builds the mechanism + the authorized L0/L1 entries (L2–L5 = S3). PRPs exempt, never qualification evidence.
+- **Catalog mechanism (I9 / §3b.1):** versioned, immutable-after-use catalog of every qualification task + task-specific evaluator + result schema; the run-spec binds technically to catalog/task/evaluator/schema versions+digests; missing/unauthorized/divergent binding is REFUSED before runtime start. S2 builds the mechanism. S3-A freezes and authorizes the full two-visit suite and implements Visit A; S3-B may defer only implementation of already-authorized survivor tasks. No PRP exception remains for new execution.
 - **E³-persistence slice (I10 / §3b.2):** SQLite `--db e3` as a fully reconstructable projection over the immutable Specification/Observation/Interpretation record layer — DB schema, indexer, mandatory file-reconciliation (records win on divergence), and the views that replace the empirical campaign tables. Record-layer backup executed + restore-tested before campaign start (backup contract). No new surrogate identity; reuse existing business identities.
 - **Device descriptor + drift (I11 / §3b.3):** versioned `device_descriptor_id@version` + `descriptor_digest` schema, normalized permanently-retained `device-observation.json`, a pre-launch gate check (declared vs. observed ⇒ refuse; post-launch mismatch ⇒ run INVALID with `MANIFEST_MISMATCH` + `mismatch_axis=DEVICE_DESCRIPTOR`), and immutable drift/impact records (STALE/COMPATIBLE) surfaced as a DB view. Interim descriptor authority `OPERATOR_INTERIM`; BL-106 cutover without back-migration.
 - **Agent-consumable structuring (§3b.4 Genesis / §5 Phase-1 duty):** all Specification/Observation records structured machine-readable and source- + version-bound, so the future Phase-5 update-agent can consume them (source facts → harvest excerpts, derived constraints → `parameter_provenance`, launch hypotheses → snapshots, validated profiles → W5 profiles).
+- **No Start-Only Runs (I12 / §3b.5):** every live startup is an authorized qualification visit or a documented hypothesis-bound retry. Readiness triggers every task authorized for that visit. Separate startup/L0/parser/mechanism/profile probes are refused. The maximum-three budget counts model/runtime configuration hypotheses; harness/wrapper/capture/attach/descriptor/identity defects and `MANIFEST_MISMATCH`/`PROFILE_MISMATCH` block the cell without consuming an attempt.
+- **JIT preparation:** runtime-wide harvest occurs at column preparation; model-specific four-source harvest and known-issue sweep complete before the maintenance window. Qwen3.5 candidacy is decided at vLLM Column Open after harvest. Gemma-4 is a separately hashed **text-only** campaign profile; no multimodal conclusion is permitted.
+- **L1 carry-forward:** PROBE-2 v2 becomes cataloged L1 logic: structured `tool_calls`, correct `finish_reason`, name/arguments, no pseudo-call in text, negative no-tool case, mandatory `carried_by`, and no automatic FAIL for `content=null` when the structured call is valid.
 - **Carried Epoptis item:** `Epoptis/assessment/config.py:35` IP → ENV channel migration lands in S2 scope (framework W7 row).
 
 SEALED semantics for this slice = Variante B (§4).

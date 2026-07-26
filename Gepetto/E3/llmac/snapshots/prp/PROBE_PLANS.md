@@ -1,4 +1,8 @@
-# PRP Probe Plans — W1 verdicts + W2 queue
+# PRP Probe Plans — W1 verdicts + historical W2 queue
+
+**STATUS: HISTORICAL S1 RECORD — CLOSED.** Framework v1.3/I12 forbids every future PRP, startup-only run, parser-sanity start, and mechanism-validation start. Nothing in this file is an execution queue. Existing snapshots, verdicts, and captures are replay/fixture inputs for W5/W6/S2/S3 only.
+
+**PROBE-2 v2 absorption:** its validated FC semantics move into the S3-A authorized L1 catalog/evaluator: structured `tool_calls`, correct `finish_reason`, tool name/arguments, no pseudo-call in text, negative no-tool case, mandatory `carried_by ∈ {content, reasoning}`, and no automatic FAIL for `content=null` when the structured call is correct. This file remains the historical provenance.
 
 Plan content is transcribed from `workspace/BL-052A-S1_PRP_Launch_Procedures.md` v1.0 §6 and the
 W1 verdict tables in `workspace/transfer/ap2b-analysis/findings.md`. Snapshots describe
@@ -34,7 +38,7 @@ attach to that cell: finding 3-CORRECTED (the uncapped `max_seq_len` was a real 
 **not** the cause — allocation was unchanged at 32768) and finding 21 (`fraction=0.85` was a
 **reduction**, since rc21's default is 0.9 — it could not have helped).
 
-## W2 queue — in order (procedures §6)
+## Historical W2 queue — CANCELLED, never execute (procedures §6)
 
 ### 0. Script-generation hardening — first, before any run
 
@@ -88,7 +92,7 @@ Per-subject descriptors `P-5-{QWEN, NEMOTRON-SUPER, SCOUT, MISTRAL, PHI, GEMMA}`
 No `ceiling_tested` value exists in any authored snapshot: every `kv_budget` block carries
 `ceiling_tested: null`, because no run has probed a ceiling. This is the run that would populate it.
 
-## Maintenance-window discipline (procedures §1, §2)
+## Historical maintenance-window discipline (reference only; procedures §1, §2)
 
 - **Serial only.** One subject at a time; registry instances confirmed **OFF** before the window opens.
 - **WINDOW_OPEN flag** checked at preflight, alongside: 0 running containers, image_id + snapshot

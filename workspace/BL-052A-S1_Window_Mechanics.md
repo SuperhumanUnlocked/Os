@@ -1,4 +1,6 @@
-# BL-052A-S1 — Window Mechanics (operator reference, repo truth)
+# BL-052A-S1 — Window Mechanics (historical operator reference)
+
+**STATUS: S1 CLOSED.** These commands reconstruct historical MANUAL_PRP windows only. Framework v1.3/I12 forbids their use for new PRPs, startup-only runs, or mechanism tests. S2/S3 may use this document to build replay fixtures and automated qualification mechanics; the first new live start must use the W8 qualification path.
 
 Persisted 2026-07-21 (was chat-artifact knowledge only — gap found when a fresh context could not reconstruct it). AI-optimized; commands copy-paste runnable.
 
