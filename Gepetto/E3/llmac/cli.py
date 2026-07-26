@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from fnmatch import fnmatch
 from pathlib import Path
 
 from Gepetto.E3.llmac import evidence as store
@@ -28,6 +29,10 @@ EXIT_CONFIG = 3
 EXIT_FAILED = 4
 
 RESULT_PREFIX = "RESULT"
+
+# Sidecars that share a candidate directory with the records. Matched by name only —
+# sniffing content would let a record missing its schema version vanish instead of failing.
+NON_RECORD_FILES = ("manifest.json", "path-log-*.json")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -115,29 +120,43 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     return EXIT_USAGE
 
 
-def _harvest_record_files(path: Path) -> list[Path]:
-    if path.is_dir():
-        return sorted(path.rglob("*.json"))
+def _is_non_record(name: str) -> bool:
+    return any(fnmatch(name, pattern) for pattern in NON_RECORD_FILES)
+
+
+def _harvest_record_files(path: Path) -> tuple[list[Path], list[str]]:
+    """An explicitly named file is always read; a directory scan is flat and drops sidecars.
+
+    Flat because the records sit directly in the candidate directory: recursing would
+    adopt whatever a neighbouring capture tree happens to contain.
+    """
     if path.is_file():
-        return [path]
+        return [path], []
+    if path.is_dir():
+        found = sorted(entry for entry in path.glob("*.json") if entry.is_file())
+        records = [entry for entry in found if not _is_non_record(entry.name)]
+        return records, [entry.name for entry in found if _is_non_record(entry.name)]
     raise FileNotFoundError(f"no such file or directory: {path}")
 
 
-def _load_harvest_records(path: Path) -> list[tuple[str, object]]:
+def _load_harvest_records(path: Path) -> tuple[list[tuple[str, object]], list[str]]:
     """A file may carry one record or a list of them; the label keeps the source visible."""
     loaded: list[tuple[str, object]] = []
-    for candidate in _harvest_record_files(path):
+    candidates, skipped = _harvest_record_files(path)
+    for candidate in candidates:
         document = json.loads(candidate.read_text(encoding="utf-8"))
         entries = document if isinstance(document, list) else [document]
         for index, record in enumerate(entries):
             label = candidate.name if len(entries) == 1 else f"{candidate.name}[{index}]"
             loaded.append((label, record))
-    return loaded
+    return loaded, skipped
 
 
 def _harvest_validate(args, out) -> int:
     """Read-only: it validates, it never writes or moves records."""
-    loaded = _load_harvest_records(Path(args.path))
+    loaded, skipped = _load_harvest_records(Path(args.path))
+    if skipped:
+        print(f"skipped {len(skipped)} non-record file(s): {', '.join(skipped)}", file=out)
     if not loaded:
         print("no harvest records found", file=out)
         return _result(out, "EMPTY", "-")

@@ -16,7 +16,7 @@ from Gepetto.E3.llmac.identity import (
     derive_served_model_name,
     sha256_id,
 )
-from Gepetto.E3.llmac.ports.runtime_evidence import LOOPBACK_HOST
+from Gepetto.E3.llmac.ports.runtime_evidence import LOOPBACK_HOST, RUNTIME_FAMILIES
 
 SNAPSHOT_SCHEMA_VERSION = 2
 
@@ -76,8 +76,6 @@ SNAPSHOT_FIELDS = (
     "qualification_eligible",
     API_IDENTITY_FIELD,
 )
-
-RUNTIME_FAMILIES = ("vllm", "sglang", "trtllm")
 
 SUBJECT_DESCRIPTOR_FIELDS = (
     "runtime_family",

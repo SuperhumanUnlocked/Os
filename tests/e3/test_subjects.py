@@ -574,6 +574,22 @@ class TestRuntimeFamily:
         with pytest.raises(SubjectValidationError, match="runtime_family must be one of"):
             validate_snapshot(candidate)
 
+    def test_the_runtime_families_are_the_imported_ones(self):
+        from Gepetto.E3.llmac import subjects
+        from Gepetto.E3.llmac.ports import runtime_evidence
+
+        # Identity, not equality: a local copy that happened to match today would drift
+        # the moment a fourth family is added to ports.
+        assert subjects.RUNTIME_FAMILIES is runtime_evidence.RUNTIME_FAMILIES
+
+    def test_subjects_and_harvest_share_one_family_tuple(self):
+        from Gepetto.E3.llmac import harvest, subjects
+
+        # The pair that used to disagree: a fourth family in ports must be unable to
+        # reach one module and not the other.
+        assert subjects.RUNTIME_FAMILIES is harvest.RUNTIME_FAMILIES
+        assert all(family in harvest.RUNTIMES for family in subjects.RUNTIME_FAMILIES)
+
     def test_family_participates_in_the_subject_id(self):
         other = copy.deepcopy(snapshot())
         other["subject_descriptor"]["runtime_family"] = "sglang"

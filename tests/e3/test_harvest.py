@@ -765,6 +765,74 @@ class TestHarvestValidateCli:
         assert after == before
         assert list(after) == [target]
 
+    def test_the_mandated_candidate_layout_validates_cleanly(self, tmp_path, capsys):
+        # records flat, plus the two sidecars the concept puts beside them
+        self.write(tmp_path, "01-record.json", make())
+        self.write(tmp_path, "02-record.json", absent_verified())
+        self.write(tmp_path, "manifest.json", {"manifest_schema_version": 1, "entries": []})
+        self.write(tmp_path, "path-log-vllm.json", {"schema_version": 1, "steps": []})
+        self.write(tmp_path, "path-log-trtllm.json", {"schema_version": 1, "steps": []})
+        code, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert code == cli.EXIT_OK, out
+        assert "2 record(s), 0 invalid" in out
+
+    def test_the_skipped_sidecars_are_reported_not_silent(self, tmp_path, capsys):
+        self.write(tmp_path, "01-record.json", make())
+        self.write(tmp_path, "manifest.json", {"manifest_schema_version": 1})
+        self.write(tmp_path, "path-log-vllm.json", {"schema_version": 1})
+        _, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert "skipped 2 non-record file(s)" in out
+        assert "manifest.json" in out and "path-log-vllm.json" in out
+
+    def test_a_malformed_record_still_fails_beside_the_sidecars(self, tmp_path, capsys):
+        # The skip must not become a hiding place: this record is missing its version.
+        self.write(tmp_path, "01-record.json", make())
+        self.write(tmp_path, "manifest.json", {"manifest_schema_version": 1})
+        self.write(tmp_path, "02-broken.json", make(record_schema_version=DROP))
+        code, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert code != cli.EXIT_OK
+        assert "unsupported record_schema_version" in out
+        assert "1 invalid" in out
+
+    def test_an_explicitly_named_sidecar_is_still_processed(self, tmp_path, capsys):
+        # Skipping is a directory-scan rule, not a global ban on the name.
+        target = self.write(tmp_path, "manifest.json", {"manifest_schema_version": 1, "entries": []})
+        code, out = self.run(capsys, "harvest-validate", str(target))
+        assert code != cli.EXIT_OK
+        assert "unsupported record_schema_version" in out
+        assert "skipped" not in out
+
+    def test_a_record_named_like_a_sidecar_is_skipped_by_name_not_content(self, tmp_path, capsys):
+        # A valid record wearing a sidecar name is skipped: the rule is the filename.
+        self.write(tmp_path, "01-record.json", make())
+        self.write(tmp_path, "path-log-sglang.json", make(target="context_cap"))
+        code, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert code == cli.EXIT_OK
+        assert "1 record(s), 0 invalid" in out
+        assert "skipped 1 non-record file(s): path-log-sglang.json" in out
+
+    def test_the_directory_scan_is_flat(self, tmp_path, capsys):
+        # A neighbouring capture tree must not be adopted as records.
+        self.write(tmp_path, "01-record.json", make())
+        nested = tmp_path / "_device-capture"
+        nested.mkdir()
+        (nested / "not-a-record.json").write_text(json.dumps({"image": "x"}), encoding="utf-8")
+        code, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert code == cli.EXIT_OK, out
+        assert "1 record(s), 0 invalid" in out
+
+    def test_a_directory_of_only_sidecars_reports_both_the_skip_and_the_emptiness(
+        self, tmp_path, capsys
+    ):
+        self.write(tmp_path, "manifest.json", {"manifest_schema_version": 1})
+        code, out = self.run(capsys, "harvest-validate", str(tmp_path))
+        assert code == cli.EXIT_OK
+        assert "skipped 1 non-record file(s)" in out
+        assert "no harvest records found" in out
+
+    def test_the_skip_list_is_a_shared_constant(self):
+        assert cli.NON_RECORD_FILES == ("manifest.json", "path-log-*.json")
+
     def test_it_does_not_need_an_evidence_root(self, tmp_path, capsys, monkeypatch):
         def explode(*args, **kwargs):
             raise AssertionError("harvest-validate must not resolve the evidence root")

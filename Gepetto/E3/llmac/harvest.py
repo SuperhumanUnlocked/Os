@@ -1,8 +1,8 @@
-"""Harvest record schema v1 + validator (W5 AP-1). Pure: no I/O, no record authoring.
+"""Harvest record schema v1 + validator. Pure: no I/O, no record authoring.
 
 This module is the mold. It says what a harvest record must look like and refuses
-anything else; AP-2b fills it. Canonicalization and hashing are imported from
-identity.py — a second canonicalizer would mean two digests for one record.
+anything else; the harvest waves fill it. Canonicalization and hashing are imported
+from identity.py — a second canonicalizer would mean two digests for one record.
 """
 
 from __future__ import annotations
