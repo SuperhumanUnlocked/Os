@@ -19,7 +19,7 @@ BASE = {
     "applicability": {
         "model": "nvidia/Gemma-4-31B-IT-NVFP4",
         "runtime": "vllm",
-        "platform": "dgx-spark",
+        "platform": "dgx_spark",
     },
     "source_class": "model_card",
     "source_locator": HF_REPO,
@@ -70,6 +70,14 @@ def derived(**overrides):
         "rule_version": "v1",
         **overrides,
     })
+
+
+def runtime(value):
+    return make(applicability={**BASE["applicability"], "runtime": value})
+
+
+def platform(value):
+    return make(applicability={**BASE["applicability"], "platform": value})
 
 
 class TestTheBaselineRecordIsValid:
@@ -374,11 +382,12 @@ class TestNearMissesOnEveryClosedVocabulary:
             harvest.validate_record(make(source_locator={**HF_REPO, "locator_type": "HF_REPO"}))
 
     def test_the_runtime_all_sentinel_is_case_sensitive_too(self):
-        # `all` is not `ALL`; a lowercase spelling would silently bind to a runtime named "all".
+        # `all` is not `ALL`, and the validator says so — differing record_ids would only
+        # prove the two spellings are distinct, not that the wrong one is refused.
         assert harvest.RUNTIME_ALL == "ALL"
-        bound = make(applicability={**BASE["applicability"], "runtime": "all"})
-        reusable = make(applicability={**BASE["applicability"], "runtime": "ALL"})
-        assert bound["record_id"] != reusable["record_id"]
+        with pytest.raises(HarvestValidationError, match="applicability.runtime must be one of"):
+            harvest.validate_record(runtime("all"))
+        assert harvest.validate_record(runtime("ALL"))
 
 
 class TestRule1ConditionalRequirements:
@@ -449,6 +458,63 @@ class TestRule2RuntimeAll:
         block = {**BASE["applicability"], "gpu": "GB10"}
         with pytest.raises(HarvestValidationError, match="applicability has unknown"):
             harvest.validate_record(make(applicability=block))
+
+
+class TestTheApplicabilityVocabularyIsClosed:
+    """Two of the three axes are closed sets; a typo must not become a bound value."""
+
+    def test_the_runtime_families_are_the_imported_ones(self):
+        from Gepetto.E3.llmac.ports import runtime_evidence
+
+        # One vocabulary, imported — a private copy here would drift from the runtimes.
+        assert harvest.RUNTIMES == runtime_evidence.RUNTIME_FAMILIES + (harvest.RUNTIME_ALL,)
+
+    def test_the_platforms_are_the_two_campaign_classes(self):
+        assert harvest.PLATFORMS == ("dgx_spark", "proart_p16")
+
+    @pytest.mark.parametrize("value", ["vllm", "sglang", "trtllm", "ALL"])
+    def test_an_accepted_runtime(self, value):
+        assert harvest.validate_record(runtime(value))["applicability"]["runtime"] == value
+
+    @pytest.mark.parametrize("value", ["all", "vLLM", "tensorrt", "", "   "])
+    def test_a_rejected_runtime(self, value):
+        with pytest.raises(HarvestValidationError, match="applicability.runtime must be one of"):
+            harvest.validate_record(runtime(value))
+
+    @pytest.mark.parametrize("value", ["dgx_spark", "proart_p16"])
+    def test_an_accepted_platform(self, value):
+        assert harvest.validate_record(platform(value))["applicability"]["platform"] == value
+
+    @pytest.mark.parametrize(
+        "value", ["dgx-spark", "spark", "Spark", "dgx spark", "spark-509a", "internal_2", ""]
+    )
+    def test_a_rejected_platform(self, value):
+        # spark-509a is a device instance and internal_2 a governance slot; the axis holds
+        # neither, it holds the hardware class.
+        with pytest.raises(HarvestValidationError, match="applicability.platform must be one of"):
+            harvest.validate_record(platform(value))
+
+    def test_the_runtime_message_names_the_permitted_set(self):
+        with pytest.raises(HarvestValidationError) as exc:
+            harvest.validate_record(runtime("tensorrt"))
+        assert all(name in str(exc.value) for name in harvest.RUNTIMES)
+
+    def test_the_platform_message_names_the_permitted_set(self):
+        with pytest.raises(HarvestValidationError) as exc:
+            harvest.validate_record(platform("dgx-spark"))
+        assert all(name in str(exc.value) for name in harvest.PLATFORMS)
+
+    def test_the_model_axis_stays_open(self):
+        # New candidates arrive continuously; exactness binds through the source locator.
+        record = make(
+            applicability={**BASE["applicability"], "model": "some-lab/Unseen-9B-Instruct-FP8"}
+        )
+        assert harvest.validate_record(record)["applicability"]["model"].startswith("some-lab/")
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_a_blank_model_is_still_rejected(self, blank):
+        with pytest.raises(HarvestValidationError, match="applicability.model must be a non-empty"):
+            harvest.validate_record(make(applicability={**BASE["applicability"], "model": blank}))
 
 
 class TestRule3NotApplicableIsFirstClass:

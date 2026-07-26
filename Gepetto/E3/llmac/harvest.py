@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from Gepetto.E3.llmac.identity import sha256_id
+from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
 
 RECORD_SCHEMA_VERSION = 1
 RECORD_SCHEMA_VERSIONS = (RECORD_SCHEMA_VERSION,)
@@ -60,8 +61,15 @@ EVIDENCE_TIERS = (
 # questions; the schema keeps them apart and answers each once.
 CONFIDENCES = ("HIGH", "MEDIUM", "LOW")
 
-# A record bound to one runtime column, or reusable across all of them.
+# A record bound to one runtime column, or reusable across all of them. The families are
+# imported, never re-listed: a second vocabulary would drift away from the one runtimes use.
 RUNTIME_ALL = "ALL"
+RUNTIMES = RUNTIME_FAMILIES + (RUNTIME_ALL,)
+
+# The machine CLASS, spelled as the device-agent `target_type` so the repo carries one
+# spelling per machine. Not a device instance, not a governance slot.
+PLATFORMS = ("dgx_spark", "proart_p16")
+
 APPLICABILITY_FIELDS = ("model", "runtime", "platform")
 
 LOCATOR_TYPE_FIELD = "locator_type"
@@ -174,8 +182,11 @@ def _validate_applicability(value: object) -> dict:
     _require(not missing, f"applicability missing required field(s): {', '.join(missing)}")
     unknown = sorted(set(block) - set(APPLICABILITY_FIELDS))
     _require(not unknown, f"applicability has unknown field(s): {', '.join(unknown)}")
-    for name in APPLICABILITY_FIELDS:
-        _require_text(block[name], f"applicability.{name}")
+    # model stays open: new candidates keep arriving, and exactness already binds through
+    # source_locator.hf_repo repo_id+revision. The other two axes are closed sets.
+    _require_text(block["model"], "applicability.model")
+    _require_choice(block["runtime"], RUNTIMES, "applicability.runtime")
+    _require_choice(block["platform"], PLATFORMS, "applicability.platform")
     return block
 
 
