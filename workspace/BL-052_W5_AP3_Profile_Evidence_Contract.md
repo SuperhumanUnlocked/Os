@@ -663,7 +663,7 @@ The view is deterministic and independent of input order. S2 later persists and 
 
 ## 3.10 Manifest v2 and sealing
 
-Manifest v2 declares concrete campaign Runtime Targets rather than a global Cartesian product over runtime builds.
+Manifest v2 declares concrete evidence-cell Runtime Targets rather than a global Cartesian product over runtime builds. A manifest Runtime Target binds one exact subject/runtime/image axis for evidence coverage; it does **not** by itself designate a device-resident artifact, authorize a launch, or admit the subject to W8. Campaign candidacy remains an independent W8/column-opening decision.
 
 ```text
 manifest_schema_version = 2
@@ -1388,11 +1388,13 @@ Target Architecture alignment:
 
 ## 13. Handoff
 
-- **Status:** operator-approved and persisted 2026-07-26; AP-3a1/AP-3a2/AP-3b/AP-3c1/AP-3c2/AP-3e1/AP-3e2 DONE.
-- **Next:** AP-3e3 Gemma v1/v2 bridge, **Executor: CC Windows**.
+- **Status:** AP-3 COMPLETE; operator-approved contract plus AP-3a1/AP-3a2/AP-3b/AP-3c1/AP-3c2/AP-3e1/AP-3e2/AP-3e3/AP-3e4 DONE.
+- **Next:** AP-4 Campaign Cell Preparation Contract, Architecture Lead + operator before CC formalization.
 - **Branch:** `feature/bl-052-campaign`.
 - **Baseline:** latest T2 E3 `3481 passed + 17 skipped`; latest T3 Full Gate `6118 passed + 21 skipped`.
 - **AP-3e1:** Nemotron v2 manifest `74437a561a3b89ce3239f7f66f6b3dbf7b6179ca2bbcebe7a54495c6d67a6c4e`, 15 local records, 12 resolved cells, SEALED-v1 dependency `71cc8faf461db336db10fc5c1765980453af385b21cd646955f74405a58c7960`.
 - **AP-3e2:** Qwen3-Next v2 manifest `804066b8d2cd85dfd76da00d0f55529ca0339da8d933503c5797bd960fc4ea2f`, 12 Coverage References, 0 transferred claims, 12 resolved cells, SEALED-v1 dependency `323f63e842898d6b1b91da36073128250a5d4d5e6db6eb9ed12d453a6e3bb837`; generic bridge reused with zero code changes.
+- **AP-3e3:** Gemma v2 manifest `eddaf070277293930eacee07a4c495c347e2db21c0bf4698bd6eef776a6158b8`, 2 Source Assertions + 17 Coverage References, 16 resolved cells over four exact Runtime Targets, SEALED-v1 dependency `0c65bfc9f48f82efbb07add87eea5eff8913afe6ca9c082fbf1556c588b7299b`; generic bridge reused with zero code changes.
+- **AP-3e4:** Qwen3.6 v2 manifest `cec6b89e10639fa9c7b5adc4bf6b2ac8b22f26f3ef8fe7a472183a68b7ac217f`, 2 Source Assertions + 48 Coverage References, 48 resolved cells over 12 exact evidence Runtime Targets, SEALED-v1 dependency `7bcc12f1badeef56f878a5b200e52774218f23648740e03a9be1951db95ef7a8`; four exact subjects preserved, including separate ThinkingCap lineage; generic bridge reused with zero code changes. The base subject's Runtime Targets express evidence scope only, not W8 launch candidacy.
 - **No model start before W8.**
 - **Sequence:** AP-3a1 → AP-3a2 → AP-3b → AP-3c1 → AP-3c2 → AP-3e1 → AP-3e2 → AP-3e3 → AP-3e4.
