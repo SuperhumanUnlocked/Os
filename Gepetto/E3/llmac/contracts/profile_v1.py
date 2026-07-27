@@ -1,0 +1,816 @@
+"""Profile Record v1: Technical Configuration, decision map, UMA/KV controls, EC comparison.
+
+Two hashes with different jobs: `startup_profile_hash` covers only the technical config, so
+rationale and evidence can change without moving deployment identity, while
+`profile_record_id` covers the whole record.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from types import MappingProxyType
+
+from Gepetto.E3.llmac.contracts import evidence_v2 as ev
+from Gepetto.E3.llmac.contracts import targets
+from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
+from Gepetto.E3.llmac.harvest import PLATFORMS, PROVENANCE_KINDS
+from Gepetto.E3.llmac.identity import CanonicalizationError, IdValidationError, canonical_bytes, sha256_id, validate_id
+from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
+from Gepetto.E3.llmac.subjects import (
+    CONTEXT_CAP_MODEL_DEFAULT,
+    KV_BUDGET_BLANKET_MAX,
+    KV_BUDGET_PHYSICAL_MAX,
+    SubjectValidationError,
+    canonical_artifact_identity,
+    validate_context_cap,
+    validate_environment_names,
+)
+
+
+class ProfileContractError(ValueError):
+    """Profile Record v1 violates the contract."""
+
+
+PROFILE_SCHEMA_VERSION = 1
+PROFILE_RECORD_ID_FIELD = "profile_record_id"
+STARTUP_HASH_FIELD = "startup_profile_hash"
+PROFILE_RECORD_RULE = "llmac-profile-record@v1"
+STARTUP_PROFILE_HASH_RULE = "llmac-startup-profile@v1"
+
+PROFILE_FIELDS = (
+    "profile_schema_version",
+    PROFILE_RECORD_ID_FIELD,
+    "profile_scope",
+    "technical_config",
+    STARTUP_HASH_FIELD,
+    "decision_map",
+    "risk_controls",
+    "validation_expectations",
+    "readiness_policy",
+)
+SCOPE_FIELDS = ("artifact_identity", "quantization_build", "platform_class", "profile_variant")
+
+TECHNICAL_CONFIG_FIELDS = (
+    "hash_rule",
+    "runtime",
+    "execution_mode",
+    "model_binding",
+    "parser",
+    "backend",
+    "context_cap",
+    "parallelism",
+    "parameters",
+    "environment",
+    "mounts",
+    "resource_limits",
+)
+
+# Named for a pointed error; the exact field set would reject them anyway. Each is a thing
+# EC cannot derive deterministically, so it may never enter the startup hash.
+FORBIDDEN_TECHNICAL_CONFIG_FIELDS = (
+    "command",
+    "commands",
+    "created_at",
+    "device_descriptor",
+    "device_id",
+    "endpoint",
+    "endpoint_reference",
+    "host_path",
+    "image_tag",
+    "launch_command",
+    "profile_state",
+    "renderer",
+    "renderer_ref",
+    "resolved_host_path",
+    "runtime_image_tag",
+    "served_model_name",
+    "state",
+    "timestamp",
+)
+
+RUNTIME_FIELDS = ("family", "image_digest", "launch_mode")
+MODEL_BINDING_FIELDS = ("artifact_identity", "quantization_build", "binding_kind", "logical_reference")
+PARALLELISM_FIELDS = ("tensor_parallel_size", "pipeline_parallel_size", "data_parallel_size")
+
+PARAMETER_FIELDS = ("mode", "value")
+MODE_EXPLICIT = "EXPLICIT"
+MODE_RUNTIME_DEFAULT = "RUNTIME_DEFAULT"
+PARAMETER_MODES = (MODE_EXPLICIT, MODE_RUNTIME_DEFAULT)
+
+ENVIRONMENT_FIELDS = ("literal_values", "binding_refs", "secret_refs", "deliberately_unset")
+ENVIRONMENT_NAME_MAPS = ("literal_values", "binding_refs", "secret_refs")
+MOUNT_FIELDS = ("source_binding_ref", "target", "mode")
+
+DECISION_FIELDS = ("decision_kind", "evidence_record_ids", "derivation_record_ids", "rationale")
+DECISION_KINDS = PROVENANCE_KINDS
+CONTRACT_DEFAULT = "CONTRACT_DEFAULT"
+
+RISK_CONTROL_FIELDS = ("uma_freeze_watch",)
+FREEZE_WATCH_FIELDS = ("enabled", "monitored_target_key", "abort_policy_ref")
+
+# Explicit, not derived from the FRACTION shape: a future non-memory fraction must not
+# inherit UMA limits. Adding a memory budget here is a deliberate contract change.
+MEMORY_FRACTION_TARGETS = (
+    "sglang.mem_fraction_static",
+    "trtllm.kv_cache_free_gpu_memory_fraction",
+    "vllm.gpu_memory_utilization",
+)
+
+# The tier boundaries decide whether a value passes, needs evidence, or is refused, so they
+# are immutable after import.
+MEMORY_TIERS = MappingProxyType({
+    "regular_max": KV_BUDGET_BLANKET_MAX,
+    "elevated_max": KV_BUDGET_PHYSICAL_MAX,
+})
+
+MATCHES_DEPLOYED_BASELINE = "MATCHES_DEPLOYED_BASELINE"
+DIFFERS_REVIEW_ELIGIBLE = "DIFFERS_REVIEW_ELIGIBLE"
+NOT_COMPARABLE = "NOT_COMPARABLE"
+STALE = "STALE"
+COMPARISON_OUTCOMES = (
+    DIFFERS_REVIEW_ELIGIBLE,
+    MATCHES_DEPLOYED_BASELINE,
+    NOT_COMPARABLE,
+    STALE,
+)
+
+_TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
+# Non-executable by construction: no whitespace, quotes, '=', or shell metacharacters.
+_REFERENCE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
+# Hidden directories are ordinary container paths (/root/.cache); '.' and '..' themselves
+# are rejected by the explicit segment check before this pattern is consulted.
+_MOUNT_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ProfileContractError(message)
+
+
+def _assert_memory_targets_are_governable() -> None:
+    """Import-time guard: every governed key must still be a registered free FRACTION knob."""
+    for key in MEMORY_FRACTION_TARGETS:
+        try:
+            definition = targets.require_free_profile_parameter(key)
+        except targets.TargetContractError as exc:
+            raise ProfileContractError(f"memory target {key!r} is not a free profile parameter: {exc}") from exc
+        if definition.value_contract != "FRACTION":
+            raise ProfileContractError(
+                f"memory target {key!r} must carry the FRACTION value contract, "
+                f"got {definition.value_contract!r}"
+            )
+
+
+_assert_memory_targets_are_governable()
+
+
+def _require_mapping(value: object, label: str) -> dict:
+    _require(isinstance(value, dict), f"{label} must be a mapping, got {type(value).__name__}")
+    return value  # type: ignore[return-value]
+
+
+def _require_exact_fields(block: dict, fields: tuple, label: str) -> None:
+    unknown = sorted(set(block) - set(fields))
+    _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
+    missing = [name for name in fields if name not in block]
+    _require(not missing, f"{label} missing required field(s): {', '.join(missing)}")
+
+
+def _require_token(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(_TOKEN_RE.fullmatch(value)),
+        f"{label} must be a strict token, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_reference(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(_REFERENCE_RE.fullmatch(value)),
+        f"{label} must be a strict non-executable reference, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_text(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(value.strip()),
+        f"{label} must be a non-empty string, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_positive_int(value: object, label: str) -> int:
+    _require(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 1,
+        f"{label} must be an int >= 1, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_sorted_unique_ids(value: object, label: str) -> list:
+    _require(isinstance(value, list), f"{label} must be a list, got {type(value).__name__}")
+    for index, entry in enumerate(value):  # type: ignore[arg-type]
+        try:
+            validate_id(entry)
+        except IdValidationError as exc:
+            raise ProfileContractError(f"{label}[{index}] is not a record id: {entry!r} ({exc})") from exc
+    _require(len(set(value)) == len(value), f"{label} must not repeat an id: {value!r}")  # type: ignore[arg-type]
+    _require(list(value) == sorted(value), f"{label} must be sorted: {value!r}")  # type: ignore[arg-type]
+    return value  # type: ignore[return-value]
+
+
+def _require_canonical(value: object, label: str) -> object:
+    try:
+        canonical_bytes(value)
+    except CanonicalizationError as exc:
+        raise ProfileContractError(f"{label} is not canonicalizable: {exc}") from exc
+    return value
+
+
+def _require_canonical_mapping(value: object, label: str) -> dict:
+    """Open by contract: interior belongs to a later slice, canonical form does not."""
+    block = _require_mapping(value, label)
+    _require_canonical(block, label)
+    return block
+
+
+def _canonical_artifact(value: object, label: str) -> str:
+    try:
+        canonical = canonical_artifact_identity(value)
+    except SubjectValidationError as exc:
+        raise ProfileContractError(f"{label} is not a valid artifact identity: {value!r} ({exc})") from exc
+    _require(
+        value == canonical,
+        f"{label} must already be canonical: got {value!r}, canonical is {canonical!r}",
+    )
+    return canonical
+
+
+def validate_profile_scope(value: object) -> dict:
+    block = _require_mapping(value, "profile_scope")
+    _require_exact_fields(block, SCOPE_FIELDS, "profile_scope")
+    _canonical_artifact(block["artifact_identity"], "profile_scope.artifact_identity")
+    _require_token(block["quantization_build"], "profile_scope.quantization_build")
+    _require(
+        block["platform_class"] in PLATFORMS,
+        f"profile_scope.platform_class must be one of {PLATFORMS}, got {block['platform_class']!r}",
+    )
+    _require_token(block["profile_variant"], "profile_scope.profile_variant")
+    return block
+
+
+def _validate_runtime(value: object) -> dict:
+    block = _require_mapping(value, "technical_config.runtime")
+    _require_exact_fields(block, RUNTIME_FIELDS, "technical_config.runtime")
+    _require(
+        block["family"] in RUNTIME_FAMILIES,
+        f"technical_config.runtime.family must be one of {RUNTIME_FAMILIES}, got {block['family']!r}",
+    )
+    try:
+        validate_sha256_digest(block["image_digest"], "technical_config.runtime.image_digest")
+    except ApplicabilityError as exc:
+        raise ProfileContractError(str(exc)) from exc
+    _require_token(block["launch_mode"], "technical_config.runtime.launch_mode")
+    return block
+
+
+def _validate_model_binding(value: object) -> dict:
+    block = _require_mapping(value, "technical_config.model_binding")
+    _require_exact_fields(block, MODEL_BINDING_FIELDS, "technical_config.model_binding")
+    _canonical_artifact(block["artifact_identity"], "technical_config.model_binding.artifact_identity")
+    _require_token(block["quantization_build"], "technical_config.model_binding.quantization_build")
+    _require_token(block["binding_kind"], "technical_config.model_binding.binding_kind")
+    _require_reference(block["logical_reference"], "technical_config.model_binding.logical_reference")
+    return block
+
+
+def _validate_parallelism(value: object) -> dict:
+    block = _require_mapping(value, "technical_config.parallelism")
+    _require_exact_fields(block, PARALLELISM_FIELDS, "technical_config.parallelism")
+    for name in PARALLELISM_FIELDS:
+        _require_positive_int(block[name], f"technical_config.parallelism.{name}")
+    return block
+
+
+def _validate_parameters(value: object, family: str) -> dict:
+    block = _require_mapping(value, "technical_config.parameters")
+    for key in sorted(block):
+        label = f"technical_config.parameters[{key}]"
+        try:
+            definition = targets.require_free_profile_parameter(key)
+        except targets.TargetContractError as exc:
+            raise ProfileContractError(f"{label} is not a free profile parameter: {exc}") from exc
+        _require(
+            key.split(".", 1)[0] == family,
+            f"{label} belongs to namespace {key.split('.', 1)[0]!r}, "
+            f"but the runtime family is {family!r}",
+        )
+        entry = _require_mapping(block[key], label)
+        unknown = sorted(set(entry) - set(PARAMETER_FIELDS))
+        _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
+        _require("mode" in entry, f"{label} missing required field: mode")
+        _require(
+            entry["mode"] in PARAMETER_MODES,
+            f"{label}.mode must be one of {PARAMETER_MODES}, got {entry['mode']!r}",
+        )
+        if entry["mode"] == MODE_EXPLICIT:
+            _require("value" in entry, f"{label} with mode EXPLICIT requires a value")
+            # One implementation of "does this value fit its target", shared with evidence.
+            try:
+                ev.validate_claim({"kind": "FACT", "value": entry["value"]}, definition.key)
+            except ev.EvidenceContractError as exc:
+                raise ProfileContractError(f"{label}.value does not match its target contract: {exc}") from exc
+        else:
+            _require(
+                "value" not in entry,
+                f"{label} with mode RUNTIME_DEFAULT must not carry a value",
+            )
+    return block
+
+
+def _validate_environment(value: object) -> dict:
+    block = _require_mapping(value, "technical_config.environment")
+    _require_exact_fields(block, ENVIRONMENT_FIELDS, "technical_config.environment")
+    name_sets = {}
+    for field in ENVIRONMENT_NAME_MAPS:
+        mapping = _require_mapping(block[field], f"technical_config.environment.{field}")
+        try:
+            validate_environment_names(sorted(mapping))
+        except SubjectValidationError as exc:
+            raise ProfileContractError(f"technical_config.environment.{field} name is invalid: {exc}") from exc
+        name_sets[field] = set(mapping)
+        for name in sorted(mapping):
+            label = f"technical_config.environment.{field}[{name}]"
+            if field == "literal_values":
+                _require(
+                    isinstance(mapping[name], str),
+                    f"{label} must be a string, got {type(mapping[name]).__name__}",
+                )
+            else:
+                # References only. A secret value has no field to live in.
+                _require_reference(mapping[name], label)
+
+    unset = block["deliberately_unset"]
+    _require(isinstance(unset, list), "technical_config.environment.deliberately_unset must be a list")
+    try:
+        validate_environment_names(unset)
+    except SubjectValidationError as exc:
+        raise ProfileContractError(f"technical_config.environment.deliberately_unset is invalid: {exc}") from exc
+    _require(
+        len(set(unset)) == len(unset),
+        f"technical_config.environment.deliberately_unset must not repeat a name: {unset!r}",
+    )
+    name_sets["deliberately_unset"] = set(unset)
+
+    fields = sorted(name_sets)
+    for index, left in enumerate(fields):
+        for right in fields[index + 1:]:
+            overlap = sorted(name_sets[left] & name_sets[right])
+            _require(
+                not overlap,
+                f"technical_config.environment.{left} and .{right} share name(s): {', '.join(overlap)}",
+            )
+    return block
+
+
+def _validate_mount_target(value: object, label: str) -> str:
+    _require_text(value, label)
+    _require("\\" not in value, f"{label} must use POSIX separators, got {value!r}")  # type: ignore[operator]
+    _require(
+        not re.match(r"\A[A-Za-z]:", value),  # type: ignore[arg-type]
+        f"{label} must be a container path, not a host drive path: {value!r}",
+    )
+    _require(value.startswith("/"), f"{label} must be an absolute container path, got {value!r}")  # type: ignore[union-attr]
+    for segment in value.split("/")[1:]:  # type: ignore[union-attr]
+        _require(segment not in (".", ".."), f"{label} must not contain a '.' or '..' segment: {value!r}")
+        _require(bool(segment), f"{label} must not contain an empty path segment: {value!r}")
+        _require(
+            bool(_MOUNT_SEGMENT_RE.fullmatch(segment)),
+            f"{label} segment {segment!r} contains disallowed characters",
+        )
+    return value  # type: ignore[return-value]
+
+
+def _mount_order(mount: dict) -> tuple:
+    return (mount["target"], mount["source_binding_ref"], mount["mode"])
+
+
+def _validate_mounts(value: object) -> list:
+    _require(isinstance(value, list), "technical_config.mounts must be a list")
+    keys = []
+    for index, mount in enumerate(value):  # type: ignore[arg-type]
+        label = f"technical_config.mounts[{index}]"
+        block = _require_mapping(mount, label)
+        _require_exact_fields(block, MOUNT_FIELDS, label)
+        _require_reference(block["source_binding_ref"], f"{label}.source_binding_ref")
+        _validate_mount_target(block["target"], f"{label}.target")
+        _require_token(block["mode"], f"{label}.mode")
+        keys.append(_mount_order(block))
+    _require(len(set(keys)) == len(keys), "technical_config.mounts must not repeat a mount")
+    _require(keys == sorted(keys), "technical_config.mounts must be sorted")
+    return value  # type: ignore[return-value]
+
+
+def validate_technical_config(value: object) -> dict:
+    """The exact closure. Anything EC cannot derive deterministically is refused by name."""
+    block = _require_mapping(value, "technical_config")
+    present = sorted(set(block) & set(FORBIDDEN_TECHNICAL_CONFIG_FIELDS))
+    _require(
+        not present,
+        f"technical_config must not carry deployment-local field(s): {', '.join(present)}",
+    )
+    _require_exact_fields(block, TECHNICAL_CONFIG_FIELDS, "technical_config")
+    _require(
+        block["hash_rule"] == STARTUP_PROFILE_HASH_RULE,
+        f"technical_config.hash_rule must be {STARTUP_PROFILE_HASH_RULE!r}, got {block['hash_rule']!r}",
+    )
+    runtime = _validate_runtime(block["runtime"])
+    _require_token(block["execution_mode"], "technical_config.execution_mode")
+    _validate_model_binding(block["model_binding"])
+    _require_token(block["parser"], "technical_config.parser")
+    _require_token(block["backend"], "technical_config.backend")
+    try:
+        validate_context_cap(block["context_cap"])
+    except SubjectValidationError as exc:
+        raise ProfileContractError(f"technical_config.context_cap is invalid: {exc}") from exc
+    _validate_parallelism(block["parallelism"])
+    _validate_parameters(block["parameters"], runtime["family"])
+    _validate_environment(block["environment"])
+    _validate_mounts(block["mounts"])
+    _require_canonical_mapping(block["resource_limits"], "technical_config.resource_limits")
+    _require_canonical(block, "technical_config")
+    return block
+
+
+def startup_profile_hash(technical_config: dict) -> str:
+    """Rule llmac-startup-profile@v1: the technical config and nothing else."""
+    return sha256_id(technical_config)
+
+
+def profile_content(profile: dict) -> dict:
+    return {key: value for key, value in profile.items() if key != PROFILE_RECORD_ID_FIELD}
+
+
+def compute_profile_record_id(profile: dict) -> str:
+    """Rule llmac-profile-record@v1: everything except the id, rationale included."""
+    return sha256_id(profile_content(profile))
+
+
+def _resolve_config_path(technical_config: dict, path: str):
+    """Returns (found, value). Parameter paths carry a dotted target key as one segment."""
+    parameters = technical_config["parameters"]
+    if path.startswith("parameters."):
+        key = path[len("parameters."):]
+        return (key in parameters), parameters.get(key)
+    node: object = technical_config
+    for part in path.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return False, None
+        node = node[part]
+    return True, node
+
+
+def _path_speaks_about_a_target(path: str) -> bool:
+    """Parameter and first-class paths name a Target Definition; other config paths do not."""
+    if path.startswith("parameters."):
+        return True
+    field = "technical_config." + path
+    return any(targets.definition(key).first_class_field == field for key in targets.keys())
+
+
+def _decision_supports(record: dict, path: str) -> bool:
+    target_key = record.get("target_key")
+    if target_key is None:
+        return False
+    if path.startswith("parameters."):
+        return target_key == path[len("parameters."):]
+    try:
+        return targets.first_class_field(target_key) == "technical_config." + path
+    except targets.TargetContractError:
+        return False
+
+
+_SUPPORT_REQUIREMENT = MappingProxyType({
+    "GUIDANCE_FACT": "it needs a matching SOURCE_ASSERTION with observation_kind GUIDANCE_FACT",
+    "EMPIRICAL_OBSERVATION": (
+        "it needs a matching SOURCE_ASSERTION with observation_kind EMPIRICAL_OBSERVATION"
+    ),
+    "OPERATOR_OVERRIDE": (
+        "it needs a matching SOURCE_ASSERTION with observation_kind OPERATOR_OVERRIDE "
+        "declared by an OPERATOR authority"
+    ),
+    "DERIVED_CONSTRAINT": "it needs at least one matching DERIVED_ASSERTION",
+    CONTRACT_DEFAULT: "it needs no references",
+})
+
+
+def _kind_is_supported(kind: str, evidence: list, derivation: list, records: dict) -> bool:
+    """A decision kind must be backed by a record that actually asserts that kind."""
+    if kind == "DERIVED_CONSTRAINT":
+        return bool(derivation)
+    for record_id in evidence:
+        record = records[record_id]
+        if record.get("observation_kind") != kind:
+            continue
+        if kind == "OPERATOR_OVERRIDE":
+            if (record.get("authority") or {}).get("kind") != "OPERATOR":
+                continue
+        return True
+    return False
+
+
+def validate_decision_map(value: object, technical_config: dict, records: dict) -> dict:
+    """Every key names a real config leaf, and every non-default decision is supported."""
+    block = _require_mapping(value, "decision_map")
+    for path in sorted(block):
+        label = f"decision_map[{path}]"
+        _require_text(path, "decision_map key")
+        found, _ = _resolve_config_path(technical_config, path)
+        _require(found, f"{label} does not name a technical_config path")
+
+        entry = _require_mapping(block[path], label)
+        _require_exact_fields(entry, DECISION_FIELDS, label)
+        _require(
+            entry["decision_kind"] in DECISION_KINDS,
+            f"{label}.decision_kind must be one of {DECISION_KINDS}, got {entry['decision_kind']!r}",
+        )
+        evidence = _require_sorted_unique_ids(entry["evidence_record_ids"], f"{label}.evidence_record_ids")
+        derivation = _require_sorted_unique_ids(entry["derivation_record_ids"], f"{label}.derivation_record_ids")
+        _require_text(entry["rationale"], f"{label}.rationale")
+
+        for record_id in evidence:
+            record = records.get(record_id)
+            _require(record is not None, f"{label}.evidence_record_ids references unknown record {record_id}")
+            _require(
+                record["record_kind"] == ev.SOURCE_ASSERTION,
+                f"{label}.evidence_record_ids must reference SOURCE_ASSERTIONs; "
+                f"{record_id} is a {record['record_kind']}",
+            )
+        for record_id in derivation:
+            record = records.get(record_id)
+            _require(record is not None, f"{label}.derivation_record_ids references unknown record {record_id}")
+            _require(
+                record["record_kind"] == ev.DERIVED_ASSERTION,
+                f"{label}.derivation_record_ids must reference DERIVED_ASSERTIONs; "
+                f"{record_id} is a {record['record_kind']}",
+            )
+
+        kind = entry["decision_kind"]
+        referenced = evidence + derivation
+
+        # A path with no Target Definition mapping cannot be supported by evidence at all,
+        # so nothing but a bare CONTRACT_DEFAULT is honest there.
+        if not _path_speaks_about_a_target(path):
+            _require(
+                kind == CONTRACT_DEFAULT and not referenced,
+                f"{label} names a path with no Target Definition mapping, so only "
+                f"CONTRACT_DEFAULT with empty id lists is valid; got {kind} with "
+                f"{len(referenced)} reference(s)",
+            )
+            continue
+
+        # Every reference must speak about this path: one matching record must not launder
+        # unrelated ones into the decision.
+        for record_id in referenced:
+            _require(
+                _decision_supports(records[record_id], path),
+                f"{label} references {record_id}, whose target does not match this path",
+            )
+        for record_id in derivation:
+            unresolved = sorted(
+                set(records[record_id]["input_record_ids"]) - set(records)
+            )
+            _require(
+                not unresolved,
+                f"{label} references derivation {record_id} whose input(s) do not resolve: "
+                f"{', '.join(unresolved)}",
+            )
+
+        if kind == CONTRACT_DEFAULT:
+            continue
+        _require(
+            bool(referenced),
+            f"{label}.decision_kind {kind} requires at least one referenced record",
+        )
+        _require(
+            _kind_is_supported(kind, evidence, derivation, records),
+            f"{label}.decision_kind {kind} is not supported by its references; "
+            f"{_SUPPORT_REQUIREMENT[kind]}",
+        )
+    return block
+
+
+def _validate_freeze_watch(value: object, technical_config: dict, elevated_key: object = None) -> dict:
+    """Checked whenever present, not only when a value is elevated."""
+    label = "risk_controls.uma_freeze_watch"
+    block = _require_mapping(value, label)
+    _require_exact_fields(block, FREEZE_WATCH_FIELDS, label)
+    _require(
+        block["enabled"] is True,
+        f"{label}.enabled must be exactly true, got {block['enabled']!r}",
+    )
+    monitored = block["monitored_target_key"]
+    _require(
+        monitored in MEMORY_FRACTION_TARGETS,
+        f"{label}.monitored_target_key must be one of {MEMORY_FRACTION_TARGETS}, got {monitored!r}",
+    )
+    entry = technical_config["parameters"].get(monitored)
+    _require(
+        isinstance(entry, dict) and entry.get("mode") == MODE_EXPLICIT,
+        f"{label}.monitored_target_key {monitored!r} must name an EXPLICIT parameter of this "
+        "technical_config; a watch cannot monitor a value the profile does not set",
+    )
+    if elevated_key is not None:
+        _require(
+            monitored == elevated_key,
+            f"{label}.monitored_target_key must be {elevated_key!r}, got {monitored!r}",
+        )
+    _require_reference(block["abort_policy_ref"], f"{label}.abort_policy_ref")
+    return block
+
+
+def _qualifies_for_elevation(record: dict, target_key: str, fraction: float, platform_class: str) -> bool:
+    """Source-backed recommendation, same-platform observation, or an operator override."""
+    if record.get("record_kind") != ev.SOURCE_ASSERTION or record.get("status") != ev.STATUS_FOUND:
+        return False
+    if record.get("target_key") != target_key:
+        return False
+    claim = record.get("claim") or {}
+    if claim.get("value") != fraction:
+        return False
+    applicability = record["applicability"]
+    if applicability["platform"]["device_class"] not in (platform_class, "ALL"):
+        return False
+    if applicability["runtime"]["version"]["scope"] == "UNSPECIFIED":
+        return False
+    if claim.get("kind") == "RECOMMENDATION":
+        return True
+    if record.get("observation_kind") == "EMPIRICAL_OBSERVATION":
+        return True
+    return (
+        record.get("observation_kind") == "OPERATOR_OVERRIDE"
+        and (record.get("authority") or {}).get("kind") == "OPERATOR"
+    )
+
+
+def validate_memory_controls(profile: dict, records: dict) -> dict:
+    """Tiered UMA/KV gate over every registered memory-fraction parameter."""
+    technical_config = profile["technical_config"]
+    parameters = technical_config["parameters"]
+    risk_controls = _require_mapping(profile["risk_controls"], "risk_controls")
+    _require_exact_fields_optional(risk_controls, RISK_CONTROL_FIELDS, "risk_controls")
+
+    elevated = []
+    for key in MEMORY_FRACTION_TARGETS:
+        entry = parameters.get(key)
+        if not isinstance(entry, dict) or entry.get("mode") != MODE_EXPLICIT:
+            continue
+        fraction = entry["value"]
+        _require(
+            fraction <= MEMORY_TIERS["elevated_max"],
+            f"technical_config.parameters[{key}].value {fraction} exceeds the physical maximum "
+            f"{MEMORY_TIERS['elevated_max']}; refused unconditionally",
+        )
+        if fraction <= MEMORY_TIERS["regular_max"]:
+            continue
+        elevated.append((key, fraction))
+
+    _require(
+        len(elevated) <= 1,
+        "risk_controls.uma_freeze_watch monitors one key, so at most one memory fraction may be "
+        f"elevated; got {', '.join(key for key, _ in elevated)}",
+    )
+    watch = risk_controls.get("uma_freeze_watch")
+    if watch is not None:
+        _validate_freeze_watch(watch, technical_config, elevated[0][0] if elevated else None)
+    if not elevated:
+        return risk_controls
+
+    key, fraction = elevated[0]
+    _require(
+        watch is not None,
+        f"technical_config.parameters[{key}].value {fraction} is above {KV_BUDGET_BLANKET_MAX} "
+        "and requires risk_controls.uma_freeze_watch",
+    )
+
+    entry = profile["decision_map"].get("parameters." + key)
+    referenced = list((entry or {}).get("evidence_record_ids", ()))
+    qualifying = [
+        record_id
+        for record_id in referenced
+        if _qualifies_for_elevation(records[record_id], key, fraction, profile["profile_scope"]["platform_class"])
+    ]
+    _require(
+        bool(qualifying),
+        f"technical_config.parameters[{key}].value {fraction} is above {KV_BUDGET_BLANKET_MAX} "
+        "and no referenced evidence qualifies: it must be a FOUND SOURCE_ASSERTION on the same "
+        "target and value, same platform class, with a named runtime version, and be a "
+        "RECOMMENDATION, a same-platform EMPIRICAL_OBSERVATION, or an OPERATOR_OVERRIDE by an "
+        "OPERATOR authority",
+    )
+    return risk_controls
+
+
+def _require_exact_fields_optional(block: dict, fields: tuple, label: str) -> None:
+    unknown = sorted(set(block) - set(fields))
+    _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
+
+
+def validate_profile(profile: object, records: object = ()) -> dict:
+    """Structural validation of one Profile Record. Raises on the first breach."""
+    block = _require_mapping(profile, "profile")
+    _require_exact_fields(block, PROFILE_FIELDS, "profile")
+    _require(
+        type(block["profile_schema_version"]) is int
+        and block["profile_schema_version"] == PROFILE_SCHEMA_VERSION,
+        f"unsupported profile_schema_version: {block['profile_schema_version']!r}",
+    )
+    scope = validate_profile_scope(block["profile_scope"])
+    technical_config = validate_technical_config(block["technical_config"])
+
+    binding = technical_config["model_binding"]
+    _require(
+        binding["artifact_identity"] == scope["artifact_identity"],
+        "technical_config.model_binding.artifact_identity must equal profile_scope.artifact_identity",
+    )
+    _require(
+        binding["quantization_build"] == scope["quantization_build"],
+        "technical_config.model_binding.quantization_build must equal profile_scope.quantization_build",
+    )
+
+    computed_hash = startup_profile_hash(technical_config)
+    _require(
+        block[STARTUP_HASH_FIELD] == computed_hash,
+        f"{STARTUP_HASH_FIELD} does not reproduce from technical_config: "
+        f"stated {block[STARTUP_HASH_FIELD]!r}, computed {computed_hash!r}",
+    )
+
+    by_id: dict[str, dict] = {}
+    _require(isinstance(records, (list, tuple)), f"records must be a list, got {type(records).__name__}")
+    for index, record in enumerate(records):  # type: ignore[arg-type]
+        try:
+            validated = ev.validate_record(record)
+        except ev.EvidenceContractError as exc:
+            raise ProfileContractError(f"records[{index}] is not a valid Evidence v2 record: {exc}") from exc
+        _require(
+            validated["record_id"] not in by_id,
+            f"records supplies duplicate record_id {validated['record_id']}",
+        )
+        by_id[validated["record_id"]] = validated
+
+    validate_decision_map(block["decision_map"], technical_config, by_id)
+    validate_memory_controls(block, by_id)
+    _require_canonical_mapping(block["validation_expectations"], "validation_expectations")
+    _require_canonical_mapping(block["readiness_policy"], "readiness_policy")
+
+    stated = block[PROFILE_RECORD_ID_FIELD]
+    try:
+        validate_id(stated)
+    except IdValidationError as exc:
+        raise ProfileContractError(f"{PROFILE_RECORD_ID_FIELD} is invalid: {exc}") from exc
+    computed = compute_profile_record_id(block)
+    _require(
+        stated == computed,
+        f"{PROFILE_RECORD_ID_FIELD} does not reproduce from the record content: "
+        f"stated {stated!r}, computed {computed!r}",
+    )
+    return block
+
+
+def deployment_projection(profile: dict) -> dict:
+    """A deep copy, so a consumer cannot reach back into the profile through the projection."""
+    return copy.deepcopy(profile["technical_config"])
+
+
+def compare_with_deployed(
+    profile: dict,
+    *,
+    deployed_projection: object,
+    deployed_hash: object,
+    deployed_rule: object = STARTUP_PROFILE_HASH_RULE,
+) -> str:
+    """E3 and EC compare rule id, canonical projection and digest — in that order."""
+    # Both sides must be valid comparable configurations before any digest is trusted.
+    try:
+        local = validate_technical_config(deployment_projection(profile))
+    except ProfileContractError:
+        return NOT_COMPARABLE
+    if profile.get(STARTUP_HASH_FIELD) != startup_profile_hash(local):
+        return NOT_COMPARABLE
+    if deployed_rule != local["hash_rule"]:
+        return NOT_COMPARABLE
+    if not isinstance(deployed_projection, dict):
+        return NOT_COMPARABLE
+    if deployed_projection.get("hash_rule") != local["hash_rule"]:
+        return NOT_COMPARABLE
+    try:
+        deployed = validate_technical_config(copy.deepcopy(deployed_projection))
+    except ProfileContractError:
+        return NOT_COMPARABLE
+    if sha256_id(deployed) != deployed_hash:
+        return STALE
+    if deployed == local and deployed_hash == profile[STARTUP_HASH_FIELD]:
+        return MATCHES_DEPLOYED_BASELINE
+    return DIFFERS_REVIEW_ELIGIBLE

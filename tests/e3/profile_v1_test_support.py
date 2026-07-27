@@ -1,0 +1,88 @@
+"""Shared Profile Record v1 fixtures and builders.
+
+Imported relatively so no test depends on sys.path shape; not named test_* so pytest
+does not collect it. Contains no test classes or functions.
+"""
+
+from Gepetto.E3.llmac.contracts import profile_v1 as pf
+
+from .corpus_v2_test_support import GEMMA, NGC_2606, source_record
+
+
+RECORD_A = "a" * 64
+GMU = "vllm.gpu_memory_utilization"
+
+
+def technical_config(**overrides):
+    config = {
+        "hash_rule": pf.STARTUP_PROFILE_HASH_RULE,
+        "runtime": {"family": "vllm", "image_digest": NGC_2606, "launch_mode": "served"},
+        "execution_mode": "served",
+        "model_binding": {
+            "artifact_identity": GEMMA,
+            "quantization_build": "NVFP4",
+            "binding_kind": "hf_snapshot",
+            "logical_reference": "cache:gemma-4-31b-it-nvfp4",
+        },
+        "parser": "none",
+        "backend": "vllm",
+        "context_cap": "model_default",
+        "parallelism": {
+            "tensor_parallel_size": 1,
+            "pipeline_parallel_size": 1,
+            "data_parallel_size": 1,
+        },
+        "parameters": {GMU: {"mode": "EXPLICIT", "value": 0.8}},
+        "environment": {
+            "literal_values": {"HF_HUB_OFFLINE": "1"},
+            "binding_refs": {"HF_HOME": "binding:hf-cache"},
+            "secret_refs": {"HF_TOKEN": "secret:hf-token"},
+            "deliberately_unset": ["VLLM_USE_V2_MODEL_RUNNER"],
+        },
+        "mounts": [
+            {"source_binding_ref": "binding:hf-cache", "target": "/root/.cache/huggingface", "mode": "rw"}
+        ],
+        "resource_limits": {},
+    }
+    config.update(overrides)
+    return config
+
+
+def evidence(*, value=0.8, target_key=GMU, claim_kind="RECOMMENDATION", **overrides):
+    return source_record(
+        target_key=target_key,
+        claim={"kind": claim_kind, "value": value},
+        excerpt=f"--gpu-memory-utilization {value}",
+        **overrides,
+    )
+
+
+def decision(record_ids=(), *, kind="GUIDANCE_FACT", derivations=()):
+    return {
+        "decision_kind": kind,
+        "evidence_record_ids": sorted(record_ids),
+        "derivation_record_ids": sorted(derivations),
+        "rationale": "vendor recipe value held for the campaign baseline",
+    }
+
+
+def profile(*, config=None, decision_map=None, risk_controls=None, **overrides):
+    config = config if config is not None else technical_config()
+    record = {
+        "profile_schema_version": 1,
+        "profile_scope": {
+            "artifact_identity": GEMMA,
+            "quantization_build": "NVFP4",
+            "platform_class": "dgx_spark",
+            "profile_variant": "text-only",
+        },
+        "technical_config": config,
+        "startup_profile_hash": pf.startup_profile_hash(config),
+        "decision_map": decision_map if decision_map is not None else {},
+        "risk_controls": risk_controls if risk_controls is not None else {},
+        "validation_expectations": {},
+        "readiness_policy": {},
+    }
+    record.update(overrides)
+    record["profile_record_id"] = pf.compute_profile_record_id(record)
+    return record

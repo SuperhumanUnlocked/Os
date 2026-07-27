@@ -766,8 +766,9 @@ technical_config:
   runtime:
     family
     image_digest
-    execution_mode
     launch_mode
+
+  execution_mode
 
   model_binding:
     artifact_identity
@@ -804,6 +805,8 @@ technical_config:
 ```
 
 ### Technical-configuration rules
+
+**Architecture clarification 2026-07-26:** `execution_mode` is the first-class path `technical_config.execution_mode`, matching §3.2 and the committed Target Definition registry. Its earlier indentation beneath `runtime` was a structural typo; `runtime` owns `family`, `image_digest`, and `launch_mode`.
 
 - no shell command strings;
 - no secret values;
