@@ -1,6 +1,6 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.2 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; required changes integrated; ready for CC formalization after operator commit
+**Version:** v0.3 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a Column/Candidate formalization complete and green; operator commit pending
 **Parent:** `workspace/BL-052_W5_Concept.md` v1.3
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
@@ -190,7 +190,7 @@ column_id = hash(
 )
 ```
 
-Image tags remain metadata and are excluded from identity. `canonical_image_deviations` is sorted by image digest, classification, and canonical subject selectors before hashing.
+Image tags remain metadata and are excluded from identity. Each canonical deviation identity includes `runtime_version`, image digest, classification, and canonical subject selectors. Stored deviations sort by image digest, classification, canonical subject selectors, then runtime version as deterministic tie-breaker before hashing.
 
 ### 5.2 Required content
 
@@ -241,7 +241,9 @@ evidence_record_ids
 
 ### 5.4 Column completion
 
-`COLUMN_READY` requires complete runtime-wide Stage 0–2 harvest, exact image identities, headroom/descriptor references, candidate decisions for the pass scope, and no column-wide blocker.
+Column verdicts are `COLUMN_READY` plus the column-owned blockers `BLOCKED_CANDIDACY`, `BLOCKED_CONFLICT`, `BLOCKED_DESCRIPTOR`, `BLOCKED_DEVICE`, `BLOCKED_ENVIRONMENT`, `BLOCKED_EVIDENCE`, and `BLOCKED_STORAGE`. Cell-owned `BLOCKED_CATALOG` and `BLOCKED_PROFILE` are invalid in a Column record.
+
+`COLUMN_READY` requires complete runtime-wide Stage 0–2 harvest, exact image identities, bound device-descriptor, runtime-issue-sweep and storage-headroom references, candidate decisions for the pass scope, runtime evidence, and no column-wide blocker.
 
 ## 6. Candidate Admission Decision
 
@@ -532,7 +534,7 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** Claude + Gemini Triangle review completed 2026-07-27; blockers and hardening changes integrated in v0.2. Ready for CC formalization after operator commit.
+- **Status:** Claude + Gemini Triangle review completed 2026-07-27; blockers integrated. AP-4a Column/Candidate contracts complete and green in v0.3, pending operator commit. Next formalization slice = Cell + Harvest Completion.
 - **Branch:** `feature/bl-052-campaign`.
 - **Baseline:** latest T2 E3 `3481 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
