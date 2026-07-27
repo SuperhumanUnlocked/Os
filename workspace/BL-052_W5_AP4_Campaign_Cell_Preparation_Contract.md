@@ -1,7 +1,7 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.9 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a/AP-4b1/AP-4b2/AP-4b3/AP-4c1/AP-4c2a committed; AP-4c2b Attempt History + Retry Budget complete and green; operator commit pending
-**Parent:** `workspace/BL-052_W5_Concept.md` v1.7
+**Version:** v1.0 · **Date:** 2026-07-27 · **Status:** AP-4 formalization complete; AP-4a through AP-4d committed and pushed; Window Handoff commit `b90ba298`
+**Parent:** `workspace/BL-052_W5_Concept.md` v1.8
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
 
@@ -497,7 +497,18 @@ known_blockers
 causal_attempt_hashes
 ```
 
-A missing mandatory reference blocks window opening.
+Formalized semantics:
+
+- `handoff_id = hash(cell_id, visit, handoff_schema_version)`; `visit ∈ {VISIT_A, VISIT_B}`. Visit A and B are separate identities and lineages.
+- `record_digest` covers every field except itself. `supersedes` names the exact predecessor digest in the same `handoff_id` lineage.
+- Individual validation re-certifies the exact Cell, Column, Candidate, Hypothesis, Authorization, Profile, Resolved Launch, device descriptor, SEALED manifests, and attempt history.
+- Exact active reading requires `Authorization.hypothesis_ref == validate_next_hypothesis(...).eligible_hypothesis_ref`; the stable Hypothesis ID alone is insufficient.
+- `causal_attempt_hashes` equals the ordered history derivation exactly; it is never re-sorted.
+- `expected_observations` and `known_blockers` are sorted unique opaque owner references, never copied owner content. Non-empty blockers remain structurally valid; S2 owns the later open/refuse decision.
+- `catalog_binding_ref` receives structural reference validation only until the Catalog owner exists; S2/S3 later certify its semantic target.
+- Collection validation resolves one exact 16-class dependency bundle per Handoff `record_digest`, re-certifies every reading, requires one Cell, and proves one root plus one linear chain per `handoff_id`: no missing predecessor, duplicate reading/bundle, fork, competing head, cycle, or cross-lineage edge.
+
+A missing or divergent mandatory binding blocks window opening.
 
 ## 11. Determinism and immutability
 
@@ -548,9 +559,9 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a/AP-4b1/AP-4b2/AP-4b3/AP-4c1/AP-4c2a are committed. AP-4c is complete and green: immutable Hypothesis, Authorization and Attempt records; append-only Hypothesis/Authorization lineages; effective reading at each terminal event; exact retry predecessor/delta/evidence eligibility; infrastructure/environment blocks consume nothing; causal budget derives from distinct startup hashes with maximum three. Focused AP-4 = 998 passed; AP-3 regression = 1350 passed; T2 E3 = 4479 passed + 17 skipped. Next = AP-4d Window Handoff.
+- **Status:** AP-4 complete and committed through AP-4d (`b90ba298`). Window Handoff v1 binds one Cell visit to its exact eligible Hypothesis reading, Authorization, Profile, Resolved Launch, manifests, device descriptor, catalog reference shape, observations/blockers, and ordered causal history; collection validation certifies real H1→H2/H3 successor readings through per-record dependency bundles and linear append-only lineages. Focused AP-4 = 1124 passed; AP-3 regression = 2009 passed; T2 E3 = 4605 passed + 17 skipped. Next = AP-5 fixture/replay/fake-endpoint G3 proof.
 - **Branch:** `feature/bl-052-campaign`.
-- **Baseline:** latest T2 E3 `4479 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
+- **Baseline:** latest T2 E3 `4605 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
 - **Implementation cut:** split formalization into small single-target WOs if required by the 5-KiB limit.
 - **Fences:** no live starts, network harvest, DB, generator, catalog, model-family adapter, ProArt work, or git operations by CC.
