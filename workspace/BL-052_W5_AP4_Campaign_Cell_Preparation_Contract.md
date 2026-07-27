@@ -1,6 +1,6 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.1 · **Date:** 2026-07-27 · **Status:** Architecture approved by operator; pending independent Triangle edge review before code formalization
+**Version:** v0.2 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; required changes integrated; ready for CC formalization after operator commit
 **Parent:** `workspace/BL-052_W5_Concept.md` v1.3
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
@@ -11,8 +11,6 @@ AP-4 defines the deterministic pre-window process that lets a later Update Agent
 
 AP-4 does not start a model, authorize a qualification visit, build the W6 generator, build the S2 ledger, freeze the S3 catalog, or instantiate every future candidate profile. Concrete harvest and profile preparation remain just in time before the relevant runtime column/cell maintenance window.
 
-The contract chain is:
-
 ```text
 Harvest Procedure
 → Runtime Column Preparation
@@ -22,44 +20,48 @@ Harvest Procedure
 → W6 Generated Artifacts
 → Catalog/Evaluator Binding
 → Resolved Launch Descriptor
+→ S2 Window Handoff
 → Run Preparation / PreparedRun
 → Authorized Visit
 ```
 
-`CELL_READY` ends AP-4 preparation semantics. It is not launch authorization and must not be confused with the existing LLMAC `PreparedRun` / `AWAITING_MANUAL_LAUNCH` lifecycle.
+`CELL_READY` ends AP-4 preparation semantics. It is not launch authorization and is upstream of the existing `PreparedRun` / `AWAITING_MANUAL_LAUNCH` lifecycle.
 
-## 2. Core separation
+## 2. Record identity, integrity, and append-only use
 
-Two preparation levels are mandatory:
+Business identity and record reading are separate:
+
+- `column_id`, `candidate_decision_id`, `cell_id`, and `hypothesis_id` identify the business object or exact technical hypothesis.
+- Every AP-4 specification/decision record also carries `record_digest = sha256(canonical record excluding record_digest)`.
+- Every such record carries nullable `supersedes` unless the record type is explicitly immutable-by-identity and replaced by a new identity.
+- A used record is never updated. Corrections append a successor record; S2 later derives the effective view.
+- Mutable lifecycle state is not stored inside Column, Candidate, Cell, or Hypothesis specifications. Authorization, attempt, block, support, falsification, and handoff are separate append-only records/events.
+
+Files remain pre-S2 transport envelopes. Their digest makes in-place mutation detectable before ledger ingest.
+
+## 3. Core separation
 
 ```text
 RuntimeColumnPreparation
 └── CampaignCellPreparation × N
 ```
 
-Runtime-wide facts are harvested and frozen once per column pass. Model/artifact-specific facts are harvested per admitted cell. No cell duplicates runtime-wide claims merely to become complete; it references exact column evidence through Coverage References or later ledger references.
+Runtime-wide facts are harvested and frozen once per column pass. Model/artifact-specific facts are harvested per admitted cell. Evidence scope and campaign candidacy are separate truths: a subject may be complete evidence scope while `EVIDENCE_ONLY`, `DEFERRED`, or `EXCLUDED` for W8.
 
-Evidence scope and campaign candidacy remain separate truths. A subject may be complete evidence scope while being `EVIDENCE_ONLY`, `DEFERRED`, or `EXCLUDED` for W8.
+## 4. Harvest Procedure v1
 
-## 3. Harvest Procedure v1
+### 4.1 Existing authoritative evidence axes
 
-### 3.1 Existing authoritative evidence axes
-
-Harvest Procedure v1 does not replace AP-3 evidence semantics. Every resulting claim remains classified by:
+Harvest Procedure v1 does not replace AP-3 semantics. Every claim retains:
 
 - `source_class`: `model_card`, `vendor_playbook`, `container_docs`, `known_issues`;
-- `authority`;
-- `evidence_tier`;
-- `confidence`;
+- `authority`, `evidence_tier`, `confidence`;
 - exact subject/runtime/platform applicability;
-- immutable source locator and source capture;
-- typed claim and explicit relations.
+- immutable locator/capture, typed claim, and relations.
 
-Search priority never chooses effective truth. Authority, evidence tier, applicability confidence, conflict relations, and supersession remain independent.
+Search priority never chooses effective truth.
 
-### 3.2 Knowledge domain
-
-Every acquisition step declares one domain:
+### 4.2 Knowledge domain
 
 ```text
 RUNTIME
@@ -67,13 +69,7 @@ MODEL_ARTIFACT
 RUNTIME_MODEL_INTERACTION
 ```
 
-- `RUNTIME`: runtime-wide flags, parser registries, launch grammar, image behavior, generic defects.
-- `MODEL_ARTIFACT`: exact model/quant/fine-tune identity, artifact configuration, model-card recommendations, lineage.
-- `RUNTIME_MODEL_INTERACTION`: support, incompatibility, required overrides, runtime-specific launch recipes, observed interaction defects.
-
-### 3.3 Acquisition surface
-
-Every acquisition step declares one surface:
+### 4.3 Acquisition surface
 
 ```text
 IMAGE_EMBEDDED_DOC
@@ -90,25 +86,21 @@ FORUM_OR_SOCIAL_LEAD
 LOCAL_OBSERVATION
 ```
 
-The surface records where the agent searched. It does not replace `source_class`, `authority`, locator, or evidence tier.
+Surface records where the agent searched; it never replaces source class, authority, locator, or tier.
 
-### 3.4 Ordered search stages
+### 4.4 Ordered search stages
 
-Search is exactness-first:
+| Stage | Scope |
+|---|---|
+| 0 | exact delivered bytes, generated help, exact artifact config |
+| 1 | official version-bound repositories, cards, playbooks, releases |
+| 2 | official issues, PRs, maintainer facts, fixed-in-version evidence |
+| 3 | reproducible community and independent evidence |
+| 4 | discovery leads |
 
-| Stage | Scope | Typical sources |
-|---|---|---|
-| 0 | Exact delivered bytes | image-embedded docs, generated `--help`, exact config/tokenizer files, pinned artifact bytes |
-| 1 | Official version-bound guidance | pinned repositories/cards, playbooks, deployment guides, release notes |
-| 2 | Official maintenance facts | issues, PRs, maintainer statements, fixed-in-version evidence |
-| 3 | Reproducible external evidence | same-hardware/community reports, independent evaluations, concrete launch recipes |
-| 4 | Discovery leads | forums, Discord, Reddit, YouTube, social posts |
+Stage 4 cannot alone authorize a profile, admit/exclude a candidate, or select a parameter.
 
-Stage 4 cannot alone authorize a profile, reject a cell, or select a parameter. It must be traced to stronger evidence or remain a lead.
-
-### 3.5 Acquisition-step record
-
-The process telemetry record is separate from Evidence Records:
+### 4.5 Acquisition-step telemetry
 
 ```text
 harvest_step_schema_version
@@ -127,55 +119,89 @@ started_at
 completed_at
 ```
 
-It is process telemetry, not claim evidence. A `HIT` is not proof until a valid Evidence Record is authored. Historical Path Logs remain readable; new JIT harvest uses this normalized procedure.
+A `HIT` is process telemetry, not evidence, until a valid Evidence Record exists.
 
-### 3.6 Completion criteria
+### 4.6 Mandatory issue/PR sweep
+
+Minimum authoritative runtime tracker set:
+
+```text
+vllm   → github:vllm-project/vllm
+trtllm → github:NVIDIA/TensorRT-LLM
+sglang → github:sgl-project/sglang
+```
+
+Add the artifact-upstream tracker when the exact artifact repository/card declares one.
+
+Every admitted-cell sweep records structured `search_scope` and covers open and closed issues/PRs as of `searched_at`, with at least title/body fields and these query classes:
+
+1. exact artifact repo ID and repo basename;
+2. declared model family and architecture class;
+3. exact quantization/build tokens;
+4. platform/silicon tokens relevant to the bound device class;
+5. bound runtime version/image token where searchable.
+
+For `dgx_spark`, the silicon class includes canonical variants for DGX Spark, GB10, SM121, `sm_121`, and `sm_121a`.
+
+For an `ADMITTED` cell, exact-subject `known_issues` and `RUNTIME_MODEL_INTERACTION` completion requires either:
+
+- exact-subject Source Assertions; or
+- exact-subject structured absence.
+
+Coverage References alone cannot satisfy this exact-subject duty. They remain valid for architecture-level harvest-location coverage and carry no transferred claim.
+
+### 4.7 Completion criteria
 
 A harvest scope is complete only when:
 
-1. all four source classes are covered by effective Source Assertions or Coverage References, or structured version-bound absence/non-applicability evidence exists;
-2. exact artifact identity, runtime version, image digest, platform class, and profile variant are bound;
-3. the required issue/PR sweep is recorded;
-4. every profile-relevant hit has a typed machine-readable claim;
+1. all four source classes are covered or have structured exact/version-bound absence/non-applicability;
+2. artifact identity, runtime version, image digest, platform class, and profile variant are exact;
+3. the mandatory issue/PR sweep above is recorded;
+4. every profile-relevant hit has a typed claim;
 5. conflicts, corroborations, fixes, and supersessions remain visible;
-6. base/family knowledge is not transferred without an explicit versioned derivation rule;
-7. unresolved profile-relevant questions either produce one falsifiable H1 or block the cell;
-8. all raw captures and transport records validate and their digests reproduce.
+6. no base/family claim transfers without an explicit versioned derivation rule;
+7. unresolved profile questions form one falsifiable H1 or block the cell;
+8. raw captures and transport digests reproduce.
 
-A search may stop early only on a terminal blocker that already determines the preparation verdict, while preserving the executed steps and the reason later stages were skipped.
+Early stop is permitted only for a terminal blocker that already fixes the verdict; executed stages and skipped-stage reasons remain recorded.
 
-### 3.7 Escalation rules
+### 4.8 Escalation
 
-- Exact-version conflict with no authorized resolution rule → `BLOCKED_CONFLICT`.
-- Missing exact subject revision or image digest → `BLOCKED_EVIDENCE`.
-- Runtime/model support only inferred from architecture listing → coverage-only unless a neutral typed claim exists.
-- Community guidance may seed H1 when applicability is HIGH and no stronger exact evidence contradicts it; it never silently overrides conflict.
-- Official guidance for materially different hardware may be `OFFICIAL_DOC + LOW` and must not outrank exact reproducible platform evidence automatically.
-- Any required live check is deferred into an authorized Visit or its hypothesis-bound retry; W5 performs no live resolution.
+- unresolved exact-version conflict → `BLOCKED_CONFLICT`;
+- missing exact revision/image digest → `BLOCKED_EVIDENCE`;
+- architecture listing alone → coverage-only unless a neutral typed claim exists;
+- community evidence may seed H1 when exact applicability is high and no unresolved stronger conflict exists;
+- live resolution is deferred to an authorized Visit or retry.
 
-## 4. Runtime Column Preparation
+## 5. Runtime Column Preparation
 
-### 4.1 Identity
+### 5.1 Identity
 
 ```text
 column_id = hash(
   platform_class,
   runtime_family,
   baseline_runtime_version,
-  baseline_image_tag,
   baseline_image_digest,
-  ordered_declared_image_deviations,
+  canonical_image_deviations,
+  pass_kind,
+  pass_scope,
   column_schema_version
 )
 ```
 
-A runtime version or image-set change produces a new column identity. Column documents are append-only specifications; corrections supersede rather than mutate a used column.
+Image tags remain metadata and are excluded from identity. `canonical_image_deviations` is sorted by image digest, classification, and canonical subject selectors before hashing.
 
-### 4.2 Required content
+### 5.2 Required content
 
 ```text
 column_schema_version
 column_id
+record_digest
+supersedes
+pass_kind: BASE | SUPPLEMENTAL
+parent_column_id
+pass_scope.subject_selectors
 platform_class
 runtime_family
 baseline_runtime_version
@@ -195,7 +221,7 @@ column_verdict
 blockers
 ```
 
-Each image deviation contains exact version/tag/digest plus:
+Each deviation contains exact version/tag/digest plus:
 
 ```text
 classification: VENDOR_REQUIRED | OUT_OF_VENDOR_SPEC
@@ -204,20 +230,22 @@ rationale
 evidence_record_ids
 ```
 
-### 4.3 Image freeze
+### 5.3 Image freeze and supplemental passes
 
-- Baseline and known deviations are named before the first live start in the column.
-- A newly required image discovered before any column start supersedes the unused Column Preparation.
-- A newly required image discovered after the first cell start opens a new column pass; the active column is never re-versioned in place.
-- Every image remains a separate exact Runtime Target.
+- Baseline and known deviations freeze before the first live start.
+- A newly required image found before any start supersedes the unused Column Preparation.
+- A newly required image found after a start creates a `SUPPLEMENTAL` pass scoped only to its `subject_selectors` and referencing `parent_column_id`.
+- Completed cells on unchanged exact Runtime Targets remain valid under their original `column_id`; they are neither inherited into nor rerun by the supplemental pass.
+- The supplemental pass creates only the new exact Runtime Target cells in its declared scope.
+- No column record is re-versioned in place.
 
-### 4.4 Column completion
+### 5.4 Column completion
 
-A column may be `COLUMN_READY` only when runtime-wide Stage 0–2 harvest is complete, image identities are exact, storage/headroom and descriptor slots are present, candidate decisions exist for the intended population, and no column-wide blocker remains.
+`COLUMN_READY` requires complete runtime-wide Stage 0–2 harvest, exact image identities, headroom/descriptor references, candidate decisions for the pass scope, and no column-wide blocker.
 
-## 5. Candidate Admission Decision
+## 6. Candidate Admission Decision
 
-### 5.1 States
+### 6.1 States
 
 ```text
 ADMITTED
@@ -226,32 +254,35 @@ DEFERRED
 EXCLUDED
 ```
 
-Only `ADMITTED` creates an executable Campaign Cell. Evidence manifests never imply admission.
+Only `ADMITTED` creates an executable Campaign Cell.
 
-### 5.2 Required content
+### 6.2 Required content
 
 ```text
 candidate_decision_schema_version
 candidate_decision_id
+record_digest
+supersedes
 artifact_identity
 platform_class
 column_id
 profile_variant
 operational_role_hypotheses
 evidence_record_ids
-decision: ADMITTED | EVIDENCE_ONLY | DEFERRED | EXCLUDED
+decision
 rationale
 authority_ref
-supersedes
 ```
 
-Role hypotheses must be operationally concrete. Generic labels such as “coding assistant” are insufficient.
+`candidate_decision_id` hashes artifact identity, platform, column, profile variant, and schema version; the digest identifies the exact reading.
 
-`EXCLUDED` remains constrained by Framework I5. Before own tests, exclusion requires hardware non-fit or reproducible external incompatibility plus absence of a viable concrete role hypothesis. Quality dominance from public benchmarks alone cannot exclude.
+`ADMITTED` and `EXCLUDED` require operator authority, later an MK authorization reference. Automation may emit only non-executable `EVIDENCE_ONLY` or `DEFERRED` proposals pending authorization.
 
-## 6. Campaign Cell Preparation
+`EXCLUDED` remains constrained by Framework I5. Public benchmark dominance alone cannot exclude.
 
-### 6.1 Identity
+## 7. Campaign Cell Preparation
+
+### 7.1 Identity
 
 ```text
 cell_id = hash(
@@ -263,13 +294,15 @@ cell_id = hash(
 )
 ```
 
-The cell identity persists across H1/H2/H3. A different artifact, runtime version, image digest, or profile variant creates a different cell.
+The cell identity persists across H1/H2/H3.
 
-### 6.2 Required content
+### 7.2 Required content
 
 ```text
 cell_schema_version
 cell_id
+record_digest
+supersedes
 column_id
 candidate_decision_id
 artifact_identity
@@ -280,49 +313,103 @@ harvest_completion_ref
 conflict_refs
 known_confounders
 hypothesis_refs
-active_hypothesis_ref
 profile_input
-future_profile_record_ref
-future_catalog_binding_ref
+retry_option_set
 device_descriptor_ref
 storage_observation_ref
-maintenance_window_handoff
 verdict
 blockers
 ```
 
-`future_*` fields are typed nullable slots. AP-4 establishes the shape; W6/S2/S3 later populate them through successor records rather than editing an already-used preparation.
+No `future_*`, active-hypothesis, catalog, Profile Record, or handoff slot exists in the base cell specification. Downstream records join by `cell_id` in the Effective View.
 
-### 6.3 Hypothesis contract
+`retry_option_set` contains only evidence-/contract-bound load-bearing changes that may be selected after a causal failure. It is not H2/H3 and consumes no budget.
+
+## 8. Hypothesis, authorization, and attempt semantics
+
+### 8.1 Hypothesis Specification
 
 ```text
 hypothesis_schema_version
 hypothesis_id
+record_digest
+supersedes
 cell_id
 ordinal: 1 | 2 | 3
-observed_problem
+observed_problem_ref
 failure_class
 falsifiable_hypothesis
 load_bearing_change
 expected_counter_observation
 startup_profile_hash
 evidence_record_ids
-state: PROPOSED | AUTHORIZED | ATTEMPTED | FALSIFIED | SUPPORTED | BLOCKED_INFRASTRUCTURE
 ```
 
-H1 is ordinal 1. H2/H3 require a recorded observation from an earlier attempted hypothesis.
+```text
+hypothesis_id = hash(
+  cell_id,
+  ordinal,
+  startup_profile_hash,
+  hypothesis_schema_version
+)
+```
 
-A hypothesis consumes budget only when an authorized live start causally tests its technical configuration. Drafting or authorizing it does not consume budget. Repeated container starts with the same technical profile remain the same hypothesis. Harness, wrapper, capture, attach, descriptor, identity, `MANIFEST_MISMATCH`, and `PROFILE_MISMATCH` defects set `BLOCKED_INFRASTRUCTURE` and consume no hypothesis.
+Hypothesis Specifications contain no mutable state. Authorization and attempts are separate append-only records/events.
 
-Remaining budget is derived from attempted distinct ordinals. It is never stored as mutable truth.
+H1 uses ordinal 1. H2/H3 require an earlier causal Attempt Event and use one load-bearing change selected from the pre-harvested `retry_option_set` or another already-authorized exact evidence/contract bound.
 
-### 6.4 Profile input
+### 8.2 Authorization and attempts
 
-Profile input must be expressible as an AP-3 Profile Record without hidden values. It contains exact technical choices, per-field evidence/derivation/default rationale, explicit deliberately-unset fields, parser/backend expectations, memory controls, risk controls, and the full set of W6 generator inputs. It is not yet the authorized Profile Record.
+A live run requires a separate Hypothesis Authorization reference. Each terminal run emits one Attempt Event disposition:
 
-## 7. Verdicts and refusal semantics
+```text
+CAUSAL_ATTEMPT
+BLOCKED_INFRASTRUCTURE
+BLOCKED_ENVIRONMENT
+```
 
-### 7.1 Preparation verdicts
+`BLOCKED_INFRASTRUCTURE` includes harness, wrapper, capture, attach, descriptor, identity, `MANIFEST_MISMATCH`, and `PROFILE_MISMATCH` defects.
+
+`BLOCKED_ENVIRONMENT` includes preflight/port collision, transient storage/headroom race, conflicting process/device state, or equivalent environment failure that prevents a causal test.
+
+Both block dispositions terminate that run event but do not alter the Hypothesis Specification, consume budget, or require a new hypothesis. After correction, S2 prepares a new run event against the same unchanged authorized hypothesis.
+
+### 8.3 Budget rule
+
+Budget consumed per cell is:
+
+```text
+count(distinct startup_profile_hash
+      referenced by CAUSAL_ATTEMPT events)
+```
+
+Maximum is 3.
+
+Additional rules:
+
+- drafting or authorizing a hypothesis consumes nothing;
+- repeated non-causal starts with the same hypothesis consume nothing;
+- after a causal attempt for ordinal N, a different hypothesis using ordinal N is refused;
+- before a causal attempt, replacement of an unused ordinal requires an explicit successor record;
+- H2 requires one prior distinct causal hash; H3 requires two;
+- a fourth distinct causal `startup_profile_hash` is refused regardless of ordinal labels.
+
+Remaining budget is always derived and never stored.
+
+### 8.4 In-window retry seam
+
+After a causal failure, analysis may occur during the maintenance window. H2/H3 may be authored and operator-authorized through the normal append-only Profile/Hypothesis path during that window only when:
+
+- no new source search occurs;
+- the load-bearing change comes from `retry_option_set` or already-harvested exact evidence/contract bounds;
+- the new AP-3 Profile Record and `startup_profile_hash` validate before the retry;
+- the retry receives its own Hypothesis Authorization and run event.
+
+If a defensible retry requires new research, a new image, or an unharvested parameter value, the cell leaves the window and returns to preparation. No improvised start occurs.
+
+## 9. Verdicts and downstream transition
+
+### 9.1 Preparation verdicts
 
 ```text
 CELL_READY
@@ -334,49 +421,54 @@ BLOCKED_STORAGE
 BLOCKED_CATALOG
 BLOCKED_DESCRIPTOR
 BLOCKED_CONFLICT
+BLOCKED_ENVIRONMENT
 ```
 
-`CELL_READY` means only that the cell supplies complete inputs for W6/S2/S3. It does not authorize a runtime start.
+`CELL_READY` means only that complete inputs exist for W6/S2/S3.
 
-### 7.2 CELL_READY conditions
-
-All must hold:
+### 9.2 CELL_READY conditions
 
 - referenced evidence manifests are SEALED and valid;
-- Candidate Admission is `ADMITTED`;
-- Harvest Completion criteria hold;
+- effective Candidate Admission is `ADMITTED` with operator/MK authority;
+- Harvest Completion holds, including exact-subject issue sweep;
 - exact Column/Image binding exists;
-- one valid H1 exists;
-- profile input is complete and AP-3-expressible;
-- device-descriptor and storage-observation slots are bound;
-- no unresolved blocking conflict exists.
+- one valid H1 Specification exists;
+- profile input is AP-3-expressible;
+- device descriptor and storage observation are bound;
+- no blocking conflict exists.
 
-Catalog, Profile Record, generated artifacts, resolved descriptor, observed device match, and Visit authorization may still be absent at AP-4 time. Their slots must exist and later pre-launch refusal must enforce them.
+Downstream artifacts may still be absent; the base Cell record does not contain placeholders for them.
 
-### 7.3 Pre-launch requirements owned downstream
+### 9.3 Owner of transition to PreparedRun
 
-Before `PreparedRun` / runtime-start request, downstream machinery must verify:
+S2 orchestration consumes the effective `CELL_READY` view. Before calling the existing run-preparation lifecycle and producing `PreparedRun` / `AWAITING_MANUAL_LAUNCH`, S2 must verify:
 
-- finalized Profile Record and `startup_profile_hash`;
-- W6 generated artifacts and their digests;
+- finalized AP-3 Profile Record and matching `startup_profile_hash`;
+- W6 generated artifacts and digests;
 - resolved Launch Descriptor;
 - current Device Observation and descriptor match;
 - authorized catalog/task/evaluator/result-schema bindings;
 - Visit A/B authorization;
-- I12-compliant visit/retry state;
+- valid Hypothesis Authorization;
+- I12-compliant attempt history and remaining derived budget;
 - operator/governance start authorization.
 
-Missing or divergent binding refuses before device use.
+Any missing or divergent binding refuses before device use.
 
-## 8. Maintenance-window handoff
+## 10. Maintenance-window handoff
 
-The handoff contains references only to frozen or authorized objects:
+The handoff is a separate append-only `WindowHandoffRecord`, assembled and validated by S2 at window open. AP-4 owns its schema; the Cell Specification does not duplicate it.
 
 ```text
+handoff_schema_version
+handoff_id
+record_digest
+supersedes
 column_id
 cell_id
 candidate_decision_id
 active_hypothesis_id
+hypothesis_authorization_ref
 profile_record_id
 startup_profile_hash
 resolved_launch_ref
@@ -386,73 +478,63 @@ device_descriptor_ref
 visit
 expected_observations
 known_blockers
-attempted_hypothesis_ordinals
+causal_attempt_hashes
 ```
 
-No research, source search, parameter invention, or image selection occurs during device time. A missing mandatory reference blocks the window.
+A missing mandatory reference blocks window opening.
 
-## 9. Determinism and immutability
+## 11. Determinism and immutability
 
-- All IDs derive from canonical structured content and explicit schema/rule versions.
-- Ordered lists are semantically ordered only where the contract says so; otherwise validators require canonical sorting.
-- Used Column, Candidate, Cell, and Hypothesis specifications are append-only; corrections use `supersedes` or authorized successor events.
-- Evidence conflicts remain visible; file order, retrieval time, tier, or confidence never silently select effective truth.
-- Files remain pre-S2 transport. S2 later ingests them transactionally and derives effective state in the E³ ledger.
+- Canonical JSON and explicit schema/rule versions govern every ID/digest.
+- Semantically unordered lists are sorted; deviation sorting is defined in §5.1.
+- Record digests commit to all record content except the digest field.
+- Used specifications never mutate; corrections use successors.
+- Attempt/lifecycle state is event truth, never a mutable specification field.
+- Tags, timestamps, retrieval order, tier, and confidence do not silently choose identity or effective truth.
 
-## 10. AP-4 formalization scope
+## 12. Formalization scope
 
-Claude Code formalization may add pure contract modules, validators, canonical ID functions, fixtures, and focused tests under `Gepetto/E3/llmac/contracts/` and `tests/e3/`. It must not implement:
+CC may add pure contract modules, canonicalization, validators, fixtures, and focused tests under `Gepetto/E3/llmac/contracts/` and `tests/e3/`.
 
-- W6 runtime rendering/generation;
-- S2 database/event ledger;
-- S3 catalog authorization;
-- W8 operational campaign records;
-- live harvest, network crawling, image pulls, or model starts;
-- model-family adapters.
+Do not implement W6 generation, S2 persistence/orchestration, S3 catalog authorization, W8 operational runs, network harvest, image pulls, live starts, or model-family adapters.
 
-Representative fixtures must cover at least:
+Required fixture classes:
 
-1. runtime column with baseline plus vendor-required deviation;
-2. evidence-only Base subject and admitted derivative;
-3. valid H1 with derived 2 remaining attempts;
-4. infrastructure block that consumes no attempt;
-5. conflict-blocked cell;
-6. `CELL_READY` cell lacking downstream launch authorization;
-7. Stage-4 lead that cannot authorize a profile.
+1. canonical column identity ignores tag and deviation input order;
+2. supplemental pass scopes only new-image subjects;
+3. evidence-only Base versus operator-admitted derivative;
+4. agent cannot author `ADMITTED`/`EXCLUDED`;
+5. exact-subject issue sweep rejects shallow coverage-only completion;
+6. H1 causal attempt leaves 2; infrastructure/environment block leaves 3;
+7. duplicate attempted ordinal and fourth distinct causal hash refuse;
+8. Cell records contain no future/handoff slots;
+9. `CELL_READY` remains upstream of PreparedRun;
+10. Stage-4 lead cannot authorize a profile.
 
-## 11. Binding decisions
+## 13. Binding decisions
 
 | ID | Decision |
 |---|---|
-| D1 | Runtime Column Preparation and Campaign Cell Preparation are separate contracts |
-| D2 | Evidence Runtime Targets never imply candidate admission |
-| D3 | Candidate states are ADMITTED / EVIDENCE_ONLY / DEFERRED / EXCLUDED |
-| D4 | `CELL_READY` is the AP-4 success verdict and is not `PreparedRun` or launch authorization |
-| D5 | H1 is hypothesis 1 of maximum 3; budget is consumed only by causal authorized attempts |
-| D6 | Remaining hypothesis budget is derived, never mutable stored truth |
-| D7 | Runtime baseline and declared image deviations freeze before first column start |
-| D8 | A post-start new image opens a new column pass |
-| D9 | Harvest Procedure adds domain, surface, ordered search, completion, and escalation without replacing AP-3 evidence axes |
-| D10 | Search priority never selects truth; Stage-4 leads are non-authorizing |
-| D11 | JIT preparation finishes before device time; no research or invention occurs in the maintenance window |
-| D12 | AP-4 formalizes contracts only; W6/S2/S3/W8 retain their owners |
+| D1 | Runtime Column and Campaign Cell are separate contracts |
+| D2 | Evidence Runtime Targets never imply admission |
+| D3 | `ADMITTED`/`EXCLUDED` require operator, later MK, authority |
+| D4 | `CELL_READY` is not `PreparedRun` or launch authorization |
+| D5 | Business IDs and content digests are separate; every AP-4 record is tamper-evident |
+| D6 | Specifications carry no mutable lifecycle state or downstream nullable slots |
+| D7 | Budget counts distinct causally attempted startup-profile hashes, maximum 3 |
+| D8 | Infrastructure and environment blocks terminate runs, not hypotheses, and consume no budget |
+| D9 | Late images create subject-scoped supplemental passes; unchanged cells never rerun automatically |
+| D10 | Runtime tags are metadata; digests and canonical deviation sets define identity |
+| D11 | Admitted cells require an exact-subject issue/interaction sweep; Coverage References alone are insufficient |
+| D12 | In-window H2/H3 may use only already-harvested options; new research returns the cell to preparation |
+| D13 | S2 consumes `CELL_READY`, validates downstream bindings, assembles the handoff, and invokes PreparedRun |
+| D14 | Search priority never selects truth; Stage-4 leads remain non-authorizing |
 
-## 12. Review focus
+## 14. Handoff
 
-Independent reviewer should attack:
-
-1. whether Candidate Admission is sufficiently separate from evidence scope and later governance;
-2. whether H1 accounting permits hidden fourth configurations or incorrectly charges infrastructure retries;
-3. whether Column Image Freeze handles newly discovered vendor-required images without mutating history;
-4. whether Harvest Completion is both agent-executable and strict enough to prevent shallow four-checkbox harvesting;
-5. whether `CELL_READY` cleanly stops before existing `PreparedRun` semantics;
-6. whether nullable downstream slots preserve append-only truth rather than inviting mutation.
-
-## 13. Handoff
-
-- **Status:** operator-approved architecture persisted 2026-07-27; independent Triangle edge review pending before CC formalization.
+- **Status:** Claude + Gemini Triangle review completed 2026-07-27; blockers and hardening changes integrated in v0.2. Ready for CC formalization after operator commit.
 - **Branch:** `feature/bl-052-campaign`.
 - **Baseline:** latest T2 E3 `3481 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
-- **Next after review:** one or more ≤5 KiB CC Windows WOs for schema/validator formalization; split if one implementation target cannot fit.
+- **Implementation cut:** split formalization into small single-target WOs if required by the 5-KiB limit.
 - **Fences:** no live starts, network harvest, DB, generator, catalog, model-family adapter, ProArt work, or git operations by CC.
