@@ -1,7 +1,25 @@
-"""Evidence Record v2 — record and claim contract.
-
-Variants, required-iff, claims, authority, derived/coverage records, identity,
-opaque relations, shared-contract integration and cross-variant rejection."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Evidence v2 Record Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.EvidenceV2Tests"
+# FilePath: "tests/e3/test_evidence_v2_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for Evidence Record v2 records and claims: variants, required-iff
+#   fields, authority, derived/coverage rules, opaque relations and record identity.
+# Version: "0.1.0"
+# DocID: "fb6876201ee8c77426502040a0bf7f6f052d6c2fa9e136e90be62beeebcfa222"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.EvidenceV2TestSupport", "E3.LlmacContracts.Targets", "E3.Llmac.Harvest"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 
@@ -296,7 +314,6 @@ class TestFailClosedValueContractDispatch:
         )
         object.__setattr__(future, "value_contract", "TIMEDELTA")
         monkeypatch.setattr(ev, "target_definition", lambda key: future)
-        # A dict would have been accepted by the old catch-all else branch.
         with pytest.raises(EvidenceContractError, match="is not handled by Evidence v2"):
             ev.validate_claim({"kind": "FACT", "value": {"seconds": 30}}, "vllm.future_knob")
 

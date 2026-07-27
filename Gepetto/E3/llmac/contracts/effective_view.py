@@ -1,7 +1,30 @@
-"""Relations and the deterministic Effective View over an Evidence v2 corpus.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Effective View"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.EffectiveView"
+# FilePath: "Gepetto/E3/llmac/contracts/effective_view.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Relations and the deterministic Effective View over an Evidence v2 corpus.
+#   Validates SUPERSEDES/CORROBORATES/CONFLICTS_WITH edges, resolves sealed dependency
+#   manifests, and projects active records, conflicts, corroborations and forks.
+# Version: "0.1.0"
+# DocID: "e8a471245205a73ee0ed19f12873ddd3d6c3cc09b23226f13411f0b3e5e16518"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.Llmac.Identity"]
+# DependsOn: []
+# ---
 
-Pure projection: no I/O, no persistence, no ordering effects. File order, timestamp, tier
-and confidence never choose an effective winner — only SUPERSEDES does.
+"""Pure projection: no I/O, no persistence, no ordering effects. File order, timestamp,
+tier and confidence never choose an effective winner — only SUPERSEDES does.
 """
 
 from __future__ import annotations
@@ -13,7 +36,7 @@ from Gepetto.E3.llmac.identity import IdValidationError, canonical_bytes, valida
 
 
 class EffectiveViewError(ValueError):
-    """Relation set or corpus violates the effective-view contract."""
+    pass
 
 
 SUPERSEDES = "SUPERSEDES"
@@ -251,7 +274,6 @@ def _supersedes_edges(records: dict) -> list[tuple[str, str]]:
 
 
 def _reject_supersedes_cycles(records: dict, edges: list) -> None:
-    """Depth-first over the local supersedes graph; a back edge is a cycle."""
     successors: dict[str, list] = {}
     for source, target in edges:
         successors.setdefault(source, []).append(target)
@@ -292,7 +314,6 @@ def _symmetric_pairs(records: dict, kind: str, active: set) -> list:
 
 
 def _components(pairs: list) -> list:
-    """Connected components over the symmetric graph, each sorted, the whole list sorted."""
     parent: dict[str, str] = {}
 
     def find(node: str) -> str:

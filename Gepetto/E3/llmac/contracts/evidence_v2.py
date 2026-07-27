@@ -1,7 +1,30 @@
-"""Evidence Record v2 — the single-record contract, as a discriminated union.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Evidence Record v2"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.EvidenceV2"
+# FilePath: "Gepetto/E3/llmac/contracts/evidence_v2.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Evidence Record v2 as a discriminated union of source, derived and coverage
+#   assertions. Validates claims, authority, source locators, captures and structured
+#   search, and computes the content-addressed record_id.
+# Version: "0.1.0"
+# DocID: "2745c02320d8584afabbcd1f384a23de956c313f493810ae14a1c8034df09d44"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.Applicability", "E3.LlmacContracts.Targets", "E3.Llmac.Harvest", "E3.Llmac.Identity"]
+# DependsOn: []
+# ---
 
-Pure validation plus a reproducible record_id. Relations are hashed but only checked for
-canonicalizability here; their shape and the graph belong to a later slice.
+"""Pure validation plus a reproducible record_id. Relations are hashed but only checked
+for canonicalizability here; their shape and the graph belong to a later slice.
 """
 
 from __future__ import annotations
@@ -29,7 +52,7 @@ from Gepetto.E3.llmac.identity import CanonicalizationError, canonical_bytes, sh
 
 
 class EvidenceContractError(ValueError):
-    """Evidence Record v2 violates the contract."""
+    pass
 
 
 RECORD_SCHEMA_VERSION = 2
@@ -172,7 +195,6 @@ _COVERAGE_REQUIRED = _ENVELOPE + (
     "transfer_claim",
 )
 
-# status -> the conditional fields that status alone makes mandatory
 _STATUS_DEMANDS = MappingProxyType({
     STATUS_FOUND: ("claim", "excerpt"),
     STATUS_ABSENT_VERIFIED: ("search_scope",),

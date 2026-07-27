@@ -1,3 +1,26 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Target Definition Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.TargetTests"
+# FilePath: "tests/e3/test_target_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for the Target Definition registry: key grammar, alias refusal,
+#   registry immutability, value contracts and profile-destination gating.
+# Version: "0.1.0"
+# DocID: "1949895ce3cb002882e2af66e3bc716ed7aac168a5bdb9af651304fd3e992cff"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.Targets"]
+# DependsOn: ["pip:pytest"]
+# ---
+
 import pytest
 
 from Gepetto.E3.llmac.contracts import targets
@@ -82,7 +105,6 @@ class TestAliasRejection:
         assert canonical in str(exc.value)
 
     def test_gmu_is_rejected(self):
-        # The abbreviation the concept calls out by name.
         with pytest.raises(TargetContractError, match="rejected alias"):
             targets.validate_key("gmu")
 
@@ -177,7 +199,6 @@ class TestFirstClassMapping:
             targets.require_free_profile_parameter(key)
 
     def test_all_three_destination_classes_are_covered_by_the_gate(self):
-        # Exactly the RUNTIME_PARAMETER destination passes; the other two classes raise.
         passed, refused = set(), set()
         for found in targets.definitions():
             try:
@@ -248,7 +269,6 @@ class TestQuantizationDimensionsStaySeparate:
             assert not targets.definition(key).is_list_valued
 
     def test_a_mixed_detection_cannot_collapse_onto_a_scalar_target(self):
-        # The shapes differ, so a two-format detection has no scalar target to fall into.
         scalars = {
             k for k in targets.keys()
             if targets.definition(k).value_contract == "IDENTIFIER"

@@ -1,4 +1,25 @@
-"""Relations and the deterministic Effective View."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Effective View Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.EffectiveViewTests"
+# FilePath: "tests/e3/test_effective_view_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for relations and the deterministic Effective View: supersedes
+#   chains, symmetric projections, dependency resolution, forks and determinism.
+# Version: "0.1.0"
+# DocID: "d47f2c521b365c78dc55bb769eed21213fb0fbe95552da22f98266838ed02b06"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EffectiveView", "E3.LlmacContracts.CorpusV2TestSupport"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 import random
@@ -588,7 +609,6 @@ class TestDependencySchemaVersion:
             view.validate_dependency_descriptor(dep)
 
     def test_a_v1_dependency_is_supported(self):
-        # v2 manifests may depend on sealed v1 manifests.
         dep = dependency(record_ids=[RECORD_A])
         dep["manifest_schema_version"] = 1
         assert view.build_effective_view([], [dep])["active_records"] == [RECORD_A]
@@ -633,7 +653,6 @@ class TestContradictoryDependencyState:
         assert result["superseded_records"] == [RECORD_A]
 
     def test_a_union_would_have_made_it_silently_active(self):
-        # The defect this closes: one descriptor's 'effective' outvoting the other.
         left, right = self._pair([RECORD_A], [])
         assert RECORD_A in left["effective_record_ids"]
         assert RECORD_A not in right["effective_record_ids"]

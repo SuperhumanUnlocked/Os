@@ -1,7 +1,28 @@
-"""Shared corpus/manifest fixtures for the AP-3b contract tests.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Corpus and Manifest Test Support"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.CorpusV2TestSupport"
+# FilePath: "tests/e3/corpus_v2_test_support.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Shared corpus, relation and manifest fixtures for the Effective View, Manifest v2
+#   and Profile v1 contract tests. Not collected by pytest; no test classes or functions.
+# Version: "0.1.0"
+# DocID: "111b7d5dd000ff191b420ca84e70d25af86c964ef573ec8d1f3264261a3a853c"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ManifestV2", "E3.Llmac.Identity"]
+# DependsOn: []
+# ---
 
-Imported relatively so no test depends on sys.path shape; not named test_* so pytest does
-not collect it as a module of its own.
+"""Imported relatively so no test depends on sys.path shape; not named test_* so pytest
+does not collect it as a module of its own.
 """
 
 import copy

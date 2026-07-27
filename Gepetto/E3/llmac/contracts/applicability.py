@@ -1,7 +1,30 @@
-"""Applicability selectors: what an assertion applies to.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Applicability Selectors"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.Applicability"
+# FilePath: "Gepetto/E3/llmac/contracts/applicability.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Applicability selectors: what an assertion applies to. Subject, runtime family and
+#   version, and platform, plus range membership schemes and authority-id grammar.
+#   Reports authorization capability; it never authorizes or rejects.
+# Version: "0.1.0"
+# DocID: "714208be833348dcd663e7dcfe3c637080d07d3933281c5316ce9e0aeb382910"
+# Visibility: "Visible"
+# Calls: ["E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# DependsOn: ["pip:packaging"]
+# ---
 
-Never inferred from the source locator — where a fact was obtained and what it governs are
-two questions. Pure validation; authorization itself is not implemented here.
+"""Never inferred from the source locator — where a fact was obtained and what it governs
+are two questions. Pure validation; authorization itself is not implemented here.
 """
 
 from __future__ import annotations
@@ -17,7 +40,7 @@ from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact
 
 
 class ApplicabilityError(ValueError):
-    """Applicability selector violates the contract."""
+    pass
 
 
 SUBJECT_SCOPES = ("EXACT", "FAMILY", "ALL")

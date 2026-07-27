@@ -1,7 +1,25 @@
-"""Evidence Record v2 — source contract.
-
-Locators, spans, captures, structured search, boundary semantics, source-version
-rules, locator path safety and the immutability of the contract mappings."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Evidence v2 Source Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.EvidenceV2SourceTests"
+# FilePath: "tests/e3/test_evidence_v2_source_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for the Evidence Record v2 source side: locators, spans, captures,
+#   structured search, boundary semantics, source-version rules and path safety.
+# Version: "0.1.0"
+# DocID: "bba06a4a7682c9afb7212809d2314436c4b1d6a134a916ef035fa210bad1e2ea"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.EvidenceV2TestSupport"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 
@@ -366,7 +384,6 @@ class TestSearchBoundarySemantics:
             ev.validate_search_scope(scope_for(method, kind))
 
     def test_the_work_orders_named_contradiction_is_rejected(self):
-        # ISSUE_SEARCH + INDEX was the case that motivated this rule.
         with pytest.raises(EvidenceContractError, match="cannot search boundary kind"):
             ev.validate_search_scope(scope_for("ISSUE_SEARCH", "INDEX"))
 

@@ -1,7 +1,28 @@
-"""Shared Profile Record v1 fixtures and builders.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Profile v1 Test Support"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.ProfileV1TestSupport"
+# FilePath: "tests/e3/profile_v1_test_support.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Shared Profile Record v1 fixtures and builders for the profile contract tests.
+#   Not collected by pytest; contains no test classes or functions.
+# Version: "0.1.0"
+# DocID: "3e3b456bbb0600c246ebacec344f945379787cd5a1593a4132d4f43d398700c1"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.CorpusV2TestSupport"]
+# DependsOn: []
+# ---
 
-Imported relatively so no test depends on sys.path shape; not named test_* so pytest
-does not collect it. Contains no test classes or functions.
+"""Imported relatively so no test depends on sys.path shape; not named test_* so pytest
+does not collect it as a module of its own.
 """
 
 from Gepetto.E3.llmac.contracts import profile_v1 as pf

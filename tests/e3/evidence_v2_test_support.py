@@ -1,6 +1,27 @@
-"""Shared Evidence-v2 fixtures and factories.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Evidence v2 Test Support"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.EvidenceV2TestSupport"
+# FilePath: "tests/e3/evidence_v2_test_support.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Shared Evidence Record v2 fixtures and factories for the contract test modules.
+#   Not collected by pytest; contains no test classes or functions.
+# Version: "0.1.0"
+# DocID: "04b95a1af04739986f5691d3430d28ceec8aab0e61cc1bb5013da30d2aad25d9"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2"]
+# DependsOn: []
+# ---
 
-Imported relatively so no test depends on sys.path shape; not named test_* so pytest
+"""Imported relatively so no test depends on sys.path shape; not named test_* so pytest
 does not collect it as a module of its own.
 """
 

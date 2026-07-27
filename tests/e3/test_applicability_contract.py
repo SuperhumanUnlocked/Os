@@ -1,3 +1,26 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Applicability Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.ApplicabilityTests"
+# FilePath: "tests/e3/test_applicability_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for applicability selectors: subject/runtime/platform shapes, range
+#   scheme dispatch, contradictory-ALL rejection and authority-id grammar.
+# Version: "0.1.0"
+# DocID: "32bf7af8d01c3a893c8671bd09052ca2e2a9098c34ee0b58151952ba4d8f4709"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.RuntimeEvidence"]
+# DependsOn: ["pip:pytest"]
+# ---
+
 import pytest
 
 from Gepetto.E3.llmac.contracts import applicability
@@ -289,7 +312,6 @@ class TestRangeSchemesAreSemanticallyValidated:
 
     @pytest.mark.parametrize("scheme", applicability._RANGE_SCHEMES)
     def test_every_declared_scheme_dispatches_without_a_key_error(self, scheme):
-        # A declared scheme must reach its parser, whether it then passes or fails.
         try:
             applicability.validate_range(">=1.0.0", scheme)
         except ApplicabilityError:

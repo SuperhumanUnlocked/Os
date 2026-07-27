@@ -1,4 +1,25 @@
-"""Profile Record v1: UMA/KV memory controls, freeze watch and EC comparison."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Profile v1 Memory and EC Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.ProfileV1MemoryEcTests"
+# FilePath: "tests/e3/test_profile_v1_memory_ec_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for the tiered UMA/KV memory controls, freeze watch and the E3/EC
+#   comparison of rule id, canonical deployment projection and digest.
+# Version: "0.1.0"
+# DocID: "28e8b27a2748342bbdfa9f8cefa8e4128856303e2d6795b83faea3a18a5a6ec4"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Targets", "E3.LlmacContracts.CorpusV2TestSupport", "E3.LlmacContracts.ProfileV1TestSupport", "E3.Llmac.Identity"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 
@@ -168,8 +189,6 @@ class TestMemoryControls:
         assert with_watch["startup_profile_hash"] == pf.startup_profile_hash(config)
 
     def test_the_governed_targets_are_an_explicit_semantic_subset(self):
-        # Explicit, not "everything shaped like a fraction": a future non-memory fraction
-        # must not inherit UMA limits by accident.
         assert pf.MEMORY_FRACTION_TARGETS == (
             "sglang.mem_fraction_static",
             "trtllm.kv_cache_free_gpu_memory_fraction",

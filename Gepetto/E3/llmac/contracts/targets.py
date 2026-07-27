@@ -1,7 +1,30 @@
-"""Target Definitions: one shared naming registry for evidence and profile records.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Target Definitions"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.Targets"
+# FilePath: "Gepetto/E3/llmac/contracts/targets.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Target Definitions: one shared naming registry for evidence and profile records.
+#   A target says WHAT is being asserted about, its value contract, and whether its
+#   evidence binds to a first-class technical_config field or a free profile parameter.
+# Version: "0.1.0"
+# DocID: "4ced4cec4d4c1b842e8779ddef75ce9f1e114415ec6efcde2889ba02d8773550"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
 
-A target says WHAT is being asserted about. The registry is a frozen tuple built at import
-time — pure lookup, no mutation, no I/O.
+"""A target says WHAT is being asserted about. The registry is a frozen tuple built at
+import time — pure lookup, no mutation, no I/O.
 """
 
 from __future__ import annotations
@@ -12,7 +35,7 @@ from types import MappingProxyType
 
 
 class TargetContractError(ValueError):
-    """Target key or definition violates the contract."""
+    pass
 
 
 KINDS = (
@@ -48,7 +71,6 @@ VALUE_CONTRACTS = ("FRACTION", "POSITIVE_INT", "IDENTIFIER", "IDENTIFIER_SET", "
 # flattened into one token, so the shape is fixed at definition time.
 LIST_VALUE_CONTRACTS = ("IDENTIFIER_SET",)
 
-# Only this destination may be offered as a free profile parameter.
 FREE_PROFILE_DESTINATION = "RUNTIME_PARAMETER"
 
 _KEY_RE = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
@@ -204,7 +226,6 @@ def first_class_field(key: object) -> str | None:
 
 
 def require_free_profile_parameter(key: object) -> TargetDefinition:
-    """Only a RUNTIME_PARAMETER destination may become a free profile parameter."""
     found = definition(key)
     if found.profile_destination == "FIRST_CLASS_FIELD":
         raise TargetContractError(

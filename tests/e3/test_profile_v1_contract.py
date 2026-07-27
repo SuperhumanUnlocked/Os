@@ -1,4 +1,25 @@
-"""Profile Record v1: envelope, scope, technical configuration and decision map."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Profile v1 Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.ProfileV1Tests"
+# FilePath: "tests/e3/test_profile_v1_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for the Profile Record v1 envelope, scope, Technical Configuration
+#   closure, the two hashes and the evidence-backed decision map.
+# Version: "0.1.0"
+# DocID: "37395a00a18f9fbee7fda862661a7c831d33f964476b528e684fbe53455007c7"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.CorpusV2TestSupport", "E3.LlmacContracts.ProfileV1TestSupport"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 

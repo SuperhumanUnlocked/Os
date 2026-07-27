@@ -1,7 +1,30 @@
-"""Profile Record v1: Technical Configuration, decision map, UMA/KV controls, EC comparison.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Profile Record v1"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.ProfileV1"
+# FilePath: "Gepetto/E3/llmac/contracts/profile_v1.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Profile Record v1: Technical Configuration, evidence-backed decision map, tiered
+#   UMA/KV memory controls and EC comparison. Carries two hashes — startup_profile_hash
+#   over the technical config alone, profile_record_id over the whole record.
+# Version: "0.1.0"
+# DocID: "c3ce7be8d020aebb8258c9d3e5f173a1be15693bcd8f99742d5ad4568803306e"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# DependsOn: []
+# ---
 
-Two hashes with different jobs: `startup_profile_hash` covers only the technical config, so
-rationale and evidence can change without moving deployment identity, while
+"""Two hashes with different jobs: `startup_profile_hash` covers only the technical config,
+so rationale and evidence can change without moving deployment identity, while
 `profile_record_id` covers the whole record.
 """
 
@@ -29,7 +52,7 @@ from Gepetto.E3.llmac.subjects import (
 
 
 class ProfileContractError(ValueError):
-    """Profile Record v1 violates the contract."""
+    pass
 
 
 PROFILE_SCHEMA_VERSION = 1

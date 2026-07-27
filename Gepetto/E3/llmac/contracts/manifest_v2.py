@@ -1,7 +1,30 @@
-"""Manifest v2: declared campaign Runtime Targets and the seal gate.
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Manifest v2 and Seal Gate"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.ManifestV2"
+# FilePath: "Gepetto/E3/llmac/contracts/manifest_v2.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Manifest v2: declared campaign Runtime Targets, applicability-to-cell matching over
+#   four range schemes, and the seal gate. The expected cell count is derived from the
+#   declared scope, never a campaign-wide constant.
+# Version: "0.1.0"
+# DocID: "b43167770f35a7dd6d51db1a375d71acd7af9080982d1c8fc05e215cbd4a576a"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.EffectiveView", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# DependsOn: ["pip:packaging"]
+# ---
 
-Scope is a list of concrete targets, never a global Cartesian product, so the expected cell
-count is derived from the declared scope and is never a fixed number.
+"""Scope is a list of concrete targets, never a global Cartesian product, so the expected
+cell count is derived from the declared scope and is never a fixed number.
 """
 
 from __future__ import annotations
@@ -27,7 +50,7 @@ from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact
 
 
 class ManifestContractError(ValueError):
-    """Manifest v2 or the seal gate contract was violated."""
+    pass
 
 
 MANIFEST_SCHEMA_VERSION = 2

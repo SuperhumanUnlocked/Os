@@ -1,4 +1,25 @@
-"""Manifest v2 envelope, Runtime Targets, applicability matching and the seal gate."""
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Manifest v2 Contract Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.ManifestV2Tests"
+# FilePath: "tests/e3/test_manifest_v2_contract.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Contract tests for the Manifest v2 envelope, Runtime Targets, range-scheme cell
+#   matching, dependency catalog indexing and the seal gate.
+# Version: "0.1.0"
+# DocID: "27e0b168d5cfa34891daaebf4924e4b28c4829b47431dcd4597af53b99e3743d"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.ManifestV2", "E3.LlmacContracts.CorpusV2TestSupport"]
+# DependsOn: ["pip:pytest"]
+# ---
 
 import copy
 
@@ -163,7 +184,6 @@ class TestCellCounting:
         assert mf.expected_cell_count(open_manifest()) == 1
 
     def test_the_count_is_never_a_fixed_eighty_four(self):
-        # Derived from the declared scope, never a campaign-wide constant.
         for target_count in (1, 2, 5):
             targets = [
                 runtime_target(runtime_version=f"0.22.{index}") for index in range(target_count)
@@ -611,7 +631,6 @@ class TestUnrelatedCatalogEntriesAreIgnored:
             sealed_from(manifest, records, [dep, copy.deepcopy(dep)])
 
     def test_two_malformed_entries_do_not_collide_as_duplicates(self):
-        # Neither has a usable key, so neither is indexed and neither is a duplicate.
         manifest, records = self._sealable()
         assert sealed_from(manifest, records, [{"a": 1}, {"b": 2}])["manifest_state"] == "SEALED"
 
