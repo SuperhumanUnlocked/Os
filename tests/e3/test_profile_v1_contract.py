@@ -674,17 +674,15 @@ class TestDecisionMapContinued:
 
 
 class TestOpenBlocks:
-    @pytest.mark.parametrize("field", ["validation_expectations", "readiness_policy"])
-    def test_an_open_block_accepts_any_canonical_mapping(self, field):
-        record = profile(**{field: {"anything": [1, 2, {"nested": True}]}})
+    def test_an_open_block_accepts_any_canonical_mapping(self):
+        record = profile(readiness_policy={"anything": [1, 2, {"nested": True}]})
         assert pf.validate_profile(record)
 
-    @pytest.mark.parametrize("field", ["validation_expectations", "readiness_policy"])
-    def test_an_open_block_must_still_be_canonicalizable(self, field):
+    def test_an_open_block_must_still_be_canonicalizable(self):
         # Set after sealing: a set cannot be hashed, so the id could not be computed for it
         # either. The validator must reject it as a typed contract failure first.
         record = profile()
-        record[field] = {"bad": {1, 2}}
+        record["readiness_policy"] = {"bad": {1, 2}}
         with pytest.raises(ProfileContractError, match="not canonicalizable"):
             pf.validate_profile(record)
 

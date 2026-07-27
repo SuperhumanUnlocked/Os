@@ -190,15 +190,20 @@ def derive_served_model_name(
     _reject_prefix_collision(subject_id, prefix, catalog)
 
     name = f"gate-{_readable_slug(subject_descriptor)}-{prefix}"
-    if not _SERVED_MODEL_NAME_RE.fullmatch(name):
+    return validate_served_model_name(name, label="derived served_model_name")
+
+
+def validate_served_model_name(value: object, *, label: str = "served_model_name") -> str:
+    """Shape only: a materialized projection is checkable without re-deriving its subject."""
+    if not isinstance(value, str):
+        raise IdValidationError(f"{label} must be str, got {type(value).__name__}")
+    if not _SERVED_MODEL_NAME_RE.fullmatch(value):
+        raise IdValidationError(f"{label} violates the name contract: {value!r}")
+    if len(value) > SERVED_MODEL_NAME_MAX:
         raise IdValidationError(
-            f"derived served_model_name violates the name contract: {name!r}"
+            f"{label} is {len(value)} chars, over the {SERVED_MODEL_NAME_MAX} cap: {value!r}"
         )
-    if len(name) > SERVED_MODEL_NAME_MAX:
-        raise IdValidationError(
-            f"derived served_model_name is {len(name)} chars, over the {SERVED_MODEL_NAME_MAX} cap: {name!r}"
-        )
-    return name
+    return value
 
 
 def campaign_id(descriptor: dict) -> str:

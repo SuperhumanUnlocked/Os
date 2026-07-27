@@ -12,12 +12,12 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Shared Profile Record v1 fixtures and builders for the profile contract tests.
-#   Not collected by pytest; contains no test classes or functions.
+#   Shared Profile Record v1 fixtures and builders — technical config, decisions and
+#   validation expectations. Not collected by pytest; contains no test classes or functions.
 # Version: "0.1.0"
 # DocID: "3e3b456bbb0600c246ebacec344f945379787cd5a1593a4132d4f43d398700c1"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.CorpusV2TestSupport"]
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.CorpusV2TestSupport", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -26,12 +26,15 @@ does not collect it as a module of its own.
 """
 
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
+from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
 from .corpus_v2_test_support import GEMMA, NGC_2606, source_record
 
 
 RECORD_A = "a" * 64
 GMU = "vllm.gpu_memory_utilization"
+PARSER_TARGET = "runtime.parser_activation"
+BACKEND_TARGET = "runtime.backend_activation"
 
 
 def technical_config(**overrides):
@@ -87,6 +90,28 @@ def decision(record_ids=(), *, kind="GUIDANCE_FACT", derivations=()):
     }
 
 
+def activation(value, *, mode="REQUIRED", record_ids=()):
+    """Ids are copied, not sorted — order is a contract the tests must be able to break."""
+    return {
+        "requested_value": value,
+        "confirmation_mode": mode,
+        "evidence_record_ids": list(record_ids),
+    }
+
+
+def expectations(*, parser=None, backend=None, quantization=None, **overrides):
+    block = {
+        "parser": parser if parser is not None else activation("none", mode="KNOWN_UNOBSERVABLE"),
+        "backend": backend if backend is not None else activation("vllm"),
+        "quantization": quantization
+        if quantization is not None
+        else pf.quantization_expectation(["nvfp4"]),
+        "served_model_name_rule": SERVED_MODEL_NAME_RULE,
+    }
+    block.update(overrides)
+    return block
+
+
 def profile(*, config=None, decision_map=None, risk_controls=None, **overrides):
     config = config if config is not None else technical_config()
     record = {
@@ -101,7 +126,7 @@ def profile(*, config=None, decision_map=None, risk_controls=None, **overrides):
         "startup_profile_hash": pf.startup_profile_hash(config),
         "decision_map": decision_map if decision_map is not None else {},
         "risk_controls": risk_controls if risk_controls is not None else {},
-        "validation_expectations": {},
+        "validation_expectations": expectations(),
         "readiness_policy": {},
     }
     record.update(overrides)

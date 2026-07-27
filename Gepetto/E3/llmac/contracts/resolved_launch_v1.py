@@ -1,0 +1,461 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Resolved Launch Descriptor v1"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "E3.LlmacContracts.ResolvedLaunchV1"
+# FilePath: "Gepetto/E3/llmac/contracts/resolved_launch_v1.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-26"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Resolved Launch Descriptor v1: the device-bound, renderer-produced launch description
+#   a Profile Record projects into. Carries resolved_launch_hash over its own content and
+#   binds back to profile_record_id, startup_profile_hash and the runtime image digest.
+# Version: "0.1.0"
+# DocID: "01ffcfa18e34bf8254e66bc3c2a168ff6a609312ff3202e46d42f7b4a44b9cf8"
+# Visibility: "Visible"
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Applicability", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
+# DependsOn: []
+# ---
+
+"""Everything a start needs that a Profile Record deliberately does not carry: physical
+device, resolved host paths, endpoint, image tag, renderer pin. A host path or endpoint
+change therefore moves `resolved_launch_hash` while `startup_profile_hash` stays put.
+"""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
+
+from Gepetto.E3.llmac.contracts import profile_v1 as pf
+from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
+from Gepetto.E3.llmac.identity import (
+    SERVED_MODEL_NAME_RULE,
+    CanonicalizationError,
+    IdValidationError,
+    canonical_bytes,
+    sha256_id,
+    validate_id,
+    validate_served_model_name,
+)
+from Gepetto.E3.llmac.subjects import (
+    TRT_DUAL_IDENTITY_FIELDS,
+    SubjectValidationError,
+    validate_device_id,
+    validate_environment_names,
+)
+
+
+class ResolvedLaunchError(ValueError):
+    pass
+
+
+RESOLVED_LAUNCH_SCHEMA_VERSION = 1
+RESOLVED_LAUNCH_HASH_FIELD = "resolved_launch_hash"
+RESOLVED_LAUNCH_RULE = "llmac-resolved-launch@v1"
+
+RESOLVED_LAUNCH_FIELDS = (
+    "resolved_launch_schema_version",
+    "profile_record_id",
+    "startup_profile_hash",
+    "renderer",
+    "device_binding",
+    "runtime_identity",
+    "entrypoint_argv",
+    "command_argv",
+    "environment",
+    "mounts",
+    "resource_limits",
+    "endpoint",
+    "derived_api_identity",
+    "generated_artifact_refs",
+    RESOLVED_LAUNCH_HASH_FIELD,
+)
+
+BARE_ID_FIELDS = ("profile_record_id", "startup_profile_hash")
+ARGV_FIELDS = ("entrypoint_argv", "command_argv")
+
+RENDERER_FIELDS = ("renderer_id", "renderer_version", "renderer_code_digest")
+DEVICE_BINDING_FIELDS = ("device_id", "device_descriptor_ref")
+RUNTIME_IDENTITY_FIELDS = ("image_tag", "image_digest", "runtime_version", "trt_dual_identity")
+ENVIRONMENT_FIELDS = ("literal_values", "resolved_binding_values", "secret_refs")
+ENVIRONMENT_VALUE_MAPS = ("literal_values", "resolved_binding_values")
+MOUNT_FIELDS = ("source_path", "target", "mode")
+API_IDENTITY_FIELDS = ("rule", "served_model_name")
+ARTIFACT_REF_FIELDS = ("artifact_ref", "sha256")
+
+TRT_FAMILY = "trtllm"
+URL_SCHEMES = ("http", "https")
+PORT_MAX = 65535
+
+_TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
+# Non-executable by construction: no whitespace, quotes, '=', or shell metacharacters.
+_REFERENCE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
+_DRIVE_ABSOLUTE_RE = re.compile(r"\A[A-Za-z]:[\\/]")
+_HOST_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9._+-]+\Z")
+_PATH_SPLIT_RE = re.compile(r"[\\/]")
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ResolvedLaunchError(message)
+
+
+def _require_mapping(value: object, label: str) -> dict:
+    _require(isinstance(value, dict), f"{label} must be a mapping, got {type(value).__name__}")
+    return value  # type: ignore[return-value]
+
+
+def _require_exact_fields(block: dict, fields: tuple, label: str) -> None:
+    unknown = sorted(set(block) - set(fields))
+    _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
+    missing = [name for name in fields if name not in block]
+    _require(not missing, f"{label} missing required field(s): {', '.join(missing)}")
+
+
+def _require_text(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(value.strip()),
+        f"{label} must be a non-empty string, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_token(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(_TOKEN_RE.fullmatch(value)),
+        f"{label} must be a strict token, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_reference(value: object, label: str) -> str:
+    _require(
+        isinstance(value, str) and bool(_REFERENCE_RE.fullmatch(value)),
+        f"{label} must be a strict non-executable reference, got {value!r}",
+    )
+    return value  # type: ignore[return-value]
+
+
+def _require_digest(value: object, label: str) -> str:
+    try:
+        return validate_sha256_digest(value, label)
+    except ApplicabilityError as exc:
+        raise ResolvedLaunchError(str(exc)) from exc
+
+
+def _require_bare_id(value: object, label: str) -> str:
+    try:
+        return validate_id(value)
+    except IdValidationError as exc:
+        raise ResolvedLaunchError(f"{label} must be a bare sha256 id: {exc}") from exc
+
+
+def _require_canonical(value: object, label: str) -> object:
+    try:
+        canonical_bytes(value)
+    except CanonicalizationError as exc:
+        raise ResolvedLaunchError(f"{label} is not canonicalizable: {exc}") from exc
+    return value
+
+
+def _require_canonical_mapping(value: object, label: str) -> dict:
+    """Open by contract: interior belongs to the renderer, canonical form does not."""
+    block = _require_mapping(value, label)
+    _require_canonical(block, label)
+    return block
+
+
+def validate_renderer(value: object) -> dict:
+    """The rendering code is pinned, so a re-render with changed code is a different launch."""
+    block = _require_mapping(value, "renderer")
+    _require_exact_fields(block, RENDERER_FIELDS, "renderer")
+    _require_token(block["renderer_id"], "renderer.renderer_id")
+    _require_token(block["renderer_version"], "renderer.renderer_version")
+    _require_digest(block["renderer_code_digest"], "renderer.renderer_code_digest")
+    return block
+
+
+def validate_device_binding(value: object) -> dict:
+    block = _require_mapping(value, "device_binding")
+    _require_exact_fields(block, DEVICE_BINDING_FIELDS, "device_binding")
+    try:
+        validate_device_id(block["device_id"])
+    except SubjectValidationError as exc:
+        raise ResolvedLaunchError(f"device_binding.device_id is invalid: {exc}") from exc
+    _require_reference(block["device_descriptor_ref"], "device_binding.device_descriptor_ref")
+    return block
+
+
+def _validate_trt_dual_identity(value: object) -> object:
+    label = "runtime_identity.trt_dual_identity"
+    if value is None:
+        return None
+    block = _require_mapping(value, label)
+    _require_exact_fields(block, TRT_DUAL_IDENTITY_FIELDS, label)
+    for name in TRT_DUAL_IDENTITY_FIELDS:
+        _require_token(block[name], f"{label}.{name}")
+    return block
+
+
+def validate_runtime_identity(value: object) -> dict:
+    """Tag and digest both: the tag is what an operator reads, the digest is what runs."""
+    block = _require_mapping(value, "runtime_identity")
+    _require_exact_fields(block, RUNTIME_IDENTITY_FIELDS, "runtime_identity")
+    _require_reference(block["image_tag"], "runtime_identity.image_tag")
+    _require_digest(block["image_digest"], "runtime_identity.image_digest")
+    _require_token(block["runtime_version"], "runtime_identity.runtime_version")
+    _validate_trt_dual_identity(block["trt_dual_identity"])
+    return block
+
+
+def validate_argv(value: object, label: str) -> list:
+    _require(
+        isinstance(value, list),
+        f"{label} must be an ordered array of arguments, never a shell command string; "
+        f"got {type(value).__name__}",
+    )
+    for index, entry in enumerate(value):  # type: ignore[arg-type]
+        _require_text(entry, f"{label}[{index}]")
+    return value  # type: ignore[return-value]
+
+
+def validate_environment(value: object) -> dict:
+    """Bindings are resolved to values here; secrets never are — they have no value field."""
+    block = _require_mapping(value, "environment")
+    _require_exact_fields(block, ENVIRONMENT_FIELDS, "environment")
+    name_sets = {}
+    for field in ENVIRONMENT_FIELDS:
+        mapping = _require_mapping(block[field], f"environment.{field}")
+        try:
+            validate_environment_names(sorted(mapping))
+        except SubjectValidationError as exc:
+            raise ResolvedLaunchError(f"environment.{field} name is invalid: {exc}") from exc
+        name_sets[field] = set(mapping)
+        for name in sorted(mapping):
+            label = f"environment.{field}[{name}]"
+            if field in ENVIRONMENT_VALUE_MAPS:
+                _require(
+                    isinstance(mapping[name], str),
+                    f"{label} must be a string, got {type(mapping[name]).__name__}",
+                )
+            else:
+                _require_reference(mapping[name], label)
+
+    fields = sorted(name_sets)
+    for index, left in enumerate(fields):
+        for right in fields[index + 1:]:
+            overlap = sorted(name_sets[left] & name_sets[right])
+            _require(
+                not overlap,
+                f"environment.{left} and .{right} share name(s): {', '.join(overlap)}",
+            )
+    return block
+
+
+def validate_host_path(value: object, label: str) -> str:
+    """Absolute on the device's own host grammar; the host OS is a device fact, not ours."""
+    text = _require_text(value, label)
+    _require(not any(char.isspace() for char in text), f"{label} must not contain whitespace: {text!r}")
+    drive = bool(_DRIVE_ABSOLUTE_RE.match(text))
+    _require(
+        drive or text.startswith("/"),
+        f"{label} must be an absolute host path, got {text!r}",
+    )
+    for segment in _PATH_SPLIT_RE.split(text[2:] if drive else text)[1:]:
+        _require(segment not in (".", ".."), f"{label} must not contain a '.' or '..' segment: {text!r}")
+        _require(bool(segment), f"{label} must not contain an empty path segment: {text!r}")
+        _require(
+            bool(_HOST_SEGMENT_RE.fullmatch(segment)),
+            f"{label} segment {segment!r} contains disallowed characters",
+        )
+    return text
+
+
+def _mount_order(mount: dict) -> tuple:
+    return (mount["target"], mount["source_path"], mount["mode"])
+
+
+def validate_mounts(value: object) -> list:
+    _require(isinstance(value, list), "mounts must be a list")
+    keys = []
+    for index, mount in enumerate(value):  # type: ignore[arg-type]
+        label = f"mounts[{index}]"
+        block = _require_mapping(mount, label)
+        _require_exact_fields(block, MOUNT_FIELDS, label)
+        validate_host_path(block["source_path"], f"{label}.source_path")
+        try:
+            pf.validate_mount_target(block["target"], f"{label}.target")
+        except pf.ProfileContractError as exc:
+            raise ResolvedLaunchError(str(exc)) from exc
+        _require_token(block["mode"], f"{label}.mode")
+        keys.append(_mount_order(block))
+    _require(len(set(keys)) == len(keys), "mounts must not repeat a mount")
+    _require(keys == sorted(keys), "mounts must be sorted")
+    return value  # type: ignore[return-value]
+
+
+def _require_port(parsed, label: str) -> None:
+    """The URL parser owns authority syntax. An empty trailing ':' is the one malformed
+    netloc it reports as no-port rather than as an error, so that case is named here.
+    """
+    problem = f"{label} port must be a decimal 0..{PORT_MAX}, got {parsed.netloc!r}"
+    _require(not parsed.netloc.endswith(":"), problem)
+    try:
+        parsed.port  # parsing is the check; the value itself is not ours to keep
+    except ValueError as exc:
+        raise ResolvedLaunchError(problem) from exc
+
+
+def validate_endpoint(value: object, label: str = "endpoint") -> str:
+    """An omitted port is legal; a present one must be a real port."""
+    text = _require_text(value, label)
+    _require_reference(text, label)
+    parsed = urlsplit(text)
+    _require(parsed.scheme in URL_SCHEMES, f"{label} must use http or https, got {text!r}")
+    _require(bool(parsed.hostname), f"{label} must name a host, got {text!r}")
+    _require_port(parsed, label)
+    return text
+
+
+def validate_derived_api_identity(value: object) -> dict:
+    block = _require_mapping(value, "derived_api_identity")
+    _require_exact_fields(block, API_IDENTITY_FIELDS, "derived_api_identity")
+    _require(
+        block["rule"] == SERVED_MODEL_NAME_RULE,
+        f"derived_api_identity.rule must be {SERVED_MODEL_NAME_RULE!r}, got {block['rule']!r}",
+    )
+    try:
+        validate_served_model_name(block["served_model_name"], label="derived_api_identity.served_model_name")
+    except IdValidationError as exc:
+        raise ResolvedLaunchError(str(exc)) from exc
+    return block
+
+
+def validate_generated_artifact_refs(value: object) -> list:
+    """References and digests only — a rendered artifact's bytes live outside the descriptor."""
+    _require(isinstance(value, list), "generated_artifact_refs must be a list")
+    refs = []
+    for index, entry in enumerate(value):  # type: ignore[arg-type]
+        label = f"generated_artifact_refs[{index}]"
+        block = _require_mapping(entry, label)
+        _require_exact_fields(block, ARTIFACT_REF_FIELDS, label)
+        _require_reference(block["artifact_ref"], f"{label}.artifact_ref")
+        _require_digest(block["sha256"], f"{label}.sha256")
+        refs.append(block["artifact_ref"])
+    _require(len(set(refs)) == len(refs), "generated_artifact_refs must not repeat an artifact_ref")
+    _require(refs == sorted(refs), "generated_artifact_refs must be sorted by artifact_ref")
+    return value  # type: ignore[return-value]
+
+
+def resolved_launch_content(descriptor: dict) -> dict:
+    return {key: value for key, value in descriptor.items() if key != RESOLVED_LAUNCH_HASH_FIELD}
+
+
+def compute_resolved_launch_hash(descriptor: dict) -> str:
+    """Rule llmac-resolved-launch@v1: the whole descriptor except its own digest."""
+    return sha256_id(resolved_launch_content(descriptor))
+
+
+def _reproduce_profile_bindings(profile: object) -> dict:
+    """A supplied profile states its own ids; stating them is not evidence of holding them.
+
+    Structure and both digests are recomputed here. Evidence-dependent authorization is not
+    rerun — that belongs to the corpus-carrying Profile validation, not to a launch check.
+    """
+    block = _require_mapping(profile, "profile")
+    _require_exact_fields(block, pf.PROFILE_FIELDS, "profile")
+    _require(
+        type(block["profile_schema_version"]) is int
+        and block["profile_schema_version"] == pf.PROFILE_SCHEMA_VERSION,
+        f"profile has unsupported profile_schema_version: {block['profile_schema_version']!r}",
+    )
+    try:
+        config = pf.validate_technical_config(block["technical_config"])
+    except pf.ProfileContractError as exc:
+        raise ResolvedLaunchError(f"profile {exc}") from exc
+
+    computed_hash = pf.startup_profile_hash(config)
+    _require(
+        block[pf.STARTUP_HASH_FIELD] == computed_hash,
+        f"profile {pf.STARTUP_HASH_FIELD} does not reproduce from its technical_config: "
+        f"stated {block[pf.STARTUP_HASH_FIELD]!r}, computed {computed_hash!r}",
+    )
+    try:
+        computed_id = pf.compute_profile_record_id(block)
+    except CanonicalizationError as exc:
+        raise ResolvedLaunchError(f"profile is not canonicalizable: {exc}") from exc
+    _require(
+        block[pf.PROFILE_RECORD_ID_FIELD] == computed_id,
+        f"profile {pf.PROFILE_RECORD_ID_FIELD} does not reproduce from its content: "
+        f"stated {block[pf.PROFILE_RECORD_ID_FIELD]!r}, computed {computed_id!r}",
+    )
+    return block
+
+
+def _cross_check_profile(descriptor: dict, profile: object) -> dict:
+    """The descriptor claims to render one profile; the claim is checked, never assumed."""
+    block = _reproduce_profile_bindings(profile)
+    for field in BARE_ID_FIELDS:
+        _require(
+            descriptor[field] == block.get(field),
+            f"{field} does not match the supplied Profile Record: descriptor "
+            f"{descriptor[field]!r}, profile {block.get(field)!r}",
+        )
+    runtime = block["technical_config"]["runtime"]
+    _require(
+        descriptor["runtime_identity"]["image_digest"] == runtime["image_digest"],
+        "runtime_identity.image_digest does not match the Profile Record: descriptor "
+        f"{descriptor['runtime_identity']['image_digest']!r}, profile {runtime['image_digest']!r}",
+    )
+    dual = descriptor["runtime_identity"]["trt_dual_identity"]
+    _require(
+        (dual is not None) == (runtime["family"] == TRT_FAMILY),
+        f"runtime_identity.trt_dual_identity must be present exactly for a {TRT_FAMILY} "
+        f"profile; runtime family is {runtime['family']!r} and dual identity is "
+        f"{'present' if dual is not None else 'null'}",
+    )
+    return block
+
+
+def validate_resolved_launch(descriptor: object, profile: object = None) -> dict:
+    """Structural validation of one Resolved Launch Descriptor. Raises on the first breach."""
+    block = _require_mapping(descriptor, "resolved_launch")
+    _require_exact_fields(block, RESOLVED_LAUNCH_FIELDS, "resolved_launch")
+    _require_canonical(block, "resolved_launch")
+    _require(
+        type(block["resolved_launch_schema_version"]) is int
+        and block["resolved_launch_schema_version"] == RESOLVED_LAUNCH_SCHEMA_VERSION,
+        f"unsupported resolved_launch_schema_version: {block['resolved_launch_schema_version']!r}",
+    )
+    for field in BARE_ID_FIELDS:
+        _require_bare_id(block[field], field)
+    validate_renderer(block["renderer"])
+    validate_device_binding(block["device_binding"])
+    validate_runtime_identity(block["runtime_identity"])
+    for field in ARGV_FIELDS:
+        validate_argv(block[field], field)
+    validate_environment(block["environment"])
+    validate_mounts(block["mounts"])
+    _require_canonical_mapping(block["resource_limits"], "resource_limits")
+    validate_endpoint(block["endpoint"])
+    validate_derived_api_identity(block["derived_api_identity"])
+    validate_generated_artifact_refs(block["generated_artifact_refs"])
+    if profile is not None:
+        _cross_check_profile(block, profile)
+
+    stated = block[RESOLVED_LAUNCH_HASH_FIELD]
+    _require_bare_id(stated, RESOLVED_LAUNCH_HASH_FIELD)
+    computed = compute_resolved_launch_hash(block)
+    _require(
+        stated == computed,
+        f"{RESOLVED_LAUNCH_HASH_FIELD} does not reproduce from the descriptor content: "
+        f"stated {stated!r}, computed {computed!r}",
+    )
+    return block

@@ -14,8 +14,9 @@
 # Status: "Active"
 # Summary: >
 #   Profile Record v1: Technical Configuration, evidence-backed decision map, tiered
-#   UMA/KV memory controls and EC comparison. Carries two hashes — startup_profile_hash
-#   over the technical config alone, profile_record_id over the whole record.
+#   UMA/KV memory controls, closed validation expectations and EC comparison. Carries two
+#   hashes — startup_profile_hash over the technical config alone, profile_record_id over
+#   the whole record.
 # Version: "0.1.0"
 # DocID: "c3ce7be8d020aebb8258c9d3e5f173a1be15693bcd8f99742d5ad4568803306e"
 # Visibility: "Visible"
@@ -38,7 +39,14 @@ from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
 from Gepetto.E3.llmac.harvest import PLATFORMS, PROVENANCE_KINDS
-from Gepetto.E3.llmac.identity import CanonicalizationError, IdValidationError, canonical_bytes, sha256_id, validate_id
+from Gepetto.E3.llmac.identity import (
+    SERVED_MODEL_NAME_RULE,
+    CanonicalizationError,
+    IdValidationError,
+    canonical_bytes,
+    sha256_id,
+    validate_id,
+)
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
 from Gepetto.E3.llmac.subjects import (
     CONTEXT_CAP_MODEL_DEFAULT,
@@ -131,6 +139,32 @@ CONTRACT_DEFAULT = "CONTRACT_DEFAULT"
 
 RISK_CONTROL_FIELDS = ("uma_freeze_watch",)
 FREEZE_WATCH_FIELDS = ("enabled", "monitored_target_key", "abort_policy_ref")
+
+VALIDATION_EXPECTATION_FIELDS = ("parser", "backend", "quantization", "served_model_name_rule")
+ACTIVATION_EXPECTATION_FIELDS = ("requested_value", "confirmation_mode", "evidence_record_ids")
+
+CONFIRMATION_REQUIRED = "REQUIRED"
+CONFIRMATION_KNOWN_UNOBSERVABLE = "KNOWN_UNOBSERVABLE"
+CONFIRMATION_NOT_APPLICABLE = "NOT_APPLICABLE"
+CONFIRMATION_MODES = (
+    CONFIRMATION_KNOWN_UNOBSERVABLE,
+    CONFIRMATION_NOT_APPLICABLE,
+    CONFIRMATION_REQUIRED,
+)
+
+# An activation expectation is confirmed by evidence about that activation and nothing else:
+# a parser observation may not vouch for the backend.
+ACTIVATION_EVIDENCE_TARGETS = MappingProxyType({
+    "parser": "runtime.parser_activation",
+    "backend": "runtime.backend_activation",
+})
+
+QUANTIZATION_EXPECTATION_FIELDS = ("expected_values", "match_mode")
+MATCH_EXACT_SET = "EXACT_SET"
+MATCH_CONTAINS_ALL = "CONTAINS_ALL"
+MATCH_ANY = "ANY"
+QUANTIZATION_MATCH_MODES = (MATCH_ANY, MATCH_CONTAINS_ALL, MATCH_EXACT_SET)
+QUANTIZATION_MATCH_MODE_DEFAULT = MATCH_EXACT_SET
 
 # Explicit, not derived from the FRACTION shape: a future non-memory fraction must not
 # inherit UMA limits. Adding a memory budget here is a deliberate contract change.
@@ -398,7 +432,7 @@ def _validate_environment(value: object) -> dict:
     return block
 
 
-def _validate_mount_target(value: object, label: str) -> str:
+def validate_mount_target(value: object, label: str) -> str:
     _require_text(value, label)
     _require("\\" not in value, f"{label} must use POSIX separators, got {value!r}")  # type: ignore[operator]
     _require(
@@ -428,7 +462,7 @@ def _validate_mounts(value: object) -> list:
         block = _require_mapping(mount, label)
         _require_exact_fields(block, MOUNT_FIELDS, label)
         _require_reference(block["source_binding_ref"], f"{label}.source_binding_ref")
-        _validate_mount_target(block["target"], f"{label}.target")
+        validate_mount_target(block["target"], f"{label}.target")
         _require_token(block["mode"], f"{label}.mode")
         keys.append(_mount_order(block))
     _require(len(set(keys)) == len(keys), "technical_config.mounts must not repeat a mount")
@@ -741,6 +775,102 @@ def _require_exact_fields_optional(block: dict, fields: tuple, label: str) -> No
     _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
 
 
+def _validate_activation_expectation(
+    value: object, field: str, records: dict, technical_config: dict
+) -> dict:
+    label = f"validation_expectations.{field}"
+    block = _require_mapping(value, label)
+    _require_exact_fields(block, ACTIVATION_EXPECTATION_FIELDS, label)
+    _require_token(block["requested_value"], f"{label}.requested_value")
+    # Every mode, unobservable included: what a start requests and what it expects to have
+    # requested are the same fact, and an unobservable expectation is not licence to differ.
+    _require(
+        block["requested_value"] == technical_config[field],
+        f"{label}.requested_value must equal technical_config.{field}: expectation states "
+        f"{block['requested_value']!r}, configuration states {technical_config[field]!r}",
+    )
+    _require(
+        block["confirmation_mode"] in CONFIRMATION_MODES,
+        f"{label}.confirmation_mode must be one of {CONFIRMATION_MODES}, "
+        f"got {block['confirmation_mode']!r}",
+    )
+    expected_target = ACTIVATION_EVIDENCE_TARGETS[field]
+    ids = _require_sorted_unique_ids(block["evidence_record_ids"], f"{label}.evidence_record_ids")
+    for record_id in ids:
+        record = records.get(record_id)
+        _require(record is not None, f"{label}.evidence_record_ids references unknown record {record_id}")
+        _require(
+            record.get("target_key") == expected_target,
+            f"{label}.evidence_record_ids must reference {expected_target} records; "
+            f"{record_id} targets {record.get('target_key')!r}",
+        )
+    return block
+
+
+def _validate_quantization_expectation(value: object) -> dict:
+    label = "validation_expectations.quantization"
+    block = _require_mapping(value, label)
+    _require_exact_fields(block, QUANTIZATION_EXPECTATION_FIELDS, label)
+    values = block["expected_values"]
+    _require(isinstance(values, list), f"{label}.expected_values must be a list, got {type(values).__name__}")
+    _require(bool(values), f"{label}.expected_values must not be empty")
+    for index, entry in enumerate(values):
+        _require_token(entry, f"{label}.expected_values[{index}]")
+    _require(len(set(values)) == len(values), f"{label}.expected_values must not repeat a value: {values!r}")
+    _require(values == sorted(values), f"{label}.expected_values must be sorted: {values!r}")
+    _require(
+        block["match_mode"] in QUANTIZATION_MATCH_MODES,
+        f"{label}.match_mode must be one of {QUANTIZATION_MATCH_MODES}, got {block['match_mode']!r}",
+    )
+    return block
+
+
+def validate_validation_expectations(value: object, records: dict, technical_config: dict) -> dict:
+    """Closed: what a start must observe, and what it may honestly never observe."""
+    block = _require_mapping(value, "validation_expectations")
+    _require_exact_fields(block, VALIDATION_EXPECTATION_FIELDS, "validation_expectations")
+    for field in ACTIVATION_EVIDENCE_TARGETS:
+        _validate_activation_expectation(block[field], field, records, technical_config)
+    _validate_quantization_expectation(block["quantization"])
+    _require(
+        block["served_model_name_rule"] == SERVED_MODEL_NAME_RULE,
+        f"validation_expectations.served_model_name_rule must be {SERVED_MODEL_NAME_RULE!r}, "
+        f"got {block['served_model_name_rule']!r}",
+    )
+    return block
+
+
+def quantization_expectation(expected_values, match_mode: str = QUANTIZATION_MATCH_MODE_DEFAULT) -> dict:
+    """Authoring helper: the default is EXACT_SET, a serialized record always states a mode."""
+    return {"expected_values": sorted(expected_values), "match_mode": match_mode}
+
+
+def confirms(expectation: dict, observed_value: object) -> bool:
+    """Only REQUIRED can confirm — an unobservable expectation has nothing to compare against."""
+    return (
+        expectation["confirmation_mode"] == CONFIRMATION_REQUIRED
+        and observed_value == expectation["requested_value"]
+    )
+
+
+def quantization_matches(expectation: dict, observed_values: object) -> bool:
+    """Pure set comparison over copies; neither the expectation nor the observation is touched."""
+    if not isinstance(observed_values, (list, tuple)):
+        return False
+    expected = set(expectation["expected_values"])
+    observed = set(observed_values)
+    mode = expectation["match_mode"]
+    if mode == MATCH_EXACT_SET:
+        return observed == expected
+    if mode == MATCH_CONTAINS_ALL:
+        return expected <= observed
+    if mode == MATCH_ANY:
+        return bool(expected & observed)
+    raise ProfileContractError(
+        f"quantization match_mode {mode!r} is not evaluable; modes are {QUANTIZATION_MATCH_MODES}"
+    )
+
+
 def validate_profile(profile: object, records: object = ()) -> dict:
     """Structural validation of one Profile Record. Raises on the first breach."""
     block = _require_mapping(profile, "profile")
@@ -785,7 +915,7 @@ def validate_profile(profile: object, records: object = ()) -> dict:
 
     validate_decision_map(block["decision_map"], technical_config, by_id)
     validate_memory_controls(block, by_id)
-    _require_canonical_mapping(block["validation_expectations"], "validation_expectations")
+    validate_validation_expectations(block["validation_expectations"], by_id, technical_config)
     _require_canonical_mapping(block["readiness_policy"], "readiness_policy")
 
     stated = block[PROFILE_RECORD_ID_FIELD]

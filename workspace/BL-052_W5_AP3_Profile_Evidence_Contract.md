@@ -1176,7 +1176,7 @@ No file may exceed the 1000-line refactor threshold.
 
 No AP-3 package requires CC Spark. Device-side byte acquisition is outside AP-3 unless a later bridge package discovers genuinely missing source material; such a discovery must stop rather than silently launch a new harvest.
 
-Every package receives one ≤5 KiB Work Order, one bounded target, scoped tests plus full suite, Architecture Lead review, and operator commit.
+Every package receives one ≤5 KiB Work Order, one bounded target, the applicable T0/T1/T2/T3 gate from `master.md` §2, Architecture Lead review, and operator commit.
 
 ---
 
