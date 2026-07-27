@@ -9,7 +9,7 @@
 - **Delegation model.** The Desktop chat is PM / architect / reviewer; it does **not** implement APs itself (except trivial edits — ≤30 LOC / one function / a clear pattern, per master.md §Roles). Every implementation AP is delegated to **Claude Code** (Executor — faster and more precise at code) via a **Work Order** (§10). The chat authors the WO, reviews the returned diff, and gates the commit.
 - **Artifact lifecycle.** The concept lives as an **editable chat `.md` artifact** and is **persisted to `workspace/` only after final Triangle approval + all open questions closed** (its §9 Handoff section persists with it). **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only — never written to the repo** (they exist to be copied). The persisted concept's §9 is the sole exception; a free-standing handoff document is not persisted.
 - **Cold-start contract.** A fresh chat with **zero memory** of prior analysis/reviews implements this BL from this document alone: do **not** redo broad/conceptual IST or re-litigate §2/§4. **AP-local verification remains required** before edits when it directly guards implementation correctness (e.g. a migration's live capture, a target-function shape) — implement against live code, never against concept text. Frozen ground truth in §2; closed decisions in §4; resumption state in §9.
-- **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The commit gate still holds: Golden-Path suite green per AP (coherent change, not half a bridge). If no: state the liveness constraint.}
+- **Operating constraints.** {May the system be down for the duration of this BL? If yes: no bridge/dual-source/graceful-cutover code — an AP may break an operational path and a later AP repair it. The applicable T1/T2/T3 gate from `master.md` §2 still must be green (coherent change, not half a bridge). If no: state the liveness constraint.}
 - **Scope is renegotiable.** Deferred items (§8) are not hard exclusions — reopen any of them if new information surfaces that the original decision didn't have. (Avoid a rigid "not in scope" list; it gets read too strictly.)
 - {**Dependency direction** — only if an inversion/ordering applies: what is decided *here* vs. consumed elsewhere, and the resulting build order.}
 
@@ -75,7 +75,10 @@ Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = fe
 ---
 
 ## 7. Testing
-**Golden-Path suite** (commit gate per AP): {full suite command; note stale-basetemp cleanup if applicable.}
+**T0 Focused:** {changed/new tests used in the inner loop.}
+**T1 Impact (per-AP commit gate):** {changed surfaces → direct/transitive tests + semantic sentinels; explain the selection.}
+**T2 Domain:** {semantic-owner suite and exact AP-block/domain-contract checkpoints.}
+**T3 Full:** {Golden Path command + exact `master.md` §2 trigger(s); always merge/tag; unclassified impact falls back here.}
 **Automated / simulated tests:** {new tests + the failure enums / paths they assert.}
 **Manual verification:** {what to run and from which host — e.g. drive Spark ops from ProArt (the control host); optional direct Spark calls to inspect router responses when an edge needs confirming.}
 
@@ -92,7 +95,7 @@ Each AP is self-contained; a chat can stop after any completed AP. **AP-0** = fe
 - **What is frozen ground truth (do not re-scan):** §2. Name the read-only IST work orders already run.
 - **What is open:** {blocking vs. non-blocking; the easy-to-forget acceptance criteria}.
 - **What comes next:** {next AP + the one careful AP, if any}.
-- **Sequencing:** {AP build order; per-AP Golden-Path gate; Mirko runs git / pytest / smoke}.
+- **Sequencing:** {AP build order; per-AP T1 gate; planned T2/T3 checkpoints; Mirko runs git / pytest / smoke}.
 - **Baseline:** tests {count} ({after which BL}); branch `{branch}` → cut `feature/{bl-id}`.
 - **Reference files:** this concept; `workspace/master.md` §{x}; `workspace/BacklogMaster.md` {card}; downstream cards {list}.
 
@@ -106,6 +109,6 @@ One WO per implementation AP (AP-0 branch and pure git/doc steps: the chat does 
 
 - **Hard limit: ≤ 5 KiB** (Claude Code terminal cap). Over budget → split the AP, don't shrink precision.
 - **Reference, don't restate.** Point to the concept by §-anchor (§2 IST, §3 design, the AP row) — never re-explain concept semantics in the WO.
-- **Contents (only this):** goal (1-2 lines) · IST pointer (`file:line` / §-anchor) · 2-3 load-bearing gotchas · scope fences (what NOT to touch) · acceptance (tests/checks) · ready-to-run git block (Mirko commits; WO never commits).
+- **Contents (only this):** goal (1-2 lines) · IST pointer (`file:line` / §-anchor) · 2-3 load-bearing gotchas · scope fences (what NOT to touch) · acceptance (T0/T1 plus triggered T2/T3 checks) · ready-to-run git block (Mirko commits; WO never commits).
 - **Two WO kinds:** *read-only IST* (analysis/verification, no writes, findings back to chat) and *implementation* (edits + tests). Mark which.
 - **Fences are mandatory** — name the files/dirs in scope; forbid the rest. Executor is IST-first: it verifies live code before editing, even when the WO points at a concept line.

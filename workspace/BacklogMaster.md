@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.75.0  
-**Date:** 2026-07-13  
+**Version:** v0.76.0  
+**Date:** 2026-07-26  
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-115  
+**Last assigned BL-ID:** BL-118  
 
 
 
@@ -139,6 +139,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
+| BL-118 | Deterministic Test Impact Gate (diff/import graph + sentinels) | INFRA | — | FEAT | CROSS | M | INSUFFICIENT | 2026-07-26 |
 
 ### Cluster G — Research & Spikes
 
@@ -579,4 +580,22 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **E³ self-improvement sandbox (operator, 2026-07-13) — a likely strong σ-consumer:** the planned E³ module does autonomous self-improvement in a **mirrored, isolated Gepetto instance** (E³ edits + tests Gepetto's own code in a sandbox before promotion). That IS the container use-case: a deterministic, host-isolated, fast-to-spin-up, throwaway Gepetto copy — exactly what `uv.lock` (BL-109) + container isolation (this BL) provide. If E³ reaches the roadmap, it fires this READY-Gate. **Secondary link to the package-mode question:** if E³'s sandbox wants Gepetto as a BUILT, installed package (not a copied source tree), that is the concrete consumer that flips `package = false` and justifies the `src/` layout — turning the deferred structural decision (see the structural-debt andock above) from cosmetic into technically-driven. Do NOT design E³ or the sandbox here; only recorded so the container/package decision knows its most likely caller.
 - **Cross-links:** **BL-109** (hard dependency — uv/lock foundation the container build reads); **BL-029** (current native deploy channel this would replace/augment on the Spark side); **BL-111** (Spark activate.sh + World-2 pyproject — the deploy surface a container model reshapes); **BL-036** (multi-device — the likely σ-consumer); **BL-085** (Bootstrapper — a container `up` is an alternative to the engine-independent launcher, so the two must be reconciled, not built in parallel).
 - **Why IDEA:** operating-model shift with no active consumer; the package-vs-container axes + dev-loop-under-containers + Spark-container question are all genuinely concept-level. Triangle-Pflicht: YES (ARCH — touches the whole run/deploy model).
+
+---
+
+<!-- #BL-118 -->
+### BL-118 — Deterministic Test Impact Gate
+
+**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-26
+
+- **Genesis:** BL-052 reached 6118 tests; running the full repository suite after every small AP became a measurable scaling defect. `master.md` v2.4 introduces manual T0/T1/T2/T3 gates immediately. This BL automates T1 selection; it does not own or weaken the policy.
+- **Goal:** Given a Git diff, emit the deterministic T1 pytest selection plus a reason for every selected test, or fail closed to T3 Full.
+- **Inputs:** changed paths; static Python import graph including relative imports and test-support modules; reverse transitive consumers; explicit sentinel/override registry for edges static imports cannot represent (CLI/subprocess, fixtures, config, generated files, dynamic imports).
+- **Output:** human-readable reason chains, machine-readable JSON, selected node/file list, copy-paste pytest command, and the chosen gate tier.
+- **Fail-closed triggers:** unclassified path, graph/parser error, global dependency/config/fixture change, import/re-export change with uncertain reach, merge-conflict resolution, or selection ≥60% of the full suite → T3.
+- **Sentinels:** semantic-owner tests are explicit versioned data, separate from direct imports; executor/LLM judgment may propose changes but cannot silently alter selection at run time.
+- **Calibration:** use BL-052's manual impact-gate pilot and later representative APs to compare T1 against T3; record every full-suite-only failure before enabling the selector as a routine gate.
+- **Acceptance:** same diff yields byte-stable selection/reasons; all fallback triggers tested; relative/import-alias/support-module edges covered; override drift detected; no coverage database or prior successful run required; T3 Golden Path remains independently runnable.
+- **Boundary:** no CI service, daemon, test parallelization, flaky-test management, or removal of merge/tag Full Gates in the first slice.
+- **Why INSUFFICIENT:** needs live inventory of dynamic/non-import dependencies and a calibration threshold/concept before implementation. BL-052 is evidence/pilot only; automation stays outside the active WP.
 

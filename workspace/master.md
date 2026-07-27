@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.3.0
+**Version:** v2.4.0
 **Date:** 2026-07-26
 **Maintainer:** Mirko Kubin
 
@@ -78,7 +78,16 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 - **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version (all open questions closed) is persisted to the repo — its §9 Handoff persists with it. **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only, never written to the repo** (they exist to be copied).
 - **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP.
-- **Commit Gate (per AP):** The full test-suite path (Golden Path §3) green is the commit gate for *every* AP, not just the AP's scoped tests. Scoped runs are inner-loop feedback only — they verify the unchecked hypothesis "I only touched X".
+- **Commit Gate (per AP):** T1 Impact Gate green. Every Work Order names the changed surface, direct/transitive consumers, semantic sentinels, and any T2/T3 trigger. New/scoped tests alone are never a commit gate; unclassified impact escalates to T3.
+
+| Gate | Content | Required |
+|---|---|---|
+| **T0 Focused** | changed/new tests | executor inner loop |
+| **T1 Impact** | all deterministically affected tests + explicit semantic sentinels | every AP commit |
+| **T2 Domain** | complete suite of the semantic owner | domain-contract changes and planned AP-block checkpoints |
+| **T3 Full** | Golden Path suite | cross-domain/global infrastructure; dependency, config, global-fixture, import/re-export changes; uncertain impact; conflict resolution; T1 ≥60% of full suite; WP merge/tag |
+
+T3 remains the integration oracle. Until BL-118 automates selection, the Architecture Lead declares T1/T2 explicitly in each Work Order; selection must fail closed to T3.
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -101,7 +110,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 - **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). Mirko commits.
 - **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify` (single-line message per §Commit Conventions). Executor never commits. **Hard size cap ≤ 5 KiB** (Claude Code terminal limit) — over budget → split the AP, never shrink precision.
 - **Review-placement invariant:** reviewing instance ≠ implementing instance. Claude Code implements → review sits in Chat (or Codex post-review); never self-review in the same session. Mechanical refactors may skip the second eye; behaviour-risk / ARCH-CROSS may not.
-- **Full-suite gate:** Mirko's elevated Admin-PowerShell run is the per-AP commit gate, executor-independent, and owns `D:\Temp\pytest-gepetto` **exclusively**. **Executors get no admin rights (operator ruling 2026-07-25)** and run standard-privilege on their own basetemps (`D:\Temp\pytest-exec` full suite, `D:\Temp\pytest-scoped` scoped). Privilege levels never share a basetemp — an elevated run leaves a directory a standard shell cannot delete (WinError 5).
+- **Test execution ownership:** Executors run T0/T1/T2 at standard privilege on `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`. Mirko runs T3 independently in elevated PowerShell and owns `D:\Temp\pytest-gepetto` exclusively. Executors get no admin rights (operator ruling 2026-07-25); privilege levels never share a basetemp (WinError 5).
 - **Executor deltas:**
 
 | | Codex | Claude Code |
@@ -151,7 +160,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 - **One truth per document:** corrections during implementation overrule and fold IN-PLACE with dated markers; approval/interim states live in git history, never as parallel text. Append-only addenda retired (2026-07-20).
 - **Guidance before Authorization (assessment scope):** no subject snapshot hashed without per-combination harvest (model card / vendor playbook / container-docs scan / known-issues), each FOUND or ABSENT_VERIFIED. For BL-052, runtime-wide harvest completes before column opening and model-specific harvest completes before the cell's maintenance window; JIT changes timing, never duty, and consumes no device time. Divergence from vendor recipe = labeled out-of-vendor-spec at authoring. (Concept §3.2. Manual harvest = W2 output `BL-052_W2_Runtime_Capability_Matrix_Spark.md`, produced during BL-052A-S1 2026-07-21. Its automation — auto-crawl deployment-conditions on acquisition + W5-contract/W6-generator REFUSE profiles lacking a versioned harvest record (operator ruling 2026-07-21) — folds into W5/W6; auto-crawl-on-download deferred per Framework §5. BL-117 dissolved 2026-07-21 as a mis-numbered child BL; number stays burned, index deletion ≠ ID free.)
-- **BL IDs:** next-free = highest EVER used + 1 (closed IDs live on in git tags; index deletion ≠ ID free). Highest used: BL-117.
+- **BL IDs:** next-free = highest EVER used + 1 (closed IDs live on in git tags; index deletion ≠ ID free). Highest used: BL-118.
 - **Runbook dry-run duty:** operator runbooks get one end-to-end dry cycle against the real CLI (fake endpoint ok) BEFORE a maintenance window.
 - **Config defaults need real smoke:** shim-tested logic ≠ tested configuration; every connection/path default fires once against reality before operator use.
 - **Terminal labels in runbooks:** never collide with project taxonomy (W#/S# reserved) — use WIN-CMD / WIN-TUNNEL / SPARK style.
@@ -169,7 +178,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.3** (I1–I12). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`); its PRPs, launch procedures, and window mechanics are historical replay/fixture inputs only. **Current step = W5 Profile Contract Cutover ACTIVE (Spark contract-fit):** `workspace/BL-052_W5_Concept.md` v1.1. AP-0/AP-1/AP-2/AP-3a1/AP-3a2/AP-3b/AP-3c1 complete; harvest corpus = 161 records, 0 invalid, 84/84 cells covered, four manifests SEALED; last measured suite = 6118 passed + 21 skipped. **AP-6 and all W5 live windows are cancelled by I12. Next = AP-3c2** Validation Expectations + Resolved Launch Descriptor → AP-3e1–e4 bridge packages → AP-4 Campaign Cell Preparation Contract → AP-5 fixture/replay/fake-endpoint G3 proof → AP-F → AP-7. G3-Spark proves known launch-mechanism/parameter classes, not all-candidate paper profiles. Remaining guidance and concrete profiles are JIT before the relevant column/cell maintenance window. Qwen3.5 candidacy is decided at vLLM Column Open; Gemma-4 is a separately hashed text-only candidate. No new LLM starts before W8.
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.3** (I1–I12). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`); its PRPs, launch procedures, and window mechanics are historical replay/fixture inputs only. **Current step = W5 Profile Contract Cutover ACTIVE (Spark contract-fit):** `workspace/BL-052_W5_Concept.md` v1.1. AP-0/AP-1/AP-2/AP-3a1/AP-3a2/AP-3b/AP-3c1/AP-3d complete; harvest corpus = 161 records, 0 invalid, 84/84 cells covered, four manifests SEALED; last measured suite = 6118 passed + 21 skipped. **AP-6 and all W5 live windows are cancelled by I12. Next = AP-3c2** Validation Expectations + Resolved Launch Descriptor → AP-3e1–e4 bridge packages → AP-4 Campaign Cell Preparation Contract → AP-5 fixture/replay/fake-endpoint G3 proof → AP-F → AP-7. G3-Spark proves known launch-mechanism/parameter classes, not all-candidate paper profiles. Remaining guidance and concrete profiles are JIT before the relevant column/cell maintenance window. Qwen3.5 candidacy is decided at vLLM Column Open; Gemma-4 is a separately hashed text-only candidate. No new LLM starts before W8.
 **Sequence:** W0–W4 DONE → S1 CLOSED → W5 Contract Cutover → W6 → S2 replay-only G4 → S3-A suite freeze + Visit-A implementation → W8 vLLM Visit A → S3-B survivor-suite implementation → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
@@ -443,7 +452,7 @@ Sections: Premises → Context → IST (frozen ground truth) → Design → Deci
 
 **Premises (mandatory):** AI-for-AI (token-efficient, extremely precise — no prose for human auditors); cold-start contract (a zero-memory chat implements from the doc alone — IST frozen in the doc, decisions closed in the doc); scope renegotiable (no rigid not-in-scope list). **No Risks/Fallback sections** — generic risk is understood; concrete safeguards live in the relevant AP.
 
-**Work Packages:** AP-0 = branch; **penultimate AP = Findings Collector** (triage finds during implementation — small fixes here, large → existing backlog item or new BL); last AP = docs + merge. Each AP = one commit (Conventional Commits), Golden-Path green before commit.
+**Work Packages:** AP-0 = branch; **penultimate AP = Findings Collector** (triage finds during implementation — small fixes here, large → existing backlog item or new BL); last AP = docs + merge. Each AP = one commit (Conventional Commits), T1 Impact green before commit; T2/T3 when §2 triggers.
 
 **Handoff = cold-start contract:** what's decided (don't reopen) · what's frozen (don't re-scan) · what's open · what's next · baseline · reference files.
 
@@ -466,7 +475,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **Latest BL-052 gate: 4666 passed + 21 skipped (2026-07-26).** Prior privilege comparison: **4631 passed + 21 skipped standard-env** · **4634 passed + 18 skipped Admin-PowerShell** (both measured 2026-07-25 nach BL-052 W5 AP-2a + Nachzug; identische Sammlung 4652, die Differenz sind 3 admin-abhängige Skips; davon 1581 in `tests/e3`) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3` (Pfad korrigiert 2026-07-24: `tests/e3` fehlte seit S1 im Golden-Path-Befehl — Läufe ohne diesen Teil liefern ~3070 und sind KEIN gültiges Commit-Gate). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheiterte außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5). **Behoben 2026-07-25:** Basetemp auf `D:\Temp\pytest-gepetto` / `D:\Temp\pytest-scoped` umgezogen (längenneutral, MAX_PATH bleibt gewahrt; `C:\Temp` manuell geräumt). **Voraussetzung: `D:\Temp` muss existieren** — pytest legt das basetemp an, aber nicht dessen Elternverzeichnis; fehlt `D:\Temp`, scheitern alle ~1673 tmp_path-Tests mit `FileNotFoundError: [WinError 3]` (einmalig: `New-Item -ItemType Directory -Force D:\Temp`). Ursache war eine ACL-Sperre aus gemischten elevated/standard-Läufen, verdeckt durch `-ErrorAction SilentlyContinue` im Cleanup — der verschluckte Fehler tauchte erst als hunderte PermissionError-Setup-Fehler wieder auf. Cleanup scheitert jetzt laut. **Privilegtrennung (Operator-Ruling 2026-07-25):** Executors bekommen keine Admin-Rechte und laufen standard auf eigenen Basetemps (`D:\Temp\pytest-exec`, `D:\Temp\pytest-scoped`); `D:\Temp\pytest-gepetto` gehört exklusiv dem elevated Gate-Lauf. Damit ist die ACL-Sperre strukturell ausgeschlossen statt manuell geräumt. OFFEN bleibt nur, WELCHE 3 Tests Admin-Rechte brauchen (std 21 skips vs admin 18) — `-rs` beim nächsten Lauf beantwortet es.
+**Test Baseline:** Latest T3 Full Gate: **6118 passed + 21 skipped (2026-07-26, BL-052 AP-3d)** on `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3`. T3 is the integration oracle, not the default AP gate; T1/T2 follow §2. Executors use `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`; elevated operator T3 owns `D:\Temp\pytest-gepetto`. `D:\Temp` must exist and privilege levels never share a basetemp. **Tests green != live system green** — machine-touching BLs still require live smoke.
 
 
 ### Backlog
