@@ -13,13 +13,14 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Campaign Cell Preparation: cell identity over the exact Runtime Target, exact Column
-#   baseline/deviation binding with closed subject-selector matching, and a CELL_READY gate
-#   that re-proves the Harvest Completion against the same dependency records.
+#   Campaign Cell Preparation: the cell envelope and identity over the exact Runtime
+#   Target, exact Column/Candidate/Completion binding, the verdict flow, and the
+#   CELL_READY gate. Content shape and certification belong to the content contract,
+#   which owns those constants outright; the envelope re-exports none of them.
 # Version: "0.1.0"
 # DocID: "4a230c0c45dadc2e413c6068880e2d4445d26cf6bf2a809277e4e9ead27e581e"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.HarvestPreparationV1", "E3.LlmacContracts.ManifestV2", "E3.LlmacContracts.ProfileV1", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.CampaignCellContentV1", "E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.HarvestPreparationV1", "E3.LlmacContracts.ManifestV2", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
 # DependsOn: []
 # ---
 
@@ -32,10 +33,10 @@ from __future__ import annotations
 
 import re
 
+from Gepetto.E3.llmac.contracts import campaign_cell_content_v1 as content
 from Gepetto.E3.llmac.contracts import campaign_preparation_v1 as cprep
 from Gepetto.E3.llmac.contracts import harvest_preparation_v1 as hp
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
-from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.identity import (
     CanonicalizationError,
     IdValidationError,
@@ -140,18 +141,6 @@ CELL_DEPENDENCY_KINDS = (
     "issue_sweep",
     "manifests",
     "steps",
-)
-
-CONFOUNDER_FIELDS = ("description", "evidence_record_ids")
-RETRY_OPTION_FIELDS = ("load_bearing_change", "evidence_record_ids", "rationale")
-# A retry option is pre-harvested material. Anything that only exists once a hypothesis is
-# authored or attempted would make the option set carry lifecycle state.
-FORBIDDEN_RETRY_OPTION_FIELDS = (
-    "attempt_id",
-    "authorized_at",
-    "hypothesis_id",
-    "ordinal",
-    "startup_profile_hash",
 )
 
 CELL_NULLABLE_REFS = ("device_descriptor_ref", "storage_observation_ref")
@@ -346,48 +335,12 @@ def _bind_target_to_column(block: dict, column: dict) -> None:
 
 
 # ----------------------------------------------------------------- cell body
-def validate_known_confounders(value: object, label: str = "known_confounders") -> list:
-    """Recorded before the visit, bound to the records that show them."""
-    _require(isinstance(value, list), f"{label} must be a list, got {type(value).__name__}")
-    for index, entry in enumerate(value):  # type: ignore[arg-type]
-        block = _require_mapping(entry, f"{label}[{index}]")
-        _require_exact_fields(block, CONFOUNDER_FIELDS, f"{label}[{index}]")
-        _require_text(block["description"], f"{label}[{index}].description")
-        _require_sorted_unique_ids(
-            block["evidence_record_ids"], f"{label}[{index}].evidence_record_ids", allow_empty=False
-        )
-    return _require_sorted_unique_canonical(value, label)
-
-
-def validate_retry_option_set(value: object, label: str = "retry_option_set") -> list:
-    """Pre-harvested options only; selecting one is a later hypothesis, not a field here."""
-    _require(isinstance(value, list), f"{label} must be a list, got {type(value).__name__}")
-    for index, entry in enumerate(value):  # type: ignore[arg-type]
-        item = f"{label}[{index}]"
-        block = _require_mapping(entry, item)
-        _reject_forbidden(block, FORBIDDEN_RETRY_OPTION_FIELDS, item, "hypothesis or attempt field(s)")
-        _require_exact_fields(block, RETRY_OPTION_FIELDS, item)
-        _require_mapping(block["load_bearing_change"], f"{item}.load_bearing_change")
-        _require_canonical(block["load_bearing_change"], f"{item}.load_bearing_change")
-        _require(
-            bool(block["load_bearing_change"]),
-            f"{item}.load_bearing_change must name at least one change",
-        )
-        _require_sorted_unique_ids(
-            block["evidence_record_ids"], f"{item}.evidence_record_ids", allow_empty=False
-        )
-        _require_text(block["rationale"], f"{item}.rationale")
-    return _require_sorted_unique_canonical(value, label)
-
-
-def validate_profile_input(value: object, label: str = "profile_input") -> object:
-    """AP-3-expressible means exactly that: the AP-3 validator is the test, not a copy of it."""
-    if value is None:
-        return None
+def _content(call, *args, **kwargs):
+    """One error surface for the whole Cell contract; the content owner keeps its own type."""
     try:
-        return pf.validate_technical_config(value)
-    except pf.ProfileContractError as exc:
-        raise CampaignCellError(f"{label} is not AP-3-expressible: {exc}") from exc
+        return call(*args, **kwargs)
+    except content.CampaignCellContentError as exc:
+        raise CampaignCellError(str(exc)) from exc
 
 
 def _validate_cell_body(block: dict) -> dict:
@@ -422,10 +375,10 @@ def _validate_cell_body(block: dict) -> dict:
     _require_reference(block["effective_evidence_view_ref"], "effective_evidence_view_ref")
     _require_bare_id(block["harvest_completion_ref"], "harvest_completion_ref")
     _require_sorted_unique_ids(block["conflict_refs"], "conflict_refs")
-    validate_known_confounders(block["known_confounders"])
+    _content(content.validate_known_confounders, block["known_confounders"])
     _require_sorted_unique_ids(block["hypothesis_refs"], "hypothesis_refs")
-    validate_profile_input(block["profile_input"])
-    validate_retry_option_set(block["retry_option_set"])
+    _content(content.validate_profile_input, block["profile_input"])
+    _content(content.validate_retry_option_set, block["retry_option_set"])
     for field in CELL_NULLABLE_REFS:
         if block[field] is not None:
             _require_reference(block[field], field)
@@ -570,7 +523,7 @@ def validate_campaign_cell(
     manifests=None,
     issue_sweep=None,
 ) -> dict:
-    """CELL_READY is a claim about six record classes this one does not contain, so it may
+    """CELL_READY is a claim about seven record classes this one does not contain, so it may
     only be certified when every one of them is handed in."""
     block = _require_mapping(value, "campaign_cell")
     _validate_cell_body(block)
@@ -611,14 +564,41 @@ def validate_campaign_cell(
             f"{CELL_READY} cannot be certified without the dependency record(s): "
             f"{', '.join(absent)}",
         )
+    # Only the preparation side binds a platform. A Completion states one, but it is a
+    # harvest reading; the cell's own platform comes from the Column it runs in and the
+    # Candidate that was admitted to it.
+    bound_platform = None
     if column is not None:
-        _cross_check_column(block, column)
+        bound_platform = _cross_check_column(block, column)["platform_class"]
     if candidate is not None:
-        _cross_check_candidate(block, candidate, ready)
+        decision = _cross_check_candidate(block, candidate, ready)
+        _require(
+            bound_platform is None or decision["platform_class"] == bound_platform,
+            f"the supplied column and candidate disagree on platform_class: "
+            f"{bound_platform!r} vs {decision['platform_class']!r}",
+        )
+        bound_platform = decision["platform_class"]
     if completion is not None:
         _cross_check_completion(
             block, completion, ready, steps, candidate, evidence_records, manifests, issue_sweep
         )
+
+    carried = _content(content.evidence_bound_claims, block)
+    if not carried:
+        return block
+    _require(
+        evidence_records is not None and manifests is not None,
+        f"{', '.join(carried)} bind evidence, but no evidence_records and manifests were "
+        "supplied to certify them",
+    )
+    _require(
+        bound_platform is not None,
+        f"{', '.join(carried)} bind evidence, but no valid Column or Candidate was supplied to "
+        "bind a platform_class; a Harvest Completion does not substitute for one",
+    )
+    _content(
+        content.certify_cell_content, block, evidence_records, manifests, bound_platform
+    )
     return block
 
 

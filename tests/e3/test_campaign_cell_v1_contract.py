@@ -12,13 +12,14 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Contract tests for Campaign Cell: identity and digest, reading-ref binding to the exact
-#   Column/Candidate/Completion readings, exact baseline and deviation target binding with
-#   closed selector matching, and the CELL_READY gate that re-proves the Completion.
+#   Contract tests for the Campaign Cell envelope: identity and digest, reading-ref binding
+#   to the exact Column/Candidate/Completion readings, exact baseline and deviation target
+#   binding, and the CELL_READY gate over seven dependency classes. What the cell binds
+#   itself to is covered by the content contract suite.
 # Version: "0.1.0"
 # DocID: "6e319aed3f277c1febd1f070717d4fa70adf11b96a32ce840ce5761e536870e5"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignCellV1", "E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.HarvestPreparationV1", "E3.LlmacContracts.CampaignCellV1TestSupport"]
+# Calls: ["E3.LlmacContracts.CampaignCellV1", "E3.LlmacContracts.CampaignCellContentV1", "E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.HarvestPreparationV1", "E3.LlmacContracts.CampaignCellV1TestSupport", "E3.LlmacContracts.CampaignPreparationV1TestSupport", "E3.LlmacContracts.HarvestPreparationV1TestSupport", "E3.LlmacContracts.CorpusV2TestSupport"]
 # DependsOn: ["pip:pytest"]
 # ---
 
@@ -26,6 +27,7 @@ import copy
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import campaign_cell_content_v1 as content
 from Gepetto.E3.llmac.contracts import campaign_cell_v1 as cc
 from Gepetto.E3.llmac.contracts import campaign_preparation_v1 as cprep
 from Gepetto.E3.llmac.contracts import harvest_preparation_v1 as hp
@@ -56,7 +58,6 @@ from .harvest_preparation_v1_test_support import (
     candidate,
     runtime_target,
 )
-from .profile_v1_test_support import technical_config
 
 DEVIATION_TARGET = runtime_target(version="gemma4-cu130", digest=GEMMA4_CU130)
 
@@ -136,7 +137,7 @@ class TestCampaignCellEnvelope:
             assert absent in cc.FORBIDDEN_CELL_FIELDS
 
     def test_a_blocked_cell_validates_without_dependencies(self):
-        record = blocked_cell(profile_input=None, hypothesis_refs=(), device_descriptor_ref=None)
+        record = blocked_cell(device_descriptor_ref=None)
         assert cc.validate_campaign_cell(record) is record
 
     def test_a_blocked_verdict_without_blockers_refuses(self):
@@ -165,12 +166,7 @@ class TestCampaignCellIdentity:
 
     def test_the_verdict_and_hypotheses_stay_out_of_identity(self):
         ready = cell()
-        blocked = blocked_cell(
-            verdict="BLOCKED_PROFILE",
-            blockers=["BLOCKED_PROFILE"],
-            profile_input=None,
-            hypothesis_refs=(),
-        )
+        blocked = blocked_cell(verdict="BLOCKED_PROFILE", blockers=["BLOCKED_PROFILE"])
         assert ready["cell_id"] == blocked["cell_id"]
         assert ready["record_digest"] != blocked["record_digest"]
 
@@ -460,59 +456,43 @@ class TestCampaignCellAxes:
 
 
 class TestProfileInputAndRetryOptions:
-    def test_profile_input_is_validated_by_the_ap3_helper(self):
-        broken = dict(technical_config())
-        broken.pop("parser")
-        with pytest.raises(CampaignCellError, match="not AP-3-expressible"):
-            cc.seal_campaign_cell(cell_draft(profile_input=broken))
-
-    def test_a_deployment_local_profile_input_refuses(self):
-        broken = dict(technical_config(), image_tag="nvcr.io/nvidia/vllm:26.06-py3")
-        with pytest.raises(CampaignCellError, match="not AP-3-expressible"):
-            cc.seal_campaign_cell(cell_draft(profile_input=broken))
-
-    def test_profile_input_carries_no_profile_record_identity(self):
-        record = cell()
-        assert "profile_record_id" not in record["profile_input"]
-        assert "startup_profile_hash" not in record["profile_input"]
-
     def test_a_retry_option_must_bind_evidence(self):
         option = dict(retry_option(), evidence_record_ids=[])
         with pytest.raises(CampaignCellError, match="must not be empty"):
-            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]))
+            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]), **dependencies())
 
     def test_an_empty_load_bearing_change_refuses(self):
         option = dict(retry_option(), load_bearing_change={})
-        with pytest.raises(CampaignCellError, match="at least one change"):
-            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]))
+        with pytest.raises(CampaignCellError, match="exactly one technical_config path"):
+            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]), **dependencies())
 
-    @pytest.mark.parametrize("field", cc.FORBIDDEN_RETRY_OPTION_FIELDS)
+    @pytest.mark.parametrize("field", content.FORBIDDEN_RETRY_OPTION_FIELDS)
     def test_a_retry_option_carrying_hypothesis_state_refuses(self, field):
         option = dict(retry_option())
         option[field] = "x"
         with pytest.raises(CampaignCellError, match="hypothesis or attempt field"):
-            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]))
+            cc.seal_campaign_cell(cell_draft(retry_option_set=[option]), **dependencies())
 
     def test_retry_options_must_be_canonically_sorted(self):
         one = retry_option()
         two = retry_option(change={"vllm.max_model_len": 32768}, rationale="context floor")
         ordered = sorted([one, two], key=cprep.selector_order)
         with pytest.raises(CampaignCellError, match="sorted by canonical form"):
-            cc.seal_campaign_cell(cell_draft(retry_option_set=list(reversed(ordered))))
+            cc.seal_campaign_cell(cell_draft(retry_option_set=list(reversed(ordered))), **dependencies())
 
     def test_a_repeated_retry_option_refuses(self):
         with pytest.raises(CampaignCellError, match="must not repeat"):
-            cc.seal_campaign_cell(cell_draft(retry_option_set=[retry_option(), retry_option()]))
+            cc.seal_campaign_cell(cell_draft(retry_option_set=[retry_option(), retry_option()]), **dependencies())
 
     def test_a_confounder_must_bind_evidence(self):
         broken = dict(confounder(), evidence_record_ids=[])
         with pytest.raises(CampaignCellError, match="must not be empty"):
-            cc.seal_campaign_cell(cell_draft(known_confounders=[broken]))
+            cc.seal_campaign_cell(cell_draft(known_confounders=[broken]), **dependencies())
 
     def test_a_confounder_field_set_is_exact(self):
         broken = dict(confounder(), severity="high")
         with pytest.raises(CampaignCellError, match="unknown field"):
-            cc.seal_campaign_cell(cell_draft(known_confounders=[broken]))
+            cc.seal_campaign_cell(cell_draft(known_confounders=[broken]), **dependencies())
 
     def test_confounders_may_be_empty(self):
         record = cell(known_confounders=[])
@@ -530,7 +510,7 @@ class TestValidatorsDoNotMutate:
     def test_sealing_a_cell_never_touches_the_draft(self):
         draft = cell_draft(verdict="BLOCKED_DEVICE", blockers=["BLOCKED_DEVICE"])
         before = copy.deepcopy(draft)
-        sealed = cc.seal_campaign_cell(draft)
+        sealed = cc.seal_campaign_cell(draft, **dependencies())
         assert draft == before
         assert "cell_id" not in draft
         assert sealed is not draft

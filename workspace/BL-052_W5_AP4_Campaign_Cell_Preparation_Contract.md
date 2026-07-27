@@ -1,7 +1,7 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.5 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a/AP-4b1 committed; AP-4b2 Harvest ordering, Issue Sweep and Completion truth complete and green; operator commit pending
-**Parent:** `workspace/BL-052_W5_Concept.md` v1.3
+**Version:** v0.6 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a/AP-4b1/AP-4b2 committed; AP-4b3 Campaign Cell content certification complete and green; operator commit pending
+**Parent:** `workspace/BL-052_W5_Concept.md` v1.4
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
 
@@ -335,7 +335,11 @@ blockers
 
 No `future_*`, active-hypothesis, catalog, Profile Record, or handoff slot exists in the base cell specification. Downstream records join by `cell_id` in the Effective View.
 
-`retry_option_set` contains only evidence-/contract-bound load-bearing changes that may be selected after a causal failure. It is not H2/H3 and consumes no budget.
+`profile_input` carries exactly the six AP-3 components `profile_scope`, `technical_config`, `decision_map`, `risk_controls`, `validation_expectations`, and `readiness_policy`; Profile Record identity/state and hashes are derived ephemerally and never serialized into the Cell. The input is certified by constructing an ephemeral AP-3 Profile Record and invoking the AP-3 validator.
+
+`known_confounders` carry only a description plus Evidence Record IDs. `retry_option_set` contains only one-path, evidence-/contract-bound load-bearing changes that may be selected after a causal failure. Every direct Evidence binding and every transitive input of a named Derived Assertion must be supplied, carried by a SEALED manifest, and applicable to the exact Runtime Target and platform. Retry changes must address an existing AP-3 Technical Configuration path, produce a valid changed configuration, preserve artifact/quantization/runtime-family/image identity axes, and be supported through the Target Definition registry. Retry options are not H2/H3 and consume no budget.
+
+Campaign Cell content has one semantic owner: `campaign_cell_content_v1`; the Cell envelope owns identity, dependency binding and verdict flow only.
 
 ## 8. Hypothesis, authorization, and attempt semantics
 
@@ -445,7 +449,7 @@ BLOCKED_ENVIRONMENT
 - Harvest Completion is re-certified from its exact Step/Candidate/Evidence/Manifest dependencies, including exact-subject issue sweep;
 - exact Column reading and Runtime Target binding exist: baseline matches runtime version plus image digest; a deviation additionally matches its frozen subject selector; supplemental passes admit only in-scope deviation cells and never the baseline;
 - one valid H1 Specification exists;
-- profile input is AP-3-expressible;
+- the six-component Profile Input is AP-3-expressible through an ephemeral Profile Record; every Profile Input, confounder and retry Evidence binding—including transitive Derived Assertion inputs—is supplied, SEALED-manifested, applicable to the exact Runtime Target/platform, and the platform is bound by the supplied Column or Candidate;
 - device descriptor and storage observation are bound;
 - no blocking conflict exists.
 
@@ -544,9 +548,9 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a and AP-4b1 are committed. AP-4b2 is complete and green: Step/Completion split, closed search-stage ordering, linear terminal Step lineage, dependency-backed Issue Sweep with literal query proof, five-dependency Completion certification, partial-BLOCKED truth, sweep/blocker closure, and conflict applicability. T2 E3 = 4019 passed + 17 skipped. Next = AP-4b3 Profile Input + retry/confounder binding and the confirmed Campaign Cell test-header drift sweep.
+- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a/AP-4b1/AP-4b2 are committed. AP-4b3 is complete and green: six-component Profile Input certified through an ephemeral AP-3 Profile Record; Column/Candidate-owned platform binding; manifested/applicable direct and transitive Derived Assertion Evidence closure across Profile Input, confounders and retry options; one-path retry validation through AP-3 Technical Configuration and Target Definitions; single content-contract ownership; V1.4 header graph closed. T2 E3 = 4114 passed + 17 skipped. Next = AP-4c Hypothesis, Authorization and Attempt formalization.
 - **Branch:** `feature/bl-052-campaign`.
-- **Baseline:** latest T2 E3 `4019 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
+- **Baseline:** latest T2 E3 `4114 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
 - **Implementation cut:** split formalization into small single-target WOs if required by the 5-KiB limit.
 - **Fences:** no live starts, network harvest, DB, generator, catalog, model-family adapter, ProArt work, or git operations by CC.

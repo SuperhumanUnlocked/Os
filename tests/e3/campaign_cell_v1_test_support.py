@@ -12,12 +12,13 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Shared Campaign Cell fixtures and the seven dependency record classes a CELL_READY cell
+#   Shared Campaign Cell fixtures, including the six-component Profile Input and the
+#   evidence-bound retry option, plus the seven dependency record classes a CELL_READY cell
 #   is certified against. Not collected by pytest; no test classes or functions.
 # Version: "0.1.0"
 # DocID: "3109676a1df64dffd6bbcb286bc43c76cc9fb82ec8a0842b4a928a3731ccdc8a"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignCellV1", "E3.LlmacContracts.HarvestPreparationV1TestSupport", "E3.LlmacContracts.ProfileV1TestSupport"]
+# Calls: ["E3.LlmacContracts.CampaignCellV1", "E3.LlmacContracts.CampaignCellContentV1", "E3.LlmacContracts.HarvestPreparationV1TestSupport", "E3.LlmacContracts.ProfileV1TestSupport", "E3.LlmacContracts.CorpusV2TestSupport"]
 # DependsOn: []
 # ---
 
@@ -25,6 +26,7 @@
 does not collect it as a module of its own.
 """
 
+from Gepetto.E3.llmac.contracts import campaign_cell_content_v1 as content
 from Gepetto.E3.llmac.contracts import campaign_cell_v1 as cc
 
 from .corpus_v2_test_support import GEMMA
@@ -45,6 +47,7 @@ from .harvest_preparation_v1_test_support import (
     completion,
     runtime_target,
 )
+from .profile_v1_test_support import GMU, profile as ap3_profile
 from .profile_v1_test_support import technical_config
 
 HYPOTHESIS_REF = "f" * 64
@@ -65,10 +68,41 @@ def confounder(description="ThinkingCap lineage is a two-hop fine-tune, not a re
     }
 
 
-def retry_option(change=None, rationale="the vendor recipe names a lower fraction on this silicon"):
+RETRY_PATH = f"parameters.{GMU}"
+
+
+BASE_GMU = 0.85
+RETRY_GMU = 0.80
+ELEVATED_GMU = 0.92
+
+
+def profile_input(**overrides):
+    """The six AP-3 components, taken from a valid Profile Record with its identity dropped.
+
+    The base sits at the blanket ceiling; the retry option walks it back down.
+    """
+    record = ap3_profile(
+        config=technical_config(parameters={GMU: {"mode": "EXPLICIT", "value": BASE_GMU}})
+    )
+    block = {name: record[name] for name in content.PROFILE_INPUT_FIELDS}
+    block.update(overrides)
+    return block
+
+
+def retry_option(
+    change=None,
+    rationale="the vendor recipe names a lower fraction on this silicon",
+    evidence_record_ids=None,
+):
     return {
-        "load_bearing_change": {"vllm.gpu_memory_utilization": 0.80} if change is None else change,
-        "evidence_record_ids": [EV_MODEL_CARD["record_id"]],
+        "load_bearing_change": (
+            {RETRY_PATH: {"mode": "EXPLICIT", "value": RETRY_GMU}} if change is None else change
+        ),
+        "evidence_record_ids": (
+            [EV_MODEL_CARD["record_id"]]
+            if evidence_record_ids is None
+            else sorted(evidence_record_ids)
+        ),
         "rationale": rationale,
     }
 
@@ -97,7 +131,7 @@ def cell_draft(
         "conflict_refs": [],
         "known_confounders": [confounder()],
         "hypothesis_refs": list(hypothesis_refs),
-        "profile_input": technical_config() if profile_input is DEFAULT else profile_input,
+        "profile_input": globals()["profile_input"]() if profile_input is DEFAULT else profile_input,
         "retry_option_set": [retry_option()],
         "device_descriptor_ref": DEVICE_REF,
         "storage_observation_ref": STORAGE_REF,
@@ -109,7 +143,7 @@ def cell_draft(
 
 
 def dependencies(**overrides):
-    """The six record classes a CELL_READY cell must be certified against."""
+    """The seven record classes a CELL_READY cell must be certified against."""
     block = {
         "column": COLUMN,
         "candidate": CANDIDATE,
@@ -129,6 +163,12 @@ def cell(**kwargs):
 
 
 def blocked_cell(**kwargs):
+    """Bare by default: a blocked cell that binds no evidence needs no evidence corpus."""
+    deps = {name: kwargs.pop(name) for name in list(kwargs) if name in cc.CELL_DEPENDENCY_KINDS}
     kwargs.setdefault("verdict", "BLOCKED_EVIDENCE")
     kwargs.setdefault("blockers", ["BLOCKED_EVIDENCE"])
-    return cc.seal_campaign_cell(cell_draft(**kwargs))
+    kwargs.setdefault("profile_input", None)
+    kwargs.setdefault("known_confounders", [])
+    kwargs.setdefault("retry_option_set", [])
+    kwargs.setdefault("hypothesis_refs", ())
+    return cc.seal_campaign_cell(cell_draft(**kwargs), **deps)

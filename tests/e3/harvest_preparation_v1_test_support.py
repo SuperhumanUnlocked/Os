@@ -12,8 +12,9 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Shared Harvest Completion and Issue Sweep fixtures plus the Steps, Evidence Records,
-#   SEALED manifests and Candidate they are certified against. Not collected by pytest.
+#   Shared Harvest Completion and Issue Sweep fixtures plus the Steps, Evidence Records
+#   (including a Derived Assertion), SEALED manifests and Candidate they are certified
+#   against. Not collected by pytest.
 # Version: "0.1.0"
 # DocID: "a3d1dd30ef30ced3ff4ea61756b501e5fe11d72a761d0f7715d2cd5fcc6b47d1"
 # Visibility: "Visible"
@@ -39,6 +40,7 @@ from .corpus_v2_test_support import (
     absent_record,
     applicability,
     coverage_record,
+    derived_record,
     source_record,
 )
 from .harvest_step_v1_test_support import CLASS_TERMS, DEFAULT, class_step
@@ -99,7 +101,14 @@ EV_KNOWN_ISSUES_COVERAGE = coverage_record(
     applicability=reaching(),
 )
 
+# A derivation whose input is the model card, so a cell can bind a derived reading and the
+# lineage closure has something real to follow.
+EV_DERIVED = derived_record(
+    inputs=[EV_MODEL_CARD["record_id"]], applicability=reaching()
+)
+
 EVIDENCE = [
+    EV_DERIVED,
     EV_MODEL_CARD,
     EV_CONTAINER_DOCS,
     EV_KNOWN_ISSUES,
