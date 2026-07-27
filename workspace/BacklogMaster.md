@@ -599,7 +599,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Acceptance:** same diff yields byte-stable selection/reasons; all fallback triggers tested; relative/import-alias/support-module edges covered; override drift detected; no coverage database or prior successful run required; T3 Golden Path remains independently runnable.
 - **Boundary:** no CI service, daemon, test parallelization, flaky-test management, or removal of merge/tag Full Gates in the first slice.
 - **Why INSUFFICIENT:** needs live inventory of dynamic/non-import dependencies and a calibration threshold/concept before implementation. BL-052 is evidence/pilot only; automation stays outside the active WP.
-- **Update 2026-07-27:** concept authored, Triangle-reviewed (2 rounds) and APPROVED v1.0; persisted on `feature/bl-118-impact-gate` (worktree `D:\Lab-BL118`) at `workspace/BL-118_Impact_Gate_Concept.md`. Implementation start blocked by BL-119 (branch/worktree will be re-cut after it).
+- **Update 2026-07-27:** concept authored, Triangle-reviewed (2 rounds) and APPROVED v1.0; persisted at `workspace/BL-118_Impact_Gate_Concept.md` (adopted into main tree via BL-052 branch; interim branch/worktree dissolved same day). Implementation start blocked by BL-052 merge → BL-119; branch/worktree re-cut at AP-0.
 
 ---
 
