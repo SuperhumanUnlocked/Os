@@ -140,6 +140,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 | BL-118 | Deterministic Test Impact Gate (diff/import graph + sentinels) | INFRA | — | FEAT | CROSS | M | INSUFFICIENT | 2026-07-26 |
+| BL-119 | Repo hygiene: workspace→PM repo split, central agent contracts, worktree rules (post-BL-052-merge, pre-BL-118-implementation) | INFRA | — | CHORE | CROSS | S | READY | 2026-07-27 |
 
 ### Cluster G — Research & Spikes
 
@@ -598,4 +599,24 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Acceptance:** same diff yields byte-stable selection/reasons; all fallback triggers tested; relative/import-alias/support-module edges covered; override drift detected; no coverage database or prior successful run required; T3 Golden Path remains independently runnable.
 - **Boundary:** no CI service, daemon, test parallelization, flaky-test management, or removal of merge/tag Full Gates in the first slice.
 - **Why INSUFFICIENT:** needs live inventory of dynamic/non-import dependencies and a calibration threshold/concept before implementation. BL-052 is evidence/pilot only; automation stays outside the active WP.
+- **Update 2026-07-27:** concept authored, Triangle-reviewed (2 rounds) and APPROVED v1.0; persisted on `feature/bl-118-impact-gate` (worktree `D:\Lab-BL118`) at `workspace/BL-118_Impact_Gate_Concept.md`. Implementation start blocked by BL-119 (branch/worktree will be re-cut after it).
+
+---
+
+<!-- #BL-119 -->
+### BL-119 — Repo Hygiene: Workspace PM-Repo Split + Central Agent Contracts
+
+**Type:** `CHORE` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-27
+
+- **Genesis:** BL-118 parallelization exposed three structural defects: (1) governance docs (master.md, BacklogMaster, concepts) are trapped inside code branches — the current operational state is invisible from any other branch/worktree; (2) CLAUDE.md/AGENTS.md are gitignored → untracked → physically absent from every additional worktree (an agent started there is contract-less); (3) parallel worktrees would duplicate venvs and agent files.
+- **Goal:** One central, always-current PM layer valid for all repos/worktrees; the code repo reduced to pure code + build files; exactly one venv and one canonical copy of each agent contract.
+- **Design (operator-ratified 2026-07-27, session BL-118):**
+  1. `D:\Lab\workspace` becomes its own git repo (PM repo). In the code repo: `workspace/` added to `.gitignore`; history stays in git, no rewrite. Doc paths unchanged.
+  2. Canonical CLAUDE.md + AGENTS.md **move into the PM repo** (central contract for all repos/worktrees, analog master.md). Each code-repo root keeps a tracked 3-line stub pointing to `D:\Lab\workspace\CLAUDE.md` / `AGENTS.md`. Contracts switch governance references to absolute paths (sibling worktrees have no local workspace/).
+  3. Git root **stays `D:\Lab`** — no move to `D:\Lab\Gepetto`: `Gepetto.*` imports bind the package name to the directory name (worktree dirs would break imports); tests/, pytest.ini, .coveragerc, pyproject.toml, uv.lock live at root by design.
+  4. venv: single shared venv via `$env:UV_PROJECT_ENVIRONMENT = "D:\Lab\.venv"` in sibling worktrees; valid while uv.lock is identical across branches (dependency-changing BLs touch pyproject/uv.lock = global-infra caution anyway).
+  5. Agent contracts gain the worktree rules (session 2026-07-27): worktree↔branch exclusivity table, "literal D:\Lab means your worktree root", basetemp set extended per worktree (`pytest-exec-<bl>` / `pytest-scoped-<bl>`, no concurrent canonical gates), stop condition "wrong worktree".
+- **Sequencing:** hard AFTER BL-052 merge; hard BEFORE BL-118 implementation start. BL-118 branch/worktree are re-cut afterwards (only the concept commit exists; the concept file migrates into the PM repo where it belongs).
+- **Cross-links:** BL-118 (blocked-by BL-119); BL-052 (BL-119 waits for its merge); ChatGPT git ruling 2026-07-27 (worktree/merge flow — folded into BL-118 concept §9, generalized here).
+- **Why READY:** all decisions ratified in-session; remaining work is mechanical (git init/ignore/mv, stub files, contract edits). Triangle-Pflicht: NO — repo/process hygiene, no Target-Architecture surface; the git-flow substance was already reviewed by ChatGPT (PASS WITH CHANGES, 2026-07-27).
 
