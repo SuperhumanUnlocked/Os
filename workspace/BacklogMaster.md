@@ -139,7 +139,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
-| BL-118 | Deterministic Test Impact Gate (diff/import graph + sentinels) | INFRA | — | FEAT | CROSS | M | INSUFFICIENT | 2026-07-26 |
+| BL-118 | Deterministic Test Impact Gate (concept APPROVED v1.0 — see detail card) | E3 | impact | FEAT | CROSS | M | CONCEPT | 2026-07-27 |
 | BL-119 | Repo hygiene: workspace→PM repo split, central agent contracts, worktree rules (post-BL-052-merge, pre-BL-118-implementation) | INFRA | — | CHORE | CROSS | S | READY | 2026-07-27 |
 
 ### Cluster G — Research & Spikes
@@ -587,19 +587,12 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 <!-- #BL-118 -->
 ### BL-118 — Deterministic Test Impact Gate
 
-**Type:** `FEAT` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-26
+**Type:** `FEAT` | **Module:** `E3` | **Component:** `impact` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `CONCEPT` | **Last verified:** 2026-07-27
 
-- **Genesis:** BL-052 reached 6118 tests; running the full repository suite after every small AP became a measurable scaling defect. `master.md` v2.4 introduces manual T0/T1/T2/T3 gates immediately. This BL automates T1 selection; it does not own or weaken the policy.
-- **Goal:** Given a Git diff, emit the deterministic T1 pytest selection plus a reason for every selected test, or fail closed to T3 Full.
-- **Inputs:** changed paths; static Python import graph including relative imports and test-support modules; reverse transitive consumers; explicit sentinel/override registry for edges static imports cannot represent (CLI/subprocess, fixtures, config, generated files, dynamic imports).
-- **Output:** human-readable reason chains, machine-readable JSON, selected node/file list, copy-paste pytest command, and the chosen gate tier.
-- **Fail-closed triggers:** unclassified path, graph/parser error, global dependency/config/fixture change, import/re-export change with uncertain reach, merge-conflict resolution, or selection ≥60% of the full suite → T3.
-- **Sentinels:** semantic-owner tests are explicit versioned data, separate from direct imports; executor/LLM judgment may propose changes but cannot silently alter selection at run time.
-- **Calibration:** use BL-052's manual impact-gate pilot and later representative APs to compare T1 against T3; record every full-suite-only failure before enabling the selector as a routine gate.
-- **Acceptance:** same diff yields byte-stable selection/reasons; all fallback triggers tested; relative/import-alias/support-module edges covered; override drift detected; no coverage database or prior successful run required; T3 Golden Path remains independently runnable.
-- **Boundary:** no CI service, daemon, test parallelization, flaky-test management, or removal of merge/tag Full Gates in the first slice.
-- **Why INSUFFICIENT:** needs live inventory of dynamic/non-import dependencies and a calibration threshold/concept before implementation. BL-052 is evidence/pilot only; automation stays outside the active WP.
-- **Update 2026-07-27:** concept authored, Triangle-reviewed (2 rounds) and APPROVED v1.0; persisted at `workspace/BL-118_Impact_Gate_Concept.md` (adopted into main tree via BL-052 branch; interim branch/worktree dissolved same day). Implementation start blocked by BL-052 merge → BL-119; branch/worktree re-cut at AP-0.
+- **Concept:** APPROVED v1.0 (2026-07-27) at `workspace/BL-118_Impact_Gate_Concept.md` — **supersedes this card entirely.** Do not plan or implement from this card; the concept is the sole truth (frozen IST §2, closed decisions D1–D14 in §4). Earlier card content (INFRA module, BL-052 calibration pilot, merge-conflict trigger wording) is obsolete — replaced by concept D6, D12, D13.
+- **One-liner (triage only):** given a Git diff, deterministically select the T1 test set with a reason per file, or fail closed to T3; mechanism owned by E³ (`Gepetto/E3/impact/`), policy by MK (`impact_policy.yaml`); ships ADVISORY.
+- **Sequencing:** blocked by BL-052 merge → BL-119 (repo hygiene); AP-0 re-cuts branch `feature/bl-118-impact-gate` + worktree per BL-119 rules.
+- **Closure:** this card is deleted at concept AP-9 per BL closure rule.
 
 ---
 
