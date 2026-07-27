@@ -1,6 +1,6 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.3 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a Column/Candidate formalization complete and green; operator commit pending
+**Version:** v0.4 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a committed; AP-4b1 dependency integrity and exact target binding complete and green; operator commit pending
 **Parent:** `workspace/BL-052_W5_Concept.md` v1.3
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
@@ -33,6 +33,7 @@ Business identity and record reading are separate:
 
 - `column_id`, `candidate_decision_id`, `cell_id`, and `hypothesis_id` identify the business object or exact technical hypothesis.
 - Every AP-4 specification/decision record also carries `record_digest = sha256(canonical record excluding record_digest)`.
+- Cross-record dependencies bind both the business ID where applicable and the exact dependency `record_digest`; reading references stay outside business-ID formulas and inside the referring record digest.
 - Every such record carries nullable `supersedes` unless the record type is explicitly immutable-by-identity and replaced by a new identity.
 - A used record is never updated. Corrections append a successor record; S2 later derives the effective view.
 - Mutable lifecycle state is not stored inside Column, Candidate, Cell, or Hypothesis specifications. Authorization, attempt, block, support, falsification, and handoff are separate append-only records/events.
@@ -173,6 +174,10 @@ Early stop is permitted only for a terminal blocker that already fixes the verdi
 - community evidence may seed H1 when exact applicability is high and no unresolved stronger conflict exists;
 - live resolution is deferred to an authorized Visit or retry.
 
+### 4.9 Harvest Completion record
+
+A `COMPLETE` reading binds the exact Candidate reading, Harvest Step readings, Evidence Records, and SEALED manifests. `candidate_decision_ref` and `harvest_step_refs` contain dependency `record_digest` values; `evidence_manifest_refs` contain manifest digests. `COMPLETE` cannot be sealed or validated without all four dependency classes. Summary statuses are checked against actual Evidence v2 record kind/status/source class, every referenced Evidence ID must be supplied and carried by a named SEALED manifest, admitted-cell duties require real `EXACT` artifact applicability, interaction results must be emitted by a referenced `RUNTIME_MODEL_INTERACTION` step, and Stage-4-only completion is refused. `BLOCKED` may preserve partial results without a complete dependency set.
+
 ## 5. Runtime Column Preparation
 
 ### 5.1 Identity
@@ -306,12 +311,14 @@ cell_id
 record_digest
 supersedes
 column_id
+column_ref
 candidate_decision_id
+candidate_decision_ref
 artifact_identity
 runtime_target
 profile_variant
 effective_evidence_view_ref
-harvest_completion_ref
+harvest_completion_ref: exact Harvest Completion record digest
 conflict_refs
 known_confounders
 hypothesis_refs
@@ -430,10 +437,10 @@ BLOCKED_ENVIRONMENT
 
 ### 9.2 CELL_READY conditions
 
-- referenced evidence manifests are SEALED and valid;
-- effective Candidate Admission is `ADMITTED` with operator/MK authority;
-- Harvest Completion holds, including exact-subject issue sweep;
-- exact Column/Image binding exists;
+- referenced evidence manifests are SEALED and valid, and every Completion Evidence ID is supplied, valid, and carried by a named manifest;
+- effective Candidate Admission is `ADMITTED` with operator/MK authority, and both its business ID and exact record digest match;
+- Harvest Completion is re-certified from its exact Step/Candidate/Evidence/Manifest dependencies, including exact-subject issue sweep;
+- exact Column reading and Runtime Target binding exist: baseline matches runtime version plus image digest; a deviation additionally matches its frozen subject selector; supplemental passes admit only in-scope deviation cells and never the baseline;
 - one valid H1 Specification exists;
 - profile input is AP-3-expressible;
 - device descriptor and storage observation are bound;
@@ -534,9 +541,9 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** Claude + Gemini Triangle review completed 2026-07-27; blockers integrated. AP-4a Column/Candidate contracts complete and green in v0.3, pending operator commit. Next formalization slice = Cell + Harvest Completion.
+- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a is committed. AP-4b1 split Harvest Preparation from Campaign Cell, bound exact record readings, made COMPLETE/CELL_READY dependency-backed, and closed exact baseline/deviation/supplemental target binding; T2 E3 = 3853 passed + 17 skipped. Next slices: AP-4b2 Harvest ordering/completion semantics, then AP-4b3 Profile Input + retry/confounder binding.
 - **Branch:** `feature/bl-052-campaign`.
-- **Baseline:** latest T2 E3 `3481 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
+- **Baseline:** latest T2 E3 `3853 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
 - **Implementation cut:** split formalization into small single-target WOs if required by the 5-KiB limit.
 - **Fences:** no live starts, network harvest, DB, generator, catalog, model-family adapter, ProArt work, or git operations by CC.
