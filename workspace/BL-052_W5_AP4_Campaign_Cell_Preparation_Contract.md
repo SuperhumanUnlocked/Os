@@ -1,6 +1,6 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
-**Version:** v0.4 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a committed; AP-4b1 dependency integrity and exact target binding complete and green; operator commit pending
+**Version:** v0.5 · **Date:** 2026-07-27 · **Status:** Triangle-reviewed; AP-4a/AP-4b1 committed; AP-4b2 Harvest ordering, Issue Sweep and Completion truth complete and green; operator commit pending
 **Parent:** `workspace/BL-052_W5_Concept.md` v1.3
 **Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
@@ -109,6 +109,7 @@ harvest_step_id
 sequence
 knowledge_domain
 acquisition_surface
+search_stage: 0 | 1 | 2 | 3 | 4
 source_class
 targets_sought
 selector
@@ -120,7 +121,7 @@ started_at
 completed_at
 ```
 
-A `HIT` is process telemetry, not evidence, until a valid Evidence Record exists.
+A `HIT` is process telemetry, not evidence, until a valid Evidence Record exists. `harvest_step_id` identifies the stable search and excludes sequence/outcome/results/timestamps; reruns append a successor reading with the same business ID and invariant search inputs. Supplied readings for one business ID form one linear lineage, and only its terminal reading may be referenced. Referenced execution order uses unique positive sequences and must be nondecreasing by search stage.
 
 ### 4.6 Mandatory issue/PR sweep
 
@@ -143,6 +144,8 @@ Every admitted-cell sweep records structured `search_scope` and covers open and 
 5. bound runtime version/image token where searchable.
 
 For `dgx_spark`, the silicon class includes canonical variants for DGX Spark, GB10, SM121, `sm_121`, and `sm_121a`.
+
+The machine-checkable Issue Sweep record binds the exact Candidate reading, Runtime Target, platform/profile axes, canonical runtime tracker, optional artifact trackers, `OPEN_AND_CLOSED` scope, title/body fields, five closed query classes, exact Step-reading refs, and `searched_at`. A `COMPLETE` sweep requires Candidate plus validated Stage-2 `OFFICIAL_ISSUE_OR_PR` / `known_issues` Steps. Its top-level Step refs equal the union of class refs; every declared term occurs literally and case-sensitively in at least one captured query of that class; `searched_at` is not earlier than any backing Step completion. The runtime-version/image class alone may be `NOT_SEARCHABLE` with a reason. A `BLOCKED` sweep preserves only `BLOCKED_ENVIRONMENT` or `BLOCKED_EVIDENCE`.
 
 For an `ADMITTED` cell, exact-subject `known_issues` and `RUNTIME_MODEL_INTERACTION` completion requires either:
 
@@ -176,7 +179,7 @@ Early stop is permitted only for a terminal blocker that already fixes the verdi
 
 ### 4.9 Harvest Completion record
 
-A `COMPLETE` reading binds the exact Candidate reading, Harvest Step readings, Evidence Records, and SEALED manifests. `candidate_decision_ref` and `harvest_step_refs` contain dependency `record_digest` values; `evidence_manifest_refs` contain manifest digests. `COMPLETE` cannot be sealed or validated without all four dependency classes. Summary statuses are checked against actual Evidence v2 record kind/status/source class, every referenced Evidence ID must be supplied and carried by a named SEALED manifest, admitted-cell duties require real `EXACT` artifact applicability, interaction results must be emitted by a referenced `RUNTIME_MODEL_INTERACTION` step, and Stage-4-only completion is refused. `BLOCKED` may preserve partial results without a complete dependency set.
+A `COMPLETE` reading binds five dependency classes: the exact Candidate reading, Harvest Step readings, Evidence Records, SEALED manifests, and the exact Issue Sweep reading. `candidate_decision_ref`, `harvest_step_refs`, and `issue_sweep_ref` contain dependency `record_digest` values; `evidence_manifest_refs` contain manifest digests. `COMPLETE` cannot be sealed or validated without all five classes. Summary statuses are checked against actual Evidence v2 kind/status/source class; every referenced Evidence ID must be supplied and carried by a named SEALED manifest; all source, interaction, and conflict records must reach the bound Runtime Target and platform; admitted-cell known-issue and interaction duties require real `EXACT` artifact applicability; interaction results must be emitted by referenced `RUNTIME_MODEL_INTERACTION` Steps; Stage-4-only completion is refused. The referenced sweep must be `COMPLETE`. A `BLOCKED` reading may omit absent dependency classes, but every carried Step/Evidence/manifest/sweep claim is validated; a blocked sweep fixes the matching Completion blocker.
 
 ## 5. Runtime Column Preparation
 
@@ -541,9 +544,9 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a is committed. AP-4b1 split Harvest Preparation from Campaign Cell, bound exact record readings, made COMPLETE/CELL_READY dependency-backed, and closed exact baseline/deviation/supplemental target binding; T2 E3 = 3853 passed + 17 skipped. Next slices: AP-4b2 Harvest ordering/completion semantics, then AP-4b3 Profile Input + retry/confounder binding.
+- **Status:** Claude + Gemini Triangle review completed 2026-07-27. AP-4a and AP-4b1 are committed. AP-4b2 is complete and green: Step/Completion split, closed search-stage ordering, linear terminal Step lineage, dependency-backed Issue Sweep with literal query proof, five-dependency Completion certification, partial-BLOCKED truth, sweep/blocker closure, and conflict applicability. T2 E3 = 4019 passed + 17 skipped. Next = AP-4b3 Profile Input + retry/confounder binding and the confirmed Campaign Cell test-header drift sweep.
 - **Branch:** `feature/bl-052-campaign`.
-- **Baseline:** latest T2 E3 `3853 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
+- **Baseline:** latest T2 E3 `4019 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.
 - **Implementation cut:** split formalization into small single-target WOs if required by the 5-KiB limit.
 - **Fences:** no live starts, network harvest, DB, generator, catalog, model-family adapter, ProArt work, or git operations by CC.

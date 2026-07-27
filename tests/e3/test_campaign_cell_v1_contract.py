@@ -362,12 +362,13 @@ class TestCellReadyGate:
         with pytest.raises(CampaignCellError, match=missing):
             cc.validate_campaign_cell(record, **deps)
 
-    def test_the_dependency_set_is_the_six_stated_classes(self):
+    def test_the_dependency_set_is_the_seven_stated_classes(self):
         assert cc.CELL_DEPENDENCY_KINDS == (
             "candidate",
             "column",
             "completion",
             "evidence_records",
+            "issue_sweep",
             "manifests",
             "steps",
         )
@@ -385,7 +386,7 @@ class TestCellReadyGate:
             )
 
     def test_a_blocked_harvest_completion_cannot_yield_cell_ready(self):
-        blocked = blocked_completion(issue_sweep_ref=None)
+        blocked = blocked_completion()
         record = stamped(completion_ref=blocked["record_digest"])
         with pytest.raises(CampaignCellError, match="requires a COMPLETE harvest completion"):
             cc.validate_campaign_cell(record, **dependencies(completion=blocked))
@@ -551,8 +552,13 @@ class TestSharedRules:
         assert cc.RECORD_DIGEST_RULE == cprep.RECORD_DIGEST_RULE == hp.RECORD_DIGEST_RULE
         assert cc.compute_record_digest is cprep.compute_record_digest
 
-    def test_the_blocker_vocabulary_is_shared_with_the_completion_contract(self):
-        assert cc.CELL_BLOCKERS is hp.CELL_BLOCKERS
+    def test_the_completion_reaches_only_the_blockers_a_harvest_can_conclude(self):
+        assert set(hp.COMPLETION_TERMINAL_BLOCKERS) < set(cc.CELL_BLOCKERS)
+        assert hp.COMPLETION_TERMINAL_BLOCKERS == (
+            "BLOCKED_CONFLICT",
+            "BLOCKED_ENVIRONMENT",
+            "BLOCKED_EVIDENCE",
+        )
 
     def test_the_cell_id_rule_is_named_and_versioned(self):
         assert cc.CELL_ID_RULE == "llmac-cell-id@v1"

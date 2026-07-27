@@ -12,8 +12,8 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Shared Campaign Cell fixtures and the six dependency records a CELL_READY cell is
-#   certified against. Not collected by pytest; no test classes or functions.
+#   Shared Campaign Cell fixtures and the seven dependency record classes a CELL_READY cell
+#   is certified against. Not collected by pytest; no test classes or functions.
 # Version: "0.1.0"
 # DocID: "3109676a1df64dffd6bbcb286bc43c76cc9fb82ec8a0842b4a928a3731ccdc8a"
 # Visibility: "Visible"
@@ -39,8 +39,9 @@ from .harvest_preparation_v1_test_support import (
     EV_KNOWN_ISSUES,
     EV_MODEL_CARD,
     EVIDENCE,
-    INTERACTION_STEP,
     MANIFEST,
+    STEPS,
+    SWEEP,
     completion,
     runtime_target,
 )
@@ -113,9 +114,10 @@ def dependencies(**overrides):
         "column": COLUMN,
         "candidate": CANDIDATE,
         "completion": COMPLETION,
-        "steps": [INTERACTION_STEP],
+        "steps": list(STEPS),
         "evidence_records": list(EVIDENCE),
         "manifests": [MANIFEST],
+        "issue_sweep": SWEEP,
     }
     block.update(overrides)
     return block

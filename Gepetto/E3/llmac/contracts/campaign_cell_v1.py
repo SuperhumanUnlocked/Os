@@ -117,7 +117,19 @@ FORBIDDEN_CELL_FIELDS = (
 FORBIDDEN_CELL_PREFIXES = ("future_",)
 
 CELL_READY = "CELL_READY"
-CELL_BLOCKERS = hp.CELL_BLOCKERS
+# The full preparation vocabulary. A Harvest Completion may reach only the subset it can
+# actually conclude, which is why that list lives with the Completion contract.
+CELL_BLOCKERS = (
+    "BLOCKED_CANDIDACY",
+    "BLOCKED_CATALOG",
+    "BLOCKED_CONFLICT",
+    "BLOCKED_DESCRIPTOR",
+    "BLOCKED_DEVICE",
+    "BLOCKED_ENVIRONMENT",
+    "BLOCKED_EVIDENCE",
+    "BLOCKED_PROFILE",
+    "BLOCKED_STORAGE",
+)
 CELL_VERDICTS = (CELL_READY,) + CELL_BLOCKERS
 
 CELL_DEPENDENCY_KINDS = (
@@ -125,6 +137,7 @@ CELL_DEPENDENCY_KINDS = (
     "column",
     "completion",
     "evidence_records",
+    "issue_sweep",
     "manifests",
     "steps",
 )
@@ -144,7 +157,7 @@ FORBIDDEN_RETRY_OPTION_FIELDS = (
 CELL_NULLABLE_REFS = ("device_descriptor_ref", "storage_observation_ref")
 CELL_READY_REQUIRED_REFS = ("device_descriptor_ref", "storage_observation_ref")
 
-SUBJECT_SCOPES = ("ALL", "EXACT", "FAMILY")
+SUBJECT_SCOPES = cprep.SUBJECT_SCOPES
 
 _TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 _REFERENCE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
@@ -275,22 +288,8 @@ def compute_cell_id(cell: dict) -> str:
 
 
 # ----------------------------------------------------------------- selectors and binding
-def subject_matches_selector(selector: dict, artifact_identity: str, model_family: str) -> bool:
-    """Closed matching. The same three-way rule the Manifest v2 cell matcher applies; the two
-    must stay in step, because a subject that reaches a cell must also reach its manifest."""
-    scope = selector["scope"]
-    if scope == "ALL":
-        return True
-    if scope == "EXACT":
-        return selector.get("artifact_identity") == artifact_identity
-    return selector.get("model_family") == model_family
-
-
-def _any_selector_matches(selectors, artifact_identity: str, model_family: str) -> bool:
-    return any(
-        subject_matches_selector(selector, artifact_identity, model_family)
-        for selector in selectors
-    )
+subject_matches_selector = cprep.subject_matches_selector
+_any_selector_matches = cprep.any_selector_matches
 
 
 def matches_baseline(column: dict, target: dict) -> bool:
@@ -520,7 +519,9 @@ def _cross_check_candidate(block: dict, candidate: object, ready: bool) -> dict:
     return decision
 
 
-def _cross_check_completion(block: dict, completion, ready, steps, candidate, evidence_records, manifests) -> dict:
+def _cross_check_completion(
+    block: dict, completion, ready, steps, candidate, evidence_records, manifests, issue_sweep
+) -> dict:
     """A stamped COMPLETE proves nothing on its own, so the Completion is re-certified here
     against the same dependency records the cell was handed."""
     try:
@@ -530,6 +531,7 @@ def _cross_check_completion(block: dict, completion, ready, steps, candidate, ev
             candidate=candidate,
             evidence_records=evidence_records,
             manifests=manifests,
+            issue_sweep=issue_sweep,
         )
     except hp.HarvestPreparationError as exc:
         raise CampaignCellError(f"harvest_completion is invalid: {exc}") from exc
@@ -566,6 +568,7 @@ def validate_campaign_cell(
     steps=None,
     evidence_records=None,
     manifests=None,
+    issue_sweep=None,
 ) -> dict:
     """CELL_READY is a claim about six record classes this one does not contain, so it may
     only be certified when every one of them is handed in."""
@@ -596,6 +599,7 @@ def validate_campaign_cell(
         "column": column,
         "completion": completion,
         "evidence_records": evidence_records,
+        "issue_sweep": issue_sweep,
         "manifests": manifests,
         "steps": steps,
     }
@@ -613,7 +617,7 @@ def validate_campaign_cell(
         _cross_check_candidate(block, candidate, ready)
     if completion is not None:
         _cross_check_completion(
-            block, completion, ready, steps, candidate, evidence_records, manifests
+            block, completion, ready, steps, candidate, evidence_records, manifests, issue_sweep
         )
     return block
 
@@ -627,6 +631,7 @@ def seal_campaign_cell(
     steps=None,
     evidence_records=None,
     manifests=None,
+    issue_sweep=None,
 ) -> dict:
     """Return a new record carrying both stamps. The draft is never mutated."""
     block = _require_mapping(draft, "campaign_cell")
@@ -644,4 +649,5 @@ def seal_campaign_cell(
         steps=steps,
         evidence_records=evidence_records,
         manifests=manifests,
+        issue_sweep=issue_sweep,
     )

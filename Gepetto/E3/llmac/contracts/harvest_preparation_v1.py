@@ -13,19 +13,20 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Harvest Step telemetry and Harvest Completion. A COMPLETE verdict is proved against
-#   supplied Steps, Candidate, Evidence Records and SEALED manifests: summary statuses are
-#   checked against actual Evidence shape and the admitted duty against EXACT applicability.
+#   Harvest Completion. A COMPLETE verdict is proved against supplied Steps, Candidate,
+#   Evidence Records, SEALED manifests and Issue Sweep: summary statuses are checked against
+#   actual Evidence shape and reach, and the admitted duty against EXACT applicability.
 # Version: "0.1.0"
 # DocID: "69e65694ad270ccdc4e89cd96c788ec9f9ef0ab1af04b63669bbb4f80a849e81"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ManifestV2", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.HarvestStepV1", "E3.LlmacContracts.IssueSweepV1", "E3.LlmacContracts.ManifestV2", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
 # DependsOn: []
 # ---
 
 """A summary status is a claim about Evidence Records, so COMPLETE is never taken on the
 summary's word: the records are handed in and the label is checked against their actual
-shape and applicability. Effective truth stays in AP-3 — nothing here resolves a conflict.
+shape, source class and reach. A BLOCKED reading need not be complete, but whatever it does
+claim is held to the same truth. Effective truth stays in AP-3; no conflict is resolved here.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from types import MappingProxyType
 
 from Gepetto.E3.llmac.contracts import campaign_preparation_v1 as cprep
 from Gepetto.E3.llmac.contracts import evidence_v2 as ev
+from Gepetto.E3.llmac.contracts import harvest_step_v1 as hs
+from Gepetto.E3.llmac.contracts import issue_sweep_v1 as iss
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.harvest import PLATFORMS, SOURCE_CLASSES
 from Gepetto.E3.llmac.identity import (
@@ -52,77 +55,15 @@ class HarvestPreparationError(ValueError):
     pass
 
 
-HARVEST_STEP_SCHEMA_VERSION = 1
 HARVEST_COMPLETION_SCHEMA_VERSION = 1
 
 RECORD_DIGEST_FIELD = cprep.RECORD_DIGEST_FIELD
 RECORD_DIGEST_RULE = cprep.RECORD_DIGEST_RULE
-
-HARVEST_STEP_ID_FIELD = "harvest_step_id"
 HARVEST_COMPLETION_ID_FIELD = "harvest_completion_id"
-
-HARVEST_STEP_ID_RULE = "llmac-harvest-step-id@v1"
 HARVEST_COMPLETION_ID_RULE = "llmac-harvest-completion-id@v1"
 
-# ----------------------------------------------------------------- Harvest Step
-HARVEST_STEP_FIELDS = (
-    "harvest_step_schema_version",
-    HARVEST_STEP_ID_FIELD,
-    RECORD_DIGEST_FIELD,
-    "supersedes",
-    "sequence",
-    "knowledge_domain",
-    "acquisition_surface",
-    "source_class",
-    "targets_sought",
-    "selector",
-    "queries_or_argv",
-    "outcome",
-    "resulting_record_ids",
-    "blocker",
-    "started_at",
-    "completed_at",
-)
+DOMAIN_INTERACTION = hs.DOMAIN_INTERACTION
 
-# What makes this the same search. Outcome, results, blocker and timing are the result of
-# running it, so a re-run that finally HITs keeps the step's identity and moves its digest.
-HARVEST_STEP_IDENTITY_FIELDS = (
-    "sequence",
-    "knowledge_domain",
-    "acquisition_surface",
-    "source_class",
-    "targets_sought",
-    "selector",
-    "queries_or_argv",
-    "harvest_step_schema_version",
-)
-
-DOMAIN_INTERACTION = "RUNTIME_MODEL_INTERACTION"
-KNOWLEDGE_DOMAINS = ("MODEL_ARTIFACT", "RUNTIME", DOMAIN_INTERACTION)
-
-ACQUISITION_SURFACES = (
-    "COMMUNITY_ARTIFACT_CARD",
-    "COMMUNITY_ISSUE_OR_REPORT",
-    "FORUM_OR_SOCIAL_LEAD",
-    "GENERATED_RUNTIME_HELP",
-    "IMAGE_EMBEDDED_DOC",
-    "INDEPENDENT_EVALUATION",
-    "LOCAL_OBSERVATION",
-    "OFFICIAL_ARTIFACT_CARD",
-    "OFFICIAL_ISSUE_OR_PR",
-    "OFFICIAL_RELEASE_NOTE",
-    "OFFICIAL_SOURCE_REPOSITORY",
-    "OFFICIAL_WEB_DOCUMENTATION",
-)
-
-# Stage 4 is "discovery leads", and the lead surface is the only one that names them. A
-# stage-4 surface may be recorded, but it can never be what makes a harvest complete.
-STAGE_4_SURFACES = ("FORUM_OR_SOCIAL_LEAD",)
-
-OUTCOME_BLOCKED = "BLOCKED"
-STEP_OUTCOMES = ("BLOCKED", "HIT", "MISS", "PARTIAL")
-
-# ----------------------------------------------------------------- Harvest Completion
 HARVEST_COMPLETION_FIELDS = (
     "harvest_completion_schema_version",
     HARVEST_COMPLETION_ID_FIELD,
@@ -186,24 +127,25 @@ COMPLETION_BLOCKED = "BLOCKED"
 COMPLETION_VERDICTS = (COMPLETION_BLOCKED, COMPLETION_COMPLETE)
 
 COMPLETION_REQUIRED_LISTS = ("evidence_manifest_refs", "harvest_step_refs")
-COMPLETION_DEPENDENCY_KINDS = ("candidate", "evidence_records", "manifests", "steps")
-
-# Blocker vocabulary is shared with the Cell contract; a terminal blocker fixes the cell
-# verdict, so it is drawn from the same closed set.
-CELL_BLOCKERS = (
-    "BLOCKED_CANDIDACY",
-    "BLOCKED_CATALOG",
-    "BLOCKED_CONFLICT",
-    "BLOCKED_DESCRIPTOR",
-    "BLOCKED_DEVICE",
-    "BLOCKED_ENVIRONMENT",
-    "BLOCKED_EVIDENCE",
-    "BLOCKED_PROFILE",
-    "BLOCKED_STORAGE",
+COMPLETION_DEPENDENCY_KINDS = (
+    "candidate",
+    "evidence_records",
+    "issue_sweep",
+    "manifests",
+    "steps",
 )
 
+# What a harvest can actually conclude. Profile, catalog, device, storage, descriptor and
+# candidacy are cell concerns a harvest has no view of, so they are not available here.
+COMPLETION_TERMINAL_BLOCKERS = ("BLOCKED_CONFLICT", "BLOCKED_ENVIRONMENT", "BLOCKED_EVIDENCE")
+
+# A blocked sweep fixes the completion's own blocker: the harvest stopped for that reason.
+BLOCKER_BY_SWEEP_BLOCKER = MappingProxyType({
+    "BLOCKED_ENVIRONMENT": "BLOCKED_ENVIRONMENT",
+    "BLOCKED_EVIDENCE": "BLOCKED_EVIDENCE",
+})
+
 _TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
-_REFERENCE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
 _RFC3339_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
 
 
@@ -240,14 +182,6 @@ def _require_token(value: object, label: str) -> str:
     return value  # type: ignore[return-value]
 
 
-def _require_reference(value: object, label: str) -> str:
-    _require(
-        isinstance(value, str) and bool(_REFERENCE_RE.fullmatch(value)),
-        f"{label} must be a strict non-executable reference, got {value!r}",
-    )
-    return value  # type: ignore[return-value]
-
-
 def _require_bare_id(value: object, label: str) -> str:
     try:
         return validate_id(value)
@@ -258,11 +192,6 @@ def _require_bare_id(value: object, label: str) -> str:
 def _require_choice(value: object, allowed: tuple, label: str) -> object:
     _require(value in allowed, f"{label} must be one of {allowed}, got {value!r}")
     return value
-
-
-def _require_int(value: object, label: str, expected: int) -> int:
-    _require(type(value) is int and value == expected, f"{label} must be {expected}, got {value!r}")
-    return value  # type: ignore[return-value]
 
 
 def _require_canonical(value: object, label: str) -> object:
@@ -326,119 +255,16 @@ def validate_runtime_target(value: object, label: str = "runtime_target") -> dic
         raise HarvestPreparationError(str(exc)) from exc
 
 
-def _require_supersedes(value: object, label: str = "supersedes") -> object:
-    return None if value is None else _require_bare_id(value, label)
-
-
 record_content = cprep.record_content
 compute_record_digest = cprep.compute_record_digest
 
 
-def _identity_content(record: dict, fields: tuple, label: str) -> dict:
-    block = _require_mapping(record, label)
-    missing = [name for name in fields if name not in block]
-    _require(not missing, f"{label} missing identity input(s): {', '.join(missing)}")
-    return {name: block[name] for name in fields}
-
-
-# ----------------------------------------------------------------- Harvest Step
-def harvest_step_identity_content(step: dict) -> dict:
-    """Rule llmac-harvest-step-id@v1: the search, not what running it produced."""
-    return _identity_content(step, HARVEST_STEP_IDENTITY_FIELDS, "harvest_step")
-
-
-def compute_harvest_step_id(step: dict) -> str:
-    return sha256_id(harvest_step_identity_content(step))
-
-
-def is_stage_4_surface(surface: object) -> bool:
-    return surface in STAGE_4_SURFACES
-
-
-def _validate_harvest_step_body(block: dict) -> dict:
-    _require_exact_fields(block, HARVEST_STEP_FIELDS, "harvest_step")
-    _require_canonical(block, "harvest_step")
-    _require_int(
-        block["harvest_step_schema_version"],
-        "harvest_step_schema_version",
-        HARVEST_STEP_SCHEMA_VERSION,
-    )
-    _require_supersedes(block["supersedes"])
-    _require(
-        type(block["sequence"]) is int and block["sequence"] >= 1,
-        f"sequence must be an int >= 1, got {block['sequence']!r}",
-    )
-    _require_choice(block["knowledge_domain"], KNOWLEDGE_DOMAINS, "knowledge_domain")
-    _require_choice(block["acquisition_surface"], ACQUISITION_SURFACES, "acquisition_surface")
-    _require_choice(block["source_class"], SOURCE_CLASSES, "source_class")
-    _require_sorted_unique_strings(block["targets_sought"], "targets_sought", allow_empty=False)
-    try:
-        cprep.validate_subject_selectors(block["selector"], "selector", allow_empty=False)
-    except cprep.CampaignPreparationError as exc:
-        raise HarvestPreparationError(f"selector is invalid: {exc}") from exc
-    _require_sorted_unique_strings(block["queries_or_argv"], "queries_or_argv", allow_empty=False)
-
-    outcome = _require_choice(block["outcome"], STEP_OUTCOMES, "outcome")
-    _require_sorted_unique_ids(block["resulting_record_ids"], "resulting_record_ids")
-    if outcome == OUTCOME_BLOCKED:
-        _require_text(block["blocker"], "blocker")
-    else:
-        _require(
-            block["blocker"] is None,
-            f"outcome {outcome} forbids a blocker, got {block['blocker']!r}",
-        )
-
-    started = _require_utc_timestamp(block["started_at"], "started_at")
-    completed = _require_utc_timestamp(block["completed_at"], "completed_at")
-    _require(
-        completed >= started,
-        f"completed_at must not precede started_at, got {completed!r} < {started!r}",
-    )
-    return block
-
-
-def validate_harvest_step(value: object) -> dict:
-    """Structural validation of one Harvest Step. Raises on the first breach."""
-    block = _require_mapping(value, "harvest_step")
-    _validate_harvest_step_body(block)
-
-    stated_id = block[HARVEST_STEP_ID_FIELD]
-    _require_bare_id(stated_id, HARVEST_STEP_ID_FIELD)
-    computed = compute_harvest_step_id(block)
-    _require(
-        stated_id == computed,
-        f"{HARVEST_STEP_ID_FIELD} does not reproduce from its identity inputs: "
-        f"stated {stated_id!r}, computed {computed!r}",
-    )
-    stated_digest = block[RECORD_DIGEST_FIELD]
-    _require_bare_id(stated_digest, RECORD_DIGEST_FIELD)
-    computed_digest = compute_record_digest(block)
-    _require(
-        stated_digest == computed_digest,
-        f"{RECORD_DIGEST_FIELD} does not reproduce from the record content: "
-        f"stated {stated_digest!r}, computed {computed_digest!r}",
-    )
-    return block
-
-
-def seal_harvest_step(draft: object) -> dict:
-    """Return a new record carrying both stamps. The draft is never mutated."""
-    block = _require_mapping(draft, "harvest_step")
-    sealed = dict(block)
-    sealed[HARVEST_STEP_ID_FIELD] = None
-    sealed[RECORD_DIGEST_FIELD] = None
-    _validate_harvest_step_body(sealed)
-    sealed[HARVEST_STEP_ID_FIELD] = compute_harvest_step_id(sealed)
-    sealed[RECORD_DIGEST_FIELD] = compute_record_digest(sealed)
-    return validate_harvest_step(sealed)
-
-
-# ----------------------------------------------------------------- Harvest Completion
 def harvest_completion_identity_content(completion: dict) -> dict:
     """Rule llmac-harvest-completion-id@v1: the exact scope the harvest was performed for."""
-    return _identity_content(
-        completion, HARVEST_COMPLETION_IDENTITY_FIELDS, "harvest_completion"
-    )
+    block = _require_mapping(completion, "harvest_completion")
+    missing = [name for name in HARVEST_COMPLETION_IDENTITY_FIELDS if name not in block]
+    _require(not missing, f"harvest_completion missing identity input(s): {', '.join(missing)}")
+    return {name: block[name] for name in HARVEST_COMPLETION_IDENTITY_FIELDS}
 
 
 def compute_harvest_completion_id(completion: dict) -> str:
@@ -474,12 +300,14 @@ def referenced_evidence_ids(completion: dict) -> list:
 def _validate_harvest_completion_body(block: dict) -> dict:
     _require_exact_fields(block, HARVEST_COMPLETION_FIELDS, "harvest_completion")
     _require_canonical(block, "harvest_completion")
-    _require_int(
-        block["harvest_completion_schema_version"],
-        "harvest_completion_schema_version",
-        HARVEST_COMPLETION_SCHEMA_VERSION,
+    _require(
+        type(block["harvest_completion_schema_version"]) is int
+        and block["harvest_completion_schema_version"] == HARVEST_COMPLETION_SCHEMA_VERSION,
+        f"harvest_completion_schema_version must be {HARVEST_COMPLETION_SCHEMA_VERSION}, got "
+        f"{block['harvest_completion_schema_version']!r}",
     )
-    _require_supersedes(block["supersedes"])
+    if block["supersedes"] is not None:
+        _require_bare_id(block["supersedes"], "supersedes")
     artifact = _canonical_artifact(block["artifact_identity"], "artifact_identity")
     target = validate_runtime_target(block["runtime_target"])
     _require(
@@ -501,7 +329,7 @@ def _validate_harvest_completion_body(block: dict) -> dict:
         _require_sorted_unique_ids(block[field], field)
     validate_source_class_results(block["source_class_results"])
     if block["issue_sweep_ref"] is not None:
-        _require_reference(block["issue_sweep_ref"], "issue_sweep_ref")
+        _require_bare_id(block["issue_sweep_ref"], "issue_sweep_ref")
     validate_source_class_result(
         block["runtime_model_interaction_result"], "runtime_model_interaction_result"
     )
@@ -512,7 +340,7 @@ def _validate_harvest_completion_body(block: dict) -> dict:
 
     verdict = _require_choice(block["verdict"], COMPLETION_VERDICTS, "verdict")
     if verdict == COMPLETION_BLOCKED:
-        _require_choice(block["terminal_blocker"], CELL_BLOCKERS, "terminal_blocker")
+        _require_choice(block["terminal_blocker"], COMPLETION_TERMINAL_BLOCKERS, "terminal_blocker")
         return block
 
     _require(
@@ -547,21 +375,13 @@ def _validate_harvest_completion_body(block: dict) -> dict:
     return block
 
 
+# ----------------------------------------------------------------- dependency resolution
 def _resolve_steps(block: dict, steps: object) -> dict:
     """Steps are addressed by record_digest: a business id names the search, not the reading."""
-    _require(isinstance(steps, (list, tuple)), f"steps must be a list, got {type(steps).__name__}")
-    supplied: dict[str, dict] = {}
-    for step in steps:  # type: ignore[union-attr]
-        validated = validate_harvest_step(step)
-        digest = validated[RECORD_DIGEST_FIELD]
-        _require(digest not in supplied, f"steps supplies duplicate {RECORD_DIGEST_FIELD} {digest}")
-        supplied[digest] = validated
-    missing = sorted(set(block["harvest_step_refs"]) - set(supplied))
-    _require(
-        not missing,
-        f"harvest_step_refs names step reading(s) that were not supplied: {', '.join(missing)}",
-    )
-    return supplied
+    try:
+        return hs.validate_referenced_steps(block["harvest_step_refs"], steps)
+    except hs.HarvestStepError as exc:
+        raise HarvestPreparationError(str(exc)) from exc
 
 
 def _referenced_steps(block: dict, supplied: dict) -> list:
@@ -610,8 +430,12 @@ def _index_evidence(evidence_records: object) -> dict:
     return supplied
 
 
-def _index_manifests(block: dict, manifests: object) -> set:
-    """Only a SEALED manifest can vouch for a record, and only a named one may be consulted."""
+def _index_manifests(block: dict, manifests: object, *, strict: bool = True) -> set:
+    """Only a SEALED manifest can vouch for a record, and only a named one may be consulted.
+
+    `strict` closes the set both ways for COMPLETE. A blocked reading is validated against
+    whatever the caller happens to hold, so an extra manifest there is not its defect.
+    """
     _require(
         isinstance(manifests, (list, tuple)),
         f"manifests must be a list, got {type(manifests).__name__}",
@@ -633,11 +457,12 @@ def _index_manifests(block: dict, manifests: object) -> set:
         digests.add(digest)
         covered |= set(validated["record_ids"])
     declared = set(block["evidence_manifest_refs"])
-    unnamed = sorted(digests - declared)
-    _require(
-        not unnamed,
-        f"manifests supplies manifest(s) the completion does not name: {', '.join(unnamed)}",
-    )
+    if strict:
+        unnamed = sorted(digests - declared)
+        _require(
+            not unnamed,
+            f"manifests supplies manifest(s) the completion does not name: {', '.join(unnamed)}",
+        )
     absent = sorted(declared - digests)
     _require(
         not absent,
@@ -646,10 +471,37 @@ def _index_manifests(block: dict, manifests: object) -> set:
     return covered
 
 
-def _check_result_shape(result: dict, label: str, evidence: dict, source_class=None) -> None:
+def _check_evidence_reach(block: dict, evidence: dict, covered: set) -> None:
+    referenced = referenced_evidence_ids(block)
+    unresolved = sorted(set(referenced) - set(evidence))
+    _require(
+        not unresolved,
+        f"evidence_records does not supply referenced record(s): {', '.join(unresolved)}",
+    )
+    outside = sorted(set(referenced) - covered)
+    _require(
+        not outside,
+        f"referenced record(s) are not carried by any supplied SEALED manifest: {', '.join(outside)}",
+    )
+
+
+def _check_applicability(record: dict, record_id: str, label: str, block: dict) -> None:
+    """A record that does not reach this exact Runtime Target cannot answer for its cell."""
+    _require(
+        mf.applicability_covers_target(
+            record["applicability"], block["runtime_target"], block["platform_class"]
+        ),
+        f"{label} names {record_id}, whose applicability does not reach runtime_target "
+        f"{block['runtime_target']['runtime_family']} {block['runtime_target']['runtime_version']} "
+        f"on {block['platform_class']}",
+    )
+
+
+def _check_result_shape(result: dict, label: str, evidence: dict, block: dict, source_class=None) -> None:
     kind, status = STATUS_EVIDENCE_SHAPE[result["status"]]
     for record_id in result["record_ids"]:
         record = evidence[record_id]
+        _check_applicability(record, record_id, label, block)
         _require(
             record["record_kind"] == kind,
             f"{label} claims {result['status']} but {record_id} is a {record['record_kind']}, "
@@ -669,6 +521,46 @@ def _check_result_shape(result: dict, label: str, evidence: dict, source_class=N
             )
 
 
+def _check_all_result_shapes(block: dict, evidence: dict) -> None:
+    for source_class in sorted(SOURCE_CLASSES):
+        _check_result_shape(
+            block["source_class_results"][source_class],
+            f"source_class_results.{source_class}",
+            evidence,
+            block,
+            source_class,
+        )
+    _check_result_shape(
+        block["runtime_model_interaction_result"],
+        "runtime_model_interaction_result",
+        evidence,
+        block,
+    )
+
+
+def _check_conflict_applicability(block: dict, evidence: dict) -> None:
+    """A conflict is only this cell's conflict if it reaches this cell's Runtime Target.
+
+    Same rule as the result slots, no extra one: kind, source class, status and resolution
+    stay out, because a conflict is recorded here to remain visible, not to be adjudicated.
+    """
+    for record_id in block["conflict_refs"]:
+        _check_applicability(evidence[record_id], record_id, "conflict_refs", block)
+
+
+def _check_interaction_emission(block: dict, supplied_steps: dict) -> None:
+    emitted: set = set()
+    for step in _referenced_steps(block, supplied_steps):
+        if step["knowledge_domain"] == DOMAIN_INTERACTION:
+            emitted |= set(step["resulting_record_ids"])
+    unemitted = sorted(set(block["runtime_model_interaction_result"]["record_ids"]) - emitted)
+    _require(
+        not unemitted,
+        f"runtime_model_interaction_result names record(s) no referenced "
+        f"{DOMAIN_INTERACTION} step emitted: {', '.join(unemitted)}",
+    )
+
+
 def _check_exact_subject(result: dict, label: str, evidence: dict, artifact: str) -> None:
     """The admitted duty is discharged by real EXACT applicability, never by the label."""
     _require(
@@ -685,49 +577,75 @@ def _check_exact_subject(result: dict, label: str, evidence: dict, artifact: str
         )
 
 
-def _prove_completion(block: dict, steps, candidate, evidence_records, manifests) -> None:
+def _cross_check_issue_sweep(block: dict, issue_sweep: object, candidate, steps) -> dict:
+    """The sweep must be the one this completion names, over this exact scope, certified
+    against the same Candidate and step readings the completion was."""
+    try:
+        sweep = iss.validate_issue_sweep(issue_sweep, candidate=candidate, steps=steps)
+    except iss.IssueSweepError as exc:
+        raise HarvestPreparationError(f"issue_sweep is invalid: {exc}") from exc
+    _require(
+        sweep[RECORD_DIGEST_FIELD] == block["issue_sweep_ref"],
+        f"issue_sweep_ref {block['issue_sweep_ref']!r} does not match the supplied sweep reading "
+        f"{sweep[RECORD_DIGEST_FIELD]!r}",
+    )
+    for field in ("artifact_identity", "platform_class", "profile_variant", "candidate_decision_id"):
+        _require(
+            sweep[field] == block[field],
+            f"{field} does not match the supplied issue sweep: harvest_completion "
+            f"{block[field]!r}, sweep {sweep[field]!r}",
+        )
+    _require(
+        sweep["candidate_decision_ref"] == block["candidate_decision_ref"],
+        f"candidate_decision_ref does not match the supplied issue sweep: harvest_completion "
+        f"{block['candidate_decision_ref']!r}, sweep {sweep['candidate_decision_ref']!r}",
+    )
+    _require(
+        sweep["runtime_target"] == block["runtime_target"],
+        "runtime_target does not match the supplied issue sweep",
+    )
+    uncited = sorted(set(sweep["harvest_step_refs"]) - set(block["harvest_step_refs"]))
+    _require(
+        not uncited,
+        f"the issue sweep is backed by step reading(s) this completion does not cite: "
+        f"{', '.join(uncited)}",
+    )
+
+    if sweep["verdict"] == iss.SWEEP_COMPLETE:
+        return sweep
+    _require(
+        block["verdict"] == COMPLETION_BLOCKED,
+        f"a {iss.SWEEP_BLOCKED} issue sweep may only be referenced by a {COMPLETION_BLOCKED} "
+        f"harvest completion, got {block['verdict']!r}",
+    )
+    expected = BLOCKER_BY_SWEEP_BLOCKER[sweep["terminal_blocker"]]
+    _require(
+        block["terminal_blocker"] == expected,
+        f"a sweep blocked by {sweep['terminal_blocker']!r} requires terminal_blocker "
+        f"{expected!r}, got {block['terminal_blocker']!r}",
+    )
+    return sweep
+
+
+# ----------------------------------------------------------------- certification
+def _prove_completion(block: dict, steps, candidate, evidence_records, manifests, issue_sweep) -> None:
+    # Step-derived checks first: they answer "was this search plan capable of completing",
+    # which is prior to anything the evidence or the sweep can say.
     supplied_steps = _resolve_steps(block, steps)
+    _require(
+        any(not hs.is_discovery_lead(step) for step in _referenced_steps(block, supplied_steps)),
+        f"{COMPLETION_COMPLETE} cannot rest on stage-{hs.STAGE_DISCOVERY_LEAD} discovery leads "
+        "alone; every referenced step is one",
+    )
+    _check_interaction_emission(block, supplied_steps)
+
     decision = _cross_check_candidate(block, candidate)
     evidence = _index_evidence(evidence_records)
     covered = _index_manifests(block, manifests)
-
-    referenced = referenced_evidence_ids(block)
-    unresolved = sorted(set(referenced) - set(evidence))
-    _require(
-        not unresolved,
-        f"evidence_records does not supply referenced record(s): {', '.join(unresolved)}",
-    )
-    outside = sorted(set(referenced) - covered)
-    _require(
-        not outside,
-        f"referenced record(s) are not carried by any supplied SEALED manifest: {', '.join(outside)}",
-    )
-
-    for source_class in sorted(SOURCE_CLASSES):
-        result = block["source_class_results"][source_class]
-        _check_result_shape(result, f"source_class_results.{source_class}", evidence, source_class)
-    interaction = block["runtime_model_interaction_result"]
-    _check_result_shape(interaction, "runtime_model_interaction_result", evidence)
-
-    emitted: set = set()
-    for step in _referenced_steps(block, supplied_steps):
-        if step["knowledge_domain"] == DOMAIN_INTERACTION:
-            emitted |= set(step["resulting_record_ids"])
-    unemitted = sorted(set(interaction["record_ids"]) - emitted)
-    _require(
-        not unemitted,
-        f"runtime_model_interaction_result names record(s) no referenced "
-        f"{DOMAIN_INTERACTION} step emitted: {', '.join(unemitted)}",
-    )
-
-    _require(
-        any(
-            not is_stage_4_surface(step["acquisition_surface"])
-            for step in _referenced_steps(block, supplied_steps)
-        ),
-        f"{COMPLETION_COMPLETE} cannot rest on stage-4 discovery leads alone; every referenced "
-        f"step carries an acquisition_surface in {STAGE_4_SURFACES}",
-    )
+    _check_evidence_reach(block, evidence, covered)
+    _check_conflict_applicability(block, evidence)
+    _cross_check_issue_sweep(block, issue_sweep, candidate, steps)
+    _check_all_result_shapes(block, evidence)
 
     if decision["decision"] != cprep.ADMITTED:
         return
@@ -738,14 +656,70 @@ def _prove_completion(block: dict, steps, candidate, evidence_records, manifests
         evidence,
         artifact,
     )
-    _check_exact_subject(interaction, "runtime_model_interaction_result", evidence, artifact)
+    _check_exact_subject(
+        block["runtime_model_interaction_result"],
+        "runtime_model_interaction_result",
+        evidence,
+        artifact,
+    )
+
+
+def _check_blocked_dependencies(block: dict, steps, candidate, evidence_records, manifests, issue_sweep) -> None:
+    """A blocked reading need not be complete, but whatever it does claim must be true: a
+    dangling ref or a fabricated summary is a defect at any verdict."""
+    supplied_steps = None
+    if steps is not None:
+        supplied_steps = _resolve_steps(block, steps)
+    elif block["harvest_step_refs"]:
+        _require(False, "harvest_step_refs are named but no steps were supplied")
+
+    if candidate is not None:
+        _cross_check_candidate(block, candidate)
+
+    referenced = referenced_evidence_ids(block)
+    if evidence_records is not None or manifests is not None:
+        _require(
+            evidence_records is not None and manifests is not None,
+            "evidence_records and manifests must be supplied together; one alone cannot "
+            "resolve a referenced record",
+        )
+        evidence = _index_evidence(evidence_records)
+        covered = _index_manifests(block, manifests, strict=False)
+        _check_evidence_reach(block, evidence, covered)
+        _check_conflict_applicability(block, evidence)
+        _check_all_result_shapes(block, evidence)
+    elif referenced:
+        _require(
+            False,
+            f"{len(referenced)} evidence record(s) are referenced but no evidence_records or "
+            "manifests were supplied",
+        )
+
+    if supplied_steps is not None:
+        _check_interaction_emission(block, supplied_steps)
+
+    # Keyed on the ref, not on what the caller holds: a blocked reading that names no sweep
+    # is not answerable for one that happens to be in the same dependency set.
+    if block["issue_sweep_ref"] is not None:
+        _require(
+            issue_sweep is not None,
+            "issue_sweep_ref is named but no issue_sweep was supplied",
+        )
+        _cross_check_issue_sweep(block, issue_sweep, candidate, steps)
 
 
 def validate_harvest_completion(
-    value: object, *, steps=None, candidate=None, evidence_records=None, manifests=None
+    value: object,
+    *,
+    steps=None,
+    candidate=None,
+    evidence_records=None,
+    manifests=None,
+    issue_sweep=None,
 ) -> dict:
     """A COMPLETE verdict is a claim about records this one does not contain, so it may only
-    be certified against all four dependency classes. BLOCKED validates on what is supplied."""
+    be certified against all five dependency classes. BLOCKED keeps partial results, but
+    every reference it does carry must still resolve against what is supplied."""
     block = _require_mapping(value, "harvest_completion")
     _validate_harvest_completion_body(block)
 
@@ -771,6 +745,7 @@ def validate_harvest_completion(
     supplied = {
         "candidate": candidate,
         "evidence_records": evidence_records,
+        "issue_sweep": issue_sweep,
         "manifests": manifests,
         "steps": steps,
     }
@@ -781,18 +756,23 @@ def validate_harvest_completion(
             f"{COMPLETION_COMPLETE} cannot be certified without the dependency class(es): "
             f"{', '.join(absent)}",
         )
-        _prove_completion(block, steps, candidate, evidence_records, manifests)
+        _prove_completion(block, steps, candidate, evidence_records, manifests, issue_sweep)
         return block
 
-    if steps is not None:
-        _resolve_steps(block, steps)
-    if candidate is not None:
-        _cross_check_candidate(block, candidate)
+    _check_blocked_dependencies(
+        block, steps, candidate, evidence_records, manifests, issue_sweep
+    )
     return block
 
 
 def seal_harvest_completion(
-    draft: object, *, steps=None, candidate=None, evidence_records=None, manifests=None
+    draft: object,
+    *,
+    steps=None,
+    candidate=None,
+    evidence_records=None,
+    manifests=None,
+    issue_sweep=None,
 ) -> dict:
     """Return a new record carrying both stamps. The draft is never mutated."""
     block = _require_mapping(draft, "harvest_completion")
@@ -808,4 +788,5 @@ def seal_harvest_completion(
         candidate=candidate,
         evidence_records=evidence_records,
         manifests=manifests,
+        issue_sweep=issue_sweep,
     )

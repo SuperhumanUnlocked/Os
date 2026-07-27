@@ -236,6 +236,11 @@ PROPOSABLE_DECISIONS = (DEFERRED, EVIDENCE_ONLY)
 # actor kind that may bind the campaign.
 AUTHORIZING_AUTHORITY_KINDS = ("OPERATOR",)
 
+SUBJECT_SCOPE_ALL = "ALL"
+SUBJECT_SCOPE_EXACT = "EXACT"
+SUBJECT_SCOPE_FAMILY = "FAMILY"
+SUBJECT_SCOPES = (SUBJECT_SCOPE_ALL, SUBJECT_SCOPE_EXACT, SUBJECT_SCOPE_FAMILY)
+
 # A role hypothesis has to name work this artifact would actually do. These are the
 # placeholders that read as an answer while committing to nothing.
 GENERIC_ROLE_HYPOTHESES = frozenset({
@@ -406,6 +411,24 @@ def _canonical_artifact(value: object, label: str) -> str:
 def selector_order(selector: dict) -> str:
     """Canonical byte form, so two spellings of one selector cannot order differently."""
     return canonical_bytes(selector).decode("utf-8")
+
+
+def subject_matches_selector(selector: dict, artifact_identity: str, model_family: str) -> bool:
+    """Closed matching, shared by every AP-4 contract that resolves a selector against a
+    subject. One rule in one place: a subject that reaches a cell must also reach its sweep."""
+    scope = selector["scope"]
+    if scope == SUBJECT_SCOPE_ALL:
+        return True
+    if scope == SUBJECT_SCOPE_EXACT:
+        return selector.get("artifact_identity") == artifact_identity
+    return selector.get("model_family") == model_family
+
+
+def any_selector_matches(selectors, artifact_identity: str, model_family: str) -> bool:
+    return any(
+        subject_matches_selector(selector, artifact_identity, model_family)
+        for selector in selectors
+    )
 
 
 def validate_subject_selectors(value: object, label: str, *, allow_empty: bool = True) -> list:
