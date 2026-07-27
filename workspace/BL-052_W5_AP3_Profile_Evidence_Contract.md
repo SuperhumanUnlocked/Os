@@ -1388,9 +1388,10 @@ Target Architecture alignment:
 
 ## 13. Handoff
 
-- **Status:** operator-approved and persisted 2026-07-26.
-- **Next:** AP-3a1, **Executor: CC Windows**.
+- **Status:** operator-approved and persisted 2026-07-26; AP-3a1/AP-3a2/AP-3b/AP-3c1/AP-3c2/AP-3e1 DONE.
+- **Next:** AP-3e2 Qwen3-Next v1/v2 bridge, **Executor: CC Windows**.
 - **Branch:** `feature/bl-052-campaign`.
-- **Baseline:** 4666 passed + 21 skipped.
+- **Baseline:** latest T2 E3 `3481 passed + 17 skipped`; latest T3 Full Gate `6118 passed + 21 skipped`.
+- **AP-3e1:** Nemotron v2 manifest `74437a561a3b89ce3239f7f66f6b3dbf7b6179ca2bbcebe7a54495c6d67a6c4e`, 15 local records, 12 resolved cells, SEALED-v1 dependency `71cc8faf461db336db10fc5c1765980453af385b21cd646955f74405a58c7960`.
 - **No model start before W8.**
 - **Sequence:** AP-3a1 → AP-3a2 → AP-3b → AP-3c1 → AP-3c2 → AP-3e1 → AP-3e2 → AP-3e3 → AP-3e4.

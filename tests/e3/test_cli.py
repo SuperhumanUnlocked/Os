@@ -130,6 +130,7 @@ class TestDispatch:
             "abort",
             "status",
             "harvest-validate",
+            "bridge-validate",
         }
 
 

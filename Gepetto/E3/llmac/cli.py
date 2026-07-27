@@ -12,6 +12,7 @@ import sys
 from fnmatch import fnmatch
 from pathlib import Path
 
+from Gepetto.E3.llmac import bridge
 from Gepetto.E3.llmac import evidence as store
 from Gepetto.E3.llmac import harvest
 from Gepetto.E3.llmac import identity_migration
@@ -20,6 +21,7 @@ from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
+from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.driver import LlmacDriver
 from Gepetto.config.loader import load_config
 
@@ -60,6 +62,18 @@ def build_parser() -> argparse.ArgumentParser:
         "harvest-validate", help="validate harvest records (read-only); a file or a directory"
     )
     harvest.add_argument("path", help="path to a harvest record JSON file or a directory of them")
+
+    versioned = subcommands.add_parser(
+        "bridge-validate", help="validate a versioned record or sealed package (read-only)"
+    )
+    versioned.add_argument("path", help="path to a record JSON file or a manifest directory")
+    versioned.add_argument(
+        "--dependency",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="directory of a SEALED manifest this package declares a dependency on",
+    )
     return parser
 
 
@@ -88,6 +102,17 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     if args.command == "harvest-validate":
         try:
             return _harvest_validate(args, out)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+
+    if args.command == "bridge-validate":
+        try:
+            return _bridge_validate(args, out)
+        except bridge.BridgeError as exc:
+            print(f"FAILED: {exc}", file=out)
+            _result(out, "INVALID", "-")
+            return EXIT_FAILED
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return EXIT_FAILED
@@ -170,6 +195,80 @@ def _harvest_validate(args, out) -> int:
     print(f"{len(verdicts)} record(s), {failed} invalid", file=out)
     _result(out, "INVALID" if failed else "VALID", "-")
     return EXIT_FAILED if failed else EXIT_OK
+
+
+def _record_sources(path: Path) -> dict:
+    """The exact bytes on disk, keyed by file name. Nothing is decoded or normalized here."""
+    return {
+        entry.name: entry.read_bytes()
+        for entry in sorted(path.glob("*.json"))
+        if entry.is_file() and not _is_non_record(entry.name)
+    }
+
+
+def _read_manifest(path: Path) -> dict:
+    manifest = path / "manifest.json"
+    if not manifest.is_file():
+        raise FileNotFoundError(f"no manifest.json in {path}")
+    return json.loads(manifest.read_text(encoding="utf-8"))
+
+
+def _dependency_descriptor(path: Path) -> dict:
+    """A dependency is re-verified against its bytes before it may vouch for anything.
+
+    Only SEALED v1 manifests may be declared here: a v2 dependency would have to be resealed
+    against its own dependencies to be trustworthy, and that closure is not built yet.
+    """
+    manifest = _read_manifest(path)
+    version = manifest.get("manifest_schema_version")
+    if version != bridge.V1_MANIFEST_SCHEMA_VERSION:
+        raise bridge.BridgeError(
+            f"--dependency accepts a SEALED v1 manifest only, {path} declares "
+            f"manifest_schema_version {version!r}"
+        )
+    return bridge.v1_dependency_descriptor(manifest, _record_sources(path))
+
+
+def _bridge_validate(args, out) -> int:
+    """Read-only: it validates, it never rewrites, moves or normalizes evidence."""
+    path = Path(args.path)
+    if path.is_file():
+        return _bridge_validate_records(path, out)
+    if not path.is_dir():
+        raise FileNotFoundError(f"no such file or directory: {path}")
+
+    manifest = _read_manifest(path)
+    version = manifest.get("manifest_schema_version")
+    if version == bridge.V1_MANIFEST_SCHEMA_VERSION:
+        records = bridge.validate_sealed_v1_manifest(manifest, _record_sources(path))
+        heads = bridge.effective_v1_head_ids(records)
+        print(f"manifest       v1 SEALED {manifest[bridge.V1_DIGEST_FIELD]}", file=out)
+        print(f"records        {len(records)} valid, {len(heads)} effective head(s)", file=out)
+        return _result(out, "VALID", "-")
+
+    dependencies = [_dependency_descriptor(Path(entry)) for entry in args.dependency]
+    records = [json.loads(raw.decode("utf-8")) for _, raw in sorted(_record_sources(path).items())]
+    sealed = bridge.validate_v2_package(manifest, records, dependencies)
+    print(f"manifest       v2 SEALED {sealed['manifest_digest']}", file=out)
+    print(
+        f"records        {len(records)} valid, "
+        f"{len(dependencies)} dependency manifest(s) resolved",
+        file=out,
+    )
+    print(f"cells          {mf.expected_cell_count(sealed)} declared, all covered", file=out)
+    return _result(out, "VALID", "-")
+
+
+def _bridge_validate_records(path: Path, out) -> int:
+    document = json.loads(path.read_text(encoding="utf-8"))
+    entries = document if isinstance(document, list) else [document]
+    for index, record in enumerate(entries):
+        label = path.name if len(entries) == 1 else f"{path.name}[{index}]"
+        validated = bridge.validate_versioned_record(record)
+        version = validated["record_schema_version"]
+        print(f"{validated['record_id']:<64} v{version} PASS  ({label})", file=out)
+    print(f"{len(entries)} record(s), 0 invalid", file=out)
+    return _result(out, "VALID", "-")
 
 
 def _prepare(args, driver_factory, root, out) -> int:
