@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "02091ff346c80a619d6e82483d0b9e5b50e27b075182884d930dba1b7f3a8238"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.Llmac.Harvest", "E3.Llmac.Identity"]
+# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -35,7 +35,7 @@ from datetime import datetime
 from types import MappingProxyType
 
 from Gepetto.E3.llmac.contracts import campaign_preparation_v1 as cprep
-from Gepetto.E3.llmac.harvest import SOURCE_CLASSES
+from Gepetto.E3.llmac.contracts.vocabulary import SOURCE_CLASSES
 from Gepetto.E3.llmac.identity import (
     CanonicalizationError,
     IdValidationError,

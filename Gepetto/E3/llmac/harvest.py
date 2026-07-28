@@ -9,16 +9,22 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from Gepetto.E3.llmac.contracts.vocabulary import (
+    CONFIDENCES,
+    EVIDENCE_TIERS,
+    PLATFORMS,
+    PROVENANCE_DERIVED,
+    PROVENANCE_KINDS,
+    SOURCE_CLASSES,
+)
 from Gepetto.E3.llmac.identity import sha256_id
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
 
+# Re-exported above, not defined here: the six closed tokens are owned by
+# contracts/vocabulary.py so a v2 contract never imports this v1 schema to spell them.
+
 RECORD_SCHEMA_VERSION = 1
 RECORD_SCHEMA_VERSIONS = (RECORD_SCHEMA_VERSION,)
-
-# The four mandatory classes. Deliberately NOT subjects.PROVENANCE_SOURCES: that tuple
-# answers "where did this launch parameter's value come from", a different axis, and only
-# `vendor_playbook` is common to both.
-SOURCE_CLASSES = ("model_card", "vendor_playbook", "container_docs", "known_issues")
 
 # No `authority` field: source_class already implies the speaker for model_card,
 # container_docs and vendor_playbook. Only known_issues stays ambiguous, which does not
@@ -30,45 +36,10 @@ STATUS_ABSENT_VERIFIED = "ABSENT_VERIFIED"
 STATUS_NOT_APPLICABLE = "NOT_APPLICABLE"
 STATUSES = (STATUS_FOUND, STATUS_ABSENT_VERIFIED, STATUS_NOT_APPLICABLE)
 
-# Named `provenance_kind`, not `parameter_provenance`: subjects.py already owns that name
-# for a {parameters, deliberately_unset} BLOCK over the same domain. Two modules
-# disambiguate in code; a serialized record has no module. Never re-unify these.
-PROVENANCE_DERIVED = "DERIVED_CONSTRAINT"
-PROVENANCE_KINDS = (
-    "GUIDANCE_FACT",
-    PROVENANCE_DERIVED,
-    "EMPIRICAL_OBSERVATION",
-    "OPERATOR_OVERRIDE",
-    "CONTRACT_DEFAULT",
-)
-
-# Framework I8's hierarchy verbatim, strongest first: official docs/releases >
-# reproducible issues/PRs > independent evals > reproducible community reports > forums as
-# leads only. Ordinal only — the position IS the rank, there is no numeric score.
-EVIDENCE_TIERS = (
-    "OFFICIAL_DOC",
-    "REPRODUCIBLE_ISSUE",
-    "INDEPENDENT_EVAL",
-    "COMMUNITY_REPORT",
-    "FORUM_LEAD",
-)
-
-# How strongly THIS claim applies to the bound candidate/runtime/platform — not how good
-# the source is, which is `evidence_tier`. The two vary independently: an official model
-# card stating TP=4 for a single-GPU platform is OFFICIAL_DOC + LOW, and one reproducible
-# observation can be decisive for one image at REPRODUCIBLE_ISSUE + HIGH. This REFINES I8
-# rather than diverging from it: I8 calls its hierarchy "confidence" and thereby merges two
-# questions; the schema keeps them apart and answers each once.
-CONFIDENCES = ("HIGH", "MEDIUM", "LOW")
-
 # A record bound to one runtime column, or reusable across all of them. The families are
 # imported, never re-listed: a second vocabulary would drift away from the one runtimes use.
 RUNTIME_ALL = "ALL"
 RUNTIMES = RUNTIME_FAMILIES + (RUNTIME_ALL,)
-
-# The machine CLASS, spelled as the device-agent `target_type` so the repo carries one
-# spelling per machine. Not a device instance, not a governance slot.
-PLATFORMS = ("dgx_spark", "proart_p16")
 
 APPLICABILITY_FIELDS = ("model", "runtime", "platform")
 

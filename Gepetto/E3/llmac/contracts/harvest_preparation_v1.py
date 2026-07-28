@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "69e65694ad270ccdc4e89cd96c788ec9f9ef0ab1af04b63669bbb4f80a849e81"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.HarvestStepV1", "E3.LlmacContracts.IssueSweepV1", "E3.LlmacContracts.ManifestV2", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.CampaignPreparationV1", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.HarvestStepV1", "E3.LlmacContracts.IssueSweepV1", "E3.LlmacContracts.ManifestV2", "E3.LlmacContracts.SubjectPrimitives", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -40,7 +40,11 @@ from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import harvest_step_v1 as hs
 from Gepetto.E3.llmac.contracts import issue_sweep_v1 as iss
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
-from Gepetto.E3.llmac.harvest import PLATFORMS, SOURCE_CLASSES
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    PrimitiveValidationError,
+    canonical_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS, SOURCE_CLASSES
 from Gepetto.E3.llmac.identity import (
     CanonicalizationError,
     IdValidationError,
@@ -48,7 +52,6 @@ from Gepetto.E3.llmac.identity import (
     sha256_id,
     validate_id,
 )
-from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact_identity
 
 
 class HarvestPreparationError(ValueError):
@@ -239,7 +242,7 @@ def _require_sorted_unique_strings(value: object, label: str, *, allow_empty: bo
 def _canonical_artifact(value: object, label: str) -> str:
     try:
         canonical = canonical_artifact_identity(value)
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise HarvestPreparationError(f"{label} is not a valid artifact identity: {value!r} ({exc})") from exc
     _require(
         value == canonical,

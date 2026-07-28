@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "354495141384b77ce413ee597b3817df5fe44f9a917af0221048533c051ddb29"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.Applicability", "E3.LlmacContracts.EvidenceV2", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.Applicability", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.SubjectPrimitives", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence"]
 # DependsOn: []
 # ---
 
@@ -39,7 +39,11 @@ from Gepetto.E3.llmac.contracts.applicability import (
     validate_sha256_digest,
     validate_subject_selector,
 )
-from Gepetto.E3.llmac.harvest import PLATFORMS
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    PrimitiveValidationError,
+    canonical_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS
 from Gepetto.E3.llmac.identity import (
     CanonicalizationError,
     IdValidationError,
@@ -48,7 +52,6 @@ from Gepetto.E3.llmac.identity import (
     validate_id,
 )
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
-from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact_identity
 
 
 class CampaignPreparationError(ValueError):
@@ -399,7 +402,7 @@ def _require_sorted_unique_tokens(value: object, label: str) -> list:
 def _canonical_artifact(value: object, label: str) -> str:
     try:
         canonical = canonical_artifact_identity(value)
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise CampaignPreparationError(f"{label} is not a valid artifact identity: {value!r} ({exc})") from exc
     _require(
         value == canonical,

@@ -7,9 +7,33 @@ from it alone, and must never carry a secret or an executable string.
 
 from __future__ import annotations
 
-import re
 from urllib.parse import urlsplit
 
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    ARTIFACT_SCHEMES,
+    CONTEXT_CAP_MODEL_DEFAULT,
+    KV_BUDGET_BLANKET_MAX,
+    KV_BUDGET_PHYSICAL_MAX,
+    TRT_DUAL_IDENTITY_FIELDS,
+    PrimitiveValidationError,
+)
+from Gepetto.E3.llmac.contracts.subject_primitives import REFERENCE_RE as _REFERENCE_RE
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    canonical_artifact_identity as _owned_canonical_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.subject_primitives import is_int as _is_int
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    parse_artifact_identity as _owned_parse_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    validate_context_cap as _owned_validate_context_cap,
+)
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    validate_device_id as _owned_validate_device_id,
+)
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    validate_environment_names as _owned_validate_environment_names,
+)
 from Gepetto.E3.llmac.identity import (
     SERVED_MODEL_NAME_RULE,
     IdValidationError,
@@ -17,6 +41,9 @@ from Gepetto.E3.llmac.identity import (
     sha256_id,
 )
 from Gepetto.E3.llmac.ports.runtime_evidence import LOOPBACK_HOST, RUNTIME_FAMILIES
+
+# Constants are re-exported by object identity; the validators below are wrapped instead,
+# because this module's callers are pinned to its own exception type.
 
 SNAPSHOT_SCHEMA_VERSION = 2
 
@@ -43,15 +70,6 @@ PROVENANCE_SOURCES = (
 # A harvested number carries the publisher's own authority, which is what lets a
 # ceiling-first run start above the blanket guard; an operator's number does not.
 VENDOR_HARVESTED_SOURCES = ("publisher_card", "vendor_playbook")
-
-# Where an artifact came from is part of what it is: the same bytes pulled from the hub and
-# from a local mirror are different subjects, because only one of them has a publisher behind it.
-ARTIFACT_SCHEMES = ("hf", "local", "registry")
-
-CONTEXT_CAP_MODEL_DEFAULT = "model_default"
-
-KV_BUDGET_BLANKET_MAX = 0.85
-KV_BUDGET_PHYSICAL_MAX = 0.95
 
 FREEZE_WATCH_FIELD = "freeze_watch"
 
@@ -106,27 +124,14 @@ LAUNCH_DESCRIPTOR_FIELDS = (
     "device_id",
 )
 
-TRT_DUAL_IDENTITY_FIELDS = ("container_release", "trtllm_version")
-
 # Optional: per-runtime readiness/probe paths are snapshot data, so the client
 # never derives them. Absent stays legal — the driver simply skips those steps.
 SNAPSHOT_URL_FIELDS = ("readiness_url", "probe_url", "models_url")
 
 URL_SCHEMES = ("http", "https")
 
-# Allowlist is stricter than a metachar denylist: a procedure ID never needs
-# anything outside this set, and nothing here is shell-active.
-_REFERENCE_RE = re.compile(r"\A[A-Za-z0-9._:@/-]+\Z")
-_DOTTED_QUAD_RE = re.compile(r"\A\d{1,3}(?:\.\d{1,3}){3}\Z")
-_ENV_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
-
-# Location may carry path separators, a revision never does.
-_ARTIFACT_LOCATION_RE = re.compile(r"\A[A-Za-z0-9._/-]+\Z")
-_ARTIFACT_REVISION_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
-
-
 class SubjectValidationError(ValueError):
-    """Snapshot or launch descriptor violates the §3.2 contract."""
+    """Snapshot/legacy subject contract validation failure."""
 
 
 def _require(condition: bool, message: str) -> None:
@@ -139,22 +144,32 @@ def _require_mapping(value: object, label: str) -> dict:
     return value  # type: ignore[return-value]
 
 
-def _is_int(value: object) -> bool:
-    """bool subclasses int, so `True == 1` would satisfy every int contract in this file."""
-    return type(value) is int
+def _as_subject_error(call, *args):
+    """The primitive decides; only the exception type is translated, never the message."""
+    try:
+        return call(*args)
+    except PrimitiveValidationError as exc:
+        raise SubjectValidationError(str(exc)) from exc
+
+
+def parse_artifact_identity(value: object) -> dict:
+    return _as_subject_error(_owned_parse_artifact_identity, value)
+
+
+def canonical_artifact_identity(value: object) -> str:
+    return _as_subject_error(_owned_canonical_artifact_identity, value)
+
+
+def validate_context_cap(value: object) -> object:
+    return _as_subject_error(_owned_validate_context_cap, value)
 
 
 def validate_device_id(value: object) -> str:
-    _require(isinstance(value, str) and bool(value), "device_id must be a non-empty string")
-    _require(
-        not _DOTTED_QUAD_RE.fullmatch(value),  # type: ignore[arg-type]
-        f"device_id must be a stable device identity, never an IP address: {value!r}",
-    )
-    _require(
-        bool(_REFERENCE_RE.fullmatch(value)),  # type: ignore[arg-type]
-        f"device_id contains disallowed characters: {value!r}",
-    )
-    return value  # type: ignore[return-value]
+    return _as_subject_error(_owned_validate_device_id, value)
+
+
+def validate_environment_names(value: object) -> list[str]:
+    return _as_subject_error(_owned_validate_environment_names, value)
 
 
 def validate_reference(value: object, label: str) -> str:
@@ -165,54 +180,6 @@ def validate_reference(value: object, label: str) -> str:
         f"{label} must be a procedure identifier, not an executable string: {value!r}",
     )
     return value  # type: ignore[return-value]
-
-
-def parse_artifact_identity(value: object) -> dict:
-    """Grammar is `<scheme>:<location>@<revision>`, exactly one of each separator."""
-    _require(isinstance(value, str) and bool(value), "artifact_identity must be a non-empty string")
-    text: str = value  # type: ignore[assignment]
-    _require(
-        not any(character.isspace() for character in text),
-        f"artifact_identity must not contain whitespace: {text!r}",
-    )
-    _require(".." not in text, f"artifact_identity must not contain '..': {text!r}")
-    _require(
-        text.count(":") == 1,
-        f"artifact_identity must carry exactly one ':' separating scheme from location: {text!r}",
-    )
-    _require(
-        text.count("@") == 1,
-        f"artifact_identity must carry exactly one '@' separating location from revision: {text!r}",
-    )
-
-    raw_scheme, _, rest = text.partition(":")
-    scheme = raw_scheme.lower()
-    _require(
-        scheme in ARTIFACT_SCHEMES,
-        f"artifact_identity scheme must be one of {ARTIFACT_SCHEMES}, got {raw_scheme!r}",
-    )
-    location, _, revision = rest.partition("@")
-    _require(bool(location), f"artifact_identity location must be non-empty: {text!r}")
-    _require(bool(revision), f"artifact_identity revision must be non-empty: {text!r}")
-    _require(
-        bool(_ARTIFACT_LOCATION_RE.fullmatch(location)),
-        f"artifact_identity location contains disallowed characters: {location!r}",
-    )
-    _require(
-        all(location.split("/")),
-        f"artifact_identity location must not have an empty path segment: {location!r}",
-    )
-    _require(
-        bool(_ARTIFACT_REVISION_RE.fullmatch(revision)),
-        f"artifact_identity revision contains disallowed characters: {revision!r}",
-    )
-    return {"scheme": scheme, "location": location, "revision": revision}
-
-
-def canonical_artifact_identity(value: object) -> str:
-    """The reconstruction is what gets hashed, so two spellings of one artifact cannot fork it."""
-    parts = parse_artifact_identity(value)
-    return f"{parts['scheme']}:{parts['location']}@{parts['revision']}"
 
 
 def validate_endpoint_url(value: object, label: str) -> str:
@@ -232,39 +199,6 @@ def validate_endpoint_url(value: object, label: str) -> str:
         f"{label} must point at {LOOPBACK_HOST}, got {value!r}",
     )
     return value  # type: ignore[return-value]
-
-
-def validate_environment_names(value: object) -> list[str]:
-    """Names only — a value-bearing entry is how secrets leak into a hash."""
-    _require(isinstance(value, list), "environment_names must be a list")
-    names: list[str] = []
-    for entry in value:  # type: ignore[union-attr]
-        _require(
-            isinstance(entry, str),
-            f"environment_names entries must be strings, got {type(entry).__name__}",
-        )
-        _require(
-            "=" not in entry,
-            f"environment_names must carry names only, found value-bearing entry: {entry!r}",
-        )
-        _require(
-            bool(_ENV_NAME_RE.fullmatch(entry)),
-            f"environment_names entry is not a valid env var name: {entry!r}",
-        )
-        names.append(entry)
-    _require(names == sorted(names), "environment_names must be sorted before serialization")
-    return names
-
-
-def validate_context_cap(value: object) -> object:
-    """Omission is a validation error; 'model_default' must be stated explicitly."""
-    if value == CONTEXT_CAP_MODEL_DEFAULT:
-        return value
-    _require(
-        _is_int(value) and value > 0,
-        f"context_cap must be a positive int or {CONTEXT_CAP_MODEL_DEFAULT!r}, got {value!r}",
-    )
-    return value
 
 
 def _governing_fraction(kv: object) -> float:

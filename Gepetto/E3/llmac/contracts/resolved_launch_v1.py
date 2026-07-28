@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "01ffcfa18e34bf8254e66bc3c2a168ff6a609312ff3202e46d42f7b4a44b9cf8"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Applicability", "E3.Llmac.Identity", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Applicability", "E3.LlmacContracts.SubjectPrimitives", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -36,6 +36,12 @@ from urllib.parse import urlsplit
 from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    TRT_DUAL_IDENTITY_FIELDS,
+    PrimitiveValidationError,
+    validate_device_id,
+    validate_environment_names,
+)
 from Gepetto.E3.llmac.identity import (
     SERVED_MODEL_NAME_RULE,
     CanonicalizationError,
@@ -44,12 +50,6 @@ from Gepetto.E3.llmac.identity import (
     sha256_id,
     validate_id,
     validate_served_model_name,
-)
-from Gepetto.E3.llmac.subjects import (
-    TRT_DUAL_IDENTITY_FIELDS,
-    SubjectValidationError,
-    validate_device_id,
-    validate_environment_names,
 )
 
 
@@ -195,7 +195,7 @@ def validate_device_binding(value: object) -> dict:
     _require_exact_fields(block, DEVICE_BINDING_FIELDS, "device_binding")
     try:
         validate_device_id(block["device_id"])
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise ResolvedLaunchError(f"device_binding.device_id is invalid: {exc}") from exc
     _require_reference(block["device_descriptor_ref"], "device_binding.device_descriptor_ref")
     return block
@@ -243,7 +243,7 @@ def validate_environment(value: object) -> dict:
         mapping = _require_mapping(block[field], f"environment.{field}")
         try:
             validate_environment_names(sorted(mapping))
-        except SubjectValidationError as exc:
+        except PrimitiveValidationError as exc:
             raise ResolvedLaunchError(f"environment.{field} name is invalid: {exc}") from exc
         name_sets[field] = set(mapping)
         for name in sorted(mapping):

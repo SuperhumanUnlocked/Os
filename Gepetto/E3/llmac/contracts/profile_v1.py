@@ -20,7 +20,7 @@
 # Version: "0.1.0"
 # DocID: "c3ce7be8d020aebb8258c9d3e5f173a1be15693bcd8f99742d5ad4568803306e"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ParserConfigV1", "E3.LlmacContracts.ReadinessPolicyV1", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ParserConfigV1", "E3.LlmacContracts.ReadinessPolicyV1", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Applicability", "E3.LlmacContracts.SubjectPrimitives", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence"]
 # DependsOn: []
 # ---
 
@@ -41,7 +41,16 @@ from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
 from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
-from Gepetto.E3.llmac.harvest import PLATFORMS, PROVENANCE_KINDS
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    CONTEXT_CAP_MODEL_DEFAULT,
+    KV_BUDGET_BLANKET_MAX,
+    KV_BUDGET_PHYSICAL_MAX,
+    PrimitiveValidationError,
+    canonical_artifact_identity,
+    validate_context_cap,
+    validate_environment_names,
+)
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS, PROVENANCE_KINDS
 from Gepetto.E3.llmac.identity import (
     SERVED_MODEL_NAME_RULE,
     CanonicalizationError,
@@ -51,15 +60,6 @@ from Gepetto.E3.llmac.identity import (
     validate_id,
 )
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
-from Gepetto.E3.llmac.subjects import (
-    CONTEXT_CAP_MODEL_DEFAULT,
-    KV_BUDGET_BLANKET_MAX,
-    KV_BUDGET_PHYSICAL_MAX,
-    SubjectValidationError,
-    canonical_artifact_identity,
-    validate_context_cap,
-    validate_environment_names,
-)
 
 
 class ProfileContractError(ValueError):
@@ -351,7 +351,7 @@ def _require_canonical_mapping(value: object, label: str) -> dict:
 def _canonical_artifact(value: object, label: str) -> str:
     try:
         canonical = canonical_artifact_identity(value)
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise ProfileContractError(f"{label} is not a valid artifact identity: {value!r} ({exc})") from exc
     _require(
         value == canonical,
@@ -476,7 +476,7 @@ def _validate_environment(value: object) -> dict:
         mapping = _require_mapping(block[field], f"technical_config.environment.{field}")
         try:
             validate_environment_names(sorted(mapping))
-        except SubjectValidationError as exc:
+        except PrimitiveValidationError as exc:
             raise ProfileContractError(f"technical_config.environment.{field} name is invalid: {exc}") from exc
         name_sets[field] = set(mapping)
         for name in sorted(mapping):
@@ -495,7 +495,7 @@ def _validate_environment(value: object) -> dict:
     _require(isinstance(unset, list), "technical_config.environment.deliberately_unset must be a list")
     try:
         validate_environment_names(unset)
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise ProfileContractError(f"technical_config.environment.deliberately_unset is invalid: {exc}") from exc
     _require(
         len(set(unset)) == len(unset),
@@ -645,7 +645,7 @@ def validate_technical_config(value: object) -> dict:
     _require_token(block["backend"], "technical_config.backend")
     try:
         validate_context_cap(block["context_cap"])
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise ProfileContractError(f"technical_config.context_cap is invalid: {exc}") from exc
     _validate_parallelism(block["parallelism"])
     _validate_parameters(block["parameters"], runtime["family"])

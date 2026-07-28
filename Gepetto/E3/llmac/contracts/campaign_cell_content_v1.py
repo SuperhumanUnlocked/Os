@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "9359b6432d5c12d4f5a9c01b6f880faedc7bd128033837cab442bbb2c053fbb9"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ManifestV2", "E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Targets", "E3.Llmac.Harvest", "E3.Llmac.Identity"]
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ManifestV2", "E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -37,7 +37,7 @@ from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import targets
-from Gepetto.E3.llmac.harvest import PLATFORMS
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS
 from Gepetto.E3.llmac.identity import CanonicalizationError, IdValidationError, canonical_bytes, validate_id
 
 

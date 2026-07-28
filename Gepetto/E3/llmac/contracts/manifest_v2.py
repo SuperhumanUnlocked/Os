@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "b43167770f35a7dd6d51db1a375d71acd7af9080982d1c8fc05e215cbd4a576a"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.EffectiveView", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.EffectiveView", "E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.Applicability", "E3.LlmacContracts.SubjectPrimitives", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence"]
 # DependsOn: ["pip:packaging"]
 # ---
 
@@ -43,10 +43,13 @@ from Gepetto.E3.llmac.contracts.applicability import (
     RUNTIME_FAMILY_ALL,
     validate_sha256_digest,
 )
-from Gepetto.E3.llmac.harvest import PLATFORMS, SOURCE_CLASSES
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    PrimitiveValidationError,
+    canonical_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS, SOURCE_CLASSES
 from Gepetto.E3.llmac.identity import IdValidationError, sha256_id, validate_id
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
-from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact_identity
 
 
 class ManifestContractError(ValueError):
@@ -149,7 +152,7 @@ def validate_runtime_target(value: object, label: str = "runtime_target") -> dic
     _require_exact_fields(subject, SUBJECT_REF_FIELDS, f"{label}.subject_ref")
     try:
         canonical = canonical_artifact_identity(subject["artifact_identity"])
-    except SubjectValidationError as exc:
+    except PrimitiveValidationError as exc:
         raise ManifestContractError(
             f"{label}.subject_ref.artifact_identity is invalid: {subject['artifact_identity']!r} ({exc})"
         ) from exc

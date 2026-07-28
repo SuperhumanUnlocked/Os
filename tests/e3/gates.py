@@ -119,6 +119,7 @@ _DECLARATIONS = (
     ("test_reclassification.py", GATE_LEGACY),
     ("test_subjects.py", GATE_LEGACY),
     # -- STAGE_CLOSE: cross-estate integrity and full-collection reconciliation --------
+    ("test_contract_ownership.py", GATE_STAGE_CLOSE),
     ("test_gate_mapping.py", GATE_STAGE_CLOSE),
 )
 

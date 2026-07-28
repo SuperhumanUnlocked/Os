@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "2745c02320d8584afabbcd1f384a23de956c313f493810ae14a1c8034df09d44"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.Applicability", "E3.LlmacContracts.Targets", "E3.Llmac.Harvest", "E3.Llmac.Identity"]
+# Calls: ["E3.LlmacContracts.Applicability", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity"]
 # DependsOn: []
 # ---
 
@@ -41,7 +41,7 @@ from Gepetto.E3.llmac.contracts.applicability import (
 )
 from Gepetto.E3.llmac.contracts.targets import TargetContractError
 from Gepetto.E3.llmac.contracts.targets import definition as target_definition
-from Gepetto.E3.llmac.harvest import (
+from Gepetto.E3.llmac.contracts.vocabulary import (
     CONFIDENCES,
     EVIDENCE_TIERS,
     PROVENANCE_DERIVED,

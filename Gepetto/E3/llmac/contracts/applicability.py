@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "714208be833348dcd663e7dcfe3c637080d07d3933281c5316ce9e0aeb382910"
 # Visibility: "Visible"
-# Calls: ["E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.SubjectPrimitives", "E3.LlmacContracts.Vocabulary", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence"]
 # DependsOn: ["pip:packaging"]
 # ---
 
@@ -33,10 +33,13 @@ import re
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from Gepetto.E3.llmac.harvest import PLATFORMS
+from Gepetto.E3.llmac.contracts.subject_primitives import (
+    PrimitiveValidationError,
+    canonical_artifact_identity,
+)
+from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS
 from Gepetto.E3.llmac.identity import IdValidationError, validate_id
 from Gepetto.E3.llmac.ports.runtime_evidence import RUNTIME_FAMILIES
-from Gepetto.E3.llmac.subjects import SubjectValidationError, canonical_artifact_identity
 
 
 class ApplicabilityError(ValueError):
@@ -144,7 +147,7 @@ def validate_subject_selector(value: object) -> dict:
         _require(isinstance(raw, str), f"subject.artifact_identity must be str, got {type(raw).__name__}")
         try:
             canonical = canonical_artifact_identity(raw)
-        except SubjectValidationError as exc:
+        except PrimitiveValidationError as exc:
             raise ApplicabilityError(f"subject.artifact_identity is not a valid artifact identity: {raw!r} ({exc})") from exc
         _require(
             raw == canonical,

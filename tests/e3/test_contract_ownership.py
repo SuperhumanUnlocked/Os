@@ -1,0 +1,330 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Contract Primitive Ownership"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.OwnershipProof"
+# FilePath: "tests/e3/test_contract_ownership.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-28"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Static proof that no module under contracts/ obtains a shared token or primitive from
+#   the v1 schema modules, plus the value, hash, acceptance and refusal sentinels that pin
+#   the move as behaviour-neutral.
+# Version: "0.1.0"
+# DocID: "5b0f21a5992b87aaed464f97488393f5b8345d9410ae993f9a8057163392795f"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""The move is only safe if nothing observable moved with it. Ownership is proven from the
+import graph rather than from a convention, and every sentinel below is a value that was
+already committed before the move — none is regenerated from the code it is checking.
+"""
+
+import ast
+import json
+import pathlib
+
+import pytest
+
+from Gepetto.E3.llmac import harvest, subjects
+from Gepetto.E3.llmac.contracts import subject_primitives as sp
+from Gepetto.E3.llmac.contracts import vocabulary as vocab
+
+from .prp_reproducers import gemma_vendor_launch_descriptor, nemotron_vendor_launch_descriptor
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+CONTRACTS_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac" / "contracts"
+SNAPSHOT_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
+
+LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
+
+VOCABULARY_NAMES = (
+    "CONFIDENCES",
+    "EVIDENCE_TIERS",
+    "PLATFORMS",
+    "PROVENANCE_DERIVED",
+    "PROVENANCE_KINDS",
+    "SOURCE_CLASSES",
+)
+PRIMITIVE_CONSTANTS = (
+    "CONTEXT_CAP_MODEL_DEFAULT",
+    "KV_BUDGET_BLANKET_MAX",
+    "KV_BUDGET_PHYSICAL_MAX",
+    "TRT_DUAL_IDENTITY_FIELDS",
+)
+# Wrapped, not re-exported: the legacy module keeps its own exception type, so these five
+# translate the type and nothing else.
+WRAPPED_VALIDATORS = (
+    "canonical_artifact_identity",
+    "parse_artifact_identity",
+    "validate_context_cap",
+    "validate_device_id",
+    "validate_environment_names",
+)
+
+# One refusing input per wrapped validator, and one accepting input, so both directions are
+# compared across the two paths rather than asserted only where an error happens to occur.
+WRAPPED_CASES = (
+    ("canonical_artifact_identity", "hf:../etc@abc123", "HF:nvidia/Model@abc123"),
+    ("parse_artifact_identity", "hf:nvidia/Model", "hf:nvidia/Model@abc123"),
+    ("validate_context_cap", 0, 262144),
+    ("validate_device_id", "192.168.50.151", "spark-509a"),
+    ("validate_environment_names", ["HF_TOKEN=secret"], ["HF_HUB_OFFLINE", "HF_TOKEN"]),
+)
+
+
+def contract_modules():
+    return sorted(p for p in CONTRACTS_DIR.glob("*.py") if p.name != "__init__.py")
+
+
+def legacy_imports(path):
+    """Every v1 schema module a contract file reaches, in any ordinary static form."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in LEGACY_MODULES:
+                    found.add(alias.name)
+        elif isinstance(node, ast.ImportFrom) and not node.level:
+            if node.module in LEGACY_MODULES:
+                found.add(node.module)
+            elif node.module == "Gepetto.E3.llmac":
+                for alias in node.names:
+                    if f"Gepetto.E3.llmac.{alias.name}" in LEGACY_MODULES:
+                        found.add(f"Gepetto.E3.llmac.{alias.name}")
+    return sorted(found)
+
+
+class TestNoContractReachesTheV1Schemas:
+    """The reason the two owner modules exist, enforced rather than done once."""
+
+    @pytest.mark.parametrize("path", contract_modules(), ids=lambda p: p.name)
+    def test_a_contract_module_does_not_import_harvest_or_subjects(self, path):
+        assert legacy_imports(path) == []
+
+    def test_the_guard_would_catch_each_import_form(self, tmp_path):
+        for source in (
+            "from Gepetto.E3.llmac.harvest import PLATFORMS",
+            "from Gepetto.E3.llmac import subjects",
+            "import Gepetto.E3.llmac.subjects",
+        ):
+            probe = tmp_path / "probe.py"
+            probe.write_text(source, encoding="utf-8")
+            assert legacy_imports(probe), source
+
+    def test_an_ordinary_import_is_not_an_offender(self, tmp_path):
+        probe = tmp_path / "clean.py"
+        probe.write_text(
+            "from Gepetto.E3.llmac.contracts.vocabulary import PLATFORMS\n"
+            "from Gepetto.E3.llmac.identity import validate_id\n",
+            encoding="utf-8",
+        )
+        assert legacy_imports(probe) == []
+
+    def test_the_owner_modules_import_no_llmac_schema(self):
+        for module in (CONTRACTS_DIR / "vocabulary.py", CONTRACTS_DIR / "subject_primitives.py"):
+            assert legacy_imports(module) == []
+
+
+class TestTheLegacyModulesReExportTheSameObjects:
+    """Identity, not equality: a copy would drift on the first edit and nothing would say so."""
+
+    @pytest.mark.parametrize("name", VOCABULARY_NAMES)
+    def test_harvest_resolves_to_the_vocabulary_owner(self, name):
+        assert getattr(harvest, name) is getattr(vocab, name)
+
+    @pytest.mark.parametrize("name", PRIMITIVE_CONSTANTS)
+    def test_subjects_resolves_to_the_primitive_owner(self, name):
+        assert getattr(subjects, name) is getattr(sp, name)
+
+    @pytest.mark.parametrize("name", WRAPPED_VALIDATORS)
+    def test_a_wrapped_validator_is_not_the_owned_function(self, name):
+        assert getattr(subjects, name) is not getattr(sp, name)
+
+
+class TestTheTwoExceptionTypesStayDistinct:
+    """The owner needs its own error; the legacy module's callers are pinned to theirs."""
+
+    def test_the_legacy_type_is_not_the_primitive_type(self):
+        assert subjects.SubjectValidationError is not sp.PrimitiveValidationError
+
+    def test_neither_is_a_subclass_of_the_other(self):
+        assert not issubclass(subjects.SubjectValidationError, sp.PrimitiveValidationError)
+        assert not issubclass(sp.PrimitiveValidationError, subjects.SubjectValidationError)
+
+    @pytest.mark.parametrize("error", [subjects.SubjectValidationError, sp.PrimitiveValidationError])
+    def test_both_are_value_errors(self, error):
+        assert issubclass(error, ValueError)
+
+    @pytest.mark.parametrize("name,bad,_good", WRAPPED_CASES, ids=[c[0] for c in WRAPPED_CASES])
+    def test_the_owned_path_raises_the_primitive_error(self, name, bad, _good):
+        with pytest.raises(sp.PrimitiveValidationError):
+            getattr(sp, name)(bad)
+
+    @pytest.mark.parametrize("name,bad,_good", WRAPPED_CASES, ids=[c[0] for c in WRAPPED_CASES])
+    def test_the_legacy_path_raises_the_subject_error(self, name, bad, _good):
+        with pytest.raises(subjects.SubjectValidationError) as caught:
+            getattr(subjects, name)(bad)
+        assert type(caught.value).__name__ == "SubjectValidationError"
+
+    @pytest.mark.parametrize("name,bad,_good", WRAPPED_CASES, ids=[c[0] for c in WRAPPED_CASES])
+    def test_the_message_survives_the_translation(self, name, bad, _good):
+        with pytest.raises(sp.PrimitiveValidationError) as owned:
+            getattr(sp, name)(bad)
+        with pytest.raises(subjects.SubjectValidationError) as legacy:
+            getattr(subjects, name)(bad)
+        assert str(legacy.value) == str(owned.value)
+
+    @pytest.mark.parametrize("name,bad,_good", WRAPPED_CASES, ids=[c[0] for c in WRAPPED_CASES])
+    def test_the_primitive_error_stays_the_cause(self, name, bad, _good):
+        with pytest.raises(subjects.SubjectValidationError) as legacy:
+            getattr(subjects, name)(bad)
+        assert isinstance(legacy.value.__cause__, sp.PrimitiveValidationError)
+
+    @pytest.mark.parametrize("name,_bad,good", WRAPPED_CASES, ids=[c[0] for c in WRAPPED_CASES])
+    def test_an_accepted_value_returns_the_same_result(self, name, _bad, good):
+        assert getattr(subjects, name)(good) == getattr(sp, name)(good)
+
+    def test_a_moved_primitive_still_raises_under_the_legacy_name(self):
+        with pytest.raises(subjects.SubjectValidationError, match="never an IP address"):
+            subjects.validate_device_id("192.168.50.151")
+
+    def test_a_snapshot_refusal_reaching_a_wrapper_stays_a_subject_error(self):
+        with pytest.raises(subjects.SubjectValidationError, match="never an IP address"):
+            subjects.validate_launch_descriptor(
+                {
+                    **{name: "x" for name in subjects.LAUNCH_DESCRIPTOR_FIELDS},
+                    "environment_names": [],
+                    "context_cap": "model_default",
+                    "device_id": "192.168.50.151",
+                    "endpoint_reference": "endpoint:127.0.0.1:8001",
+                }
+            )
+
+
+class TestTheTokenValuesAreUnchanged:
+    """Serialized tokens. A record already written cannot survive a re-spelling here."""
+
+    def test_platforms(self):
+        assert vocab.PLATFORMS == ("dgx_spark", "proart_p16")
+
+    def test_source_classes(self):
+        assert vocab.SOURCE_CLASSES == (
+            "model_card",
+            "vendor_playbook",
+            "container_docs",
+            "known_issues",
+        )
+
+    def test_provenance_kinds_and_the_derived_member(self):
+        assert vocab.PROVENANCE_DERIVED == "DERIVED_CONSTRAINT"
+        assert vocab.PROVENANCE_KINDS == (
+            "GUIDANCE_FACT",
+            "DERIVED_CONSTRAINT",
+            "EMPIRICAL_OBSERVATION",
+            "OPERATOR_OVERRIDE",
+            "CONTRACT_DEFAULT",
+        )
+
+    def test_evidence_tiers_keep_their_order(self):
+        assert vocab.EVIDENCE_TIERS == (
+            "OFFICIAL_DOC",
+            "REPRODUCIBLE_ISSUE",
+            "INDEPENDENT_EVAL",
+            "COMMUNITY_REPORT",
+            "FORUM_LEAD",
+        )
+        assert harvest.tier_rank("OFFICIAL_DOC") == 0
+        assert harvest.tier_rank("FORUM_LEAD") == 4
+
+    def test_confidences(self):
+        assert vocab.CONFIDENCES == ("HIGH", "MEDIUM", "LOW")
+
+    def test_the_uma_ceilings_and_context_default(self):
+        assert sp.KV_BUDGET_BLANKET_MAX == 0.85
+        assert sp.KV_BUDGET_PHYSICAL_MAX == 0.95
+        assert sp.CONTEXT_CAP_MODEL_DEFAULT == "model_default"
+        assert sp.TRT_DUAL_IDENTITY_FIELDS == ("container_release", "trtllm_version")
+
+
+class TestStoredHashesStillReproduce:
+    """The hashes were committed before the move; the reproducers run the moved validators."""
+
+    GEMMA = "65a64781d0d811750c8ec692a2cd61c0e2da69dbde47eac60751e44b0b77692d"
+    NEMOTRON = "50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a"
+
+    @staticmethod
+    def stored(name):
+        return json.loads((SNAPSHOT_DIR / name).read_text(encoding="utf-8"))
+
+    def test_the_gemma_recipe_reproduces_its_stored_hash(self):
+        assert subjects.startup_profile_hash(gemma_vendor_launch_descriptor()) == self.GEMMA
+        assert self.stored("p3c-gemma-vendor.json")["startup_profile_hash"] == self.GEMMA
+
+    def test_the_nemotron_recipe_reproduces_its_stored_hash(self):
+        assert subjects.startup_profile_hash(nemotron_vendor_launch_descriptor()) == self.NEMOTRON
+        assert self.stored("p5-nemotron-vendor.json")["startup_profile_hash"] == self.NEMOTRON
+
+    @pytest.mark.parametrize(
+        "name",
+        ["p3c-gemma-vendor.json", "p5-nemotron-vendor.json", "h1-qwen332b-trtllm-toolparser-qwen3.json"],
+    )
+    def test_a_stored_artifact_identity_is_already_canonical(self, name):
+        stored = self.stored(name)["subject_descriptor"]["artifact_identity"]
+        assert sp.canonical_artifact_identity(stored) == stored
+
+
+class TestAcceptanceAndRefusalAreUnchanged:
+    """One accepting and one refusing case per moved validator, on the pinned message."""
+
+    def test_device_id_accepts_the_campaign_device(self):
+        assert sp.validate_device_id("spark-509a") == "spark-509a"
+
+    def test_device_id_refuses_a_dotted_quad(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="never an IP address"):
+            sp.validate_device_id("192.168.50.151")
+
+    def test_device_id_refuses_a_shell_active_character(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="disallowed characters"):
+            sp.validate_device_id("spark;rm")
+
+    def test_environment_names_accept_a_sorted_name_list(self):
+        assert sp.validate_environment_names(["HF_HUB_OFFLINE", "HF_TOKEN"]) == [
+            "HF_HUB_OFFLINE",
+            "HF_TOKEN",
+        ]
+
+    def test_environment_names_refuse_a_value_bearing_entry(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="value-bearing"):
+            sp.validate_environment_names(["HF_TOKEN=secret"])
+
+    def test_environment_names_refuse_an_unsorted_list(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="must be sorted"):
+            sp.validate_environment_names(["HF_TOKEN", "HF_HUB_OFFLINE"])
+
+    def test_context_cap_accepts_the_explicit_default_and_a_positive_int(self):
+        assert sp.validate_context_cap("model_default") == "model_default"
+        assert sp.validate_context_cap(262144) == 262144
+
+    def test_context_cap_refuses_a_bool_that_equals_one(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="context_cap"):
+            sp.validate_context_cap(True)
+
+    def test_artifact_identity_round_trips_and_lowercases_the_scheme(self):
+        assert sp.canonical_artifact_identity("HF:nvidia/Model@abc123") == "hf:nvidia/Model@abc123"
+
+    def test_artifact_identity_refuses_a_second_separator(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="exactly one ':'"):
+            sp.canonical_artifact_identity("hf:local:nvidia/Model@abc123")
+
+    def test_artifact_identity_refuses_a_traversal(self):
+        with pytest.raises(sp.PrimitiveValidationError, match="must not contain '\\.\\.'"):
+            sp.canonical_artifact_identity("hf:../etc@abc123")
