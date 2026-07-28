@@ -19,34 +19,15 @@ from Gepetto.E3.llmac.driver import (
 from Gepetto.E3.llmac.evidence import read_manifest
 from Gepetto.E3.llmac.evidence import ensure_layout
 
+from .fc_probe_test_support import (
+    FIXTURES,
+    MARLIN,
+    FakeProbeResult,
+    device_state_file,
+    fc_snapshot,
+)
 from .identity_fakes import IdentityAwareClient, served_name
 from .snapshot_builders import MARLIN_REVISION, build_snapshot, rederive
-
-FIXTURES = Path(__file__).parent / "fixtures" / "prp_init_logs"
-MARLIN = FIXTURES / "vllm-26.06-marlin.log"
-
-
-# --- scripted probe results -------------------------------------------------
-
-
-class FakeProbeResult:
-    def __init__(self, content="", reasoning="", tool_calls=(), finish_reason="stop", status=200):
-        self.content = content
-        self.reasoning = reasoning
-        self.tool_calls = tuple(tool_calls)
-        self.finish_reason = finish_reason
-        self.status = status
-        self.latency_s = 0.4
-        self.ttft_s = None
-        self.body = ""
-        self.error = ""
-        self.carried_by = _carried(content, reasoning)
-
-
-def _carried(content, reasoning):
-    c, r = bool((content or "").strip()), bool((reasoning or "").strip())
-    return "both" if c and r else "content" if c else "reasoning" if r else "neither"
-
 
 class ScriptedClient(IdentityAwareClient):
     """Identity phase answered from the fake; one scripted result per functional probe."""
@@ -57,34 +38,6 @@ class ScriptedClient(IdentityAwareClient):
             served_model_name=served_model_name or served_name(fc_snapshot()),
             **kwargs,
         )
-
-
-def device_state_file(tmp_path):
-    path = tmp_path / "device-state.json"
-    path.write_text(
-        json.dumps(
-            {
-                "device_id": "spark-node",
-                "captured_at": "2026-07-20T09:00:00Z",
-                "capture_command": "nvidia-smi",
-                "readings": {"gpu_temp_c": 41},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return str(path)
-
-
-def fc_snapshot(**extra):
-    candidate = copy.deepcopy(build_snapshot())
-    candidate["subject_descriptor"].update(
-        {"expected_backend": "MARLIN", "expected_parser": "qwen3_coder", "model_revision": MARLIN_REVISION}
-    )
-    candidate["sampling_regime_defaults"] = {"temperature": 0.0, "probe_version": "PROBE-2-v2"}
-    candidate["readiness_url"] = "http://127.0.0.1:8001/health_generate"
-    candidate["probe_url"] = "http://127.0.0.1:8001/v1/chat/completions"
-    candidate.update(extra)
-    return rederive(candidate)
 
 
 def run_fc(tmp_path, results):

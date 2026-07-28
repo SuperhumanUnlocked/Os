@@ -36,7 +36,7 @@ from Gepetto.E3.llmac.contracts import targets
 from .profile_v1_test_support import NEMOTRON_PLUGIN, PLUGIN_TARGET, plugin_config, technical_config
 from . import mechanism_catalog_test_support as mc
 from .resolved_launch_v1_test_support import plugin_launch, resolved_launch
-from .test_prp_snapshots import (
+from .prp_reproducers import (
     nemotron_vendor_environment_values,
     nemotron_vendor_launch_descriptor,
 )

@@ -52,7 +52,7 @@ from .resolved_launch_v1_test_support import (
     resolved_binding,
 )
 from .corpus_v2_test_support import applicability, source_record
-from .test_prp_snapshots import (
+from .prp_reproducers import (
     gemma_vendor_launch_descriptor,
     nemotron_vendor_environment_values,
     nemotron_vendor_launch_descriptor,

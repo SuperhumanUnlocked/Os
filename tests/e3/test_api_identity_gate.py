@@ -24,7 +24,7 @@ from Gepetto.E3.llmac.validity import (
 )
 
 from .identity_fakes import IdentityAwareClient, StubResult, served_name
-from .test_fc_probe import MARLIN, FakeProbeResult, device_state_file, fc_snapshot
+from .fc_probe_test_support import MARLIN, FakeProbeResult, device_state_file, fc_snapshot
 
 EXPECTED = "gate-qwen3-32b-nvfp4-vllm-2d2e214539bd"
 

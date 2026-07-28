@@ -33,7 +33,7 @@ from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 
 from . import mechanism_catalog_test_support as mc
-from .test_prp_snapshots import (
+from .prp_reproducers import (
     gemma_vendor_launch_descriptor,
     nemotron_vendor_environment_values,
     nemotron_vendor_launch_descriptor,

@@ -1,0 +1,239 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Test Gate Mapping"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.LlmacContracts.GateMapping"
+# FilePath: "tests/e3/gates.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-28"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The single file-to-gate mapping for the E3 test estate and the path resolver both the
+#   executor and the elevated operator command derive from. Imports no collected test
+#   module and is not collected itself; runnable as a script for the command surface.
+# Version: "0.1.0"
+# DocID: "9e2c4a7b1f60d3852ba9e0c4f71d2b6a8503fc9e1d4a7b208c6e35f0a9d1b473"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""One mapping, no second list. Every collected `tests/e3/test_*.py` resolves to exactly
+one gate; anything unmapped is a hard error, so a new test file cannot enter collection
+unnoticed. Discovery is by filesystem glob — nothing here imports a test module.
+"""
+
+from __future__ import annotations
+
+import argparse
+import pathlib
+import sys
+
+GATE_CORE = "CORE"
+GATE_RUNTIME = "RUNTIME"
+GATE_CONTRACT = "CONTRACT"
+GATE_WORKFLOW = "WORKFLOW"
+GATE_LEGACY = "LEGACY"
+GATE_STAGE_CLOSE = "STAGE_CLOSE"
+
+# Declaration order is the execution order: cheapest and most load-bearing first, the
+# stage-close reconciliation last.
+GATE_ORDER = (
+    GATE_CORE,
+    GATE_RUNTIME,
+    GATE_CONTRACT,
+    GATE_WORKFLOW,
+    GATE_LEGACY,
+    GATE_STAGE_CLOSE,
+)
+
+AMBIGUOUS_MARKER = "AMBIGUOUS_PENDING_R5"
+
+TEST_DIR = pathlib.Path(__file__).resolve().parent
+REPO_ROOT = TEST_DIR.parents[1]
+TEST_ROOT = "tests/e3"
+PRODUCTION_ROOT = "Gepetto/E3/llmac"
+
+# The mapping. One entry per collected test file, file-based and never per test case.
+MAPPING = {
+    # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
+    "test_cli.py": GATE_CORE,
+    "test_driver.py": GATE_CORE,
+    "test_evidence.py": GATE_CORE,
+    "test_fc_probe.py": GATE_CORE,
+    "test_manifest.py": GATE_CORE,
+    "test_validity.py": GATE_CORE,
+    # -- RUNTIME: runtime parsers, endpoint/client behaviour, runtime boundaries -------
+    "test_adapters.py": GATE_RUNTIME,
+    "test_client.py": GATE_RUNTIME,
+    "test_full_log_ingest.py": GATE_RUNTIME,
+    "test_parsers.py": GATE_RUNTIME,
+    # -- CONTRACT: Profile, Resolved Launch, identity, Evidence, immutable schemas -----
+    "test_applicability_contract.py": GATE_CONTRACT,
+    "test_artifact_binding_v1_contract.py": GATE_CONTRACT,
+    "test_effective_view_contract.py": GATE_CONTRACT,
+    "test_evidence_v2_contract.py": GATE_CONTRACT,
+    "test_evidence_v2_source_contract.py": GATE_CONTRACT,
+    "test_identity.py": GATE_CONTRACT,
+    "test_manifest_v2_contract.py": GATE_CONTRACT,
+    "test_mechanism_catalog_contract.py": GATE_CONTRACT,
+    "test_nemotron_recipe_input_inventory.py": GATE_CONTRACT,
+    "test_parser_config_v1_contract.py": GATE_CONTRACT,
+    "test_profile_v1_contract.py": GATE_CONTRACT,
+    "test_profile_v1_expectations_contract.py": GATE_CONTRACT,
+    "test_profile_v1_memory_ec_contract.py": GATE_CONTRACT,
+    "test_readiness_policy_v1_contract.py": GATE_CONTRACT,
+    "test_resolved_launch_v1_contract.py": GATE_CONTRACT,
+    "test_target_contract.py": GATE_CONTRACT,
+    # -- WORKFLOW: campaign cell, hypothesis, attempt, handoff, harvest workflow -------
+    "test_campaign_cell_content_v1_contract.py": GATE_WORKFLOW,
+    "test_campaign_cell_v1_contract.py": GATE_WORKFLOW,
+    "test_campaign_preparation_v1_contract.py": GATE_WORKFLOW,
+    "test_harvest_preparation_v1_contract.py": GATE_WORKFLOW,
+    "test_harvest_step_v1_contract.py": GATE_WORKFLOW,
+    "test_hypothesis_attempt_v1_contract.py": GATE_WORKFLOW,
+    "test_hypothesis_history_v1_contract.py": GATE_WORKFLOW,
+    "test_hypothesis_v1_contract.py": GATE_WORKFLOW,
+    "test_issue_sweep_v1_contract.py": GATE_WORKFLOW,
+    "test_window_handoff_v1_contract.py": GATE_WORKFLOW,
+    # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
+    "test_api_identity.py": GATE_LEGACY,
+    "test_api_identity_gate.py": GATE_LEGACY,
+    "test_artifact_identity_axis.py": GATE_LEGACY,
+    "test_bridge_cli_contract.py": GATE_LEGACY,
+    "test_bridge_contract.py": GATE_LEGACY,
+    "test_harvest.py": GATE_LEGACY,
+    "test_identity_migration.py": GATE_LEGACY,
+    "test_llmac_run_ps1.py": GATE_LEGACY,
+    "test_prp_snapshots.py": GATE_LEGACY,
+    "test_reclassification.py": GATE_LEGACY,
+    "test_subjects.py": GATE_LEGACY,
+    # -- STAGE_CLOSE: cross-estate integrity and full-collection reconciliation --------
+    "test_gate_mapping.py": GATE_STAGE_CLOSE,
+}
+
+# Defaulted to CORE because the rule says so, not because the answer is known. R5 decides.
+# test_cli drives the whole legacy stack through the assessment entry point; test_manifest
+# covers a run manifest that both the driver and the manual PRP lifecycle write.
+AMBIGUOUS = frozenset({"test_cli.py", "test_manifest.py"})
+
+
+class GateMappingError(ValueError):
+    pass
+
+
+def collected_files():
+    """What pytest would collect here, by filesystem glob. Nothing is imported."""
+    return tuple(sorted(p.name for p in TEST_DIR.glob("test_*.py")))
+
+
+def validate():
+    """Unknown, missing, duplicate or stale entries are all hard errors."""
+    unknown_gate = sorted(n for n, g in MAPPING.items() if g not in GATE_ORDER)
+    if unknown_gate:
+        raise GateMappingError(f"mapping assigns an unknown gate to: {', '.join(unknown_gate)}")
+
+    on_disk = set(collected_files())
+    mapped = set(MAPPING)
+    unmapped = sorted(on_disk - mapped)
+    if unmapped:
+        raise GateMappingError(
+            f"collected test file(s) missing from the mapping: {', '.join(unmapped)}; "
+            f"assign a gate in {TEST_ROOT}/gates.py"
+        )
+    stale = sorted(mapped - on_disk)
+    if stale:
+        raise GateMappingError(f"mapping names file(s) that no longer exist: {', '.join(stale)}")
+
+    orphan_marks = sorted(AMBIGUOUS - mapped)
+    if orphan_marks:
+        raise GateMappingError(f"{AMBIGUOUS_MARKER} names unmapped file(s): {', '.join(orphan_marks)}")
+    return True
+
+
+def gate_of(name):
+    gate = MAPPING.get(name)
+    if gate is None:
+        raise GateMappingError(f"{name} has no gate; the mapping is the only source of truth")
+    return gate
+
+
+def files(*gates):
+    """Repo-relative posix paths, sorted within a gate and gates in declaration order."""
+    validate()
+    wanted = list(gates) or list(GATE_ORDER)
+    unknown = [g for g in wanted if g not in GATE_ORDER]
+    if unknown:
+        raise GateMappingError(f"unknown gate(s): {', '.join(unknown)}; gates are {GATE_ORDER}")
+    seen, ordered = set(), []
+    for gate in GATE_ORDER:
+        if gate not in wanted or gate in seen:
+            continue
+        seen.add(gate)
+        ordered.extend(f"{TEST_ROOT}/{name}" for name in sorted(MAPPING) if MAPPING[name] == gate)
+    return tuple(ordered)
+
+
+def ambiguous():
+    """Enumerable, with the gate each file currently defaults to."""
+    return tuple((name, MAPPING[name]) for name in sorted(AMBIGUOUS))
+
+
+def _normalize(path):
+    return str(path).replace("\\", "/").lstrip("./")
+
+
+def gates_for_changed(paths):
+    """Fail closed: an LLMAC path the mapping cannot resolve selects every gate."""
+    validate()
+    selected = set()
+    for raw in paths:
+        path = _normalize(raw)
+        if path.startswith(f"{TEST_ROOT}/"):
+            name = path[len(TEST_ROOT) + 1:]
+            if name in MAPPING:
+                selected.add(MAPPING[name])
+                continue
+            return GATE_ORDER  # support module, fixture or unmapped test: cannot narrow
+        if path.startswith(f"{PRODUCTION_ROOT}/"):
+            return GATE_ORDER  # production change: no file-level narrowing exists yet
+    return tuple(g for g in GATE_ORDER if g in selected)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Resolve E3 test gates to pytest paths.")
+    parser.add_argument("--gate", action="append", default=[], metavar="NAME")
+    parser.add_argument("--all", action="store_true")
+    parser.add_argument("--changed", action="append", default=[], metavar="PATH")
+    parser.add_argument("--list-gates", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.check:
+            validate()
+            print("mapping ok:", len(MAPPING), "files across", len(GATE_ORDER), "gates")
+            return 0
+        if args.list_gates:
+            for gate in GATE_ORDER:
+                count = sum(1 for g in MAPPING.values() if g == gate)
+                print(f"{gate}\t{count}")
+            return 0
+        if args.changed:
+            chosen = gates_for_changed(args.changed)
+            print(" ".join(chosen))
+            return 0
+        chosen = () if args.all else tuple(args.gate)
+        for path in files(*chosen):
+            print(path)
+        return 0
+    except GateMappingError as exc:
+        print(f"gate mapping error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -341,6 +341,25 @@ cd D:\Lab
 uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=D:\Temp\pytest-gepetto
 ```
 
+### Golden Path: LLMAC Gates (BL-052 W5 R2)
+
+Selection comes only from `tests/e3/gates.py`; `tools/e3-gates.ps1` holds no list of its own.
+
+```powershell
+cd D:\Lab
+.\tools\e3-gates.ps1 -Gate CONTRACT                          # one gate
+.\tools\e3-gates.ps1 -Gate CONTRACT,WORKFLOW                 # several
+.\tools\e3-gates.ps1 -Changed <path> [-Changed <path>]       # affected gates, fails closed
+.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-exec      # executor, all six
+uv run --locked python tests\e3\gates.py --check             # mapping integrity only
+```
+
+Executor basetemp is `D:\Temp\pytest-scoped` (default) or `D:\Temp\pytest-exec`. **Elevated operator only**, at W5 close / WP merge / tag, followed by the global T3 above:
+
+```powershell
+.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-gepetto
+```
+
 LLMAC inner-loop and grouped commit commands are generated from the single R2 file-to-gate mapping. Until R2 lands those commands, do not invent ad-hoc group lists; each R2 Work Order names its temporary T0/T1 scope explicitly.
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
