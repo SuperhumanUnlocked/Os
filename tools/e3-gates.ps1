@@ -62,7 +62,7 @@ function Invoke-Mapping {
 # Resolve the gate selection, then the paths — both from the one mapping.
 if ($Changed.Count -gt 0) {
     $args = @(); foreach ($c in $Changed) { $args += @('--changed', $c) }
-    $names = (Invoke-Mapping $args) -split '\s+' | Where-Object { $_ }
+    $names = @((Invoke-Mapping $args) -split '\s+' | Where-Object { $_ })
     if (-not $names) { Write-Host 'no LLMAC gate affected by the changed files'; exit 0 }
     Write-Host "affected gates: $($names -join ', ')"
     $sel = @(); foreach ($n in $names) { $sel += @('--gate', $n) }
@@ -74,7 +74,9 @@ else {
     $sel = @(); foreach ($g in $Gate) { $sel += @('--gate', $g) }
 }
 
-$paths = Invoke-Mapping $sel
+# Re-wrapped: PowerShell unrolls a one-element array on return, and splatting the
+# resulting string passes it one character at a time.
+$paths = @(Invoke-Mapping $sel)
 if (-not $paths) { Write-Host 'no test paths selected'; exit 0 }
 
 # The basetemp is a privilege boundary: pytest-gepetto is the elevated operator's alone.

@@ -35,6 +35,7 @@ import pytest
 from . import gates
 
 TEST_DIR = pathlib.Path(gates.TEST_DIR)
+PACKAGE = "tests.e3"
 
 
 class TestTheGateVocabulary:
@@ -71,8 +72,8 @@ class TestEveryCollectedFileIsMappedOnce:
     def test_every_collected_file_has_exactly_one_gate(self, name):
         assert gates.gate_of(name) in gates.GATE_ORDER
 
-    def test_a_mapping_is_a_dict_so_one_file_cannot_hold_two_gates(self):
-        assert len(gates.MAPPING) == len(set(gates.MAPPING))
+    # Uniqueness is proven at declaration time, not on the built dict — see
+    # TestDuplicateDeclarationsAreRejected; a dict cannot show a duplicate key.
 
     def test_the_union_of_the_gates_is_the_whole_estate(self):
         union = [p.rsplit("/", 1)[1] for p in gates.files()]
@@ -209,26 +210,95 @@ class TestAffectedGateSelection:
         ]) == gates.GATE_ORDER
 
 
+def collected_imports(source, filename="<synthetic>"):
+    """Every collected `test_*` module a source file imports, in any ordinary static form.
+
+    Covers the six spellings that reach a sibling module: relative `from .test_x import`,
+    relative `from . import test_x`, absolute `from tests.e3.test_x import`, absolute
+    `from tests.e3 import test_x`, and plain/aliased `import tests.e3.test_x`.
+    """
+    tree = ast.parse(source, filename=str(filename))
+    found = set()
+
+    def note(name):
+        if name and name.split(".")[0].startswith("test_"):
+            found.add(name.split(".")[0])
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[:2] == ["tests", "e3"] and len(parts) > 2:
+                    note(parts[2])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:                                  # relative: base is tests/e3
+                if node.module:
+                    note(node.module)                       # from .test_x import value
+                else:
+                    for alias in node.names:                # from . import test_x
+                        note(alias.name)
+            elif node.module == PACKAGE:
+                for alias in node.names:                    # from tests.e3 import test_x
+                    note(alias.name)
+            elif node.module and node.module.startswith(PACKAGE + "."):
+                note(node.module[len(PACKAGE) + 1:])        # from tests.e3.test_x import v
+    return found
+
+
+class TestTheImportGuardSeesEveryForm:
+    """Synthetic sources, so each spelling is proven caught rather than assumed."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from .test_x import value",
+            "from . import test_x",
+            "from tests.e3.test_x import value",
+            "from tests.e3 import test_x",
+            "import tests.e3.test_x",
+            "import tests.e3.test_x as alias",
+        ],
+        ids=["rel_from_module", "rel_from_package", "abs_from_module", "abs_from_package",
+             "abs_import", "abs_import_as"],
+    )
+    def test_every_import_form_is_detected(self, source):
+        assert collected_imports(source) == {"test_x"}
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from .profile_v1_test_support import profile",
+            "from . import gates",
+            "from tests.e3.gates import MAPPING",
+            "from tests.e3 import prp_reproducers",
+            "import tests.e3.gates",
+            "from Gepetto.E3.llmac.contracts import profile_v1",
+            "import json",
+            "from pathlib import Path",
+        ],
+    )
+    def test_a_support_or_production_import_is_not_an_offender(self, source):
+        assert collected_imports(source) == set()
+
+    def test_several_offenders_are_all_reported(self):
+        source = "from .test_a import x\nimport tests.e3.test_b\nfrom tests.e3 import test_c"
+        assert collected_imports(source) == {"test_a", "test_b", "test_c"}
+
+    def test_a_deeper_relative_level_still_resolves(self):
+        assert collected_imports("from ..e3.test_x import value") == set()
+        assert collected_imports("from .test_x.sub import value") == {"test_x"}
+
+
 class TestNoCollectedModuleImportsAnother:
     """The correction R2 was asked to make, kept enforced rather than done once."""
 
     @staticmethod
-    def _relative_imports(path):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        found = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.level and node.module:
-                found.add(node.module.split(".")[0])
-            elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
-                if node.module.startswith("tests.e3."):
-                    found.add(node.module.split(".")[2])
-        return found
+    def _offenders(path):
+        return sorted(collected_imports(path.read_text(encoding="utf-8"), path))
 
     @pytest.mark.parametrize("name", gates.collected_files())
     def test_a_collected_module_imports_no_collected_module(self, name):
-        offenders = sorted(
-            m for m in self._relative_imports(TEST_DIR / name) if m.startswith("test_")
-        )
+        offenders = self._offenders(TEST_DIR / name)
         assert not offenders, f"{name} imports collected module(s): {', '.join(offenders)}"
 
     @pytest.mark.parametrize(
@@ -236,13 +306,15 @@ class TestNoCollectedModuleImportsAnother:
         sorted(p.name for p in TEST_DIR.glob("*.py") if not p.name.startswith("test_")),
     )
     def test_a_support_module_imports_no_collected_module(self, name):
-        offenders = sorted(
-            m for m in self._relative_imports(TEST_DIR / name) if m.startswith("test_")
-        )
+        offenders = self._offenders(TEST_DIR / name)
         assert not offenders, f"{name} imports collected module(s): {', '.join(offenders)}"
 
     def test_the_mapping_module_imports_nothing_from_the_package(self):
-        assert self._relative_imports(TEST_DIR / "gates.py") == set()
+        source = (TEST_DIR / "gates.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        relative = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level]
+        assert relative == []
+        assert collected_imports(source) == set()
 
 
 class TestTheCommandSurfaceUsesThisMapping:
@@ -270,3 +342,71 @@ class TestTheCommandSurfaceUsesThisMapping:
         text = self.RUNNER.read_text(encoding="utf-8")
         for gate in gates.GATE_ORDER:
             assert f"'{gate}'" in text
+
+
+class TestDuplicateDeclarationsAreRejected:
+    """A dict cannot show a duplicate key after construction, so the check runs before it."""
+
+    def test_the_live_declarations_build(self):
+        assert gates.build_mapping(gates._DECLARATIONS) == gates.MAPPING
+
+    def test_one_file_declared_twice_with_one_gate_fails(self):
+        pairs = (("test_a.py", "CORE"), ("test_a.py", "CORE"))
+        with pytest.raises(gates.GateMappingError, match="declared twice"):
+            gates.build_mapping(pairs)
+
+    def test_one_file_declared_twice_with_different_gates_fails(self):
+        pairs = (("test_a.py", "CORE"), ("test_b.py", "LEGACY"), ("test_a.py", "CONTRACT"))
+        with pytest.raises(gates.GateMappingError) as exc:
+            gates.build_mapping(pairs)
+        assert "test_a.py" in str(exc.value)
+        assert "CORE" in str(exc.value) and "CONTRACT" in str(exc.value)
+
+    def test_the_declarations_are_ordered_pairs_not_a_dict(self):
+        assert isinstance(gates._DECLARATIONS, tuple)
+        assert all(isinstance(entry, tuple) and len(entry) == 2 for entry in gates._DECLARATIONS)
+
+    def test_the_declaration_count_equals_the_mapping_size(self):
+        assert len(gates._DECLARATIONS) == len(gates.MAPPING)
+
+    def test_declaration_order_is_the_mapping_order(self):
+        assert [name for name, _ in gates._DECLARATIONS] == list(gates.MAPPING)
+
+
+class TestGateInfrastructureChanges:
+    @pytest.mark.parametrize("path", gates.GATE_INFRASTRUCTURE)
+    def test_an_infrastructure_change_selects_stage_close(self, path):
+        assert gates.gates_for_changed([path]) == ("STAGE_CLOSE",)
+
+    def test_the_two_infrastructure_paths_are_the_mapping_and_the_runner(self):
+        assert gates.GATE_INFRASTRUCTURE == ("tests/e3/gates.py", "tools/e3-gates.ps1")
+
+    def test_windows_separators_resolve_the_same(self):
+        assert gates.gates_for_changed([r"tests\e3\gates.py"]) == ("STAGE_CLOSE",)
+        assert gates.gates_for_changed([r"tools\e3-gates.ps1"]) == ("STAGE_CLOSE",)
+
+    def test_infrastructure_combines_with_a_mapped_file(self):
+        chosen = gates.gates_for_changed(["tests/e3/gates.py", "tests/e3/test_validity.py"])
+        assert chosen == ("CORE", "STAGE_CLOSE")
+
+    def test_the_mapping_module_is_not_a_collected_test_file(self):
+        assert "gates.py" not in gates.collected_files()
+        assert "gates.py" not in gates.MAPPING
+
+    def test_another_support_module_still_fails_closed(self):
+        assert gates.gates_for_changed(
+            ["tests/e3/prp_reproducers.py"]
+        ) == gates.GATE_ORDER
+
+    def test_a_fixture_still_fails_closed(self):
+        assert gates.gates_for_changed(
+            ["tests/e3/fixtures/prp_init_logs/vllm-26.06-marlin.log"]
+        ) == gates.GATE_ORDER
+
+    def test_a_production_change_still_fails_closed(self):
+        assert gates.gates_for_changed(
+            ["Gepetto/E3/llmac/identity.py"]
+        ) == gates.GATE_ORDER
+
+    def test_another_tools_script_is_not_llmac_infrastructure(self):
+        assert gates.gates_for_changed(["tools/llmac-run.ps1"]) == ()

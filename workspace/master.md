@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.4.7
+**Version:** v2.4.8
 **Date:** 2026-07-28
 **Maintainer:** Mirko Kubin
 
@@ -18,8 +18,7 @@
 - If it's not actionable → delete it
 - Section 6 is volatile (rewritten per phase). Sections 0–5 are stable.
 
-**Temporal Scope:**
-This document is a bootstrap artifact for manual + LLM-assisted operation. It will be superseded by automated system memory (Epoptis, CORDIS, Agent curation). Optimization target = immediate usefulness, not longevity.
+**Temporal Scope:** bootstrap artifact for manual + LLM-assisted operation; superseded later by Epoptis, CORDIS, and agent curation.
 
 ---
 
@@ -89,7 +88,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 T3 remains the integration oracle. Until BL-118 automates selection, the Architecture Lead declares T1/T2 explicitly in each Work Order; selection must fail closed to T3.
 
-**BL-052 W5 revision gate policy:** R2 creates one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `WORKFLOW`, `LEGACY`, and `STAGE_CLOSE`. Executor affected-gate selection is derived only from that mapping; ambiguous files default to `CORE` until R5 resolves them. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs only at W5 close, WP merge, and tag. The elevated operator gate at those boundaries runs all six LLMAC groups plus the global T3 Golden Path on operator-owned `D:\Temp\pytest-gepetto`. R2 must publish the exact commands before later R-code APs begin; no parallel handwritten selection list is allowed.
+**BL-052 W5 revision gate policy:** R2 creates one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `WORKFLOW`, `LEGACY`, and `STAGE_CLOSE`. Executor affected-gate selection is derived only from that mapping; ambiguous files default to `CORE` until R5 resolves them. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs when the mapping or its runner changes, and at W5 close. **Elevated, non-duplicating:** at **W5 close** run all six LLMAC groups on `D:\Temp\pytest-gepetto`; at **WP merge and tag** run the global T3 Golden Path only, which already collects `tests\e3`. Commands: §3 "Golden Path: LLMAC Gates". No parallel handwritten selection list is allowed.
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -180,8 +179,8 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`); its PRPs, launch procedures, and window mechanics are historical replay inputs only. **Current step = W5 PAUSED-FOR-ARCHITECTURE-REVISION:** `workspace/BL-052_W5_Concept.md` v1.9. AP-0–AP-4 and AP-5a–AP-5c are complete; latest commit `1210c815`. G3-Spark remains OPEN because structural fixtures do not by themselves prove executable capability. R1 IST is complete: 48 production modules, 47 E3 test files, 5,667 collected cases; 4,048 belong to the W5 contract stack; runtime-launch adapters are absent and the neutral Assessment Core is partial. **Next = R2 Gate Partitioning** → R3 non-binding working hypothesis → R4 real VALID vLLM/TRT S1-bundle consumer slice with D21 evaluator → R5 evidence-based simplification → G3 review → AP-F → AP-7. No new LLM starts before W8.
-**Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → W5 R1 DONE → **R2–R5** → G3-Spark → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A suite freeze + Visit-A implementation → W8 vLLM Visit A → S3-B survivor-suite implementation → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). W5 remains **PAUSED-FOR-ARCHITECTURE-REVISION**; G3-Spark is OPEN. R1 IST and R2 Gate Partitioning are complete; R2 baseline commits: `fc30f767` (integrated docs) and `a1b67487` (gate partition). Current collection = 48 files / 5,903 cases; CORE 268, RUNTIME 277, CONTRACT 2,866, WORKFLOW 1,124, LEGACY 1,132, STAGE_CLOSE 236. **Next = R3 non-binding Architecture Working Hypothesis** → R4 real VALID vLLM/TRT S1-bundle consumer slice with D21 evaluator → R5 evidence-based simplification → G3 review → AP-F → AP-7. No new LLM starts before W8.
+**Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → R1 DONE → R2 DONE → **R3–R5** → G3-Spark → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A → W8 vLLM Visit A → S3-B → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed** (operator ruling 2026-07-19).
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
 ### Last Completed (3)
@@ -343,24 +342,18 @@ uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepe
 
 ### Golden Path: LLMAC Gates (BL-052 W5 R2)
 
-Selection comes only from `tests/e3/gates.py`; `tools/e3-gates.ps1` holds no list of its own.
+Single owner: `tests/e3/gates.py`; runner: `tools/e3-gates.ps1`.
 
 ```powershell
 cd D:\Lab
-.\tools\e3-gates.ps1 -Gate CONTRACT                          # one gate
-.\tools\e3-gates.ps1 -Gate CONTRACT,WORKFLOW                 # several
-.\tools\e3-gates.ps1 -Changed <path> [-Changed <path>]       # affected gates, fails closed
-.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-exec      # executor, all six
-uv run --locked python tests\e3\gates.py --check             # mapping integrity only
+.\tools\e3-gates.ps1 -Gate CONTRACT
+.\tools\e3-gates.ps1 -Gate CONTRACT,WORKFLOW
+.\tools\e3-gates.ps1 -Changed path1,path2
+.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-exec
+uv run --locked python tests\e3\gates.py --check
 ```
 
-Executor basetemp is `D:\Temp\pytest-scoped` (default) or `D:\Temp\pytest-exec`. **Elevated operator only**, at W5 close / WP merge / tag, followed by the global T3 above:
-
-```powershell
-.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-gepetto
-```
-
-LLMAC inner-loop and grouped commit commands are generated from the single R2 file-to-gate mapping. Until R2 lands those commands, do not invent ad-hoc group lists; each R2 Work Order names its temporary T0/T1 scope explicitly.
+Executor basetemp: `pytest-scoped` or `pytest-exec`. W5 close: all six on `pytest-gepetto`; WP merge/tag: global T3 only.
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
 
@@ -497,11 +490,9 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ---
 
 ## 6. Others
-
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Latest E3 domain gate: **5644 passed + 23 skipped = 5667 collected (2026-07-28, BL-052 AP-5c-C1)**. Latest T3 Full Gate: **6118 passed + 21 skipped (2026-07-26, BL-052 AP-3d)** on `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3`. These are dated baselines, not required inner-loop breadth. T3 is the integration oracle; BL-052 grouped gates follow §2 after R2. Executors use `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`; elevated operator gates own `D:\Temp\pytest-gepetto` exclusively. `D:\Temp` must exist and privilege levels never share a basetemp. **Tests green != live system green** — machine-touching BLs still require live smoke.
-
+**Test Baseline:** Current E3 collection: **5,903 cases across 48 mapped files (2026-07-28, R2-C1)**; latest executed E3 domain gate remains **5,644 passed + 23 skipped (AP-5c-C1)**. Latest T3: **6,118 passed + 21 skipped (2026-07-26)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
 
 ### Backlog
 

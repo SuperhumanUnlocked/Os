@@ -58,72 +58,94 @@ REPO_ROOT = TEST_DIR.parents[1]
 TEST_ROOT = "tests/e3"
 PRODUCTION_ROOT = "Gepetto/E3/llmac"
 
-# The mapping. One entry per collected test file, file-based and never per test case.
-MAPPING = {
+# The partition machinery itself. A change here can move any gate's contents, so it
+# resolves to the reconciliation gate rather than fanning out to all six.
+GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
+
+# Declared as ordered pairs, not a literal dict: a dict swallows a duplicated filename
+# silently, and last-wins is exactly the failure a single source of truth must not have.
+_DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
-    "test_cli.py": GATE_CORE,
-    "test_driver.py": GATE_CORE,
-    "test_evidence.py": GATE_CORE,
-    "test_fc_probe.py": GATE_CORE,
-    "test_manifest.py": GATE_CORE,
-    "test_validity.py": GATE_CORE,
+    ("test_cli.py", GATE_CORE),
+    ("test_driver.py", GATE_CORE),
+    ("test_evidence.py", GATE_CORE),
+    ("test_fc_probe.py", GATE_CORE),
+    ("test_manifest.py", GATE_CORE),
+    ("test_validity.py", GATE_CORE),
     # -- RUNTIME: runtime parsers, endpoint/client behaviour, runtime boundaries -------
-    "test_adapters.py": GATE_RUNTIME,
-    "test_client.py": GATE_RUNTIME,
-    "test_full_log_ingest.py": GATE_RUNTIME,
-    "test_parsers.py": GATE_RUNTIME,
+    ("test_adapters.py", GATE_RUNTIME),
+    ("test_client.py", GATE_RUNTIME),
+    ("test_full_log_ingest.py", GATE_RUNTIME),
+    ("test_parsers.py", GATE_RUNTIME),
     # -- CONTRACT: Profile, Resolved Launch, identity, Evidence, immutable schemas -----
-    "test_applicability_contract.py": GATE_CONTRACT,
-    "test_artifact_binding_v1_contract.py": GATE_CONTRACT,
-    "test_effective_view_contract.py": GATE_CONTRACT,
-    "test_evidence_v2_contract.py": GATE_CONTRACT,
-    "test_evidence_v2_source_contract.py": GATE_CONTRACT,
-    "test_identity.py": GATE_CONTRACT,
-    "test_manifest_v2_contract.py": GATE_CONTRACT,
-    "test_mechanism_catalog_contract.py": GATE_CONTRACT,
-    "test_nemotron_recipe_input_inventory.py": GATE_CONTRACT,
-    "test_parser_config_v1_contract.py": GATE_CONTRACT,
-    "test_profile_v1_contract.py": GATE_CONTRACT,
-    "test_profile_v1_expectations_contract.py": GATE_CONTRACT,
-    "test_profile_v1_memory_ec_contract.py": GATE_CONTRACT,
-    "test_readiness_policy_v1_contract.py": GATE_CONTRACT,
-    "test_resolved_launch_v1_contract.py": GATE_CONTRACT,
-    "test_target_contract.py": GATE_CONTRACT,
+    ("test_applicability_contract.py", GATE_CONTRACT),
+    ("test_artifact_binding_v1_contract.py", GATE_CONTRACT),
+    ("test_effective_view_contract.py", GATE_CONTRACT),
+    ("test_evidence_v2_contract.py", GATE_CONTRACT),
+    ("test_evidence_v2_source_contract.py", GATE_CONTRACT),
+    ("test_identity.py", GATE_CONTRACT),
+    ("test_manifest_v2_contract.py", GATE_CONTRACT),
+    ("test_mechanism_catalog_contract.py", GATE_CONTRACT),
+    ("test_nemotron_recipe_input_inventory.py", GATE_CONTRACT),
+    ("test_parser_config_v1_contract.py", GATE_CONTRACT),
+    ("test_profile_v1_contract.py", GATE_CONTRACT),
+    ("test_profile_v1_expectations_contract.py", GATE_CONTRACT),
+    ("test_profile_v1_memory_ec_contract.py", GATE_CONTRACT),
+    ("test_readiness_policy_v1_contract.py", GATE_CONTRACT),
+    ("test_resolved_launch_v1_contract.py", GATE_CONTRACT),
+    ("test_target_contract.py", GATE_CONTRACT),
     # -- WORKFLOW: campaign cell, hypothesis, attempt, handoff, harvest workflow -------
-    "test_campaign_cell_content_v1_contract.py": GATE_WORKFLOW,
-    "test_campaign_cell_v1_contract.py": GATE_WORKFLOW,
-    "test_campaign_preparation_v1_contract.py": GATE_WORKFLOW,
-    "test_harvest_preparation_v1_contract.py": GATE_WORKFLOW,
-    "test_harvest_step_v1_contract.py": GATE_WORKFLOW,
-    "test_hypothesis_attempt_v1_contract.py": GATE_WORKFLOW,
-    "test_hypothesis_history_v1_contract.py": GATE_WORKFLOW,
-    "test_hypothesis_v1_contract.py": GATE_WORKFLOW,
-    "test_issue_sweep_v1_contract.py": GATE_WORKFLOW,
-    "test_window_handoff_v1_contract.py": GATE_WORKFLOW,
+    ("test_campaign_cell_content_v1_contract.py", GATE_WORKFLOW),
+    ("test_campaign_cell_v1_contract.py", GATE_WORKFLOW),
+    ("test_campaign_preparation_v1_contract.py", GATE_WORKFLOW),
+    ("test_harvest_preparation_v1_contract.py", GATE_WORKFLOW),
+    ("test_harvest_step_v1_contract.py", GATE_WORKFLOW),
+    ("test_hypothesis_attempt_v1_contract.py", GATE_WORKFLOW),
+    ("test_hypothesis_history_v1_contract.py", GATE_WORKFLOW),
+    ("test_hypothesis_v1_contract.py", GATE_WORKFLOW),
+    ("test_issue_sweep_v1_contract.py", GATE_WORKFLOW),
+    ("test_window_handoff_v1_contract.py", GATE_WORKFLOW),
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
-    "test_api_identity.py": GATE_LEGACY,
-    "test_api_identity_gate.py": GATE_LEGACY,
-    "test_artifact_identity_axis.py": GATE_LEGACY,
-    "test_bridge_cli_contract.py": GATE_LEGACY,
-    "test_bridge_contract.py": GATE_LEGACY,
-    "test_harvest.py": GATE_LEGACY,
-    "test_identity_migration.py": GATE_LEGACY,
-    "test_llmac_run_ps1.py": GATE_LEGACY,
-    "test_prp_snapshots.py": GATE_LEGACY,
-    "test_reclassification.py": GATE_LEGACY,
-    "test_subjects.py": GATE_LEGACY,
+    ("test_api_identity.py", GATE_LEGACY),
+    ("test_api_identity_gate.py", GATE_LEGACY),
+    ("test_artifact_identity_axis.py", GATE_LEGACY),
+    ("test_bridge_cli_contract.py", GATE_LEGACY),
+    ("test_bridge_contract.py", GATE_LEGACY),
+    ("test_harvest.py", GATE_LEGACY),
+    ("test_identity_migration.py", GATE_LEGACY),
+    ("test_llmac_run_ps1.py", GATE_LEGACY),
+    ("test_prp_snapshots.py", GATE_LEGACY),
+    ("test_reclassification.py", GATE_LEGACY),
+    ("test_subjects.py", GATE_LEGACY),
     # -- STAGE_CLOSE: cross-estate integrity and full-collection reconciliation --------
-    "test_gate_mapping.py": GATE_STAGE_CLOSE,
-}
+    ("test_gate_mapping.py", GATE_STAGE_CLOSE),
+)
+
+
+class GateMappingError(ValueError):
+    pass
+
+
+def build_mapping(declarations):
+    """One declaration per file, checked before the dict exists."""
+    mapping, seen = {}, {}
+    for name, gate in declarations:
+        if name in seen:
+            raise GateMappingError(
+                f"{name} is declared twice, as {seen[name]} and {gate}; "
+                f"each file carries exactly one gate"
+            )
+        seen[name] = gate
+        mapping[name] = gate
+    return mapping
+
+
+MAPPING = build_mapping(_DECLARATIONS)
 
 # Defaulted to CORE because the rule says so, not because the answer is known. R5 decides.
 # test_cli drives the whole legacy stack through the assessment entry point; test_manifest
 # covers a run manifest that both the driver and the manual PRP lifecycle write.
 AMBIGUOUS = frozenset({"test_cli.py", "test_manifest.py"})
-
-
-class GateMappingError(ValueError):
-    pass
 
 
 def collected_files():
@@ -193,6 +215,10 @@ def gates_for_changed(paths):
     selected = set()
     for raw in paths:
         path = _normalize(raw)
+        # Checked first: gates.py lives under the test root but is not a mapped test file.
+        if path in GATE_INFRASTRUCTURE:
+            selected.add(GATE_STAGE_CLOSE)
+            continue
         if path.startswith(f"{TEST_ROOT}/"):
             name = path[len(TEST_ROOT) + 1:]
             if name in MAPPING:
