@@ -1,7 +1,8 @@
 """Operator-facing gate commands (concept §3.8).
 
-Five one-shot commands. State lives in the evidence store, so resumability across
-separate invocations is the design, not a daemon.
+One-shot commands only. Run state lives in the evidence store, so resumability across
+separate invocations is the design, not a daemon; the read-only validation and assessment
+commands touch no store at all.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from Gepetto.E3.llmac import identity_migration
 from Gepetto.E3.llmac.adapters.file_audit_outbox import FileAuditOutbox
 from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
+from Gepetto.E3.llmac.adapters import vllm_replay_binding
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
@@ -38,7 +40,10 @@ NON_RECORD_FILES = ("manifest.json", "path-log-*.json")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="Gepetto.E3.llmac", description="S1 measurement gate")
+    parser = argparse.ArgumentParser(
+        prog="Gepetto.E3.llmac",
+        description="LLMAC assessment and evidence validation commands",
+    )
     subcommands = parser.add_subparsers(dest="command", required=True)
 
     prepare = subcommands.add_parser("prepare-prp", help="validate a snapshot and open a bundle")
@@ -73,6 +78,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         metavar="DIR",
         help="directory of a SEALED manifest this package declares a dependency on",
+    )
+
+    replay = subcommands.add_parser(
+        "assess-replay",
+        help="assess a current configuration against a historical VALID run (read-only)",
+    )
+    replay.add_argument("profile", help="path to the Profile Record v1 JSON")
+    replay.add_argument("resolved_launch", help="path to the Resolved Launch Descriptor v1 JSON")
+    replay.add_argument("bundle", help="path to the historical run bundle manifest JSON")
+    replay.add_argument("binding", help="path to the replay binding JSON")
+    replay.add_argument(
+        "--evidence-corpus",
+        metavar="EVIDENCE_JSON",
+        help="path to a JSON array of Evidence v2 records the Profile decisions cite",
     )
     return parser
 
@@ -115,6 +134,14 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return EXIT_FAILED
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+
+    if args.command == "assess-replay":
+        try:
+            return _assess_replay(args, out)
+        except (OSError, ValueError) as exc:
+            # A refused replay is a typed contract error, never a RESULT line.
+            print(f"FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
             return EXIT_FAILED
 
     try:
@@ -269,6 +296,60 @@ def _bridge_validate_records(path: Path, out) -> int:
         print(f"{validated['record_id']:<64} v{version} PASS  ({label})", file=out)
     print(f"{len(entries)} record(s), 0 invalid", file=out)
     return _result(out, "VALID", "-")
+
+
+def _load_json(path_text: str, label: str, expected: type):
+    """Every input is named by the operator; nothing is inferred from a path or a sibling."""
+    path = Path(path_text)
+    if not path.is_file():
+        raise FileNotFoundError(f"no such {label} file: {path}")
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{label} is not readable JSON ({path}): {exc}") from exc
+    if not isinstance(value, expected):
+        raise ValueError(
+            f"{label} must be a JSON {'array' if expected is list else 'object'} ({path}), "
+            f"got {type(value).__name__}"
+        )
+    return value
+
+
+def _assess_replay(args, out) -> int:
+    """Read-only: four named records in, one D21 outcome out. No root, no store, no runtime."""
+    profile = _load_json(args.profile, "profile", dict)
+    resolved_launch = _load_json(args.resolved_launch, "resolved launch", dict)
+    bundle = _load_json(args.bundle, "bundle manifest", dict)
+    binding = _load_json(args.binding, "replay binding", dict)
+    records = (
+        tuple(_load_json(args.evidence_corpus, "evidence corpus", list))
+        if args.evidence_corpus
+        else ()
+    )
+
+    assessed = vllm_replay_binding.assess_replay(
+        profile,
+        resolved_launch,
+        bundle,
+        binding,
+        records,
+    )
+    return _render_replay(assessed, out)
+
+
+def _render_replay(assessed: dict, out) -> int:
+    attribution = assessed["attribution"]
+    assessment = assessed["assessment"]
+    print(f"run_event_id   {assessed['run_event_id']}", file=out)
+    print(f"replay_scope   {attribution['replay_scope']}", file=out)
+    print(f"historical_equivalence     {attribution['historical_equivalence']}", file=out)
+    print(f"current_profile_assessment {attribution['current_profile_assessment']}", file=out)
+    print(f"d21_outcome    {assessment['outcome']}", file=out)
+    if assessment["failure_class"]:
+        print(f"failure_class  {assessment['failure_class']}", file=out)
+    if assessment["indeterminate_reason"]:
+        print(f"indeterminate_reason       {assessment['indeterminate_reason']}", file=out)
+    return _result(out, assessment["outcome"], assessed["run_event_id"])
 
 
 def _prepare(args, driver_factory, root, out) -> int:

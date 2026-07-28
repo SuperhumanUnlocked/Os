@@ -986,7 +986,7 @@ class TestTheCanonicalExpectationIsLocked:
             "probe_version": "PROBE-9-v9",
             "rationale": "R4",
         }
-        with pytest.raises((KeyError, vb.ReplayBindingError, StopIteration)):
+        with pytest.raises(vb.ReplayBindingError, match="PROBE-9-v9"):
             vb.assess_replay(
                 entry["profile"], entry["resolved_launch"], bundle(VLLM_PASS), claim,
                 evidence_records=entry["evidence_records"],

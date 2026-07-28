@@ -34,7 +34,7 @@ from Gepetto.E3.llmac import d21
 from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
-from Gepetto.E3.llmac.probe_specs import fc_expectation
+from Gepetto.E3.llmac.probe_specs import ProbeSpecError, fc_expectation
 
 VLLM_FAMILY = "vllm"
 
@@ -300,7 +300,14 @@ def assess_replay(profile, descriptor, bundle, binding, evidence_records=()) -> 
     selects the canonical specification, so no caller can assess against a laxer one.
     """
     bound = bind_replay(profile, descriptor, bundle, binding, evidence_records)
-    expectation = fc_expectation(bound["replay_binding"]["probe_version"])
+    version = bound["replay_binding"]["probe_version"]
+    try:
+        expectation = fc_expectation(version)
+    except ProbeSpecError as exc:
+        raise ReplayBindingError(
+            f"run {bound['run_event_id']} names probe version {version!r}, which this "
+            f"harness cannot assess: {exc}"
+        ) from exc
     try:
         assessment = d21.evaluate_probe_set(bound["observations"], expectation)
     except d21.D21ContractError as exc:

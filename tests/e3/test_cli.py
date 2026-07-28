@@ -131,6 +131,7 @@ class TestDispatch:
             "status",
             "harvest-validate",
             "bridge-validate",
+            "assess-replay",
         }
 
 

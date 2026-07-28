@@ -132,9 +132,27 @@ class TestTheCanonicalExpectationStillLocks:
     def test_assess_replay_takes_no_expectation_argument(self):
         assert "expectation" not in inspect.signature(vb.assess_replay).parameters
 
-    def test_the_expectation_comes_from_the_binding_probe_version(self):
-        source = inspect.getsource(vb.assess_replay)
-        assert 'fc_expectation(bound["replay_binding"]["probe_version"])' in source
+    def test_the_expectation_comes_from_the_binding_probe_version(self, monkeypatch):
+        """Behavioural, not textual: the lookup receives the binding's version and nothing else."""
+        seen = []
+        original = probe_specs.fc_expectation
+        monkeypatch.setattr(vb, "fc_expectation", lambda v: seen.append(v) or original(v))
+
+        from . import mechanism_catalog_test_support as mc
+
+        entry = mc.build("vllm_plugin")
+        manifest = json.loads((BUNDLES / "019f8b04" / "manifest.json").read_text(encoding="utf-8"))
+        claim = {
+            "binding_kind": vb.BINDING_REPLAY,
+            "run_event_id": manifest["run_event_id"],
+            "probe_version": "PROBE-2-v2",
+            "rationale": "canonical expectation lock",
+        }
+        result = vb.assess_replay(
+            entry["profile"], entry["resolved_launch"], manifest, claim, entry["evidence_records"]
+        )
+        assert seen == [claim["probe_version"]]
+        assert result["expectation"] == self.EXPECTATION
 
 
 class _StubResult:

@@ -66,6 +66,7 @@ GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
 # silently, and last-wins is exactly the failure a single source of truth must not have.
 _DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
+    ("test_assess_replay_cli.py", GATE_CORE),
     ("test_cli.py", GATE_CORE),
     ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),

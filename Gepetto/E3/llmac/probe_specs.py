@@ -134,11 +134,30 @@ def pseudo_call_in_content(content: str) -> bool:
     return bool(_CALL_SHAPE_RE.search(content or ""))
 
 
+class ProbeSpecError(ValueError):
+    """A probe version is unknown, or the specification it names declares no expectation."""
+
+
 def fc_expectation(version: str) -> dict:
-    """The D21 expectation this probe version declares. The evaluator invents nothing."""
+    """The D21 expectation this probe version declares. The evaluator invents nothing.
+
+    An unknown version is a typed refusal, never a KeyError: a caller naming a version we
+    never froze must be told so, not handed a lookup failure from inside the registry.
+    """
+    spec = PROBE_SPECS.get(version)
+    if spec is None:
+        raise ProbeSpecError(
+            f"unknown probe version {version!r}; the registered specifications are "
+            f"{', '.join(sorted(PROBE_SPECS))}"
+        )
     positive = next(
-        request for request in PROBE_SPECS[version]["requests"] if request["kind"] == "positive"
+        (request for request in spec["requests"] if request["kind"] == "positive"), None
     )
+    if positive is None:
+        raise ProbeSpecError(
+            f"probe version {version!r} declares no positive request, so it states no "
+            f"expected call"
+        )
     return {
         "probe_version": version,
         "expected_name": positive["expected_call"]["name"],
