@@ -1,6 +1,6 @@
 # PRP Subject Snapshots — Historical INDEX
 
-**STATUS: S1 CLOSED — snapshot inventory, not run status or an execution queue.** The `PLANNED-W2` labels below are frozen historical descriptor states and are known to be stale for several executed runs. Use `uv run -m Gepetto.E3.llmac status` for evidence truth and `workspace/master.md` plus Framework v1.3 for program truth. Framework I12 forbids every new PRP/start-only execution; these descriptors are replay/fixture inputs only.
+**STATUS: S1 CLOSED — historical snapshot inventory, not run status and not an execution queue.** No execution state is recorded here: a column nobody maintains is worse than no column, so it was removed at W5 close. **Execution truth comes from `uv run -m Gepetto.E3.llmac status`**; program truth from `workspace/master.md` plus the BL-052 Framework. Framework I12 forbids every new PRP/start-only execution; these descriptors are replay/fixture inputs only.
 
 `MANUAL_PRP` descriptors, `qualification_eligible=false`, S1-only. Hashes are computed by the
 gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — never by hand.
@@ -8,24 +8,24 @@ gate's own `subjects.startup_profile_hash` / `subjects.snapshot_subject_id` — 
 
 ## Subjects
 
-| File | subject_id | startup_profile_hash | launch_reference | Status |
-|---|---|---|---|---|
-| `p1a-qwen3next80b-vllm-marlin.json` | `5c3bc0b64b99fb34` | `865ada0d88f2a162` | P-1A | EXECUTED-W1 |
-| `p1b-qwen3next80b-vllm-b12x.json` | `1accb068e090ffc1` | `81c03bd64211d911` | P-1B | EXECUTED-W1 |
-| `p1-qwen3next80b-sglang.json` | `662b722f56b96b59` | `5b1bb9206cd6e35d` | B3 | EXECUTED-W1 |
-| `p2-qwen332b-trtllm.json` | `6f4f6c8ddd451811` | `05288e910d4413f3` | B4F | EXECUTED-W1 |
-| `p2-qwen3next80b-trtllm-FAILED.json` | `aa063cde5941f8e0` | `2d6a7a8456a8cab3` | B4 | EXECUTED-W1 |
-| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `19646397bf2164e0` | `9cd3c084ac3bd656` | H1 | PLANNED-W2 |
-| `p3-gemma431b-vllm-stock.json` | `3c485fdb73d85b44` | `4437ab1acff4d25b` | P-3 | PLANNED-W2 |
-| `p3b-gemma431b-vllm-ctxcap.json` | `d6df560009641980` | `54d857cfea70c6ef` | P-3b | PLANNED-W2 |
-| `p3c-gemma-vendor.json` | `a67045ed141bb03a` | `65a64781d0d81175` | P-3c | PLANNED-W2 |
-| `p5-qwen-vllm.json` | `6833c5cb336f0854` | `f44a5c12befa9fd6` | P-5-QWEN | PLANNED-W2 |
-| `p5-nemotron-super-vllm.json` | `209df06b0faf47a3` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER | PLANNED-W2 |
-| `p5-nemotron-vendor.json` | `891489aef247174d` | `50785fa8571af04f` | P-5-NEMOTRON-VENDOR | PLANNED-W2 |
-| `p5-scout-vllm.json` | `d5e1dd197980907a` | `bcebe1c46aafd445` | P-5-SCOUT | PLANNED-W2 |
-| `p5-mistral-vllm.json` | `e0b9c9e2eed013c2` | `766f16da8ffe9364` | P-5-MISTRAL | PLANNED-W2 |
-| `p5-phi-vllm.json` | `d2fbdf2000579037` | `ef6975b349f95973` | P-5-PHI | PLANNED-W2 |
-| `p5-gemma-vllm.json` | `32788a8fa4e9078e` | `6a28864d8d9c6032` | P-5-GEMMA | PLANNED-W2 |
+| File | subject_id | startup_profile_hash | Plan (launch_reference) |
+|---|---|---|---|
+| `p1a-qwen3next80b-vllm-marlin.json` | `5c3bc0b64b99fb34` | `865ada0d88f2a162` | P-1A |
+| `p1b-qwen3next80b-vllm-b12x.json` | `1accb068e090ffc1` | `81c03bd64211d911` | P-1B |
+| `p1-qwen3next80b-sglang.json` | `662b722f56b96b59` | `5b1bb9206cd6e35d` | B3 |
+| `p2-qwen332b-trtllm.json` | `6f4f6c8ddd451811` | `05288e910d4413f3` | B4F |
+| `p2-qwen3next80b-trtllm-FAILED.json` | `aa063cde5941f8e0` | `2d6a7a8456a8cab3` | B4 |
+| `h1-qwen332b-trtllm-toolparser-qwen3.json` | `19646397bf2164e0` | `9cd3c084ac3bd656` | H1 |
+| `p3-gemma431b-vllm-stock.json` | `3c485fdb73d85b44` | `4437ab1acff4d25b` | P-3 |
+| `p3b-gemma431b-vllm-ctxcap.json` | `d6df560009641980` | `54d857cfea70c6ef` | P-3b |
+| `p3c-gemma-vendor.json` | `a67045ed141bb03a` | `65a64781d0d81175` | P-3c |
+| `p5-qwen-vllm.json` | `6833c5cb336f0854` | `f44a5c12befa9fd6` | P-5-QWEN |
+| `p5-nemotron-super-vllm.json` | `209df06b0faf47a3` | `7c36cd6679212b62` | P-5-NEMOTRON-SUPER |
+| `p5-nemotron-vendor.json` | `891489aef247174d` | `50785fa8571af04f` | P-5-NEMOTRON-VENDOR |
+| `p5-scout-vllm.json` | `d5e1dd197980907a` | `bcebe1c46aafd445` | P-5-SCOUT |
+| `p5-mistral-vllm.json` | `e0b9c9e2eed013c2` | `766f16da8ffe9364` | P-5-MISTRAL |
+| `p5-phi-vllm.json` | `d2fbdf2000579037` | `ef6975b349f95973` | P-5-PHI |
+| `p5-gemma-vllm.json` | `32788a8fa4e9078e` | `6a28864d8d9c6032` | P-5-GEMMA |
 
 IDs are truncated to 16 chars for reading; the test asserts the full 64-char values.
 

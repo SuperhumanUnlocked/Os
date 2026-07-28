@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.76.0  
-**Date:** 2026-07-26  
+**Version:** v0.77.0
+**Date:** 2026-07-28
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-118  
+**Last assigned BL-ID:** BL-119
 
 
 
@@ -335,10 +335,10 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 <!-- #BL-052 -->
 ### BL-052 — Local Model Assessment and Runtime Renewal Program
 
-**Type:** `OPS` | **Maturity:** `ACTIVE` | **Last verified:** 2026-07-19
+**Type:** `OPS` | **Maturity:** `ACTIVE` | **Last verified:** 2026-07-28
 
 - **Framework (SSOT):** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` — Triangle-approved + operator-activated 2026-07-19. Umbrella program: sequence W0–W11, invariants I1–I8, gates G0–G8. This card is pointer + andock collector only. The 2026-04-29 stub (Phase 4.1.1 Reactivation + BL-050 coupled-pair model) is superseded — fresh planning, live IST only. BL-050 execution = W6 (Generator Slice) inside the program.
-- **Status:** ACTIVE Strategic Sequence (operator ruling 2026-07-19); all other BLs postponed until further notice. Current step: W0 (W0-A Live Inventory + W0-B Role Synthesis).
+- **Status (2026-07-28):** ACTIVE Strategic Sequence (operator ruling 2026-07-19); all other BLs postponed until further notice. **W5 DONE-SPARK · G3-Spark HELD · next W6 (Generator Slice).**
 - **Andock findings carried into steps:**
   - **Hardcoded Spark IP `Epoptis/assessment/config.py:32`** (`"host": "192.168.50.151"`, line verified 2026-07-19 by W0-A; `ACCESS_CLIENT_ID` at :98; also hardcoded ports 8001/8002/11434 + access-service URL + stale "vLLM 0.15.1" comment L64; BL-062 AP-3.5d origin) → **W7**: resolve during Assessment Center v1 rebuild via the runtime.local.json/ENV channel, not a mechanical scrub.
   - **`assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` module constant** (BL-053 PIII-17) → **W7**: CLI flag or device profile.

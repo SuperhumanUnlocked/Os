@@ -376,9 +376,11 @@ class TestIndexDrift:
     def test_index_records_the_launch_reference(self, path):
         assert load(path)["launch_reference"] in self.index_text()
 
-    def test_index_marks_planned_and_executed_status(self):
+    def test_the_index_carries_no_execution_state(self):
+        """W5 close removed the column: an unmaintained state label is a false live truth."""
         text = self.index_text()
-        assert "EXECUTED-W1" in text and "PLANNED-W2" in text
+        assert "EXECUTED-W1" not in text and "PLANNED-W2" not in text
+        assert "Gepetto.E3.llmac status" in text
 
     def test_index_records_the_remaining_open_gap(self):
         # p3 + all six P-5 are now authored; H2/H3 stay probe-plan rows, not descriptors.
