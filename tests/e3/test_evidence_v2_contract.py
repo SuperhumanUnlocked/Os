@@ -299,7 +299,8 @@ class TestFailClosedValueContractDispatch:
         from Gepetto.E3.llmac.contracts import targets
 
         future = targets.TargetDefinition(
-            "vllm.future_knob", "RUNTIME_PARAMETER", "future_knob", None, "RUNTIME_PARAMETER", "FRACTION"
+            "vllm.future_knob", "RUNTIME_PARAMETER", "future_knob", None, "RUNTIME_PARAMETER", "FRACTION",
+            render_target="ARGV",
         )
         object.__setattr__(future, "value_contract", "TIMEDELTA")
         monkeypatch.setattr(ev, "target_definition", lambda key: future)
@@ -310,7 +311,8 @@ class TestFailClosedValueContractDispatch:
         from Gepetto.E3.llmac.contracts import targets
 
         future = targets.TargetDefinition(
-            "vllm.future_knob", "RUNTIME_PARAMETER", "future_knob", None, "RUNTIME_PARAMETER", "STRUCTURED"
+            "vllm.future_knob", "RUNTIME_PARAMETER", "future_knob", None, "RUNTIME_PARAMETER", "STRUCTURED",
+            render_target="ARGV",
         )
         object.__setattr__(future, "value_contract", "TIMEDELTA")
         monkeypatch.setattr(ev, "target_definition", lambda key: future)

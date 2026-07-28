@@ -22,21 +22,48 @@
 # ---
 
 import copy
+import re
+from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
+from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.profile_v1 import ProfileContractError
 
 from .corpus_v2_test_support import GEMMA, applicability
 from .profile_v1_test_support import (
     RECORD_A,
     GMU,
-    technical_config,
-    evidence,
+    V2_RUNNER,
+    V2_RUNNER_ENV,
     decision,
+    environment,
+    evidence,
+    parser_axis,
+    parser_config,
     profile,
+    readiness,
+    technical_config,
 )
+
+CONTRACTS_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "contracts"
+# Every W5 contract module that reads a Profile, minus parser_config_v1, which owns the
+# retirement constant and is the one place the spelling may legitimately appear.
+W5_CONTRACT_MODULES = (
+    "campaign_cell_content_v1.py",
+    "campaign_cell_v1.py",
+    "campaign_preparation_v1.py",
+    "hypothesis_attempt_v1.py",
+    "hypothesis_history_v1.py",
+    "hypothesis_v1.py",
+    "profile_v1.py",
+    "readiness_policy_v1.py",
+    "resolved_launch_v1.py",
+    "window_handoff_v1.py",
+)
+_SINGULAR_PARSER_RE = re.compile(r"""["']parser["']|technical_config\.parser\b""")
 
 
 class TestEnvelopeAndHashes:
@@ -76,7 +103,7 @@ class TestEnvelopeAndHashes:
 
     def test_a_tampered_technical_config_is_refused(self):
         record = profile()
-        record["technical_config"]["parser"] = "gemma4"
+        record["technical_config"]["backend"] = "marlin"
         with pytest.raises(ProfileContractError, match="does not reproduce from technical_config"):
             pf.validate_profile(record)
 
@@ -120,17 +147,31 @@ class TestParentHashExamples:
     @pytest.mark.parametrize(
         "change",
         [
-            {"parser": "gemma4"},
+            {"parser_config": parser_config(reasoning=parser_axis(pc.MODE_BUILTIN, parser_id="super_v3"))},
             {"backend": "marlin"},
             {"context_cap": 32768},
             {"execution_mode": "offline"},
         ],
-        ids=lambda v: str(v),
+        ids=lambda v: str(sorted(v)),
     )
     def test_a_technical_change_moves_the_startup_hash(self, change):
         assert pf.startup_profile_hash(technical_config(**change)) != pf.startup_profile_hash(
             technical_config()
         )
+
+    @pytest.mark.parametrize(
+        "axis,change",
+        [
+            (pc.REASONING_AXIS, {"reasoning": parser_axis(pc.MODE_BUILTIN, parser_id="super_v3")}),
+            (
+                pc.TOOL_CALL_AXIS,
+                {"tool_call": parser_axis(pc.MODE_BUILTIN, parser_id="qwen3_coder", tool_choice="ENABLED")},
+            ),
+        ],
+    )
+    def test_each_parser_axis_moves_the_startup_hash_on_its_own(self, axis, change):
+        moved = technical_config(parser_config=parser_config(**change))
+        assert pf.startup_profile_hash(moved) != pf.startup_profile_hash(technical_config())
 
     def test_a_different_image_digest_moves_the_startup_hash(self):
         other = technical_config()
@@ -339,28 +380,17 @@ class TestEnvironment:
         with pytest.raises(ProfileContractError, match="unknown field"):
             pf.validate_technical_config(technical_config(environment=env))
 
-    @pytest.mark.parametrize(
-        "first,second",
-        [
-            ("literal_values", "binding_refs"),
-            ("literal_values", "secret_refs"),
-            ("binding_refs", "secret_refs"),
-        ],
-    )
-    def test_the_name_maps_are_pairwise_disjoint(self, first, second):
-        env = copy.deepcopy(technical_config()["environment"])
-        env[first] = {"SHARED": "binding:x" if first != "literal_values" else "1"}
-        env[second] = {"SHARED": "binding:x" if second != "literal_values" else "1"}
-        with pytest.raises(ProfileContractError, match="share name"):
-            pf.validate_technical_config(technical_config(environment=env))
-
-    @pytest.mark.parametrize("field", pf.ENVIRONMENT_NAME_MAPS)
-    def test_a_name_may_not_be_both_set_and_deliberately_unset(self, field):
-        env = copy.deepcopy(technical_config()["environment"])
-        env[field] = {"COLLIDE": "1" if field == "literal_values" else "binding:x"}
-        env["deliberately_unset"] = ["COLLIDE"]
-        with pytest.raises(ProfileContractError, match="share name"):
-            pf.validate_technical_config(technical_config(environment=env))
+    def test_the_admission_table_makes_a_shared_name_unreachable(self):
+        """The pairwise-disjointness guard survives as defence in depth; the admission table
+        is what actually forbids one name in two fields, and is checked at import."""
+        for field in pf.ENVIRONMENT_RAW_FIELDS:
+            for name in pf.RAW_ENVIRONMENT_ADMISSION[field]:
+                claims = [
+                    other
+                    for other in pf.ENVIRONMENT_RAW_FIELDS
+                    if name in pf.RAW_ENVIRONMENT_ADMISSION[other]
+                ]
+                assert claims == [field], name
 
     def test_deliberately_unset_must_be_sorted_and_unique(self):
         with pytest.raises(ProfileContractError, match="deliberately_unset"):
@@ -673,29 +703,289 @@ class TestDecisionMapContinued:
 
 
 
-class TestOpenBlocks:
-    def test_an_open_block_accepts_any_canonical_mapping(self):
-        record = profile(readiness_policy={"anything": [1, 2, {"nested": True}]})
-        assert pf.validate_profile(record)
+class TestRetiredSingularParser:
+    def test_the_config_carries_two_axes_not_one_parser(self):
+        assert "parser_config" in pf.TECHNICAL_CONFIG_FIELDS
+        assert "parser" not in pf.TECHNICAL_CONFIG_FIELDS
 
-    def test_an_open_block_must_still_be_canonicalizable(self):
-        # Set after sealing: a set cannot be hashed, so the id could not be computed for it
-        # either. The validator must reject it as a typed contract failure first.
-        record = profile()
-        record["readiness_policy"] = {"bad": {1, 2}}
-        with pytest.raises(ProfileContractError, match="not canonicalizable"):
+    def test_the_singular_field_is_refused_with_a_pointer(self):
+        config = technical_config()
+        config["parser"] = "qwen3_coder"
+        with pytest.raises(ProfileContractError, match="is retired and has no alias"):
+            pf.validate_technical_config(config)
+
+    def test_the_singular_field_inside_parser_config_is_refused_with_a_pointer(self):
+        config = technical_config()
+        config["parser_config"]["parser"] = "qwen3_coder"
+        with pytest.raises(ProfileContractError, match="is retired and has no alias"):
+            pf.validate_technical_config(config)
+
+    def test_no_semantic_role_still_points_at_the_retired_field(self):
+        assert "parser" not in targets.SEMANTIC_ROLES
+        assert "technical_config.parser" not in targets.FIRST_CLASS_FIELDS.values()
+
+    @pytest.mark.parametrize("name", W5_CONTRACT_MODULES)
+    def test_no_w5_contract_module_still_spells_the_singular_field(self, name):
+        # parser_config_v1 is excluded by construction: it owns the retirement constant.
+        source = (CONTRACTS_DIR / name).read_text(encoding="utf-8")
+        assert not _SINGULAR_PARSER_RE.search(source), name
+
+
+class TestStructuredParameters:
+    SPEC = "vllm.speculative_config"
+
+    def test_a_structured_parameter_accepts_an_explicit_value(self):
+        config = technical_config(
+            parameters={self.SPEC: {"mode": "EXPLICIT", "value": {"method": "mtp", "num_speculative_tokens": 2}}}
+        )
+        assert pf.validate_technical_config(config)
+
+    def test_a_structured_parameter_accepts_a_valueless_runtime_default(self):
+        config = technical_config(parameters={self.SPEC: {"mode": "RUNTIME_DEFAULT"}})
+        assert pf.validate_technical_config(config)
+
+    def test_a_structured_runtime_default_still_forbids_a_value(self):
+        config = technical_config(parameters={self.SPEC: {"mode": "RUNTIME_DEFAULT", "value": {}}})
+        with pytest.raises(ProfileContractError, match="must not carry a value"):
+            pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("value", ["mtp", 2, True, None])
+    def test_a_structured_parameter_refuses_a_scalar(self, value):
+        config = technical_config(parameters={self.SPEC: {"mode": "EXPLICIT", "value": value}})
+        with pytest.raises(ProfileContractError, match="does not match its target contract"):
+            pf.validate_technical_config(config)
+
+
+class TestTrustRemoteCode:
+    KEY = "vllm.trust_remote_code"
+
+    def test_it_is_an_argv_boolean_parameter(self):
+        found = targets.definition(self.KEY)
+        assert (found.value_contract, found.render_target, found.native_name) == (
+            "BOOLEAN",
+            "ARGV",
+            "trust_remote_code",
+        )
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_an_explicit_boolean_validates(self, value):
+        config = technical_config(parameters={self.KEY: {"mode": "EXPLICIT", "value": value}})
+        assert pf.validate_technical_config(config)
+
+    def test_a_valueless_runtime_default_validates(self):
+        config = technical_config(parameters={self.KEY: {"mode": "RUNTIME_DEFAULT"}})
+        assert pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("value", ["true", "True", 1, 0, None, [], {}])
+    def test_a_non_boolean_explicit_value_refuses(self, value):
+        config = technical_config(parameters={self.KEY: {"mode": "EXPLICIT", "value": value}})
+        with pytest.raises(ProfileContractError, match="does not match its target contract"):
+            pf.validate_technical_config(config)
+
+    def test_the_two_boolean_values_are_different_configurations(self):
+        on = technical_config(parameters={self.KEY: {"mode": "EXPLICIT", "value": True}})
+        off = technical_config(parameters={self.KEY: {"mode": "EXPLICIT", "value": False}})
+        assert pf.startup_profile_hash(on) != pf.startup_profile_hash(off)
+
+
+class TestModelRunnerParameter:
+    def test_it_owns_its_exact_environment_variable(self):
+        found = targets.definition(V2_RUNNER)
+        assert found.environment_name == V2_RUNNER_ENV
+        assert found.render_target == "ENVIRONMENT"
+        assert found.native_name is None
+        assert targets.environment_owner(V2_RUNNER_ENV) == V2_RUNNER
+
+    def test_the_default_intent_is_a_parameter_not_a_raw_entry(self):
+        config = technical_config()
+        assert config["parameters"][V2_RUNNER] == {"mode": "RUNTIME_DEFAULT"}
+        assert config["environment"]["deliberately_unset"] == []
+
+    def test_the_raw_spelling_no_longer_appears_in_any_environment_field(self):
+        env = technical_config()["environment"]
+        for field in pf.ENVIRONMENT_RAW_FIELDS:
+            assert V2_RUNNER_ENV not in env[field], field
+
+    @pytest.mark.parametrize("value", [True, False])
+    def test_an_explicit_boolean_validates(self, value):
+        config = technical_config(parameters={V2_RUNNER: {"mode": "EXPLICIT", "value": value}})
+        assert pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("value", ["1", "0", 1, None])
+    def test_a_non_boolean_explicit_value_refuses(self, value):
+        config = technical_config(parameters={V2_RUNNER: {"mode": "EXPLICIT", "value": value}})
+        with pytest.raises(ProfileContractError, match="does not match its target contract"):
+            pf.validate_technical_config(config)
+
+
+class TestRenderOwnership:
+    ENV_KEY = "vllm.nvfp4_gemm_backend"
+    ENV_NAME = "VLLM_NVFP4_GEMM_BACKEND"
+
+    def test_every_free_parameter_names_a_render_surface(self):
+        for key in targets.keys():
+            found = targets.definition(key)
+            if found.profile_destination == "RUNTIME_PARAMETER":
+                assert found.render_target in targets.RENDER_TARGETS, key
+            else:
+                assert found.render_target is None, key
+
+    def test_an_environment_parameter_owns_its_variable_name(self):
+        assert targets.environment_owner(self.ENV_NAME) == self.ENV_KEY
+        assert targets.environment_owner("HF_HUB_OFFLINE") is None
+
+    def test_an_environment_parameter_validates_as_a_parameter(self):
+        config = technical_config(
+            parameters={self.ENV_KEY: {"mode": "EXPLICIT", "value": "marlin"}}
+        )
+        assert pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("field", ["literal_values", "binding_refs", "secret_refs"])
+    def test_an_owned_variable_may_not_be_a_raw_entry(self, field):
+        value = "marlin" if field == "literal_values" else "binding:x"
+        config = technical_config(environment=environment(**{field: {self.ENV_NAME: value}}))
+        with pytest.raises(ProfileContractError, match="which registered parameter"):
+            pf.validate_technical_config(config)
+
+    def test_an_owned_variable_may_not_be_deliberately_unset(self):
+        config = technical_config(environment=environment(deliberately_unset=[self.ENV_NAME]))
+        with pytest.raises(ProfileContractError, match="which registered parameter"):
+            pf.validate_technical_config(config)
+
+    def test_the_parameter_and_the_literal_cannot_both_state_the_fact(self):
+        config = technical_config(
+            parameters={self.ENV_KEY: {"mode": "EXPLICIT", "value": "marlin"}},
+            environment=environment(literal_values={self.ENV_NAME: "marlin"}),
+        )
+        with pytest.raises(ProfileContractError, match="which registered parameter"):
+            pf.validate_technical_config(config)
+
+    def test_the_literal_rule_is_versioned_and_pinned(self):
+        assert pf.LITERAL_ENVIRONMENT_RULE == "llmac-literal-environment@v1"
+        config = technical_config(environment=environment(literal_rule="llmac-literal-environment@v2"))
+        with pytest.raises(ProfileContractError, match="literal_rule must be"):
+            pf.validate_technical_config(config)
+
+    def test_the_admission_vocabulary_is_pinned_to_the_rule_version(self):
+        """Any change to the table below is a change of admission, so the rule version moves
+        with it — this assertion is what forces that."""
+        assert pf.LITERAL_ENVIRONMENT_RULE == "llmac-literal-environment@v1"
+        assert dict(pf.RAW_ENVIRONMENT_ADMISSION) == {
+            "literal_values": ("HF_HUB_OFFLINE",),
+            "binding_refs": ("HF_HOME",),
+            "secret_refs": ("HF_TOKEN",),
+            "deliberately_unset": (),
+        }
+
+
+class TestRawEnvironmentAdmission:
+    ADMITTED = [
+        ("literal_values", "HF_HUB_OFFLINE", "1"),
+        ("binding_refs", "HF_HOME", "binding:hf-cache"),
+        ("secret_refs", "HF_TOKEN", "secret:hf-token"),
+    ]
+    UNKNOWN = ["TORCHINDUCTOR_CACHE_DIR", "OMP_NUM_THREADS", "PATH", "HF_HUB_OFFLINE_X"]
+
+    def _entry(self, field, name, value):
+        return environment(**{field: [name] if field == "deliberately_unset" else {name: value}})
+
+    @pytest.mark.parametrize("field,name,value", ADMITTED)
+    def test_an_admitted_name_validates_in_its_own_field(self, field, name, value):
+        assert pf.validate_technical_config(technical_config(environment=self._entry(field, name, value)))
+
+    @pytest.mark.parametrize("field,name,_value", ADMITTED)
+    @pytest.mark.parametrize("other", pf.ENVIRONMENT_RAW_FIELDS)
+    def test_an_admitted_name_refuses_in_any_other_field(self, field, name, _value, other):
+        if other == field:
+            pytest.skip("its own field is the accepting case")
+        value = "binding:x" if other != "literal_values" else "1"
+        with pytest.raises(ProfileContractError, match="an unknown raw environment name") as exc:
+            pf.validate_technical_config(technical_config(environment=self._entry(other, name, value)))
+        assert f"admits {name} only in {field}" in str(exc.value)
+
+    @pytest.mark.parametrize("field", pf.ENVIRONMENT_RAW_FIELDS)
+    @pytest.mark.parametrize("name", UNKNOWN)
+    def test_an_unknown_raw_name_refuses_in_every_field(self, field, name):
+        value = "binding:x" if field != "literal_values" else "1"
+        with pytest.raises(ProfileContractError, match="an unknown raw environment name"):
+            pf.validate_technical_config(technical_config(environment=self._entry(field, name, value)))
+
+    @pytest.mark.parametrize("field", pf.ENVIRONMENT_RAW_FIELDS)
+    @pytest.mark.parametrize("name", targets.environment_names())
+    def test_a_registered_variable_refuses_in_every_field(self, field, name):
+        value = "binding:x" if field != "literal_values" else "1"
+        with pytest.raises(ProfileContractError, match="which registered parameter") as exc:
+            pf.validate_technical_config(technical_config(environment=self._entry(field, name, value)))
+        assert targets.environment_owner(name) in str(exc.value)
+
+    @pytest.mark.parametrize("name", targets.environment_names())
+    def test_an_owner_refusal_is_not_an_unknown_name_refusal(self, name):
+        with pytest.raises(ProfileContractError) as exc:
+            pf.validate_technical_config(
+                technical_config(environment=environment(literal_values={name: "marlin"}))
+            )
+        assert "unknown raw environment name" not in str(exc.value)
+
+    def test_deliberately_unset_admits_nothing_at_all(self):
+        assert pf.RAW_ENVIRONMENT_ADMISSION["deliberately_unset"] == ()
+
+    @pytest.mark.parametrize("name", ["HF_HUB_OFFLINE", "VLLM_USE_V2_MODEL_RUNNER"])
+    def test_no_prefix_or_family_grants_admission(self, name):
+        """Neither an HF_ nor a VLLM_ prefix admits anything; only the exact table does."""
+        with pytest.raises(ProfileContractError):
+            pf.validate_technical_config(
+                technical_config(environment=environment(deliberately_unset=[name]))
+            )
+
+    def test_a_non_semantic_literal_is_still_free(self):
+        config = technical_config(environment=environment(literal_values={"HF_HUB_OFFLINE": "1"}))
+        assert pf.validate_technical_config(config)
+
+
+class TestReadinessPolicyIsClosed:
+    def test_the_default_policy_validates(self):
+        assert pf.validate_profile(profile())
+
+    def test_an_open_mapping_is_no_longer_accepted(self):
+        record = profile(readiness_policy={"anything": [1, 2, {"nested": True}]})
+        with pytest.raises(ProfileContractError, match="readiness_policy has unknown field"):
+            pf.validate_profile(record)
+
+    def test_a_malformed_response_check_is_refused(self):
+        record = profile(readiness_policy=readiness(
+            response_check={"kind": "REGEX", "pattern": "([", "pointer": None, "expected": None}
+        ))
+        with pytest.raises(ProfileContractError, match="not a valid regular expression"):
             pf.validate_profile(record)
 
     @pytest.mark.parametrize("field", ["validation_expectations", "readiness_policy"])
-    def test_an_open_block_must_be_a_mapping(self, field):
+    def test_a_block_must_be_a_mapping(self, field):
         record = profile(**{field: ["not", "a", "mapping"]})
         with pytest.raises(ProfileContractError, match="must be a mapping"):
             pf.validate_profile(record)
 
+    def test_the_policy_is_part_of_the_record_id_but_not_the_startup_hash(self):
+        config = technical_config()
+        first = profile(config=copy.deepcopy(config))
+        second = profile(config=copy.deepcopy(config), readiness_policy=readiness(path="/health_generate"))
+        assert pf.validate_profile(first) and pf.validate_profile(second)
+        assert first["startup_profile_hash"] == second["startup_profile_hash"]
+        assert first["profile_record_id"] != second["profile_record_id"]
+
+
+class TestOpenBlocks:
     def test_resource_limits_is_open(self):
         assert pf.validate_technical_config(
             technical_config(resource_limits={"memory_bytes": 137438953472})
         )
+
+    def test_an_open_block_must_still_be_canonicalizable(self):
+        # Set after sealing: a set cannot be hashed, so the id could not be computed for it
+        # either. The validator must reject it as a typed contract failure first.
+        config = technical_config()
+        config["resource_limits"] = {"bad": {1, 2}}
+        with pytest.raises(ProfileContractError, match="not canonicalizable"):
+            pf.validate_technical_config(config)
 
     def test_an_unknown_risk_control_is_refused(self):
         record = profile(risk_controls={"unknown_watch": {}})

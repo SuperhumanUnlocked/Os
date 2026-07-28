@@ -25,7 +25,9 @@
 does not collect it as a module of its own.
 """
 
+from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
+from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
 from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
 from .corpus_v2_test_support import GEMMA, NGC_2606, source_record
@@ -33,8 +35,59 @@ from .corpus_v2_test_support import GEMMA, NGC_2606, source_record
 
 RECORD_A = "a" * 64
 GMU = "vllm.gpu_memory_utilization"
-PARSER_TARGET = "runtime.parser_activation"
+V2_RUNNER = "vllm.use_v2_model_runner"
+V2_RUNNER_ENV = "VLLM_USE_V2_MODEL_RUNNER"
+LEGACY_PARSER_TARGET = "runtime.parser_activation"
+REASONING_TARGET = "runtime.reasoning_parser_activation"
+TOOL_CALL_TARGET = "runtime.tool_call_parser_activation"
 BACKEND_TARGET = "runtime.backend_activation"
+NEMOTRON_PLUGIN = "mount:super-v3-reasoning-parser"
+
+
+def parser_axis(mode=pc.MODE_DISABLED, *, parser_id=None, plugin_artifact_ref=None, tool_choice=None):
+    """Tool choice is passed only for the tool axis; the reasoning axis has no such field."""
+    block = {"mode": mode, "parser_id": parser_id, "plugin_artifact_ref": plugin_artifact_ref}
+    if tool_choice is not None:
+        block[pc.TOOL_CHOICE_FIELD] = tool_choice
+    return block
+
+
+def parser_config(*, reasoning=None, tool_call=None):
+    return {
+        pc.REASONING_AXIS: reasoning if reasoning is not None else parser_axis(),
+        pc.TOOL_CALL_AXIS: tool_call
+        if tool_call is not None
+        else parser_axis(tool_choice=pc.TOOL_CHOICE_DISABLED),
+    }
+
+
+def readiness(**overrides):
+    policy = {
+        "strategy": rp.STRATEGY_HTTP_POLL,
+        "method": "GET",
+        "path": "/health",
+        "success_statuses": [200],
+        "initial_delay": 0,
+        "poll_interval": 2,
+        "fast_window": 60,
+        "slow_window": 540,
+        "timeout": 600,
+        "response_check": {"kind": "NONE", "pattern": None, "pointer": None, "expected": None},
+    }
+    policy.update(overrides)
+    return policy
+
+
+def environment(**overrides):
+    block = {
+        "literal_rule": pf.LITERAL_ENVIRONMENT_RULE,
+        "literal_values": {"HF_HUB_OFFLINE": "1"},
+        "binding_refs": {"HF_HOME": "binding:hf-cache"},
+        "secret_refs": {"HF_TOKEN": "secret:hf-token"},
+        "deliberately_unset": [],
+    }
+    block.update(overrides)
+    return block
 
 
 def technical_config(**overrides):
@@ -48,7 +101,7 @@ def technical_config(**overrides):
             "binding_kind": "hf_snapshot",
             "logical_reference": "cache:gemma-4-31b-it-nvfp4",
         },
-        "parser": "none",
+        "parser_config": parser_config(),
         "backend": "vllm",
         "context_cap": "model_default",
         "parallelism": {
@@ -56,13 +109,13 @@ def technical_config(**overrides):
             "pipeline_parallel_size": 1,
             "data_parallel_size": 1,
         },
-        "parameters": {GMU: {"mode": "EXPLICIT", "value": 0.8}},
-        "environment": {
-            "literal_values": {"HF_HUB_OFFLINE": "1"},
-            "binding_refs": {"HF_HOME": "binding:hf-cache"},
-            "secret_refs": {"HF_TOKEN": "secret:hf-token"},
-            "deliberately_unset": ["VLLM_USE_V2_MODEL_RUNNER"],
+        # The V2 model runner left at its runtime default: a registered parameter states
+        # that, never a raw `deliberately_unset` entry.
+        "parameters": {
+            GMU: {"mode": "EXPLICIT", "value": 0.8},
+            V2_RUNNER: {"mode": "RUNTIME_DEFAULT"},
         },
+        "environment": environment(),
         "mounts": [
             {"source_binding_ref": "binding:hf-cache", "target": "/root/.cache/huggingface", "mode": "rw"}
         ],
@@ -99,9 +152,12 @@ def activation(value, *, mode="REQUIRED", record_ids=()):
     }
 
 
-def expectations(*, parser=None, backend=None, quantization=None, **overrides):
+def expectations(*, reasoning_parser=None, tool_call_parser=None, backend=None, quantization=None, **overrides):
+    """Defaults mirror `technical_config()`: both parser axes off, so neither activates."""
+    off = activation(None, mode="NOT_APPLICABLE")
     block = {
-        "parser": parser if parser is not None else activation("none", mode="KNOWN_UNOBSERVABLE"),
+        pc.REASONING_AXIS: reasoning_parser if reasoning_parser is not None else off,
+        pc.TOOL_CALL_AXIS: tool_call_parser if tool_call_parser is not None else dict(off),
         "backend": backend if backend is not None else activation("vllm"),
         "quantization": quantization
         if quantization is not None
@@ -127,7 +183,7 @@ def profile(*, config=None, decision_map=None, risk_controls=None, **overrides):
         "decision_map": decision_map if decision_map is not None else {},
         "risk_controls": risk_controls if risk_controls is not None else {},
         "validation_expectations": expectations(),
-        "readiness_policy": {},
+        "readiness_policy": readiness(),
     }
     record.update(overrides)
     record["profile_record_id"] = pf.compute_profile_record_id(record)

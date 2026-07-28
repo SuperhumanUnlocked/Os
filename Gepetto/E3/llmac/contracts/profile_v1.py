@@ -13,14 +13,14 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Profile Record v1: Technical Configuration, evidence-backed decision map, tiered
-#   UMA/KV memory controls, closed validation expectations and EC comparison. Carries two
-#   hashes — startup_profile_hash over the technical config alone, profile_record_id over
-#   the whole record.
+#   Profile Record v1: Technical Configuration with two parser axes, evidence-backed
+#   decision map, tiered UMA/KV memory controls, closed validation expectations, readiness
+#   policy and EC comparison. Carries two hashes — startup_profile_hash over the technical
+#   config alone, profile_record_id over the whole record.
 # Version: "0.1.0"
 # DocID: "c3ce7be8d020aebb8258c9d3e5f173a1be15693bcd8f99742d5ad4568803306e"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
+# Calls: ["E3.LlmacContracts.EvidenceV2", "E3.LlmacContracts.ParserConfigV1", "E3.LlmacContracts.ReadinessPolicyV1", "E3.LlmacContracts.Targets", "E3.LlmacContracts.Applicability", "E3.Llmac.Harvest", "E3.Llmac.Identity", "E3.Llmac.RuntimeEvidence", "E3.Llmac.Subjects"]
 # DependsOn: []
 # ---
 
@@ -36,6 +36,8 @@ import re
 from types import MappingProxyType
 
 from Gepetto.E3.llmac.contracts import evidence_v2 as ev
+from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
+from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
 from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
 from Gepetto.E3.llmac.harvest import PLATFORMS, PROVENANCE_KINDS
@@ -87,7 +89,7 @@ TECHNICAL_CONFIG_FIELDS = (
     "runtime",
     "execution_mode",
     "model_binding",
-    "parser",
+    "parser_config",
     "backend",
     "context_cap",
     "parallelism",
@@ -129,8 +131,28 @@ MODE_EXPLICIT = "EXPLICIT"
 MODE_RUNTIME_DEFAULT = "RUNTIME_DEFAULT"
 PARAMETER_MODES = (MODE_EXPLICIT, MODE_RUNTIME_DEFAULT)
 
-ENVIRONMENT_FIELDS = ("literal_values", "binding_refs", "secret_refs", "deliberately_unset")
+ENVIRONMENT_FIELDS = (
+    "literal_rule",
+    "literal_values",
+    "binding_refs",
+    "secret_refs",
+    "deliberately_unset",
+)
 ENVIRONMENT_NAME_MAPS = ("literal_values", "binding_refs", "secret_refs")
+ENVIRONMENT_RAW_FIELDS = ENVIRONMENT_NAME_MAPS + ("deliberately_unset",)
+
+# Closed and field-specific, so a raw environment entry is admitted only where this rule
+# names it. Anything with runtime meaning is a registered parameter instead; changing the
+# table below is a new rule version, pinned by test.
+LITERAL_ENVIRONMENT_RULE = "llmac-literal-environment@v1"
+RAW_ENVIRONMENT_ADMISSION = MappingProxyType({
+    "literal_values": ("HF_HUB_OFFLINE",),
+    "binding_refs": ("HF_HOME",),
+    "secret_refs": ("HF_TOKEN",),
+    # A semantic variable left at its default is that parameter in RUNTIME_DEFAULT mode, so
+    # nothing is admitted here; the field stays for a future purely operational name.
+    "deliberately_unset": (),
+})
 MOUNT_FIELDS = ("source_binding_ref", "target", "mode")
 
 DECISION_FIELDS = ("decision_kind", "evidence_record_ids", "derivation_record_ids", "rationale")
@@ -140,7 +162,13 @@ CONTRACT_DEFAULT = "CONTRACT_DEFAULT"
 RISK_CONTROL_FIELDS = ("uma_freeze_watch",)
 FREEZE_WATCH_FIELDS = ("enabled", "monitored_target_key", "abort_policy_ref")
 
-VALIDATION_EXPECTATION_FIELDS = ("parser", "backend", "quantization", "served_model_name_rule")
+VALIDATION_EXPECTATION_FIELDS = (
+    pc.REASONING_AXIS,
+    pc.TOOL_CALL_AXIS,
+    "backend",
+    "quantization",
+    "served_model_name_rule",
+)
 ACTIVATION_EXPECTATION_FIELDS = ("requested_value", "confirmation_mode", "evidence_record_ids")
 
 CONFIRMATION_REQUIRED = "REQUIRED"
@@ -153,9 +181,10 @@ CONFIRMATION_MODES = (
 )
 
 # An activation expectation is confirmed by evidence about that activation and nothing else:
-# a parser observation may not vouch for the backend.
+# a reasoning observation may not vouch for the tool axis, nor either for the backend.
 ACTIVATION_EVIDENCE_TARGETS = MappingProxyType({
-    "parser": "runtime.parser_activation",
+    pc.REASONING_AXIS: "runtime.reasoning_parser_activation",
+    pc.TOOL_CALL_AXIS: "runtime.tool_call_parser_activation",
     "backend": "runtime.backend_activation",
 })
 
@@ -219,7 +248,29 @@ def _assert_memory_targets_are_governable() -> None:
             )
 
 
+def _assert_raw_admission_is_coherent() -> None:
+    """Import-time guard: the admission table may not readmit an owned variable, and may not
+    admit one name in two fields — either would make ownership depend on lookup order."""
+    for field in ENVIRONMENT_RAW_FIELDS:
+        for name in RAW_ENVIRONMENT_ADMISSION[field]:
+            owner = targets.environment_owner(name)
+            if owner is not None:
+                raise ProfileContractError(
+                    f"{LITERAL_ENVIRONMENT_RULE} admits {name} as a raw entry in {field}, but "
+                    f"registered parameter {owner!r} owns it"
+                )
+            claims = sorted(
+                other for other in ENVIRONMENT_RAW_FIELDS if name in RAW_ENVIRONMENT_ADMISSION[other]
+            )
+            if len(claims) > 1:
+                raise ProfileContractError(
+                    f"{LITERAL_ENVIRONMENT_RULE} admits {name} in more than one field: "
+                    f"{', '.join(claims)}"
+                )
+
+
 _assert_memory_targets_are_governable()
+_assert_raw_admission_is_coherent()
 
 
 def _require_mapping(value: object, label: str) -> dict:
@@ -387,9 +438,35 @@ def _validate_parameters(value: object, family: str) -> dict:
     return block
 
 
+def _require_admitted_environment_name(name: str, field: str) -> None:
+    """Ownership is checked first so a registered variable never reads as merely unknown."""
+    owner = targets.environment_owner(name)
+    _require(
+        owner is None,
+        f"technical_config.environment.{field} names {name}, which registered parameter "
+        f"{owner!r} owns; a semantic environment value is stated as that parameter, never "
+        f"as a raw entry ({LITERAL_ENVIRONMENT_RULE})",
+    )
+    admitted = RAW_ENVIRONMENT_ADMISSION[field]
+    elsewhere = sorted(
+        other for other in ENVIRONMENT_RAW_FIELDS if name in RAW_ENVIRONMENT_ADMISSION[other]
+    )
+    _require(
+        name in admitted,
+        f"technical_config.environment.{field} names {name}, an unknown raw environment name: "
+        f"{LITERAL_ENVIRONMENT_RULE} admits only {', '.join(admitted) or '(nothing)'} there"
+        + (f", and admits {name} only in {', '.join(elsewhere)}" if elsewhere else ""),
+    )
+
+
 def _validate_environment(value: object) -> dict:
     block = _require_mapping(value, "technical_config.environment")
     _require_exact_fields(block, ENVIRONMENT_FIELDS, "technical_config.environment")
+    _require(
+        block["literal_rule"] == LITERAL_ENVIRONMENT_RULE,
+        f"technical_config.environment.literal_rule must be {LITERAL_ENVIRONMENT_RULE!r}, "
+        f"got {block['literal_rule']!r}",
+    )
     name_sets = {}
     for field in ENVIRONMENT_NAME_MAPS:
         mapping = _require_mapping(block[field], f"technical_config.environment.{field}")
@@ -399,6 +476,7 @@ def _validate_environment(value: object) -> dict:
             raise ProfileContractError(f"technical_config.environment.{field} name is invalid: {exc}") from exc
         name_sets[field] = set(mapping)
         for name in sorted(mapping):
+            _require_admitted_environment_name(name, field)
             label = f"technical_config.environment.{field}[{name}]"
             if field == "literal_values":
                 _require(
@@ -419,6 +497,8 @@ def _validate_environment(value: object) -> dict:
         len(set(unset)) == len(unset),
         f"technical_config.environment.deliberately_unset must not repeat a name: {unset!r}",
     )
+    for name in unset:
+        _require_admitted_environment_name(name, "deliberately_unset")
     name_sets["deliberately_unset"] = set(unset)
 
     fields = sorted(name_sets)
@@ -478,6 +558,10 @@ def validate_technical_config(value: object) -> dict:
         not present,
         f"technical_config must not carry deployment-local field(s): {', '.join(present)}",
     )
+    _require(
+        pc.RETIRED_SINGULAR_FIELD not in block,
+        f"technical_config: {pc.RETIRED_MESSAGE}",
+    )
     _require_exact_fields(block, TECHNICAL_CONFIG_FIELDS, "technical_config")
     _require(
         block["hash_rule"] == STARTUP_PROFILE_HASH_RULE,
@@ -486,7 +570,10 @@ def validate_technical_config(value: object) -> dict:
     runtime = _validate_runtime(block["runtime"])
     _require_token(block["execution_mode"], "technical_config.execution_mode")
     _validate_model_binding(block["model_binding"])
-    _require_token(block["parser"], "technical_config.parser")
+    try:
+        pc.validate_parser_config(block["parser_config"], "technical_config.parser_config")
+    except pc.ParserConfigError as exc:
+        raise ProfileContractError(str(exc)) from exc
     _require_token(block["backend"], "technical_config.backend")
     try:
         validate_context_cap(block["context_cap"])
@@ -775,35 +862,71 @@ def _require_exact_fields_optional(block: dict, fields: tuple, label: str) -> No
     _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
 
 
+def requested_activation_value(field: str, technical_config: dict) -> object:
+    """What the configuration asks for on this axis; None when a parser axis is DISABLED."""
+    if field in pc.PARSER_AXES:
+        return pc.active_parser_id(technical_config["parser_config"][field])
+    return technical_config[field]
+
+
+def _bind_requested_value(block: dict, field: str, label: str, technical_config: dict) -> None:
+    # Every mode, unobservable included: what a start requests and what it expects to have
+    # requested are the same fact, and an unobservable expectation is not licence to differ.
+    configured = requested_activation_value(field, technical_config)
+    if configured is None:
+        source = f"technical_config.parser_config.{field}"
+        _require(
+            block["requested_value"] is None,
+            f"{label}.requested_value must be null because {source}.mode is "
+            f"{pc.MODE_DISABLED}, got {block['requested_value']!r}",
+        )
+        _require(
+            block["confirmation_mode"] == CONFIRMATION_NOT_APPLICABLE,
+            f"{label}.confirmation_mode must be {CONFIRMATION_NOT_APPLICABLE} because "
+            f"{source}.mode is {pc.MODE_DISABLED}; a disabled axis activates nothing to "
+            f"confirm, got {block['confirmation_mode']!r}",
+        )
+        return
+    _require_token(block["requested_value"], f"{label}.requested_value")
+    _require(
+        block["requested_value"] == configured,
+        f"{label}.requested_value must equal the configured value: expectation states "
+        f"{block['requested_value']!r}, configuration states {configured!r}",
+    )
+
+
 def _validate_activation_expectation(
     value: object, field: str, records: dict, technical_config: dict
 ) -> dict:
     label = f"validation_expectations.{field}"
     block = _require_mapping(value, label)
     _require_exact_fields(block, ACTIVATION_EXPECTATION_FIELDS, label)
-    _require_token(block["requested_value"], f"{label}.requested_value")
-    # Every mode, unobservable included: what a start requests and what it expects to have
-    # requested are the same fact, and an unobservable expectation is not licence to differ.
-    _require(
-        block["requested_value"] == technical_config[field],
-        f"{label}.requested_value must equal technical_config.{field}: expectation states "
-        f"{block['requested_value']!r}, configuration states {technical_config[field]!r}",
-    )
     _require(
         block["confirmation_mode"] in CONFIRMATION_MODES,
         f"{label}.confirmation_mode must be one of {CONFIRMATION_MODES}, "
         f"got {block['confirmation_mode']!r}",
     )
+    _bind_requested_value(block, field, label, technical_config)
+
     expected_target = ACTIVATION_EVIDENCE_TARGETS[field]
     ids = _require_sorted_unique_ids(block["evidence_record_ids"], f"{label}.evidence_record_ids")
     for record_id in ids:
         record = records.get(record_id)
         _require(record is not None, f"{label}.evidence_record_ids references unknown record {record_id}")
+        # Exact successor only. The broad legacy target reaches a split axis solely through a
+        # Derived Assertion that names the axis and cites the legacy record as its input.
         _require(
             record.get("target_key") == expected_target,
             f"{label}.evidence_record_ids must reference {expected_target} records; "
             f"{record_id} targets {record.get('target_key')!r}",
         )
+        if record["record_kind"] == ev.DERIVED_ASSERTION:
+            unresolved = sorted(set(record["input_record_ids"]) - set(records))
+            _require(
+                not unresolved,
+                f"{label} references derivation {record_id} whose input(s) do not resolve: "
+                f"{', '.join(unresolved)}",
+            )
     return block
 
 
@@ -916,7 +1039,10 @@ def validate_profile(profile: object, records: object = ()) -> dict:
     validate_decision_map(block["decision_map"], technical_config, by_id)
     validate_memory_controls(block, by_id)
     validate_validation_expectations(block["validation_expectations"], by_id, technical_config)
-    _require_canonical_mapping(block["readiness_policy"], "readiness_policy")
+    try:
+        rp.validate_readiness_policy(block["readiness_policy"])
+    except rp.ReadinessPolicyError as exc:
+        raise ProfileContractError(str(exc)) from exc
 
     stated = block[PROFILE_RECORD_ID_FIELD]
     try:

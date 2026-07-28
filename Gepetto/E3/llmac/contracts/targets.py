@@ -14,8 +14,9 @@
 # Status: "Active"
 # Summary: >
 #   Target Definitions: one shared naming registry for evidence and profile records.
-#   A target says WHAT is being asserted about, its value contract, and whether its
-#   evidence binds to a first-class technical_config field or a free profile parameter.
+#   A target says WHAT is being asserted about, its value contract, whether its evidence
+#   binds to a first-class technical_config field or a free profile parameter, and which
+#   surface a free parameter renders onto.
 # Version: "0.1.0"
 # DocID: "4ced4cec4d4c1b842e8779ddef75ce9f1e114415ec6efcde2889ba02d8773550"
 # Visibility: "Visible"
@@ -57,11 +58,17 @@ PROFILE_DESTINATIONS = ("RUNTIME_PARAMETER", "FIRST_CLASS_FIELD", "EVIDENCE_ONLY
 FIRST_CLASS_FIELDS = MappingProxyType({
     "context_cap": "technical_config.context_cap",
     "tensor_parallel_size": "technical_config.parallelism.tensor_parallel_size",
-    "parser": "technical_config.parser",
     "backend": "technical_config.backend",
     "execution_mode": "technical_config.execution_mode",
 })
 SEMANTIC_ROLES = tuple(FIRST_CLASS_FIELDS)
+
+# Where a free parameter reaches the runtime. The renderer lives in W6; this says which
+# surface it must render onto, so one knob cannot arrive as both a flag and a variable.
+RENDER_ARGV = "ARGV"
+RENDER_ENVIRONMENT = "ENVIRONMENT"
+RENDER_GENERATED_ARTIFACT = "GENERATED_ARTIFACT"
+RENDER_TARGETS = (RENDER_ARGV, RENDER_ENVIRONMENT, RENDER_GENERATED_ARTIFACT)
 
 # What shape a claim value for this target may take. Closed: an open shape would let the
 # same target carry a number in one record and prose in the next.
@@ -74,6 +81,7 @@ LIST_VALUE_CONTRACTS = ("IDENTIFIER_SET",)
 FREE_PROFILE_DESTINATION = "RUNTIME_PARAMETER"
 
 _KEY_RE = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
+_ENVIRONMENT_NAME_RE = re.compile(r"\A[A-Z][A-Z0-9_]*\Z")
 
 # Spellings that are refused with a pointer rather than a bare "unknown key". Refused, never
 # resolved — an accepted alias would be a second name for one target.
@@ -100,6 +108,8 @@ class TargetDefinition:
     semantic_role: str | None
     profile_destination: str
     value_contract: str
+    render_target: str | None = None
+    environment_name: str | None = None
 
     def __post_init__(self) -> None:
         _require(bool(_KEY_RE.fullmatch(self.key)), f"target key must be lowercase <namespace>.<name>, got {self.key!r}")
@@ -125,10 +135,37 @@ class TargetDefinition:
             f"target {self.key}: semantic_role and FIRST_CLASS_FIELD must be set together, "
             f"got role={self.semantic_role!r} destination={self.profile_destination!r}",
         )
-        if self.kind == "RUNTIME_PARAMETER":
+        # Biconditional again: only a free parameter is rendered, and a rendered thing that
+        # is not a free parameter would name a surface nobody writes to.
+        _require(
+            (self.render_target is not None) == (self.profile_destination == FREE_PROFILE_DESTINATION),
+            f"target {self.key}: render_target and {FREE_PROFILE_DESTINATION} must be set together, "
+            f"got render_target={self.render_target!r} destination={self.profile_destination!r}",
+        )
+        if self.render_target is not None:
             _require(
-                bool(self.native_name),
-                f"target {self.key}: a RUNTIME_PARAMETER must carry the runtime-native flag name",
+                self.render_target in RENDER_TARGETS,
+                f"target {self.key}: render_target must be one of {RENDER_TARGETS}, "
+                f"got {self.render_target!r}",
+            )
+        _require(
+            (self.environment_name is not None) == (self.render_target == RENDER_ENVIRONMENT),
+            f"target {self.key}: environment_name is set exactly for render_target "
+            f"{RENDER_ENVIRONMENT}, got environment_name={self.environment_name!r} "
+            f"render_target={self.render_target!r}",
+        )
+        if self.environment_name is not None:
+            _require(
+                bool(_ENVIRONMENT_NAME_RE.fullmatch(self.environment_name)),
+                f"target {self.key}: environment_name must be an upper-case variable name, "
+                f"got {self.environment_name!r}",
+            )
+        if self.kind == "RUNTIME_PARAMETER":
+            # An environment parameter has no flag; its runtime-native name is the variable.
+            _require(
+                bool(self.native_name) != (self.render_target == RENDER_ENVIRONMENT),
+                f"target {self.key}: a RUNTIME_PARAMETER carries either a native flag name or "
+                f"an environment_name, never both and never neither",
             )
         if self.native_name is not None:
             _require(
@@ -153,13 +190,27 @@ def _require(condition: bool, message: str) -> None:
 
 
 _DEFINITIONS = (
-    TargetDefinition("vllm.gpu_memory_utilization", "RUNTIME_PARAMETER", "gpu_memory_utilization", None, "RUNTIME_PARAMETER", "FRACTION"),
+    TargetDefinition("vllm.gpu_memory_utilization", "RUNTIME_PARAMETER", "gpu_memory_utilization", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV),
     TargetDefinition("vllm.max_model_len", "RUNTIME_PARAMETER", "max_model_len", "context_cap", "FIRST_CLASS_FIELD", "POSITIVE_INT"),
-    TargetDefinition("vllm.max_num_batched_tokens", "RUNTIME_PARAMETER", "max_num_batched_tokens", None, "RUNTIME_PARAMETER", "POSITIVE_INT"),
-    TargetDefinition("vllm.quantization", "RUNTIME_PARAMETER", "quantization", None, "RUNTIME_PARAMETER", "IDENTIFIER"),
-    TargetDefinition("trtllm.kv_cache_free_gpu_memory_fraction", "RUNTIME_PARAMETER", "kv_cache_free_gpu_memory_fraction", None, "RUNTIME_PARAMETER", "FRACTION"),
+    TargetDefinition("vllm.max_num_batched_tokens", "RUNTIME_PARAMETER", "max_num_batched_tokens", None, "RUNTIME_PARAMETER", "POSITIVE_INT", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.quantization", "RUNTIME_PARAMETER", "quantization", None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.async_scheduling", "RUNTIME_PARAMETER", "async_scheduling", None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.dtype", "RUNTIME_PARAMETER", "dtype", None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.kv_cache_dtype", "RUNTIME_PARAMETER", "kv_cache_dtype", None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.max_num_seqs", "RUNTIME_PARAMETER", "max_num_seqs", None, "RUNTIME_PARAMETER", "POSITIVE_INT", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.enable_chunked_prefill", "RUNTIME_PARAMETER", "enable_chunked_prefill", None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.mamba_ssm_cache_dtype", "RUNTIME_PARAMETER", "mamba_ssm_cache_dtype", None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.speculative_config", "RUNTIME_PARAMETER", "speculative_config", None, "RUNTIME_PARAMETER", "STRUCTURED", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.limit_mm_per_prompt", "RUNTIME_PARAMETER", "limit_mm_per_prompt", None, "RUNTIME_PARAMETER", "STRUCTURED", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.trust_remote_code", "RUNTIME_PARAMETER", "trust_remote_code", None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ARGV),
+    TargetDefinition("vllm.nvfp4_gemm_backend", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_NVFP4_GEMM_BACKEND"),
+    TargetDefinition("vllm.use_v2_model_runner", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_USE_V2_MODEL_RUNNER"),
+    TargetDefinition("vllm.use_flashinfer_moe_fp4", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_USE_FLASHINFER_MOE_FP4"),
+    TargetDefinition("vllm.flashinfer_allreduce_backend", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_FLASHINFER_ALLREDUCE_BACKEND"),
+    TargetDefinition("vllm.allow_long_max_model_len", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_ALLOW_LONG_MAX_MODEL_LEN"),
+    TargetDefinition("trtllm.kv_cache_free_gpu_memory_fraction", "RUNTIME_PARAMETER", "kv_cache_free_gpu_memory_fraction", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV),
     TargetDefinition("trtllm.max_seq_len", "RUNTIME_PARAMETER", "max_seq_len", "context_cap", "FIRST_CLASS_FIELD", "POSITIVE_INT"),
-    TargetDefinition("sglang.mem_fraction_static", "RUNTIME_PARAMETER", "mem_fraction_static", None, "RUNTIME_PARAMETER", "FRACTION"),
+    TargetDefinition("sglang.mem_fraction_static", "RUNTIME_PARAMETER", "mem_fraction_static", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV),
     TargetDefinition("sglang.context_length", "RUNTIME_PARAMETER", "context_length", "context_cap", "FIRST_CLASS_FIELD", "POSITIVE_INT"),
     TargetDefinition("runtime.support_status", "SUPPORT", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
     TargetDefinition("runtime.known_issue", "DEFECT", None, None, "EVIDENCE_ONLY", "STRUCTURED"),
@@ -168,10 +219,13 @@ _DEFINITIONS = (
     TargetDefinition("model.quantization_algorithm", "MODEL_CONFIG", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
     TargetDefinition("model_config.quant_algo", "MODEL_CONFIG", "quant_algo", None, "EVIDENCE_ONLY", "IDENTIFIER"),
     TargetDefinition("tool_call.carried_by", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
+    # Retired as a support for a profile axis but never removed: sealed v1 records carry it,
+    # and reaching a new axis from it takes a Derived Assertion on that axis.
     TargetDefinition("runtime.parser_activation", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
+    TargetDefinition("runtime.reasoning_parser_activation", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
+    TargetDefinition("runtime.tool_call_parser_activation", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
     TargetDefinition("runtime.backend_activation", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER"),
 )
-
 
 def _build_registry(definitions):
     registry: dict[str, TargetDefinition] = {}
@@ -184,7 +238,24 @@ def _build_registry(definitions):
     return MappingProxyType(registry)
 
 
+def _build_environment_owners(definitions):
+    """One variable, one owner — two parameters writing one name is unrenderable."""
+    owners: dict[str, str] = {}
+    for definition in definitions:
+        if definition.environment_name is None:
+            continue
+        seen = owners.get(definition.environment_name)
+        if seen is not None:
+            raise TargetContractError(
+                f"environment variable {definition.environment_name!r} is claimed by both "
+                f"{seen!r} and {definition.key!r}"
+            )
+        owners[definition.environment_name] = definition.key
+    return MappingProxyType(owners)
+
+
 _REGISTRY = _build_registry(_DEFINITIONS)
+_ENVIRONMENT_OWNERS = _build_environment_owners(_DEFINITIONS)
 
 
 def validate_key(key: object) -> str:
@@ -223,6 +294,15 @@ def definition(key: object) -> TargetDefinition:
 
 def first_class_field(key: object) -> str | None:
     return definition(key).first_class_field
+
+
+def environment_owner(name: object) -> str | None:
+    """Which registered parameter owns this environment variable, or None if it is free."""
+    return _ENVIRONMENT_OWNERS.get(name) if isinstance(name, str) else None
+
+
+def environment_names() -> tuple[str, ...]:
+    return tuple(sorted(_ENVIRONMENT_OWNERS))
 
 
 def require_free_profile_parameter(key: object) -> TargetDefinition:

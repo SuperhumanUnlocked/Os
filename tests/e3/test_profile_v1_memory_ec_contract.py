@@ -293,9 +293,9 @@ class TestEcComputability:
     def test_the_projection_is_a_deep_copy(self):
         record = profile()
         projection = pf.deployment_projection(record)
-        projection["parser"] = "mutated"
+        projection["backend"] = "mutated"
         projection["parallelism"]["tensor_parallel_size"] = 8
-        assert record["technical_config"]["parser"] == "none"
+        assert record["technical_config"]["backend"] == "vllm"
         assert record["technical_config"]["parallelism"]["tensor_parallel_size"] == 1
 
     def test_an_independently_hashed_projection_matches(self):
@@ -320,7 +320,7 @@ class TestEcComputability:
     def test_a_different_but_valid_config_differs(self):
         record = profile()
         other = pf.deployment_projection(record)
-        other["parser"] = "gemma4"
+        other["backend"] = "marlin"
         from Gepetto.E3.llmac.identity import sha256_id
 
         assert (
@@ -387,7 +387,7 @@ class TestEcComputability:
 
     def test_an_invalid_local_config_is_not_comparable(self):
         record = profile()
-        record["technical_config"]["parser"] = "two words"
+        record["technical_config"]["backend"] = "two words"
         assert (
             pf.compare_with_deployed(
                 record,
@@ -437,7 +437,7 @@ class TestEcComputability:
     def test_a_valid_projection_with_a_wrong_hash_is_stale_not_differs(self):
         record = profile()
         other = pf.deployment_projection(record)
-        other["parser"] = "gemma4"
+        other["backend"] = "marlin"
         assert (
             pf.compare_with_deployed(
                 record, deployed_projection=other, deployed_hash="0" * 64

@@ -117,7 +117,7 @@ class TestProfileInputCertification:
 
     def test_a_malformed_technical_config_refuses(self):
         config = dict(technical_config())
-        config.pop("parser")
+        config.pop("parser_config")
         with pytest.raises(CampaignCellError, match="not AP-3-expressible"):
             cc.seal_campaign_cell(
                 cell_draft(profile_input=profile_input(technical_config=config)), **dependencies()

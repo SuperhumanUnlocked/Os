@@ -26,11 +26,25 @@ import pytest
 from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.targets import TargetContractError, TargetDefinition
 
-INITIAL_KEYS = (
+REGISTERED_KEYS = (
     "vllm.gpu_memory_utilization",
     "vllm.max_model_len",
     "vllm.max_num_batched_tokens",
     "vllm.quantization",
+    "vllm.async_scheduling",
+    "vllm.dtype",
+    "vllm.kv_cache_dtype",
+    "vllm.max_num_seqs",
+    "vllm.enable_chunked_prefill",
+    "vllm.mamba_ssm_cache_dtype",
+    "vllm.speculative_config",
+    "vllm.limit_mm_per_prompt",
+    "vllm.trust_remote_code",
+    "vllm.nvfp4_gemm_backend",
+    "vllm.use_flashinfer_moe_fp4",
+    "vllm.flashinfer_allreduce_backend",
+    "vllm.allow_long_max_model_len",
+    "vllm.use_v2_model_runner",
     "trtllm.kv_cache_free_gpu_memory_fraction",
     "trtllm.max_seq_len",
     "sglang.mem_fraction_static",
@@ -43,17 +57,48 @@ INITIAL_KEYS = (
     "model_config.quant_algo",
     "tool_call.carried_by",
     "runtime.parser_activation",
+    "runtime.reasoning_parser_activation",
+    "runtime.tool_call_parser_activation",
     "runtime.backend_activation",
 )
 
+# The keys AP-3 sealed. Appending is allowed; losing one would orphan sealed v1 records.
+AP3_KEYS = tuple(
+    key
+    for key in REGISTERED_KEYS
+    if key
+    not in {
+        "vllm.async_scheduling",
+        "vllm.dtype",
+        "vllm.kv_cache_dtype",
+        "vllm.max_num_seqs",
+        "vllm.enable_chunked_prefill",
+        "vllm.mamba_ssm_cache_dtype",
+        "vllm.speculative_config",
+        "vllm.limit_mm_per_prompt",
+        "vllm.trust_remote_code",
+        "vllm.nvfp4_gemm_backend",
+        "vllm.use_flashinfer_moe_fp4",
+        "vllm.flashinfer_allreduce_backend",
+        "vllm.allow_long_max_model_len",
+        "vllm.use_v2_model_runner",
+        "runtime.reasoning_parser_activation",
+        "runtime.tool_call_parser_activation",
+    }
+)
 
-class TestTheInitialRegistry:
-    @pytest.mark.parametrize("key", INITIAL_KEYS)
-    def test_every_initial_target_is_defined(self, key):
+
+class TestTheRegistry:
+    @pytest.mark.parametrize("key", REGISTERED_KEYS)
+    def test_every_registered_target_is_defined(self, key):
         assert targets.definition(key).key == key
 
-    def test_the_registry_holds_exactly_the_initial_set(self):
-        assert set(targets.keys()) == set(INITIAL_KEYS)
+    def test_the_registry_holds_exactly_the_registered_set(self):
+        assert set(targets.keys()) == set(REGISTERED_KEYS)
+
+    @pytest.mark.parametrize("key", AP3_KEYS)
+    def test_no_ap3_key_was_renamed_or_removed(self, key):
+        assert targets.is_registered(key)
 
     def test_definitions_are_immutable(self):
         found = targets.definition("vllm.max_model_len")
@@ -92,7 +137,7 @@ class TestKeyGrammar:
         with pytest.raises(TargetContractError, match="must be str"):
             targets.validate_key(7)
 
-    @pytest.mark.parametrize("key", INITIAL_KEYS)
+    @pytest.mark.parametrize("key", REGISTERED_KEYS)
     def test_every_initial_key_satisfies_the_grammar(self, key):
         assert targets.validate_key(key) == key
 
@@ -309,12 +354,92 @@ class TestDefinitionFieldContracts:
             TargetDefinition("vllm.probe", "RUNTIME_PARAMETER", "probe", "kv_budget", "FIRST_CLASS_FIELD", "FRACTION")
 
     def test_a_runtime_parameter_must_carry_its_native_name(self):
-        with pytest.raises(TargetContractError, match="runtime-native flag name"):
-            TargetDefinition("vllm.probe", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "FRACTION")
+        with pytest.raises(TargetContractError, match="either a native flag name or"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "FRACTION",
+                render_target="ARGV",
+            )
 
     def test_a_native_name_must_match_the_key(self):
         with pytest.raises(TargetContractError, match="must be the key's own name part"):
-            TargetDefinition("vllm.probe", "RUNTIME_PARAMETER", "gmu", None, "RUNTIME_PARAMETER", "FRACTION")
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", "gmu", None, "RUNTIME_PARAMETER", "FRACTION",
+                render_target="ARGV",
+            )
+
+
+class TestRenderTargetContracts:
+    def test_the_three_render_surfaces_are_closed(self):
+        assert targets.RENDER_TARGETS == ("ARGV", "ENVIRONMENT", "GENERATED_ARTIFACT")
+
+    def test_a_free_parameter_without_a_render_target_is_rejected(self):
+        with pytest.raises(TargetContractError, match="render_target and RUNTIME_PARAMETER"):
+            TargetDefinition("vllm.probe", "RUNTIME_PARAMETER", "probe", None, "RUNTIME_PARAMETER", "FRACTION")
+
+    def test_an_evidence_only_target_may_not_carry_a_render_target(self):
+        with pytest.raises(TargetContractError, match="render_target and RUNTIME_PARAMETER"):
+            TargetDefinition(
+                "runtime.probe", "BEHAVIOR", None, None, "EVIDENCE_ONLY", "IDENTIFIER",
+                render_target="ARGV",
+            )
+
+    def test_an_unknown_render_target_is_rejected(self):
+        with pytest.raises(TargetContractError, match="render_target must be one of"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", "probe", None, "RUNTIME_PARAMETER", "FRACTION",
+                render_target="STDIN",
+            )
+
+    def test_an_environment_parameter_needs_a_variable_name(self):
+        with pytest.raises(TargetContractError, match="environment_name is set exactly for"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ENVIRONMENT",
+            )
+
+    def test_an_argv_parameter_may_not_carry_a_variable_name(self):
+        with pytest.raises(TargetContractError, match="environment_name is set exactly for"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", "probe", None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ARGV", environment_name="VLLM_PROBE",
+            )
+
+    @pytest.mark.parametrize("name", ["vllm_probe", "1PROBE", "HAS-DASH", "HAS SPACE", ""])
+    def test_a_malformed_variable_name_is_rejected(self, name):
+        with pytest.raises(TargetContractError, match="environment_name"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ENVIRONMENT", environment_name=name,
+            )
+
+    def test_an_environment_parameter_may_not_also_carry_a_flag_name(self):
+        with pytest.raises(TargetContractError, match="either a native flag name or"):
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", "probe", None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ENVIRONMENT", environment_name="VLLM_PROBE",
+            )
+
+    def test_two_parameters_may_not_claim_one_variable(self):
+        pair = (
+            TargetDefinition(
+                "vllm.probe", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ENVIRONMENT", environment_name="VLLM_PROBE",
+            ),
+            TargetDefinition(
+                "vllm.other", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER",
+                render_target="ENVIRONMENT", environment_name="VLLM_PROBE",
+            ),
+        )
+        with pytest.raises(TargetContractError, match="is claimed by both"):
+            targets._build_environment_owners(pair)
+
+    def test_the_registered_variables_resolve_to_their_owners(self):
+        for name in targets.environment_names():
+            assert targets.definition(targets.environment_owner(name)).environment_name == name
+
+    def test_an_unregistered_variable_has_no_owner(self):
+        assert targets.environment_owner("HF_HOME") is None
+        assert targets.environment_owner(7) is None
 
     @pytest.mark.parametrize("found", targets.definitions(), ids=lambda d: d.key)
     def test_every_definition_declares_a_closed_value_contract(self, found):

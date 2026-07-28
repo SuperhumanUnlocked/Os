@@ -26,12 +26,22 @@ import copy
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.contracts.resolved_launch_v1 import ResolvedLaunchError
 from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
-from .profile_v1_test_support import GMU, profile, technical_config
+from .profile_v1_test_support import (
+    GMU,
+    activation,
+    expectations,
+    parser_axis,
+    parser_config,
+    profile,
+    readiness,
+    technical_config,
+)
 from .resolved_launch_v1_test_support import (
     ARTIFACT_DIGEST,
     ENDPOINT,
@@ -594,8 +604,14 @@ class TestSuppliedProfileIntegrity:
 
     def test_a_malformed_technical_config_is_refused(self):
         descriptor, forged = self._forged()
-        forged["technical_config"]["parser"] = "two words"
-        with pytest.raises(ResolvedLaunchError, match="profile technical_config.parser must be a strict token"):
+        forged["technical_config"]["backend"] = "two words"
+        with pytest.raises(ResolvedLaunchError, match="profile technical_config.backend must be a strict token"):
+            rl.validate_resolved_launch(descriptor, forged)
+
+    def test_a_retired_singular_parser_in_the_technical_config_is_refused(self):
+        descriptor, forged = self._forged()
+        forged["technical_config"]["parser"] = "qwen3_coder"
+        with pytest.raises(ResolvedLaunchError, match="is retired and has no alias"):
             rl.validate_resolved_launch(descriptor, forged)
 
     def test_a_deployment_local_field_in_the_technical_config_is_refused(self):
@@ -649,6 +665,45 @@ class TestHashBoundary:
         record = profile()
         descriptor = resolved_launch(record=record)
         assert descriptor["startup_profile_hash"] == pf.startup_profile_hash(record["technical_config"])
+
+    @pytest.mark.parametrize(
+        "axis,change",
+        [
+            ("reasoning", {"reasoning": parser_axis(pc.MODE_BUILTIN, parser_id="super_v3")}),
+            (
+                "tool_call",
+                {"tool_call": parser_axis(pc.MODE_BUILTIN, parser_id="qwen3_coder", tool_choice="ENABLED")},
+            ),
+        ],
+    )
+    def test_a_parser_axis_change_moves_both_hashes_and_the_descriptor(self, axis, change):
+        """The whole point of the split: each axis is its own deployment identity."""
+        first_record = profile()
+        second_config = technical_config(parser_config=parser_config(**change))
+        second_record = profile(
+            config=second_config,
+            validation_expectations=expectations(**{
+                f"{axis}_parser": activation(
+                    pf.requested_activation_value(f"{axis}_parser", second_config)
+                )
+            }),
+        )
+        first = resolved_launch(record=first_record)
+        second = resolved_launch(record=second_record)
+        assert pf.validate_profile(first_record) and pf.validate_profile(second_record)
+        assert rl.validate_resolved_launch(first, first_record)
+        assert rl.validate_resolved_launch(second, second_record)
+        assert first["startup_profile_hash"] != second["startup_profile_hash"]
+        assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
+
+    def test_a_readiness_change_moves_the_record_id_but_not_the_launch(self):
+        """Readiness is record-level, so the descriptor a renderer produces is unmoved."""
+        config = technical_config()
+        first_record = profile(config=copy.deepcopy(config))
+        second_record = profile(config=copy.deepcopy(config), readiness_policy=readiness(path="/health_generate"))
+        assert pf.validate_profile(first_record) and pf.validate_profile(second_record)
+        assert first_record["profile_record_id"] != second_record["profile_record_id"]
+        assert first_record["startup_profile_hash"] == second_record["startup_profile_hash"]
 
 
 class TestNonMutation:

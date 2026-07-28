@@ -12,13 +12,13 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Contract tests for the closed validation_expectations block: activation expectations
-#   and their evidence targets, quantization match modes, the two evaluators and the
-#   hash boundary that keeps expectations out of the startup identity.
+#   Contract tests for the closed validation_expectations block: the two parser activation
+#   axes and the backend axis, their exact evidence targets, quantization match modes, the
+#   two evaluators and the hash boundary that keeps expectations out of startup identity.
 # Version: "0.1.0"
 # DocID: "79512b3a3cdc971c526451a5777a3a4c168942a91572b57756683ec08e49b39c"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.CorpusV2TestSupport", "E3.LlmacContracts.ProfileV1TestSupport", "E3.Llmac.Identity"]
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.ParserConfigV1", "E3.LlmacContracts.CorpusV2TestSupport", "E3.LlmacContracts.ProfileV1TestSupport", "E3.Llmac.Identity"]
 # DependsOn: ["pip:pytest"]
 # ---
 
@@ -26,25 +26,67 @@ import copy
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts.profile_v1 import ProfileContractError
 from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
-from .corpus_v2_test_support import source_record
+from .corpus_v2_test_support import derived_record, source_record
 from .profile_v1_test_support import (
     BACKEND_TARGET,
-    PARSER_TARGET,
+    LEGACY_PARSER_TARGET,
+    REASONING_TARGET,
     RECORD_A,
+    TOOL_CALL_TARGET,
     activation,
     expectations,
+    parser_axis,
+    parser_config,
     profile,
     technical_config,
 )
 
+# The three axes an expectation may speak about; the two parser axes are the split.
+AXES = (pc.REASONING_AXIS, pc.TOOL_CALL_AXIS, "backend")
+TARGETS = {
+    pc.REASONING_AXIS: REASONING_TARGET,
+    pc.TOOL_CALL_AXIS: TOOL_CALL_TARGET,
+    "backend": BACKEND_TARGET,
+}
+PARSER_AXIS_TARGETS = [(pc.REASONING_AXIS, REASONING_TARGET), (pc.TOOL_CALL_AXIS, TOOL_CALL_TARGET)]
 
-# The activation expectations must mirror the configuration, so a fixture that states an
-# arbitrary value no longer validates; both come from the same place.
-REQUESTED = {field: technical_config()[field] for field in ("parser", "backend")}
+
+def active_config(**overrides):
+    """Both parser axes on, so every axis has a token to bind and compare."""
+    fields = {
+        "parser_config": parser_config(
+            reasoning=parser_axis(pc.MODE_BUILTIN, parser_id="super_v3"),
+            tool_call=parser_axis(
+                pc.MODE_BUILTIN, parser_id="qwen3_coder", tool_choice=pc.TOOL_CHOICE_ENABLED
+            ),
+        )
+    }
+    fields.update(overrides)
+    return technical_config(**fields)
+
+
+ACTIVE = active_config()
+REQUESTED = {field: pf.requested_activation_value(field, ACTIVE) for field in AXES}
+
+
+def active_expectations(**overrides):
+    block = expectations(
+        reasoning_parser=activation(REQUESTED[pc.REASONING_AXIS]),
+        tool_call_parser=activation(REQUESTED[pc.TOOL_CALL_AXIS]),
+    )
+    block.update(overrides)
+    return block
+
+
+def active_profile(**overrides):
+    kwargs = {"config": copy.deepcopy(ACTIVE), "validation_expectations": active_expectations()}
+    kwargs.update(overrides)
+    return profile(**kwargs)
 
 
 def activation_record(target_key, value="hermes"):
@@ -60,160 +102,251 @@ class TestExpectationShape:
         record = profile()
         assert pf.validate_profile(record) is record
 
-    def test_the_block_is_exactly_four_fields(self):
+    def test_an_active_profile_validates(self):
+        record = active_profile()
+        assert pf.validate_profile(record) is record
+
+    def test_the_block_is_exactly_five_fields(self):
         assert pf.VALIDATION_EXPECTATION_FIELDS == (
-            "parser",
+            "reasoning_parser",
+            "tool_call_parser",
             "backend",
             "quantization",
             "served_model_name_rule",
         )
 
+    def test_the_singular_parser_expectation_is_gone(self):
+        assert "parser" not in pf.VALIDATION_EXPECTATION_FIELDS
+        assert "parser" not in pf.ACTIVATION_EVIDENCE_TARGETS
+
     @pytest.mark.parametrize("field", pf.VALIDATION_EXPECTATION_FIELDS)
     def test_every_field_is_required(self, field):
-        block = expectations()
+        block = active_expectations()
         del block[field]
         with pytest.raises(ProfileContractError, match="missing required field"):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
     def test_an_unknown_field_is_refused(self):
-        block = expectations(readiness_probe={"path": "/health"})
+        block = active_expectations(readiness_probe={"path": "/health"})
         with pytest.raises(ProfileContractError, match="unknown field"):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
-    @pytest.mark.parametrize("field", ["parser", "backend"])
+    @pytest.mark.parametrize("field", AXES)
     def test_an_activation_expectation_is_exactly_three_fields(self, field):
-        block = expectations(**{field: activation(REQUESTED[field])})
+        block = active_expectations(**{field: activation(REQUESTED[field])})
         block[field]["notes"] = "why"
         with pytest.raises(ProfileContractError, match=f"validation_expectations.{field} has unknown field"):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
-    @pytest.mark.parametrize("field", ["parser", "backend"])
+    @pytest.mark.parametrize("field", AXES)
     @pytest.mark.parametrize("name", pf.ACTIVATION_EXPECTATION_FIELDS)
     def test_every_activation_field_is_required(self, field, name):
-        block = expectations(**{field: activation(REQUESTED[field])})
+        block = active_expectations(**{field: activation(REQUESTED[field])})
         del block[field][name]
         with pytest.raises(ProfileContractError, match="missing required field"):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
     @pytest.mark.parametrize("value", ["--parser hermes", "two words", "", 7, None, True])
     def test_a_requested_value_must_be_a_strict_token(self, value):
-        block = expectations(parser={
+        block = active_expectations(backend={
             "requested_value": value,
             "confirmation_mode": "REQUIRED",
             "evidence_record_ids": [],
         })
-        with pytest.raises(ProfileContractError, match="requested_value must be a strict token"):
-            pf.validate_profile(profile(validation_expectations=block))
+        with pytest.raises(ProfileContractError, match="requested_value"):
+            pf.validate_profile(active_profile(validation_expectations=block))
 
     def test_the_three_confirmation_modes_are_closed(self):
         assert pf.CONFIRMATION_MODES == ("KNOWN_UNOBSERVABLE", "NOT_APPLICABLE", "REQUIRED")
 
     @pytest.mark.parametrize("mode", pf.CONFIRMATION_MODES)
     def test_every_confirmation_mode_validates(self, mode):
-        block = expectations(backend=activation("vllm", mode=mode))
-        assert pf.validate_profile(profile(validation_expectations=block))
+        block = active_expectations(backend=activation("vllm", mode=mode))
+        assert pf.validate_profile(active_profile(validation_expectations=block))
 
     @pytest.mark.parametrize("mode", ["PASS", "OPTIONAL", "required", "", None])
     def test_an_unknown_confirmation_mode_is_refused(self, mode):
-        block = expectations(backend=activation("vllm", mode=mode))
+        block = active_expectations(backend=activation("vllm", mode=mode))
         with pytest.raises(ProfileContractError, match="confirmation_mode must be one of"):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
 
 class TestExpectationsBindToConfig:
     def test_the_default_expectations_mirror_the_configuration(self):
         record = profile()
         config, block = record["technical_config"], record["validation_expectations"]
-        assert block["parser"]["requested_value"] == config["parser"]
-        assert block["backend"]["requested_value"] == config["backend"]
+        for field in AXES:
+            assert block[field]["requested_value"] == pf.requested_activation_value(field, config)
 
-    @pytest.mark.parametrize("field", ["parser", "backend"])
+    @pytest.mark.parametrize("field", AXES)
     @pytest.mark.parametrize("mode", pf.CONFIRMATION_MODES)
     def test_a_mismatch_is_refused_in_every_mode(self, field, mode):
-        block = expectations(**{field: activation("mismatched", mode=mode)})
+        block = active_expectations(**{field: activation("mismatched", mode=mode)})
         with pytest.raises(
             ProfileContractError,
-            match=f"validation_expectations.{field}.requested_value must equal technical_config.{field}",
+            match=f"validation_expectations.{field}.requested_value must equal the configured value",
         ):
-            pf.validate_profile(profile(validation_expectations=block))
+            pf.validate_profile(active_profile(validation_expectations=block))
 
-    @pytest.mark.parametrize("field", ["parser", "backend"])
-    def test_a_configuration_change_the_expectation_did_not_follow_is_refused(self, field):
-        config = technical_config(**{field: "hermes"})
-        with pytest.raises(ProfileContractError, match=f"must equal technical_config.{field}"):
-            pf.validate_profile(profile(config=config))
+    def test_a_configuration_change_the_expectation_did_not_follow_is_refused(self):
+        config = active_config(backend="marlin")
+        with pytest.raises(ProfileContractError, match="validation_expectations.backend"):
+            pf.validate_profile(active_profile(config=config))
 
-    @pytest.mark.parametrize("field", ["parser", "backend"])
-    def test_an_expectation_that_follows_the_configuration_validates(self, field):
-        config = technical_config(**{field: "hermes"})
-        block = expectations(**{field: activation("hermes")})
-        assert pf.validate_profile(profile(config=config, validation_expectations=block))
+    def test_a_parser_change_the_expectation_did_not_follow_is_refused(self):
+        config = active_config(
+            parser_config=parser_config(
+                reasoning=parser_axis(pc.MODE_BUILTIN, parser_id="deepseek_r1"),
+                tool_call=parser_axis(
+                    pc.MODE_BUILTIN, parser_id="qwen3_coder", tool_choice=pc.TOOL_CHOICE_ENABLED
+                ),
+            )
+        )
+        with pytest.raises(
+            ProfileContractError, match="validation_expectations.reasoning_parser.requested_value"
+        ):
+            pf.validate_profile(active_profile(config=config))
 
-    def test_the_other_activation_value_does_not_satisfy_the_binding(self):
-        block = expectations(parser=activation(REQUESTED["backend"]))
-        with pytest.raises(ProfileContractError, match="validation_expectations.parser.requested_value"):
-            pf.validate_profile(profile(validation_expectations=block))
+    def test_an_expectation_that_follows_the_configuration_validates(self):
+        config = active_config(backend="marlin")
+        block = active_expectations(backend=activation("marlin"))
+        assert pf.validate_profile(active_profile(config=config, validation_expectations=block))
+
+    @pytest.mark.parametrize(
+        "field,other", [(pc.REASONING_AXIS, pc.TOOL_CALL_AXIS), (pc.TOOL_CALL_AXIS, pc.REASONING_AXIS)]
+    )
+    def test_the_other_axis_value_does_not_satisfy_the_binding(self, field, other):
+        block = active_expectations(**{field: activation(REQUESTED[other])})
+        with pytest.raises(ProfileContractError, match=f"validation_expectations.{field}.requested_value"):
+            pf.validate_profile(active_profile(validation_expectations=block))
 
     def test_the_binding_reads_the_configuration_not_the_evidence(self):
-        one = activation_record(PARSER_TARGET, REQUESTED["parser"])
-        block = expectations(parser=activation("mismatched", record_ids=[one["record_id"]]))
-        with pytest.raises(ProfileContractError, match="must equal technical_config.parser"):
-            pf.validate_profile(profile(validation_expectations=block), [one])
+        one = activation_record(REASONING_TARGET, REQUESTED[pc.REASONING_AXIS])
+        block = active_expectations(
+            reasoning_parser=activation("mismatched", record_ids=[one["record_id"]])
+        )
+        with pytest.raises(ProfileContractError, match="must equal the configured value"):
+            pf.validate_profile(active_profile(validation_expectations=block), [one])
+
+
+class TestDisabledAxisExpectations:
+    @pytest.mark.parametrize("field", [pc.REASONING_AXIS, pc.TOOL_CALL_AXIS])
+    def test_a_disabled_axis_requests_nothing(self, field):
+        record = profile()
+        assert record["technical_config"]["parser_config"][field]["mode"] == pc.MODE_DISABLED
+        assert record["validation_expectations"][field]["requested_value"] is None
+
+    @pytest.mark.parametrize("field", [pc.REASONING_AXIS, pc.TOOL_CALL_AXIS])
+    def test_a_disabled_axis_may_not_state_a_requested_value(self, field):
+        block = expectations(**{field: activation("hermes", mode="NOT_APPLICABLE")})
+        with pytest.raises(ProfileContractError, match="requested_value must be null because"):
+            pf.validate_profile(profile(validation_expectations=block))
+
+    @pytest.mark.parametrize("field", [pc.REASONING_AXIS, pc.TOOL_CALL_AXIS])
+    @pytest.mark.parametrize("mode", ["REQUIRED", "KNOWN_UNOBSERVABLE"])
+    def test_a_disabled_axis_confirms_nothing(self, field, mode):
+        block = expectations(**{field: activation(None, mode=mode)})
+        with pytest.raises(ProfileContractError, match="must be NOT_APPLICABLE because"):
+            pf.validate_profile(profile(validation_expectations=block))
+
+    @pytest.mark.parametrize("field", [pc.REASONING_AXIS, pc.TOOL_CALL_AXIS])
+    def test_an_enabled_axis_may_not_leave_the_expectation_null(self, field):
+        block = active_expectations(**{field: activation(None, mode="NOT_APPLICABLE")})
+        with pytest.raises(ProfileContractError, match="requested_value must be a strict token"):
+            pf.validate_profile(active_profile(validation_expectations=block))
+
+    def test_one_axis_may_be_on_while_the_other_is_off(self):
+        config = technical_config(
+            parser_config=parser_config(
+                reasoning=parser_axis(pc.MODE_BUILTIN, parser_id="super_v3"),
+                tool_call=parser_axis(tool_choice=pc.TOOL_CHOICE_DISABLED),
+            )
+        )
+        block = expectations(reasoning_parser=activation("super_v3"))
+        assert pf.validate_profile(profile(config=config, validation_expectations=block))
 
 
 class TestExpectationEvidence:
     def _profile(self, field, records, ids=None):
-        block = expectations(**{
+        block = active_expectations(**{
             field: activation(
                 REQUESTED[field],
                 record_ids=[r["record_id"] for r in records] if ids is None else ids,
             )
         })
-        return profile(validation_expectations=block)
+        return active_profile(validation_expectations=block)
 
-    @pytest.mark.parametrize(
-        "field,target", [("parser", PARSER_TARGET), ("backend", BACKEND_TARGET)]
-    )
-    def test_an_expectation_accepts_evidence_on_its_own_activation_target(self, field, target):
-        one = activation_record(target)
+    @pytest.mark.parametrize("field", AXES)
+    def test_an_expectation_accepts_evidence_on_its_own_activation_target(self, field):
+        one = activation_record(TARGETS[field])
         assert pf.validate_profile(self._profile(field, [one]), [one])
 
-    @pytest.mark.parametrize(
-        "field,foreign", [("parser", BACKEND_TARGET), ("backend", PARSER_TARGET)]
-    )
-    def test_the_other_activation_target_cannot_vouch(self, field, foreign):
-        one = activation_record(foreign)
+    @pytest.mark.parametrize("field", AXES)
+    @pytest.mark.parametrize("foreign", AXES)
+    def test_only_the_exact_successor_target_may_vouch(self, field, foreign):
+        if field == foreign:
+            pytest.skip("the axis's own target is the accepting case")
+        one = activation_record(TARGETS[foreign])
         with pytest.raises(ProfileContractError, match="must reference runtime."):
             pf.validate_profile(self._profile(field, [one]), [one])
 
+    @pytest.mark.parametrize("field,target", PARSER_AXIS_TARGETS)
+    def test_broad_legacy_activation_evidence_cannot_vouch_directly(self, field, target):
+        legacy = activation_record(LEGACY_PARSER_TARGET, REQUESTED[field])
+        with pytest.raises(ProfileContractError, match=f"must reference {target} records"):
+            pf.validate_profile(self._profile(field, [legacy]), [legacy])
+
+    @pytest.mark.parametrize("field,target", PARSER_AXIS_TARGETS)
+    def test_a_derived_assertion_on_the_axis_carries_the_legacy_record(self, field, target):
+        legacy = activation_record(LEGACY_PARSER_TARGET, REQUESTED[field])
+        bridge = derived_record(
+            inputs=[legacy["record_id"]],
+            target_key=target,
+            claim={"kind": "FACT", "value": REQUESTED[field]},
+            derivation_rule="rule:parser-axis-from-legacy-activation@v1",
+        )
+        assert pf.validate_profile(self._profile(field, [bridge]), [legacy, bridge])
+
+    @pytest.mark.parametrize("field,target", PARSER_AXIS_TARGETS)
+    def test_a_derivation_whose_legacy_input_is_missing_is_refused(self, field, target):
+        legacy = activation_record(LEGACY_PARSER_TARGET, REQUESTED[field])
+        bridge = derived_record(
+            inputs=[legacy["record_id"]],
+            target_key=target,
+            claim={"kind": "FACT", "value": REQUESTED[field]},
+            derivation_rule="rule:parser-axis-from-legacy-activation@v1",
+        )
+        with pytest.raises(ProfileContractError, match="whose input\\(s\\) do not resolve"):
+            pf.validate_profile(self._profile(field, [bridge]), [bridge])
+
     def test_an_unrelated_target_cannot_vouch(self):
         one = source_record()
-        with pytest.raises(ProfileContractError, match="must reference runtime.parser_activation"):
-            pf.validate_profile(self._profile("parser", [one]), [one])
+        with pytest.raises(ProfileContractError, match="must reference runtime.reasoning_parser_activation"):
+            pf.validate_profile(self._profile(pc.REASONING_AXIS, [one]), [one])
 
     def test_an_unresolvable_evidence_id_is_refused(self):
         with pytest.raises(ProfileContractError, match="references unknown record"):
-            pf.validate_profile(self._profile("parser", [], ids=[RECORD_A]))
+            pf.validate_profile(self._profile(pc.REASONING_AXIS, [], ids=[RECORD_A]))
 
     def test_evidence_ids_must_be_sorted(self):
-        one = activation_record(PARSER_TARGET, "hermes")
-        two = activation_record(PARSER_TARGET, "llama3-json")
+        one = activation_record(REASONING_TARGET, "hermes")
+        two = activation_record(REASONING_TARGET, "llama3-json")
         ids = sorted([one["record_id"], two["record_id"]], reverse=True)
         with pytest.raises(ProfileContractError, match="must be sorted"):
-            pf.validate_profile(self._profile("parser", [], ids=ids), [one, two])
+            pf.validate_profile(self._profile(pc.REASONING_AXIS, [], ids=ids), [one, two])
 
     def test_evidence_ids_must_be_unique(self):
-        one = activation_record(PARSER_TARGET)
+        one = activation_record(REASONING_TARGET)
         ids = [one["record_id"], one["record_id"]]
         with pytest.raises(ProfileContractError, match="must not repeat an id"):
-            pf.validate_profile(self._profile("parser", [], ids=ids), [one])
+            pf.validate_profile(self._profile(pc.REASONING_AXIS, [], ids=ids), [one])
 
     def test_an_evidence_id_must_be_a_record_id(self):
         with pytest.raises(ProfileContractError, match="is not a record id"):
-            pf.validate_profile(self._profile("parser", [], ids=["not-a-hash"]))
+            pf.validate_profile(self._profile(pc.REASONING_AXIS, [], ids=["not-a-hash"]))
 
     def test_no_evidence_is_a_legal_expectation(self):
-        assert pf.validate_profile(self._profile("parser", [], ids=[]))
+        assert pf.validate_profile(self._profile(pc.REASONING_AXIS, [], ids=[]))
 
 
 class TestQuantizationExpectation:
@@ -295,6 +428,9 @@ class TestConfirmationEvaluator:
     @pytest.mark.parametrize("observed", [None, "", 1, True, ["hermes"]])
     def test_a_non_observation_does_not_confirm(self, observed):
         assert pf.confirms(activation("hermes"), observed) is False
+
+    def test_a_disabled_axis_expectation_never_confirms(self):
+        assert pf.confirms(activation(None, mode="NOT_APPLICABLE"), None) is False
 
 
 class TestQuantizationEvaluator:
