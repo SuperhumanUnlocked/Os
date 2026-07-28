@@ -28,19 +28,20 @@ surfaces here instead of drifting silently.
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.contracts import targets
 
-from .profile_v1_test_support import technical_config
-from .resolved_launch_v1_test_support import resolved_launch
+from .profile_v1_test_support import NEMOTRON_PLUGIN, PLUGIN_TARGET, plugin_config, technical_config
+from .resolved_launch_v1_test_support import plugin_launch, resolved_launch
 from .test_prp_snapshots import nemotron_vendor_launch_descriptor
 
 FIRST_CLASS = "FIRST_CLASS"
 PARSER_CONFIG = "PARSER_CONFIG"
 PARAMETER = "PARAMETER"
 RAW_ENVIRONMENT = "RAW_ENVIRONMENT"
-ARTIFACT_BINDING_AP5B2 = "ARTIFACT_BINDING_AP5B2"
+ARTIFACT_BINDING = "ARTIFACT_BINDING"
 DEPLOYMENT_LOCAL = "DEPLOYMENT_LOCAL"
 
 # Every load-bearing input of the recipe and the single home that carries it. Container
@@ -74,10 +75,7 @@ DISPOSITION = {
     "launch_params.moe_backend": (FIRST_CLASS, "backend"),
     "launch_params.mamba_ssm_cache_dtype": (PARAMETER, "vllm.mamba_ssm_cache_dtype"),
     "launch_params.quantization": (PARAMETER, "vllm.quantization"),
-    "launch_params.reasoning_parser_plugin": (
-        ARTIFACT_BINDING_AP5B2,
-        "parser_config.reasoning_parser.plugin_artifact_ref",
-    ),
+    "launch_params.reasoning_parser_plugin": (ARTIFACT_BINDING, "artifact_bindings"),
     "launch_params.reasoning_parser": (PARSER_CONFIG, "parser_config.reasoning_parser.parser_id"),
     "launch_params.enable_auto_tool_choice": (
         PARSER_CONFIG,
@@ -95,10 +93,7 @@ DISPOSITION = {
     "environment_names.VLLM_NVFP4_GEMM_BACKEND": (PARAMETER, "vllm.nvfp4_gemm_backend"),
     "environment_names.VLLM_USE_FLASHINFER_MOE_FP4": (PARAMETER, "vllm.use_flashinfer_moe_fp4"),
     # --- mounts --------------------------------------------------------------
-    "mounts./app/super_v3_reasoning_parser.py": (
-        ARTIFACT_BINDING_AP5B2,
-        "parser_config.reasoning_parser.plugin_artifact_ref",
-    ),
+    "mounts./app/super_v3_reasoning_parser.py": (ARTIFACT_BINDING, "artifact_bindings"),
     "mounts./root/.cache/huggingface": (FIRST_CLASS, "mounts"),
 }
 
@@ -147,7 +142,7 @@ class TestEveryRecipeInputIsDisposed:
             PARSER_CONFIG,
             PARAMETER,
             RAW_ENVIRONMENT,
-            ARTIFACT_BINDING_AP5B2,
+            ARTIFACT_BINDING,
             DEPLOYMENT_LOCAL,
         )
 
@@ -192,11 +187,15 @@ class TestEachClaimedHomeExists:
 
     @pytest.mark.parametrize(
         "name,path",
-        sorted((n, d) for n, (k, d) in DISPOSITION.items() if k == ARTIFACT_BINDING_AP5B2),
+        sorted((n, d) for n, (k, d) in DISPOSITION.items() if k == ARTIFACT_BINDING),
     )
-    def test_an_artifact_reference_slot_already_exists(self, name, path):
-        """AP-5b2 owns the digest; the reference itself already has its home here."""
-        assert resolves(technical_config(), path), name
+    def test_an_artifact_binding_pins_the_bytes_and_the_placement(self, name, path):
+        """No longer deferred: the plugin's ref, digest and container target are all stated."""
+        config = plugin_config()
+        assert resolves(config, path), name
+        binding = config["artifact_bindings"][0]
+        assert binding["container_target"] == PLUGIN_TARGET
+        assert binding["content_sha256"].startswith("sha256:")
 
 
 class TestTheHomesAreDistinct:
@@ -216,3 +215,33 @@ class TestTheHomesAreDistinct:
     def test_every_deployment_local_root_is_a_resolved_launch_field(self):
         for path in {d for k, d in DISPOSITION.values() if k == DEPLOYMENT_LOCAL}:
             assert path.split(".")[0] in rl.RESOLVED_LAUNCH_FIELDS, path
+
+
+class TestThePluginChainIsClosedEndToEnd:
+    """The recipe's one artifact, followed from the parser axis to the resolved placement."""
+
+    def test_the_axis_names_the_binding_that_names_the_bytes(self):
+        config = plugin_config()
+        axis = config["parser_config"]["reasoning_parser"]
+        assert axis["mode"] == "PLUGIN"
+        assert axis["plugin_artifact_ref"] == NEMOTRON_PLUGIN
+        bound = ab.bindings_by_ref(config["artifact_bindings"])
+        assert set(bound) == {NEMOTRON_PLUGIN}
+        assert bound[NEMOTRON_PLUGIN]["container_target"] == PLUGIN_TARGET
+
+    def test_the_chain_reaches_exactly_one_resolved_binding(self):
+        descriptor, record = plugin_launch()
+        assert rl.validate_resolved_launch(descriptor, record) is descriptor
+        assert len(descriptor["resolved_artifact_bindings"]) == 1
+        assert descriptor["resolved_artifact_bindings"][0]["artifact_ref"] == NEMOTRON_PLUGIN
+
+    def test_the_plugin_is_not_also_an_ordinary_mount(self):
+        descriptor, _record = plugin_launch()
+        assert PLUGIN_TARGET not in {mount["target"] for mount in descriptor["mounts"]}
+        assert PLUGIN_TARGET not in {
+            mount["target"] for mount in plugin_config()["mounts"]
+        }
+
+    def test_no_recipe_input_is_deferred_to_a_later_slice(self):
+        """Requirement 9: the disposition carries no deferral kind at all."""
+        assert not [name for name in DISPOSITION if "AP5" in DISPOSITION[name][0]]

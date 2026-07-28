@@ -35,6 +35,7 @@ import copy
 import re
 from types import MappingProxyType
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
@@ -96,6 +97,8 @@ TECHNICAL_CONFIG_FIELDS = (
     "parameters",
     "environment",
     "mounts",
+    "artifact_bindings",
+    "generated_artifact_inputs",
     "resource_limits",
 )
 
@@ -113,6 +116,7 @@ FORBIDDEN_TECHNICAL_CONFIG_FIELDS = (
     "image_tag",
     "launch_command",
     "profile_state",
+    "generated_artifact_refs",
     "renderer",
     "renderer_ref",
     "resolved_host_path",
@@ -550,6 +554,70 @@ def _validate_mounts(value: object) -> list:
     return value  # type: ignore[return-value]
 
 
+def _validate_artifact_bindings(value: object, mounts: list) -> list:
+    """A digested artifact and an ordinary mount are different claims about one path, so a
+    container target may be governed by exactly one of them."""
+    try:
+        bindings = ab.validate_artifact_bindings(value, "technical_config.artifact_bindings")
+    except ab.ArtifactBindingError as exc:
+        raise ProfileContractError(str(exc)) from exc
+    mounted = {mount["target"] for mount in mounts}
+    for index, entry in enumerate(bindings):
+        _require(
+            entry["container_target"] not in mounted,
+            f"technical_config.artifact_bindings[{index}].container_target "
+            f"{entry['container_target']!r} is also an ordinary mount target; an immutable "
+            f"artifact is pinned by digest, a mount is not, and one path cannot be both",
+        )
+    return bindings
+
+
+def artifact_consumers(technical_config: dict) -> dict:
+    """Every config site that names an artifact_ref, keyed by ref. The parser axes are the
+    only consumers today; a new one registers here rather than silently orphaning bindings."""
+    found: dict = {}
+    parser_config = technical_config.get("parser_config") or {}
+    for axis in pc.PARSER_AXES:
+        ref = (parser_config.get(axis) or {}).get("plugin_artifact_ref")
+        if ref is not None:
+            found.setdefault(ref, []).append(f"parser_config.{axis}.plugin_artifact_ref")
+    return found
+
+
+def _bind_artifact_consumers(technical_config: dict, bindings: list) -> None:
+    by_ref = ab.bindings_by_ref(bindings)
+    consumers = artifact_consumers(technical_config)
+    for ref in sorted(consumers):
+        _require(
+            ref in by_ref,
+            f"technical_config.{consumers[ref][0]} names artifact {ref!r}, for which "
+            f"technical_config.artifact_bindings carries no entry",
+        )
+    orphans = sorted(set(by_ref) - set(consumers))
+    _require(
+        not orphans,
+        f"technical_config.artifact_bindings carries binding(s) no consumer names: "
+        f"{', '.join(orphans)}",
+    )
+
+
+def _validate_generated_artifact_inputs(value: object, bindings: list) -> list:
+    """A role is either something that already exists or something a renderer makes, never
+    both — otherwise the same name means a pinned file here and pending bytes there."""
+    try:
+        inputs = ab.validate_generated_artifact_inputs(value, "technical_config.generated_artifact_inputs")
+    except ab.ArtifactBindingError as exc:
+        raise ProfileContractError(str(exc)) from exc
+    bound_roles = {entry["artifact_role"] for entry in bindings}
+    collisions = sorted(bound_roles & {entry["artifact_role"] for entry in inputs})
+    _require(
+        not collisions,
+        f"technical_config.generated_artifact_inputs and .artifact_bindings share role(s): "
+        f"{', '.join(collisions)}",
+    )
+    return inputs
+
+
 def validate_technical_config(value: object) -> dict:
     """The exact closure. Anything EC cannot derive deterministically is refused by name."""
     block = _require_mapping(value, "technical_config")
@@ -582,7 +650,10 @@ def validate_technical_config(value: object) -> dict:
     _validate_parallelism(block["parallelism"])
     _validate_parameters(block["parameters"], runtime["family"])
     _validate_environment(block["environment"])
-    _validate_mounts(block["mounts"])
+    mounts = _validate_mounts(block["mounts"])
+    bindings = _validate_artifact_bindings(block["artifact_bindings"], mounts)
+    _validate_generated_artifact_inputs(block["generated_artifact_inputs"], bindings)
+    _bind_artifact_consumers(block, bindings)
     _require_canonical_mapping(block["resource_limits"], "technical_config.resource_limits")
     _require_canonical(block, "technical_config")
     return block

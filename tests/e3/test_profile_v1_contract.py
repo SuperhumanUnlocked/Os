@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import targets
@@ -36,9 +37,16 @@ from .corpus_v2_test_support import GEMMA, applicability
 from .profile_v1_test_support import (
     RECORD_A,
     GMU,
+    NEMOTRON_PLUGIN,
+    PLUGIN_TARGET,
     V2_RUNNER,
     V2_RUNNER_ENV,
+    activation,
+    artifact_binding,
+    autodeploy_input,
     decision,
+    expectations,
+    plugin_config,
     environment,
     evidence,
     parser_axis,
@@ -816,6 +824,205 @@ class TestModelRunnerParameter:
         config = technical_config(parameters={V2_RUNNER: {"mode": "EXPLICIT", "value": value}})
         with pytest.raises(ProfileContractError, match="does not match its target contract"):
             pf.validate_technical_config(config)
+
+
+class TestArtifactBindingLinkage:
+    TOOL_PLUGIN = "mount:house-tool-parser"
+
+    def _axis_config(self, axis, **overrides):
+        """One axis on PLUGIN, its ref backed by exactly one binding."""
+        ref = NEMOTRON_PLUGIN if axis == pc.REASONING_AXIS else self.TOOL_PLUGIN
+        target = PLUGIN_TARGET if axis == pc.REASONING_AXIS else "/app/house_tool_parser.py"
+        role = "REASONING_PARSER_PLUGIN" if axis == pc.REASONING_AXIS else "TOOL_CALL_PARSER_PLUGIN"
+        built = parser_axis(pc.MODE_PLUGIN, parser_id="p_" + axis, plugin_artifact_ref=ref)
+        if axis == pc.TOOL_CALL_AXIS:
+            built[pc.TOOL_CHOICE_FIELD] = pc.TOOL_CHOICE_ENABLED
+        fields = {
+            "parser_config": parser_config(**{
+                "reasoning" if axis == pc.REASONING_AXIS else "tool_call": built
+            }),
+            "artifact_bindings": [
+                artifact_binding(artifact_role=role, artifact_ref=ref, container_target=target)
+            ],
+        }
+        fields.update(overrides)
+        return technical_config(**fields)
+
+    @pytest.mark.parametrize("axis", pc.PARSER_AXES)
+    def test_each_axis_binds_its_plugin_independently(self, axis):
+        assert pf.validate_technical_config(self._axis_config(axis))
+
+    def test_both_axes_bind_two_distinct_plugins_at_once(self):
+        config = technical_config(
+            parser_config=parser_config(
+                reasoning=parser_axis(
+                    pc.MODE_PLUGIN, parser_id="super_v3", plugin_artifact_ref=NEMOTRON_PLUGIN
+                ),
+                tool_call=parser_axis(
+                    pc.MODE_PLUGIN,
+                    parser_id="house_tools",
+                    plugin_artifact_ref=self.TOOL_PLUGIN,
+                    tool_choice=pc.TOOL_CHOICE_ENABLED,
+                ),
+            ),
+            artifact_bindings=sorted(
+                [
+                    artifact_binding(),
+                    artifact_binding(
+                        artifact_role="TOOL_CALL_PARSER_PLUGIN",
+                        artifact_ref=self.TOOL_PLUGIN,
+                        container_target="/app/house_tool_parser.py",
+                    ),
+                ],
+                key=lambda e: (e["artifact_role"], e["artifact_ref"], e["container_target"]),
+            ),
+        )
+        assert pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("axis", pc.PARSER_AXES)
+    def test_a_dangling_plugin_reference_refuses(self, axis):
+        config = self._axis_config(axis, artifact_bindings=[])
+        with pytest.raises(ProfileContractError, match="carries no entry"):
+            pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("axis", pc.PARSER_AXES)
+    def test_a_substituted_binding_refuses(self, axis):
+        config = self._axis_config(
+            axis, artifact_bindings=[artifact_binding(artifact_ref="mount:something-else")]
+        )
+        with pytest.raises(ProfileContractError, match="carries no entry"):
+            pf.validate_technical_config(config)
+
+    def test_an_unreferenced_binding_refuses(self):
+        config = technical_config(artifact_bindings=[artifact_binding()])
+        with pytest.raises(ProfileContractError, match="no consumer names"):
+            pf.validate_technical_config(config)
+
+    @pytest.mark.parametrize("mode", [pc.MODE_BUILTIN, pc.MODE_DISABLED])
+    def test_a_non_plugin_axis_references_no_binding(self, mode):
+        parser_id = "super_v3" if mode == pc.MODE_BUILTIN else None
+        config = technical_config(
+            parser_config=parser_config(reasoning=parser_axis(mode, parser_id=parser_id))
+        )
+        assert pf.validate_technical_config(config)
+        assert pf.artifact_consumers(config) == {}
+
+    def test_a_plugin_may_not_be_carried_by_an_ordinary_mount_instead(self):
+        """Mount-only: the axis names a ref no binding pins, so the bytes are unpinned."""
+        config = technical_config(
+            parser_config=parser_config(
+                reasoning=parser_axis(
+                    pc.MODE_PLUGIN, parser_id="super_v3", plugin_artifact_ref=NEMOTRON_PLUGIN
+                )
+            ),
+            mounts=[
+                {"source_binding_ref": "binding:plugin", "target": PLUGIN_TARGET, "mode": "ro"},
+                {"source_binding_ref": "binding:hf-cache", "target": "/root/.cache/huggingface", "mode": "rw"},
+            ],
+        )
+        with pytest.raises(ProfileContractError, match="carries no entry"):
+            pf.validate_technical_config(config)
+
+    def test_one_path_may_not_be_both_a_binding_and_a_mount(self):
+        config = self._axis_config(
+            pc.REASONING_AXIS,
+            mounts=sorted(
+                [
+                    {"source_binding_ref": "binding:hf-cache", "target": "/root/.cache/huggingface", "mode": "rw"},
+                    {"source_binding_ref": "binding:plugin", "target": PLUGIN_TARGET, "mode": "ro"},
+                ],
+                key=lambda m: (m["target"], m["source_binding_ref"], m["mode"]),
+            ),
+        )
+        with pytest.raises(ProfileContractError, match="is also an ordinary mount target"):
+            pf.validate_technical_config(config)
+
+    def test_the_consumer_index_names_the_axis_that_reads_the_artifact(self):
+        config = self._axis_config(pc.REASONING_AXIS)
+        assert pf.artifact_consumers(config) == {
+            NEMOTRON_PLUGIN: ["parser_config.reasoning_parser.plugin_artifact_ref"]
+        }
+
+
+class TestArtifactBindingsAreStartupIdentity:
+    def _bound(self, **overrides):
+        return plugin_config(artifact_bindings=[artifact_binding(**overrides)])
+
+    def test_a_bound_plugin_config_validates(self):
+        assert pf.validate_technical_config(plugin_config())
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"content_sha256": "sha256:" + "b" * 64},
+            {"container_target": "/app/other_parser.py"},
+            {"mode": "rw"},
+        ],
+        ids=lambda v: ",".join(sorted(v)),
+    )
+    def test_changing_the_bytes_target_or_mode_moves_the_startup_hash(self, change):
+        assert pf.startup_profile_hash(self._bound(**change)) != pf.startup_profile_hash(plugin_config())
+
+    def test_changing_the_role_moves_the_startup_hash(self):
+        moved = plugin_config(artifact_bindings=[artifact_binding(artifact_role="OTHER_ROLE")])
+        assert pf.startup_profile_hash(moved) != pf.startup_profile_hash(plugin_config())
+
+    def test_binding_a_plugin_at_all_moves_the_startup_hash(self):
+        assert pf.startup_profile_hash(plugin_config()) != pf.startup_profile_hash(technical_config())
+
+    def test_a_bound_profile_reproduces_both_hashes(self):
+        record = profile(
+            config=plugin_config(),
+            validation_expectations=expectations(reasoning_parser=activation("super_v3")),
+        )
+        assert pf.validate_profile(record) is record
+
+
+class TestGeneratedArtifactInputs:
+    def test_an_autodeploy_input_validates(self):
+        assert pf.validate_technical_config(technical_config(generated_artifact_inputs=[autodeploy_input()]))
+
+    def test_the_renderer_input_is_part_of_the_startup_hash(self):
+        first = technical_config(generated_artifact_inputs=[autodeploy_input()])
+        second = technical_config(generated_artifact_inputs=[autodeploy_input(max_seq_len=32768)])
+        assert pf.startup_profile_hash(first) != pf.startup_profile_hash(second)
+        assert pf.startup_profile_hash(first) != pf.startup_profile_hash(technical_config())
+
+    def test_hand_authored_yaml_cannot_enter_the_profile(self):
+        entry = dict(autodeploy_input(), renderer_input={"config": "---\nmax_seq_len: 8192\n"})
+        with pytest.raises(ProfileContractError, match="carries hand-authored document text"):
+            pf.validate_technical_config(technical_config(generated_artifact_inputs=[entry]))
+
+    def test_a_generated_digest_cannot_enter_the_profile(self):
+        entry = dict(autodeploy_input(), renderer_input={"rendered": "sha256:" + "c" * 64})
+        with pytest.raises(ProfileContractError, match="carries a content digest"):
+            pf.validate_technical_config(technical_config(generated_artifact_inputs=[entry]))
+
+    def test_a_role_may_not_be_both_pre_existing_and_generated(self):
+        config = plugin_config(
+            artifact_bindings=[artifact_binding(artifact_role=ab.ROLE_TRT_AUTODEPLOY_CONFIG)],
+            generated_artifact_inputs=[autodeploy_input()],
+        )
+        with pytest.raises(ProfileContractError, match="share role"):
+            pf.validate_technical_config(config)
+
+    def test_the_generated_refs_field_may_not_appear_in_the_technical_config(self):
+        config = dict(technical_config(), generated_artifact_refs=[])
+        with pytest.raises(ProfileContractError, match="must not carry deployment-local field"):
+            pf.validate_technical_config(config)
+
+
+class TestNoTrtAutodeployParametersAreRegistered:
+    def test_no_key_is_invented_without_a_repository_owned_source(self):
+        """The mechanism exists; the vocabulary waits for a harvested record that names keys."""
+        assert [key for key in targets.keys() if key.startswith("trt_autodeploy.")] == []
+
+    def test_the_generated_artifact_render_surface_exists_and_is_unused(self):
+        assert "GENERATED_ARTIFACT" in targets.RENDER_TARGETS
+        assert [
+            key for key in targets.keys()
+            if targets.definition(key).render_target == "GENERATED_ARTIFACT"
+        ] == []
 
 
 class TestRenderOwnership:

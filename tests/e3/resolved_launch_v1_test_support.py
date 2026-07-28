@@ -25,11 +25,22 @@
 does not collect it as a module of its own.
 """
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
 from .corpus_v2_test_support import NGC_2606
-from .profile_v1_test_support import activation, expectations, profile, technical_config
+from .profile_v1_test_support import (
+    NEMOTRON_PLUGIN,
+    PLUGIN_DIGEST,
+    PLUGIN_SOURCE,
+    PLUGIN_TARGET,
+    activation,
+    expectations,
+    plugin_config,
+    profile,
+    technical_config,
+)
 
 RENDERER_DIGEST = "sha256:" + "1" * 64
 ARTIFACT_DIGEST = "sha256:" + "2" * 64
@@ -80,6 +91,44 @@ def mount(*, source_path=HOST_MODEL_PATH, target="/root/.cache/huggingface", mod
     return {"source_path": source_path, "target": target, "mode": mode}
 
 
+def generated_ref(
+    *,
+    artifact_role=ab.ROLE_TRT_AUTODEPLOY_CONFIG,
+    artifact_ref="render/bl-052-w5/autodeploy.yaml",
+    sha256=ARTIFACT_DIGEST,
+):
+    return {"artifact_role": artifact_role, "artifact_ref": artifact_ref, "sha256": sha256}
+
+
+def resolved_binding(
+    *,
+    artifact_ref=NEMOTRON_PLUGIN,
+    source_path=PLUGIN_SOURCE,
+    content_sha256=PLUGIN_DIGEST,
+    container_target=PLUGIN_TARGET,
+    mode="ro",
+):
+    return {
+        "artifact_ref": artifact_ref,
+        "source_path": source_path,
+        "content_sha256": content_sha256,
+        "container_target": container_target,
+        "mode": mode,
+    }
+
+
+def plugin_launch(**overrides):
+    """The bound-plugin pair: a Profile that binds the parser artifact and the descriptor
+    that resolves it. Returns (descriptor, record) so a caller can validate the chain."""
+    record = profile(
+        config=plugin_config(),
+        validation_expectations=expectations(reasoning_parser=activation("super_v3")),
+    )
+    fields = {"record": record, "resolved_artifact_bindings": [resolved_binding()]}
+    fields.update(overrides)
+    return resolved_launch(**fields), record
+
+
 def resolved_launch(*, record=None, **overrides):
     """Sealed last: the hash covers the descriptor the overrides actually produced."""
     record = record if record is not None else profile()
@@ -106,9 +155,10 @@ def resolved_launch(*, record=None, **overrides):
         "resource_limits": {},
         "endpoint": ENDPOINT,
         "derived_api_identity": {"rule": SERVED_MODEL_NAME_RULE, "served_model_name": SERVED_NAME},
-        "generated_artifact_refs": [
-            {"artifact_ref": "render/bl-052-w5/gemma-vllm/launch.json", "sha256": ARTIFACT_DIGEST}
-        ],
+        # Both empty by default: the base profile binds no artifact and declares no renderer
+        # input, and the descriptor must project exactly that.
+        "resolved_artifact_bindings": [],
+        "generated_artifact_refs": [],
     }
     descriptor.update(overrides)
     descriptor[rl.RESOLVED_LAUNCH_HASH_FIELD] = rl.compute_resolved_launch_hash(descriptor)

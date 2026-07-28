@@ -26,6 +26,7 @@ import copy
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
@@ -34,10 +35,17 @@ from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
 from .profile_v1_test_support import (
     GMU,
+    NEMOTRON_PLUGIN,
+    PLUGIN_DIGEST,
+    PLUGIN_SOURCE,
+    PLUGIN_TARGET,
     activation,
+    artifact_binding,
+    autodeploy_input,
     expectations,
     parser_axis,
     parser_config,
+    plugin_config,
     profile,
     readiness,
     technical_config,
@@ -49,8 +57,10 @@ from .resolved_launch_v1_test_support import (
     SERVED_NAME,
     TRT_DUAL,
     environment,
+    generated_ref,
     mount,
     renderer,
+    resolved_binding,
     resolved_launch,
     trt_profile,
 )
@@ -76,6 +86,7 @@ class TestEnvelope:
             "resource_limits",
             "endpoint",
             "derived_api_identity",
+            "resolved_artifact_bindings",
             "generated_artifact_refs",
             "resolved_launch_hash",
         )
@@ -493,49 +504,327 @@ class TestEndpointAndApiIdentity:
         assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
 
 
+# Duplicate and substitution behaviour is generic, but the production vocabulary has one
+# member. The validator is widened for those cases only; no registry key is added.
+SYNTHETIC_ROLE = "SYNTHETIC_TEST_ROLE"
+
+
+@pytest.fixture
+def two_roles(monkeypatch):
+    monkeypatch.setattr(
+        ab, "GENERATED_ARTIFACT_ROLES", ab.GENERATED_ARTIFACT_ROLES + (SYNTHETIC_ROLE,)
+    )
+    return SYNTHETIC_ROLE
+
+
+def synthetic_input(role=SYNTHETIC_ROLE, **overrides):
+    return dict(autodeploy_input(**overrides), artifact_role=role)
+
+
 class TestGeneratedArtifactRefs:
     @pytest.mark.parametrize("field", rl.ARTIFACT_REF_FIELDS)
     def test_every_artifact_field_is_required(self, field):
-        entry = {"artifact_ref": "render/launch.json", "sha256": ARTIFACT_DIGEST}
+        entry = generated_ref()
         del entry[field]
         with pytest.raises(ResolvedLaunchError, match=r"generated_artifact_refs\[0\] missing required field"):
             rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=[entry]))
 
+    def test_the_field_set_carries_the_role(self):
+        assert rl.ARTIFACT_REF_FIELDS == ("artifact_role", "artifact_ref", "sha256")
+
     def test_an_artifact_ref_may_not_embed_bytes(self):
-        entry = {
-            "artifact_ref": "render/launch.json",
-            "sha256": ARTIFACT_DIGEST,
-            "content": "{\"model\": \"gemma\"}",
-        }
+        entry = dict(generated_ref(), content='{"model": "gemma"}')
         with pytest.raises(ResolvedLaunchError, match=r"generated_artifact_refs\[0\] has unknown field"):
             rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=[entry]))
 
     @pytest.mark.parametrize("digest", ["c" * 64, "sha256:short", "", None])
     def test_an_artifact_digest_is_prefixed_sha256(self, digest):
-        entry = {"artifact_ref": "render/launch.json", "sha256": digest}
+        entry = generated_ref(sha256=digest)
         with pytest.raises(ResolvedLaunchError, match=r"generated_artifact_refs\[0\].sha256"):
             rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=[entry]))
 
-    def test_artifact_refs_must_be_sorted(self):
+    @pytest.mark.parametrize("role", ["AUTODEPLOY", "trt_autodeploy_config", "", None, 7])
+    def test_an_unknown_output_role_is_refused(self, role):
+        entry = generated_ref(artifact_role=role)
+        with pytest.raises(ResolvedLaunchError, match="artifact_role must be one of"):
+            rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=[entry]))
+
+    def test_artifact_refs_must_be_sorted(self, two_roles):
+        # SYNTHETIC_TEST_ROLE sorts before TRT_AUTODEPLOY_CONFIG, so this order is wrong.
         entries = [
-            {"artifact_ref": "render/b.json", "sha256": ARTIFACT_DIGEST},
-            {"artifact_ref": "render/a.json", "sha256": ARTIFACT_DIGEST},
+            generated_ref(artifact_ref="render/a.yaml"),
+            generated_ref(artifact_role=SYNTHETIC_ROLE, artifact_ref="render/b.yaml"),
         ]
-        with pytest.raises(ResolvedLaunchError, match="must be sorted by artifact_ref"):
+        with pytest.raises(ResolvedLaunchError, match=r"sorted by \(artifact_role, artifact_ref\)"):
             rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=entries))
 
     def test_artifact_refs_must_be_unique(self):
-        entry = {"artifact_ref": "render/a.json", "sha256": ARTIFACT_DIGEST}
-        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_ref"):
+        entry = generated_ref()
+        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_role"):
             rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=[entry, dict(entry)]))
 
     def test_an_artifact_digest_change_moves_the_resolved_hash(self):
-        record = profile()
-        first = resolved_launch(record=record)
-        entry = {"artifact_ref": "render/launch.json", "sha256": "sha256:" + "8" * 64}
-        second = resolved_launch(record=record, generated_artifact_refs=[entry])
+        record = profile(config=technical_config(generated_artifact_inputs=[autodeploy_input()]))
+        first = resolved_launch(record=record, generated_artifact_refs=[generated_ref()])
+        second = resolved_launch(
+            record=record, generated_artifact_refs=[generated_ref(sha256="sha256:" + "8" * 64)]
+        )
+        assert rl.validate_resolved_launch(first, record)
         assert rl.validate_resolved_launch(second, record)
         assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
+
+
+class TestResolvedArtifactBindings:
+    def _pair(self, **descriptor_overrides):
+        record = profile(
+            config=plugin_config(),
+            validation_expectations=expectations(reasoning_parser=activation("super_v3")),
+        )
+        fields = {"record": record, "resolved_artifact_bindings": [resolved_binding()]}
+        fields.update(descriptor_overrides)
+        return resolved_launch(**fields), record
+
+    def test_a_matching_projection_validates(self):
+        descriptor, record = self._pair()
+        assert rl.validate_resolved_launch(descriptor, record) is descriptor
+
+    def test_the_field_set_is_exact(self):
+        assert rl.RESOLVED_BINDING_FIELDS == (
+            "artifact_ref",
+            "source_path",
+            "content_sha256",
+            "container_target",
+            "mode",
+        )
+        assert rl.IMMUTABLE_BINDING_FIELDS == ("content_sha256", "container_target", "mode")
+
+    def test_the_role_stays_on_the_profile_side(self):
+        assert "artifact_role" not in rl.RESOLVED_BINDING_FIELDS
+
+    @pytest.mark.parametrize("field", rl.RESOLVED_BINDING_FIELDS)
+    def test_every_field_is_required(self, field):
+        entry = resolved_binding()
+        del entry[field]
+        with pytest.raises(ResolvedLaunchError, match="missing required field"):
+            rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=[entry]))
+
+    def test_an_unknown_field_is_refused(self):
+        entry = dict(resolved_binding(), artifact_role="REASONING_PARSER_PLUGIN")
+        with pytest.raises(ResolvedLaunchError, match="has unknown field"):
+            rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=[entry]))
+
+    @pytest.mark.parametrize(
+        "path", ["relative/x.py", "/app/../x.py", "/app/x .py", "", None, "x.py"]
+    )
+    def test_the_source_path_must_be_an_absolute_host_path(self, path):
+        entry = resolved_binding(source_path=path)
+        with pytest.raises(ResolvedLaunchError, match="source_path"):
+            rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=[entry]))
+
+    def test_a_windows_source_path_is_a_legal_host_path(self):
+        entry = resolved_binding(source_path="D:/artifacts/super_v3.py")
+        assert rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=[entry]))
+
+    def test_a_repeated_reference_refuses(self):
+        entry = resolved_binding()
+        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_ref"):
+            rl.validate_resolved_launch(
+                resolved_launch(resolved_artifact_bindings=[entry, dict(entry)])
+            )
+
+    def test_two_artifacts_may_not_resolve_onto_one_container_target(self):
+        entries = [
+            resolved_binding(artifact_ref="mount:a"),
+            resolved_binding(artifact_ref="mount:b", source_path="/opt/gepetto/artifacts/other.py"),
+        ]
+        with pytest.raises(ResolvedLaunchError, match="two artifacts onto one container_target"):
+            rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=entries))
+
+    def test_the_list_must_be_sorted(self):
+        first = resolved_binding(artifact_ref="mount:a", container_target="/app/a")
+        second = resolved_binding(artifact_ref="mount:b", container_target="/app/b")
+        with pytest.raises(ResolvedLaunchError, match="must be sorted"):
+            rl.validate_resolved_launch(resolved_launch(resolved_artifact_bindings=[second, first]))
+
+    def test_a_missing_projection_refuses(self):
+        descriptor, record = self._pair(resolved_artifact_bindings=[])
+        with pytest.raises(ResolvedLaunchError, match="does not resolve Profile binding"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_an_extra_projection_refuses(self):
+        extra = resolved_binding(artifact_ref="mount:unbound", container_target="/app/unbound.py")
+        descriptor, record = self._pair(
+            resolved_artifact_bindings=sorted(
+                [resolved_binding(), extra], key=lambda e: (e["artifact_ref"], e["container_target"])
+            )
+        )
+        with pytest.raises(ResolvedLaunchError, match="the Profile does not bind"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_a_substituted_reference_refuses(self):
+        descriptor, record = self._pair(
+            resolved_artifact_bindings=[resolved_binding(artifact_ref="mount:other")]
+        )
+        with pytest.raises(ResolvedLaunchError, match="does not resolve Profile binding"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"content_sha256": "sha256:" + "e" * 64},
+            {"container_target": "/app/elsewhere.py"},
+            {"mode": "rw"},
+        ],
+        ids=lambda v: ",".join(sorted(v)),
+    )
+    def test_an_immutable_field_may_not_be_changed_in_the_projection(self, change):
+        descriptor, record = self._pair(resolved_artifact_bindings=[resolved_binding(**change)])
+        with pytest.raises(ResolvedLaunchError, match="does not match the Profile binding"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_a_source_path_change_moves_only_the_resolved_hash(self):
+        first, record = self._pair()
+        second, _ = self._pair(
+            resolved_artifact_bindings=[resolved_binding(source_path="/srv/artifacts/super_v3.py")]
+        )
+        assert rl.validate_resolved_launch(first, record)
+        assert rl.validate_resolved_launch(second, record)
+        assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
+        assert first["startup_profile_hash"] == second["startup_profile_hash"]
+        assert first["profile_record_id"] == second["profile_record_id"]
+
+    def test_the_same_file_may_not_also_be_an_ordinary_mount(self):
+        descriptor, record = self._pair(
+            mounts=sorted(
+                [mount(), mount(source_path=PLUGIN_SOURCE, target="/app/copy.py", mode="ro")],
+                key=lambda m: (m["target"], m["source_path"], m["mode"]),
+            )
+        )
+        with pytest.raises(ResolvedLaunchError, match="is also an ordinary mount source"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_the_same_container_target_may_not_also_be_an_ordinary_mount(self):
+        descriptor, record = self._pair(
+            mounts=sorted(
+                [mount(), mount(source_path="/srv/other.py", target=PLUGIN_TARGET, mode="ro")],
+                key=lambda m: (m["target"], m["source_path"], m["mode"]),
+            )
+        )
+        with pytest.raises(ResolvedLaunchError, match="is also an ordinary mount target"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_a_profile_binding_reaches_the_descriptor_unchanged(self):
+        descriptor, record = self._pair()
+        declared = record["technical_config"]["artifact_bindings"][0]
+        stated = descriptor["resolved_artifact_bindings"][0]
+        for field in rl.IMMUTABLE_BINDING_FIELDS + ("artifact_ref",):
+            assert stated[field] == declared[field], field
+
+
+class TestGeneratedArtifactCoverage:
+    """Exact by role. Equal list lengths are no longer sufficient and no longer checked."""
+
+    def _pair(self, inputs, refs):
+        record = profile(config=technical_config(generated_artifact_inputs=inputs))
+        return resolved_launch(record=record, generated_artifact_refs=refs), record
+
+    def test_one_matching_role_validates(self):
+        descriptor, record = self._pair([autodeploy_input()], [generated_ref()])
+        assert rl.validate_resolved_launch(descriptor, record) is descriptor
+
+    def test_no_input_and_no_output_validate(self):
+        descriptor, record = self._pair([], [])
+        assert rl.validate_resolved_launch(descriptor, record)
+
+    def test_an_input_with_no_same_role_output_refuses(self):
+        descriptor, record = self._pair([autodeploy_input()], [])
+        with pytest.raises(ResolvedLaunchError, match="renders no artifact for declared"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_an_output_with_no_same_role_input_refuses(self):
+        descriptor, record = self._pair([], [generated_ref()])
+        with pytest.raises(ResolvedLaunchError, match="has no stated origin"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_equal_lengths_with_substituted_roles_refuse(self, two_roles):
+        """The case count matching could never see: one in, one out, different artifacts."""
+        descriptor, record = self._pair(
+            [autodeploy_input()], [generated_ref(artifact_role=two_roles)]
+        )
+        assert len(record["technical_config"]["generated_artifact_inputs"]) == len(
+            descriptor["generated_artifact_refs"]
+        )
+        with pytest.raises(ResolvedLaunchError, match="renders no artifact for declared"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_a_substitution_also_reports_the_unbacked_output(self, two_roles):
+        descriptor, record = self._pair([], [generated_ref(artifact_role=two_roles)])
+        with pytest.raises(ResolvedLaunchError, match=f"{SYNTHETIC_ROLE}.*has no stated origin"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_duplicate_output_roles_refuse_even_with_distinct_refs(self):
+        entries = [generated_ref(artifact_ref="render/a.yaml"), generated_ref(artifact_ref="render/b.yaml")]
+        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_role"):
+            rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=entries))
+
+    def test_duplicate_refs_refuse_even_with_distinct_roles(self, two_roles):
+        entries = sorted(
+            [generated_ref(), generated_ref(artifact_role=two_roles)],
+            key=lambda e: (e["artifact_role"], e["artifact_ref"]),
+        )
+        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_ref"):
+            rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=entries))
+
+    def test_two_roles_each_with_their_own_output_validate(self, two_roles):
+        inputs = sorted(
+            [autodeploy_input(), synthetic_input()], key=lambda e: e["artifact_role"]
+        )
+        refs = sorted(
+            [generated_ref(), generated_ref(artifact_role=two_roles, artifact_ref="render/other.yaml")],
+            key=lambda e: (e["artifact_role"], e["artifact_ref"]),
+        )
+        descriptor, record = self._pair(inputs, refs)
+        assert rl.validate_resolved_launch(descriptor, record)
+
+    def test_the_output_order_is_deterministic(self, two_roles):
+        # Ordered by role first, so a ref that sorts earlier does not rescue a later role.
+        refs = [
+            generated_ref(artifact_ref="render/a.yaml"),
+            generated_ref(artifact_role=two_roles, artifact_ref="render/z.yaml"),
+        ]
+        assert refs[0]["artifact_role"] > refs[1]["artifact_role"]
+        assert refs[0]["artifact_ref"] < refs[1]["artifact_ref"]
+        with pytest.raises(ResolvedLaunchError, match=r"sorted by \(artifact_role, artifact_ref\)"):
+            rl.validate_resolved_launch(resolved_launch(generated_artifact_refs=refs))
+
+    def test_no_role_is_inferred_from_the_reference(self):
+        """A ref whose name says autodeploy proves nothing; the role field is the only link."""
+        descriptor, record = self._pair(
+            [], [generated_ref(artifact_ref="render/trt_autodeploy_config.yaml")]
+        )
+        with pytest.raises(ResolvedLaunchError, match="has no stated origin"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    @pytest.mark.parametrize("change", [{"artifact_ref": "render/moved.yaml"}, {"sha256": "sha256:" + "d" * 64}])
+    def test_a_ref_or_digest_change_moves_only_the_resolved_hash(self, change):
+        inputs = [autodeploy_input()]
+        first, record = self._pair(inputs, [generated_ref()])
+        second = resolved_launch(record=record, generated_artifact_refs=[generated_ref(**change)])
+        assert rl.validate_resolved_launch(first, record)
+        assert rl.validate_resolved_launch(second, record)
+        assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
+        assert first["startup_profile_hash"] == second["startup_profile_hash"]
+        assert first["profile_record_id"] == second["profile_record_id"]
+
+    def test_the_input_role_is_part_of_the_startup_hash(self, two_roles):
+        declared = technical_config(generated_artifact_inputs=[autodeploy_input()])
+        substituted = technical_config(generated_artifact_inputs=[synthetic_input()])
+        assert pf.startup_profile_hash(declared) != pf.startup_profile_hash(substituted)
+
+    def test_the_generated_bytes_stay_outside_the_descriptor(self):
+        descriptor, record = self._pair([autodeploy_input()], [generated_ref()])
+        assert rl.validate_resolved_launch(descriptor, record)
+        assert set(descriptor["generated_artifact_refs"][0]) == {"artifact_role", "artifact_ref", "sha256"}
 
 
 class TestProfileCrossCheck:

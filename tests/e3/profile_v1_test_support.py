@@ -25,6 +25,7 @@
 does not collect it as a module of its own.
 """
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
@@ -42,6 +43,38 @@ REASONING_TARGET = "runtime.reasoning_parser_activation"
 TOOL_CALL_TARGET = "runtime.tool_call_parser_activation"
 BACKEND_TARGET = "runtime.backend_activation"
 NEMOTRON_PLUGIN = "mount:super-v3-reasoning-parser"
+PLUGIN_DIGEST = "sha256:" + "7" * 64
+PLUGIN_TARGET = "/app/super_v3_reasoning_parser.py"
+PLUGIN_SOURCE = "/opt/gepetto/artifacts/super_v3_reasoning_parser.py"
+
+
+def artifact_binding(
+    *,
+    artifact_role="REASONING_PARSER_PLUGIN",
+    artifact_ref=NEMOTRON_PLUGIN,
+    content_sha256=PLUGIN_DIGEST,
+    container_target=PLUGIN_TARGET,
+    mode="ro",
+):
+    return {
+        "artifact_role": artifact_role,
+        "artifact_ref": artifact_ref,
+        "content_sha256": content_sha256,
+        "container_target": container_target,
+        "mode": mode,
+    }
+
+
+def autodeploy_input(**overrides):
+    """The shape of a TRT AutoDeploy config as structure: values only, no placement."""
+    renderer_input = {
+        "attn_backend": "triton",
+        "enable_chunked_prefill": True,
+        "free_gpu_memory_fraction": 0.8,
+        "max_seq_len": 8192,
+    }
+    renderer_input.update(overrides)
+    return {"artifact_role": ab.ROLE_TRT_AUTODEPLOY_CONFIG, "renderer_input": renderer_input}
 
 
 def parser_axis(mode=pc.MODE_DISABLED, *, parser_id=None, plugin_artifact_ref=None, tool_choice=None):
@@ -119,10 +152,26 @@ def technical_config(**overrides):
         "mounts": [
             {"source_binding_ref": "binding:hf-cache", "target": "/root/.cache/huggingface", "mode": "rw"}
         ],
+        "artifact_bindings": [],
+        "generated_artifact_inputs": [],
         "resource_limits": {},
     }
     config.update(overrides)
     return config
+
+
+def plugin_config(**overrides):
+    """A reasoning-parser plugin: the axis names the ref, one binding pins the bytes."""
+    fields = {
+        "parser_config": parser_config(
+            reasoning=parser_axis(
+                pc.MODE_PLUGIN, parser_id="super_v3", plugin_artifact_ref=NEMOTRON_PLUGIN
+            )
+        ),
+        "artifact_bindings": [artifact_binding()],
+    }
+    fields.update(overrides)
+    return technical_config(**fields)
 
 
 def evidence(*, value=0.8, target_key=GMU, claim_kind="RECOMMENDATION", **overrides):

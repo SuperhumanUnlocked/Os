@@ -33,6 +33,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
+from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
 from Gepetto.E3.llmac.identity import (
@@ -74,6 +75,7 @@ RESOLVED_LAUNCH_FIELDS = (
     "resource_limits",
     "endpoint",
     "derived_api_identity",
+    "resolved_artifact_bindings",
     "generated_artifact_refs",
     RESOLVED_LAUNCH_HASH_FIELD,
 )
@@ -88,7 +90,13 @@ ENVIRONMENT_FIELDS = ("literal_values", "resolved_binding_values", "secret_refs"
 ENVIRONMENT_VALUE_MAPS = ("literal_values", "resolved_binding_values")
 MOUNT_FIELDS = ("source_path", "target", "mode")
 API_IDENTITY_FIELDS = ("rule", "served_model_name")
-ARTIFACT_REF_FIELDS = ("artifact_ref", "sha256")
+# The role is what binds an output back to the structured input it came from. Without it a
+# cross-check can only count, and counting cannot tell a substitution from a match.
+ARTIFACT_REF_FIELDS = ("artifact_role", "artifact_ref", "sha256")
+# The Profile binding plus the one field only a device can supply. artifact_role stays on
+# the Profile side: the descriptor resolves a placement, it does not restate a taxonomy.
+RESOLVED_BINDING_FIELDS = ("artifact_ref", "source_path", "content_sha256", "container_target", "mode")
+IMMUTABLE_BINDING_FIELDS = ("content_sha256", "container_target", "mode")
 
 TRT_FAMILY = "trtllm"
 URL_SCHEMES = ("http", "https")
@@ -339,19 +347,112 @@ def validate_derived_api_identity(value: object) -> dict:
 
 
 def validate_generated_artifact_refs(value: object) -> list:
-    """References and digests only — a rendered artifact's bytes live outside the descriptor."""
+    """Role, reference and digest — a rendered artifact's bytes live outside the descriptor."""
     _require(isinstance(value, list), "generated_artifact_refs must be a list")
-    refs = []
+    roles, refs, keys = [], [], []
     for index, entry in enumerate(value):  # type: ignore[arg-type]
         label = f"generated_artifact_refs[{index}]"
         block = _require_mapping(entry, label)
         _require_exact_fields(block, ARTIFACT_REF_FIELDS, label)
+        _require(
+            block["artifact_role"] in ab.GENERATED_ARTIFACT_ROLES,
+            f"{label}.artifact_role must be one of {ab.GENERATED_ARTIFACT_ROLES}, "
+            f"got {block['artifact_role']!r}",
+        )
         _require_reference(block["artifact_ref"], f"{label}.artifact_ref")
         _require_digest(block["sha256"], f"{label}.sha256")
+        roles.append(block["artifact_role"])
         refs.append(block["artifact_ref"])
+        keys.append((block["artifact_role"], block["artifact_ref"]))
+    _require(len(set(roles)) == len(roles), "generated_artifact_refs must not repeat an artifact_role")
     _require(len(set(refs)) == len(refs), "generated_artifact_refs must not repeat an artifact_ref")
-    _require(refs == sorted(refs), "generated_artifact_refs must be sorted by artifact_ref")
+    _require(keys == sorted(keys), "generated_artifact_refs must be sorted by (artifact_role, artifact_ref)")
     return value  # type: ignore[return-value]
+
+
+def validate_resolved_artifact_bindings(value: object, mounts: list) -> list:
+    """Structure only. Whether it projects the Profile's bindings is settled against a
+    supplied Profile, since a descriptor alone has nothing to be exact about."""
+    _require(isinstance(value, list), "resolved_artifact_bindings must be a list")
+    refs, keys = [], []
+    mounted_sources = {mount["source_path"] for mount in mounts}
+    mounted_targets = {mount["target"] for mount in mounts}
+    for index, entry in enumerate(value):  # type: ignore[arg-type]
+        label = f"resolved_artifact_bindings[{index}]"
+        block = _require_mapping(entry, label)
+        _require_exact_fields(block, RESOLVED_BINDING_FIELDS, label)
+        _require_reference(block["artifact_ref"], f"{label}.artifact_ref")
+        validate_host_path(block["source_path"], f"{label}.source_path")
+        _require_digest(block["content_sha256"], f"{label}.content_sha256")
+        try:
+            ab.validate_container_target(block["container_target"], f"{label}.container_target")
+        except ab.ArtifactBindingError as exc:
+            raise ResolvedLaunchError(str(exc)) from exc
+        _require_token(block["mode"], f"{label}.mode")
+        # A digested artifact that is also an ordinary mount would be pinned on one path and
+        # free on the other, and the free one wins at run time.
+        _require(
+            block["source_path"] not in mounted_sources,
+            f"{label}.source_path {block['source_path']!r} is also an ordinary mount source",
+        )
+        _require(
+            block["container_target"] not in mounted_targets,
+            f"{label}.container_target {block['container_target']!r} is also an ordinary mount target",
+        )
+        refs.append(block["artifact_ref"])
+        keys.append((block["artifact_ref"], block["container_target"]))
+    _require(len(set(refs)) == len(refs), "resolved_artifact_bindings must not repeat an artifact_ref")
+    targets = [target for _ref, target in keys]
+    _require(
+        len(set(targets)) == len(targets),
+        "resolved_artifact_bindings must not resolve two artifacts onto one container_target",
+    )
+    _require(keys == sorted(keys), "resolved_artifact_bindings must be sorted by artifact_ref")
+    return value  # type: ignore[return-value]
+
+
+def _cross_check_artifact_bindings(descriptor: dict, technical_config: dict) -> None:
+    """Exact projection: same refs, same immutable fields, nothing added or dropped."""
+    stated = {entry["artifact_ref"]: entry for entry in descriptor["resolved_artifact_bindings"]}
+    declared = {entry["artifact_ref"]: entry for entry in technical_config["artifact_bindings"]}
+    missing = sorted(set(declared) - set(stated))
+    _require(
+        not missing,
+        f"resolved_artifact_bindings does not resolve Profile binding(s): {', '.join(missing)}",
+    )
+    extra = sorted(set(stated) - set(declared))
+    _require(
+        not extra,
+        f"resolved_artifact_bindings resolves artifact(s) the Profile does not bind: "
+        f"{', '.join(extra)}",
+    )
+    for ref in sorted(declared):
+        for field in IMMUTABLE_BINDING_FIELDS:
+            _require(
+                stated[ref][field] == declared[ref][field],
+                f"resolved_artifact_bindings[{ref}].{field} does not match the Profile "
+                f"binding: descriptor {stated[ref][field]!r}, profile {declared[ref][field]!r}",
+            )
+
+
+def _cross_check_generated_artifacts(descriptor: dict, technical_config: dict) -> None:
+    """Exact by role. The role is the only honest link back to the structured input; nothing
+    is inferred from a filename, a renderer id, or a position in either list."""
+    declared = {entry["artifact_role"] for entry in technical_config["generated_artifact_inputs"]}
+    rendered = {entry["artifact_role"] for entry in descriptor["generated_artifact_refs"]}
+    unrendered = sorted(declared - rendered)
+    _require(
+        not unrendered,
+        f"generated_artifact_refs renders no artifact for declared renderer input role(s): "
+        f"{', '.join(unrendered)}",
+    )
+    unbacked = sorted(rendered - declared)
+    _require(
+        not unbacked,
+        f"generated_artifact_refs carries role(s) the Profile declares no renderer input for: "
+        f"{', '.join(unbacked)}; a generated artifact without a structured input has no "
+        f"stated origin",
+    )
 
 
 def resolved_launch_content(descriptor: dict) -> dict:
@@ -421,6 +522,8 @@ def _cross_check_profile(descriptor: dict, profile: object) -> dict:
         f"profile; runtime family is {runtime['family']!r} and dual identity is "
         f"{'present' if dual is not None else 'null'}",
     )
+    _cross_check_artifact_bindings(descriptor, block["technical_config"])
+    _cross_check_generated_artifacts(descriptor, block["technical_config"])
     return block
 
 
@@ -446,6 +549,7 @@ def validate_resolved_launch(descriptor: object, profile: object = None) -> dict
     _require_canonical_mapping(block["resource_limits"], "resource_limits")
     validate_endpoint(block["endpoint"])
     validate_derived_api_identity(block["derived_api_identity"])
+    validate_resolved_artifact_bindings(block["resolved_artifact_bindings"], block["mounts"])
     validate_generated_artifact_refs(block["generated_artifact_refs"])
     if profile is not None:
         _cross_check_profile(block, profile)
