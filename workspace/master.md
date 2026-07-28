@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.4.8
+**Version:** v2.4.9
 **Date:** 2026-07-28
 **Maintainer:** Mirko Kubin
 
@@ -179,7 +179,7 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). W5 remains **PAUSED-FOR-ARCHITECTURE-REVISION**; G3-Spark is OPEN. R1 IST and R2 Gate Partitioning are complete; R2 baseline commits: `fc30f767` (integrated docs) and `a1b67487` (gate partition). Current collection = 48 files / 5,903 cases; CORE 268, RUNTIME 277, CONTRACT 2,866, WORKFLOW 1,124, LEGACY 1,132, STAGE_CLOSE 236. **Next = R3 non-binding Architecture Working Hypothesis** → R4 real VALID vLLM/TRT S1-bundle consumer slice with D21 evaluator → R5 evidence-based simplification → G3 review → AP-F → AP-7. No new LLM starts before W8.
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). W5 remains **PAUSED-FOR-ARCHITECTURE-REVISION**; **G3-Spark is OPEN** pending R5 and operator review — no W5 live start is required or permitted. R1–R4 complete (`fc30f767`, `a1b67487`, `536af673`). R4 landed the first production consumer of Profile + Resolved Launch: vLLM replay binding → versioned FC observation (legacy-v1 / v2) → D21 as the sole normative FC evaluator → assessment outcome. Binding semantics: `carried_by` is observation metadata over `content` / `reasoning` / `both` / `neither`, never a PASS criterion; a legacy record without call detail is `INDETERMINATE / INSUFFICIENT_EVIDENCE`; attribution separates mechanism axes from identity axes (device read only from `device_state_at_start.device_id`), so historical equivalence stays `NOT_ASSERTED` while any identity axis is unmatched; an unevaluable FC pair is `HARNESS_DEFECT`, not a silent completion. **Next = R5 evidence-based simplification** → G3 review → AP-F → AP-7. No new LLM starts before W8.
 **Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → R1 DONE → R2 DONE → **R3–R5** → G3-Spark → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A → W8 vLLM Visit A → S3-B → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed** (operator ruling 2026-07-19).
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
@@ -492,7 +492,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Others
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Current E3 collection: **5,903 cases across 48 mapped files (2026-07-28, R2-C1)**; latest executed E3 domain gate remains **5,644 passed + 23 skipped (AP-5c-C1)**. Latest T3: **6,118 passed + 21 skipped (2026-07-26)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
+**Test Baseline:** Current E3 collection: **49 mapped files (2026-07-28, R4-C3)**; latest executed six-gate run **6,096 passed + 23 skipped**. Latest T3: **6,118 passed + 21 skipped (2026-07-26)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
 
 ### Backlog
 

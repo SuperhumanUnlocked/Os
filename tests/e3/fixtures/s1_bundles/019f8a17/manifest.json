@@ -1,0 +1,135 @@
+{
+  "_expected": {
+    "expected_backend": "marlin",
+    "expected_parser": "qwen3_coder",
+    "model_revision": "0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+    "run_kind": "PRP",
+    "runtime": "vllm",
+    "runtime_image_digest": "sha256:3dbe092ec5b2cef63b6104d33fa75d6ce53a7870962529ada69f78bbbc38e776"
+  },
+  "_launch": {
+    "endpoint_reference": "endpoint:127.0.0.1:8001",
+    "launch_reference": "P-5-NEMOTRON-VENDOR",
+    "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+    "probe_version": "PROBE-2-v2",
+    "readiness_budget": 1500,
+    "readiness_url": "http://127.0.0.1:8001/health",
+    "runtime_family": "vllm"
+  },
+  "assessment_code_version": "e3-gate@0.1",
+  "assessment_outcome": "",
+  "attempt": 1,
+  "confirmed_backend_parser": {
+    "backend": "MARLIN",
+    "backend_evidence_kind": "registration_confirmed",
+    "parser": "qwen3_coder",
+    "parser_evidence_kind": "requested_args_echo"
+  },
+  "device_state_at_start": {
+    "capture_command": "mem: awk '/MemAvailable/{print $2}' /proc/meminfo ; disk: df -B1 --output=avail /home/gepetto | tail -1 ; gpu: nvidia-smi --query-gpu=name,driver_version,temperature.gpu,power.draw --format=csv,noheader",
+    "captured_at": "2026-07-22T14:11:24Z",
+    "device_id": "spark",
+    "readings": {}
+  },
+  "effective_config_diff": {
+    "divergences": [],
+    "effective": {
+      "attention_backend": "FLASHINFER",
+      "backend": "MARLIN",
+      "container_release": null,
+      "linear_backend": "MarlinNvFp4LinearKernel",
+      "model_reference": "/root/.cache/huggingface/hub/models--nvidia--NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4/snapshots/0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+      "model_revision": "0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+      "moe_backend": "MARLIN",
+      "quantization": "FP8",
+      "reasoning_parser": "super_v3",
+      "runtime_version": "0.19.2rc1.dev134+gfe9c3d6c5",
+      "tool_parser": "qwen3_coder"
+    },
+    "requested": {
+      "backend": "marlin",
+      "model_revision": "0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+      "parser": "qwen3_coder",
+      "runtime_image_digest": "sha256:3dbe092ec5b2cef63b6104d33fa75d6ce53a7870962529ada69f78bbbc38e776"
+    }
+  },
+  "evidence_refs": [
+    {
+      "byte_size": 22202,
+      "path": "raw/runtime-init.log",
+      "sha256": "7da9cea9e94807ffaf4c1353a628c0d6cae5aa3753fa52e5a3d9cb6c8bfa6988"
+    },
+    {
+      "byte_size": 527,
+      "path": "raw/device-state.json",
+      "sha256": "8b82bc462427947fee5a165eb1f05e3d5a0a61c47d664c40937375e047c3383e"
+    }
+  ],
+  "expanded_subject_id": "1c367b9833f33faa005e15bd0fd224e33f116e88114cc6bf26320ab79c72c0c8",
+  "harness_commit": "",
+  "invalid_reasons": [],
+  "judged_results": {},
+  "layer": null,
+  "manifest_schema_version": 1,
+  "measured_metrics": {
+    "fc_requests": 2,
+    "fc_verdict": "FAIL",
+    "probe_latency_s": 0.10764989999734098,
+    "readiness_elapsed_s": 0.017459700000472367,
+    "readiness_polls": 1
+  },
+  "observability_gaps": [
+    "parser_evidence:requested_args_echo"
+  ],
+  "probe_results": [
+    {
+      "carried_by": "neither",
+      "finish_reason": null,
+      "kind": "positive",
+      "latency_s": 0.10764989999734098,
+      "probe_id": "PROBE-2-v2:fc-positive",
+      "pseudo_call_in_content": false,
+      "status": 404,
+      "tool_calls_count": 0,
+      "tool_calls_present": false,
+      "verdict": "FAIL"
+    },
+    {
+      "carried_by": "neither",
+      "finish_reason": null,
+      "kind": "negative",
+      "latency_s": 0.04942250000021886,
+      "probe_id": "PROBE-2-v2:fc-negative",
+      "pseudo_call_in_content": false,
+      "status": 404,
+      "tool_calls_count": 0,
+      "tool_calls_present": false,
+      "verdict": "FAIL"
+    }
+  ],
+  "qualification_id": null,
+  "qualification_layer": null,
+  "request_params": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 1.0,
+    "top_p": 0.95
+  },
+  "run_event_id": "019f8a17-9ca3-70ec-b93b-f999f0e25019",
+  "run_kind": "PRP",
+  "run_spec_id": "d954e307ad5ed0b1fb621545ade98f962fcefece044d4e362ca897e577069c5f",
+  "run_state": "COMPLETED",
+  "run_validity": "VALID",
+  "runtime_hints": [],
+  "seed": 0,
+  "task_reference": {
+    "origin": "PRIVATE_OPERATIONAL",
+    "partition": "Boot",
+    "task_id": "prp-boot@v1"
+  },
+  "timestamps": {
+    "ended_at": "2026-07-22T14:39:39.846919+00:00",
+    "first_token_at": "",
+    "queued_at": "2026-07-22T13:50:31.075555+00:00",
+    "started_at": "2026-07-22T14:39:39.836486+00:00"
+  }
+}

@@ -122,7 +122,7 @@ class TestCliVerdictDisplay:
         )
         text = out.getvalue()
         assert code == 0
-        assert "fc_verdict     PASS" in text
+        assert "d21_outcome    PASS" in text
         assert "PROBE-2-v2:fc-positive" in text
         assert "carried_by=" in text
         # RESULT stays the stable last line.
@@ -235,25 +235,25 @@ class TestPseudoCallScopedToContent:
 class TestScoreFcProbe:
     def test_positive_with_a_structured_call_passes(self):
         row = score_fc_probe("PROBE-2-v2", {"name": "fc-positive", "kind": "positive"}, POSITIVE_PASS)
-        assert row["verdict"] == "PASS"
+        assert "verdict" not in row   # D21 is the sole authority for a v2 record
         assert row["tool_calls_present"] is True
         assert row["finish_reason"] == "tool_calls"
 
     def test_positive_without_a_call_fails_the_b4f_symptom(self):
         row = score_fc_probe("PROBE-2-v2", {"name": "fc-positive", "kind": "positive"}, POSITIVE_FAIL)
-        assert row["verdict"] == "FAIL"
+        assert row["tool_calls_present"] is False
         assert row["tool_calls_present"] is False
         assert row["carried_by"] == "reasoning"
         assert row["pseudo_call_in_content"] is False
 
     def test_negative_declining_with_content_passes(self):
         row = score_fc_probe("PROBE-2-v2", {"name": "fc-negative", "kind": "negative"}, NEGATIVE_PASS)
-        assert row["verdict"] == "PASS"
+        assert row["tool_calls_present"] is False
         assert row["carried_by"] == "both"
 
     def test_negative_hallucinating_a_call_fails(self):
         row = score_fc_probe("PROBE-2-v2", {"name": "fc-negative", "kind": "negative"}, NEGATIVE_FAIL)
-        assert row["verdict"] == "FAIL"
+        assert row["tool_calls_present"] is True
         assert row["tool_calls_present"] is True
 
 
@@ -268,36 +268,66 @@ class TestExecuteRunsThePair:
         # Positive emits no call (fail), negative declines correctly (pass) → pair FAIL.
         outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_FAIL, NEGATIVE_PASS])
         assert outcome.state == "COMPLETED"
-        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+        assert manifest["assessment_outcome"] == "FAIL"
+        assert manifest["failure_class"] == "TOOL_SELECTION"
         positive = manifest["probe_results"][0]
-        assert positive["verdict"] == "FAIL"
+        assert positive["tool_calls_present"] is False
         assert positive["carried_by"] == "reasoning"
 
     def test_a_clean_fc_pair_passes(self, tmp_path):
         _, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
-        assert manifest["measured_metrics"]["fc_verdict"] == "PASS"
-        assert all(p["verdict"] == "PASS" for p in manifest["probe_results"])
+        assert manifest["assessment_outcome"] == "PASS"
+        assert manifest["failure_class"] is None
+        assert all(p["outcome"] == "PASS" for p in manifest["judged_results"]["d21"]["probe_results"])
+
+    def test_an_unevaluable_fc_pair_makes_the_run_invalid(self, tmp_path, monkeypatch):
+        """A known FC plan that yields no D21 pair is our defect, not a model failure."""
+        import Gepetto.E3.llmac.driver as driver_module
+
+        original = driver_module.score_fc_probe
+
+        def duplicate_positive(version, request, result):
+            row = original(version, request, result)
+            row["probe_id"] = f"{version}:fc-positive"
+            return row
+
+        monkeypatch.setattr(driver_module, "score_fc_probe", duplicate_positive)
+        monkeypatch.setitem(driver_module._SCORERS, "fc", duplicate_positive)
+        outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
+        assert outcome.state == "INVALID"
+        assert outcome.run_validity == "INVALID"
+        assert manifest["invalid_reasons"] == ["HARNESS_DEFECT"]
+        # No assessment is claimed, and no hypothesis attempt is consumed by an INVALID run.
+        assert manifest["assessment_outcome"] == ""
+        assert "d21" not in (manifest.get("judged_results") or {})
+
+    def test_a_completed_fc_run_always_carries_its_d21_result(self, tmp_path):
+        _, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
+        assert manifest["assessment_outcome"] in ("PASS", "FAIL", "INDETERMINATE")
+        assert manifest["judged_results"]["d21"]["probe_results"]
 
     def test_fc_verdict_is_recorded_not_gated(self, tmp_path):
         # An FC FAIL is an assessment result, never a validity gate: the run still completes.
         outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_FAIL, NEGATIVE_FAIL])
         assert outcome.state == "COMPLETED"
         assert outcome.run_validity == "VALID"
-        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+        assert manifest["assessment_outcome"] == "FAIL"
 
-    def test_each_probe_row_carries_the_full_verdict_fields(self, tmp_path):
+    def test_each_probe_row_carries_the_full_observation_fields(self, tmp_path):
         _, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
         for row in manifest["probe_results"]:
             assert set(row) >= {
+                "probe_result_schema_version",
                 "probe_id",
                 "kind",
                 "carried_by",
                 "finish_reason",
+                "tool_calls",
                 "tool_calls_present",
                 "tool_calls_count",
                 "pseudo_call_in_content",
-                "verdict",
             }
+            assert "verdict" not in row
 
 
 # --- real loopback endpoint -------------------------------------------------
@@ -387,7 +417,7 @@ class TestRealLoopbackFcPair:
     def test_real_endpoint_fc_pass(self, tmp_path):
         outcome, manifest = self.run_against(tmp_path, positive_emits_call=True)
         assert outcome.state == "COMPLETED"
-        assert manifest["measured_metrics"]["fc_verdict"] == "PASS"
+        assert manifest["assessment_outcome"] == "PASS"
         positive, negative = manifest["probe_results"]
         assert positive["tool_calls_present"] is True
         assert negative["tool_calls_present"] is False
@@ -396,9 +426,8 @@ class TestRealLoopbackFcPair:
     def test_real_endpoint_reproduces_the_b4f_fc_fail(self, tmp_path):
         outcome, manifest = self.run_against(tmp_path, positive_emits_call=False)
         assert outcome.state == "COMPLETED"
-        assert manifest["measured_metrics"]["fc_verdict"] == "FAIL"
+        assert manifest["assessment_outcome"] == "FAIL"
         positive = manifest["probe_results"][0]
-        assert positive["verdict"] == "FAIL"
         assert positive["tool_calls_present"] is False
         assert positive["carried_by"] == "reasoning"
         assert positive["pseudo_call_in_content"] is False

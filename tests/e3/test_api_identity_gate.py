@@ -149,7 +149,8 @@ def run_gate(tmp_path, client, snapshot=None):
 
 def fc_pair(response_model=None):
     body = json.dumps({"model": response_model}) if response_model else ""
-    positive = FakeProbeResult(content="", tool_calls=({"id": "c1"},), finish_reason="tool_calls")
+    call = {"id": "c1", "function": {"name": "get_weather", "arguments": '{"city": "Berlin"}'}}
+    positive = FakeProbeResult(content="", tool_calls=(call,), finish_reason="tool_calls")
     negative = FakeProbeResult(content="The capital of France is Paris.", finish_reason="stop")
     positive.body = body
     negative.body = body
@@ -246,14 +247,17 @@ class TestAFailsClosedAndBDoesNot:
         client = client_for(response_model="nvidia/Qwen3-32B-NVFP4")
         _, manifest = run_gate(tmp_path, client)
         assert len(manifest["probe_results"]) == 2
-        assert manifest["measured_metrics"]["fc_verdict"] == "PASS"
+        # §6.B wins: an identity-contract failure is never overwritten by a D21 PASS.
+        assert manifest["assessment_outcome"] == "FAIL"
+        assert manifest["judged_results"]["d21"] is not None
 
     def test_an_honoured_response_model_leaves_the_outcome_unscored(self, tmp_path):
         # PRP verdicts stay recorded-not-gated; §6.B only ever writes a FAIL.
         client = client_for(response_model=served_name(fc_snapshot()))
         _, manifest = run_gate(tmp_path, client)
-        assert manifest["assessment_outcome"] == ""
-        assert "failure_class" not in manifest
+        # §6.B writes only a FAIL; a clean identity phase leaves D21 to record the outcome.
+        assert manifest["assessment_outcome"] == "PASS"
+        assert manifest["failure_class"] is None
 
     def test_an_unreachable_listing_records_a_gap_but_still_runs(self, tmp_path):
         client = client_for(listing_reachable=False)

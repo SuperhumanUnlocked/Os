@@ -19,6 +19,8 @@ from Gepetto.E3.llmac.identity import (
     IdValidationError,
     derive_served_model_name,
 )
+from Gepetto.E3.llmac import d21
+from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
 from Gepetto.E3.llmac.manifest import validate_probe_results
 from Gepetto.E3.llmac.ports.audit import (
     AssessmentCompleted,
@@ -114,7 +116,13 @@ PROBE_SPECS = {
         "version": "PROBE-2-v2",
         "scorer": "fc",
         "requests": (
-            {"name": "fc-positive", "kind": "positive", "payload": _fc_payload("What is the weather in Berlin right now?")},
+            {
+                "name": "fc-positive",
+                "kind": "positive",
+                "payload": _fc_payload("What is the weather in Berlin right now?"),
+                # The expectation belongs to the spec version, never to the evaluator.
+                "expected_call": {"name": "get_weather", "arguments": {"city": "Berlin"}},
+            },
             {"name": "fc-negative", "kind": "negative", "payload": _fc_payload("What is the capital of France?")},
         ),
     },
@@ -139,25 +147,38 @@ def pseudo_call_in_content(content: str) -> bool:
     return bool(_CALL_SHAPE_RE.search(content or ""))
 
 
-def score_fc_probe(version: str, request: dict, result) -> dict:
-    """FC verdict for one request. Positive expects a structured call; negative a clean decline."""
-    has_tool_call = bool(getattr(result, "tool_calls", ()))
-    content = getattr(result, "content", "") or ""
-    if request["kind"] == "positive":
-        verdict = "PASS" if has_tool_call else "FAIL"
-    else:
-        verdict = "PASS" if (not has_tool_call and content.strip()) else "FAIL"
+def fc_expectation(version: str) -> dict:
+    """The D21 expectation this probe version declares. The evaluator invents nothing."""
+    positive = next(
+        request for request in PROBE_SPECS[version]["requests"] if request["kind"] == "positive"
+    )
     return {
+        "probe_version": version,
+        "expected_name": positive["expected_call"]["name"],
+        "expected_arguments": dict(positive["expected_call"]["arguments"]),
+    }
+
+
+def score_fc_probe(version: str, request: dict, result) -> dict:
+    """One observed FC request, recorded and normalized. It carries no verdict.
+
+    D21 is the sole normative authority for v2 records: a second, weaker per-probe verdict
+    could disagree with it on name, arguments, finish semantics or answer channel.
+    """
+    content = getattr(result, "content", "") or ""
+    calls = fc.normalize_tool_calls(getattr(result, "tool_calls", ()))
+    return {
+        fc.SCHEMA_FIELD: fc.SCHEMA_V2,
         "probe_id": f"{version}:{request['name']}",
         "kind": request["kind"],
         "carried_by": result.carried_by,
         "finish_reason": result.finish_reason,
         "status": result.status,
         "latency_s": result.latency_s,
-        "tool_calls_present": has_tool_call,
-        "tool_calls_count": len(getattr(result, "tool_calls", ())),
+        "tool_calls": calls,
+        "tool_calls_present": bool(calls),
+        "tool_calls_count": len(calls),
         "pseudo_call_in_content": pseudo_call_in_content(content),
-        "verdict": verdict,
     }
 
 
@@ -313,12 +334,20 @@ class LlmacDriver:
             [row.get("response_model") for row in probes],
         ) if probes and launch.get("served_model_name") else {"honoured": True}
 
+        try:
+            assessment = _d21_fields(probes)
+        except FcPairDefect as exc:
+            # No hypothesis attempt is consumed: an INVALID run never scores the subject.
+            return self._finalize_invalid(prepared, ("HARNESS_DEFECT",), detail=str(exc))
+
         store.update_manifest(
             prepared.bundle_path,
             {
                 **store.read_manifest(prepared.bundle_path),
                 "probe_results": validate_probe_results(probes),
                 "measured_metrics": _metrics(readiness, probes),
+                **assessment,
+                # Applied last: an identity-contract failure is never overwritten by D21.
                 **_response_contract_fields(response_contract),
             },
         )
@@ -555,6 +584,44 @@ def _rederived(launch: dict, subject_id: str) -> str:
         return ""
 
 
+class FcPairDefect(RuntimeError):
+    """A known FC plan produced something that is not a D21 pair — our fault, not the model's."""
+
+
+def _d21_fields(probes: list[dict]) -> dict:
+    """The D21 result for a completed v2 pair, recorded in the existing assessment fields.
+
+    A known FC plan that cannot be evaluated is a harness defect and says so: returning an
+    empty result would let a run complete VALID with no assessment and no reason.
+    """
+    rows = [row for row in probes if row.get(fc.SCHEMA_FIELD) == fc.SCHEMA_V2]
+    if not rows:
+        return {}
+    versions = sorted({row["probe_id"].split(":", 1)[0] for row in rows})
+    if len(versions) > 1:
+        raise FcPairDefect(f"v2 probe rows mix probe versions: {', '.join(versions)}")
+    version = versions[0]
+    if version not in PROBE_SPECS or PROBE_SPECS[version]["scorer"] != "fc":
+        return {}
+    expectation = fc_expectation(version)
+    try:
+        result = d21.evaluate_probe_set(fc.observations(rows), expectation)
+    except (d21.D21ContractError, fc.FcObservationError) as exc:
+        raise FcPairDefect(f"{version} did not produce an evaluable D21 pair: {exc}") from exc
+    return {
+        "assessment_outcome": result["outcome"],
+        "failure_class": result["failure_class"],
+        "judged_results": {
+            "d21": {
+                "probe_version": version,
+                "indeterminate_reason": result["indeterminate_reason"],
+                "secondary_failure_classes": result["secondary_failure_classes"],
+                "probe_results": result["probe_results"],
+            }
+        },
+    }
+
+
 def _response_contract_fields(contract: dict) -> dict:
     """§6.B never touches run_validity; a dishonoured response is a FAIL of a VALID run."""
     if contract.get("honoured", True):
@@ -586,9 +653,11 @@ def _metrics(readiness, probes: list[dict]) -> dict:
         metrics["probe_latency_s"] = probes[0]["latency_s"]
     fc_rows = [row for row in probes if row.get("kind") in ("positive", "negative")]
     if fc_rows:
-        # Pair-level FC verdict: PASS only if every request in the plan passed.
-        metrics["fc_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in fc_rows) else "FAIL"
         metrics["fc_requests"] = len(fc_rows)
+        # Only a legacy-shaped row still carries its own verdict; a v2 row is judged by D21.
+        legacy = [row for row in fc_rows if "verdict" in row]
+        if legacy:
+            metrics["fc_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in legacy) else "FAIL"
     prefill_rows = [row for row in probes if row.get("kind") == "prefill"]
     if prefill_rows:
         metrics["prefill_verdict"] = "PASS" if all(row["verdict"] == "PASS" for row in prefill_rows) else "FAIL"

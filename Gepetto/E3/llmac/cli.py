@@ -324,12 +324,25 @@ def _print_assessment(bundle_path: str, out) -> None:
         return
     metrics = manifest.get("measured_metrics") or {}
     probes = manifest.get("probe_results") or []
-    fc_rows = [p for p in probes if "verdict" in p]
-    if "fc_verdict" in metrics:
+    judged = (manifest.get("judged_results") or {}).get("d21") or {}
+    if judged:
+        # One authority: the D21 outcome, with the reason an INDETERMINATE rests on.
+        reason = judged.get("indeterminate_reason")
+        suffix = f" ({reason})" if reason else ""
+        print(f"d21_outcome    {manifest.get('assessment_outcome', '')}{suffix}", file=out)
+        for probe in judged.get("probe_results") or []:
+            print(
+                f"  probe        {probe.get('probe_id', '?')} -> {probe.get('outcome')} "
+                f"(failure_class={probe.get('failure_class')})",
+                file=out,
+            )
+    elif "fc_verdict" in metrics:
         print(f"fc_verdict     {metrics['fc_verdict']}", file=out)
-    for probe in fc_rows:
+    for probe in probes:
+        if probe.get("kind") not in ("positive", "negative"):
+            continue
         print(
-            f"  probe        {probe.get('probe_id', '?')} -> {probe.get('verdict')} "
+            f"  observed     {probe.get('probe_id', '?')} "
             f"(carried_by={probe.get('carried_by')}, finish={probe.get('finish_reason')}, "
             f"tool_calls={probe.get('tool_calls_count', 0)})",
             file=out,

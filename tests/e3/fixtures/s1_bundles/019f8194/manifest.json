@@ -1,0 +1,96 @@
+{
+  "_expected": {
+    "expected_backend": "pytorch",
+    "expected_parser": "qwen3",
+    "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+    "run_kind": "PRP",
+    "runtime": "trtllm-rc21",
+    "runtime_image_digest": "sha256:13fec2fefd5e10cad82ecdc0fe6fa142080941e4b89ac6b5f3e74895d8db1342"
+  },
+  "_launch": {
+    "endpoint_reference": "endpoint:127.0.0.1:8001",
+    "launch_reference": "H1",
+    "probe_url": "http://127.0.0.1:8001/v1/chat/completions",
+    "probe_version": "PROBE-2-v2",
+    "readiness_budget": 120,
+    "readiness_url": "http://127.0.0.1:8001/health_generate",
+    "runtime_family": "trtllm"
+  },
+  "assessment_code_version": "e3-gate@0.1",
+  "assessment_outcome": "",
+  "attempt": 1,
+  "confirmed_backend_parser": {},
+  "device_state_at_start": {},
+  "effective_config_diff": {
+    "divergences": [],
+    "effective": {},
+    "requested": {}
+  },
+  "evidence_refs": [],
+  "expanded_subject_id": "480c9ee21ea394bcf96b8a9a64f7447b7c5a899cf54cdcd673d3f6ea7f0ab851",
+  "harness_commit": "",
+  "invalid_reasons": [],
+  "judged_results": {},
+  "layer": null,
+  "manifest_schema_version": 1,
+  "measured_metrics": {
+    "fc_requests": 2,
+    "fc_verdict": "PASS",
+    "probe_latency_s": 8.671555900000385,
+    "readiness_elapsed_s": 0.16200139999273233,
+    "readiness_polls": 1
+  },
+  "observability_gaps": [
+    "parser_registration:LEGITIMATELY_ABSENT:trtllm-rc21"
+  ],
+  "probe_results": [
+    {
+      "carried_by": "reasoning",
+      "finish_reason": "tool_calls",
+      "kind": "positive",
+      "latency_s": 8.671555900000385,
+      "probe_id": "PROBE-2-v2:fc-positive",
+      "pseudo_call_in_content": false,
+      "status": 200,
+      "tool_calls_count": 1,
+      "tool_calls_present": true,
+      "verdict": "PASS"
+    },
+    {
+      "carried_by": "both",
+      "finish_reason": "stop",
+      "kind": "negative",
+      "latency_s": 19.229720599993016,
+      "probe_id": "PROBE-2-v2:fc-negative",
+      "pseudo_call_in_content": false,
+      "status": 200,
+      "tool_calls_count": 0,
+      "tool_calls_present": false,
+      "verdict": "PASS"
+    }
+  ],
+  "qualification_id": null,
+  "qualification_layer": null,
+  "request_params": {
+    "probe_version": "PROBE-2-v2",
+    "temperature": 0.0
+  },
+  "run_event_id": "019f8194-3b7a-7578-aabc-b09da5d8a369",
+  "run_kind": "PRP",
+  "run_spec_id": "4d4dfb27742faee11da27417d9d835dc2007ae56ff7dfb36075644881a5222ef",
+  "run_state": "COMPLETED",
+  "run_validity": "VALID",
+  "runtime_hints": [],
+  "seed": 0,
+  "task_reference": {
+    "origin": "PRIVATE_OPERATIONAL",
+    "partition": "Boot",
+    "task_id": "prp-boot@v1"
+  },
+  "timestamps": {
+    "ended_at": "",
+    "first_token_at": "",
+    "queued_at": "",
+    "started_at": ""
+  }
+}

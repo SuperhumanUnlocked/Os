@@ -180,10 +180,16 @@ class TestOptionalBlocks:
 
     def test_probe_results_require_carried_by_and_finish_reason(self):
         assert validate_probe_results(
-            [{"probe_id": "p1", "carried_by": "request-1", "finish_reason": "stop"}]
+            [{"probe_id": "p1", "carried_by": "content", "finish_reason": "stop"}]
         )
-        with pytest.raises(ManifestContractError, match="missing field: finish_reason"):
-            validate_probe_results([{"probe_id": "p1", "carried_by": "request-1"}])
+        with pytest.raises(ManifestContractError, match="missing required field"):
+            validate_probe_results([{"probe_id": "p1", "carried_by": "content"}])
+
+    def test_carried_by_is_a_closed_observation_vocabulary(self):
+        with pytest.raises(ManifestContractError, match="carried_by must be one of"):
+            validate_probe_results(
+                [{"probe_id": "p1", "carried_by": "request-1", "finish_reason": "stop"}]
+            )
 
     def test_effective_config_diff_requires_requested_and_effective(self):
         with pytest.raises(ManifestContractError, match="effective_config_diff missing field"):

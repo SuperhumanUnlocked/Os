@@ -1,0 +1,35 @@
+{
+  "schema": "s1-bundle-fixture-provenance@v1",
+  "bundles": [
+    {
+      "run_event_id": "019f8194-3b7a-7578-aabc-b09da5d8a369",
+      "source_locator": "D:/Lab.evidence/gate/completed/480c9ee21ea394bcf96b8a9a64f7447b7c5a899cf54cdcd673d3f6ea7f0ab851/506858ac4e32936153ecc52cda469b7abcdea3e789b7ffc8780539431450e797/019f8194-3b7a-7578-aabc-b09da5d8a369/manifest.json",
+      "fixture_path": "tests/e3/fixtures/s1_bundles/019f8194/manifest.json",
+      "byte_size": 2724,
+      "source_sha256": "50e80c1e8ff1427abb62750dd96ab92d2a78d525d40adb601707270eb20e9e8d",
+      "fixture_sha256": "50e80c1e8ff1427abb62750dd96ab92d2a78d525d40adb601707270eb20e9e8d",
+      "run_validity": "VALID",
+      "probe_version": "PROBE-2-v2"
+    },
+    {
+      "run_event_id": "019f8a17-9ca3-70ec-b93b-f999f0e25019",
+      "source_locator": "D:/Lab.evidence/gate/completed/1c367b9833f33faa005e15bd0fd224e33f116e88114cc6bf26320ab79c72c0c8/0efc9f23b6ea2cbbad09108494e914ddc5dd64f429df923b38331ea10d131318/019f8a17-9ca3-70ec-b93b-f999f0e25019/manifest.json",
+      "fixture_path": "tests/e3/fixtures/s1_bundles/019f8a17/manifest.json",
+      "byte_size": 4442,
+      "source_sha256": "1758f18c3b12da5fc57bb5c9bc405e15cb1b3e5d679a6a9a4a77209ffc0f5fa2",
+      "fixture_sha256": "1758f18c3b12da5fc57bb5c9bc405e15cb1b3e5d679a6a9a4a77209ffc0f5fa2",
+      "run_validity": "VALID",
+      "probe_version": "PROBE-2-v2"
+    },
+    {
+      "run_event_id": "019f8b04-0ada-77a2-8cf9-dbaed9a8bcc9",
+      "source_locator": "D:/Lab.evidence/gate/completed/1c367b9833f33faa005e15bd0fd224e33f116e88114cc6bf26320ab79c72c0c8/0efc9f23b6ea2cbbad09108494e914ddc5dd64f429df923b38331ea10d131318/019f8b04-0ada-77a2-8cf9-dbaed9a8bcc9/manifest.json",
+      "fixture_path": "tests/e3/fixtures/s1_bundles/019f8b04/manifest.json",
+      "byte_size": 5197,
+      "source_sha256": "958c00e350cca48704d9426587377b331b22a854aac20671309db979c3d9bc0d",
+      "fixture_sha256": "958c00e350cca48704d9426587377b331b22a854aac20671309db979c3d9bc0d",
+      "run_validity": "VALID",
+      "probe_version": "PROBE-2-v2"
+    }
+  ]
+}

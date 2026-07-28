@@ -67,6 +67,7 @@ GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
 _DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
     ("test_cli.py", GATE_CORE),
+    ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),
     ("test_fc_probe.py", GATE_CORE),

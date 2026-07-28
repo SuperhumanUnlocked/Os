@@ -5,6 +5,7 @@ Pure construction and transition validation; atomic persistence is AP-4.
 
 from __future__ import annotations
 
+from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
 from Gepetto.E3.llmac.identity import validate_id, validate_run_event_id
 
 MANIFEST_SCHEMA_VERSION = 1
@@ -122,15 +123,13 @@ def validate_effective_config_diff(value: object) -> dict:
 
 
 def validate_probe_results(value: object) -> list[dict]:
+    """Versioned: a record without a schema version is legacy and stays readable as it is."""
     _require(isinstance(value, list), "probe_results must be a list")
-    for entry in value:  # type: ignore[union-attr]
-        probe = _require_mapping(entry, "probe_results entry")
-        for field in ("probe_id", "carried_by", "finish_reason"):
-            _require(field in probe, f"probe_results entry missing field: {field}")
-        _require(
-            isinstance(probe["carried_by"], str) and bool(probe["carried_by"]),
-            "probe_results.carried_by must be a non-empty string",
-        )
+    for index, entry in enumerate(value):  # type: ignore[union-attr]
+        try:
+            fc.validate_probe_result(entry, f"probe_results[{index}]")
+        except fc.FcObservationError as exc:
+            raise ManifestContractError(str(exc)) from exc
     return list(value)  # type: ignore[arg-type]
 
 
