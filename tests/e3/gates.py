@@ -72,6 +72,7 @@ _DECLARATIONS = (
     ("test_evidence.py", GATE_CORE),
     ("test_fc_probe.py", GATE_CORE),
     ("test_manifest.py", GATE_CORE),
+    ("test_probe_specs.py", GATE_CORE),
     ("test_validity.py", GATE_CORE),
     # -- RUNTIME: runtime parsers, endpoint/client behaviour, runtime boundaries -------
     ("test_adapters.py", GATE_RUNTIME),

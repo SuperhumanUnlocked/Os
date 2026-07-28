@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "1f83b25d0a9e746c3b81df205ea6479c8d13b0e5a72f4c9068bd13ea705c2f8a"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.ResolvedLaunchV1", "E3.LlmacContracts.FcObservationV1"]
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.ResolvedLaunchV1", "E3.LlmacContracts.FcObservationV1", "E3.Llmac.D21", "E3.Llmac.ProbeSpecs"]
 # DependsOn: []
 # ---
 
@@ -34,6 +34,7 @@ from Gepetto.E3.llmac import d21
 from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
+from Gepetto.E3.llmac.probe_specs import fc_expectation
 
 VLLM_FAMILY = "vllm"
 
@@ -299,9 +300,6 @@ def assess_replay(profile, descriptor, bundle, binding, evidence_records=()) -> 
     selects the canonical specification, so no caller can assess against a laxer one.
     """
     bound = bind_replay(profile, descriptor, bundle, binding, evidence_records)
-    # Imported here so the adapter does not carry the whole run driver at module load.
-    from Gepetto.E3.llmac.driver import fc_expectation
-
     expectation = fc_expectation(bound["replay_binding"]["probe_version"])
     try:
         assessment = d21.evaluate_probe_set(bound["observations"], expectation)

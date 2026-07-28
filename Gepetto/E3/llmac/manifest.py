@@ -67,13 +67,13 @@ H2_FIELDS = (
 TIMESTAMP_FIELDS = ("queued_at", "started_at", "first_token_at", "ended_at")
 
 
-class ManifestContractError(ValueError):
+class RunManifestError(ValueError):
     """Manifest violates H2 minimum fields or the §3.3 state machine."""
 
 
 def _require(condition: bool, message: str) -> None:
     if not condition:
-        raise ManifestContractError(message)
+        raise RunManifestError(message)
 
 
 def _require_mapping(value: object, label: str) -> dict:
@@ -129,7 +129,7 @@ def validate_probe_results(value: object) -> list[dict]:
         try:
             fc.validate_probe_result(entry, f"probe_results[{index}]")
         except fc.FcObservationError as exc:
-            raise ManifestContractError(str(exc)) from exc
+            raise RunManifestError(str(exc)) from exc
     return list(value)  # type: ignore[arg-type]
 
 

@@ -10,9 +10,9 @@ from Gepetto.E3.llmac.adapters.local_device_state import LocalDeviceState
 from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient, ReadinessResult
-from Gepetto.E3.llmac.driver import (
+from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.E3.llmac.probe_specs import (
     PROBE_SPECS,
-    LlmacDriver,
     pseudo_call_in_content,
     score_fc_probe,
 )
@@ -282,17 +282,19 @@ class TestExecuteRunsThePair:
 
     def test_an_unevaluable_fc_pair_makes_the_run_invalid(self, tmp_path, monkeypatch):
         """A known FC plan that yields no D21 pair is our defect, not a model failure."""
-        import Gepetto.E3.llmac.driver as driver_module
+        import Gepetto.E3.llmac.probe_specs as spec_module
 
-        original = driver_module.score_fc_probe
+        original = spec_module.score_fc_probe
 
         def duplicate_positive(version, request, result):
             row = original(version, request, result)
             row["probe_id"] = f"{version}:fc-positive"
             return row
 
-        monkeypatch.setattr(driver_module, "score_fc_probe", duplicate_positive)
-        monkeypatch.setitem(driver_module._SCORERS, "fc", duplicate_positive)
+        monkeypatch.setattr(spec_module, "score_fc_probe", duplicate_positive)
+        # The dispatch dict is the one the driver actually reads; the attribute above only
+        # covers a caller that resolves the scorer by name.
+        monkeypatch.setitem(spec_module.SCORERS, "fc", duplicate_positive)
         outcome, manifest, _ = run_fc(tmp_path, [POSITIVE_PASS, NEGATIVE_PASS])
         assert outcome.state == "INVALID"
         assert outcome.run_validity == "INVALID"

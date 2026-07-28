@@ -40,10 +40,20 @@ from Gepetto.E3.llmac.contracts import vocabulary as vocab
 from .prp_reproducers import gemma_vendor_launch_descriptor, nemotron_vendor_launch_descriptor
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-CONTRACTS_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac" / "contracts"
-SNAPSHOT_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
+LLMAC_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac"
+CONTRACTS_DIR = LLMAC_DIR / "contracts"
+SNAPSHOT_DIR = LLMAC_DIR / "snapshots" / "prp"
 
 LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
+
+# What a probe specification must never reach: the run lifecycle and everything it owns.
+RUN_MACHINERY = (
+    "Gepetto.E3.llmac.driver",
+    "Gepetto.E3.llmac.evidence",
+    "Gepetto.E3.llmac.client",
+    "Gepetto.E3.llmac.ports.lifecycle",
+    "Gepetto.E3.llmac.ports.audit",
+)
 
 VOCABULARY_NAMES = (
     "CONFIDENCES",
@@ -84,23 +94,32 @@ def contract_modules():
     return sorted(p for p in CONTRACTS_DIR.glob("*.py") if p.name != "__init__.py")
 
 
-def legacy_imports(path):
-    """Every v1 schema module a contract file reaches, in any ordinary static form."""
+def reached_modules(path, wanted):
+    """Which of `wanted` a file reaches, in any ordinary static form — deferred ones included.
+
+    `ast.walk` does not care about nesting, so an import inside a function body is seen
+    exactly like a top-level one; a deferred import is still a dependency.
+    """
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in LEGACY_MODULES:
+                if alias.name in wanted:
                     found.add(alias.name)
         elif isinstance(node, ast.ImportFrom) and not node.level:
-            if node.module in LEGACY_MODULES:
+            if node.module in wanted:
                 found.add(node.module)
-            elif node.module == "Gepetto.E3.llmac":
+            elif node.module and node.module.count(".") >= 2:
                 for alias in node.names:
-                    if f"Gepetto.E3.llmac.{alias.name}" in LEGACY_MODULES:
-                        found.add(f"Gepetto.E3.llmac.{alias.name}")
+                    if f"{node.module}.{alias.name}" in wanted:
+                        found.add(f"{node.module}.{alias.name}")
     return sorted(found)
+
+
+def legacy_imports(path):
+    """Every v1 schema module a contract file reaches."""
+    return reached_modules(path, LEGACY_MODULES)
 
 
 class TestNoContractReachesTheV1Schemas:
@@ -328,3 +347,35 @@ class TestAcceptanceAndRefusalAreUnchanged:
     def test_artifact_identity_refuses_a_traversal(self):
         with pytest.raises(sp.PrimitiveValidationError, match="must not contain '\\.\\.'"):
             sp.canonical_artifact_identity("hf:../etc@abc123")
+
+
+class TestTheProbeSpecificationSeam:
+    """The R4 consumer needs the canonical expectation, not the historical run driver."""
+
+    def test_probe_specs_reaches_no_run_machinery(self):
+        assert reached_modules(LLMAC_DIR / "probe_specs.py", RUN_MACHINERY) == []
+
+    def test_the_replay_adapter_reaches_no_driver(self):
+        assert reached_modules(LLMAC_DIR / "adapters" / "vllm_replay_binding.py", RUN_MACHINERY) == []
+
+    def test_d21_reaches_no_driver(self):
+        assert reached_modules(LLMAC_DIR / "d21.py", RUN_MACHINERY) == []
+
+    def test_the_guard_would_see_a_deferred_import(self, tmp_path):
+        probe = tmp_path / "deferred.py"
+        probe.write_text(
+            "def f():\n    from Gepetto.E3.llmac.driver import fc_expectation\n    return fc_expectation\n",
+            encoding="utf-8",
+        )
+        assert reached_modules(probe, RUN_MACHINERY) == ["Gepetto.E3.llmac.driver"]
+
+    def test_the_driver_is_the_one_that_depends_on_the_specification(self):
+        assert reached_modules(LLMAC_DIR / "driver.py", ("Gepetto.E3.llmac.probe_specs",)) == [
+            "Gepetto.E3.llmac.probe_specs"
+        ]
+
+    def test_the_moved_scorers_no_longer_hang_off_the_driver(self):
+        from Gepetto.E3.llmac import driver
+
+        for name in ("score_fc_probe", "score_prefill_probe", "pseudo_call_in_content", "_SCORERS"):
+            assert not hasattr(driver, name), name

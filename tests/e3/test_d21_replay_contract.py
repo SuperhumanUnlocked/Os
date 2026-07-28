@@ -33,7 +33,7 @@ import pathlib
 
 import pytest
 
-from Gepetto.E3.llmac import d21, driver
+from Gepetto.E3.llmac import d21, driver, probe_specs
 from Gepetto.E3.llmac import manifest as run_manifest
 from Gepetto.E3.llmac.adapters import vllm_replay_binding as vb
 from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
@@ -49,7 +49,7 @@ VLLM_FAIL = "019f8a17"
 REAL_RUNS = (TRT_PASS, VLLM_PASS, VLLM_FAIL)
 
 # The expectation the versioned probe specification declares, read from the spec itself.
-SPEC = driver.PROBE_SPECS["PROBE-2-v2"]
+SPEC = probe_specs.PROBE_SPECS["PROBE-2-v2"]
 EXPECTED_CALL = SPEC["requests"][0]["expected_call"]
 EXPECTATION = {
     "probe_version": SPEC["version"],
@@ -215,7 +215,7 @@ class TestNormalization:
             status = 200
             latency_s = 1.0
 
-        scored = driver.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], Result())
+        scored = probe_specs.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], Result())
         assert scored[fc.SCHEMA_FIELD] == fc.SCHEMA_V2
         assert scored["tool_calls"] == [fc.tool_call("get_weather", {"city": "Berlin"})]
         assert fc.validate_probe_result(scored)
@@ -243,7 +243,7 @@ class TestNormalization:
             latency_s = 1.0
 
         Result.tool_calls = (raw,)
-        scored = driver.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], Result())
+        scored = probe_specs.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], Result())
         assert scored[fc.SCHEMA_FIELD] == fc.SCHEMA_V2
         assert scored["tool_calls"][0]["call_status"] == status
         assert fc.validate_probe_result(scored)
@@ -547,7 +547,7 @@ class TestLegacyManifestsStayValid:
         assert run_manifest.validate_probe_results([v2_probe(), v2_probe("negative")])
 
     def test_a_malformed_v2_record_is_refused_by_the_manifest(self):
-        with pytest.raises(run_manifest.ManifestContractError, match="missing required field"):
+        with pytest.raises(run_manifest.RunManifestError, match="missing required field"):
             run_manifest.validate_probe_results([v2_probe(tool_calls=[{"name": "x"}])])
 
     def test_legacy_pass_is_not_reinterpreted(self):
@@ -807,7 +807,7 @@ class TestTheComposedProductionCallable:
         assert result["attribution"]["replay_scope"] == vb.SCOPE_MECHANISM_REPLAY
 
     def test_the_expectation_defaults_to_the_probe_specification(self):
-        assert self.assessed()["expectation"] == driver.fc_expectation("PROBE-2-v2")
+        assert self.assessed()["expectation"] == probe_specs.fc_expectation("PROBE-2-v2")
 
     def test_the_result_carries_the_attribution_it_rests_on(self):
         assert set(self.assessed()) == {
@@ -827,7 +827,7 @@ class TestTheComposedProductionCallable:
 
 class TestOneFcAuthority:
     def test_a_v2_record_carries_no_verdict_of_its_own(self):
-        scored = driver.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], _GoodResult())
+        scored = probe_specs.score_fc_probe("PROBE-2-v2", SPEC["requests"][0], _GoodResult())
         assert "verdict" not in scored
 
     def test_a_v2_pair_yields_no_parallel_fc_verdict(self):
@@ -879,7 +879,7 @@ class TestOneFcAuthority:
         assert driver._d21_fields([]) == {}
 
     def test_the_driver_and_the_evaluator_share_one_expectation(self):
-        assert driver.fc_expectation("PROBE-2-v2") == EXPECTATION
+        assert probe_specs.fc_expectation("PROBE-2-v2") == EXPECTATION
 
 
 class TestCallStatusCoherence:
@@ -975,7 +975,7 @@ class TestTheCanonicalExpectationIsLocked:
             entry["profile"], entry["resolved_launch"], bundle(VLLM_PASS), claim,
             evidence_records=entry["evidence_records"],
         )
-        assert result["expectation"] == driver.fc_expectation("PROBE-2-v2")
+        assert result["expectation"] == probe_specs.fc_expectation("PROBE-2-v2")
         assert result["expectation"] == EXPECTATION
 
     def test_an_unknown_probe_version_cannot_be_assessed(self):
