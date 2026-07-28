@@ -1,8 +1,9 @@
 # BL-052 W5 AP-4 — Campaign Cell Preparation Contract
 
 **Version:** v1.0 · **Date:** 2026-07-27 · **Status:** AP-4 formalization complete; AP-4a through AP-4d committed and pushed; Window Handoff commit `b90ba298`
-**Parent:** `workspace/BL-052_W5_Concept.md` v1.8
-**Consumes:** Framework v1.3 I1–I12; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
+**Parent:** `workspace/BL-052_W5_Concept.md` v1.9
+**Consumes:** Framework v1.4 I1–I13; AP-3 Profile/Evidence Contract; four SEALED v1→v2 bridge packages
+**Consumer status:** Contract remains valid and preserved; production consumption is due in S2/S3 under Framework v1.4 §3b.6. It does not contribute an already-discharged G3 capability claim.
 **Produces:** Harvest Procedure v1 + Runtime Column Preparation + Candidate Admission + Campaign Cell Preparation contracts for W6/S2/S3/W8
 
 ## 1. Purpose and boundary
@@ -559,7 +560,7 @@ Required fixture classes:
 
 ## 14. Handoff
 
-- **Status:** AP-4 complete and committed through AP-4d (`b90ba298`). Window Handoff v1 binds one Cell visit to its exact eligible Hypothesis reading, Authorization, Profile, Resolved Launch, manifests, device descriptor, catalog reference shape, observations/blockers, and ordered causal history; collection validation certifies real H1→H2/H3 successor readings through per-record dependency bundles and linear append-only lineages. Focused AP-4 = 1124 passed; AP-3 regression = 2009 passed; T2 E3 = 4605 passed + 17 skipped. Next = AP-5 fixture/replay/fake-endpoint G3 proof.
+- **Status:** AP-4 complete and committed through AP-4d (`b90ba298`). Window Handoff v1 binds one Cell visit to its exact eligible Hypothesis reading, Authorization, Profile, Resolved Launch, manifests, device descriptor, catalog reference shape, observations/blockers, and ordered causal history; collection validation certifies real H1→H2/H3 successor readings through per-record dependency bundles and linear append-only lineages. Focused AP-4 = 1124 passed; AP-3 regression = 2009 passed; T2 E3 = 4605 passed + 17 skipped. W5 is PAUSED-FOR-ARCHITECTURE-REVISION; next = R2 Gate Partitioning. AP-4 production-consumer obligations remain open until S2/S3.
 - **Branch:** `feature/bl-052-campaign`.
 - **Baseline:** latest T2 E3 `4605 passed + 17 skipped`; latest T3 `6118 passed + 21 skipped`.
 - **Frozen inputs:** AP-3 contract and four SEALED v2 manifests; no evidence migration is part of AP-4.

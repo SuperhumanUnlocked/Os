@@ -2,8 +2,9 @@
 
 **Version:** v0.2 · **Date:** 2026-07-26
 **Status:** OPERATOR-APPROVED
-**Parent:** `workspace/BL-052_W5_Concept.md` v1.1
-**Frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.3, I1–I12
+**Parent:** `workspace/BL-052_W5_Concept.md` v1.9
+**Approval frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.3, I1–I12
+**Current program frame:** Framework v1.4, I1–I13. Contract semantics remain preserved; Profile/Resolved Launch production consumption is due in W5-R4 under §3b.6 and is not already discharged by contract tests.
 **Branch:** `feature/bl-052-campaign`
 **Review:** ChatGPT Architecture Lead draft · Claude live-code review PASS WITH CHANGES · Gemini architecture review PASS WITH CHANGES · findings consolidated in place · operator approved 2026-07-26
 

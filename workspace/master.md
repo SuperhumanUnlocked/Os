@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.4.6
-**Date:** 2026-07-27
+**Version:** v2.4.7
+**Date:** 2026-07-28
 **Maintainer:** Mirko Kubin
 
 ---
@@ -78,7 +78,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 - **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version (all open questions closed) is persisted to the repo — its §9 Handoff persists with it. **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only, never written to the repo** (they exist to be copied).
 - **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP.
-- **Commit Gate (per AP):** T1 Impact Gate green. Every Work Order names the changed surface, direct/transitive consumers, semantic sentinels, and any T2/T3 trigger. New/scoped tests alone are never a commit gate; unclassified impact escalates to T3.
+- **Commit Gate (per AP):** T1 Impact Gate green. Every Work Order names the changed surface, direct/transitive consumers, semantic sentinels, and any T2/T3 trigger. New/scoped tests alone are never a commit gate; unclassified impact escalates to T3. A new or materially extended contract must name its production consumer; adding/removing/changing fields, states, refusal conditions, or hash inputs is material. Producer/fixture/contract tests alone never prove executable capability.
 
 | Gate | Content | Required |
 |---|---|---|
@@ -88,6 +88,8 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | **T3 Full** | Golden Path suite | cross-domain/global infrastructure; dependency, config, global-fixture, import/re-export changes; uncertain impact; conflict resolution; T1 ≥60% of full suite; WP merge/tag |
 
 T3 remains the integration oracle. Until BL-118 automates selection, the Architecture Lead declares T1/T2 explicitly in each Work Order; selection must fail closed to T3.
+
+**BL-052 W5 revision gate policy:** R2 creates one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `WORKFLOW`, `LEGACY`, and `STAGE_CLOSE`. Executor affected-gate selection is derived only from that mapping; ambiguous files default to `CORE` until R5 resolves them. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs only at W5 close, WP merge, and tag. The elevated operator gate at those boundaries runs all six LLMAC groups plus the global T3 Golden Path on operator-owned `D:\Temp\pytest-gepetto`. R2 must publish the exact commands before later R-code APs begin; no parallel handwritten selection list is allowed.
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -178,8 +180,8 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.3** (I1–I12). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`); its PRPs, launch procedures, and window mechanics are historical replay/fixture inputs only. **Current step = W5 Profile Contract Cutover ACTIVE (Spark contract-fit):** `workspace/BL-052_W5_Concept.md` v1.8. AP-0/AP-1/AP-2/AP-3/AP-4 complete; AP-4 contract v1.0; AP-4d Window Handoff committed and pushed as `b90ba298`; current active step = AP-5 fixture/replay/fake-endpoint G3 proof; harvest corpus = 161 records, 0 invalid, 84/84 cells covered, four v1 manifests SEALED; all four v1→v2 bridge packages SEALED: Nemotron `74437a561a3b89ce3239f7f66f6b3dbf7b6179ca2bbcebe7a54495c6d67a6c4e`, Qwen3-Next `804066b8d2cd85dfd76da00d0f55529ca0339da8d933503c5797bd960fc4ea2f`, Gemma `eddaf070277293930eacee07a4c495c347e2db21c0bf4698bd6eef776a6158b8`, Qwen3.6 `cec6b89e10639fa9c7b5adc4bf6b2ac8b22f26f3ef8fe7a472183a68b7ac217f`; latest T2 E3 gate = 4605 passed + 17 skipped; latest T3 Full Gate = 6118 passed + 21 skipped. **AP-6 and all W5 live windows are cancelled by I12. Next = AP-5 fixture/replay/fake-endpoint G3 proof** → AP-F → AP-7. Manifest Runtime Targets are evidence-cell axes, not automatic W8 launch admission. G3-Spark proves known launch-mechanism/parameter classes, not all-candidate paper profiles. Remaining guidance and concrete profiles are JIT before the relevant column/cell maintenance window. Qwen3.5 candidacy is decided at vLLM Column Open; Gemma-4 is a separately hashed text-only candidate. No new LLM starts before W8.
-**Sequence:** W0–W4 DONE → S1 CLOSED → W5 Contract Cutover → W6 → S2 replay-only G4 → S3-A suite freeze + Visit-A implementation → W8 vLLM Visit A → S3-B survivor-suite implementation → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`); its PRPs, launch procedures, and window mechanics are historical replay inputs only. **Current step = W5 PAUSED-FOR-ARCHITECTURE-REVISION:** `workspace/BL-052_W5_Concept.md` v1.9. AP-0–AP-4 and AP-5a–AP-5c are complete; latest commit `1210c815`. G3-Spark remains OPEN because structural fixtures do not by themselves prove executable capability. R1 IST is complete: 48 production modules, 47 E3 test files, 5,667 collected cases; 4,048 belong to the W5 contract stack; runtime-launch adapters are absent and the neutral Assessment Core is partial. **Next = R2 Gate Partitioning** → R3 non-binding working hypothesis → R4 real VALID vLLM/TRT S1-bundle consumer slice with D21 evaluator → R5 evidence-based simplification → G3 review → AP-F → AP-7. No new LLM starts before W8.
+**Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → W5 R1 DONE → **R2–R5** → G3-Spark → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A suite freeze + Visit-A implementation → W8 vLLM Visit A → S3-B survivor-suite implementation → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
 ### Last Completed (3)
@@ -332,10 +334,14 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 ### Golden Path: Run Tests
 
+Global T3 / elevated operator integration oracle:
+
 ```powershell
 cd D:\Lab
 uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=D:\Temp\pytest-gepetto
 ```
+
+LLMAC inner-loop and grouped commit commands are generated from the single R2 file-to-gate mapping. Until R2 lands those commands, do not invent ad-hoc group lists; each R2 Work Order names its temporary T0/T1 scope explicitly.
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
 
@@ -475,7 +481,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Latest T3 Full Gate: **6118 passed + 21 skipped (2026-07-26, BL-052 AP-3d)** on `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3`. T3 is the integration oracle, not the default AP gate; T1/T2 follow §2. Executors use `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`; elevated operator T3 owns `D:\Temp\pytest-gepetto`. `D:\Temp` must exist and privilege levels never share a basetemp. **Tests green != live system green** — machine-touching BLs still require live smoke.
+**Test Baseline:** Latest E3 domain gate: **5644 passed + 23 skipped = 5667 collected (2026-07-28, BL-052 AP-5c-C1)**. Latest T3 Full Gate: **6118 passed + 21 skipped (2026-07-26, BL-052 AP-3d)** on `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3`. These are dated baselines, not required inner-loop breadth. T3 is the integration oracle; BL-052 grouped gates follow §2 after R2. Executors use `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`; elevated operator gates own `D:\Temp\pytest-gepetto` exclusively. `D:\Temp` must exist and privilege levels never share a basetemp. **Tests green != live system green** — machine-touching BLs still require live smoke.
 
 
 ### Backlog
