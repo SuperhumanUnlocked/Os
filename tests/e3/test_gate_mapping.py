@@ -106,11 +106,6 @@ class TestUnmappedAndStalePathsFailLoudly:
         with pytest.raises(gates.GateMappingError, match="unknown gate"):
             gates.validate()
 
-    def test_an_ambiguity_marker_for_an_unmapped_file_fails(self, monkeypatch):
-        monkeypatch.setattr(gates, "AMBIGUOUS", frozenset({"test_not_here.py"}))
-        with pytest.raises(gates.GateMappingError, match=gates.AMBIGUOUS_MARKER):
-            gates.validate()
-
     def test_an_unmapped_file_has_no_gate(self):
         with pytest.raises(gates.GateMappingError, match="no gate"):
             gates.gate_of("test_not_in_the_mapping.py")
@@ -120,19 +115,27 @@ class TestUnmappedAndStalePathsFailLoudly:
             gates.files("SMOKE")
 
 
-class TestAmbiguityIsEnumerable:
-    def test_the_marker_is_named(self):
-        assert gates.AMBIGUOUS_MARKER == "AMBIGUOUS_PENDING_R5"
+class TestEveryFileHasADecidedGate:
+    """R5 closed the two defaults; an unresolved marker may not reappear."""
 
-    def test_every_ambiguous_file_is_enumerated_with_its_default(self):
-        assert gates.ambiguous() == (("test_cli.py", "CORE"), ("test_manifest.py", "CORE"))
+    @pytest.mark.parametrize("name", ["AMBIGUOUS", "AMBIGUOUS_MARKER", "ambiguous"])
+    def test_the_ambiguity_machinery_is_gone(self, name):
+        assert not hasattr(gates, name), name
 
-    def test_an_ambiguous_file_defaults_to_core(self):
-        for name, gate in gates.ambiguous():
-            assert gate == gates.GATE_CORE, name
+    def test_no_declaration_still_carries_the_marker(self):
+        source = (pathlib.Path(gates.__file__)).read_text(encoding="utf-8")
+        assert "AMBIGUOUS_PENDING_R5" not in source
 
-    def test_ambiguity_is_a_subset_of_the_mapping(self):
-        assert gates.AMBIGUOUS <= set(gates.MAPPING)
+    @pytest.mark.parametrize(
+        "name,gate",
+        [
+            ("test_cli.py", "LEGACY"),
+            ("test_manifest.py", "CORE"),
+            ("test_assess_replay_cli.py", "CORE"),
+        ],
+    )
+    def test_the_resolved_files_sit_where_r5_put_them(self, name, gate):
+        assert gates.gate_of(name) == gate
 
 
 class TestOutputIsDeterministic:

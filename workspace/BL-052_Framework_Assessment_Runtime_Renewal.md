@@ -1,6 +1,6 @@
 # BL-052 — Local Model Assessment and Runtime Renewal Program — Framework
 
-**Version:** v1.4 (2026-07-28: consumer-bound capability gates, W5 architecture-revision track, G3/G4 proof correction, and test-gate partitioning folded in; v1.3 consolidated 2026-07-26) · **Status:** ACTIVE — W5 PAUSED-FOR-ARCHITECTURE-REVISION (activated 2026-07-19; all other BLs postponed) · **Backlog anchor:** BL-052
+**Version:** v1.4 (2026-07-28: consumer-bound capability gates, W5 architecture-revision track, G3/G4 proof correction, and test-gate partitioning folded in; v1.3 consolidated 2026-07-26) · **Status:** ACTIVE — W5 architecture revision R1–R5 COMPLETE, G3-Spark open pending operator review (activated 2026-07-19; all other BLs postponed) · **Backlog anchor:** BL-052
 **Decision source for I9–I13/§3b:** pre-W5 rulings ledger plus operator campaign-process rulings of 2026-07-26 and the operator-approved W5 architecture revision of 2026-07-28. I2/I10 truth-layer amendment: Triangle v1+v2 2026-07-25, operator-approved. I4 traversal amendment: operator ruling 2026-07-25. I12 and visit depth: ChatGPT architecture review + Claude objections incorporated, operator-directed persistence 2026-07-26. I13 and the G3/G4 consumer-bound proof revision: ChatGPT proposal, Claude/Gemini Triangle reviews incorporated, operator-approved 2026-07-28. Program status lives in `master.md`, not here.
 
 ## 1. Purpose & Working Rules
@@ -181,7 +181,7 @@ A contract obligation closes only when the named production consumer exists befo
 
 | Contract / capability | Named production consumer | Due stage | Gate allowed to claim capability |
 |---|---|---|---|
-| Profile + Resolved Launch | R4 vLLM reference adapter and replay binding | W5-R4 | G3-Spark |
+| Profile + Resolved Launch | R4 vLLM reference adapter and replay binding, executable via the R5-4 `assess-replay` command | W5-R4/R5 | G3-Spark |
 | Runtime-neutral D21 L1 evaluator | R4 evaluator over real vLLM and TRT VALID S1 bundles | W5-R4 | G3-Spark |
 | Evidence Manifest + Effective View | S2 ingestion, projection, and derived-view path | S2 | G4 |
 | Campaign Cell + Hypothesis + Attempt + Window Handoff | S2/S3 campaign-window machinery | S2/S3 | G4 / campaign-readiness gate |
@@ -189,6 +189,8 @@ A contract obligation closes only when the named production consumer exists befo
 | Catalog + evaluators | S3 runner | S3-A | first W8 qualification start |
 
 The R4 reference adapter is production seed code, not a disposable proof. W6 assumes ownership when W6 opens and extends it into the productive vLLM runtime strategy.
+
+**Consumer-pending obligations remain open, and stay open.** The campaign-workflow contracts (Campaign Cell + Content, Campaign/Harvest Preparation, Harvest Step, Issue Sweep, Hypothesis + Attempt + History, Window Handoff) have no production consumer today. Their obligations fall due at **S2/S3** for the campaign-window machinery and at the **first runtime Column Open** for the harvest/preparation surface, per the ledger above. Until then they are explicitly non-binding exploration under I13: **G3-Spark claims no capability from any of them.** The authorized set is fenced mechanically in the E³ test estate so it cannot grow unnoticed; that fence is a guard over the current membership, never a second ledger.
 
 ## 4. Program Sequence — autonomous steps
 
@@ -208,7 +210,7 @@ Active and future steps:
 
 | Step | Core question | Main output | Gate |
 |---|---|---|---|
-| **W5 — Profile Contract Cutover** | What canonical profile/evidence contract can be proven through a real consuming assessment path without hidden manual settings or pre-campaign live starts? | Completed AP-0–AP-4 plus AP-5a–AP-5c are preserved. W5 is **PAUSED-FOR-ARCHITECTURE-REVISION** and executes R1–R5 before close. Concrete candidate profiles and guidance remain JIT before their runtime column/cell window. No new live model execution. | **G3-Spark — Consumer-bound contract readiness:** known Spark mechanism/parameter classes are structurally covered; a production vLLM reference path consumes an existing Profile + Resolved Launch; a runtime-neutral D21 evaluator processes real VALID vLLM and TRT S1 bundles and emits contract-valid results; no hidden manual input; test gates separated. Fixtures/replay alone cannot hold G3. |
+| **W5 — Profile Contract Cutover** | What canonical profile/evidence contract can be proven through a real consuming assessment path without hidden manual settings or pre-campaign live starts? | Completed AP-0–AP-4 plus AP-5a–AP-5c are preserved; the architecture revision R1–R5 is complete. Concrete candidate profiles and guidance remain JIT before their runtime column/cell window. No new live model execution. | **G3-Spark — Consumer-bound contract readiness:** known Spark mechanism/parameter classes are structurally covered; a production vLLM reference path consumes an existing Profile + Resolved Launch **through an executable operator command over real S1 evidence**, not only through tests; a runtime-neutral D21 evaluator processes real VALID vLLM and TRT S1 bundles and emits contract-valid results; no hidden manual input; test gates separated. Fixture and contract tests alone remain insufficient. **No new live start is required or permitted for G3.** |
 | **W6 — Generator Slice (BL-050)** | Smallest generator that emits assessment-usable scripts + specs from structured profile data? | Minimal productive generator (per-runtime strategies, drift detection, provenance; must tolerate parameter requirements W8 discovers later; full scope hardens from campaign findings) | feeds G4 |
 | **W8 — New-Model Campaign** | Which new candidates survive the authorized Visit-A/Visit-B assessment, runtime-major, without redundant starts? | Per-column evidence set + failure classifications + tuning results. vLLM completes before TRT-LLM; TRT-LLM completes before SGLang. Every live start obeys I12. | **G5:** survivors per role; no production decision |
 | **W9 — Legacy Triage + Campaign** | Which existing models/profiles retain a plausible distinct role? | Triage report; full assessment only for plausible legacy; retirement recommendations | **G6:** every retained legacy has demonstrated role or fallback value |

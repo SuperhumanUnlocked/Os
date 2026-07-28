@@ -51,8 +51,6 @@ GATE_ORDER = (
     GATE_STAGE_CLOSE,
 )
 
-AMBIGUOUS_MARKER = "AMBIGUOUS_PENDING_R5"
-
 TEST_DIR = pathlib.Path(__file__).resolve().parent
 REPO_ROOT = TEST_DIR.parents[1]
 TEST_ROOT = "tests/e3"
@@ -67,7 +65,6 @@ GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
 _DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
     ("test_assess_replay_cli.py", GATE_CORE),
-    ("test_cli.py", GATE_CORE),
     ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),
@@ -114,6 +111,9 @@ _DECLARATIONS = (
     ("test_artifact_identity_axis.py", GATE_LEGACY),
     ("test_bridge_cli_contract.py", GATE_LEGACY),
     ("test_bridge_contract.py", GATE_LEGACY),
+    # The command surface is the retired PRP lifecycle plus the evidence-root validators;
+    # the productive replay command has its own CORE file.
+    ("test_cli.py", GATE_LEGACY),
     ("test_harvest.py", GATE_LEGACY),
     ("test_identity_migration.py", GATE_LEGACY),
     ("test_llmac_run_ps1.py", GATE_LEGACY),
@@ -146,11 +146,6 @@ def build_mapping(declarations):
 
 MAPPING = build_mapping(_DECLARATIONS)
 
-# Defaulted to CORE because the rule says so, not because the answer is known. R5 decides.
-# test_cli drives the whole legacy stack through the assessment entry point; test_manifest
-# covers a run manifest that both the driver and the manual PRP lifecycle write.
-AMBIGUOUS = frozenset({"test_cli.py", "test_manifest.py"})
-
 
 def collected_files():
     """What pytest would collect here, by filesystem glob. Nothing is imported."""
@@ -174,10 +169,6 @@ def validate():
     stale = sorted(mapped - on_disk)
     if stale:
         raise GateMappingError(f"mapping names file(s) that no longer exist: {', '.join(stale)}")
-
-    orphan_marks = sorted(AMBIGUOUS - mapped)
-    if orphan_marks:
-        raise GateMappingError(f"{AMBIGUOUS_MARKER} names unmapped file(s): {', '.join(orphan_marks)}")
     return True
 
 
@@ -202,11 +193,6 @@ def files(*gates):
         seen.add(gate)
         ordered.extend(f"{TEST_ROOT}/{name}" for name in sorted(MAPPING) if MAPPING[name] == gate)
     return tuple(ordered)
-
-
-def ambiguous():
-    """Enumerable, with the gate each file currently defaults to."""
-    return tuple((name, MAPPING[name]) for name in sorted(AMBIGUOUS))
 
 
 def _normalize(path):

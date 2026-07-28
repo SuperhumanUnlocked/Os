@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.4.9
+**Version:** v2.4.10
 **Date:** 2026-07-28
 **Maintainer:** Mirko Kubin
 
@@ -88,7 +88,7 @@
 
 T3 remains the integration oracle. Until BL-118 automates selection, the Architecture Lead declares T1/T2 explicitly in each Work Order; selection must fail closed to T3.
 
-**BL-052 W5 revision gate policy:** R2 creates one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `WORKFLOW`, `LEGACY`, and `STAGE_CLOSE`. Executor affected-gate selection is derived only from that mapping; ambiguous files default to `CORE` until R5 resolves them. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs when the mapping or its runner changes, and at W5 close. **Elevated, non-duplicating:** at **W5 close** run all six LLMAC groups on `D:\Temp\pytest-gepetto`; at **WP merge and tag** run the global T3 Golden Path only, which already collects `tests\e3`. Commands: §3 "Golden Path: LLMAC Gates". No parallel handwritten selection list is allowed.
+**BL-052 W5 gate policy:** one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `WORKFLOW`, `LEGACY`, and `STAGE_CLOSE`. Executor affected-gate selection is derived only from that mapping; every file carries a decided gate (R5 resolved the last two defaults — no unresolved default remains). **Actual selection economy:** a change touching only mapped test files narrows to their gates; **any** change under `Gepetto/E3/llmac/**` fails closed to all six — no file-level production narrowing exists, and building it is BL-118 work. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs when the mapping or its runner changes, and at W5 close. **Elevated, non-duplicating:** at **W5 close** run all six LLMAC groups on `D:\Temp\pytest-gepetto`; at **WP merge and tag** run the global T3 Golden Path only, which already collects `tests\e3`. Commands: §3 "Golden Path: LLMAC Gates". No parallel handwritten selection list is allowed.
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -179,8 +179,8 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). W5 remains **PAUSED-FOR-ARCHITECTURE-REVISION**; **G3-Spark is OPEN** pending R5 and operator review — no W5 live start is required or permitted. R1–R4 complete (`fc30f767`, `a1b67487`, `536af673`). R4 landed the first production consumer of Profile + Resolved Launch: vLLM replay binding → versioned FC observation (legacy-v1 / v2) → D21 as the sole normative FC evaluator → assessment outcome. Binding semantics: `carried_by` is observation metadata over `content` / `reasoning` / `both` / `neither`, never a PASS criterion; a legacy record without call detail is `INDETERMINATE / INSUFFICIENT_EVIDENCE`; attribution separates mechanism axes from identity axes (device read only from `device_state_at_start.device_id`), so historical equivalence stays `NOT_ASSERTED` while any identity axis is unmatched; an unevaluable FC pair is `HARNESS_DEFECT`, not a silent completion. **Next = R5 evidence-based simplification** → G3 review → AP-F → AP-7. No new LLM starts before W8.
-**Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → R1 DONE → R2 DONE → **R3–R5** → G3-Spark → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A → W8 vLLM Visit A → S3-B → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed** (operator ruling 2026-07-19).
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** on `feature/bl-052-campaign`. Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` **v1.4** (I1–I13). W5 architecture revision **R1–R5 is COMPLETE**; **G3-Spark is OPEN pending operator review only** — no W5 live start is required or permitted, and no further R5 production slice remains. R4 landed the first production consumer of Profile + Resolved Launch: vLLM replay binding → versioned FC observation (legacy-v1 / v2) → D21 as the sole normative FC evaluator → assessment outcome. R5 then made that path executable and reconciled ownership: shared v1 vocabularies moved to neutral owners, the probe specification split from the run driver, and `assess-replay` exposes the consumer as a read-only operator command over real S1 evidence. Binding semantics: `carried_by` is observation metadata over `content` / `reasoning` / `both` / `neither`, never a PASS criterion; a legacy record without call detail is `INDETERMINATE / INSUFFICIENT_EVIDENCE`; attribution separates mechanism axes from identity axes (device read only from `device_state_at_start.device_id`), so historical equivalence stays `NOT_ASSERTED` while any identity axis is unmatched; an unevaluable FC pair is `HARNESS_DEFECT`, not a silent completion. **Next = G3-Spark operator review** → AP-F → AP-7. No new LLM starts before W8.
+**Sequence:** W0–W4 DONE → S1 CLOSED → W5 AP-0–AP-5c DONE → **R1–R5 DONE** → **G3-Spark review** → AP-F/AP-7 → W6 → S2 consumer-bound G4 → S3-A → W8 vLLM Visit A → S3-B → W8 vLLM Visit B → W8 TRT Visit A/B → W8 SGLang Visit A/B → W9–W11. **All other BLs postponed** (operator ruling 2026-07-19).
 **Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
 
 ### Last Completed (3)
@@ -492,7 +492,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Others
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Current E3 collection: **49 mapped files (2026-07-28, R4-C3)**; latest executed six-gate run **6,096 passed + 23 skipped**. Latest T3: **6,118 passed + 21 skipped (2026-07-26)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
+**Test Baseline:** Current E3 collection: **52 mapped files (2026-07-28, R5-2)** — CORE 515 · RUNTIME 277 · CONTRACT 2,866 · WORKFLOW 1,124 · LEGACY 1,167 · STAGE_CLOSE 374; latest executed six-gate run **6,300 passed + 23 skipped**. Latest T3: **6,118 passed + 21 skipped (2026-07-26)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
 
 ### Backlog
 

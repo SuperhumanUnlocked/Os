@@ -37,6 +37,7 @@ from Gepetto.E3.llmac import harvest, subjects
 from Gepetto.E3.llmac.contracts import subject_primitives as sp
 from Gepetto.E3.llmac.contracts import vocabulary as vocab
 
+from . import gates
 from .prp_reproducers import gemma_vendor_launch_descriptor, nemotron_vendor_launch_descriptor
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -45,6 +46,25 @@ CONTRACTS_DIR = LLMAC_DIR / "contracts"
 SNAPSHOT_DIR = LLMAC_DIR / "snapshots" / "prp"
 
 LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
+
+DUE_S2_S3 = "S2_S3"
+DUE_COLUMN_OPEN = "FIRST_RUNTIME_COLUMN_OPEN"
+DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3)
+
+# The workflow contracts authorized to exist without a production consumer, and the stage
+# each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
+CONSUMER_PENDING = (
+    ("campaign_cell_content_v1", DUE_S2_S3),
+    ("campaign_cell_v1", DUE_S2_S3),
+    ("campaign_preparation_v1", DUE_S2_S3),
+    ("harvest_preparation_v1", DUE_COLUMN_OPEN),
+    ("harvest_step_v1", DUE_COLUMN_OPEN),
+    ("hypothesis_attempt_v1", DUE_S2_S3),
+    ("hypothesis_history_v1", DUE_S2_S3),
+    ("hypothesis_v1", DUE_S2_S3),
+    ("issue_sweep_v1", DUE_COLUMN_OPEN),
+    ("window_handoff_v1", DUE_S2_S3),
+)
 
 # What a probe specification must never reach: the run lifecycle and everything it owns.
 RUN_MACHINERY = (
@@ -379,3 +399,49 @@ class TestTheProbeSpecificationSeam:
 
         for name in ("score_fc_probe", "score_prefill_probe", "pseudo_call_in_content", "_SCORERS"):
             assert not hasattr(driver, name), name
+
+
+class TestTheConsumerPendingSetIsClosed:
+    """A contract may wait for its consumer, but only if someone wrote down that it is.
+
+    The declaration says which modules are authorized to have none yet and when one is due;
+    what that obligation means stays in Framework §3b.6. Nothing here re-describes a schema.
+    """
+
+    @staticmethod
+    def _declared():
+        return dict(CONSUMER_PENDING)
+
+    @staticmethod
+    def _workflow_modules():
+        """The module each WORKFLOW-mapped contract test is about, by the estate's naming."""
+        return {
+            name[len("test_") : -len("_contract.py")]
+            for name in (path.rsplit("/", 1)[1] for path in gates.files("WORKFLOW"))
+        }
+
+    @pytest.mark.parametrize("module,_due", CONSUMER_PENDING, ids=[m for m, _ in CONSUMER_PENDING])
+    def test_every_declared_module_exists(self, module, _due):
+        assert (CONTRACTS_DIR / f"{module}.py").is_file()
+
+    @pytest.mark.parametrize("module,due", CONSUMER_PENDING, ids=[m for m, _ in CONSUMER_PENDING])
+    def test_every_due_stage_is_a_known_token(self, module, due):
+        assert due in DUE_STAGES
+
+    def test_no_module_is_declared_twice(self):
+        names = [module for module, _ in CONSUMER_PENDING]
+        assert len(names) == len(set(names))
+
+    def test_every_workflow_contract_test_resolves_to_a_declared_module(self):
+        assert self._workflow_modules() <= set(self._declared())
+
+    def test_no_undeclared_workflow_contract_enters_the_estate(self):
+        assert self._workflow_modules() == set(self._declared())
+
+    def test_a_declared_module_has_no_production_consumer_outside_the_set(self):
+        """The reason the declaration exists: these are reachable from no entry point."""
+        pending = {f"Gepetto.E3.llmac.contracts.{module}" for module, _ in CONSUMER_PENDING}
+        for path in contract_modules():
+            if path.stem in dict(CONSUMER_PENDING):
+                continue
+            assert reached_modules(path, tuple(pending)) == [], path.name
