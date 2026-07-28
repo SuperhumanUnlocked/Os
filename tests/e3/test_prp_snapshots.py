@@ -123,6 +123,22 @@ def nemotron_vendor_launch_descriptor():
     }
 
 
+def nemotron_vendor_environment_values():
+    """The playbook's environment values, typed as a Profile states them.
+
+    A sibling of the descriptor rather than a field inside it: the descriptor is hashed
+    whole, so adding a key would move the stored historical `startup_profile_hash`. The
+    playbook writes the two flags as `1`/`0`; that is the process-boundary encoding of a
+    boolean, and the renderer owns the conversion back.
+    """
+    return {
+        "VLLM_ALLOW_LONG_MAX_MODEL_LEN": True,
+        "VLLM_FLASHINFER_ALLREDUCE_BACKEND": "trtllm",
+        "VLLM_NVFP4_GEMM_BACKEND": "marlin",
+        "VLLM_USE_FLASHINFER_MOE_FP4": False,
+    }
+
+
 def snapshot_files():
     return sorted(SNAPSHOT_DIR.glob("*.json"))
 
@@ -317,6 +333,25 @@ class TestIdentity:
     def test_nemotron_vendor_hash_is_reproducible_from_the_vendor_recipe(self, snapshots):
         stored = snapshots[NEMOTRON_VENDOR]["startup_profile_hash"]
         assert startup_profile_hash(nemotron_vendor_launch_descriptor()) == stored
+
+    def test_the_environment_value_table_covers_every_semantic_name(self):
+        names = nemotron_vendor_launch_descriptor()["environment_names"]
+        semantic = sorted(name for name in names if name.startswith("VLLM_"))
+        assert sorted(nemotron_vendor_environment_values()) == semantic
+
+    def test_the_environment_values_are_typed_not_process_encoded(self):
+        values = nemotron_vendor_environment_values()
+        assert values["VLLM_ALLOW_LONG_MAX_MODEL_LEN"] is True
+        assert values["VLLM_USE_FLASHINFER_MOE_FP4"] is False
+        assert values["VLLM_FLASHINFER_ALLREDUCE_BACKEND"] == "trtllm"
+        assert values["VLLM_NVFP4_GEMM_BACKEND"] == "marlin"
+
+    def test_the_value_table_does_not_move_the_historical_hash(self, snapshots):
+        """It is a sibling of the descriptor precisely so the stored hash cannot shift."""
+        assert "environment_values" not in nemotron_vendor_launch_descriptor()
+        assert startup_profile_hash(nemotron_vendor_launch_descriptor()) == (
+            snapshots[NEMOTRON_VENDOR]["startup_profile_hash"]
+        )
 
     def test_nemotron_vendor_is_a_distinct_subject_from_the_in_house_recipe(self, snapshots):
         vendor = snapshots[NEMOTRON_VENDOR]

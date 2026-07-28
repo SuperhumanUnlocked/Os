@@ -34,8 +34,12 @@ from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.contracts import targets
 
 from .profile_v1_test_support import NEMOTRON_PLUGIN, PLUGIN_TARGET, plugin_config, technical_config
+from . import mechanism_catalog_test_support as mc
 from .resolved_launch_v1_test_support import plugin_launch, resolved_launch
-from .test_prp_snapshots import nemotron_vendor_launch_descriptor
+from .test_prp_snapshots import (
+    nemotron_vendor_environment_values,
+    nemotron_vendor_launch_descriptor,
+)
 
 FIRST_CLASS = "FIRST_CLASS"
 PARSER_CONFIG = "PARSER_CONFIG"
@@ -245,3 +249,58 @@ class TestThePluginChainIsClosedEndToEnd:
     def test_no_recipe_input_is_deferred_to_a_later_slice(self):
         """Requirement 9: the disposition carries no deferral kind at all."""
         assert not [name for name in DISPOSITION if "AP5" in DISPOSITION[name][0]]
+
+
+class TestValuesAreSourceOwnedNotOnlyNames:
+    """Disposing a name is half the job; a fixture that substitutes its value is still
+    unrepresentative, so the values are checked against the same source."""
+
+    def test_every_semantic_environment_leaf_has_a_source_owned_value(self):
+        values = nemotron_vendor_environment_values()
+        semantic = [
+            name.split(".", 1)[1]
+            for name, (kind, _detail) in DISPOSITION.items()
+            if name.startswith("environment_names.") and kind == PARAMETER
+        ]
+        assert sorted(values) == sorted(semantic)
+
+    def test_the_value_table_names_no_variable_the_recipe_omits(self):
+        recipe = nemotron_vendor_launch_descriptor()
+        assert set(nemotron_vendor_environment_values()) <= set(recipe["environment_names"])
+
+    def test_the_catalog_fixture_carries_every_source_environment_value(self):
+        parameters = mc.build("vllm_plugin")["profile"]["technical_config"]["parameters"]
+        for name, value in nemotron_vendor_environment_values().items():
+            owner = targets.environment_owner(name)
+            assert parameters[owner] == {"mode": "EXPLICIT", "value": value}, name
+
+    def test_every_launch_param_disposed_as_a_parameter_carries_its_recipe_value(self):
+        recipe = nemotron_vendor_launch_descriptor()
+        parameters = mc.build("vllm_plugin")["profile"]["technical_config"]["parameters"]
+        checked = 0
+        for name, (kind, key) in DISPOSITION.items():
+            if not name.startswith("launch_params.") or kind != PARAMETER:
+                continue
+            leaf = name.split(".", 1)[1]
+            assert parameters[key] == {
+                "mode": "EXPLICIT",
+                "value": recipe["launch_params"][leaf],
+            }, name
+            checked += 1
+        assert checked == 9
+
+    def test_no_recipe_leaf_is_omitted_or_defaulted_away(self):
+        """Requirement 6: nothing survives as RUNTIME_DEFAULT standing in for a real value."""
+        parameters = mc.build("vllm_plugin")["profile"]["technical_config"]["parameters"]
+        defaulted = sorted(k for k, v in parameters.items() if v["mode"] == "RUNTIME_DEFAULT")
+        assert defaulted == []
+
+    def test_the_elevated_memory_fraction_is_represented_not_noted(self):
+        recipe = nemotron_vendor_launch_descriptor()
+        entry = mc.build("vllm_plugin")
+        parameters = entry["profile"]["technical_config"]["parameters"]
+        assert parameters["vllm.gpu_memory_utilization"] == {
+            "mode": "EXPLICIT",
+            "value": recipe["launch_params"]["gpu_memory_utilization"],
+        }
+        assert "elevated_memory_fraction_not_represented" not in entry["expected_facts"]
