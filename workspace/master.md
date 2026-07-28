@@ -337,7 +337,7 @@ Global T3 / elevated operator integration oracle:
 
 ```powershell
 cd D:\Lab
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=D:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -q --basetemp=D:\Temp\pytest-gepetto
 ```
 
 ### Golden Path: LLMAC Gates (BL-052 W5)
