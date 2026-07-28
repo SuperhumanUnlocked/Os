@@ -40,7 +40,13 @@ from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import readiness_policy_v1 as rp
 from Gepetto.E3.llmac.contracts import targets
-from Gepetto.E3.llmac.contracts.applicability import ApplicabilityError, validate_sha256_digest
+from Gepetto.E3.llmac.contracts.applicability import (
+    AUTHORIZATION_CAPABLE,
+    ApplicabilityError,
+    classify_authorization,
+    matches_device_class,
+    validate_sha256_digest,
+)
 from Gepetto.E3.llmac.contracts.subject_primitives import (
     CONTEXT_CAP_MODEL_DEFAULT,
     KV_BUDGET_BLANKET_MAX,
@@ -273,8 +279,32 @@ def _assert_raw_admission_is_coherent() -> None:
                 )
 
 
+def _assert_activation_targets_are_evidence_only() -> None:
+    """Import-time guard: an expectation may only be confirmed by an evidence-only behaviour
+    observation, so a renamed or repurposed activation target must fail here, not silently."""
+    for field, key in ACTIVATION_EVIDENCE_TARGETS.items():
+        try:
+            definition = targets.definition(key)
+        except targets.TargetContractError as exc:
+            raise ProfileContractError(
+                f"activation target {key!r} for {field} is not registered: {exc}"
+            ) from exc
+        for attribute, expected in (
+            ("kind", "BEHAVIOR"),
+            ("profile_destination", "EVIDENCE_ONLY"),
+            ("value_contract", "IDENTIFIER"),
+        ):
+            actual = getattr(definition, attribute)
+            if actual != expected:
+                raise ProfileContractError(
+                    f"activation target {key!r} for {field} must carry {attribute} "
+                    f"{expected!r}, got {actual!r}"
+                )
+
+
 _assert_memory_targets_are_governable()
 _assert_raw_admission_is_coherent()
+_assert_activation_targets_are_evidence_only()
 
 
 def _require_mapping(value: object, label: str) -> dict:
@@ -855,10 +885,15 @@ def _qualifies_for_elevation(record: dict, target_key: str, fraction: float, pla
     claim = record.get("claim") or {}
     if claim.get("value") != fraction:
         return False
+    # Reach and authorization capability are Applicability's rules; no selector token is
+    # respelled here, so a vocabulary change there cannot silently stop matching.
     applicability = record["applicability"]
-    if applicability["platform"]["device_class"] not in (platform_class, "ALL"):
-        return False
-    if applicability["runtime"]["version"]["scope"] == "UNSPECIFIED":
+    try:
+        if not matches_device_class(applicability, platform_class):
+            return False
+        if classify_authorization(applicability) != AUTHORIZATION_CAPABLE:
+            return False
+    except ApplicabilityError:
         return False
     if claim.get("kind") == "RECOMMENDATION":
         return True

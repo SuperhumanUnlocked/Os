@@ -552,3 +552,36 @@ class TestAuthorityIds:
         assert applicability.AUTHORITY_NAMESPACES == (
             "org", "project", "github", "device", "operator", "rule",
         )
+
+
+class TestDeviceClassReach:
+    """Reach, asked against one real machine class. It reports no authority of any kind."""
+
+    def test_the_same_concrete_class_matches(self):
+        assert applicability.matches_device_class(applicable(), "dgx_spark") is True
+
+    def test_a_selector_for_every_class_matches_a_concrete_one(self):
+        selector = applicable(platform=platform(device_class=applicability.DEVICE_CLASS_ALL))
+        assert applicability.matches_device_class(selector, "dgx_spark") is True
+        assert applicability.matches_device_class(selector, "proart_p16") is True
+
+    def test_another_concrete_class_does_not_match(self):
+        selector = applicable(platform=platform(device_class="proart_p16"))
+        assert applicability.matches_device_class(selector, "dgx_spark") is False
+
+    @pytest.mark.parametrize("asked", ["ALL", "spark", "", None, 7])
+    def test_a_non_concrete_requested_class_is_refused(self, asked):
+        with pytest.raises(ApplicabilityError, match="one concrete class"):
+            applicability.matches_device_class(applicable(), asked)
+
+    def test_the_selector_itself_is_validated_first(self):
+        with pytest.raises(ApplicabilityError):
+            applicability.matches_device_class(
+                applicable(platform=platform(device_class="dgx-spark")), "dgx_spark"
+            )
+
+    def test_reach_says_nothing_about_authorization(self):
+        """An UNSPECIFIED version still reaches the class; only capability is withheld."""
+        selector = applicable(runtime=runtime(version={"scope": "UNSPECIFIED"}))
+        assert applicability.matches_device_class(selector, "dgx_spark") is True
+        assert applicability.classify_authorization(selector) == applicability.REQUIRES_DERIVATION

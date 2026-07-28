@@ -300,6 +300,21 @@ def validate_applicability(value: object) -> dict:
     return block
 
 
+def matches_device_class(value: object, device_class: object) -> bool:
+    """Does this selector reach that concrete machine class? Reach only — never authority.
+
+    The question is asked against one real class, so `ALL` is not admissible on the asking
+    side: a caller holding no platform cannot be told that every record applies to it.
+    """
+    block = validate_applicability(value)
+    _require(
+        device_class in PLATFORMS,
+        f"device_class must be one concrete class from {PLATFORMS}, got {device_class!r}",
+    )
+    selector = block["platform"]["device_class"]
+    return selector in (device_class, DEVICE_CLASS_ALL)
+
+
 def classify_authorization(value: object) -> str:
     """Reports capability only: an UNSPECIFIED runtime version names no build, so it cannot
     authorize a profile, reject a cell, or prove version-specific incompatibility alone."""

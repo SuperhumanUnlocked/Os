@@ -23,11 +23,14 @@
 # ---
 
 import copy
+import dataclasses
+import types
 
 import pytest
 
 from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
+from Gepetto.E3.llmac.contracts import targets
 from Gepetto.E3.llmac.contracts.profile_v1 import ProfileContractError
 from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
 
@@ -525,3 +528,55 @@ class TestExpectationHashBoundary:
 
     def test_the_record_id_input_carries_the_expectations(self):
         assert "validation_expectations" in pf.profile_content(profile())
+
+
+class TestTheActivationTargetsStayRegistered:
+    """An expectation may be confirmed only by an evidence-only behaviour observation, so the
+    three targets it names must keep that shape; drift in the registry fails at import."""
+
+    @pytest.mark.parametrize(
+        "field,key", sorted(pf.ACTIVATION_EVIDENCE_TARGETS.items()), ids=lambda v: str(v)
+    )
+    def test_every_activation_target_has_the_required_shape(self, field, key):
+        definition = targets.definition(key)
+        assert definition.kind == "BEHAVIOR"
+        assert definition.profile_destination == "EVIDENCE_ONLY"
+        assert definition.value_contract == "IDENTIFIER"
+
+    def test_the_three_axes_are_the_expectation_axes(self):
+        assert set(pf.ACTIVATION_EVIDENCE_TARGETS) == {pc.REASONING_AXIS, pc.TOOL_CALL_AXIS, "backend"}
+
+    def test_an_unregistered_target_is_refused(self, monkeypatch):
+        monkeypatch.setattr(
+            pf, "ACTIVATION_EVIDENCE_TARGETS", {"backend": "runtime.no_such_activation"}
+        )
+        with pytest.raises(ProfileContractError, match="is not registered"):
+            pf._assert_activation_targets_are_evidence_only()
+
+    @pytest.mark.parametrize(
+        "attribute,value",
+        [
+            ("kind", "DEFECT"),
+            ("profile_destination", "RUNTIME_PARAMETER"),
+            ("value_contract", "BOOLEAN"),
+        ],
+    )
+    def test_a_semantically_changed_target_is_refused(self, monkeypatch, attribute, value):
+        """A stub, so the guard's own comparison is what is proven — not the registry's."""
+        key = pf.ACTIVATION_EVIDENCE_TARGETS["backend"]
+        real = targets.definition
+        shape = {"kind": "BEHAVIOR", "profile_destination": "EVIDENCE_ONLY", "value_contract": "IDENTIFIER"}
+        shape[attribute] = value
+        drifted = types.SimpleNamespace(**shape)
+        monkeypatch.setattr(
+            targets, "definition", lambda asked: drifted if asked == key else real(asked)
+        )
+        with pytest.raises(ProfileContractError, match=f"must carry {attribute}"):
+            pf._assert_activation_targets_are_evidence_only()
+
+    @pytest.mark.parametrize("attribute", ["kind", "profile_destination"])
+    def test_the_registry_itself_also_refuses_a_runtime_parameter_drift(self, attribute):
+        """Belt and braces: an activation target cannot even be declared as a launch flag."""
+        key = pf.ACTIVATION_EVIDENCE_TARGETS["backend"]
+        with pytest.raises(targets.TargetContractError):
+            dataclasses.replace(targets.definition(key), **{attribute: "RUNTIME_PARAMETER"})

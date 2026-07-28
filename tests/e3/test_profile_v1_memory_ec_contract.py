@@ -25,6 +25,7 @@ import copy
 
 import pytest
 
+from Gepetto.E3.llmac.contracts import applicability as ap
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts.profile_v1 import ProfileContractError
 
@@ -110,6 +111,37 @@ class TestMemoryControls:
         record = self._elevated(0.92, [one])
         with pytest.raises(ProfileContractError, match="no referenced evidence qualifies"):
             pf.validate_profile(record, [one])
+
+    def test_evidence_for_every_platform_class_qualifies(self):
+        """A selector naming every class reaches this profile's class; Applicability decides."""
+        one = evidence(value=0.92, applicability=applicability(device_class="ALL"))
+        record = self._elevated(0.92, [one])
+        assert pf.validate_profile(record, [one])
+
+    def test_an_unspecified_runtime_version_still_does_not_qualify(self):
+        one = evidence(
+            value=0.92, applicability=applicability(version={"scope": "UNSPECIFIED"})
+        )
+        record = self._elevated(0.92, [one])
+        with pytest.raises(ProfileContractError, match="no referenced evidence qualifies"):
+            pf.validate_profile(record, [one])
+
+    def test_the_profile_delegates_reach_and_capability_to_applicability(self, monkeypatch):
+        """Both questions leave the Profile; neither selector token is answered locally."""
+        asked = []
+        reach, capable = ap.matches_device_class, ap.classify_authorization
+        monkeypatch.setattr(
+            pf, "matches_device_class",
+            lambda value, device_class: asked.append(("reach", device_class)) or reach(value, device_class),
+        )
+        monkeypatch.setattr(
+            pf, "classify_authorization",
+            lambda value: asked.append(("capability", None)) or capable(value),
+        )
+        one = evidence(value=0.92)
+        record = self._elevated(0.92, [one])
+        assert pf.validate_profile(record, [one])
+        assert asked == [("reach", "dgx_spark"), ("capability", None)]
 
     def test_evidence_for_another_value_does_not_qualify(self):
         one = evidence(value=0.9)
