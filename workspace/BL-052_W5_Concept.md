@@ -178,6 +178,8 @@ Runtime execution policy lives only in Framework v1.4 §3b.5: vLLM completes Vis
 
 ## 12. W6 handoff (cold-start contract)
 
+**SUPERSEDED (2026-07-29, W6-A AP-D):** the W6 frame below was executed and refined through `workspace/BL-052_W6-A_Concept.md` v1.1 (APPROVED; 3 Triangle rounds + AP-1 evidence amendment) — that document is the W6-A SSOT. This section stays as the historical stage record only; note that its "real W5-corpus record" expectation was corrected in the W6-A concept (no real ProfileV1/ResolvedLaunchV1 records existed; see W6-A I-11/D-17).
+
 **W6 = Generator Slice. Owns generation only.** W5 is closed; nothing below reopens it.
 
 **Frozen inputs — consume, never re-derive:**

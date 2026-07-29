@@ -492,7 +492,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Others
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** Current E3 collection: **55 mapped files (2026-07-29, W6-A AP-4)** — CORE 515 · RUNTIME 370 · CONTRACT 3,180 · WORKFLOW 1,124 · LEGACY 1,167 · STAGE_CLOSE 390; latest executed six-gate run **6,723 passed + 23 skipped**; EC/launch estate 235. Latest T3: **10,028 passed + 24 skipped (2026-07-29)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
+**Test Baseline:** Current E3 collection: **56 mapped files (2026-07-29, W6-A AP-5)** — CORE 515 · RUNTIME 420 · CONTRACT 3,180 · WORKFLOW 1,124 · LEGACY 1,167 · STAGE_CLOSE 393; latest executed six-gate run **6,776 passed + 23 skipped**; EC/launch estate 235. Latest T3: **10,081 passed + 24 skipped (2026-07-29, post-AP-5)**. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
 
 ### Backlog
 

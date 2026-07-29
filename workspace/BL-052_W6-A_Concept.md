@@ -111,6 +111,7 @@ Pure `(RenderPlan) → RenderResult`. Refusal on any RENDER_ARGV/ENVIRONMENT par
 
 CLI beside `assess-replay`: **validated ProfileV1 + ResolvedLaunchV1 contract inputs** → adapter → EC renderer → E³ assembly → canonical `RenderedLaunchV1` JSON (payload) + CLI envelope. Read-only, no live start. S2/G4 = downstream integration consumer; `assess-replay` untouched.
 **AMENDED 2026-07-29 (v1.1, AP-1 evidence — replaces the former "real W5-corpus pair" premise, which had no referent (I-11), and the A/B/C blocker route):** the CLI's consumer proof runs over a **SCENARIO-labeled integration input** — contract-valid, built from **real S1 values** (real image digests, parser ids, parameter values from snapshots/scripts/bundles), explicitly labeled `SCENARIO`, never sealed, never entered into any corpus or ledger. W6-A claims no executed-record compatibility; the honest chain is `authored truth → rendered projection → live execution → observed evidence`, beginning at W8: **W8 acceptance gate — the first authorized cell's record pair renders through this exact path** (D-17). Pre-W8 record authoring (the former AP-1b idea) is rejected: it would import W8 Column-Open authoring into W6 without harvest discipline or the S2 ledger.
+*(AP-5 2026-07-29, as built: positional args per cli convention; `--evidence-corpus` on both commands — the scenario's 0.90 KV fraction requires a qualifying SOURCE_ASSERTION, carried as an explicitly authored, never-harvested scenario record; `verify-launch` is a gate and exits non-zero on any drift — a documented deviation from the cli "exit 0 = command ran" result doctrine.)*
 
 ### 3.8 Correctness + drift (E³-owned classification)
 
@@ -171,7 +172,7 @@ E³ side: `GATE_CONTRACT` (targets, RenderedLaunchV1) + `GATE_RUNTIME` (adapter/
 
 ## 8. Deferred (owner + trigger)
 
-- G5 container surface · G8 emitted-file roles · G11 value-level secret guard + materialization · EC projector's first consumer + `EXECUTABLE` → **W6-B** (trigger: W6-A close).
+- G5 container surface · G8 emitted-file roles · G11 value-level secret guard + materialization · EC projector's first consumer + `EXECUTABLE` · **bare-IPv6 bind_host** (AP-3: module host grammar refuses `::`-style hosts; revisit iff IPv6 ever binds) → **W6-B** (trigger: W6-A close).
 - G10 sampling regime → **OWNER OPEN** (real consumer IST decides; candidate S3 runner).
 - Registry typed `cli_flags` + EC-internal Registry adapter + production lifecycle binding → **W11 generator slice** (days out).
 - `runtime.support_status` vocabulary → **W8 Column Open**.
