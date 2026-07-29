@@ -1,7 +1,7 @@
 # Gepetto OS — Master Orientation
 
-**Version:** v2.4.11
-**Date:** 2026-07-28
+**Version:** v2.5.0
+**Date:** 2026-07-29
 **Maintainer:** Mirko Kubin
 
 ---
@@ -44,22 +44,24 @@
 
 ## 2. Work Process & Rules
 
+**Current role assignment (2026-07-29):** Operator = Mirko · Architecture Lead / PM ("Lead") = Claude (Chat) · Triangle Review = ChatGPT + Gemini + Operator · Executor = Claude Code (Windows-CC / Spark-CC; Codex available). The process below names roles only — every role is reassignable; a change edits this line, never the process.
+
 ### Development Lifecycle
 
 | Step | Activity | Who | Output |
 |------|----------|-----|--------|
-| **0. Handoff** | Architecture Lead maintains the active concept/handoff with IST, decisions, open questions, and relevant files | ChatGPT + Mirko | Handoff artifact |
-| **1. Bootstrap** | Architecture Lead reads master.md first, then phase documents and live status | ChatGPT | Context established |
-| **2. Scope** | Decide what is built, what is excluded, and which decisions are operator-owned | Mirko + ChatGPT | Scope agreement |
-| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | ChatGPT | Gate result |
-| **3. IST + Concept** | Executor performs repository/device IST under a bounded work-order; ChatGPT synthesizes the development concept per `DevelopmentconceptMaster.md`. Concept remains a chat artifact until approved. | ChatGPT + Executor | Concept artifact v0.1 |
-| **4. Triangle Review** | ChatGPT owns the proposal; Gemini supplies the independent architecture edge; Claude Chat may be used for targeted dissent. Mirko decides. | ChatGPT + Gemini + Mirko | Concept vN (APPROVED) |
-| **4b. Coding Invariants Check** | Check the approved concept against `Coding_Invariants.md`; gaps are folded into the relevant AP, unresolved trade-offs require operator acceptance. | ChatGPT drafts, Mirko accepts | Concept adjustments (if any) |
-| **4c. Governance Process Check** | Check the approved concept against `Governance_Process.md` when identity, trust, approval, workspace boundary, UI governance state, or lifecycle is touched. | ChatGPT drafts, Mirko accepts | Concept adjustments (if any) |
-| **5. Persist** | ChatGPT writes the approved version to `workspace/`; Mirko owns branch creation and every git operation. | ChatGPT + Mirko | WP file in repo + branch |
-| **6. Execute** | Per AP: ChatGPT work-order → Executor IST/implementation/tests → ChatGPT review → Mirko commit. | ChatGPT + Executor (Codex/Claude Code) + Mirko | Commits on feature branch |
-| **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
-| **8. Close** | ChatGPT updates docs/handoff and supplies commands; Mirko merges and tags. | ChatGPT + Mirko | Merged + tagged + handoff |
+| **0. Handoff** | Architecture Lead maintains the active concept/handoff with IST, decisions, open questions, and relevant files | Lead + Operator | Handoff artifact |
+| **1. Bootstrap** | Architecture Lead reads master.md first, then phase documents and live status | Lead | Context established |
+| **2. Scope** | Decide what is built, what is excluded, and which decisions are operator-owned | Operator + Lead | Scope agreement |
+| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Lead | Gate result |
+| **3. IST + Concept** | Executor performs repository/device IST under a bounded work-order; the Lead synthesizes the development concept per `DevelopmentconceptMaster.md`. Concept remains a chat artifact until approved. | Lead + Executor | Concept artifact v0.1 |
+| **4. Triangle Review** | The Lead owns the proposal; the Triangle Review (two AI reviewers + operator as HI) challenges it independently. The PM/Lead is never a Triangle reviewer of its own proposal. The operator decides. | Triangle Review | Concept vN (APPROVED) |
+| **4b. Coding Invariants Check** | Check the approved concept against `Coding_Invariants.md`; gaps are folded into the relevant AP, unresolved trade-offs require operator acceptance. | Lead drafts, Operator accepts | Concept adjustments (if any) |
+| **4c. Governance Process Check** | Check the approved concept against `Governance_Process.md` when identity, trust, approval, workspace boundary, UI governance state, or lifecycle is touched. | Lead drafts, Operator accepts | Concept adjustments (if any) |
+| **5. Persist** | The Lead writes the approved version to `workspace/`; the operator owns branch creation and every git operation. | Lead + Operator | WP file in repo + branch |
+| **6. Execute** | Per AP: Lead work-order → Executor IST/implementation/tests → Lead review → Operator commit. | Lead + Executor + Operator | Commits on feature branch |
+| **7. Verify** | E2E smoke test on target environment | Operator | Tests passed |
+| **8. Close** | The Lead updates docs/handoff and supplies commands; the operator merges and tags. | Lead + Operator | Merged + tagged + handoff |
 
 ### Justification Gate (Step 2b)
 
@@ -71,7 +73,7 @@
 | 4 | Does it **fix** a demonstrated problem? (cite evidence) |
 | 5 | Does it **resolve** a specific Target Architecture mismatch? (§ ref) |
 
-≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Self-assessed; Mirko intervenes if contested.
+≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Self-assessed; the operator intervenes if contested.
 
 **Lifecycle Rules:**
 
@@ -92,26 +94,25 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
-- **Scope Escalation:** Executors may fix syntax and clearly mechanical errors within the work-order fence. Conceptual or cross-boundary changes return to ChatGPT; operator-impacting decisions require Mirko.
+- **Scope Escalation:** Executors may fix syntax and clearly mechanical errors within the work-order fence. Conceptual or cross-boundary changes return to the Lead; operator-impacting decisions require the operator.
 - **Closeout AP:** last AP before docs/merge; grab-bag for orphan bugs surfaced during the WP that no BL owns and are too small for their own BL. Deliberate exception to 'AP-scope follows the disease' — bundles *unrelated* finds by admin economy, not one disease; label it grab-bag, never a disease-AP. **Ceiling (critical):** a find exceeding one AP or needing design work → own BL, not closeout — else the slot magnets scope-creep and re-imports the overhead it avoids. Stray-find cascade: (1) existing BL owns → andock there; (2) in-flight AP touches the same file/disease → fix inline; (3) big enough → own BL; (4) else → closeout. Sequence: original APs → closeout → docs/merge; pairs with branch-end Live-Smoke (surfaces orphans → closeout fixes → re-smoke → merge).
-- **Git:** ChatGPT provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` on working commits, **not on merges into `master`** — test execution is explicitly covered in AP-N. Message format per §Commit Conventions.
+- **Git:** The Lead provides ready-to-execute git commands. The operator executes all commits. Feature branch for complex WPs. `--no-verify` on working commits, **not on merges into `master`** — test execution is explicitly covered in AP-N. Message format per §Commit Conventions.
 
 ### Roles
 
 | Role | Function |
 |------|----------|
-| **ChatGPT** | **Project Manager + Architecture Lead:** scope, sequencing, concepts, cross-document consistency, AP cuts, work-orders, architecture decisions, Executor review, status/handoff maintenance, and ready-to-run git commands. May edit approved documentation through Gepetto Access; does not commit. |
-| **Executor (Codex \| Claude Code)** | Repository/device IST, implementation (*how*), tests, and evidence-backed report. IST-first; never commits. Claude Code is the default terminal executor while Codex remains available for independent read-only analysis/review. |
-| **Gemini** | Independent Triangle architecture edge; challenge assumptions and hard-to-reverse decisions. |
-| **Claude (Chat)** | Optional targeted dissent or implementation-risk review; no project-management or architecture ownership. |
-| **Mirko** | Final authority; all git operations; operator decisions; target-environment testing; Architect↔Executor copy-channel where direct access is inefficient. |
+| **Operator** (HI) | Final authority; all git operations; operator decisions; target-environment testing; Architect↔Executor copy-channel where direct access is inefficient. |
+| **Architecture Lead / PM** | Scope, sequencing, concepts, cross-document consistency, AP cuts, work-orders, architecture decisions, Executor review, status/handoff maintenance, and ready-to-run git commands. May edit approved documentation through Gepetto Access; does not commit. |
+| **Triangle Review** | Two AI reviewers + operator (HI) over every PM proposal: independent architecture edge, assumption challenge, hard-to-reverse decisions, targeted dissent. The PM never reviews the PM's own proposal. |
+| **Executor** | Repository/device IST, implementation (*how*), tests, and evidence-backed report. IST-first; never commits. One default terminal executor; an independent read-only analyst/reviewer may be assigned in parallel. |
 
 ### Architect / Executor Protocol
 
-- **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). Mirko commits.
+- **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). The operator commits.
 - **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify` (single-line message per §Commit Conventions). Executor never commits. **Hard size cap ≤ 5 KiB** (Claude Code terminal limit) — over budget → split the AP, never shrink precision.
 - **Review-placement invariant:** reviewing instance ≠ implementing instance. Claude Code implements → review sits in Chat (or Codex post-review); never self-review in the same session. Mechanical refactors may skip the second eye; behaviour-risk / ARCH-CROSS may not.
-- **Test execution ownership:** Executors run T0/T1/T2 at standard privilege on `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`. Mirko runs T3 independently in elevated PowerShell and owns `D:\Temp\pytest-gepetto` exclusively. Executors get no admin rights (operator ruling 2026-07-25); privilege levels never share a basetemp (WinError 5).
+- **Test execution ownership:** Executors run T0/T1/T2 at standard privilege on `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`. The operator runs T3 independently in elevated PowerShell and owns `D:\Temp\pytest-gepetto` exclusively. Executors get no admin rights (operator ruling 2026-07-25); privilege levels never share a basetemp (WinError 5).
 - **Executor deltas:**
 
 | | Codex | Claude Code |
@@ -125,10 +126,9 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 | What | Who | Rule |
 |------|-----|------|
-| Web research (best practices, specs, alternatives) | ChatGPT / Gemini / Perplexity | Architecture Lead defines the question; primary sources first |
-| Repository/device IST | Executor (Claude Code/Codex) | IST-first; report evidence and exact paths to ChatGPT |
-| Reasoning, concept, sequencing, Triangle authoring | ChatGPT | Architecture-lead responsibility |
-| Implementation + heavy repo/data analysis | Executor (Codex/Claude Code) | IST-first; ChatGPT reviews |
+| Web research (best practices, specs, alternatives) | Research AIs (any capable model) | Lead defines the question; primary sources first |
+| Repository/device IST · implementation · heavy repo/data analysis | Executor | IST-first; evidence and exact paths reported to the Lead; Lead reviews |
+| Reasoning, concept, sequencing, Triangle authoring | Lead | Architecture-lead responsibility |
 
 ### Git Workflow
 
@@ -171,7 +171,7 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 - All APs complete (implemented, committed, checks pass)
 - Smoke test on target environment
 - Section 6 of this doc updated
-- Git commands provided to Mirko for commit + tag
+- Git commands provided to the operator for commit + tag
 - Triangle Review sign-off
 - Handoff created for next chat
 
