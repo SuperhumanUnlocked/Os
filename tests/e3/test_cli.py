@@ -132,6 +132,8 @@ class TestDispatch:
             "harvest-validate",
             "bridge-validate",
             "assess-replay",
+            "generate-launch",
+            "verify-launch",
         }
 
 

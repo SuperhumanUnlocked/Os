@@ -1,0 +1,51 @@
+[
+  {
+    "applicability": {
+      "platform": {
+        "device_class": "dgx_spark"
+      },
+      "runtime": {
+        "family": "vllm",
+        "version": {
+          "exact": "0.11.1rc4",
+          "scope": "EXACT"
+        }
+      },
+      "subject": {
+        "artifact_identity": "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4@0d6fa3ecad422a12f475b6896dd68e6bb79460b5",
+        "scope": "EXACT"
+      }
+    },
+    "authority": {
+      "id": "org:nvidia",
+      "kind": "PUBLISHER"
+    },
+    "claim": {
+      "kind": "RECOMMENDATION",
+      "value": 0.9
+    },
+    "confidence": "HIGH",
+    "evidence_tier": "OFFICIAL_DOC",
+    "excerpt": "--gpu-memory-utilization 0.9",
+    "observation_kind": "GUIDANCE_FACT",
+    "record_id": "90f88952863bc42f3db3f59f9ffdf871d762a12cfde9deda45116f0cb8677850",
+    "record_kind": "SOURCE_ASSERTION",
+    "record_schema_version": 2,
+    "relations": [],
+    "source_capture": {
+      "byte_length": 7387,
+      "captured_at": "2026-07-26T09:20:01Z",
+      "media_type": "text/markdown",
+      "raw_artifact_ref": "harvest/bl-052-w5/gemma-4-31b/card.md",
+      "sha256": "89ceef3163a0211db93141f77587ae1ac81e7091eaf1596286ecb4c63c90a72d"
+    },
+    "source_class": "vendor_playbook",
+    "source_locator": {
+      "locator_type": "hf_repo",
+      "repo_id": "nvidia/Gemma-4-31B-IT-NVFP4",
+      "revision": "b5f38c021d5e9ac761943255d7fc07c65adace8e"
+    },
+    "status": "FOUND",
+    "target_key": "vllm.gpu_memory_utilization"
+  }
+]

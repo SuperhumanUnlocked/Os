@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -24,7 +25,9 @@ from Gepetto.E3.llmac.adapters import vllm_replay_binding
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
+from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.E3.llmac.render import assembly
 from Gepetto.config.loader import load_config
 
 EXIT_OK = 0
@@ -93,6 +96,36 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="EVIDENCE_JSON",
         help="path to a JSON array of Evidence v2 records the Profile decisions cite",
     )
+
+    generate = subcommands.add_parser(
+        "generate-launch",
+        help="render a Profile and Resolved Launch into a RenderedLaunchV1 payload (read-only)",
+    )
+    generate.add_argument("profile", help="path to the Profile Record v1 JSON")
+    generate.add_argument("resolved_launch", help="path to the Resolved Launch Descriptor v1 JSON")
+    generate.add_argument(
+        "--evidence-corpus",
+        metavar="EVIDENCE_JSON",
+        help="path to a JSON array of Evidence v2 records the Profile decisions cite",
+    )
+    generate.add_argument(
+        "--out",
+        metavar="PAYLOAD_JSON",
+        help="write the payload here instead of stdout; the envelope stays on the other stream",
+    )
+
+    verify = subcommands.add_parser(
+        "verify-launch",
+        help="classify drift of a rendered payload against its inputs (read-only)",
+    )
+    verify.add_argument("artifact", help="path to the RenderedLaunchV1 payload JSON")
+    verify.add_argument("profile", help="path to the Profile Record v1 JSON")
+    verify.add_argument("resolved_launch", help="path to the Resolved Launch Descriptor v1 JSON")
+    verify.add_argument(
+        "--evidence-corpus",
+        metavar="EVIDENCE_JSON",
+        help="path to a JSON array of Evidence v2 records the Profile decisions cite",
+    )
     return parser
 
 
@@ -141,6 +174,16 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return _assess_replay(args, out)
         except (OSError, ValueError) as exc:
             # A refused replay is a typed contract error, never a RESULT line.
+            print(f"FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+
+    # Same placement and the same refusal shape: rendering reads named records and reaches
+    # no evidence root, no store and no runtime.
+    if args.command in ("generate-launch", "verify-launch"):
+        handler = _generate_launch if args.command == "generate-launch" else _verify_launch
+        try:
+            return handler(args, out)
+        except (OSError, ValueError) as exc:
             print(f"FAILED: {type(exc).__name__}: {exc}", file=sys.stderr)
             return EXIT_FAILED
 
@@ -350,6 +393,61 @@ def _render_replay(assessed: dict, out) -> int:
     if assessment["indeterminate_reason"]:
         print(f"indeterminate_reason       {assessment['indeterminate_reason']}", file=out)
     return _result(out, assessment["outcome"], assessed["run_event_id"])
+
+
+def _render_inputs(args) -> tuple:
+    profile = _load_json(args.profile, "profile", dict)
+    resolved_launch = _load_json(args.resolved_launch, "resolved launch", dict)
+    records = (
+        tuple(_load_json(args.evidence_corpus, "evidence corpus", list))
+        if args.evidence_corpus
+        else ()
+    )
+    return profile, resolved_launch, records
+
+
+def _generate_launch(args, out) -> int:
+    """Read-only: two named records in, one COMMAND_READY payload out. Nothing starts."""
+    profile, resolved_launch, records = _render_inputs(args)
+    payload = assembly.assemble(profile, resolved_launch, records)
+    body = json.dumps(payload, indent=2, sort_keys=True)
+
+    # The envelope is never digested and never part of the record, so it never shares a
+    # stream with the payload: a piped stdout stays parseable JSON.
+    if args.out:
+        Path(args.out).write_text(body + "\n", encoding="utf-8")
+        envelope = out
+    else:
+        print(body, file=out)
+        envelope = sys.stderr
+
+    print(f"generated_at   {datetime.now(timezone.utc).isoformat(timespec='seconds')}", file=envelope)
+    print(f"invocation     {' '.join(sys.argv[1:]) or 'generate-launch'}", file=envelope)
+    print(f"profile        {args.profile}", file=envelope)
+    print(f"resolved_launch {args.resolved_launch}", file=envelope)
+    if args.out:
+        print(f"payload        {args.out}", file=envelope)
+    print(f"renderer       {payload['renderer_id']} {payload['renderer_version']}", file=envelope)
+    print(f"runtime_family {payload['runtime_family']}", file=envelope)
+    print(f"render_status  {payload['render_status']}", file=envelope)
+    print(f"argv_length    {len(payload['argv'])} (entrypoint {payload['entrypoint_len']})", file=envelope)
+    print(f"rendered_digest {payload[rd.RENDERED_DIGEST_FIELD]}", file=envelope)
+    return _result(envelope, payload["render_status"], payload[rd.RENDERED_DIGEST_FIELD])
+
+
+def _verify_launch(args, out) -> int:
+    """A gate, not a record: a drifted artifact is a failed command, not a stated outcome."""
+    profile, resolved_launch, records = _render_inputs(args)
+    artifact = _load_json(args.artifact, "rendered launch", dict)
+    verdict = assembly.classify_drift(
+        artifact, profile=profile, resolved_launch=resolved_launch, evidence_records=records
+    )
+    print(f"artifact       {args.artifact}", file=out)
+    print(f"drift          {verdict}", file=out)
+    if verdict != rd.DRIFT_NONE:
+        print(f"FAILED: {verdict}", file=sys.stderr)
+        return EXIT_FAILED
+    return _result(out, verdict, artifact.get(rd.RENDERED_DIGEST_FIELD, "-"))
 
 
 def _prepare(args, driver_factory, root, out) -> int:
