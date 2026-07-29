@@ -49,7 +49,8 @@ LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 
 DUE_S2_S3 = "S2_S3"
 DUE_COLUMN_OPEN = "FIRST_RUNTIME_COLUMN_OPEN"
-DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3)
+DUE_W6B = "W6B_PROJECTOR"
+DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W6B)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
@@ -63,8 +64,14 @@ CONSUMER_PENDING = (
     ("hypothesis_history_v1", DUE_S2_S3),
     ("hypothesis_v1", DUE_S2_S3),
     ("issue_sweep_v1", DUE_COLUMN_OPEN),
+    ("rendered_launch_v1", DUE_W6B),
     ("window_handoff_v1", DUE_S2_S3),
 )
+
+# The declared modules whose contract test is CONTRACT-mapped rather than WORKFLOW. The
+# render artifact waits for a consumer like the campaign cluster does, but it is not campaign
+# workflow, so the WORKFLOW completeness rule below excludes exactly these.
+CONTRACT_GATED_PENDING = ("rendered_launch_v1",)
 
 # What a probe specification must never reach: the run lifecycle and everything it owns.
 RUN_MACHINERY = (
@@ -436,7 +443,19 @@ class TestTheConsumerPendingSetIsClosed:
         assert self._workflow_modules() <= set(self._declared())
 
     def test_no_undeclared_workflow_contract_enters_the_estate(self):
-        assert self._workflow_modules() == set(self._declared())
+        assert self._workflow_modules() == set(self._declared()) - set(CONTRACT_GATED_PENDING)
+
+    @pytest.mark.parametrize("module", CONTRACT_GATED_PENDING)
+    def test_a_contract_gated_pending_module_is_declared(self, module):
+        assert module in self._declared()
+
+    @pytest.mark.parametrize("module", CONTRACT_GATED_PENDING)
+    def test_a_contract_gated_pending_module_is_mapped_to_the_contract_gate(self, module):
+        names = {path.rsplit("/", 1)[1] for path in gates.files("CONTRACT")}
+        assert f"test_{module}_contract.py" in names
+
+    def test_no_contract_gated_module_is_also_a_workflow_one(self):
+        assert not set(CONTRACT_GATED_PENDING) & self._workflow_modules()
 
     def test_a_declared_module_has_no_production_consumer_outside_the_set(self):
         """The reason the declaration exists: these are reachable from no entry point."""

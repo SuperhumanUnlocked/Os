@@ -15,7 +15,8 @@
 # Summary: >
 #   Resolved Launch Descriptor v1: the device-bound, renderer-produced launch description
 #   a Profile Record projects into. Carries resolved_launch_hash over its own content and
-#   binds back to profile_record_id, startup_profile_hash and the runtime image digest.
+#   binds back to profile_record_id, startup_profile_hash and the runtime image digest,
+#   plus the optional process-bind pair a renderer needs and no endpoint can supply.
 # Version: "0.1.0"
 # DocID: "01ffcfa18e34bf8254e66bc3c2a168ff6a609312ff3202e46d42f7b4a44b9cf8"
 # Visibility: "Visible"
@@ -80,6 +81,11 @@ RESOLVED_LAUNCH_FIELDS = (
     RESOLVED_LAUNCH_HASH_FIELD,
 )
 
+# Optional by contract and omitted when absent, never serialized as null: a record written
+# before this pair existed keeps its digest, and one written with it hashes both halves.
+BIND_FIELDS = ("bind_host", "bind_port")
+OPTIONAL_FIELDS = BIND_FIELDS
+
 BARE_ID_FIELDS = ("profile_record_id", "startup_profile_hash")
 ARGV_FIELDS = ("entrypoint_argv", "command_argv")
 
@@ -101,6 +107,9 @@ IMMUTABLE_BINDING_FIELDS = ("content_sha256", "container_target", "mode")
 TRT_FAMILY = "trtllm"
 URL_SCHEMES = ("http", "https")
 PORT_MAX = 65535
+# Port 0 means "whatever the kernel hands out", which is not a stated bind, so a declared
+# bind port starts at 1 where an endpoint's may be 0.
+BIND_PORT_MIN = 1
 
 _TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 # Non-executable by construction: no whitespace, quotes, '=', or shell metacharacters.
@@ -124,6 +133,14 @@ def _require_exact_fields(block: dict, fields: tuple, label: str) -> None:
     unknown = sorted(set(block) - set(fields))
     _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
     missing = [name for name in fields if name not in block]
+    _require(not missing, f"{label} missing required field(s): {', '.join(missing)}")
+
+
+def _require_fields_with_optional(block: dict, required: tuple, optional: tuple, label: str) -> None:
+    """Same two refusals as the exact form; an optional name is admitted but never demanded."""
+    unknown = sorted(set(block) - set(required) - set(optional))
+    _require(not unknown, f"{label} has unknown field(s): {', '.join(unknown)}")
+    missing = [name for name in required if name not in block]
     _require(not missing, f"{label} missing required field(s): {', '.join(missing)}")
 
 
@@ -332,6 +349,31 @@ def validate_endpoint(value: object, label: str = "endpoint") -> str:
     return text
 
 
+def validate_bind(block: dict) -> dict | None:
+    """The process-bind origin, or nothing. Endpoint host and port are reachability data —
+    bind 0.0.0.0 is served on endpoint 127.0.0.1 — so neither is derived from the other.
+    """
+    present = [name for name in BIND_FIELDS if name in block]
+    _require(
+        len(present) in (0, len(BIND_FIELDS)),
+        f"{' and '.join(BIND_FIELDS)} are stated together or not at all; got only "
+        f"{', '.join(present)}",
+    )
+    if not present:
+        return None
+    host = _require_text(block["bind_host"], "bind_host")
+    _require(
+        bool(_HOST_SEGMENT_RE.fullmatch(host)),
+        f"bind_host must be a bare host or address, got {host!r}",
+    )
+    port = block["bind_port"]
+    _require(
+        isinstance(port, int) and not isinstance(port, bool) and BIND_PORT_MIN <= port <= PORT_MAX,
+        f"bind_port must be an int in {BIND_PORT_MIN}..{PORT_MAX}, got {port!r}",
+    )
+    return {name: block[name] for name in BIND_FIELDS}
+
+
 def validate_derived_api_identity(value: object) -> dict:
     block = _require_mapping(value, "derived_api_identity")
     _require_exact_fields(block, API_IDENTITY_FIELDS, "derived_api_identity")
@@ -530,7 +572,7 @@ def _cross_check_profile(descriptor: dict, profile: object) -> dict:
 def validate_resolved_launch(descriptor: object, profile: object = None) -> dict:
     """Structural validation of one Resolved Launch Descriptor. Raises on the first breach."""
     block = _require_mapping(descriptor, "resolved_launch")
-    _require_exact_fields(block, RESOLVED_LAUNCH_FIELDS, "resolved_launch")
+    _require_fields_with_optional(block, RESOLVED_LAUNCH_FIELDS, OPTIONAL_FIELDS, "resolved_launch")
     _require_canonical(block, "resolved_launch")
     _require(
         type(block["resolved_launch_schema_version"]) is int
@@ -548,6 +590,7 @@ def validate_resolved_launch(descriptor: object, profile: object = None) -> dict
     validate_mounts(block["mounts"])
     _require_canonical_mapping(block["resource_limits"], "resource_limits")
     validate_endpoint(block["endpoint"])
+    validate_bind(block)
     validate_derived_api_identity(block["derived_api_identity"])
     validate_resolved_artifact_bindings(block["resolved_artifact_bindings"], block["mounts"])
     validate_generated_artifact_refs(block["generated_artifact_refs"])

@@ -31,7 +31,7 @@ from Gepetto.E3.llmac.contracts import parser_config_v1 as pc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.contracts.resolved_launch_v1 import ResolvedLaunchError
-from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE
+from Gepetto.E3.llmac.identity import SERVED_MODEL_NAME_RULE, canonical_bytes, sha256_id
 
 from .profile_v1_test_support import (
     GMU,
@@ -1026,3 +1026,112 @@ class TestNonMutation:
         record = profile()
         assert rl.validate_resolved_launch(descriptor, record) is descriptor
         assert rl.validate_resolved_launch(descriptor, record) is descriptor
+
+
+class TestTheBindOriginIsOptionalAndPaired:
+    """D-16: the process-bind origin the endpoint cannot supply — bind 0.0.0.0 is served on
+    endpoint 127.0.0.1, and a port-less endpoint is contract-legal."""
+
+    def test_a_descriptor_without_the_pair_is_valid(self):
+        descriptor = resolved_launch()
+        assert not set(rl.BIND_FIELDS) & set(descriptor)
+        assert rl.validate_resolved_launch(descriptor) is descriptor
+
+    def test_a_descriptor_with_the_pair_is_valid(self):
+        descriptor = resolved_launch(bind_host="0.0.0.0", bind_port=8001)
+        assert rl.validate_resolved_launch(descriptor) is descriptor
+
+    @pytest.mark.parametrize("field", rl.BIND_FIELDS)
+    def test_one_half_alone_is_refused(self, field):
+        half = {"bind_host": "0.0.0.0", "bind_port": 8001}[field]
+        with pytest.raises(ResolvedLaunchError, match="stated together or not at all"):
+            rl.validate_resolved_launch(resolved_launch(**{field: half}))
+
+    @pytest.mark.parametrize("port", [0, -1, 65536, "8001", 8001.0, True, None])
+    def test_a_port_outside_the_range_is_refused(self, port):
+        with pytest.raises(ResolvedLaunchError, match="bind_port must be an int"):
+            rl.validate_resolved_launch(resolved_launch(bind_host="0.0.0.0", bind_port=port))
+
+    @pytest.mark.parametrize("port", [rl.BIND_PORT_MIN, 8001, rl.PORT_MAX])
+    def test_a_port_inside_the_range_is_accepted(self, port):
+        assert rl.validate_resolved_launch(resolved_launch(bind_host="0.0.0.0", bind_port=port))
+
+    @pytest.mark.parametrize("host", ["", "   ", "0.0.0.0 ", "a host", "http://x", "0.0.0.0/8"])
+    def test_a_host_that_is_not_a_bare_address_is_refused(self, host):
+        with pytest.raises(ResolvedLaunchError, match="bind_host"):
+            rl.validate_resolved_launch(resolved_launch(bind_host=host, bind_port=8001))
+
+    @pytest.mark.parametrize("host", ["0.0.0.0", "127.0.0.1", "spark-509a", "localhost"])
+    def test_a_bare_host_is_accepted(self, host):
+        assert rl.validate_resolved_launch(resolved_launch(bind_host=host, bind_port=8001))
+
+    def test_the_pair_is_never_derived_from_the_endpoint(self):
+        # The one fact that made outcome C: the endpoint says 192.168.50.151:8000, the bind
+        # says 0.0.0.0:8001, and both are correct at once.
+        descriptor = resolved_launch(bind_host="0.0.0.0", bind_port=8001)
+        assert descriptor["endpoint"] == ENDPOINT
+        assert rl.validate_resolved_launch(descriptor)["bind_host"] == "0.0.0.0"
+
+    def test_an_absent_pair_is_not_filled_in(self):
+        validated = rl.validate_resolved_launch(resolved_launch())
+        assert all(field not in validated for field in rl.BIND_FIELDS)
+
+    def test_an_unknown_field_is_still_refused(self):
+        with pytest.raises(ResolvedLaunchError, match="unknown field"):
+            rl.validate_resolved_launch(resolved_launch(bind_interface="eth0"))
+
+    def test_a_required_field_is_still_demanded(self):
+        descriptor = resolved_launch()
+        del descriptor["endpoint"]
+        with pytest.raises(ResolvedLaunchError, match="missing required field"):
+            rl.validate_resolved_launch(descriptor)
+
+    def test_the_helper_returns_the_pair_or_nothing(self):
+        assert rl.validate_bind({}) is None
+        assert rl.validate_bind({"bind_host": "0.0.0.0", "bind_port": 8001}) == {
+            "bind_host": "0.0.0.0",
+            "bind_port": 8001,
+        }
+
+
+class TestOmittedOptionalFieldsKeepTheHash:
+    """The D-16 hash-stability condition. Fixed now, while zero records exist."""
+
+    def test_an_absent_pair_is_not_serialized(self):
+        content = rl.resolved_launch_content(resolved_launch())
+        assert b"bind_" not in canonical_bytes(content)
+
+    def test_a_bind_free_descriptor_hashes_exactly_the_pre_extension_field_set(self):
+        descriptor = resolved_launch()
+        pre_extension = {field: descriptor[field] for field in rl.RESOLVED_LAUNCH_FIELDS}
+        del pre_extension[rl.RESOLVED_LAUNCH_HASH_FIELD]
+        assert descriptor[rl.RESOLVED_LAUNCH_HASH_FIELD] == sha256_id(pre_extension)
+
+    def test_injected_nulls_would_have_moved_the_hash(self):
+        # Why omission is the rule and not a convenience: a null pair is a different record.
+        descriptor = resolved_launch()
+        nulled = dict(rl.resolved_launch_content(descriptor), bind_host=None, bind_port=None)
+        assert sha256_id(nulled) != descriptor[rl.RESOLVED_LAUNCH_HASH_FIELD]
+
+    def test_a_present_pair_is_hashed(self):
+        content = rl.resolved_launch_content(resolved_launch(bind_host="0.0.0.0", bind_port=8001))
+        assert b'"bind_host":"0.0.0.0"' in canonical_bytes(content)
+        assert b'"bind_port":8001' in canonical_bytes(content)
+
+    def test_adding_the_pair_to_an_equal_descriptor_moves_the_hash(self):
+        record = profile()
+        without = resolved_launch(record=record)
+        with_bind = resolved_launch(record=record, bind_host="0.0.0.0", bind_port=8001)
+        assert (
+            without[rl.RESOLVED_LAUNCH_HASH_FIELD] != with_bind[rl.RESOLVED_LAUNCH_HASH_FIELD]
+        )
+
+    def test_a_changed_bind_port_moves_the_hash(self):
+        record = profile()
+        first = resolved_launch(record=record, bind_host="0.0.0.0", bind_port=8001)
+        second = resolved_launch(record=record, bind_host="0.0.0.0", bind_port=8002)
+        assert first[rl.RESOLVED_LAUNCH_HASH_FIELD] != second[rl.RESOLVED_LAUNCH_HASH_FIELD]
+
+    def test_the_optional_set_is_exactly_the_bind_pair(self):
+        assert rl.OPTIONAL_FIELDS == rl.BIND_FIELDS
+        assert not set(rl.OPTIONAL_FIELDS) & set(rl.RESOLVED_LAUNCH_FIELDS)
