@@ -15,7 +15,8 @@
 # Summary: >
 #   Two Profile inputs a start depends on but does not produce: immutable artifact
 #   bindings, each a pre-assembled file pinned by content digest and container target,
-#   and structured renderer inputs for artifacts a renderer will generate.
+#   and structured renderer inputs for artifacts a renderer will generate. Owns the
+#   generated-role vocabulary and the closed mount-mode pair both sides are checked against.
 # Version: "0.1.0"
 # DocID: "0030438430f96752d5dd2b46d273f5403da8951f499d8328926df370d49d90ad"
 # Visibility: "Visible"
@@ -52,7 +53,13 @@ BINDING_UNIQUE_FIELDS = ("artifact_ref", "artifact_role", "container_target")
 
 GENERATED_INPUT_FIELDS = ("artifact_role", "renderer_input")
 ROLE_TRT_AUTODEPLOY_CONFIG = "TRT_AUTODEPLOY_CONFIG"
-GENERATED_ARTIFACT_ROLES = (ROLE_TRT_AUTODEPLOY_CONFIG,)
+# The projected start script. Like every generated role, what is bound is the structured
+# identity of the bytes — role, target, digest — and never the bytes themselves.
+ROLE_LAUNCH_SCRIPT = "LAUNCH_SCRIPT"
+GENERATED_ARTIFACT_ROLES = (ROLE_LAUNCH_SCRIPT, ROLE_TRT_AUTODEPLOY_CONFIG)
+# The same two members the Resolved Launch narrowed its mounts to; a mount and the binding it
+# resolves are cross-checked field for field, so one vocabulary cannot be the wider of the two.
+MOUNT_MODES = ("ro", "rw")
 
 _TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
 # Restricted opaque reference token; consumers must never execute or implicitly dereference it.
@@ -143,7 +150,11 @@ def validate_artifact_binding(value: object, label: str) -> dict:
     _require_reference(block["artifact_ref"], f"{label}.artifact_ref")
     _require_digest(block["content_sha256"], f"{label}.content_sha256")
     validate_container_target(block["container_target"], f"{label}.container_target")
-    _require_token(block["mode"], f"{label}.mode")
+    _require(
+        block["mode"] in MOUNT_MODES,
+        f"{label}.mode must be one of {MOUNT_MODES}, got {block['mode']!r}; the earlier "
+        f"free-token form is deliberately narrowed, and a projector needs the closed set",
+    )
     return block
 
 

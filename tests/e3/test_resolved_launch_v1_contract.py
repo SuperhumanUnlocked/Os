@@ -504,8 +504,9 @@ class TestEndpointAndApiIdentity:
         assert first["resolved_launch_hash"] != second["resolved_launch_hash"]
 
 
-# Duplicate and substitution behaviour is generic, but the production vocabulary has one
-# member. The validator is widened for those cases only; no registry key is added.
+# A role the production vocabulary deliberately does not carry, so a substitution case cannot
+# accidentally be a legal pairing. The real two-role behaviour is covered further down against
+# the real vocabulary; this stays for the cases that need a third, unknown role.
 SYNTHETIC_ROLE = "SYNTHETIC_TEST_ROLE"
 
 
@@ -825,6 +826,86 @@ class TestGeneratedArtifactCoverage:
         descriptor, record = self._pair([autodeploy_input()], [generated_ref()])
         assert rl.validate_resolved_launch(descriptor, record)
         assert set(descriptor["generated_artifact_refs"][0]) == {"artifact_role", "artifact_ref", "sha256"}
+
+
+class TestTheRealRoleVocabularyIsCarriedEndToEnd:
+    """W6-B AP-2 added a second real role, so the sites that were only ever exercised through a
+    monkeypatched vocabulary are now proven against production data."""
+
+    LAUNCH_REF = "render/bl-052-w6b/vllm_nemotron_nano30b_start.sh"
+    LAUNCH_INPUT = {
+        "artifact_role": ab.ROLE_LAUNCH_SCRIPT,
+        "renderer_input": {"shell_dialect": "BASH"},
+    }
+
+    def _refs(self):
+        # Sorted by (artifact_role, artifact_ref): LAUNCH_SCRIPT before TRT_AUTODEPLOY_CONFIG.
+        return [
+            generated_ref(artifact_role=ab.ROLE_LAUNCH_SCRIPT, artifact_ref=self.LAUNCH_REF),
+            generated_ref(),
+        ]
+
+    def _inputs(self):
+        return [dict(self.LAUNCH_INPUT), autodeploy_input()]
+
+    def _record(self, inputs=None):
+        return profile(
+            config=technical_config(
+                generated_artifact_inputs=self._inputs() if inputs is None else inputs
+            )
+        )
+
+    def test_both_real_roles_declare_and_render_together(self):
+        record = self._record()
+        descriptor = resolved_launch(record=record, generated_artifact_refs=self._refs())
+        assert rl.validate_resolved_launch(descriptor, record) is descriptor
+
+    def test_the_real_pair_must_be_sorted_by_role(self):
+        record = self._record()
+        descriptor = resolved_launch(
+            record=record, generated_artifact_refs=list(reversed(self._refs()))
+        )
+        with pytest.raises(ResolvedLaunchError, match=r"sorted by \(artifact_role, artifact_ref\)"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_the_real_pair_may_not_repeat_a_role(self):
+        record = self._record()
+        entry = generated_ref(artifact_role=ab.ROLE_LAUNCH_SCRIPT, artifact_ref=self.LAUNCH_REF)
+        with pytest.raises(ResolvedLaunchError, match="must not repeat an artifact_role"):
+            rl.validate_resolved_launch(
+                resolved_launch(record=record, generated_artifact_refs=[entry, dict(entry)])
+            )
+
+    def test_a_launch_script_output_without_its_input_has_no_stated_origin(self):
+        record = self._record([autodeploy_input()])
+        descriptor = resolved_launch(record=record, generated_artifact_refs=self._refs())
+        with pytest.raises(
+            ResolvedLaunchError, match=f"{ab.ROLE_LAUNCH_SCRIPT}.*has no stated origin"
+        ):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_a_declared_launch_script_input_must_be_rendered(self):
+        record = self._record()
+        descriptor = resolved_launch(record=record, generated_artifact_refs=[generated_ref()])
+        with pytest.raises(ResolvedLaunchError, match="renders no artifact for declared"):
+            rl.validate_resolved_launch(descriptor, record)
+
+    def test_the_role_may_not_be_bound_and_generated_at_once(self):
+        # profile_v1's collision site: one role cannot both name pre-assembled bytes and name
+        # bytes a renderer will produce.
+        config = plugin_config(
+            artifact_bindings=[artifact_binding(artifact_role=ab.ROLE_LAUNCH_SCRIPT)],
+            generated_artifact_inputs=[dict(self.LAUNCH_INPUT)],
+        )
+        with pytest.raises(pf.ProfileContractError, match="share role"):
+            pf.validate_technical_config(config)
+
+    def test_the_new_role_is_part_of_the_startup_hash(self):
+        assert pf.startup_profile_hash(
+            technical_config(generated_artifact_inputs=[dict(self.LAUNCH_INPUT)])
+        ) != pf.startup_profile_hash(
+            technical_config(generated_artifact_inputs=[autodeploy_input()])
+        )
 
 
 class TestProfileCrossCheck:

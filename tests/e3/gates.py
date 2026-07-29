@@ -86,6 +86,7 @@ _DECLARATIONS = (
     ("test_evidence_v2_contract.py", GATE_CONTRACT),
     ("test_evidence_v2_source_contract.py", GATE_CONTRACT),
     ("test_identity.py", GATE_CONTRACT),
+    ("test_launch_script_projection_v1_contract.py", GATE_CONTRACT),
     ("test_manifest_v2_contract.py", GATE_CONTRACT),
     ("test_mechanism_catalog_contract.py", GATE_CONTRACT),
     ("test_nemotron_recipe_input_inventory.py", GATE_CONTRACT),

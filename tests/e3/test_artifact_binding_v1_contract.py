@@ -25,6 +25,7 @@
 import pytest
 
 from Gepetto.E3.llmac.contracts import artifact_binding_v1 as ab
+from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
 from Gepetto.E3.llmac.contracts.artifact_binding_v1 import ArtifactBindingError
 
 from .profile_v1_test_support import PLUGIN_DIGEST, artifact_binding, autodeploy_input
@@ -60,11 +61,31 @@ class TestBindingShape:
         with pytest.raises(ArtifactBindingError, match="has unknown field"):
             ab.validate_artifact_bindings([entry])
 
-    @pytest.mark.parametrize("field", ["artifact_role", "mode"])
     @pytest.mark.parametrize("value", ["two words", "read/write", "", 7, None])
-    def test_role_and_mode_are_strict_tokens(self, field, value):
+    def test_the_binding_role_is_a_strict_token(self, value):
         with pytest.raises(ArtifactBindingError, match="must be a strict token"):
-            ab.validate_artifact_bindings([artifact_binding(**{field: value})])
+            ab.validate_artifact_bindings([artifact_binding(artifact_role=value)])
+
+    @pytest.mark.parametrize("mode", ab.MOUNT_MODES)
+    def test_both_mount_modes_are_accepted(self, mode):
+        assert ab.validate_artifact_bindings([artifact_binding(mode=mode)])
+
+    @pytest.mark.parametrize("value", ["two words", "read/write", "RW", "z", "ro,Z", "", 7, None])
+    def test_the_mode_is_narrowed_to_the_closed_pair(self, value):
+        # D-B12: the mode was a free token; a projector cannot emit an option it has no
+        # vocabulary for, and a mount and its binding are compared field for field.
+        with pytest.raises(ArtifactBindingError, match="mode must be one of"):
+            ab.validate_artifact_bindings([artifact_binding(mode=value)])
+
+    def test_the_mode_refusal_names_the_narrowing(self):
+        with pytest.raises(ArtifactBindingError, match="deliberately narrowed"):
+            ab.validate_artifact_bindings([artifact_binding(mode="z")])
+
+    def test_the_mode_vocabulary_is_the_same_one_the_resolved_launch_narrowed_its_mounts_to(self):
+        # Declared in two modules until the Resolved Launch can alias this one; a mount and the
+        # binding it resolves are compared field for field, so a drift here would let a
+        # descriptor state a mode its own Profile could not.
+        assert ab.MOUNT_MODES == rl.MOUNT_MODES
 
     @pytest.mark.parametrize(
         "ref", ["mount:a b", "$(cat x)", "ref=value", "--plugin", "", 7, "a;b"]
@@ -141,8 +162,41 @@ class TestGeneratedArtifactInputShape:
     def test_the_field_set_is_exact(self):
         assert ab.GENERATED_INPUT_FIELDS == ("artifact_role", "renderer_input")
 
-    def test_the_initial_role_vocabulary_is_closed(self):
-        assert ab.GENERATED_ARTIFACT_ROLES == ("TRT_AUTODEPLOY_CONFIG",)
+    def test_the_role_vocabulary_is_closed(self):
+        # Sorted, because both the Profile inputs and the Resolved Launch refs are sorted by
+        # role: a vocabulary in another order would make one of those lists look unsorted.
+        assert ab.GENERATED_ARTIFACT_ROLES == ("LAUNCH_SCRIPT", "TRT_AUTODEPLOY_CONFIG")
+        assert list(ab.GENERATED_ARTIFACT_ROLES) == sorted(ab.GENERATED_ARTIFACT_ROLES)
+
+    @pytest.mark.parametrize("role", ab.GENERATED_ARTIFACT_ROLES)
+    def test_every_declared_role_is_accepted_as_an_input(self, role):
+        assert ab.validate_generated_artifact_inputs([dict(autodeploy_input(), artifact_role=role)])
+
+    def test_the_launch_script_role_carries_structure_and_never_script_bytes(self):
+        # The projected script's bytes live behind a digest; a renderer input that carried
+        # shell text would put them inside the Profile, which the scan refuses on five counts.
+        entry = dict(
+            autodeploy_input(),
+            artifact_role=ab.ROLE_LAUNCH_SCRIPT,
+            renderer_input={"shell_dialect": "BASH"},
+        )
+        assert ab.validate_generated_artifact_inputs([entry])
+        with pytest.raises(ArtifactBindingError):
+            ab.validate_generated_artifact_inputs(
+                [dict(entry, renderer_input={"script": "docker run --rm $IMAGE"})]
+            )
+
+    def test_two_roles_must_be_sorted_and_unrepeated(self):
+        first, second = ab.GENERATED_ARTIFACT_ROLES
+        forward = [
+            dict(autodeploy_input(), artifact_role=first),
+            dict(autodeploy_input(), artifact_role=second),
+        ]
+        assert ab.validate_generated_artifact_inputs(forward)
+        with pytest.raises(ArtifactBindingError, match="must be sorted by artifact_role"):
+            ab.validate_generated_artifact_inputs(list(reversed(forward)))
+        with pytest.raises(ArtifactBindingError, match="more than one input for role"):
+            ab.validate_generated_artifact_inputs([forward[0], dict(forward[0])])
 
     @pytest.mark.parametrize("role", ["AUTODEPLOY", "trt_autodeploy_config", "", None])
     def test_an_unknown_role_is_refused(self, role):

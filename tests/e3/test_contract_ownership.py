@@ -50,7 +50,10 @@ LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 DUE_S2_S3 = "S2_S3"
 DUE_COLUMN_OPEN = "FIRST_RUNTIME_COLUMN_OPEN"
 DUE_W6B = "W6B_PROJECTOR"
-DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W6B)
+# Either stage can be the first to consume a projection: W11 projects it onto a device, W8
+# observes a start through it, and whichever arrives first is the one that owed the consumer.
+DUE_W8_OR_W11 = "W8_OR_W11"
+DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W6B, DUE_W8_OR_W11)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
@@ -64,6 +67,7 @@ CONSUMER_PENDING = (
     ("hypothesis_history_v1", DUE_S2_S3),
     ("hypothesis_v1", DUE_S2_S3),
     ("issue_sweep_v1", DUE_COLUMN_OPEN),
+    ("launch_script_projection_v1", DUE_W8_OR_W11),
     ("rendered_launch_v1", DUE_W6B),
     ("window_handoff_v1", DUE_S2_S3),
 )
@@ -71,7 +75,7 @@ CONSUMER_PENDING = (
 # The declared modules whose contract test is CONTRACT-mapped rather than WORKFLOW. The
 # render artifact waits for a consumer like the campaign cluster does, but it is not campaign
 # workflow, so the WORKFLOW completeness rule below excludes exactly these.
-CONTRACT_GATED_PENDING = ("rendered_launch_v1",)
+CONTRACT_GATED_PENDING = ("launch_script_projection_v1", "rendered_launch_v1")
 
 # What a probe specification must never reach: the run lifecycle and everything it owns.
 RUN_MACHINERY = (
