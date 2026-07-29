@@ -180,4 +180,5 @@ E³ side: `GATE_CONTRACT` (targets, RenderedLaunchV1) + `GATE_RUNTIME` (adapter/
 ## 9. Handoff
 
 **Closed:** D-1'–D-18 as tabled. AP-1 executed 2026-07-29 (zero real pairs → I-11; G6 outcome C) — resolved by this v1.1 amendment (D-16/D-17/D-18); no open gates remain.
-**Baseline:** `af559279`, clean, six-gate 6,323+23. **Next:** AP-2 Work Order (Windows-CC).
+**W6-A CLOSED (operator GO 2026-07-29; tag `bl-052-w6a-done`).** Close evidence: six-gate 6,776+23 · EC/launch estate 235 · T3 10,081+24 · operator E2E smoke passed incl. determinism (identical digest across runs) and tamper check (PAYLOAD_TAMPERED on manual edit). Renderer capability CLOSED; RenderedLaunchV1 consumer-pending (fence) → W6-B projector; W8 acceptance gate recorded.
+**Baseline:** `af559279`, clean, six-gate 6,323+23. **Next:** W6-B concept cycle (own concept + Triangle: EC projector + first artifact consumer, G5 container surface, G11 secret materialization, G8 artifact roles, EXECUTABLE status, IPv6 bind question).
