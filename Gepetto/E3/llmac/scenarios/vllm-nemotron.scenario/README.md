@@ -30,6 +30,21 @@ label lives in the directory name, the file names and this file.
 | served model name | run bundle `019f8b04` `_launch.served_model_name` |
 | `bind_host` / `bind_port` | the recipe's own `--host 0.0.0.0 --port 8001`, matching all ten `targets/dgx_spark/scripts/vllm_*_start.sh` under `--network host` |
 
+### Container surface (added 2026-07-29, W6-B AP-1b)
+
+The G5 fields the script projector needs and no rendered argv can carry. Every value is read
+off the real device scripts, not chosen here.
+
+| Field | Value | Source |
+|---|---|---|
+| `container_name` | `vllm_nemotron_nano30b` | `targets/dgx_spark/scripts/vllm_nemotron_nano30b_start.sh:40` — `CONTAINER_NAME=`, the same name the run manifest path and `app/api/failure.py` key on |
+| `network_mode` | `host` | `vllm_nemotron_nano30b_start.sh:87` — `--network host`, uniform across all sixteen scripts |
+| `ipc_mode` | `host` | `vllm_nemotron_nano30b_start.sh:87` — `--ipc=host` |
+| `gpu_request` | `all` | `vllm_nemotron_nano30b_start.sh:87` — `--gpus all`, uniform across all sixteen |
+| `ulimits` | `memlock` −1/−1, `stack` 67108864/67108864 | `vllm_nemotron_nano30b_start.sh:88` — `--ulimit memlock=-1 --ulimit stack=67108864`; docker sets hard from soft when one number is written, so both halves are stated |
+| `secrets_source_path` | `~/.config/gepetto/secrets.env` | `vllm_nemotron_nano30b_start.sh:38` — `source`; also declared at `targets/dgx_spark/manifest.yaml:30` |
+| `publish_map` | **absent** | host networking publishes nothing; no Spark script carries a `-p`. The field is contract-legal only under `network_mode: bridge` (ProArt's `-p 8001:8000` is that case, and is not this scenario) |
+
 ## Not to be confused with
 
 - **The evidence root** (`llmac_evidence_root`) — run bundles and harvest records. Nothing here belongs there, and a test asserts the paths stay disjoint.

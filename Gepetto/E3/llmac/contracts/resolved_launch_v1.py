@@ -16,7 +16,8 @@
 #   Resolved Launch Descriptor v1: the device-bound, renderer-produced launch description
 #   a Profile Record projects into. Carries resolved_launch_hash over its own content and
 #   binds back to profile_record_id, startup_profile_hash and the runtime image digest,
-#   plus the optional process-bind pair a renderer needs and no endpoint can supply.
+#   plus the optional process-bind pair a renderer needs and no endpoint can supply and the
+#   optional container surface a script projector needs and no argv can carry.
 # Version: "0.1.0"
 # DocID: "01ffcfa18e34bf8254e66bc3c2a168ff6a609312ff3202e46d42f7b4a44b9cf8"
 # Visibility: "Visible"
@@ -84,7 +85,18 @@ RESOLVED_LAUNCH_FIELDS = (
 # Optional by contract and omitted when absent, never serialized as null: a record written
 # before this pair existed keeps its digest, and one written with it hashes both halves.
 BIND_FIELDS = ("bind_host", "bind_port")
-OPTIONAL_FIELDS = BIND_FIELDS
+# The device-bound container facts a start needs and no rendered argv can carry. Same
+# omit-absent rule as the bind pair, but each field stands alone rather than as a set.
+CONTAINER_SURFACE_FIELDS = (
+    "container_name",
+    "network_mode",
+    "ipc_mode",
+    "gpu_request",
+    "ulimits",
+    "publish_map",
+    "secrets_source_path",
+)
+OPTIONAL_FIELDS = BIND_FIELDS + CONTAINER_SURFACE_FIELDS
 
 BARE_ID_FIELDS = ("profile_record_id", "startup_profile_hash")
 ARGV_FIELDS = ("entrypoint_argv", "command_argv")
@@ -95,6 +107,9 @@ RUNTIME_IDENTITY_FIELDS = ("image_tag", "image_digest", "runtime_version", "trt_
 ENVIRONMENT_FIELDS = ("literal_values", "resolved_binding_values", "secret_refs")
 ENVIRONMENT_VALUE_MAPS = ("literal_values", "resolved_binding_values")
 MOUNT_FIELDS = ("source_path", "target", "mode")
+MOUNT_MODES = ("ro", "rw")
+ULIMIT_FIELDS = ("soft", "hard")
+PUBLISH_FIELDS = ("host_port", "container_port")
 API_IDENTITY_FIELDS = ("rule", "served_model_name")
 # The role is what binds an output back to the structured input it came from. Without it a
 # cross-check can only count, and counting cannot tell a substitution from a match.
@@ -111,7 +126,19 @@ PORT_MAX = 65535
 # bind port starts at 1 where an endpoint's may be 0.
 BIND_PORT_MIN = 1
 
+NETWORK_MODE_BRIDGE = "bridge"
+NETWORK_MODE_HOST = "host"
+NETWORK_MODES = (NETWORK_MODE_BRIDGE, NETWORK_MODE_HOST)
+IPC_MODES = ("host",)
+GPU_REQUESTS = ("all",)
+ULIMIT_NAMES = ("memlock", "stack")
+ULIMIT_UNLIMITED = -1
+HOME_PREFIX = "~"
+
 _TOKEN_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._+-]*\Z")
+# The name a docker run, a stop script and a run manifest path all key on. Narrower than
+# docker's own grammar because every real device name is already this shape.
+_CONTAINER_NAME_RE = re.compile(r"\A[a-z][a-z0-9_]*\Z")
 # Non-executable by construction: no whitespace, quotes, '=', or shell metacharacters.
 _REFERENCE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]*\Z")
 _DRIVE_ABSOLUTE_RE = re.compile(r"\A[A-Za-z]:[\\/]")
@@ -319,7 +346,11 @@ def validate_mounts(value: object) -> list:
             pf.validate_mount_target(block["target"], f"{label}.target")
         except pf.ProfileContractError as exc:
             raise ResolvedLaunchError(str(exc)) from exc
-        _require_token(block["mode"], f"{label}.mode")
+        _require(
+            block["mode"] in MOUNT_MODES,
+            f"{label}.mode must be one of {MOUNT_MODES}, got {block['mode']!r}; the earlier "
+            f"free-token form is deliberately narrowed, and a projector needs the closed set",
+        )
         keys.append(_mount_order(block))
     _require(len(set(keys)) == len(keys), "mounts must not repeat a mount")
     _require(keys == sorted(keys), "mounts must be sorted")
@@ -372,6 +403,123 @@ def validate_bind(block: dict) -> dict | None:
         f"bind_port must be an int in {BIND_PORT_MIN}..{PORT_MAX}, got {port!r}",
     )
     return {name: block[name] for name in BIND_FIELDS}
+
+
+def _validate_ulimits(value: object) -> dict:
+    """Both halves are stated. Docker writes one number when they agree, but that collapse is
+    an emission rule a projector owns, not a fact the record is allowed to lose.
+    """
+    block = _require_mapping(value, "ulimits")
+    unknown = sorted(set(block) - set(ULIMIT_NAMES))
+    _require(not unknown, f"ulimits has unknown name(s): {', '.join(unknown)}; names are {ULIMIT_NAMES}")
+    for name in sorted(block):
+        label = f"ulimits[{name}]"
+        entry = _require_mapping(block[name], label)
+        _require_exact_fields(entry, ULIMIT_FIELDS, label)
+        for field in ULIMIT_FIELDS:
+            limit = entry[field]
+            _require(
+                isinstance(limit, int)
+                and not isinstance(limit, bool)
+                and (limit == ULIMIT_UNLIMITED or limit > 0),
+                f"{label}.{field} must be a positive int or {ULIMIT_UNLIMITED} for unlimited, "
+                f"got {limit!r}",
+            )
+    return block
+
+
+def _publish_order(entry: dict) -> tuple:
+    return (entry["host_port"], entry["container_port"])
+
+
+def _validate_publish_map(value: object) -> list:
+    """Sorted and unique for the same reason every other list here is: authoring order would
+    otherwise reach the hash, and two mappings on one host port cannot both start."""
+    _require(isinstance(value, list), "publish_map must be a list")
+    keys = []
+    for index, entry in enumerate(value):  # type: ignore[arg-type]
+        label = f"publish_map[{index}]"
+        block = _require_mapping(entry, label)
+        _require_exact_fields(block, PUBLISH_FIELDS, label)
+        for field in PUBLISH_FIELDS:
+            port = block[field]
+            _require(
+                isinstance(port, int)
+                and not isinstance(port, bool)
+                and BIND_PORT_MIN <= port <= PORT_MAX,
+                f"{label}.{field} must be an int in {BIND_PORT_MIN}..{PORT_MAX}, got {port!r}",
+            )
+        keys.append(_publish_order(block))
+    _require(len(set(keys)) == len(keys), "publish_map must not repeat a mapping")
+    hosts = [host for host, _container in keys]
+    _require(
+        len(set(hosts)) == len(hosts),
+        "publish_map must not publish two container ports on one host_port",
+    )
+    _require(keys == sorted(keys), "publish_map must be sorted by (host_port, container_port)")
+    return value  # type: ignore[return-value]
+
+
+def _validate_secrets_source_path(value: object) -> str:
+    """POSIX only, and `~` stays unexpanded: the home it names is the device's, not ours."""
+    label = "secrets_source_path"
+    text = _require_text(value, label)
+    _require("\\" not in text, f"{label} must use POSIX separators, got {text!r}")
+    _require(not any(char.isspace() for char in text), f"{label} must not contain whitespace: {text!r}")
+    body = text[len(HOME_PREFIX):] if text.startswith(HOME_PREFIX) else text
+    _require(
+        body.startswith("/"),
+        f"{label} must be an absolute or {HOME_PREFIX!r}-prefixed POSIX path, got {text!r}",
+    )
+    validate_host_path(body, label)
+    return text
+
+
+def validate_container_surface(block: dict) -> dict:
+    """The container facts a rendered argv cannot carry, each stated alone or not at all —
+    unlike the bind pair, whose halves are meaningless apart. Returns the present subset.
+
+    Uniqueness of container_name is deliberately not checked: no authority in reach can say
+    what else holds the name, and the cleanup prologue that resolves a collision is
+    destructive, so the refusal belongs where a device is actually known.
+    """
+    present = {name: block[name] for name in CONTAINER_SURFACE_FIELDS if name in block}
+    if "container_name" in present:
+        name = present["container_name"]
+        _require(
+            isinstance(name, str) and bool(_CONTAINER_NAME_RE.fullmatch(name)),
+            f"container_name must be a lowercase identifier matching "
+            f"{_CONTAINER_NAME_RE.pattern}, got {name!r}",
+        )
+    if "network_mode" in present:
+        _require(
+            present["network_mode"] in NETWORK_MODES,
+            f"network_mode must be one of {NETWORK_MODES}, got {present['network_mode']!r}",
+        )
+    if "ipc_mode" in present:
+        _require(
+            present["ipc_mode"] in IPC_MODES,
+            f"ipc_mode must be one of {IPC_MODES}, got {present['ipc_mode']!r}",
+        )
+    if "gpu_request" in present:
+        _require(
+            present["gpu_request"] in GPU_REQUESTS,
+            f"gpu_request must be one of {GPU_REQUESTS}, got {present['gpu_request']!r}",
+        )
+    if "ulimits" in present:
+        _validate_ulimits(present["ulimits"])
+    if "secrets_source_path" in present:
+        _validate_secrets_source_path(present["secrets_source_path"])
+    if "publish_map" in present:
+        _validate_publish_map(present["publish_map"])
+        # Under host networking the container already holds the port, so a published mapping
+        # would be a second and contradicting statement about the same port.
+        _require(
+            present.get("network_mode") == NETWORK_MODE_BRIDGE,
+            f"publish_map is stated only under network_mode {NETWORK_MODE_BRIDGE!r}, but "
+            f"network_mode is {present.get('network_mode')!r}",
+        )
+    return present
 
 
 def validate_derived_api_identity(value: object) -> dict:
@@ -591,6 +739,7 @@ def validate_resolved_launch(descriptor: object, profile: object = None) -> dict
     _require_canonical_mapping(block["resource_limits"], "resource_limits")
     validate_endpoint(block["endpoint"])
     validate_bind(block)
+    validate_container_surface(block)
     validate_derived_api_identity(block["derived_api_identity"])
     validate_resolved_artifact_bindings(block["resolved_artifact_bindings"], block["mounts"])
     validate_generated_artifact_refs(block["generated_artifact_refs"])

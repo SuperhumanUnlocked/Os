@@ -1132,6 +1132,7 @@ class TestOmittedOptionalFieldsKeepTheHash:
         second = resolved_launch(record=record, bind_host="0.0.0.0", bind_port=8002)
         assert first[rl.RESOLVED_LAUNCH_HASH_FIELD] != second[rl.RESOLVED_LAUNCH_HASH_FIELD]
 
-    def test_the_optional_set_is_exactly_the_bind_pair(self):
-        assert rl.OPTIONAL_FIELDS == rl.BIND_FIELDS
+    def test_the_optional_set_is_exactly_the_declared_optional_groups(self):
+        # Deliberately an equality: a field may only become optional by joining a named group.
+        assert rl.OPTIONAL_FIELDS == rl.BIND_FIELDS + rl.CONTAINER_SURFACE_FIELDS
         assert not set(rl.OPTIONAL_FIELDS) & set(rl.RESOLVED_LAUNCH_FIELDS)
