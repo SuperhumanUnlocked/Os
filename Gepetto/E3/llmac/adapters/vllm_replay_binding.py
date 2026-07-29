@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "1f83b25d0a9e746c3b81df205ea6479c8d13b0e5a72f4c9068bd13ea705c2f8a"
 # Visibility: "Visible"
-# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.ResolvedLaunchV1", "E3.LlmacContracts.FcObservationV1", "E3.Llmac.D21", "E3.Llmac.ProbeSpecs"]
+# Calls: ["E3.LlmacContracts.ProfileV1", "E3.LlmacContracts.ResolvedLaunchV1", "E3.LlmacContracts.FcObservationV1", "E3.LlmacContracts.SubjectPrimitives", "E3.Llmac.D21", "E3.Llmac.ProbeSpecs"]
 # DependsOn: []
 # ---
 
@@ -34,6 +34,7 @@ from Gepetto.E3.llmac import d21
 from Gepetto.E3.llmac.contracts import fc_observation_v1 as fc
 from Gepetto.E3.llmac.contracts import profile_v1 as pf
 from Gepetto.E3.llmac.contracts import resolved_launch_v1 as rl
+from Gepetto.E3.llmac.contracts.subject_primitives import parse_artifact_identity
 from Gepetto.E3.llmac.probe_specs import ProbeSpecError, fc_expectation
 
 VLLM_FAMILY = "vllm"
@@ -163,8 +164,10 @@ def _bundle_axes(manifest: dict) -> dict:
 
 def _profile_axes(profile: dict, launch: dict, claim: dict) -> dict:
     config = profile["technical_config"]
-    scheme, _, rest = config["model_binding"]["artifact_identity"].partition(":")
-    repository, _, revision = rest.partition("@")
+    # The grammar's owner splits it; a second hand-rolled partition here was the one place
+    # two parsers could disagree about what a repository is.
+    parts = parse_artifact_identity(config["model_binding"]["artifact_identity"])
+    repository, revision = parts["location"], parts["revision"]
     axis = config["parser_config"]["tool_call_parser"]
     return {
         "runtime_family": config["runtime"]["family"],

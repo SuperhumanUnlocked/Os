@@ -76,6 +76,7 @@ _DECLARATIONS = (
     ("test_adapters.py", GATE_RUNTIME),
     ("test_client.py", GATE_RUNTIME),
     ("test_full_log_ingest.py", GATE_RUNTIME),
+    ("test_launch_render_vllm.py", GATE_RUNTIME),
     ("test_parsers.py", GATE_RUNTIME),
     # -- CONTRACT: Profile, Resolved Launch, identity, Evidence, immutable schemas -----
     ("test_applicability_contract.py", GATE_CONTRACT),
