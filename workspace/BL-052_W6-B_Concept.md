@@ -59,9 +59,9 @@ project-launch CLI
 
 ### 3.2 Shell Projection Contract
 
-- **Canonical script bytes:** dialect **Bash** · shebang adopted from the 16 real scripts (AP-3 verifies the exact line; `#!/usr/bin/env bash` if none is uniform) · UTF-8 without BOM · LF line endings · exactly one final newline · `set -eu`. Same ScriptPlan ⇒ identical bytes ⇒ identical content digest — platform-independent, test-pinned.
+- **Canonical script bytes (AP-1a-verified 2026-07-29):** dialect **Bash** · shebang exactly `#!/bin/bash` (uniform 18/18 real scripts) · UTF-8 without BOM · LF line endings (blob **and** working tree confirmed via `git ls-files --eol`; an earlier CRLF reading was a measurement-channel artifact of the executor's cygwin cat — structural tests compare LF bytes) · exactly one final newline · `set -eu`. Same ScriptPlan ⇒ identical bytes ⇒ identical content digest — platform-independent, test-pinned.
 - Closed grammar per field; identifiers **validated**, not merely quoted; **one** EC-owned POSIX quoting function for every path/token; argv quoted token-wise, never string concatenation; refusal on newline/NUL/control chars; adversarial tests (spaces, quotes, `$()`, backticks, `;`, newlines) per field class.
-- **Opaque manifest emission:** E³ serializes canonical UTF-8 JSON → EC encodes deterministic Base64 → script decodes via contracted `base64 -d` → writes to temp file → `mv` to `manifest_path` (**atomic**; an aborted start leaves no half-written JSON). **Roundtrip test proves byte-exactness** for adversarial payloads.
+- **Opaque manifest emission:** E³ serializes canonical UTF-8 JSON → EC encodes deterministic Base64 → script decodes via contracted `base64 -d` → writes to temp file → `mv` to `manifest_path` (**atomic**; an aborted start leaves no half-written JSON). **Roundtrip test proves byte-exactness** for adversarial payloads. Device prerequisite verified (operator 2026-07-29): `base64` present on spark-509a (`/usr/bin/base64`) — recorded as an AP-3 precondition.
 
 ### 3.3 G5 — typed container surface (closed v1 vocabularies; extension additive, unknown refused)
 
@@ -72,12 +72,12 @@ ResolvedLaunchV1, additive optional (D-16 mechanics: omit-absent, hash-stable):
 | `network_mode` | `{host, bridge}` | `publish_map` legal **iff** `bridge`; `host` ⇒ publish absent |
 | `ipc_mode` | `{host}` | — |
 | `gpu_request` | `{all}` (literal; evidence 16/16) | — |
-| `ulimits` | mapping name→`{soft:int, hard:int}`; names `{memlock, stack}`; `-1` = unlimited | canonical key-sorted (hash-order test) |
-| `publish_map` | list of `{host_port:int 1..65535, container_port:int 1..65535, protocol:{tcp}}` | see network_mode |
+| `ulimits` | mapping name→`{soft:int, hard:int}`; names `{memlock, stack}`; `-1` = unlimited | canonical key-sorted (hash-order test); projection emits `name=<soft>` iff soft==hard, else `name=<soft>:<hard>` (byte fidelity vs real scripts; AP-1a) |
+| `publish_map` | list of `{host_port:int 1..65535, container_port:int 1..65535}` — `protocol` dropped from v1 (E3 ruling 2026-07-29: no real value attests one; re-added only on evidence) | see network_mode |
 | `secrets_source_path` | absolute or `~`-prefixed POSIX path, shell-contract-clean | — |
-| `mounts[].mode` | `{rw, ro}` | `source_path` required-for-projection |
+| `mounts[].mode` | `{rw, ro}` — **declared deliberate tightening** of the existing free-token validator (E2 ruling 2026-07-29; retro-free: zero real RL records exist) | `source_path` required-for-projection |
 
-`container_name`: **decided in AP-1a** — if derivable from an existing canonical container-target identity, the adapter derives (zero redundant truths); only a negative finding authorizes the RL field. Absent required-for-projection field ⇒ refusal, never default. `targets.py` untouched in W6-B.
+`container_name` **(AP-1a verdict 2026-07-29: NOT_DERIVABLE — E1 ruling):** authored truth and a live cross-service join key (S0 stores it, S2 + device agent read `/tmp/gepetto_run_${CONTAINER_NAME}.json`); an E³ derivation rule would mint a second truth source for a live join key. **RL field authorized:** additive optional, grammar `[a-z][a-z0-9_]*` (satisfies docker naming + Shell Projection Contract without any quoting path). **Known destructive-by-design collision semantics:** no uniqueness authority exists; the prologue kills any live container of the same name — documented, not solved here; naming authority stays with the operator until the BL-106 ID conventions. Absent required-for-projection field ⇒ refusal, never default. `targets.py` untouched in W6-B.
 
 ### 3.4 G11 — secret binding projection
 
@@ -107,7 +107,7 @@ ArtifactBindingV1 (LAUNCH_SCRIPT role):
 ### 3.6 `project-launch` — the I13 consumer (closes DUE_W6B)
 
 CLI sibling of `generate-launch`: inputs artifact + profile + RL (+evidence); validates the **artifact** (productive consumption); projects; writes `<name>.sh` (**atomic** temp+rename; existing target refused unless `--force`) + `LaunchScriptProjectionV1`; prints script digest + projection status; positional args, stream rule, gate-style exit codes. SCENARIO pair extended with the new RL fields — labeled, never corpus. Manifest payload built E³-side.
-**Structural test (not consumer):** generated script vs the 10 real vLLM scripts — declared subset-only, the four B-9 deltas named in the test.
+**Structural test (not consumer):** generated script vs the 10 real vLLM scripts — declared subset-only; **five named deltas**: the four from B-9 plus explicit `:rw`/`:ro` mount suffix vs the real bare `-v src:dst` (AP-1a). Comparison is over LF bytes.
 
 ## 4. Decisions
 
@@ -123,6 +123,7 @@ CLI sibling of `generate-launch`: inputs artifact + profile + RL (+evidence); va
 | D-B8'' | `docker_bash_projector`; canonical Bash bytes; ScriptPlan = second EC capability interface | CLOSED (r2 §2 fold) |
 | D-B9 | E³ payload / EC opaque bytes; base64 + atomic emission; opacity import-law test | CLOSED (r1 §1 + r2 §3) |
 | D-B10 | `set -eu` projector policy v1 | CLOSED (operator 2026-07-29) |
+| D-B11 | AP-1a outcomes (operator E1–E4, 2026-07-29): container_name RL field (NOT_DERIVABLE, join-key argument); mounts.mode tightening; publish protocol dropped; shebang `#!/bin/bash`; ulimit single-value rule; base64 + LF device facts verified | CLOSED (operator 2026-07-29) |
 
 ## 5. Affected files
 
