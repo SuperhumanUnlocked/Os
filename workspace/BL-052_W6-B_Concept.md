@@ -124,6 +124,7 @@ CLI sibling of `generate-launch`: inputs artifact + profile + RL (+evidence); va
 | D-B9 | E³ payload / EC opaque bytes; base64 + atomic emission; opacity import-law test | CLOSED (r1 §1 + r2 §3) |
 | D-B10 | `set -eu` projector policy v1 | CLOSED (operator 2026-07-29) |
 | D-B11 | AP-1a outcomes (operator E1–E4, 2026-07-29): container_name RL field (NOT_DERIVABLE, join-key argument); mounts.mode tightening; publish protocol dropped; shebang `#!/bin/bash`; ulimit single-value rule; base64 + LF device facts verified | CLOSED (operator 2026-07-29) |
+| D-B12 | AP-1b open items (2026-07-29): no soft≤hard ulimit invariant in v1 (docker-legal asymmetry, no attesting value); `resolved_artifact_bindings[].mode` tightened to `{rw, ro}` in AP-2 (fence-owned there); `resource_limits` retirement deferred — trigger: still unused at W8 Column Open evidence review → retire in the W11 contract sweep (touches profile_v1, outside W6-B's Untouched fence) | CLOSED (PM ruling, folded 2026-07-29) |
 
 ## 5. Affected files
 
@@ -151,7 +152,7 @@ GATE_CONTRACT: RL extension, projection contract, role sites. GATE_RUNTIME: adap
 
 - TRT render slice → **W8 TRT Column Open preparation** (after vLLM Visit B, before TRT Visit A); SGLang analog (convention test already forces declaration).
 - Spec projection + typed `cli_flags` + Registry supplier → **W11**. Script reachability on device (bundle 1:1) → **W8/W11**.
-- Value materialization + leak checking → **W8 ops**. `EXECUTABLE_VERIFIED` → W8/W11 observation. G10 → OWNER OPEN. IPv6 → trigger unmet.
+- Value materialization + leak checking → **W8 ops**. `EXECUTABLE_VERIFIED` → W8/W11 observation. G10 → OWNER OPEN. IPv6 → trigger unmet. `resource_limits` (untyped legacy bucket beside the typed surface) → retire in **W11 contract sweep** iff still unused at W8 Column Open evidence review.
 - Device DB as authoritative supplier of the device-bound RL fields + scout-agent coarse selection → **BL-106 + successor** (Andock on the BL-106 card, 2026-07-29; no pre-build in BL-052).
 
 ## 9. Handoff
