@@ -1,6 +1,6 @@
 # BL-052 — Local Model Assessment and Runtime Renewal Program — Framework
 
-**Version:** v1.4 (2026-07-28: consumer-bound capability gates, W5 architecture-revision track, G3/G4 proof correction, and test-gate partitioning folded in; v1.3 consolidated 2026-07-26) · **Status:** ACTIVE — **W5 DONE-SPARK · G3-SPARK HELD · NEXT W6** (activated 2026-07-19; all other BLs postponed) · **Backlog anchor:** BL-052
+**Version:** v1.5 (2026-07-29: W6-A concept approved — EC-owned renderer instrument, W11 generator-slice pull-forward, RenderedLaunchV1 consumer-pending ledger entry; v1.4 2026-07-28: consumer-bound capability gates, W5 architecture-revision track, G3/G4 proof correction, and test-gate partitioning folded in; v1.3 consolidated 2026-07-26) · **Status:** ACTIVE — **W5 DONE-SPARK · G3-SPARK HELD · W6-A ACTIVE** (activated 2026-07-19; all other BLs postponed) · **Backlog anchor:** BL-052
 **Decision source for I9–I13/§3b:** pre-W5 rulings ledger plus operator campaign-process rulings of 2026-07-26 and the operator-approved W5 architecture revision of 2026-07-28. I2/I10 truth-layer amendment: Triangle v1+v2 2026-07-25, operator-approved. I4 traversal amendment: operator ruling 2026-07-25. I12 and visit depth: ChatGPT architecture review + Claude objections incorporated, operator-directed persistence 2026-07-26. I13 and the G3/G4 consumer-bound proof revision: ChatGPT proposal, Claude/Gemini Triangle reviews incorporated, operator-approved 2026-07-28. Program status lives in `master.md`, not here.
 
 ## 1. Purpose & Working Rules
@@ -187,6 +187,7 @@ A contract obligation closes only when the named production consumer exists befo
 | Campaign Cell + Hypothesis + Attempt + Window Handoff | S2/S3 campaign-window machinery | S2/S3 | G4 / campaign-readiness gate |
 | Harvest Procedure | Column/cell preparation agent | first runtime Column Open | W8 column-open gate |
 | Catalog + evaluators | S3 runner | S3-A | first W8 qualification start |
+| RenderedLaunchV1 (W6-A emission artifact) | W6-B script/spec projector (first E³ consumer of the EC-owned projector) | W6-B | W6-B close |
 
 The R4 reference adapter is production seed code, not a disposable proof. W6 assumes ownership when W6 opens and extends it into the productive vLLM runtime strategy.
 
@@ -227,6 +228,7 @@ Order (effective, incl. build track): W0 → (W1‖W2‖W3) → W4 → S1 → **
 - **Catalog + persistence staging:** per I9, S2 builds the ledger/catalog mechanism and generic cell runner. Before the first qualification start, S3-A freezes the full two-visit suite and authorizes all result schemas/evaluators; it implements Visit A (L0, full L1, compact common L2, warm/steady L4). S3-B may defer implementation—but not authorization—of survivor-only L2/L3/L4/L5 tasks until vLLM Visit-A survivors are known; it completes before any vLLM Visit-B start. Per I10, the E³-Persistence-Slice = S2; W6 stays exclusively Profile Contract → executable artifacts.
 - **Component documentation:** S2 deliverables include `Gepetto/E3/llmac/FACT_SHEET.md` + the master.md §4 component row — the living LLMAC component reference. `BL-052A-S1_LLMAC_Concept.md` then demotes to historical stage record (cited for provenance only).
 - **Naming ladder:** BL-052 program · W = program phases · letter-suffix BLs = docked build tracks (BL-050=W6, BL-052A=machinery) · S = track stages · AP = work packages inside a stage concept · WO = executor orders.
+- **W6/W11 split (operator rulings 2026-07-29; concept: `workspace/BL-052_W6-A_Concept.md`):** W6 = W6-A (render semantics, APPROVED) + W6-B (own concept cycle: projections, container surface, secrets, artifact roles); W6 closes after B. The neutral rendering instrument and the future script/spec projector are **EC-owned** (`Gepetto/EC/launch/`; organs consume EC instruments, EC never imports an organ). The **W11 generator/Registry-supplier side** (Registry→RenderPlan adapter, typed `cli_flags`, production lifecycle binding) is pulled forward to immediately after W6-A; W11 finalization (portfolio, activation, retirement) stays evidence-bound after W8/W10.
 
 ## 5. Deferred (reopen triggers)
 
