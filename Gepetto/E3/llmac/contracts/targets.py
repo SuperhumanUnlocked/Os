@@ -15,8 +15,9 @@
 # Summary: >
 #   Target Definitions: one shared naming registry for evidence and profile records.
 #   A target says WHAT is being asserted about, its value contract, whether its evidence
-#   binds to a first-class technical_config field or a free profile parameter, and which
-#   surface a free parameter renders onto.
+#   binds to a first-class technical_config field or a free profile parameter, which
+#   surface a free parameter renders onto, and the per-target render metadata a runtime
+#   strategy needs where the family convention alone is not enough.
 # Version: "0.1.0"
 # DocID: "4ced4cec4d4c1b842e8779ddef75ce9f1e114415ec6efcde2889ba02d8773550"
 # Visibility: "Visible"
@@ -70,6 +71,15 @@ RENDER_ENVIRONMENT = "ENVIRONMENT"
 RENDER_GENERATED_ARTIFACT = "GENERATED_ARTIFACT"
 RENDER_TARGETS = (RENDER_ARGV, RENDER_ENVIRONMENT, RENDER_GENERATED_ARTIFACT)
 
+# How an argv boolean reaches the command line. Absent from technical_config renders nothing
+# under every mode — "unset" and "explicitly false" are different claims, not one.
+BOOLEAN_OMIT_IF_FALSE = "OMIT_IF_FALSE"
+BOOLEAN_PAIRED_FLAGS = "PAIRED_FLAGS"
+BOOLEAN_WITH_VALUE = "WITH_VALUE"
+BOOLEAN_RENDERS = (BOOLEAN_OMIT_IF_FALSE, BOOLEAN_PAIRED_FLAGS, BOOLEAN_WITH_VALUE)
+BOOLEAN_RENDER_DEFAULT = BOOLEAN_OMIT_IF_FALSE
+BOOLEAN_VALUE_CONTRACT = "BOOLEAN"
+
 # What shape a claim value for this target may take. Closed: an open shape would let the
 # same target carry a number in one record and prose in the next.
 VALUE_CONTRACTS = ("FRACTION", "POSITIVE_INT", "IDENTIFIER", "IDENTIFIER_SET", "BOOLEAN", "STRUCTURED")
@@ -82,6 +92,8 @@ FREE_PROFILE_DESTINATION = "RUNTIME_PARAMETER"
 
 _KEY_RE = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _ENVIRONMENT_NAME_RE = re.compile(r"\A[A-Z][A-Z0-9_]*\Z")
+# A declared token is copied onto a command line verbatim, so it may only ever be a flag.
+_FLAG_TOKEN_RE = re.compile(r"\A--[a-z0-9][a-z0-9._-]*\Z")
 
 # Spellings that are refused with a pointer rather than a bare "unknown key". Refused, never
 # resolved — an accepted alias would be a second name for one target.
@@ -110,6 +122,9 @@ class TargetDefinition:
     value_contract: str
     render_target: str | None = None
     environment_name: str | None = None
+    flag_token_override: str | None = None
+    boolean_render: str | None = None
+    negative_flag_token: str | None = None
 
     def __post_init__(self) -> None:
         _require(bool(_KEY_RE.fullmatch(self.key)), f"target key must be lowercase <namespace>.<name>, got {self.key!r}")
@@ -172,6 +187,53 @@ class TargetDefinition:
                 self.key.endswith("." + self.native_name),
                 f"target {self.key}: native_name {self.native_name!r} must be the key's own name part",
             )
+        # An override names one argv token, so it is meaningless on any other surface; the
+        # family convention a strategy owns covers every target that does not declare one.
+        if self.flag_token_override is not None:
+            _require(
+                self.render_target == RENDER_ARGV,
+                f"target {self.key}: flag_token_override is legal only on a {RENDER_ARGV} "
+                f"target, got render_target={self.render_target!r}",
+            )
+            _require(
+                bool(_FLAG_TOKEN_RE.fullmatch(self.flag_token_override)),
+                f"target {self.key}: flag_token_override must be a '--' flag token, "
+                f"got {self.flag_token_override!r}",
+            )
+        if self.boolean_render is not None:
+            _require(
+                self.boolean_render in BOOLEAN_RENDERS,
+                f"target {self.key}: boolean_render must be one of {BOOLEAN_RENDERS}, "
+                f"got {self.boolean_render!r}",
+            )
+            _require(
+                self.value_contract == BOOLEAN_VALUE_CONTRACT and self.render_target == RENDER_ARGV,
+                f"target {self.key}: boolean_render is legal only on a "
+                f"{BOOLEAN_VALUE_CONTRACT} {RENDER_ARGV} target, got value_contract="
+                f"{self.value_contract!r} render_target={self.render_target!r}",
+            )
+        # Biconditional: a paired form with no negative token cannot render false, and a
+        # negative token under any other form names a flag nothing would ever emit.
+        _require(
+            (self.negative_flag_token is not None) == (self.boolean_render == BOOLEAN_PAIRED_FLAGS),
+            f"target {self.key}: negative_flag_token is set exactly for boolean_render "
+            f"{BOOLEAN_PAIRED_FLAGS}, got negative_flag_token={self.negative_flag_token!r} "
+            f"boolean_render={self.boolean_render!r}",
+        )
+        if self.negative_flag_token is not None:
+            _require(
+                bool(_FLAG_TOKEN_RE.fullmatch(self.negative_flag_token)),
+                f"target {self.key}: negative_flag_token must be a '--' flag token, "
+                f"got {self.negative_flag_token!r}",
+            )
+
+    @property
+    def effective_boolean_render(self) -> str | None:
+        """The default lives here, not in each strategy: an undeclared argv boolean is
+        OMIT_IF_FALSE, and a target that is not an argv boolean renders no boolean at all."""
+        if self.value_contract != BOOLEAN_VALUE_CONTRACT or self.render_target != RENDER_ARGV:
+            return None
+        return self.boolean_render or BOOLEAN_RENDER_DEFAULT
 
     @property
     def first_class_field(self) -> str | None:
@@ -208,7 +270,9 @@ _DEFINITIONS = (
     TargetDefinition("vllm.use_flashinfer_moe_fp4", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_USE_FLASHINFER_MOE_FP4"),
     TargetDefinition("vllm.flashinfer_allreduce_backend", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "IDENTIFIER", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_FLASHINFER_ALLREDUCE_BACKEND"),
     TargetDefinition("vllm.allow_long_max_model_len", "RUNTIME_PARAMETER", None, None, "RUNTIME_PARAMETER", "BOOLEAN", render_target=RENDER_ENVIRONMENT, environment_name="VLLM_ALLOW_LONG_MAX_MODEL_LEN"),
-    TargetDefinition("trtllm.kv_cache_free_gpu_memory_fraction", "RUNTIME_PARAMETER", "kv_cache_free_gpu_memory_fraction", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV),
+    # trtllm-serve spells the flag without the kv_cache_config prefix the registry key keeps,
+    # so the family convention alone would emit a flag the binary does not accept.
+    TargetDefinition("trtllm.kv_cache_free_gpu_memory_fraction", "RUNTIME_PARAMETER", "kv_cache_free_gpu_memory_fraction", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV, flag_token_override="--free_gpu_memory_fraction"),
     TargetDefinition("trtllm.max_seq_len", "RUNTIME_PARAMETER", "max_seq_len", "context_cap", "FIRST_CLASS_FIELD", "POSITIVE_INT"),
     TargetDefinition("sglang.mem_fraction_static", "RUNTIME_PARAMETER", "mem_fraction_static", None, "RUNTIME_PARAMETER", "FRACTION", render_target=RENDER_ARGV),
     TargetDefinition("sglang.context_length", "RUNTIME_PARAMETER", "context_length", "context_cap", "FIRST_CLASS_FIELD", "POSITIVE_INT"),

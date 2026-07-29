@@ -94,6 +94,7 @@ _DECLARATIONS = (
     ("test_readiness_policy_v1_contract.py", GATE_CONTRACT),
     ("test_resolved_launch_v1_contract.py", GATE_CONTRACT),
     ("test_target_contract.py", GATE_CONTRACT),
+    ("test_target_render_metadata_contract.py", GATE_CONTRACT),
     # -- WORKFLOW: campaign cell, hypothesis, attempt, handoff, harvest workflow -------
     ("test_campaign_cell_content_v1_contract.py", GATE_WORKFLOW),
     ("test_campaign_cell_v1_contract.py", GATE_WORKFLOW),
