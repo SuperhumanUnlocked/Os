@@ -27,7 +27,7 @@ from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
-from Gepetto.E3.llmac.render import assembly
+from Gepetto.E3.llmac.render import assembly, projection_adapter
 from Gepetto.config.loader import load_config
 
 EXIT_OK = 0
@@ -126,6 +126,30 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="EVIDENCE_JSON",
         help="path to a JSON array of Evidence v2 records the Profile decisions cite",
     )
+
+    project = subcommands.add_parser(
+        "project-launch",
+        help="project a rendered payload into a start script and a SCRIPT_READY manifest",
+    )
+    project.add_argument("artifact", help="path to the RenderedLaunchV1 payload JSON")
+    project.add_argument("profile", help="path to the Profile Record v1 JSON")
+    project.add_argument("resolved_launch", help="path to the Resolved Launch Descriptor v1 JSON")
+    project.add_argument(
+        "--evidence-corpus",
+        metavar="EVIDENCE_JSON",
+        help="path to a JSON array of Evidence v2 records the Profile decisions cite",
+    )
+    project.add_argument(
+        "--out-dir",
+        required=True,
+        metavar="DIR",
+        help="write <container_name>.sh and its projection manifest here",
+    )
+    project.add_argument(
+        "--force",
+        action="store_true",
+        help="overwrite an existing script or manifest instead of refusing",
+    )
     return parser
 
 
@@ -179,8 +203,12 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
 
     # Same placement and the same refusal shape: rendering reads named records and reaches
     # no evidence root, no store and no runtime.
-    if args.command in ("generate-launch", "verify-launch"):
-        handler = _generate_launch if args.command == "generate-launch" else _verify_launch
+    if args.command in ("generate-launch", "verify-launch", "project-launch"):
+        handler = {
+            "generate-launch": _generate_launch,
+            "verify-launch": _verify_launch,
+            "project-launch": _project_launch,
+        }[args.command]
         try:
             return handler(args, out)
         except (OSError, ValueError) as exc:
@@ -448,6 +476,64 @@ def _verify_launch(args, out) -> int:
         print(f"FAILED: {verdict}", file=sys.stderr)
         return EXIT_FAILED
     return _result(out, verdict, artifact.get(rd.RENDERED_DIGEST_FIELD, "-"))
+
+
+def _atomic_write(target: Path, payload: bytes, *, force: bool, label: str) -> None:
+    """Temp then rename, and the temp goes away on any failure.
+
+    A half-written start script is worse than none: the operator would have a file the digest
+    does not describe. The refusal on an existing target is deliberate — a projection is cheap
+    to repeat and a silently replaced script is not.
+    """
+    if target.exists() and not force:
+        raise FileExistsError(f"{label} already exists: {target} (pass --force to overwrite)")
+    temporary = target.with_name(target.name + ".tmp")
+    try:
+        temporary.write_bytes(payload)
+        temporary.replace(target)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _project_launch(args, out) -> int:
+    """Three named records in, a start script and a SCRIPT_READY manifest out. Nothing starts."""
+    profile, resolved_launch, records = _render_inputs(args)
+    artifact = _load_json(args.artifact, "rendered launch", dict)
+
+    directory = Path(args.out_dir)
+    if not directory.is_dir():
+        raise NotADirectoryError(f"no such output directory: {directory}")
+
+    # Every validator runs inside the adapter; a refusal here is a typed contract error and
+    # nothing has been written yet when it is raised.
+    script, manifest = projection_adapter.project(artifact, profile, resolved_launch, records)
+
+    # Safe to read only now: the adapter refused a descriptor without it, and the contract
+    # grammar it passed is narrower than any filename this could produce.
+    container_name = resolved_launch["container_name"]
+    script_path = directory / f"{container_name}.sh"
+    manifest_path = directory / f"{container_name}.projection.json"
+    body = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+
+    # The script first, then its manifest: the manifest states the script's digest, so the
+    # order in which a failure leaves the directory is the order that stays explainable.
+    _atomic_write(script_path, script, force=args.force, label="script")
+    try:
+        _atomic_write(manifest_path, body.encode("utf-8"), force=args.force, label="manifest")
+    except OSError:
+        script_path.unlink(missing_ok=True)
+        raise
+
+    print(f"artifact       {args.artifact}", file=out)
+    print(f"script         {script_path}", file=out)
+    print(f"manifest       {manifest_path}", file=out)
+    print(f"projector      {manifest['projector_id']} {manifest['projector_version']}", file=out)
+    print(f"shell_dialect  {manifest['shell_dialect']}", file=out)
+    print(f"device_id      {manifest['device_id']}", file=out)
+    print(f"script_content_digest {manifest['script_content_digest']}", file=out)
+    print(f"projection_status     {manifest['projection_status']}", file=out)
+    return _result(out, manifest["projection_status"], manifest["script_content_digest"])
 
 
 def _prepare(args, driver_factory, root, out) -> int:

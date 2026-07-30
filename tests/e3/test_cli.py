@@ -134,6 +134,7 @@ class TestDispatch:
             "assess-replay",
             "generate-launch",
             "verify-launch",
+            "project-launch",
         }
 
 

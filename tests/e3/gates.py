@@ -80,6 +80,7 @@ _DECLARATIONS = (
     ("test_launch_projection.py", GATE_RUNTIME),
     ("test_launch_render_vllm.py", GATE_RUNTIME),
     ("test_parsers.py", GATE_RUNTIME),
+    ("test_project_launch_cli.py", GATE_RUNTIME),
     # -- CONTRACT: Profile, Resolved Launch, identity, Evidence, immutable schemas -----
     ("test_applicability_contract.py", GATE_CONTRACT),
     ("test_artifact_binding_v1_contract.py", GATE_CONTRACT),

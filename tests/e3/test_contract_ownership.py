@@ -49,11 +49,12 @@ LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 
 DUE_S2_S3 = "S2_S3"
 DUE_COLUMN_OPEN = "FIRST_RUNTIME_COLUMN_OPEN"
-DUE_W6B = "W6B_PROJECTOR"
 # Either stage can be the first to consume a projection: W11 projects it onto a device, W8
 # observes a start through it, and whichever arrives first is the one that owed the consumer.
 DUE_W8_OR_W11 = "W8_OR_W11"
-DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W6B, DUE_W8_OR_W11)
+# W6B_PROJECTOR is gone rather than unused: rendered_launch_v1's consumer arrived with
+# project-launch, and a stage token nothing is due at would read as an obligation still open.
+DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W8_OR_W11)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
@@ -68,14 +69,18 @@ CONSUMER_PENDING = (
     ("hypothesis_v1", DUE_S2_S3),
     ("issue_sweep_v1", DUE_COLUMN_OPEN),
     ("launch_script_projection_v1", DUE_W8_OR_W11),
-    ("rendered_launch_v1", DUE_W6B),
     ("window_handoff_v1", DUE_S2_S3),
 )
 
 # The declared modules whose contract test is CONTRACT-mapped rather than WORKFLOW. The
-# render artifact waits for a consumer like the campaign cluster does, but it is not campaign
-# workflow, so the WORKFLOW completeness rule below excludes exactly these.
-CONTRACT_GATED_PENDING = ("launch_script_projection_v1", "rendered_launch_v1")
+# projection manifest waits for a consumer like the campaign cluster does, but it is not
+# campaign workflow, so the WORKFLOW completeness rule below excludes exactly these.
+CONTRACT_GATED_PENDING = ("launch_script_projection_v1",)
+
+# The contract whose consumer arrived, and the production command that is it. Kept as a
+# positive assertion rather than only as a deletion: removing a pending entry proves that
+# nobody declared an obligation, not that anybody discharged one.
+CLOSED_BY_CONSUMER = (("rendered_launch_v1", "project-launch"),)
 
 # What a probe specification must never reach: the run lifecycle and everything it owns.
 RUN_MACHINERY = (
@@ -468,3 +473,32 @@ class TestTheConsumerPendingSetIsClosed:
             if path.stem in dict(CONSUMER_PENDING):
                 continue
             assert reached_modules(path, tuple(pending)) == [], path.name
+
+    @pytest.mark.parametrize("module,command", CLOSED_BY_CONSUMER)
+    def test_a_closed_module_is_no_longer_declared_pending(self, module, command):
+        assert module not in self._declared()
+        assert module not in CONTRACT_GATED_PENDING
+
+    @pytest.mark.parametrize("module,command", CLOSED_BY_CONSUMER)
+    def test_a_closed_module_is_reached_from_the_production_cli(self, module, command):
+        assert reached_modules(
+            LLMAC_DIR / "cli.py", (f"Gepetto.E3.llmac.contracts.{module}",)
+        ) == [f"Gepetto.E3.llmac.contracts.{module}"]
+
+    @pytest.mark.parametrize("module,command", CLOSED_BY_CONSUMER)
+    def test_the_command_that_closed_it_is_a_production_subcommand(self, module, command):
+        # Reachability alone was already true at W6-A, when generate-launch only produced the
+        # artifact. What closes the fence is a command that takes one as an input.
+        from Gepetto.E3.llmac import cli
+
+        parser = cli.build_parser()
+        subcommands = [
+            name
+            for action in parser._subparsers._group_actions
+            for name in action.choices
+        ]
+        assert command in subcommands
+
+    def test_no_stage_token_is_declared_that_nothing_is_due_at(self):
+        # A stage nothing waits for reads as an obligation still open.
+        assert set(DUE_STAGES) == {due for _module, due in CONSUMER_PENDING}
