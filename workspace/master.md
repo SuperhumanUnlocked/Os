@@ -495,15 +495,15 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 **Test Baseline:** Current E3 collection: **71 mapped files (2026-07-30, S2a AP-D)** — CORE 801 · RUNTIME 517 · CONTRACT 3,695 · WORKFLOW 1,124 · LEGACY 1,152 · STAGE_CLOSE 444; latest executed six-gate run **7,710 passed + 23 skipped**; EC/launch estate 502. Full suite (executor, standard privilege): **11,283 passed + 27 skipped (2026-07-30, S2a AP-D)**. Latest elevated T3: **11,286 passed + 24 skipped (2026-07-30)** — the privilege delta is admin-only cases, not drift. Grouped gates follow §2; executor basetemps are `pytest-scoped` / `pytest-exec`, elevated operator owns `pytest-gepetto`. **Tests green != live system green.**
 
-**Parallel execution (T-OPT, adopted 2026-07-30):** both §3 selections may be run under xdist. Same selections, same counts — `workspace/T-OPT_Report.md` holds the equality proof (serial and parallel measured at one snapshot, identical passed/skipped).
+**Parallel execution (T-OPT, adopted 2026-07-30):** both §3 selections may be run under xdist. Same selections, same counts — `workspace/T-OPT_Report.md` holds the equality proof (serial and parallel measured at one snapshot, identical passed/skipped). *2026-07-30 addendum: `pytest-xdist` is a locked dev dependency (`uv add --dev`); the earlier ephemeral `--with pytest-xdist` form is superseded — plain `--locked` now carries it, version-pinned.*
 
 ```powershell
 # six gates, parallel — path array generated from the single mapping
 $paths = @(& uv run --locked python tests\e3\gates.py --all)
-uv run --with pytest-xdist --locked python -m pytest @paths -q -n auto --basetemp=D:\Temp\pytest-exec
+uv run --locked python -m pytest @paths -q -n auto --basetemp=D:\Temp\pytest-exec
 
 # full suite, parallel
-uv run --with pytest-xdist --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -q -n auto --basetemp=D:\Temp\pytest-exec
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -q -n auto --basetemp=D:\Temp\pytest-exec
 ```
 
 A count mismatch under `-n auto` is a finding, not a retry: fall back to serial, report both counts and the differing test-ids.
