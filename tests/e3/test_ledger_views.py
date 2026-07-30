@@ -262,8 +262,12 @@ class TestViewInventory:
                     "SELECT name FROM sqlite_schema WHERE type = 'view'"
                 )
             }
-        assert set(views.EFFECTIVE_VIEWS) == present
+        # Subset, not equality: later migrations add read views of their own (the catalog
+        # is one), and the claim here is about the authoritative tables having theirs.
+        assert set(views.EFFECTIVE_VIEWS) <= present
         assert len(views.EFFECTIVE_VIEWS) == len(cx.AUTHORITATIVE_TABLES)
+        for table in cx.AUTHORITATIVE_TABLES:
+            assert f"{table}{views.VIEW_SUFFIX}" in present
 
     def test_the_read_api_never_opens_a_writable_connection(self, seeded):
         db, _ = seeded

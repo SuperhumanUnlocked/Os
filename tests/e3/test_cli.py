@@ -138,6 +138,7 @@ class TestDispatch:
             "ingest",
             "ingest-bundles",
             "reconcile",
+            "catalog",
         }
 
 

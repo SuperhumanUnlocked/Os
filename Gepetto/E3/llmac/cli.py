@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import uuid
 from datetime import datetime, timezone
 from fnmatch import fnmatch
 from pathlib import Path
@@ -28,6 +29,8 @@ from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
 from Gepetto.E3.llmac.ledger import bundles as ledger_bundles
+from Gepetto.E3.llmac.ledger import catalog as ledger_catalog
+from Gepetto.E3.llmac.ledger import events as ev_contract
 from Gepetto.E3.llmac.ledger import connection as ledger_connection
 from Gepetto.E3.llmac.ledger import ingest as ledger_ingest
 from Gepetto.E3.llmac.ledger import reconcile as ledger_reconcile
@@ -199,6 +202,47 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument(
         "--gate-root", metavar="DIR", help="override the configured evidence root"
     )
+
+    catalog = subcommands.add_parser(
+        "catalog", help="author, list and resolve catalog entries"
+    )
+    catalog_commands = catalog.add_subparsers(dest="catalog_command", required=True)
+
+    author = catalog_commands.add_parser(
+        "author", help="authorize a catalog entry or result schema"
+    )
+    author.add_argument("spec", help="path to the authoring spec JSON")
+    author.add_argument(
+        "--authority",
+        required=True,
+        metavar="REF",
+        help="I9 chain ref (catalog:<entry>@<version>#<digest>) or OPERATOR_INTERIM",
+    )
+    author.add_argument(
+        "--operation-id",
+        metavar="ID",
+        help="the decision's stable id; generated here when omitted",
+    )
+    author.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+
+    show = catalog_commands.add_parser("show", help="list authored catalog entries")
+    show.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    show.add_argument(
+        "--latest", action="store_true", help="newest version per entry only"
+    )
+
+    resolve = catalog_commands.add_parser(
+        "resolve", help="resolve a catalog binding ref, refusing if it does not check out"
+    )
+    resolve.add_argument("binding_ref", help="catalog:<entry_id>/<version>/<frozen digest>")
+    resolve.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    resolve.add_argument(
+        "--admit",
+        action="append",
+        default=[],
+        metavar="SCHEME",
+        help="authority scheme this context admits; repeatable (default: all admissible)",
+    )
     return parser
 
 
@@ -302,6 +346,79 @@ def _ingest_bundles(args, out) -> int:
     return _result(out, "INGESTED", "-")
 
 
+def _catalog_line(entry, out) -> None:
+    print(
+        f"  {entry.catalog_entry_id}@{entry.entry_version}  {entry.entry_kind:14s} "
+        f"frozen {entry.frozen_digest}  authority {entry.authority_scheme}",
+        file=out,
+    )
+
+
+def _catalog_author(args, out) -> int:
+    spec = ledger_catalog.load_spec(args.spec)
+    # Generated at the top of the stack so a retry reuses it; never inside the ledger.
+    operation_id = args.operation_id or f"catalog-{uuid.uuid7()}"
+    db = _ledger_db(args)
+    applied = ledger_connection.apply_migrations(db)
+    if applied:
+        print(f"migrations     applied {applied}", file=out)
+    result = ledger_catalog.author_entry(
+        db,
+        catalog_entry_id=spec["catalog_entry_id"],
+        entry_version=spec["entry_version"],
+        entry_kind=spec["entry_kind"],
+        body=spec["body"],
+        authority_ref=args.authority,
+        operation_id=operation_id,
+    )
+    entry = result.entry
+    print(f"entry          {entry.catalog_entry_id}@{entry.entry_version}", file=out)
+    print(f"kind           {entry.entry_kind}", file=out)
+    print(f"body_digest    {entry.body_digest}", file=out)
+    print(f"frozen_digest  {entry.frozen_digest}", file=out)
+    print(f"authority      {entry.authority_ref}", file=out)
+    print(f"operation_id   {entry.operation_id}", file=out)
+    print(f"binding_ref    {entry.binding_ref}", file=out)
+    return _result(out, "AUTHORED" if result.authored else "ALREADY_AUTHORED", "-")
+
+
+def _catalog_show(args, out) -> int:
+    with ledger_connection.read_session(_ledger_db(args)) as conn:
+        entries = ledger_catalog.list_entries(conn, latest_only=args.latest)
+    print(f"catalog        {len(entries)} entr{'y' if len(entries) == 1 else 'ies'}", file=out)
+    for entry in entries:
+        _catalog_line(entry, out)
+    return _result(out, "LISTED", "-")
+
+
+def _catalog_resolve(args, out) -> int:
+    admissible = tuple(args.admit) or ledger_catalog.ADMISSIBLE_SCHEMES
+    try:
+        with ledger_connection.read_session(_ledger_db(args)) as conn:
+            entry = ledger_catalog.resolve_binding(
+                conn, args.binding_ref, admissible_schemes=admissible
+            )
+    except ledger_catalog.CatalogError as exc:
+        print(f"REFUSED {exc.code}", file=out)
+        print(f"  {exc}", file=out)
+        _result(out, exc.code, "-")
+        return EXIT_FAILED
+    print(f"resolved       {entry.catalog_entry_id}@{entry.entry_version}", file=out)
+    print(f"kind           {entry.entry_kind}", file=out)
+    print(f"frozen_digest  {entry.frozen_digest}", file=out)
+    print(f"authority      {entry.authority_ref}", file=out)
+    print(f"ledger_seq     {entry.ledger_seq}", file=out)
+    return _result(out, "RESOLVED", "-")
+
+
+def _catalog(args, out) -> int:
+    return {
+        "author": _catalog_author,
+        "show": _catalog_show,
+        "resolve": _catalog_resolve,
+    }[args.catalog_command](args, out)
+
+
 def _reconcile(args, out) -> int:
     """Both roots, each with its own section: they answer different questions."""
     db = _ledger_db(args)
@@ -359,11 +476,12 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return EXIT_FAILED
 
     # The ledger commands reach the harvest root and the ledger, never the gate root.
-    if args.command in ("ingest", "ingest-bundles", "reconcile"):
+    if args.command in ("ingest", "ingest-bundles", "reconcile", "catalog"):
         handler = {
             "ingest": _ingest,
             "ingest-bundles": _ingest_bundles,
             "reconcile": _reconcile,
+            "catalog": _catalog,
         }[args.command]
         try:
             return handler(args, out)
@@ -377,6 +495,8 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
         except (
             ledger_ingest.IngestError,
             ledger_bundles.BundleIngestError,
+            ledger_catalog.CatalogError,
+            ev_contract.EventContractError,
             OSError,
             ValueError,
         ) as exc:

@@ -96,6 +96,7 @@ _DECLARATIONS = (
     ("test_evidence_v2_source_contract.py", GATE_CONTRACT),
     ("test_identity.py", GATE_CONTRACT),
     ("test_launch_script_projection_v1_contract.py", GATE_CONTRACT),
+    ("test_ledger_catalog.py", GATE_CONTRACT),
     ("test_ledger_identity.py", GATE_CONTRACT),
     ("test_ledger_views.py", GATE_CONTRACT),
     ("test_manifest_v2_contract.py", GATE_CONTRACT),
