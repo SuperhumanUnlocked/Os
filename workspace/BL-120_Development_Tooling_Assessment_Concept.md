@@ -1,6 +1,6 @@
 # BL-120 — Development Tooling Assessment & Capability Shortlist — Concept
 
-**Version:** v0.1 · **Date:** 2026-07-30 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
+**Version:** v0.2 · **Date:** 2026-07-30 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
 
 ## Premises (read first)
 - **Purpose first.** This BL reduces a broad tool candidate set to a small, evidenced Gepetto shortlist. It does not design the future EC capability architecture.
@@ -25,7 +25,7 @@
 
 ## 1. Context
 
-Gepetto already uses `uv`, `pytest`, and ad-hoc `cloc`; Ruff adoption is separately tracked by BL-112 and deterministic test-impact selection by BL-118. A consolidated research set now contains overlapping linters, type checkers, architecture tools, test-quality tools, security scanners, metrics tools, profilers, database viewers, and task runners.
+Gepetto already uses `uv`, `pytest`, integrated `pytest-xdist`, and ad-hoc `cloc`; Ruff adoption is separately tracked by BL-112 and deterministic test-impact selection by BL-118. A consolidated research set now contains overlapping linters, type checkers, architecture tools, test-quality tools, security scanners, metrics tools, profilers, database viewers, and task runners.
 
 The immediate need is not a broad tooling platform. The need is to:
 
@@ -39,7 +39,7 @@ The immediate need is not a broad tooling platform. The need is to:
 
 ---
 
-## 2. IST — document-verified ground truth (2026-07-30)
+## 2. IST — document/operator-verified ground truth (2026-07-30)
 
 | # | Current fact | Source / consequence |
 |---|---|---|
@@ -52,14 +52,16 @@ The immediate need is not a broad tooling platform. The need is to:
 | 2.7 | Windows is the primary development/control environment; target execution also includes Linux/ARM64 device paths. | Every pilot records supported and actually tested platforms. |
 | 2.8 | The suite and active BL-052 work are still changing. | AP-1 captures the exact baseline commit, suite count, Python/uv versions, and timings before comparison. |
 | 2.9 | No general EC development-tool provider architecture exists. | Future suitability is scored only; no adapter or capability contracts are built here. |
-| 2.10 | The current tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
+| 2.10 | `pytest-xdist` was already compared, integrated as a dev dependency in the `notOP` group, locked through `uv.lock`, covered by test/config changes, and committed during BL-052 work. The measured suite runs were substantially faster and Claude Code receives an immediate inner-loop benefit. | Final verdict: KEEP-NOW / EXISTING. BL-120 does not repeat the pilot; AP-1 records the exact live version, configuration, commit anchor, commands, and measured timings. |
+| 2.11 | The remaining tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
 
 ### AP-1 live capture required before tool execution
 
 - repository commit and branch;
 - Python and `uv` versions;
 - installed project/dev dependencies;
-- current pytest command and baseline duration;
+- current pytest commands and baseline durations, including the integrated xdist path and serial comparison where still reproducible;
+- exact xdist version, `notOP` declaration, `uv.lock` anchor, configuration/test changes, and integration commit;
 - current Ruff/coverage/tool configuration, if any;
 - existing CI/hook/task-runner files;
 - current `cloc` command and output format used by the operator.
@@ -130,6 +132,7 @@ These are starting hypotheses; pilot evidence may change them.
 |---|---|---|
 | **uv** | EXISTING | keep; no reassessment |
 | **pytest** | EXISTING | test foundation |
+| **pytest-xdist** | KEEP-NOW / EXISTING | already compared, integrated, tested, locked, and committed during BL-052; no repeat pilot |
 | **Ruff** | EXTERNAL-BL | BL-112 remains sole adoption owner |
 | **cloc** | CURRENT-UTILITY | reference in LOC comparison |
 | **BL-118 selector** | EXTERNAL-BL | Gepetto-native test-impact owner |
@@ -138,7 +141,6 @@ These are starting hypotheses; pilot evidence may change them.
 
 | Tool | Intended question | Initial class |
 |---|---|---|
-| **pytest-xdist** | Can real suites run faster, and what isolation defects surface? | PILOT-NOW |
 | **pytest-randomly** | Do tests depend on order, global state, or leaked seeds? | PILOT-NOW |
 | **pytest-timeout** | Can stuck tests be bounded without disrupting valid long tests? | PILOT-NOW |
 | **pytest-cov / coverage.py** | Does coverage/context evidence improve test analysis and future mutation/impact work? | PILOT-NOW |
@@ -244,6 +246,7 @@ These are starting hypotheses; pilot evidence may change them.
 | D10 | Tool findings do not trigger in-branch cleanup by default | prevents the assessment branch becoming an uncontrolled refactor/security sweep |
 | D11 | Final output is a shortlist plus explicit rejects/deferred triggers | future work must not reopen the entire research set |
 | D12 | Appendix A is context, not Target Architecture design | selection should consider future use without prematurely designing EC/E³/Epoptis interfaces |
+| D13 | `pytest-xdist` is a completed KEEP-NOW result, not BL-120 pilot scope | BL-052 already supplied comparative timing evidence, integration, tests, `uv.lock`, and commit; repeating it would waste time |
 
 **Likely accidental reopenings:** D6 (temptation to turn every useful tool into a gate), D10 (temptation to fix all scan findings immediately), D12 (temptation to design the future capability platform inside this assessment).
 
@@ -255,7 +258,7 @@ These are starting hypotheses; pilot evidence may change them.
 |---|---|---|---|
 | **AP-0** | Branch | create `feature/bl-120-tooling-assessment` after the active BL permits | — |
 | **AP-1** | Baseline + pilot protocol | capture §2 live baseline; finalize evidence template and ephemeral run conventions | `docs(tooling): establish BL-120 assessment baseline` |
-| **AP-2** | Pytest productivity/isolation pilots | xdist, randomly, timeout, coverage; record compatibility, timing, isolation findings | `test(tooling): assess pytest support tools` |
+| **AP-2** | Remaining pytest support pilots | randomly, timeout, coverage; use integrated xdist as the proven reference result and do not reassess it | `test(tooling): assess pytest support tools` |
 | **AP-3** | Hygiene/security/docs pilots | Deptry, Gitleaks, OSV-Scanner, Lychee | `chore(tooling): assess hygiene and security tools` |
 | **AP-4** | Metrics pilots | cloc vs SCC; Complexipy; optional bounded Vulture audit | `chore(tooling): assess repository metrics tools` |
 | **AP-5** | Type-checker comparison | Basedpyright vs Pyrefly vs ty; Pyright only if needed as family control | `chore(tooling): compare Python type checkers` |
@@ -324,11 +327,11 @@ The active `master.md` gate policy remains authoritative at execution time.
 
 ## 9. Handoff
 
-- **Status:** v0.1 draft persisted by operator request on 2026-07-30. Triangle review open. No implementation authorized.
-- **Decided for this draft:** funnel, classifications, one-provider rule, low-friction-first sequence, strict separation from future capability architecture.
-- **Frozen facts:** §2 document-derived facts only. AP-1 still must capture live repository/tool baseline.
+- **Status:** v0.2 draft persisted by operator request on 2026-07-30. Triangle review open. No BL-120 implementation authorized.
+- **Decided for this draft:** funnel, classifications, one-provider rule, low-friction-first sequence, strict separation from future capability architecture; pytest-xdist is already KEEP-NOW and outside the remaining pilot work.
+- **Frozen facts:** §2 document/operator-derived facts. AP-1 still captures the exact repository/tool baseline and xdist integration anchors; it does not repeat the xdist comparison.
 - **Open for review:** candidate omissions, AP ordering, KEEP-NOW threshold, whether AP-8 should remain in this BL or be deferred entirely.
-- **Next:** Triangle review of v0.1; fold corrections in place; operator approval; sequence after active BL-052 constraints permit.
+- **Next:** Triangle review of v0.2; fold corrections in place; operator approval; sequence after active BL-052 constraints permit.
 - **Baseline:** captured at AP-1, not guessed here.
 - **Reference files:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/BL-118_Impact_Gate_Concept.md`; BL-112 detail card.
 
