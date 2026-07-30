@@ -1,0 +1,586 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Ledger Event Contract"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "E3"
+# Component: "Gepetto.E3.LLMAC.Ledger"
+# FilePath: "Gepetto/E3/llmac/ledger/events.py"
+# Layer: "Domain"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-30"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The event contract: seven classes, the two-digest identity, the operation-id and
+#   authority matrices, the reserved projection blocks, and the ingest dispositions.
+#   Pure validation and hashing, no I/O and no SQL.
+# Version: "0.1.0"
+# DocID: "e3-llmac-ledger-events-001"
+# Visibility: "Visible"
+# Calls: ["E3.Llmac.Identity", "E3.Llmac.Manifest"]
+# DependsOn: []
+# ---
+
+"""Identity is what makes this a ledger rather than a log, so it is computed in exactly one
+place and from exactly one field list. Two digests, strictly separated: `payload_digest` over
+the canonical payload, `event_digest` over the semantic envelope. Recording metadata --
+`recorded_at`, `ledger_seq` -- is never an input to either, which is why re-ingesting the same
+fact reproduces the same identity instead of minting a second event.
+
+Canonicalization is not re-implemented here. `identity.canonical_bytes` is the one pinned
+function in E3 and stays it; this module adds the omit-absent rule on top: a payload carrying
+an explicit null is refused rather than serialized, because `{"a": null}` and `{}` must not be
+two spellings of the same fact.
+
+`operation_id` is always caller-supplied. Nothing in this package generates one -- a retry that
+minted a fresh id would turn one decision into two events.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from Gepetto.E3.llmac.identity import CanonicalizationError, canonical_bytes
+from Gepetto.E3.llmac.manifest import RUN_STATES
+
+EVENT_SCHEMA_VERSION = 1
+
+CLASS_SPECIFICATION_AUTHORIZED = "SPECIFICATION_AUTHORIZED"
+CLASS_SOURCE_FACT_INGESTED = "SOURCE_FACT_INGESTED"
+CLASS_RUN_RECORDED = "RUN_RECORDED"
+CLASS_EXTRACTION_CORRECTED = "EXTRACTION_CORRECTED"
+CLASS_INTERPRETATION_ADDED = "INTERPRETATION_ADDED"
+CLASS_RECLASSIFICATION_AUTHORIZED = "RECLASSIFICATION_AUTHORIZED"
+CLASS_RETENTION_RECORDED = "RETENTION_RECORDED"
+
+EVENT_CLASSES = (
+    CLASS_SPECIFICATION_AUTHORIZED,
+    CLASS_SOURCE_FACT_INGESTED,
+    CLASS_RUN_RECORDED,
+    CLASS_EXTRACTION_CORRECTED,
+    CLASS_INTERPRETATION_ADDED,
+    CLASS_RECLASSIFICATION_AUTHORIZED,
+    CLASS_RETENTION_RECORDED,
+)
+
+# Content-identified classes: the payload's own digests are the identity, so an
+# operation_id would make two ingests of one fact two events.
+OPERATION_ID_FORBIDDEN = frozenset({CLASS_SOURCE_FACT_INGESTED, CLASS_RUN_RECORDED})
+# Decision classes: two content-equal decisions are two decisions, and only a
+# caller-supplied id can say so without reaching for the clock.
+OPERATION_ID_MANDATORY = frozenset(EVENT_CLASSES) - OPERATION_ID_FORBIDDEN
+
+DIGEST_LENGTH = 64
+
+# The envelope field list. The digest is defined by this tuple and nothing else;
+# recorded_at and ledger_seq are absent by construction, not by omission.
+EVENT_ENVELOPE_FIELDS = (
+    "event_class",
+    "event_schema_version",
+    "authority_ref",
+    "supersedes_event_ref",
+    "operation_id",
+    "payload_digest",
+)
+
+# ==========================================================================
+# Authority
+# ==========================================================================
+
+AUTHORITY_OPERATOR_INTERIM = "OPERATOR_INTERIM"
+
+SCHEME_CATALOG = "catalog"
+SCHEME_IMPORTER = "importer"
+SCHEME_RUN_SPEC = "run-spec"
+SCHEME_OPERATOR = "operator"
+SCHEME_TRIANGLE = "triangle"
+SCHEME_MK = "mk"
+
+AUTHORITY_SCHEMES = (
+    SCHEME_CATALOG,
+    SCHEME_IMPORTER,
+    SCHEME_RUN_SPEC,
+    SCHEME_OPERATOR,
+    SCHEME_TRIANGLE,
+    SCHEME_MK,
+)
+
+_HEX64 = r"[0-9a-f]{64}"
+_LABEL = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_TOKEN = r"[A-Za-z0-9][A-Za-z0-9._:/-]*"
+
+_AUTHORITY_BODY = {
+    # An I9 chain ref names the entry, its version, and the digest that froze it.
+    SCHEME_CATALOG: re.compile(rf"\A{_LABEL}@{_LABEL}#{_HEX64}\Z"),
+    SCHEME_IMPORTER: re.compile(rf"\A{_LABEL}@{_LABEL}\Z"),
+    SCHEME_RUN_SPEC: re.compile(rf"\A{_HEX64}\Z"),
+    SCHEME_OPERATOR: re.compile(rf"\A{_TOKEN}\Z"),
+    SCHEME_TRIANGLE: re.compile(rf"\A{_TOKEN}\Z"),
+    SCHEME_MK: re.compile(rf"\A{_TOKEN}\Z"),
+}
+
+# Which authority may authorize which class. The two correction classes are not
+# named in the concept's five-row matrix; they accept the human-decision schemes
+# plus, for a re-extraction, the versioned importer that produced it.
+AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
+    CLASS_SPECIFICATION_AUTHORIZED: (SCHEME_CATALOG,),
+    CLASS_SOURCE_FACT_INGESTED: (SCHEME_IMPORTER,),
+    CLASS_RUN_RECORDED: (SCHEME_RUN_SPEC,),
+    CLASS_EXTRACTION_CORRECTED: (SCHEME_IMPORTER, SCHEME_OPERATOR, SCHEME_TRIANGLE),
+    CLASS_INTERPRETATION_ADDED: (SCHEME_OPERATOR, SCHEME_TRIANGLE, SCHEME_MK),
+    CLASS_RECLASSIFICATION_AUTHORIZED: (SCHEME_TRIANGLE, SCHEME_OPERATOR, SCHEME_MK),
+    CLASS_RETENTION_RECORDED: (SCHEME_OPERATOR,),
+}
+
+# The interim sentinel exists for the descriptor chain, where the operator is the
+# authority until a catalog entry owns the specification.
+SENTINEL_AUTHORIZED_CLASSES = frozenset({CLASS_SPECIFICATION_AUTHORIZED})
+
+# ==========================================================================
+# Reserved projection blocks
+# ==========================================================================
+
+BLOCK_SUBJECT = "subject"
+BLOCK_SUBJECT_SNAPSHOT = "subject_snapshot"
+BLOCK_CAMPAIGN = "campaign"
+BLOCK_RUN = "run"
+BLOCK_OBSERVATIONS = "observations"
+BLOCK_SOURCE_ARTIFACTS = "source_artifacts"
+BLOCK_DEVICE = "device"
+BLOCK_OVERLAY = "overlay"
+
+PROJECTION_BLOCKS = (
+    BLOCK_SUBJECT,
+    BLOCK_SUBJECT_SNAPSHOT,
+    BLOCK_CAMPAIGN,
+    BLOCK_RUN,
+    BLOCK_OBSERVATIONS,
+    BLOCK_SOURCE_ARTIFACTS,
+    BLOCK_DEVICE,
+    BLOCK_OVERLAY,
+)
+
+# Blocks that carry many rows; the rest carry exactly one.
+LIST_BLOCKS = frozenset({BLOCK_OBSERVATIONS, BLOCK_SOURCE_ARTIFACTS})
+
+PERMITTED_BLOCKS: dict[str, tuple[str, ...]] = {
+    CLASS_SPECIFICATION_AUTHORIZED: (BLOCK_SUBJECT, BLOCK_CAMPAIGN, BLOCK_DEVICE),
+    CLASS_SOURCE_FACT_INGESTED: (BLOCK_SOURCE_ARTIFACTS,),
+    CLASS_RUN_RECORDED: (
+        BLOCK_RUN,
+        BLOCK_SUBJECT,
+        BLOCK_SUBJECT_SNAPSHOT,
+        BLOCK_CAMPAIGN,
+        BLOCK_OBSERVATIONS,
+        BLOCK_DEVICE,
+    ),
+    CLASS_EXTRACTION_CORRECTED: (BLOCK_OBSERVATIONS,),
+    CLASS_INTERPRETATION_ADDED: (BLOCK_OVERLAY,),
+    CLASS_RECLASSIFICATION_AUTHORIZED: (BLOCK_OVERLAY,),
+    CLASS_RETENTION_RECORDED: (BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
+}
+
+REQUIRED_BLOCKS: dict[str, tuple[str, ...]] = {
+    CLASS_SOURCE_FACT_INGESTED: (BLOCK_SOURCE_ARTIFACTS,),
+    CLASS_RUN_RECORDED: (BLOCK_RUN,),
+    CLASS_EXTRACTION_CORRECTED: (BLOCK_OBSERVATIONS,),
+    CLASS_INTERPRETATION_ADDED: (BLOCK_OVERLAY,),
+    CLASS_RECLASSIFICATION_AUTHORIZED: (BLOCK_OVERLAY,),
+}
+
+# ==========================================================================
+# Dispositions
+# ==========================================================================
+
+PROVENANCE_SEALED = "SEALED"
+PROVENANCE_UNMANIFESTED = "UNMANIFESTED"
+PROVENANCE_RAW_REGISTERED = "RAW_REGISTERED"
+PROVENANCE_STATUSES = (
+    PROVENANCE_SEALED,
+    PROVENANCE_UNMANIFESTED,
+    PROVENANCE_RAW_REGISTERED,
+)
+
+DISPOSITION_FACT_ACCEPTED = "FACT_ACCEPTED"
+DISPOSITION_REGISTER_ONLY = "REGISTER_ONLY"
+INGEST_DISPOSITIONS = (DISPOSITION_FACT_ACCEPTED, DISPOSITION_REGISTER_ONLY)
+
+ARTIFACT_KINDS = (
+    "RECORD",
+    "MANIFEST",
+    "SIDECAR",
+    "INVENTORY_MANIFEST",
+    "RAW_TREE",
+    "RAW_FILE",
+    "EVIDENCE_BUNDLE",
+    "OVERLAY_RECORD",
+)
+
+OVERLAY_RECLASSIFICATION = "RECLASSIFICATION"
+OVERLAY_IDENTITY_MIGRATION = "IDENTITY_MIGRATION"
+OVERLAY_RETENTION = "RETENTION"
+OVERLAY_KINDS = (
+    OVERLAY_RECLASSIFICATION,
+    OVERLAY_IDENTITY_MIGRATION,
+    OVERLAY_RETENTION,
+)
+
+OVERLAY_TARGET_KINDS = ("RUN", "SUBJECT", "CAMPAIGN", "ARTIFACT")
+
+# Which overlay an event class may carry. An identity migration is an additional
+# reading of the same historical identity, which is why it rides
+# INTERPRETATION_ADDED and does not supersede what it reinterprets.
+OVERLAY_KINDS_BY_CLASS: dict[str, tuple[str, ...]] = {
+    CLASS_RECLASSIFICATION_AUTHORIZED: (OVERLAY_RECLASSIFICATION,),
+    CLASS_INTERPRETATION_ADDED: (OVERLAY_IDENTITY_MIGRATION,),
+    CLASS_RETENTION_RECORDED: (OVERLAY_RETENTION,),
+}
+
+VALUE_KIND_TEXT = "TEXT"
+VALUE_KIND_INTEGER = "INTEGER"
+VALUE_KIND_REAL = "REAL"
+VALUE_KIND_BOOLEAN = "BOOLEAN"
+VALUE_KIND_JSON = "JSON"
+VALUE_KINDS = (
+    VALUE_KIND_TEXT,
+    VALUE_KIND_INTEGER,
+    VALUE_KIND_REAL,
+    VALUE_KIND_BOOLEAN,
+    VALUE_KIND_JSON,
+)
+NUMERIC_VALUE_KINDS = frozenset(
+    {VALUE_KIND_INTEGER, VALUE_KIND_REAL, VALUE_KIND_BOOLEAN}
+)
+
+# The run-state vocabulary has an owner already; this module reads it rather than
+# restating it, so a new state never needs a ledger migration.
+RUN_STATE_VOCABULARY = RUN_STATES
+
+_HEX_DIGEST_RE = re.compile(rf"\A{_HEX64}\Z")
+_OPERATION_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
+
+
+class EventContractError(ValueError):
+    """An event violates the ledger's event contract."""
+
+
+# ==========================================================================
+# Canonicalization
+# ==========================================================================
+
+
+def reject_nulls(value: object, path: str = "$") -> None:
+    """Omit-absent: an absent field is absent, never a null placeholder."""
+    if value is None:
+        raise EventContractError(
+            f"{path} is null; an absent field is omitted, never serialized as null"
+        )
+    if isinstance(value, dict):
+        for key, item in value.items():
+            reject_nulls(item, f"{path}.{key}")
+        return
+    if isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            reject_nulls(item, f"{path}[{index}]")
+
+
+def canonical_payload_bytes(payload: object) -> bytes:
+    """The one canonical form: `identity.canonical_bytes` plus the omit-absent rule."""
+    if not isinstance(payload, dict):
+        raise EventContractError(
+            f"payload must be a mapping, got {type(payload).__name__}"
+        )
+    reject_nulls(payload, "payload")
+    try:
+        return canonical_bytes(payload)
+    except CanonicalizationError as exc:
+        raise EventContractError(f"payload is not canonicalizable: {exc}") from exc
+
+
+def compute_payload_digest(payload: object) -> str:
+    return hashlib.sha256(canonical_payload_bytes(payload)).hexdigest()
+
+
+def compute_event_digest(
+    *,
+    event_class: str,
+    event_schema_version: int,
+    authority_ref: str,
+    payload_digest: str,
+    supersedes_event_ref: str | None = None,
+    operation_id: str | None = None,
+) -> str:
+    """The semantic envelope digest. Absent optional fields are omitted, not nulled."""
+    envelope: dict[str, Any] = {
+        "event_class": event_class,
+        "event_schema_version": event_schema_version,
+        "authority_ref": authority_ref,
+        "payload_digest": payload_digest,
+    }
+    if supersedes_event_ref is not None:
+        envelope["supersedes_event_ref"] = supersedes_event_ref
+    if operation_id is not None:
+        envelope["operation_id"] = operation_id
+    return hashlib.sha256(canonical_bytes(envelope)).hexdigest()
+
+
+# ==========================================================================
+# Field validation
+# ==========================================================================
+
+
+def validate_event_class(value: object) -> str:
+    if value not in EVENT_CLASSES:
+        raise EventContractError(
+            f"unknown event_class {value!r}; the ledger knows {EVENT_CLASSES}"
+        )
+    return str(value)
+
+
+def validate_event_schema_version(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise EventContractError(
+            f"event_schema_version must be an int >= 1, got {value!r}"
+        )
+    return value
+
+
+def validate_digest_ref(value: object, *, label: str) -> str:
+    if not isinstance(value, str) or not _HEX_DIGEST_RE.fullmatch(value):
+        raise EventContractError(
+            f"{label} must be {DIGEST_LENGTH} lowercase hex chars, got {value!r}"
+        )
+    return value
+
+
+def normalize_authority_ref(value: object) -> str:
+    """Fold surrounding whitespace and the scheme's case; everything else is validated
+    to a single accepted spelling rather than transformed into one."""
+    if not isinstance(value, str):
+        raise EventContractError(
+            f"authority_ref must be str, got {type(value).__name__}"
+        )
+    raw = value.strip()
+    if not raw:
+        raise EventContractError("authority_ref must not be empty")
+    if raw.upper() == AUTHORITY_OPERATOR_INTERIM:
+        return AUTHORITY_OPERATOR_INTERIM
+    scheme, separator, body = raw.partition(":")
+    if not separator:
+        raise EventContractError(
+            f"authority_ref must be '<scheme>:<ref>' or {AUTHORITY_OPERATOR_INTERIM}, "
+            f"got {value!r}"
+        )
+    scheme = scheme.lower()
+    if scheme not in _AUTHORITY_BODY:
+        raise EventContractError(
+            f"unknown authority scheme {scheme!r}; known schemes are {AUTHORITY_SCHEMES}"
+        )
+    if not _AUTHORITY_BODY[scheme].fullmatch(body):
+        raise EventContractError(
+            f"malformed {scheme} authority_ref body {body!r}"
+        )
+    return f"{scheme}:{body}"
+
+
+def authority_scheme(normalized: str) -> str:
+    """The scheme of an already-normalized ref; the sentinel is its own scheme."""
+    if normalized == AUTHORITY_OPERATOR_INTERIM:
+        return AUTHORITY_OPERATOR_INTERIM
+    return normalized.partition(":")[0]
+
+
+def validate_authority_ref(event_class: str, value: object) -> str:
+    """Normalize, then check the class may be authorized by that authority."""
+    normalized = normalize_authority_ref(value)
+    scheme = authority_scheme(normalized)
+    if scheme == AUTHORITY_OPERATOR_INTERIM:
+        if event_class not in SENTINEL_AUTHORIZED_CLASSES:
+            raise EventContractError(
+                f"{event_class} may not be authorized by {AUTHORITY_OPERATOR_INTERIM}; "
+                f"allowed schemes: {AUTHORITY_MATRIX[event_class]}"
+            )
+        return normalized
+    allowed = AUTHORITY_MATRIX[event_class]
+    if scheme not in allowed:
+        raise EventContractError(
+            f"{event_class} may not be authorized by a {scheme!r} ref; "
+            f"allowed schemes: {allowed}"
+        )
+    return normalized
+
+
+def validate_operation_id(event_class: str, value: object) -> str | None:
+    """The identity matrix: forbidden for content-identified classes, mandatory for
+    decision classes, and never generated here."""
+    if event_class in OPERATION_ID_FORBIDDEN:
+        if value is not None:
+            raise EventContractError(
+                f"{event_class} must not carry an operation_id: its identity is the "
+                f"payload's own digests, so a re-ingest has to reproduce it"
+            )
+        return None
+    if value is None:
+        raise EventContractError(
+            f"{event_class} requires a caller-supplied operation_id: two content-equal "
+            f"decisions are two decisions"
+        )
+    if not isinstance(value, str) or not _OPERATION_ID_RE.fullmatch(value):
+        raise EventContractError(f"malformed operation_id {value!r}")
+    return value
+
+
+def validate_payload(event_class: str, payload: object) -> dict:
+    """Reserved block keys must be permitted for the class and required ones present.
+    Every other key is class payload this module deliberately does not police."""
+    if not isinstance(payload, dict):
+        raise EventContractError(
+            f"payload must be a mapping, got {type(payload).__name__}"
+        )
+    reject_nulls(payload, "payload")
+
+    permitted = PERMITTED_BLOCKS[event_class]
+    present = [name for name in PROJECTION_BLOCKS if name in payload]
+    forbidden = [name for name in present if name not in permitted]
+    if forbidden:
+        raise EventContractError(
+            f"{event_class} may not carry projection block(s) {', '.join(forbidden)}; "
+            f"permitted: {permitted or '(none)'}"
+        )
+    missing = [name for name in REQUIRED_BLOCKS.get(event_class, ()) if name not in payload]
+    if missing:
+        raise EventContractError(
+            f"{event_class} requires projection block(s) {', '.join(missing)}"
+        )
+
+    for name in present:
+        block = payload[name]
+        if name in LIST_BLOCKS:
+            if not isinstance(block, list) or not block:
+                raise EventContractError(
+                    f"payload.{name} must be a non-empty list of mappings"
+                )
+            for index, entry in enumerate(block):
+                if not isinstance(entry, dict):
+                    raise EventContractError(
+                        f"payload.{name}[{index}] must be a mapping, "
+                        f"got {type(entry).__name__}"
+                    )
+        elif not isinstance(block, dict) or not block:
+            raise EventContractError(f"payload.{name} must be a non-empty mapping")
+    return payload
+
+
+# ==========================================================================
+# The event
+# ==========================================================================
+
+
+@dataclass(frozen=True)
+class LedgerEvent:
+    """A validated, identity-bearing event. Carries no recording metadata: `recorded_at`
+    and `ledger_seq` are assigned at append and are not part of what this object is."""
+
+    event_class: str
+    event_schema_version: int
+    authority_ref: str
+    payload: dict
+    payload_digest: str
+    event_digest: str
+    supersedes_event_ref: str | None = None
+    operation_id: str | None = None
+
+    @property
+    def canonical_payload(self) -> bytes:
+        return canonical_payload_bytes(self.payload)
+
+    def blocks(self) -> dict[str, Any]:
+        """The reserved projection blocks this event carries, in declaration order."""
+        return {name: self.payload[name] for name in PROJECTION_BLOCKS if name in self.payload}
+
+
+def build_event(
+    *,
+    event_class: str,
+    authority_ref: object,
+    payload: object,
+    event_schema_version: int = EVENT_SCHEMA_VERSION,
+    supersedes_event_ref: object | None = None,
+    operation_id: object | None = None,
+) -> LedgerEvent:
+    """Validate every field, then derive both digests. The only way to make an event."""
+    event_class = validate_event_class(event_class)
+    version = validate_event_schema_version(event_schema_version)
+    authority = validate_authority_ref(event_class, authority_ref)
+    operation = validate_operation_id(event_class, operation_id)
+    supersedes = (
+        None
+        if supersedes_event_ref is None
+        else validate_digest_ref(supersedes_event_ref, label="supersedes_event_ref")
+    )
+    body = validate_payload(event_class, payload)
+
+    payload_digest = compute_payload_digest(body)
+    event_digest = compute_event_digest(
+        event_class=event_class,
+        event_schema_version=version,
+        authority_ref=authority,
+        payload_digest=payload_digest,
+        supersedes_event_ref=supersedes,
+        operation_id=operation,
+    )
+    return LedgerEvent(
+        event_class=event_class,
+        event_schema_version=version,
+        authority_ref=authority,
+        payload=body,
+        payload_digest=payload_digest,
+        event_digest=event_digest,
+        supersedes_event_ref=supersedes,
+        operation_id=operation,
+    )
+
+
+@dataclass(frozen=True)
+class StoredEvent:
+    """An event as the ledger holds it, recording metadata included."""
+
+    ledger_seq: int
+    event_digest: str
+    payload_digest: str
+    event_class: str
+    event_schema_version: int
+    authority_ref: str
+    supersedes_event_ref: str | None
+    operation_id: str | None
+    payload: dict
+    recorded_at: str
+
+
+def verify_stored_identity(stored: StoredEvent) -> None:
+    """Recompute both digests from the stored fields. A stored row whose identity does not
+    reproduce is corruption, not a stale reading."""
+    payload_digest = compute_payload_digest(stored.payload)
+    if payload_digest != stored.payload_digest:
+        raise EventContractError(
+            f"ledger_seq {stored.ledger_seq}: payload_digest {stored.payload_digest} "
+            f"does not reproduce from the stored payload (got {payload_digest})"
+        )
+    event_digest = compute_event_digest(
+        event_class=stored.event_class,
+        event_schema_version=stored.event_schema_version,
+        authority_ref=stored.authority_ref,
+        payload_digest=payload_digest,
+        supersedes_event_ref=stored.supersedes_event_ref,
+        operation_id=stored.operation_id,
+    )
+    if event_digest != stored.event_digest:
+        raise EventContractError(
+            f"ledger_seq {stored.ledger_seq}: event_digest {stored.event_digest} "
+            f"does not reproduce from the stored envelope (got {event_digest})"
+        )

@@ -69,6 +69,10 @@ _DECLARATIONS = (
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),
     ("test_fc_probe.py", GATE_CORE),
+    # The ledger machinery: enforcement and the projector are mechanism, so they gate with
+    # the other neutral machinery; the identity and view contracts gate with the contracts.
+    ("test_ledger_enforcement.py", GATE_CORE),
+    ("test_ledger_projector.py", GATE_CORE),
     ("test_manifest.py", GATE_CORE),
     ("test_probe_specs.py", GATE_CORE),
     ("test_validity.py", GATE_CORE),
@@ -89,6 +93,8 @@ _DECLARATIONS = (
     ("test_evidence_v2_source_contract.py", GATE_CONTRACT),
     ("test_identity.py", GATE_CONTRACT),
     ("test_launch_script_projection_v1_contract.py", GATE_CONTRACT),
+    ("test_ledger_identity.py", GATE_CONTRACT),
+    ("test_ledger_views.py", GATE_CONTRACT),
     ("test_manifest_v2_contract.py", GATE_CONTRACT),
     ("test_mechanism_catalog_contract.py", GATE_CONTRACT),
     ("test_nemotron_recipe_input_inventory.py", GATE_CONTRACT),
