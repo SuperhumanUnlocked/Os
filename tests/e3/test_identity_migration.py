@@ -288,53 +288,9 @@ class TestToleranceToAMissingOrCorruptRecord:
         assert any("unreadable" in w for w in imap.warnings)
 
 
-class TestTheStatusOverlayIsAdditive:
-    def render(self, root, monkeypatch):
-        from io import StringIO
+# TestTheStatusOverlayIsAdditive retired at the read cutover: it rendered the identity
+# overlay through the file-based `llmac status`, a surface that no longer exists. The
+# overlay resolution itself is still covered above; its ledger-side rendering is
+# test_ledger_cutover.py::TestReadCutover::test_status_annotates_a_migrated_identity.
 
-        from Gepetto.E3.llmac.cli import main
 
-        monkeypatch.setenv(store.EVIDENCE_ROOT_ENV_KEY, str(root))
-        out = StringIO()
-        main(["status"], stdout=out)
-        return out.getvalue()
-
-    def test_a_superseded_bundle_is_annotated_and_names_the_new_id(self, root, monkeypatch):
-        completed_bundle(root, OLD_A, CAMPAIGN, RUN)
-        im.write_identity_migration(root, record())
-        text = self.render(root, monkeypatch)
-        assert RUN in text
-        assert "SUPERSEDED -> " + NEW_A[:12] in text
-
-    def test_an_unmapped_old_id_is_legacy_not_guessed(self, root, monkeypatch):
-        unknown = "77" * 32
-        completed_bundle(root, unknown, CAMPAIGN, run_event_id())
-        im.write_identity_migration(root, record())
-        text = self.render(root, monkeypatch)
-        assert im.IDENTITY_LEGACY_UNMAPPED in text
-        # Its successor is never invented.
-        assert "SUPERSEDED -> " not in text.split(unknown[:16])[-1].splitlines()[0]
-
-    def test_the_scan_is_unbroken_when_the_record_is_absent(self, root, monkeypatch):
-        completed_bundle(root, OLD_A, CAMPAIGN, RUN)
-        text = self.render(root, monkeypatch)
-        # Bundle still listed, and with no record present no identity column is added.
-        assert RUN in text
-        assert "IDENTITY" not in text
-
-    def test_the_scan_is_unbroken_when_the_record_is_corrupt(self, root, monkeypatch):
-        completed_bundle(root, OLD_A, CAMPAIGN, RUN)
-        (root / IDENTITY_MIGRATION_DIR / f"{MIGRATION_ID}.json").write_text(
-            "{ broken", encoding="utf-8"
-        )
-        text = self.render(root, monkeypatch)
-        assert RUN in text
-
-    def test_the_bundle_is_never_re_keyed_by_the_overlay(self, root, monkeypatch):
-        bundle = completed_bundle(root, OLD_A, CAMPAIGN, RUN)
-        im.write_identity_migration(root, record())
-        self.render(root, monkeypatch)
-        # The overlay reads; the bundle stays exactly where the scan found it.
-        assert bundle.is_dir()
-        assert OLD_A in str(bundle)
-        assert not (root / store.STATE_COMPLETED / NEW_A).exists()

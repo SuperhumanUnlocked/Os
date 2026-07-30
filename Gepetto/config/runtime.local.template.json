@@ -1,11 +1,23 @@
 {
   "_comment": "Local overrides for runtime.json. Copy to runtime.local.json and adjust values. Only include keys you want to override.",
   "services": {
-    "access": { "port": 8100 },
-    "router": { "port": 8000 },
-    "caddy":  { "port": 8080 }
+    "access": {
+      "port": 8100
+    },
+    "router": {
+      "port": 8000
+    },
+    "caddy": {
+      "port": 8080
+    }
   },
   "spark": {
     "endpoint": "http://127.0.0.1:8000"
+  },
+  "paths": {
+    "_comment_llmac_evidence_root": "Absolute path to the LLMAC evidence root (gate bundles + overlays). No default exists.",
+    "llmac_evidence_root": "D:\\Lab.evidence\\llmac-evidence",
+    "_comment_llmac_harvest_root": "Absolute path to the LLMAC harvest transport area (W5 waves + raw captures).",
+    "llmac_harvest_root": "D:\\Lab.evidence\\harvest"
   }
 }

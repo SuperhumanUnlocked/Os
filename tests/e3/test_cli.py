@@ -115,10 +115,19 @@ class TestDispatch:
         )
         assert driver.calls[0][2] == "thermal"
 
-    def test_status_dispatches(self, tmp_path, monkeypatch):
-        code, _, driver = run(["status"], monkeypatch=monkeypatch, tmp_path=tmp_path)
-        assert code == cli.EXIT_OK
-        assert driver.calls[0] == ("status",)
+    def test_status_no_longer_routes_through_the_driver(self, tmp_path, monkeypatch):
+        """After the read cutover `status` answers from the ledger, so the lifecycle
+        driver is not consulted at all. Its ledger-side behaviour lives in
+        test_ledger_cutover.py::TestReadCutover."""
+        driver = FakeDriver()
+        out = io.StringIO()
+        code = cli.main(
+            ["status", "--db", str(tmp_path / "absent.db")],
+            driver_factory=lambda *a, **k: driver,
+            stdout=out,
+        )
+        assert code == cli.EXIT_CONFIG
+        assert driver.calls == []
 
     def test_every_command_is_registered(self):
         parser = cli.build_parser()
@@ -145,6 +154,7 @@ class TestDispatch:
             "ledger-status",
             "verify",
             "restore",
+            "evidence-root-cutover",
         }
 
 
@@ -235,28 +245,9 @@ class TestExitCodes:
         assert excinfo.value.code == cli.EXIT_USAGE
 
 
-class TestStatusRendering:
-    def test_empty_store_reports_no_runs(self, tmp_path, monkeypatch):
-        _, output, _ = run(["status"], driver=FakeDriver(rows=()), monkeypatch=monkeypatch, tmp_path=tmp_path)
-        assert "no runs found" in output
-        assert output.strip().splitlines()[-1] == "RESULT EMPTY -"
-
-    @pytest.mark.parametrize(
-        "classification,state_dir",
-        [("WORKING", "working"), ("COMPLETED", "completed"), ("ABORTED", "aborted"), ("CORRUPT", "working")],
-    )
-    def test_each_scan_state_renders(self, tmp_path, monkeypatch, classification, state_dir):
-        driver = FakeDriver(rows=(Row(classification, state_dir),))
-        _, output, _ = run(["status"], driver=driver, monkeypatch=monkeypatch, tmp_path=tmp_path)
-        row = next(line for line in output.splitlines() if RUN_EVENT_ID in line)
-        # STATE is the scan classification; the redundant state_dir column was dropped.
-        assert classification in row
-        assert row.count(classification) == 1
-
-    def test_header_row_is_present(self, tmp_path, monkeypatch):
-        driver = FakeDriver(rows=(Row(),))
-        _, output, _ = run(["status"], driver=driver, monkeypatch=monkeypatch, tmp_path=tmp_path)
-        assert "RUN_EVENT_ID" in output and "STATE" in output and "VERDICT" in output
+# TestStatusRendering retired at the read cutover: `status` no longer renders scan
+# classifications from the file store. The ledger-backed rendering (states, verdicts,
+# identity, empty store) is covered by test_ledger_cutover.py::TestReadCutover.
 
 
 class TestRealEndToEnd:
@@ -317,20 +308,10 @@ class TestRealEndToEnd:
         assert code == 0
         assert f"RESULT COMPLETED {run_event_id}" in output
 
-        code, output = self.invoke(["status"], root, monkeypatch)
-        assert code == 0
-        assert run_event_id in output
-        assert "COMPLETED" in output
-
-    def test_status_shows_classification_and_verdict_without_duplication(self, tmp_path, monkeypatch):
-        root = ensure_layout(tmp_path / "evidence")
-        snap, device = self.setup_files(tmp_path)
-        _, output = self.invoke(["prepare-prp", str(snap)], root, monkeypatch)
-        run_event_id = output.strip().splitlines()[-1].split()[-1]
-        _, output = self.invoke(["status"], root, monkeypatch)
-        row = next(line for line in output.splitlines() if run_event_id in line)
-        assert "WORKING" in row
-        assert row.count("WORKING") == 1
+        # The lifecycle write path is what this test exists for. Listing the result is no
+        # longer part of it: `status` reads the ledger, and a bundle reaches the ledger by
+        # ingestion, not by being written to the file store.
+        assert (root / "completed").is_dir()
 
     def test_abort_path_end_to_end(self, tmp_path, monkeypatch):
         root = ensure_layout(tmp_path / "evidence")

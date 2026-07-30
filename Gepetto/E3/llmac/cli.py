@@ -17,6 +17,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from Gepetto.E3.llmac import bridge
+from Gepetto.E3.llmac import cutover as evidence_cutover
 from Gepetto.E3.llmac import evidence as store
 from Gepetto.E3.llmac import harvest
 from Gepetto.E3.llmac import identity_migration
@@ -83,7 +84,10 @@ def build_parser() -> argparse.ArgumentParser:
     abort.add_argument("run_event_id")
     abort.add_argument("--reason", default="operator abort")
 
-    subcommands.add_parser("status", help="list known runs and their state")
+    status_cmd = subcommands.add_parser(
+        "status", help="list known runs and their state (reads the ledger)"
+    )
+    status_cmd.add_argument("--db", metavar="PATH")
 
     harvest = subcommands.add_parser(
         "harvest-validate", help="validate harvest records (read-only); a file or a directory"
@@ -340,6 +344,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     restore.add_argument("candidate", help="the ledger file to restore from")
     restore.add_argument("--into", required=True, metavar="PATH", help="target ledger file")
+
+    cut = subcommands.add_parser(
+        "evidence-root-cutover",
+        help="rename the evidence root and switch the config key, reversibly",
+    )
+    cut.add_argument(
+        "--execute", action="store_true", help="perform it; without this it is a dry run"
+    )
+    cut.add_argument("--target-name", default=evidence_cutover.TARGET_DIR_NAME, metavar="NAME")
+    cut.add_argument("--config", metavar="PATH", help="runtime.local.json to switch")
+    cut.add_argument("--source", metavar="DIR", help="override the configured evidence root")
+    cut.add_argument("--db", metavar="PATH")
     return parser
 
 
@@ -366,7 +382,7 @@ def _require_migrated(db: Path, out) -> None:
 
 
 def _ledger_db(args) -> Path:
-    return Path(args.db) if args.db else LEDGER_DB_PATH
+    return Path(args.db) if getattr(args, "db", None) else LEDGER_DB_PATH
 
 
 def _harvest_root(args) -> Path:
@@ -782,6 +798,73 @@ def _ledger_restore(args, out) -> int:
     return _result(out, "RESTORED", "-")
 
 
+def _default_config_path() -> Path:
+    return Path(__file__).resolve().parents[2] / "config" / "runtime.local.json"
+
+
+def _cutover_postflight(args, out):
+    """What healthy means after the move: both roots reconcile and the ledger verifies.
+
+    Injected into the procedure rather than run after it, so a failure here rolls the
+    rename and the config key back instead of leaving a half-cut system.
+    """
+
+    def check(new_root: Path) -> str:
+        db = _ledger_db(args)
+        harvest = ledger_reconcile.reconcile(db, _harvest_root(args))
+        if not harvest.clean:
+            raise RuntimeError(f"harvest reconcile reported {len(harvest.gaps)} gap(s)")
+        gate = ledger_reconcile.reconcile_gate(db, new_root)
+        if not gate.clean:
+            raise RuntimeError(f"gate reconcile reported {len(gate.gaps)} gap(s)")
+        parity = ledger_bundles.verdict_parity(db, new_root)
+        mismatched = [run for run, entry in parity.items() if not entry["match"]]
+        if mismatched:
+            raise RuntimeError(f"verdict parity failed for {len(mismatched)} bundle(s)")
+        return (
+            f"harvest {harvest.files_accounted}/{harvest.files_seen} accounted; "
+            f"gate {gate.axes.files_registered}/{gate.axes.files} registered; "
+            f"parity {len(parity)}/{len(parity)}"
+        )
+
+    return check
+
+
+def _evidence_root_cutover(args, out) -> int:
+    source = Path(args.source) if args.source else _gate_root(args)
+    config_path = Path(args.config) if args.config else _default_config_path()
+
+    before = evidence_cutover.tree_digest(source)
+    print(f"tree before    {before[0]} files, digest {before[1][:24]}", file=out)
+
+    report = evidence_cutover.run_cutover(
+        config_path=config_path,
+        source=source,
+        target_name=args.target_name,
+        execute=args.execute,
+        postflight=_cutover_postflight(args, out) if args.execute else None,
+    )
+    for line in evidence_cutover.render(report):
+        print(line, file=out)
+
+    settled = report.target if (report.ok and not report.dry_run) else source
+    if settled.is_dir():
+        after = evidence_cutover.tree_digest(settled)
+        print(f"tree after     {after[0]} files, digest {after[1][:24]}", file=out)
+        # The retirement removes an empty directory, so the file set is untouched either way.
+        print(
+            f"contents       {'UNCHANGED' if after == before else 'CHANGED'}",
+            file=out,
+        )
+    if report.rolled_back:
+        _result(out, "ROLLBACK", "-")
+        return EXIT_FAILED
+    if not report.ok:
+        _result(out, "ABORTED", "-")
+        return EXIT_FAILED
+    return _result(out, "DRY_RUN_CLEAN" if report.dry_run else "CUTOVER_COMPLETE", "-")
+
+
 def _reconcile(args, out) -> int:
     """Both roots, each with its own section: they answer different questions."""
     db = _ledger_db(args)
@@ -841,7 +924,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     # The ledger commands reach the harvest root and the ledger, never the gate root.
     if args.command in (
         "ingest", "ingest-bundles", "reconcile", "catalog", "observe", "descriptor",
-        "export", "ledger-status", "verify", "restore",
+        "export", "ledger-status", "verify", "restore", "evidence-root-cutover",
     ):
         handler = {
             "ingest": _ingest,
@@ -854,6 +937,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             "ledger-status": _ledger_status,
             "verify": _ledger_verify,
             "restore": _ledger_restore,
+            "evidence-root-cutover": _evidence_root_cutover,
         }[args.command]
         try:
             return handler(args, out)
@@ -870,6 +954,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             ledger_catalog.CatalogError,
             ledger_descriptor.DescriptorError,
             ledger_backup.BackupError,
+            evidence_cutover.CutoverError,
             subprocess.SubprocessError,
             ev_contract.EventContractError,
             OSError,
@@ -1307,53 +1392,64 @@ def _abort(args, driver_factory, root, out) -> int:
 
 
 def _status(args, driver_factory, root, out) -> int:
-    driver = driver_factory(root)
-    rows = driver.status()
-    if not rows:
-        print("no runs found", file=out)
-        return _result(out, "EMPTY", "-")
-    # Additive identity overlay: absent record => no column, output identical to before.
-    imap = identity_migration.load_identity_map(root)
-    for warning in imap.warnings:
-        print(f"WARNING: {warning}", file=sys.stderr)
-    annotate = imap.has_records
+    """Read cutover: runs, verdicts and identity all come from the ledger.
+
+    The file store stays the raw layer and the rebuild source; it is no longer what a reader
+    is answered from. A ledger that is absent or behind is a refusal rather than a silent
+    fall back to files -- two read models disagreeing quietly is what this cutover ends.
+    """
+    db = _ledger_db(args)
+    if not db.is_file():
+        print(
+            f"ERROR: the ledger at {db} does not exist; `llmac status` reads the ledger "
+            f"since the read cutover. Ingest the gate bundles first.",
+            file=sys.stderr,
+        )
+        return EXIT_CONFIG
+    _require_migrated(db, out)
+
+    with ledger_views.open_ledger(db) as conn:
+        rows = ledger_views.effective_runs(conn)
+        if not rows:
+            print("no runs found", file=out)
+            return _result(out, "EMPTY", "-")
+        verdicts, identities = {}, {}
+        for row in rows:
+            verdicts[row["run_event_id"]] = ledger_bundles.effective_verdict_from_ledger(
+                conn, row["run_event_id"]
+            )
+            subject = row["subject_id"]
+            if subject and subject not in identities:
+                identities[subject] = ledger_bundles.effective_identity(conn, subject)
+
+    annotate = any(entry["migrated"] for entry in identities.values())
     header = f"{'RUN_EVENT_ID':<38} {'STATE':<10} {'SUBJECT':<18} VERDICT"
     print(f"{header}{'  IDENTITY' if annotate else ''}", file=out)
     for row in rows:
-        subject_full = Path(row.bundle_path).parts[-3]
+        subject = row["subject_id"] or "-"
         line = (
-            f"{row.run_event_id:<38} {row.classification:<10} {subject_full[:16]:<18} "
-            f"{_verdict(root, row.bundle_path, row.run_event_id)}"
+            f"{row['run_event_id']:<38} {row['run_state']:<10} {subject[:16]:<18} "
+            f"{_verdict_line(verdicts[row['run_event_id']])}"
         )
         if annotate:
-            line = f"{line}  {_identity_annotation(imap, subject_full)}"
+            line = f"{line}  {_identity_annotation(identities.get(subject))}"
         print(line, file=out)
     return _result(out, "LISTED", "-")
 
 
-def _identity_annotation(imap, subject_id: str) -> str:
-    """The identity status of the bundle's own (path) subject_id — never re-keys the row."""
-    try:
-        overlay = identity_migration.resolve_identity(imap, subject_id)
-    except identity_migration.IdentitySupersessionCycle as exc:
-        return f"CYCLE ({exc})"
-    status = overlay["identity_status"]
-    current = overlay.get("current_subject_id")
-    if status == identity_migration.IDENTITY_SUPERSEDED:
-        return f"SUPERSEDED -> {current[:12]}"
-    if status == identity_migration.IDENTITY_TARGET_MISSING:
-        superseded_by = overlay.get("superseded_by")
-        tail = f" -> {superseded_by[:12]}?" if superseded_by else ""
-        return f"SUPERSESSION_TARGET_MISSING{tail}"
-    return status
+def _identity_annotation(entry) -> str:
+    """What this subject_id means now, per the latest accepted interpretation."""
+    if entry is None:
+        return "UNKNOWN"
+    if not entry["migrated"]:
+        return "IDENTITY_CURRENT"
+    return f"SUPERSEDED -> {entry['subject_id'][:12]}"
 
 
-def _verdict(root, bundle_path: str, run_event_id: str) -> str:
-    """Scan classification is the bundle's shape; the verdict is what the run means now —
-    a reclassification if one was recorded, with the superseded reading kept visible."""
-    try:
-        overlay = store.effective_verdict(root, bundle_path, run_event_id)
-    except (OSError, ValueError):
+def _verdict_line(overlay) -> str:
+    """What the run means now: the reclassification if one was authorized, with the
+    superseded reading kept visible beside it."""
+    if overlay is None:
         return "unreadable"
     rendered = _render_verdict(overlay["effective"])
     if not overlay["superseded"]:

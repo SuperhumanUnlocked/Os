@@ -26,11 +26,12 @@ RECLASSIFICATION_DIR = "reclassifications"
 # Rule-replacement records (subject-identity cutover), distinct from run reinterpretation.
 IDENTITY_MIGRATION_DIR = "identity_migrations"
 
+# `indexes` is gone: nothing ever produced one, and the ledger answers what it was
+# meant to index. Retired at the read cutover.
 LAYOUT_DIRS = (
     STATE_WORKING,
     STATE_COMPLETED,
     STATE_ABORTED,
-    "indexes",
     "outbox",
     RECLASSIFICATION_DIR,
     IDENTITY_MIGRATION_DIR,

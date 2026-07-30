@@ -215,33 +215,10 @@ class TestTheReadOverlay:
         assert effective_verdict(root, sibling, other)["superseded"] is False
 
 
-class TestTheStatusOverlay:
-    def render(self, root):
-        from io import StringIO
+# TestTheStatusOverlay retired at the read cutover: it rendered the reclassification
+# overlay through the file-based `llmac status`. Two of its cases were in fact reading
+# the live production ledger rather than their own fixture root, which is the second
+# reason to retire them. `effective_verdict` is still covered above; the ledger-side
+# rendering is test_ledger_cutover.py::TestReadCutover.
 
-        from Gepetto.E3.llmac.cli import main
 
-        out = StringIO()
-        main(["status"], stdout=out)
-        return out.getvalue()
-
-    def test_status_shows_the_reclassified_verdict(self, root, monkeypatch):
-        completed_bundle(root)
-        write_reclassification(root, record())
-        monkeypatch.setenv(store.EVIDENCE_ROOT_ENV_KEY, str(root))
-        text = self.render(root)
-        assert "INVALID [PROFILE_MISMATCH]" in text
-        assert TARGET in text
-
-    def test_status_still_shows_what_the_run_originally_recorded(self, root, monkeypatch):
-        completed_bundle(root)
-        write_reclassification(root, record())
-        monkeypatch.setenv(store.EVIDENCE_ROOT_ENV_KEY, str(root))
-        assert "SUPERSEDES VALID fc=FAIL" in self.render(root)
-
-    def test_an_unsuperseded_run_renders_unchanged(self, root, monkeypatch):
-        completed_bundle(root, fc="PASS")
-        monkeypatch.setenv(store.EVIDENCE_ROOT_ENV_KEY, str(root))
-        text = self.render(root)
-        assert "VALID fc=PASS" in text
-        assert "SUPERSEDES" not in text
