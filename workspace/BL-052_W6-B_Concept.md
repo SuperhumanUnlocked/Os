@@ -107,7 +107,7 @@ ArtifactBindingV1 (LAUNCH_SCRIPT role):
 ### 3.6 `project-launch` — the I13 consumer (closes DUE_W6B)
 
 CLI sibling of `generate-launch`: inputs artifact + profile + RL (+evidence); validates the **artifact** (productive consumption); projects; writes `<name>.sh` (**atomic** temp+rename; existing target refused unless `--force`) + `LaunchScriptProjectionV1`; prints script digest + projection status; positional args, stream rule, gate-style exit codes. SCENARIO pair extended with the new RL fields — labeled, never corpus. Manifest payload built E³-side.
-**Structural test (not consumer):** generated script vs the 10 real vLLM scripts — declared subset-only; **five named deltas**: the four from B-9 plus explicit `:rw`/`:ro` mount suffix vs the real bare `-v src:dst` (AP-1a). Comparison is over LF bytes.
+**Structural test (not consumer):** generated script vs the 10 real vLLM scripts — declared subset-only; **seven named deltas** *(AP-3/AP-C 2026-07-29)*: the four from B-9 · explicit `:rw`/`:ro` mount suffix · digest-pinned image `tag@digest` (PM ruling: kept — D-B4' requires it; docker acceptance of the form is known-unverified-until-W8) · **absolute-only mount source paths** (PM ruling 2026-07-29: the contract is right, the scripts are loose — `~` is invoking-user shell shorthand, not device truth; records state the resolved absolute path; the AP-C tripwire test flags the emission rule if home-relative sources are ever allowed) · plus epilogue/health-hint formatting differences named in the test. Comparison is over LF bytes.
 
 ## 4. Decisions
 
