@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.77.0
-**Date:** 2026-07-28
+**Version:** v0.78.0
+**Date:** 2026-07-30
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-119
+**Last assigned BL-ID:** BL-120
 
 
 
@@ -146,6 +146,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-120 | Development Tooling Assessment & Capability Shortlist (draft concept v0.1) | CROSS | — | RESEARCH | CROSS | L | INSUFFICIENT | 2026-07-30 |
 
 ### Cluster H — Documentation
 
@@ -557,7 +558,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decisions D4 + D5). Last step of the sweep by operator sequence.
 - **Goal (D4):** ruff as the sole linter + formatter — no black, ever (mixing formats churns). Minimal low-noise core in pyproject.toml: `select = ["F", "E4", "E7", "E9", "I"]`, `ignore = ["E501"]` (line length stays the formatter's job), `target-version` = the live interpreter at execution time (py314 — BL-111 landed World-2 on 3.14.6, matching World-1; not the originally-assumed 3.13). Rule-family expansion (`B`, `UP`, `SIM`) later, separately, only on felt need.
 - **Rollout:** `ruff format` sweep over the whole repo as **one isolated commit** (zero logic mixed in — reviewability), then `ruff check --fix` in small reviewed batches. Deliberately a NEW quality gate, not a replacement of an existing one — the initial churn cost is accepted (operator decision 2026-07-13).
-- **ty decision (D5 — recorded here, deliberately NO own card):** type-checking is NOT introduced. ty is beta (~53% typing-conformance vs. ~98% pyright; no plugin system → cannot model Pydantic-v2 synthesized classes). If type-checking is ever wanted → **pyright first** (native PEP 681 = Pydantic v2 without a plugin); ty only when its plugin system + conformance mature. Own trigger required; no parked card.
+- **Historical type-checking decision (D5, 2026-07-13):** BL-112 itself introduces no type checker and remains Ruff-only. The former "pyright first / ty later" selection is reopened by the operator-directed comparative assessment in **BL-120** (Basedpyright vs Pyrefly vs ty; Pyright reserve). Any type-checker adoption remains outside BL-112 and requires BL-120 evidence plus a separate integration decision.
 - **Acceptance:** ruff config in pyproject.toml; format-sweep commit + lint-fix commits; full suite green after each; how-to line in master.md if ruff joins the routine loop.
 - **Dependencies:** **BL-109** (soft — config home is pyproject.toml).
 - **Why READY:** config decided by research; execution-only.
@@ -614,3 +615,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** BL-118 (blocked-by BL-119); BL-052 (BL-119 waits for its merge); ChatGPT git ruling 2026-07-27 (worktree/merge flow — folded into BL-118 concept §9, generalized here).
 - **Why READY:** all decisions ratified in-session; remaining work is mechanical (git init/ignore/mv, stub files, contract edits). Triangle-Pflicht: NO — repo/process hygiene, no Target-Architecture surface; the git-flow substance was already reviewed by ChatGPT (PASS WITH CHANGES, 2026-07-27).
 
+
+---
+
+<!-- #BL-120 -->
+### BL-120 — Development Tooling Assessment & Capability Shortlist
+
+**Type:** `RESEARCH` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-30
+
+- **Concept:** DRAFT v0.1 at `workspace/BL-120_Development_Tooling_Assessment_Concept.md` — **sole evolving truth for scope, candidate classifications, comparison groups, deferred tools, AP structure, and the non-normative future-process appendix.** Persisted before Triangle approval by explicit operator ruling so this card can remain thin. Do not implement until the concept is approved.
+- **One-liner (triage only):** test low-friction development/quality tools against the real Gepetto repository, remove unsuitable and redundant candidates, select at most one preferred provider per category, and produce the shortlist later assigned to Gepetto system capabilities.
+- **Boundaries:** BL-112 remains Ruff owner; BL-118 remains deterministic test-impact owner; no EC capability framework, E³/Epoptis implementation, mandatory new gates, automatic upgrades, or broad fixing of scan findings.
+- **Sequencing:** parked while BL-052 is active. Next action is Triangle review of concept v0.1; AP-0 only after operator activation and current strategic constraints permit.
+- **Why INSUFFICIENT:** the structured draft exists, but Triangle review, live baseline capture, and operator approval remain open.

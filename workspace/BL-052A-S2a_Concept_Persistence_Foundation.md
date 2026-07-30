@@ -106,7 +106,7 @@ Measurement never authorizes itself — five steps:
 3. Operator-derived + authorized descriptor → `SPECIFICATION_AUTHORIZED` (`authority=OPERATOR_INTERIM`, §3b.3).
 4. Pre-launch gate check compares authorized descriptor against a concretely bound observation; mismatch ⇒ refusal (fixture-tested; first live use W8; post-launch encoding stays `MANIFEST_MISMATCH` + `mismatch_axis=DEVICE_DESCRIPTOR`, ML v1.1 frozen).
 5. A run binds **both digests separately** (descriptor_digest + observation_digest).
-ProArt descriptor deferred (ProArt chapter). *AP-4 fold-in 2026-07-30:* normalized observations live in-repo (`E3/llmac/observations/`, artifact kind `DEVICE_OBSERVATION`, owned by neither transport sweep); raw capture bytes under the harvest root with `capture-commands.txt` audit trail; observation ingest writes NO `devices` row — device–digest binding is a run's job at W8 (step 5); capture channel = non-interactive read-only SSH (BatchMode).
+ProArt descriptor deferred (ProArt chapter). *AP-4 fold-in 2026-07-30:* normalized observations live in-repo (`E3/llmac/observations/`, artifact kind `DEVICE_OBSERVATION`, owned by neither transport sweep); raw capture bytes under the harvest root with `capture-commands.txt` audit trail; observation ingest writes NO `devices` row — device–digest binding is a run's job at W8 (step 5); capture channel = non-interactive read-only SSH (BatchMode). *AP-C fold-in 2026-07-30 (silent approval):* observation naming stays `<device_id>.<UTC>.observation.json`; retention rule = newest observation per device PLUS every observation referenced by a descriptor or run digest is retained, rest prunable — derivable from the ledger, never from filenames; descriptors dir keeps the authorized draft as proposal-vs-approved provenance.
 
 ### 3.8 Backup contract & snapshot export watermark (I10; D-S4 bridge; R3 §4/§6 folded)
 
@@ -121,7 +121,7 @@ Executable operator command chain, no live start: W6 SCENARIO pair → `generate
 
 ### 3.10 S2b binding (D-S8 Variante B)
 
-**S2b "Consumer Slice" is bound, mandatory before W8; G4 closes there.** Fixed scope: campaign-/run-spec handling · catalog resolution in anger · descriptor gate in the launch path · ledger write from the campaign path · **ingest-on-finalize + in-flight run visibility (AP-6 fold-in 2026-07-30)** · effective-view consumption by a real campaign consumer · `backup-authoritative` vocabulary (MK policy) + export-selection generalization in shared persistence (resolves the D-S4 bridge) · smallest real campaign-window consumer as I13 closure. Consumer-ledger rows (Campaign Cell / Hypothesis / Window Handoff; `launch_script_projection_v1` fence DUE_W8_OR_W11) stay OPEN through S2a. Framework + consumer ledger receive the dated S2a/S2b precision in AP-D.
+**S2b "Consumer Slice" is bound, mandatory before W8; G4 closes there.** Fixed scope: campaign-/run-spec handling · catalog resolution in anger · descriptor gate in the launch path · ledger write from the campaign path · **ingest-on-finalize + in-flight run visibility (AP-6 fold-in 2026-07-30)** · effective-view consumption by a real campaign consumer · `backup-authoritative` vocabulary (MK policy) + export-selection generalization in shared persistence (resolves the D-S4 bridge) · smallest real campaign-window consumer as I13 closure. Consumer-ledger rows (Campaign Cell / Hypothesis / Window Handoff; `launch_script_projection_v1` fence DUE_W8_OR_W11) stay OPEN through S2a. Framework + consumer ledger receive the dated S2a/S2b precision in AP-D. **AP-C fold-in (2026-07-30):** the four *schema-shaped, writer-missing* F-2 gaps join this scope, because S2b is where the campaign path first writes the rows that would carry them — comparability key (`campaign_id` populated, `campaigns` non-empty) · suite/task version (`suite_version` / `capability_pack` / per-run task identity) · sampling metadata (`sampling_regime` plus seed / temperature / trial / repetition, distinct from `runs.attempt`) · unit discipline on `run_observations.unit`. The remaining six F-2 gaps stay with the F-2 backlog item: each needs a methodology decision before a column can exist, and S2b must not invent one.
 
 ## 4. Decisions
 
@@ -155,6 +155,12 @@ Executable operator command chain, no live start: W6 SCENARIO pair → `generate
 |---|---|---|---|
 | F-1 | Purge: I8 rule exists, no execution mechanism, no automation policy; crash-consistency deliberately NOT normed in S2a | AP-C: CC IST analysis (raw inventory by class/size/eligibility; where I8 preconditions are machine-checkable) + operator discussion of manual-purge design | Backlog "Retention purge tooling" — MUST specify Intent/Execution/Receipt or equivalent recovery semantics; preconditions: S2a ledger live, first retention-eligible class |
 | F-2 | No selection/promotion methodology concept | AP-C (narrow mandate): signal inventory + gap list vs a ranking decision — NO methodology development | Backlog "Selection & Promotion Methodology" — preconditions: S3-A content frozen, G10 owned, first real Spark campaign data |
+
+**AP-C anchors (2026-07-30) — the discharged mandates, so the future items start from measured ground.**
+
+*F-1 — raw-retention inventory.* Raw holdings are **3,082 files / 163.8 MB** across four registered trees plus 12 quarantined sidecars, 8 W5 transport manifests, 4 generated inventory manifests, 35 gate-bundle files and 1 standalone raw file. **Purge economics are one class:** `_device-capture` is 3,041 files / 163.3 MB — **99.7 % of the purgeable bytes**; every other raw class together is under 800 KB. Against I8's eight conditions: conditions 2, 5 and 8 are machine-checkable today for every class. **Condition 7 (deletion record + absence verified) is checkable by nothing** — `RETENTION_RECORDED` and `overlay_kind=RETENTION` exist and no code writes them; that missing writer is the single largest gap and the F-1 concept's first obligation. **Condition 4 (extraction-replay identical) is the second** — no re-extractor exists for W5 records, so replay cannot be demonstrated for the 99.7 % of bytes that matter; the F-1 concept must decide **re-extractor or digest-reconciliation-as-substitute**, not leave it implicit. Condition 4 also carries an **ordering constraint**: `assess-replay` consumes the very raw a purge removes, so **replay must run before deletion**, never as a post-hoc check. Condition 3 lacks an extractor identifier on W5 records (`record_schema_version` versions the record shape, not the producing process). **First purge candidate = the 12 sidecars** — hashed, registered, never evidence, no open reclassification, gated only by S2a close. **Explicitly not purgeable: the in-repo normalized observation** (SEALED/FACT_ACCEPTED, permanently retained per §3.7) — a class-based rule must not sweep it in. AP-C proposed no sequencing and no automation; that is the operator discussion the mandate reserves.
+
+*F-2 — signal inventory.* Ten gaps stand between the current ledger and ranking two candidates on one platform: (1) comparability key — `campaign_id` NULL on every legacy run, `campaigns` empty; (2) suite/task version — `suite_version`/`capability_pack` exist and hold nothing, no per-run task identity; (3) sampling metadata — `sampling_regime` empty, no seed/temperature/trial/repetition (`runs.attempt` counts retries, not samples); (4) aggregation rules — nothing states how repeated observations of one key combine; (5) metric directionality — nothing records whether higher is better; (6) units — `run_observations.unit` nullable and NULL on every row; (7) uncertainty/dispersion — no variance, confidence or n-of-samples; (8) cost axis — no memory, power or wall-clock-per-token (`readiness_elapsed_s` is startup, not throughput); (9) platform-equivalence class — descriptor digests prove identity, not comparability; (10) promotion state — I2 derives promotion and stores none, and no view derives it either. **Split by shape:** gaps 1, 2, 3 and 6 are *schema-shaped and writer-missing* — the columns exist and only a producer is absent, so they close inside S2b's campaign path (cross-referenced into §3.10). Gaps 4, 5, 7, 8, 9 and 10 each require a **methodology decision before any column can exist** and therefore belong wholly to the F-2 backlog item; naming a column for them now would freeze a choice nobody has made. AP-C designed no fill, per the narrow mandate.
 
 ## 4c. Coding Invariants Check
 
@@ -199,8 +205,84 @@ Six LLMAC gates per AP; T3 at AP-5/6/7; trailing-T3 rule per master.md §2. Esta
 
 ## 8. Deferred (owner + trigger)
 
-Purge execution + crash-consistency → F-1 purge concept. `backup-authoritative` vocabulary + export generalization → **S2b** (bound). Campaign machinery, cell runner, I12 state machine, G4 closure, I13 campaign rows → **S2b** (bound, before W8). Catalog resolution admission policy — `OPERATOR_INTERIM` entries barred from real runtime starts (AP-3 flag) → **S2b/W8**. WAL journal-mode switch (concurrent runner writes) → **S2b/W8 prep**. Ledger backup offsite-destination policy → **AP-D / S2a close**. Real chain-root authorization for catalog content → **S3-A**. Suite freeze + catalog content → S3-A. ProArt descriptor → ProArt chapter. BL-106 cutover → BL-106. Level-4 promotion automation → post-W10. `resource_limits` retirement → W11 sweep. G10 sampling → OWNER OPEN.
+Purge execution + crash-consistency → F-1 purge concept. `backup-authoritative` vocabulary + export generalization → **S2b** (bound). Campaign machinery, cell runner, I12 state machine, G4 closure, I13 campaign rows → **S2b** (bound, before W8). Catalog resolution admission policy — `OPERATOR_INTERIM` entries barred from real runtime starts (AP-3 flag) → **S2b/W8**. WAL journal-mode switch (concurrent runner writes) → **S2b/W8 prep**. Ledger backup offsite-destination policy → **AP-D / S2a close**. Real chain-root authorization for catalog content → **S3-A**. Suite freeze + catalog content → S3-A. ProArt descriptor → ProArt chapter. BL-106 cutover → BL-106. Level-4 promotion automation → post-W10. `resource_limits` retirement → W11 sweep. G10 sampling → OWNER OPEN. **Decommission (operator 2026-07-30): Epoptis legacy assessment center + `D:\Lab\Spike` → delete or archive at BL-052 CLOSE (not S2a); precondition: read-only IST proving no live imports/consumers remain.**
 
 ## 9. Handoff
 
-**Frozen:** §2 IST (self-carrying). **Decision state:** all twelve decisions APPROVED or RATIFIED (table §4); F-2 narrow mandate approved. **Triangle:** R4 required changes fully folded; review closed per operator. **Next:** AP-1 WO → CC implementation (remaining findings route via CC reports → PM review). **Baseline:** `216e6dd8`, six-gate 7,228+23, T3 10,800+24.
+**This concept is closed.** It was implementation authority for S2a from AP-1 through AP-D; from 2026-07-30 it is the historical record of that slice, cited for provenance and for the open threads §10 enumerates. It is not authority for S2b.
+
+**Frozen:** §2 IST (self-carrying) and the §4 decision table — all decisions D-S1…D-S14 APPROVED or RATIFIED, none reopened during execution. Where implementation contradicted a decision it was escalated, ruled, and folded (D-S13d operation-id grammar, D-S14 supersession scope); nothing was resolved by improvisation.
+
+**Next: the S2b Consumer Slice concept cycle** — not an AP against this document. S2b starts with a **fresh IST work order**, because S2a changed the ground its concept must stand on: the read cutover moved `llmac status` off files onto the ledger, the evidence root was renamed, and the ledger now holds 310 real events. An S2b concept written from S2a's IST would be describing a machine that no longer exists. Scope inputs for that cycle: §3.10 (bound S2b scope, incl. the four schema-shaped F-2 gaps), the open threads in §10, and the consumer-ledger rows still OPEN in the framework §3b.6.
+
+**G4 is not this concept's to close** and was never claimed here.
+
+**Close baseline:** see §10.
+
+---
+
+## 10. S2a Close Review (2026-07-30)
+
+### 10.1 AP ledger
+
+| AP | Delivered | Commit |
+|---|---|---|
+| — | Concept v0.4 FINAL persisted (Triangle R1–R4 closed, S2a/S2b split) | `127fb8d8` |
+| AP-1 | Ledger core undocked: event contract, two-digest identity, per-mode authorizer, writer, projector, effective views, migrations 001–002 | `43926d83` |
+| AP-2 | W5 transport ingestion + three-way reconciliation — 280 events, zero unaccounted | `5285d9e0` |
+| AP-2b | **Leg-0 STOP** — descriptor supply and authority fit were not derivable; no ingestion code written. Operator rulings D-S13a–f followed | *(no commit — the STOP was the deliverable)* |
+| AP-2b v2 | Gate-bundle + overlay ingestion on the rulings; migration 003 | `5e327a64` |
+| AP-2b.1 | Supersession-scope delta per D-S14 (folded with the concept fold-ins) | `b52c11d0` |
+| AP-3 | Catalog mechanism (I9): authoring, immutability, binding resolution, four refusals; migration 004 | `1e4bcd6d` |
+| AP-4 | Descriptor & observation chain (I11) + live pre-launch gate check; migration 005 | `2b19ca56`, `f616ebc6` |
+| AP-5 | Backup contract + persistence docking (I10): watermark, staged publication, six integrity checks, DbSpec `llmac`, classification manifest | `781107a3` |
+| AP-6 | Parity, read cutover (`llmac status` files → ledger), evidence-root rename `gate` → `llmac-evidence` | `e51875f0` |
+| AP-7 | S2a acceptance demonstration over production commands and real data — **explicitly not G4**; zero new production code | `ac1ca8e4`, `1484b8c9` |
+| AP-C | Findings closeout: F-1 retention inventory, F-2 signal inventory, Epoptis IP → `GEPETTO_SPARK_HOST`, `persistence/FACT_SHEET.md` corrections, orphan sweep | `d809a2a1` |
+| AP-D | Component FACT_SHEET, master.md fold-in, framework markers, this close review, template neutralization | *(this commit)* |
+
+Two APs did not produce the code they were scoped for, and both were right. **AP-2b's Leg-0 STOP** found that no composition of the repo snapshot reproduced either the old or the new `subject_id`, so the descriptor could not be derived and the identity-migration record carried no authority field — writing ingestion code on a guess would have put fabricated identity into an append-only store. **AP-7 wrote essentially no production code**, which was the point: an acceptance demonstration that needs new code is not demonstrating an existing capability.
+
+### 10.2 Final state (measured, not asserted)
+
+| | |
+|---|---|
+| Ledger | **310 events** — 294 `SOURCE_FACT_INGESTED`, 8 `RUN_RECORDED`, 4 `INTERPRETATION_ADDED`, 3 `SPECIFICATION_AUTHORIZED`, 1 `RECLASSIFICATION_AUTHORIZED` |
+| Watermark | `exported_through_seq` 310 / 310 events · `ledger-status --strict` **CLEAN** |
+| Projection parity | 8 / 8 |
+| Reconciliation | harvest root 3,364 files · gate root (`llmac-evidence`) 35 files · **both ZERO UNACCOUNTED** |
+| Integrity | all six checks pass (event digests · digest uniqueness · sequence continuity · supersedes chains · authority refs · projection parity) |
+| Schema | migrations 001–005 · `projection_schema_version` 1 |
+
+### 10.3 Open threads at close — every one, with an owner
+
+**Already deferred or ruled during execution (§8 carries them; restated so the close is auditable):**
+
+| # | Thread | Owner / trigger |
+|---|---|---|
+| 1 | Purge execution + crash-consistency sequencing (Intent/Execution/Receipt) | **F-1 purge concept** — preconditions met (ledger live, first retention-eligible class identified: the 12 sidecars) |
+| 2 | `backup-authoritative` vocabulary + export-selection generalization — resolves the D-S4 bridge | **S2b** (bound) |
+| 3 | Catalog admission policy: `OPERATOR_INTERIM` entries barred from real runtime starts | **S2b / W8** |
+| 4 | WAL journal-mode switch for concurrent runner writes | **S2b / W8 prep** |
+| 5 | Campaign machinery, cell runner, I12 state machine, G4 closure, I13 campaign rows | **S2b** (bound, before W8) |
+
+**Raised in this close review:**
+
+| # | Thread | Owner / disposition |
+|---|---|---|
+| 6 | **Ledger backup offsite-destination policy** — §8 set its trigger at "AP-D / S2a close", so it falls due **now**. S2a shipped none: backups are single-disk beside the DB. This is not a defect against any decision — I10 records loss of the ledger as the accepted last-catastrophe tier — but the trigger has fired and the choice is unmade. **Operator decision required**; AP-D deliberately did not rule it |
+| 7 | Template placeholder leakage: `runtime.local.template.json` shipped machine-real absolute paths | **CLOSED in this AP** (Leg 5) |
+| 8 | master.md test baselines stale (six-gate 7,228+23, T3 10,800+24 from 2026-07-29) | **CLOSED in this AP** (Leg 2) |
+| 9 | `llmac verify` remains a standalone command rather than folding into the persistence CLI | **RULED — stays standalone.** The six checks are ledger-semantic (supersedes chains, authority refs, projection parity); the persistence CLI is DB-generic and would have to learn ledger semantics to host them |
+| 10 | The cutover rollback path was exercised only on a synthetic tree — it has **never run against the real evidence root** | **Accepted residual risk (operator-visible).** Preflight, the rename round-trip and the lock test all ran for real; only the undo did not. Rollback is a single directory rename, and the forward path succeeded, so the exposure is bounded — but the claim "rollback works on the real tree" is not evidenced and must not be made |
+| 11 | Epoptis carries no test estate and is collected by **neither** the six gates nor the full-suite path list — `Gepetto/tests/test_epoptis_spark_host_env.py` sits where it does only because that directory *is* collected | **BL-120** (Development Tooling Assessment) — the general problem is test-collection coverage, not one module |
+
+Threads 1–6 leave S2a open by design. Threads 7–8 closed here. Threads 9–11 are rulings and accepted risk, not work.
+
+### 10.4 Closing statement
+
+**S2a — the Persistence Foundation — is CLOSED as of 2026-07-30.** Every work package in §6 is delivered, every decision in §4 stands unreopened, the ledger holds 310 real events with clean integrity and a clean watermark, and both evidence roots reconcile with zero unaccounted artifacts.
+
+**G4 is NOT closed and S2a never claimed it.** G4 requires campaign/window records consumed by production machinery and the I12 retry/visit state machine — neither exists. S2a built the store; it did not build a campaign. Under I13 a foundation cannot certify itself operationally ready, and the acceptance demonstration in AP-7 was scoped, run and reported as a foundation proof precisely so that no formulation anywhere in this slice could be read as campaign readiness. **G4 closes in S2b, behind a real campaign-path consumer.**
+
+**Close baseline:** HEAD `d809a2a1` + this AP-D docs commit · six gates **7,710 passed + 23 skipped** · full suite (executor, standard privilege) **11,283 passed + 27 skipped** · elevated T3 **11,286 passed + 24 skipped**.

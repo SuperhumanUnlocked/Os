@@ -15,9 +15,9 @@
     "endpoint": "http://127.0.0.1:8000"
   },
   "paths": {
-    "_comment_llmac_evidence_root": "Absolute path to the LLMAC evidence root (gate bundles + overlays). No default exists.",
-    "llmac_evidence_root": "D:\\Lab.evidence\\llmac-evidence",
-    "_comment_llmac_harvest_root": "Absolute path to the LLMAC harvest transport area (W5 waves + raw captures).",
-    "llmac_harvest_root": "D:\\Lab.evidence\\harvest"
+    "_comment_llmac_evidence_root": "Absolute path to the LLMAC evidence root (gate bundles + overlays). No default exists; replace the placeholder with a real absolute path on this machine.",
+    "llmac_evidence_root": "<ABSOLUTE_PATH>\\llmac-evidence",
+    "_comment_llmac_harvest_root": "Absolute path to the LLMAC harvest transport area (W5 waves + raw captures). Replace the placeholder with a real absolute path on this machine.",
+    "llmac_harvest_root": "<ABSOLUTE_PATH>\\harvest"
   }
 }

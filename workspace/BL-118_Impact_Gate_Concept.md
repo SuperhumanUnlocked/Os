@@ -3,6 +3,8 @@
 **Version:** v1.0 · **Date:** 2026-07-27 · **Status:** APPROVED — PARKED pending BL-119
 (Triangle R1+R2 resolved; Gemini GO; operator waiver for R3; git ruling 2026-07-27 folded into §9. Interim branch feature/bl-118-impact-gate dissolved 2026-07-27; implementation branch/worktree re-cut after BL-119.)
 
+**Scope addendum (operator 2026-07-30, from BL-052 T-OPT spike):** add a fail-closed JUnit-to-gate summarizer — derive six-gate PASS/FAIL from ONE full-suite run via the `tests/e3/gates.py` mapping, replacing the separate all-gates execution. Specification + proof of derivability (node-ID set equality 7,713/7,713, 0 diff both directions) in `workspace/T-OPT_Report.md` §"Double-run verdict"; aborted-collection case must report INCOMPLETE, never PASS. Measured stake: ~131 s parallel full run replaces 438 s serial gates+full.
+
 ## Premises (read first)
 - **AI-for-AI.** Token-efficient, extremely precise; every claim actionable.
 - **Delegation model.** Chat = PM/architect/reviewer; implementation APs go
