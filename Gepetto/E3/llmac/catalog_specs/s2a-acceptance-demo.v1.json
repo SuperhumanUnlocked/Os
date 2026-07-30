@@ -1,0 +1,18 @@
+{
+  "catalog_entry_id": "s2a-acceptance-demo",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "label": "S2a ACCEPTANCE DEMO - demo-scoped, authored through the real authorization chain",
+    "scope": "DEMO",
+    "purpose": "demonstrate that a catalog entry is authorized, frozen and resolvable end to end",
+    "qualification_content": false,
+    "closes": "S2a persistence foundation acceptance",
+    "does_not_close": "G4 campaign readiness - a foundation does not certify itself campaign-ready",
+    "subject_of_demonstration": {
+      "scenario": "vllm-nemotron.scenario",
+      "rendered_digest": "46e628e6d3e787be48e92caed8c8d44fa0f22e692dae6388147ad4e89ac4cb4d",
+      "script_content_digest": "sha256:75131c0df68dd3a94ad12b82b579a0764902e425d7c327836d9dcd9a29d1edda"
+    }
+  }
+}
