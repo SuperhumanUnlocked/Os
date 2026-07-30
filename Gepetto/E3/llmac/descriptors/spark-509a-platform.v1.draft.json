@@ -3,7 +3,6 @@
   "descriptor_schema_version": 1,
   "device_descriptor_id": "spark-509a-platform",
   "device_id": "spark-509a-d001",
-  "draft": true,
   "entry_version": "v1",
   "expected": {
     "container_runtime": "docker",
@@ -16,6 +15,5 @@
     "os_version": "24.04",
     "platform_mode": "native",
     "product_name": "NVIDIA_DGX_Spark"
-  },
-  "review_note": "DRAFT. Derivation proposes; it never authorizes. Review every axis, delete the draft/review_note keys, then authorize through the catalog path."
+  }
 }

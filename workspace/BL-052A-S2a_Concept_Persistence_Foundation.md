@@ -95,7 +95,7 @@ DB becomes the authoritative read model only at **AP-6 cutover**, after backup e
 
 ### 3.6 Catalog mechanism (I9)
 
-Catalog entries + result schemas = `SPECIFICATION_AUTHORIZED` events (frozen digest = `event_digest`); `catalog.py` resolves `catalog_binding_ref` (entry@version+digest) → authorizing event; refuses missing/unauthorized/divergent bindings before any runtime start. Immutable after first use (change = new version). Content + suite freeze = S3-A. Demo entry (AP-7): real authorization chain, demo-scoped label (D-S9, SCENARIO discipline).
+Catalog entries + result schemas = `SPECIFICATION_AUTHORIZED` events (frozen digest = `event_digest`); `catalog.py` resolves `catalog_binding_ref` (*AP-3 fold-in 2026-07-30: ref idiom `catalog:<entry_id>/<version>/<digest>` — pinned against the live `window_handoff_v1` reference validator; the `@`/`#` shape cannot be stored there*) → authorizing event; refuses missing/unauthorized/divergent bindings before any runtime start. *AP-3 fold-in: I9 chain as implemented in the AP-1 matrix — a parent `catalog:` entry authorizes children, `OPERATOR_INTERIM` roots a chain; admission of human schemes for the real (non-interim) chain root = S3-A concept decision.* Immutable after first use (change = new version; same id@version with different content ⇒ refused). Content + suite freeze = S3-A. Demo entry (AP-7): real authorization chain, demo-scoped label (D-S9, SCENARIO discipline).
 
 ### 3.7 Descriptor & observation chain (I11)
 
@@ -105,7 +105,7 @@ Measurement never authorizes itself — five steps:
 3. Operator-derived + authorized descriptor → `SPECIFICATION_AUTHORIZED` (`authority=OPERATOR_INTERIM`, §3b.3).
 4. Pre-launch gate check compares authorized descriptor against a concretely bound observation; mismatch ⇒ refusal (fixture-tested; first live use W8; post-launch encoding stays `MANIFEST_MISMATCH` + `mismatch_axis=DEVICE_DESCRIPTOR`, ML v1.1 frozen).
 5. A run binds **both digests separately** (descriptor_digest + observation_digest).
-ProArt descriptor deferred (ProArt chapter).
+ProArt descriptor deferred (ProArt chapter). *AP-4 fold-in 2026-07-30:* normalized observations live in-repo (`E3/llmac/observations/`, artifact kind `DEVICE_OBSERVATION`, owned by neither transport sweep); raw capture bytes under the harvest root with `capture-commands.txt` audit trail; observation ingest writes NO `devices` row — device–digest binding is a run's job at W8 (step 5); capture channel = non-interactive read-only SSH (BatchMode).
 
 ### 3.8 Backup contract & snapshot export watermark (I10; D-S4 bridge; R3 §4/§6 folded)
 
@@ -198,7 +198,7 @@ Six LLMAC gates per AP; T3 at AP-5/6/7; trailing-T3 rule per master.md §2. Esta
 
 ## 8. Deferred (owner + trigger)
 
-Purge execution + crash-consistency → F-1 purge concept. `backup-authoritative` vocabulary + export generalization → **S2b** (bound). Campaign machinery, cell runner, I12 state machine, G4 closure, I13 campaign rows → **S2b** (bound, before W8). Suite freeze + catalog content → S3-A. ProArt descriptor → ProArt chapter. BL-106 cutover → BL-106. Level-4 promotion automation → post-W10. `resource_limits` retirement → W11 sweep. G10 sampling → OWNER OPEN.
+Purge execution + crash-consistency → F-1 purge concept. `backup-authoritative` vocabulary + export generalization → **S2b** (bound). Campaign machinery, cell runner, I12 state machine, G4 closure, I13 campaign rows → **S2b** (bound, before W8). Catalog resolution admission policy — `OPERATOR_INTERIM` entries barred from real runtime starts (AP-3 flag) → **S2b/W8**. Real chain-root authorization for catalog content → **S3-A**. Suite freeze + catalog content → S3-A. ProArt descriptor → ProArt chapter. BL-106 cutover → BL-106. Level-4 promotion automation → post-W10. `resource_limits` retirement → W11 sweep. G10 sampling → OWNER OPEN.
 
 ## 9. Handoff
 
