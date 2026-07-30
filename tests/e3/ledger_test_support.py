@@ -549,3 +549,28 @@ def build_gate(root, *, with_reclassification=True, with_migration=True):
         "subject_id": GATE_SUBJECT,
         "migrated_subject_id": GATE_SUBJECT_MIGRATED,
     }
+
+
+# The normalized platform observation the descriptor chain accepts as a fact.
+DEVICE_OBSERVATION_RAW = {
+    "os_release": 'NAME="Ubuntu"\nVERSION_ID="24.04"',
+    "kernel": "Linux 6.17.0-1029-nvidia",
+    "proc_version": "Linux version 6.17.0-1029-nvidia",
+    "wsl_marker": "absent",
+    "gpu_driver": "580.173.02",
+    "nvidia_smi_version": "CUDA Version        : 13.0",
+    "firmware": "5.36_0ACUM018",
+    "product_name": "NVIDIA_DGX_Spark",
+    "container_runtime": "29.2.1",
+}
+
+
+def device_observation(device_id="spark-509a-d001"):
+    from Gepetto.E3.llmac.ledger import descriptor as desc
+
+    return desc.build_observation(
+        device_id=device_id,
+        captured_at="2026-07-30T12:00:00+00:00",
+        capture_channel=desc.CAPTURE_CHANNEL_SSH,
+        raw=DEVICE_OBSERVATION_RAW,
+    )

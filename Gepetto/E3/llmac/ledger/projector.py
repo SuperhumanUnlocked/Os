@@ -215,6 +215,7 @@ _DEVICE_KEYS = (
     "device_id",
     "device_class",
     "hardware_profile_hash",
+    "device_descriptor_ref",
     "device_descriptor_digest",
     "device_observation_digest",
 )
@@ -411,6 +412,9 @@ def _device_row(block: dict) -> dict:
         "device_id": _req_str(block, "device_id", label),
         "device_class": _opt_str(block, "device_class", label),
         "hardware_profile_hash": _opt_str(block, "hardware_profile_hash", label),
+        # Which descriptor was authorized, alongside what it froze to: the digest
+        # cannot name its entry, and the entry cannot prove its content.
+        "device_descriptor_ref": _opt_str(block, "device_descriptor_ref", label),
         "device_descriptor_digest": _opt_digest(block, "device_descriptor_digest", label),
         "device_observation_digest": _opt_digest(block, "device_observation_digest", label),
     }

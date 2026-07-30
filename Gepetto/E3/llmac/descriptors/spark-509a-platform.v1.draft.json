@@ -1,0 +1,21 @@
+{
+  "derived_from_observation_digest": "db6092d16f8d8e3d173804b0e2c2e843a1e79f2a103d40565a4d8174d8302889",
+  "descriptor_schema_version": 1,
+  "device_descriptor_id": "spark-509a-platform",
+  "device_id": "spark-509a-d001",
+  "draft": true,
+  "entry_version": "v1",
+  "expected": {
+    "container_runtime": "docker",
+    "container_runtime_version": "29.2.1",
+    "firmware_version": "5.36_0ACUM018",
+    "gpu_driver_version": "580.173.02",
+    "host_cuda_version": "13.0",
+    "kernel_release": "6.17.0-1029-nvidia",
+    "os_name": "Ubuntu",
+    "os_version": "24.04",
+    "platform_mode": "native",
+    "product_name": "NVIDIA_DGX_Spark"
+  },
+  "review_note": "DRAFT. Derivation proposes; it never authorizes. Review every axis, delete the draft/review_note keys, then authorize through the catalog path."
+}

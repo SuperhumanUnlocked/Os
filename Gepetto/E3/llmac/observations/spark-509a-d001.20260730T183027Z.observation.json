@@ -1,0 +1,18 @@
+{
+  "capture_channel": "ssh-batch",
+  "captured_at": "2026-07-30T18:30:27+00:00",
+  "device_id": "spark-509a-d001",
+  "observation_schema_version": 1,
+  "readings": {
+    "container_runtime": "docker",
+    "container_runtime_version": "29.2.1",
+    "firmware_version": "5.36_0ACUM018",
+    "gpu_driver_version": "580.173.02",
+    "host_cuda_version": "13.0",
+    "kernel_release": "6.17.0-1029-nvidia",
+    "os_name": "Ubuntu",
+    "os_version": "24.04",
+    "platform_mode": "native",
+    "product_name": "NVIDIA_DGX_Spark"
+  }
+}

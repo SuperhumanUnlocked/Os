@@ -58,7 +58,14 @@ from Gepetto.E3.llmac.ledger import writer
 
 ENTRY_KIND_CATALOG = "CATALOG_ENTRY"
 ENTRY_KIND_RESULT_SCHEMA = "RESULT_SCHEMA"
-ENTRY_KINDS = (ENTRY_KIND_CATALOG, ENTRY_KIND_RESULT_SCHEMA)
+# A platform descriptor is a specification like any other, so it is authored through
+# this path rather than through a second spec store of its own.
+ENTRY_KIND_DEVICE_DESCRIPTOR = "DEVICE_DESCRIPTOR"
+ENTRY_KINDS = (
+    ENTRY_KIND_CATALOG,
+    ENTRY_KIND_RESULT_SCHEMA,
+    ENTRY_KIND_DEVICE_DESCRIPTOR,
+)
 
 BINDING_SCHEME = "catalog"
 

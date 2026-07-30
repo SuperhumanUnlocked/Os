@@ -236,6 +236,9 @@ ARTIFACT_KINDS = (
     "RAW_FILE",
     "EVIDENCE_BUNDLE",
     "OVERLAY_RECORD",
+    # A normalized platform observation: kept outside both transport roots, so it is
+    # claimed by neither reconciliation sweep.
+    "DEVICE_OBSERVATION",
 )
 
 OVERLAY_RECLASSIFICATION = "RECLASSIFICATION"

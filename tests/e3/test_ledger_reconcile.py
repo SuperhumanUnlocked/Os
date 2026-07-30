@@ -259,3 +259,24 @@ class TestRootIsolation:
         report = rec.reconcile_gate(db, gate["root"])
         assert rec.GAP_MISSING_ON_DISK in [g.kind for g in report.gaps]
         assert not report.clean
+
+    def test_an_observation_artifact_belongs_to_neither_sweep(self, tmp_path):
+        """It lives outside both transport roots, so neither may call it missing."""
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+        from Gepetto.E3.llmac.ledger import descriptor as desc
+
+        harvest = lts.build_harvest(tmp_path / "harvest")
+        gate = lts.build_gate(tmp_path / "gate")
+        db = lts.ledger_db(tmp_path)
+        ing.ingest(db, harvest["root"])
+        bnd.ingest_bundles(db, gate["root"])
+        desc.ingest_observation(
+            db,
+            lts.device_observation(),
+            artifact_ref="Gepetto/E3/llmac/observations/probe.observation.json",
+            recorded_at="t",
+        )
+        assert desc.OBSERVATION_ARTIFACT_KIND not in rec.HARVEST_ARTIFACT_KINDS
+        assert desc.OBSERVATION_ARTIFACT_KIND not in rec.GATE_ARTIFACT_KINDS
+        assert rec.reconcile(db, harvest["root"]).clean
+        assert rec.reconcile_gate(db, gate["root"]).clean

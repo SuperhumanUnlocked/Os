@@ -139,6 +139,8 @@ class TestDispatch:
             "ingest-bundles",
             "reconcile",
             "catalog",
+            "observe",
+            "descriptor",
         }
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -30,6 +31,7 @@ from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
 from Gepetto.E3.llmac.ledger import bundles as ledger_bundles
 from Gepetto.E3.llmac.ledger import catalog as ledger_catalog
+from Gepetto.E3.llmac.ledger import descriptor as ledger_descriptor
 from Gepetto.E3.llmac.ledger import events as ev_contract
 from Gepetto.E3.llmac.ledger import connection as ledger_connection
 from Gepetto.E3.llmac.ledger import ingest as ledger_ingest
@@ -243,6 +245,64 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SCHEME",
         help="authority scheme this context admits; repeatable (default: all admissible)",
     )
+
+    observe = subcommands.add_parser(
+        "observe", help="capture and ingest a normalized device observation"
+    )
+    observe_commands = observe.add_subparsers(dest="observe_command", required=True)
+
+    capture = observe_commands.add_parser(
+        "capture", help="run the read-only capture over ssh and write the raw bytes"
+    )
+    capture.add_argument("--host", required=True, metavar="USER@HOST")
+    capture.add_argument("--device-id", required=True, metavar="ID")
+    capture.add_argument(
+        "--raw-dir", metavar="DIR", help="where the raw outputs go (default: under the harvest root)"
+    )
+    capture.add_argument(
+        "--observation", metavar="FILE", help="where the normalized observation goes"
+    )
+
+    observe_ingest = observe_commands.add_parser(
+        "ingest", help="record a normalized observation as an accepted source fact"
+    )
+    observe_ingest.add_argument("observation", help="path to device-observation.json")
+    observe_ingest.add_argument("--db", metavar="PATH")
+
+    descriptor = subcommands.add_parser(
+        "descriptor", help="derive, authorize and gate-check a device descriptor"
+    )
+    descriptor_commands = descriptor.add_subparsers(dest="descriptor_command", required=True)
+
+    derive = descriptor_commands.add_parser(
+        "derive", help="emit a descriptor DRAFT for operator review; authorizes nothing"
+    )
+    derive.add_argument(
+        "--from-observation", required=True, metavar="REF",
+        help="observation file path, or its 64-hex observation_digest in this ledger",
+    )
+    derive.add_argument("--id", required=True, metavar="ID", help="device_descriptor_id")
+    derive.add_argument("--entry-version", default="v1", metavar="VERSION")
+    derive.add_argument("--out", metavar="FILE", help="write the draft here")
+    derive.add_argument("--db", metavar="PATH")
+
+    authorize = descriptor_commands.add_parser(
+        "authorize", help="the operator step: authorize a reviewed descriptor"
+    )
+    authorize.add_argument("descriptor", help="path to the reviewed descriptor JSON")
+    authorize.add_argument("--operation-id", required=True, metavar="ID")
+    authorize.add_argument("--authority", default="OPERATOR_INTERIM", metavar="REF")
+    authorize.add_argument("--db", metavar="PATH")
+
+    gate = descriptor_commands.add_parser(
+        "gate", help="compare an authorized descriptor against a bound observation"
+    )
+    gate.add_argument("--descriptor", required=True, metavar="REF", help="catalog binding ref")
+    gate.add_argument(
+        "--observation", required=True, metavar="REF",
+        help="observation file path, or its 64-hex observation_digest in this ledger",
+    )
+    gate.add_argument("--db", metavar="PATH")
     return parser
 
 
@@ -252,7 +312,7 @@ def _ledger_db(args) -> Path:
 
 def _harvest_root(args) -> Path:
     """An explicit --harvest-root still goes through the same absolute/no-traversal rules."""
-    if args.harvest_root:
+    if getattr(args, "harvest_root", None):
         return ledger_ingest.resolve_harvest_root(
             {"paths": {"llmac_harvest_root": args.harvest_root}}, {}
         )
@@ -419,6 +479,181 @@ def _catalog(args, out) -> int:
     }[args.catalog_command](args, out)
 
 
+_HEX64_LEN = 64
+
+
+def _load_observation(args, ref: str) -> dict:
+    """A file path or a digest already in the ledger. Both name one observation."""
+    if len(ref) == _HEX64_LEN and all(c in "0123456789abcdef" for c in ref):
+        with ledger_connection.read_session(_ledger_db(args)) as conn:
+            payload = ledger_descriptor.find_accepted_observation(conn, ref)
+        if payload is None:
+            raise ledger_descriptor.DescriptorError(
+                f"no accepted observation {ref[:12]} in this ledger"
+            )
+        return {
+            "observation_schema_version": payload["observation_schema_version"],
+            "device_id": payload["device_id"],
+            "captured_at": payload["captured_at"],
+            "capture_channel": payload["capture_channel"],
+            "readings": payload["readings"],
+        }
+    return json.loads(Path(ref).read_text(encoding="utf-8"))
+
+
+def _observe_capture(args, out) -> int:
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    raw_dir = (
+        Path(args.raw_dir)
+        if args.raw_dir
+        else _harvest_root(args) / ledger_descriptor.RAW_CAPTURE_DIR_NAME / args.device_id / stamp
+    )
+    observation_path = (
+        Path(args.observation)
+        if args.observation
+        else LEDGER_DB_PATH.parent.parent / "observations" / f"{args.device_id}.{stamp}.observation.json"
+    )
+
+    script = ledger_descriptor.capture_script()
+    argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", args.host, script]
+    print(f"channel        ssh BatchMode=yes -> {args.host}", file=out)
+    print(f"commands       {len(ledger_descriptor.CAPTURE_COMMANDS)} read-only probes", file=out)
+    completed = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+    if completed.returncode != 0:
+        raise ledger_descriptor.DescriptorError(
+            f"capture failed on {args.host}: {completed.stderr.strip()[:200]}"
+        )
+
+    raw = ledger_descriptor.parse_capture(completed.stdout)
+    observation = ledger_descriptor.build_observation(
+        device_id=args.device_id,
+        captured_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        capture_channel=ledger_descriptor.CAPTURE_CHANNEL_SSH,
+        raw=raw,
+    )
+    written = ledger_descriptor.write_capture(raw_dir, raw)
+    ledger_descriptor.write_json(observation_path, observation)
+    digest = ledger_descriptor.observation_digest(observation)
+
+    print(f"raw capture    {raw_dir}  ({len(written)} files)", file=out)
+    print(f"observation    {observation_path}", file=out)
+    print(f"observation_digest {digest}", file=out)
+    for axis in ledger_descriptor.PLATFORM_AXES:
+        print(f"  {axis:26s} {observation['readings'][axis]}", file=out)
+    print("", file=out)
+    print("next (step 1, raw registration):  llmac ingest", file=out)
+    print(f"next (step 2, observation):       llmac observe ingest {observation_path}", file=out)
+    return _result(out, "CAPTURED", "-")
+
+
+def _observe_ingest(args, out) -> int:
+    path = Path(args.observation)
+    observation = json.loads(path.read_text(encoding="utf-8"))
+    db = _ledger_db(args)
+    applied = ledger_connection.apply_migrations(db)
+    if applied:
+        print(f"migrations     applied {applied}", file=out)
+    try:
+        ref = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        ref = path.name
+    result = ledger_descriptor.ingest_observation(
+        db,
+        observation,
+        artifact_ref=ref,
+        byte_size=path.stat().st_size,
+        content_digest=ledger_descriptor.sha256_file(path),
+    )
+    digest = ledger_descriptor.observation_digest(observation)
+    print(f"device_id      {observation['device_id']}", file=out)
+    print(f"observation_digest {digest}", file=out)
+    print(f"disposition    FACT_ACCEPTED", file=out)
+    print(f"artifact_ref   {ref}", file=out)
+    print(
+        f"event          {'appended' if result.inserted else 'no-op (already recorded)'} "
+        f"at ledger_seq {result.ledger_seq}",
+        file=out,
+    )
+    return _result(out, "INGESTED" if result.inserted else "ALREADY_INGESTED", "-")
+
+
+def _descriptor_derive(args, out) -> int:
+    observation = _load_observation(args, args.from_observation)
+    draft = ledger_descriptor.derive_draft(
+        observation, device_descriptor_id=args.id, entry_version=args.entry_version
+    )
+    target = (
+        Path(args.out)
+        if args.out
+        else LEDGER_DB_PATH.parent.parent / "descriptors" / f"{args.id}.{args.entry_version}.draft.json"
+    )
+    ledger_descriptor.write_json(target, draft)
+    print(f"draft          {target}", file=out)
+    print(f"derived_from   {draft['derived_from_observation_digest']}", file=out)
+    print("authorized     NO - a draft is a proposal; review it, then authorize", file=out)
+    print(json.dumps(draft, indent=2, sort_keys=True), file=out)
+    print("", file=out)
+    print(
+        f"operator step: llmac descriptor authorize {target} --operation-id <decision-id>",
+        file=out,
+    )
+    return _result(out, "DRAFTED", "-")
+
+
+def _descriptor_authorize(args, out) -> int:
+    descriptor = json.loads(Path(args.descriptor).read_text(encoding="utf-8"))
+    db = _ledger_db(args)
+    applied = ledger_connection.apply_migrations(db)
+    if applied:
+        print(f"migrations     applied {applied}", file=out)
+    result = ledger_descriptor.authorize_descriptor(
+        db, descriptor, operation_id=args.operation_id, authority_ref=args.authority
+    )
+    entry = result.entry
+    print(f"descriptor     {entry.catalog_entry_id}@{entry.entry_version}", file=out)
+    print(f"entry_kind     {entry.entry_kind}", file=out)
+    print(f"frozen_digest  {entry.frozen_digest}", file=out)
+    print(f"authority      {entry.authority_ref}", file=out)
+    print(f"binding_ref    {entry.binding_ref}", file=out)
+    return _result(out, "AUTHORIZED" if result.authored else "ALREADY_AUTHORIZED", "-")
+
+
+def _descriptor_gate(args, out) -> int:
+    observation = _load_observation(args, args.observation)
+    with ledger_connection.read_session(_ledger_db(args)) as conn:
+        body = ledger_descriptor.load_authorized_descriptor(conn, args.descriptor)
+    result = ledger_descriptor.gate_check(body, observation)
+    print(f"descriptor     {args.descriptor}", file=out)
+    print(f"descriptor_digest  {result.descriptor_digest}", file=out)
+    print(f"observation_digest {result.observation_digest}", file=out)
+    if result.passed:
+        print("gate           PASS - every authorized axis matches the observation", file=out)
+        return _result(out, "GATE_PASS", "-")
+    print("gate           REFUSED", file=out)
+    if result.mismatches:
+        print(f"mismatch_axis  DEVICE_DESCRIPTOR", file=out)
+        for mismatch in result.mismatches:
+            print(
+                f"  {mismatch.axis:26s} expected {mismatch.expected!r}, observed {mismatch.observed!r}",
+                file=out,
+            )
+    print(f"reason         {result.refusal}", file=out)
+    _result(out, "MANIFEST_MISMATCH", "-")
+    return EXIT_FAILED
+
+
+def _observe(args, out) -> int:
+    return {"capture": _observe_capture, "ingest": _observe_ingest}[args.observe_command](args, out)
+
+
+def _descriptor(args, out) -> int:
+    return {
+        "derive": _descriptor_derive,
+        "authorize": _descriptor_authorize,
+        "gate": _descriptor_gate,
+    }[args.descriptor_command](args, out)
+
+
 def _reconcile(args, out) -> int:
     """Both roots, each with its own section: they answer different questions."""
     db = _ledger_db(args)
@@ -476,12 +711,16 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return EXIT_FAILED
 
     # The ledger commands reach the harvest root and the ledger, never the gate root.
-    if args.command in ("ingest", "ingest-bundles", "reconcile", "catalog"):
+    if args.command in (
+        "ingest", "ingest-bundles", "reconcile", "catalog", "observe", "descriptor",
+    ):
         handler = {
             "ingest": _ingest,
             "ingest-bundles": _ingest_bundles,
             "reconcile": _reconcile,
             "catalog": _catalog,
+            "observe": _observe,
+            "descriptor": _descriptor,
         }[args.command]
         try:
             return handler(args, out)
@@ -496,6 +735,8 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             ledger_ingest.IngestError,
             ledger_bundles.BundleIngestError,
             ledger_catalog.CatalogError,
+            ledger_descriptor.DescriptorError,
+            subprocess.SubprocessError,
             ev_contract.EventContractError,
             OSError,
             ValueError,
