@@ -12,9 +12,10 @@
 #   Layer 2: Assessment parameters (timeouts, limits, logging)
 #
 # CLI flags (--device, --runtime, --model) override defaults at runtime.
-# No hardcoded IPs outside of device profiles.
+# The Spark address comes from GEPETTO_SPARK_HOST, defaulting to the value below.
 # ============================================================================
 
+import os
 from pathlib import Path
 
 # Layer 1: Device Profiles
@@ -29,7 +30,10 @@ from pathlib import Path
 
 DEVICES = {
     "spark": {
-        "host": "192.168.50.151",
+        # GEPETTO_SPARK_HOST is the repo-wide name for this value (config/loader.py:53).
+        # The literal stays as the documented default so a machine without the variable
+        # behaves exactly as before.
+        "host": os.environ.get("GEPETTO_SPARK_HOST", "192.168.50.151"),
         "runtimes": {
             "vllm": {
                 "port": 8001,

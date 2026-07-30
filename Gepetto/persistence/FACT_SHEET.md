@@ -33,10 +33,17 @@ System databases only. Knowledge databases are out of scope.
 
 Currently managed:
 
-| DB | File | Migrations | Seeds |
-|----|------|------------|-------|
-| `registry` | `Gepetto/EC/registry/data/registry.db` | `Gepetto/EC/registry/migrations/` | — |
-| `governance` | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` |
+| DB | Role / Owner | File | Migrations | Seeds | Baseline |
+|----|--------------|------|------------|-------|----------|
+| `registry` | `registry` / EC | `Gepetto/EC/registry/data/registry.db` | `Gepetto/EC/registry/migrations/` | — | `EC/registry/seeds/registry_baseline.json` |
+| `governance` | `governance` / MK | `Gepetto/MK/governance/data/governance.db` | `Gepetto/MK/governance/migrations/` | `Gepetto/MK/governance/seeds/` | `MK/governance/seeds/governance_baseline.json` |
+| `access` | `access` / EC | `Gepetto/EC/file_service/data/access.db` | `Gepetto/EC/file_service/migrations/` | — | — |
+| `llmac` | `llmac_ledger` / E3 | `Gepetto/E3/llmac/data/llmac.db` | `Gepetto/E3/llmac/migrations/` | — | `E3/llmac/backups/llmac_baseline.json` |
+
+`llmac` is an append-only event ledger: its baseline lives under `backups/`, never `seeds/`,
+because it is a backup artifact and not curated content to reseed from. Its recovery arms are
+snapshot-restore plus a seed arm that refuses out loud — a ledger is replaced whole, never
+row by row.
 
 DB registry lives in `db_registry.py` as `_DEFAULT_DB_REGISTRY: dict[str, DbSpec]` (neutral seam; moved out of `cli.py` 2026-07-10 — domain code must never import the CLI, enforced by `tests/test_db_registry_guard.py`).
 
@@ -56,6 +63,12 @@ python -m Gepetto.persistence <command> [options]
 | `migrate up --db <n> [--target N] [--dry-run]` | Apply pending migrations. |
 | `adopt --db <n> --as-version N` | One-shot adoption of pre-existing DB with fingerprint verification. |
 | `seed --db <n> [--force]` | Apply ordered seed files. Refuses on non-empty target unless `--force`. |
+| `stamp [--db <n>]` | Write the `_sys_metadata` identity stamp (role + owner). Idempotent; refuses to overwrite a differing stamp. |
+| `snapshot --db <n>` | Take a restore-eligible curation snapshot beside the DB file. |
+| `export-baseline --db <n> [--force-min-row-shrink]` | Manifest-validated curated export through the structural + semantic gate. |
+| `recover --db <n>` | Snapshot-first recovery with the role's capability arms. |
+| `preflight` | Boot gate over every registered DB. No `--db`; exit 3 on policy fallback. |
+| `resilience-policy-check [path]` | Validate the MK resilience policy. |
 
 Exit codes: `0` success, `1` operational failure, `2` argparse usage error.
 
@@ -66,7 +79,7 @@ from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.bootstrap import check, BootstrapState
 from Gepetto.persistence.adopt import adopt
 from Gepetto.persistence.seed import apply_seeds
-from Gepetto.persistence.cli import DEFAULT_DB_REGISTRY, expected_version
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 ```
 
 ---
