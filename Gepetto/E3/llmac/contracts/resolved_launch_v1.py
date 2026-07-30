@@ -107,7 +107,10 @@ RUNTIME_IDENTITY_FIELDS = ("image_tag", "image_digest", "runtime_version", "trt_
 ENVIRONMENT_FIELDS = ("literal_values", "resolved_binding_values", "secret_refs")
 ENVIRONMENT_VALUE_MAPS = ("literal_values", "resolved_binding_values")
 MOUNT_FIELDS = ("source_path", "target", "mode")
-MOUNT_MODES = ("ro", "rw")
+# Owned by the binding contract, which this module already depends on. An alias rather than a
+# copy: a mount and the binding it resolves are compared field for field, so the wider of two
+# vocabularies would let a descriptor state a mode its own Profile could not.
+MOUNT_MODES = ab.MOUNT_MODES
 ULIMIT_FIELDS = ("soft", "hard")
 PUBLISH_FIELDS = ("host_port", "container_port")
 API_IDENTITY_FIELDS = ("rule", "served_model_name")
@@ -578,7 +581,13 @@ def validate_resolved_artifact_bindings(value: object, mounts: list) -> list:
             ab.validate_container_target(block["container_target"], f"{label}.container_target")
         except ab.ArtifactBindingError as exc:
             raise ResolvedLaunchError(str(exc)) from exc
-        _require_token(block["mode"], f"{label}.mode")
+        # Checked here and not only against a supplied Profile: a descriptor validated alone
+        # would otherwise still be able to state a mode no projector has a vocabulary for.
+        _require(
+            block["mode"] in MOUNT_MODES,
+            f"{label}.mode must be one of {MOUNT_MODES}, got {block['mode']!r}; the earlier "
+            f"free-token form is deliberately narrowed, and a projector needs the closed set",
+        )
         # A digested artifact that is also an ordinary mount would be pinned on one path and
         # free on the other, and the free one wins at run time.
         _require(

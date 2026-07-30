@@ -179,6 +179,41 @@ class TestTheSecretsAreNamesOnly:
         assert dp.home_relative_word("~/.config/x", "p") == "~/'.config/x'"
         assert dp.home_relative_word("/etc/x", "p") == "'/etc/x'"
 
+
+class TestTheTildeEmissionIsPinned:
+    """The fix was found by reading emitted text, not by a failing test. These freeze it.
+
+    A single-quoted tilde makes the shell look for a directory literally named `~`, so the
+    start would fail to find its secrets file while every unit test stayed green.
+    """
+
+    def test_the_source_line_expands_rather_than_quoting_the_tilde(self):
+        text = dp.project(script_plan())
+        assert "source ~/'.config/gepetto/secrets.env'" in text
+
+    def test_no_fully_quoted_tilde_form_appears_anywhere(self):
+        for path in ("~/.config/gepetto/secrets.env", "~/x/y.env"):
+            text = dp.project(script_plan(secrets_source_path=path))
+            assert f"'{path}'" not in text
+            assert "'~" not in text
+
+    def test_an_absolute_source_path_carries_no_tilde_at_all(self):
+        text = dp.project(script_plan(secrets_source_path="/etc/gepetto/secrets.env"))
+        assert "~" not in text
+
+    @pytest.mark.parametrize("path", ["~/.config/gepetto/secrets.env", "~/a/b/c.env"])
+    def test_the_emitted_word_is_the_prefix_plus_a_quoted_remainder(self, path):
+        remainder = path[len(dp.HOME_WORD_PREFIX):]
+        assert dp.home_relative_word(path, "p") == dp.HOME_WORD_PREFIX + dp.quote(remainder)
+
+    def test_a_mount_source_can_carry_no_tilde_to_emit(self):
+        # The `-v` half of this pin is unreachable: the plan grammar refuses a home-relative
+        # mount source, so no tilde can reach a mount token. Pinned as a refusal so the day
+        # someone allows one, this test is what says the emission rule needs extending too.
+        with pytest.raises(sp.ScriptPlanError, match="mount source must be an absolute POSIX path"):
+            sp.Mount("~/trtllm/hf-cache", "/root/.cache/huggingface", "rw")
+        assert "~" not in dp.project(script_plan(secrets_source_path="/etc/x.env"))
+
     def test_an_absolute_source_path_is_fully_quoted(self):
         assert "source '/etc/gepetto/secrets.env'" in dp.project(
             script_plan(secrets_source_path="/etc/gepetto/secrets.env")

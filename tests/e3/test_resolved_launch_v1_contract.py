@@ -589,6 +589,40 @@ class TestResolvedArtifactBindings:
         descriptor, record = self._pair()
         assert rl.validate_resolved_launch(descriptor, record) is descriptor
 
+    @pytest.mark.parametrize("mode", rl.MOUNT_MODES)
+    def test_both_mount_modes_are_accepted(self, mode):
+        # The Profile side must agree, since the pair is compared field for field.
+        config = plugin_config()
+        config["artifact_bindings"] = [dict(config["artifact_bindings"][0], mode=mode)]
+        agreeing = profile(
+            config=config,
+            validation_expectations=expectations(reasoning_parser=activation("super_v3")),
+        )
+        descriptor = resolved_launch(
+            record=agreeing, resolved_artifact_bindings=[resolved_binding(mode=mode)]
+        )
+        assert rl.validate_resolved_launch(descriptor, agreeing)
+
+    @pytest.mark.parametrize("mode", ["RW", "z", "ro,Z", "readonly", "", None, 1])
+    def test_a_mode_outside_the_vocabulary_is_refused_without_a_profile(self, mode):
+        # The standalone case: before this, only a supplied Profile could catch it, so a
+        # descriptor validated alone could state a mode no projector has a vocabulary for.
+        descriptor = resolved_launch(resolved_artifact_bindings=[resolved_binding(mode=mode)])
+        with pytest.raises(
+            ResolvedLaunchError, match=r"resolved_artifact_bindings\[0\].mode must be one of"
+        ):
+            rl.validate_resolved_launch(descriptor)
+
+    def test_the_mode_refusal_names_the_narrowing(self):
+        descriptor = resolved_launch(resolved_artifact_bindings=[resolved_binding(mode="z")])
+        with pytest.raises(ResolvedLaunchError, match="deliberately narrowed"):
+            rl.validate_resolved_launch(descriptor)
+
+    def test_the_vocabulary_is_the_binding_contract_s_and_not_a_copy(self):
+        # Ownership direction, pinned: the binding contract owns the pair, this module aliases
+        # it. `is` rather than `==` so a re-declared equal tuple still fails.
+        assert rl.MOUNT_MODES is ab.MOUNT_MODES
+
     def test_the_field_set_is_exact(self):
         assert rl.RESOLVED_BINDING_FIELDS == (
             "artifact_ref",
