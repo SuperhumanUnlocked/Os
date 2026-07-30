@@ -53,6 +53,14 @@ GAP_MANIFEST_DIGEST = "MANIFEST_DIGEST_UNVERIFIED"
 # How many gap instances a report carries per class; the count is always exact.
 GAP_SAMPLE = 20
 
+# One ledger, two roots. The reverse sweep -- "registered but no longer on disk" --
+# must only ever look at the artifacts its own root put there, or each section would
+# report the other's files as missing.
+HARVEST_ARTIFACT_KINDS = frozenset(
+    {"RECORD", "MANIFEST", "SIDECAR", "INVENTORY_MANIFEST", "RAW_TREE", "RAW_FILE"}
+)
+GATE_ARTIFACT_KINDS = frozenset({"EVIDENCE_BUNDLE"})
+
 
 @dataclass(frozen=True)
 class Gap:
@@ -256,10 +264,12 @@ def reconcile(db_path: str | Path, root: str | Path) -> ReconcileReport:
             report.standalone_registered += 1
         accounted.add(ref)
 
-    # --- anything the ledger claims but the disk no longer has ---------------------
+    # --- anything this root registered but the disk no longer has -------------------
     tree_refs = {tree.root_ref for tree in report.trees}
     for ref in sorted(registered):
         if ref in accounted or ref in tree_refs:
+            continue
+        if registered[ref].get("artifact_kind") not in HARVEST_ARTIFACT_KINDS:
             continue
         report.gaps.append(Gap(GAP_MISSING_ON_DISK, ref, "registered, but not found on disk"))
 
@@ -300,4 +310,144 @@ def render(report: ReconcileReport) -> list[str]:
             break
         lines.append(f"   {gap.kind:26s} {gap.artifact_ref}  ({gap.detail})")
         shown += 1
+    return lines
+
+
+# ==========================================================================
+# Gate root
+# ==========================================================================
+# The gate store answers a different question from the harvest transports, so it gets
+# its own section rather than a shared total. Counting axes stay separated: files,
+# overlay records, semantic events, registration events and deferred entries measure
+# five different things, and adding them would describe none of them.
+
+
+GAP_BUNDLE_NOT_INGESTED = "BUNDLE_NOT_INGESTED"
+GAP_OVERLAY_NOT_INGESTED = "OVERLAY_NOT_INGESTED"
+
+
+@dataclass
+class GateAxes:
+    files: int = 0
+    files_registered: int = 0
+    bundles: int = 0
+    bundles_ingested: int = 0
+    overlay_records: int = 0
+    semantic_events: int = 0
+    run_events: int = 0
+    reclassification_events: int = 0
+    identity_migration_events: int = 0
+    registration_events: int = 0
+    deferred: int = 0
+
+
+@dataclass
+class GateReconcileReport:
+    root: Path
+    axes: GateAxes = field(default_factory=GateAxes)
+    census: list = field(default_factory=list)
+    deferred: list = field(default_factory=list)
+    gaps: list[Gap] = field(default_factory=list)
+
+    @property
+    def unaccounted(self) -> int:
+        return self.axes.files - self.axes.files_registered
+
+    @property
+    def clean(self) -> bool:
+        return not self.gaps and self.unaccounted == 0
+
+
+def reconcile_gate(db_path: str | Path, root: str | Path) -> GateReconcileReport:
+    """Every gate file against its ledger registration, every bundle against its run event."""
+    from Gepetto.E3.llmac.ledger import bundles as bnd
+    from Gepetto.E3.llmac.ledger import events as ev
+    from Gepetto.E3.llmac.ledger import views
+
+    db_path, root = Path(db_path), Path(root)
+    if not root.is_dir():
+        raise bnd.BundleIngestError(f"gate root is not a directory: {root}")
+
+    plan = bnd.plan_gate(root)
+    report = GateReconcileReport(root=root, census=plan.census, deferred=plan.deferred)
+    registered = _registered_artifacts(db_path)
+
+    report.axes.files = len(plan.census)
+    report.axes.bundles = len(plan.bundles)
+    report.axes.overlay_records = plan.overlay_record_count
+    report.axes.registration_events = len(plan.registration_events)
+    report.axes.deferred = len(plan.deferred)
+    report.axes.run_events = len(plan.run_events)
+    report.axes.reclassification_events = sum(
+        1 for e in plan.overlay_events
+        if e.event_class == ev.CLASS_RECLASSIFICATION_AUTHORIZED
+    )
+    report.axes.identity_migration_events = sum(
+        1 for e in plan.overlay_events
+        if e.event_class == ev.CLASS_INTERPRETATION_ADDED
+    )
+    report.axes.semantic_events = len(plan.semantic_events)
+
+    on_disk = {entry.ref for entry in plan.census}
+    for entry in plan.census:
+        if _check(report, entry.ref, registered, entry.digest):
+            report.axes.files_registered += 1
+    for ref in sorted(registered):
+        if ref in on_disk:
+            continue
+        if registered[ref].get("artifact_kind") not in GATE_ARTIFACT_KINDS:
+            continue
+        report.gaps.append(Gap(GAP_MISSING_ON_DISK, ref, "registered, but not found on disk"))
+
+    with conn_mod.read_session(db_path) as conn:
+        held = {row["event_digest"] for row in views.effective_events(conn)}
+        superseded = {row["event_digest"] for row in views.superseded_events(conn)}
+        present = held | superseded
+        for bundle, event in zip(plan.bundles, plan.run_events):
+            if event.event_digest in present:
+                report.axes.bundles_ingested += 1
+            else:
+                report.gaps.append(
+                    Gap(GAP_BUNDLE_NOT_INGESTED, bundle.ref, "no RUN_RECORDED event")
+                )
+        for event in plan.overlay_events:
+            if event.event_digest not in present:
+                report.gaps.append(
+                    Gap(
+                        GAP_OVERLAY_NOT_INGESTED,
+                        event.payload["overlay"]["target_ref"],
+                        f"no {event.event_class} event",
+                    )
+                )
+    return report
+
+
+def render_gate(report: GateReconcileReport) -> list[str]:
+    """Five axes, never one total."""
+    a = report.axes
+    lines = [f"gate root      {report.root}"]
+    lines.append(f"files          {a.files_registered}/{a.files} registered (census below)")
+    lines.append(f"overlay records {a.overlay_records} on disk")
+    lines.append(
+        f"semantic events {a.semantic_events} = {a.run_events} RUN_RECORDED "
+        f"+ {a.reclassification_events} RECLASSIFICATION_AUTHORIZED "
+        f"+ {a.identity_migration_events} INTERPRETATION_ADDED"
+    )
+    lines.append(f"registration events {a.registration_events}")
+    lines.append(f"bundles        {a.bundles_ingested}/{a.bundles} ingested")
+    lines.append(f"deferred       {a.deferred} entries not applied")
+    for item in report.deferred:
+        lines.append(f"   {item.reason:24s} {item.target_ref[:24]}  ({item.detail})")
+    lines.append(f"census         {len(report.census)} files")
+    for entry in report.census:
+        lines.append(
+            f"   {entry.file_type:26s} {entry.digest[:12]} {entry.byte_size:>9,}  "
+            f"{entry.disposition:14s} {entry.ref}"
+        )
+    if report.clean:
+        lines.append("ZERO UNACCOUNTED GATE FILES")
+        return lines
+    lines.append(f"GAPS: {len(report.gaps)}")
+    for gap in report.gaps[:GAP_SAMPLE]:
+        lines.append(f"   {gap.kind:26s} {gap.artifact_ref}  ({gap.detail})")
     return lines

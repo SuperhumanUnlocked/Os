@@ -161,7 +161,17 @@ def _req_mapping(block: dict, key: str, label: str) -> dict:
 # Row builders
 # ==========================================================================
 
-_SUBJECT_KEYS = ("subject_id", "subject_descriptor", "device_id", "startup_profile_hash")
+# A descriptor that cannot be reconstructed is recorded as absent with a reason,
+# never as a guess: a fabricated descriptor would contradict the id it is keyed on.
+DESCRIPTOR_ABSENCE_REASONS = ("NOT_RECONSTRUCTABLE",)
+
+_SUBJECT_KEYS = (
+    "subject_id",
+    "subject_descriptor",
+    "descriptor_absence_reason",
+    "device_id",
+    "startup_profile_hash",
+)
 _SUBJECT_SNAPSHOT_KEYS = ("subject_id", "snapshot", "captured_at")
 _CAMPAIGN_KEYS = (
     "campaign_id",
@@ -186,6 +196,7 @@ _RUN_KEYS = (
     "device_descriptor_digest",
     "device_observation_digest",
     "evidence_bundle_ref",
+    "legacy_campaign_ref",
 )
 _OBSERVATION_KEYS = ("observation_key", "value", "unit", "observed_at")
 _SOURCE_ARTIFACT_KEYS = (
@@ -220,12 +231,26 @@ _OVERLAY_KEYS = (
 def _subject_row(block: dict) -> dict:
     label = "payload.subject"
     _reject_unknown(block, _SUBJECT_KEYS, label)
+    has_descriptor = "subject_descriptor" in block
+    reason = _opt_choice(
+        block, "descriptor_absence_reason", label, DESCRIPTOR_ABSENCE_REASONS
+    )
+    if has_descriptor == (reason is not None):
+        _fail(
+            f"{label} must carry either a subject_descriptor or a "
+            f"descriptor_absence_reason, never both and never neither"
+        )
     return {
         "subject_id": _req_digest(block, "subject_id", label),
-        "subject_descriptor": _canonical_json(
-            _req_mapping(block, "subject_descriptor", label),
-            f"{label}.subject_descriptor",
+        "subject_descriptor": (
+            _canonical_json(
+                _req_mapping(block, "subject_descriptor", label),
+                f"{label}.subject_descriptor",
+            )
+            if has_descriptor
+            else None
         ),
+        "descriptor_absence_reason": reason,
         "device_id": _opt_str(block, "device_id", label),
         "startup_profile_hash": _opt_str(block, "startup_profile_hash", label),
     }
@@ -287,6 +312,8 @@ def _run_row(block: dict) -> dict:
         "device_descriptor_digest": _opt_digest(block, "device_descriptor_digest", label),
         "device_observation_digest": _opt_digest(block, "device_observation_digest", label),
         "evidence_bundle_ref": _opt_str(block, "evidence_bundle_ref", label),
+        # Provenance only: there is no campaigns row to reference and never will be.
+        "legacy_campaign_ref": _opt_str(block, "legacy_campaign_ref", label),
     }
 
 

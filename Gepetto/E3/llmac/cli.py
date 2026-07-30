@@ -27,6 +27,7 @@ from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.E3.llmac.ledger import bundles as ledger_bundles
 from Gepetto.E3.llmac.ledger import connection as ledger_connection
 from Gepetto.E3.llmac.ledger import ingest as ledger_ingest
 from Gepetto.E3.llmac.ledger import reconcile as ledger_reconcile
@@ -173,13 +174,30 @@ def build_parser() -> argparse.ArgumentParser:
         help="list the events that would be appended and write nothing",
     )
 
+    ingest_bundles = subcommands.add_parser(
+        "ingest-bundles",
+        help="record the gate bundles and their overlays in the ledger",
+    )
+    ingest_bundles.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    ingest_bundles.add_argument(
+        "--gate-root", metavar="DIR", help="override the configured evidence root"
+    )
+    ingest_bundles.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list the events that would be appended and write nothing",
+    )
+
     reconcile = subcommands.add_parser(
         "reconcile",
-        help="account every harvest file against its manifest and the ledger",
+        help="account every harvest and gate file against its manifest and the ledger",
     )
     reconcile.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
     reconcile.add_argument(
         "--harvest-root", metavar="DIR", help="override the configured harvest root"
+    )
+    reconcile.add_argument(
+        "--gate-root", metavar="DIR", help="override the configured evidence root"
     )
     return parser
 
@@ -236,12 +254,65 @@ def _ingest(args, out) -> int:
     return _result(out, "INGESTED", "-")
 
 
+def _gate_root(args):
+    if getattr(args, "gate_root", None):
+        return store.resolve_root({"paths": {"llmac_evidence_root": args.gate_root}}, {})
+    return store.resolve_root(load_config())
+
+
+def _ingest_bundles(args, out) -> int:
+    root = _gate_root(args)
+    plan = ledger_bundles.plan_gate(root)
+    print(f"gate root      {root}", file=out)
+    if args.dry_run:
+        for event in plan.semantic_events:
+            print(f"  {event.event_class:28s} {event.payload.get('run_event_id') or event.payload['overlay']['target_ref']}", file=out)
+        for event in plan.registration_events:
+            print(f"  {'REGISTRATION':28s} {event.payload['gate_group']}", file=out)
+        print(
+            f"planned        {len(plan.all_events)} events "
+            f"({len(plan.run_events)} runs, {len(plan.overlay_events)} overlays, "
+            f"{len(plan.registration_events)} registrations); "
+            f"{len(plan.census)} files, {len(plan.deferred)} deferred",
+            file=out,
+        )
+        return _result(out, "PLANNED", "-")
+
+    db = _ledger_db(args)
+    applied = ledger_connection.apply_migrations(db)
+    if applied:
+        print(f"migrations     applied {applied}", file=out)
+    report = ledger_bundles.execute_plan(db, plan)
+    print(f"ledger         {db}", file=out)
+    print(f"bundles        {report.bundles} ingested", file=out)
+    print(f"overlay records {report.overlay_records} on disk", file=out)
+    print(
+        f"semantic evts  {report.semantic_events} = {report.run_events} RUN_RECORDED "
+        f"+ {report.reclassification_events} RECLASSIFICATION_AUTHORIZED "
+        f"+ {report.identity_migration_events} INTERPRETATION_ADDED",
+        file=out,
+    )
+    print(f"registrations  {report.registration_events} events over {report.census_files} files", file=out)
+    print(f"deferred       {report.deferred} entries not applied", file=out)
+    print(
+        f"events         {report.appended} appended, {report.no_ops} no-op "
+        f"(already recorded), {report.total} total",
+        file=out,
+    )
+    return _result(out, "INGESTED", "-")
+
+
 def _reconcile(args, out) -> int:
-    root = _harvest_root(args)
-    report = ledger_reconcile.reconcile(_ledger_db(args), root)
-    for line in ledger_reconcile.render(report):
+    """Both roots, each with its own section: they answer different questions."""
+    db = _ledger_db(args)
+    harvest = ledger_reconcile.reconcile(db, _harvest_root(args))
+    for line in ledger_reconcile.render(harvest):
         print(line, file=out)
-    if not report.clean:
+    print("", file=out)
+    gate = ledger_reconcile.reconcile_gate(db, _gate_root(args))
+    for line in ledger_reconcile.render_gate(gate):
+        print(line, file=out)
+    if not (harvest.clean and gate.clean):
         _result(out, "GAPS", "-")
         return EXIT_FAILED
     return _result(out, "RECONCILED", "-")
@@ -288,14 +359,27 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return EXIT_FAILED
 
     # The ledger commands reach the harvest root and the ledger, never the gate root.
-    if args.command in ("ingest", "reconcile"):
-        handler = _ingest if args.command == "ingest" else _reconcile
+    if args.command in ("ingest", "ingest-bundles", "reconcile"):
+        handler = {
+            "ingest": _ingest,
+            "ingest-bundles": _ingest_bundles,
+            "reconcile": _reconcile,
+        }[args.command]
         try:
             return handler(args, out)
-        except (ledger_ingest.HarvestRootError, ledger_connection.LedgerConnectionError) as exc:
+        except (
+            ledger_ingest.HarvestRootError,
+            store.EvidenceRootError,
+            ledger_connection.LedgerConnectionError,
+        ) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
             return EXIT_CONFIG
-        except (ledger_ingest.IngestError, OSError, ValueError) as exc:
+        except (
+            ledger_ingest.IngestError,
+            ledger_bundles.BundleIngestError,
+            OSError,
+            ValueError,
+        ) as exc:
             print(f"FAILED: {exc}", file=sys.stderr)
             return EXIT_FAILED
 

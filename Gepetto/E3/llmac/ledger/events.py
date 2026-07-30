@@ -100,6 +100,9 @@ SCHEME_RUN_SPEC = "run-spec"
 SCHEME_OPERATOR = "operator"
 SCHEME_TRIANGLE = "triangle"
 SCHEME_MK = "mk"
+# Pre-ledger evidence authorizes itself by being the recorded artifact: the ref
+# names that artifact, never a person the record does not mention.
+SCHEME_LEGACY = "legacy"
 
 AUTHORITY_SCHEMES = (
     SCHEME_CATALOG,
@@ -108,6 +111,7 @@ AUTHORITY_SCHEMES = (
     SCHEME_OPERATOR,
     SCHEME_TRIANGLE,
     SCHEME_MK,
+    SCHEME_LEGACY,
 )
 
 _HEX64 = r"[0-9a-f]{64}"
@@ -122,6 +126,9 @@ _AUTHORITY_BODY = {
     SCHEME_OPERATOR: re.compile(rf"\A{_TOKEN}\Z"),
     SCHEME_TRIANGLE: re.compile(rf"\A{_TOKEN}\Z"),
     SCHEME_MK: re.compile(rf"\A{_TOKEN}\Z"),
+    # <artifact-kind>[@<schema-version>]#<content digest>; the version is present
+    # only where the artifact itself declares one.
+    SCHEME_LEGACY: re.compile(rf"\A{_LABEL}(@{_LABEL})?#{_HEX64}\Z"),
 }
 
 # Which authority may authorize which class. The two correction classes are not
@@ -132,8 +139,18 @@ AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
     CLASS_SOURCE_FACT_INGESTED: (SCHEME_IMPORTER,),
     CLASS_RUN_RECORDED: (SCHEME_RUN_SPEC,),
     CLASS_EXTRACTION_CORRECTED: (SCHEME_IMPORTER, SCHEME_OPERATOR, SCHEME_TRIANGLE),
-    CLASS_INTERPRETATION_ADDED: (SCHEME_OPERATOR, SCHEME_TRIANGLE, SCHEME_MK),
-    CLASS_RECLASSIFICATION_AUTHORIZED: (SCHEME_TRIANGLE, SCHEME_OPERATOR, SCHEME_MK),
+    CLASS_INTERPRETATION_ADDED: (
+        SCHEME_OPERATOR,
+        SCHEME_TRIANGLE,
+        SCHEME_MK,
+        SCHEME_LEGACY,
+    ),
+    CLASS_RECLASSIFICATION_AUTHORIZED: (
+        SCHEME_TRIANGLE,
+        SCHEME_OPERATOR,
+        SCHEME_MK,
+        SCHEME_LEGACY,
+    ),
     CLASS_RETENTION_RECORDED: (SCHEME_OPERATOR,),
 }
 
@@ -380,6 +397,12 @@ def normalize_authority_ref(value: object) -> str:
     if scheme not in _AUTHORITY_BODY:
         raise EventContractError(
             f"unknown authority scheme {scheme!r}; known schemes are {AUTHORITY_SCHEMES}"
+        )
+    # A body that only repeats its scheme names no authority at all.
+    if body.strip().lower() == scheme:
+        raise EventContractError(
+            f"authority_ref {value!r} is a placeholder: the body repeats the scheme "
+            f"instead of naming who or what authorized this"
         )
     if not _AUTHORITY_BODY[scheme].fullmatch(body):
         raise EventContractError(

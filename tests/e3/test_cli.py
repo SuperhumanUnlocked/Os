@@ -136,6 +136,7 @@ class TestDispatch:
             "verify-launch",
             "project-launch",
             "ingest",
+            "ingest-bundles",
             "reconcile",
         }
 

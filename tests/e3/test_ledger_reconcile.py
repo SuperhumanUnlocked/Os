@@ -219,3 +219,43 @@ class TestExitContract:
         db = lts.ledger_db(tmp_path)
         with pytest.raises(ing.HarvestRootError, match="not a directory"):
             rec.reconcile(db, tmp_path / "absent")
+
+
+class TestRootIsolation:
+    """One ledger, two roots. Neither section may report the other's files as missing."""
+
+    def test_gate_artifacts_do_not_surface_as_harvest_gaps(self, tmp_path):
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+
+        harvest = lts.build_harvest(tmp_path / "harvest")
+        gate = lts.build_gate(tmp_path / "gate")
+        db = lts.ledger_db(tmp_path)
+        ing.ingest(db, harvest["root"])
+        bnd.ingest_bundles(db, gate["root"])
+
+        harvest_report = rec.reconcile(db, harvest["root"])
+        assert harvest_report.clean, [g.artifact_ref for g in harvest_report.gaps]
+
+    def test_harvest_artifacts_do_not_surface_as_gate_gaps(self, tmp_path):
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+
+        harvest = lts.build_harvest(tmp_path / "harvest")
+        gate = lts.build_gate(tmp_path / "gate")
+        db = lts.ledger_db(tmp_path)
+        ing.ingest(db, harvest["root"])
+        bnd.ingest_bundles(db, gate["root"])
+
+        gate_report = rec.reconcile_gate(db, gate["root"])
+        assert gate_report.clean, [g.artifact_ref for g in gate_report.gaps]
+
+    def test_a_removed_gate_file_is_still_caught(self, tmp_path):
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+
+        gate = lts.build_gate(tmp_path / "gate")
+        db = lts.ledger_db(tmp_path)
+        bnd.ingest_bundles(db, gate["root"])
+        (gate["root"] / "outbox" / "audit-events.jsonl").unlink()
+
+        report = rec.reconcile_gate(db, gate["root"])
+        assert rec.GAP_MISSING_ON_DISK in [g.kind for g in report.gaps]
+        assert not report.clean

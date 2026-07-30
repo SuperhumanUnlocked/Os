@@ -417,3 +417,135 @@ def build_harvest(root, *, v2_dependency=True, sidecars=1, tree_files=2):
         "tree_files": tree_paths,
         "standalone": standalone,
     }
+
+
+# ==========================================================================
+# Synthetic gate store
+# ==========================================================================
+# A miniature of the real gate: a completed run, an aborted one, an INVALID one
+# filed under aborted/, a reclassification that supersedes the completed run, and
+# an identity migration with one applicable entry and one that names no run here.
+
+GATE_SUBJECT = "1" * 64
+GATE_SUBJECT_MIGRATED = "2" * 64
+GATE_CAMPAIGN = "3" * 64
+GATE_RUN_SPEC = "4" * 64
+
+
+def gate_manifest(run_event_id, *, run_state="COMPLETED", run_validity="VALID",
+                  metrics=True, device=True, invalid_reasons=()):
+    manifest = {
+        "manifest_schema_version": 1,
+        "run_kind": "PRP",
+        "run_event_id": run_event_id,
+        "run_spec_id": GATE_RUN_SPEC,
+        "expanded_subject_id": GATE_SUBJECT,
+        "run_state": run_state,
+        "run_validity": run_validity,
+        "invalid_reasons": list(invalid_reasons),
+        "attempt": 1,
+        "timestamps": {"started_at": "2026-07-22T14:00:00+00:00",
+                       "ended_at": "2026-07-22T14:05:00+00:00",
+                       "queued_at": "", "first_token_at": ""},
+        "_expected": {"runtime": "vllm", "expected_parser": "qwen3_coder"},
+        "measured_metrics": ({"fc_verdict": "PASS", "fc_requests": 2, "probe_latency_s": 0.5}
+                             if metrics else {}),
+        "device_state_at_start": ({"device_id": "spark", "captured_at": "2026-07-22T13:59:00Z",
+                                   "readings": {}} if device else {}),
+        "effective_config_diff": {"requested": {}, "effective": {"container_release": None},
+                                  "divergences": []},
+    }
+    return manifest
+
+
+def build_gate(root, *, with_reclassification=True, with_migration=True):
+    """A synthetic evidence root shaped like the real one. Returns what a test perturbs."""
+    from Gepetto.E3.llmac import evidence as store
+
+    root = Path(root)
+    store.ensure_layout(root)
+    runs = {}
+    plan = (
+        ("completed", "completed-run", {"run_state": "COMPLETED", "run_validity": "VALID"}),
+        ("aborted", "aborted-run", {"run_state": "ABORTED", "run_validity": "",
+                                    "metrics": False, "device": False}),
+        ("aborted", "invalid-run", {"run_state": "INVALID", "run_validity": "INVALID",
+                                    "metrics": False, "device": False,
+                                    "invalid_reasons": ("TELEMETRY_INCOMPLETE",)}),
+    )
+    for state_dir, label, kwargs in plan:
+        run_event_id = new_run_id()
+        bundle = root / state_dir / GATE_SUBJECT / GATE_CAMPAIGN / run_event_id
+        (bundle / store.RAW_DIR_NAME).mkdir(parents=True, exist_ok=True)
+        _write_json(bundle / store.MANIFEST_NAME, gate_manifest(run_event_id, **kwargs))
+        (bundle / store.RAW_DIR_NAME / "runtime-init.log").write_text("log\n", encoding="utf-8")
+        _write_json(bundle / store.HASH_INDEX_NAME, {"algorithm": "sha256", "files": {}})
+        runs[label] = {"run_event_id": run_event_id, "path": bundle, "state_dir": state_dir}
+
+    reclassification = None
+    if with_reclassification:
+        target = runs["completed-run"]["run_event_id"]
+        reclassification = _write_json(
+            root / store.RECLASSIFICATION_DIR / f"{target}.json",
+            {
+                "target_run_event_id": target,
+                "superseded_by_run_event_id": runs["aborted-run"]["run_event_id"],
+                "superseding": {"run_validity": "INVALID", "invalid_reason": "PROFILE_MISMATCH",
+                                "fc": "NOT_EVALUATED"},
+                "reason": "synthetic supersession",
+                "recorded_at": "2026-07-22T21:00:00+00:00",
+                "recorded_by": "operator",
+            },
+        )
+        _write_json(root / store.RECLASSIFICATION_DIR / store.HASH_INDEX_NAME,
+                    {"algorithm": "sha256", "files": {}})
+
+    migration = None
+    if with_migration:
+        migration_id = hashlib.sha256(b"synthetic-migration").hexdigest()
+        migration = _write_json(
+            root / store.IDENTITY_MIGRATION_DIR / f"{migration_id}.json",
+            {
+                "migration_id": migration_id,
+                "schema": "gate-identity-migration@v1",
+                "old_identity_rule": "gate-subject-identity@v1",
+                "new_identity_rule": "gate-subject-identity@v2",
+                "reason": "synthetic identity cutover",
+                "effective_from": {"commit": "a" * 40, "timestamp": "2026-07-22T16:00:00-06:00"},
+                "subjects": [
+                    {
+                        "old_subject_id": GATE_SUBJECT,
+                        "new_subject_id": GATE_SUBJECT_MIGRATED,
+                        "old_campaign_id": GATE_CAMPAIGN,
+                        "new_campaign_id": "5" * 64,
+                        "old_served_model_name": "gate-old-111111111111",
+                        "new_served_model_name": "gate-new-222222222222",
+                        "snapshot_reference": "applied.json",
+                        "affected_run_event_ids": [runs["completed-run"]["run_event_id"]],
+                    },
+                    {
+                        "old_subject_id": "6" * 64,
+                        "new_subject_id": "7" * 64,
+                        "old_campaign_id": "8" * 64,
+                        "new_campaign_id": "9" * 64,
+                        "old_served_model_name": "gate-old-333333333333",
+                        "new_served_model_name": "gate-new-444444444444",
+                        "snapshot_reference": "deferred.json",
+                        "affected_run_event_ids": [],
+                    },
+                ],
+            },
+        )
+        _write_json(root / store.IDENTITY_MIGRATION_DIR / store.HASH_INDEX_NAME,
+                    {"algorithm": "sha256", "files": {}})
+
+    (root / "outbox" / "audit-events.jsonl").write_text('{"event":"synthetic"}\n', encoding="utf-8")
+
+    return {
+        "root": root,
+        "runs": runs,
+        "reclassification": reclassification,
+        "migration": migration,
+        "subject_id": GATE_SUBJECT,
+        "migrated_subject_id": GATE_SUBJECT_MIGRATED,
+    }
