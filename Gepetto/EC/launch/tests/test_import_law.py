@@ -69,8 +69,10 @@ class TestTheInstrumentImportsStdlibOnly:
     def test_the_package_has_modules_to_check(self):
         assert [p.name for p in modules()] == [
             "__init__.py",
+            "docker_bash_projector.py",
             "plan.py",
             "renderer.py",
+            "script_plan.py",
             "strategy_vllm.py",
         ]
 
@@ -91,16 +93,33 @@ class TestTheInstrumentImportsStdlibOnly:
 
     @pytest.mark.parametrize("path", modules(), ids=lambda p: p.name)
     def test_every_sibling_import_is_relative(self, path):
+        siblings = {p.stem for p in modules()} - {"__init__"}
         for name, level in imported_names(path):
-            if name in ("plan", "renderer", "strategy_vllm"):
+            if name in siblings:
                 assert level > 0, f"{path.name} imports {name} absolutely"
 
     def test_the_loaded_modules_carry_no_organ_reference(self):
-        from Gepetto.EC.launch import plan, renderer, strategy_vllm
+        from Gepetto.EC.launch import (
+            docker_bash_projector,
+            plan,
+            renderer,
+            script_plan,
+            strategy_vllm,
+        )
 
-        for module in (plan, renderer, strategy_vllm):
+        for module in (docker_bash_projector, plan, renderer, script_plan, strategy_vllm):
             assert module.__name__.startswith(PACKAGE_NAME)
             for name in dir(module):
                 attribute = getattr(module, name)
                 origin = getattr(attribute, "__module__", "") or ""
                 assert not origin.startswith("Gepetto.E3"), f"{module.__name__}.{name}"
+
+    def test_the_projector_cannot_reach_a_serializer_for_the_payload(self):
+        """Opacity is an import-law question too: json is stdlib, so the whitelist admits it —
+        the payload's schema owner stays the only owner because this module never imports it."""
+        projector = PACKAGE / "docker_bash_projector.py"
+        # `from . import plan` reports an empty module name; the sibling itself is checked by
+        # the relative-import test above.
+        reached = {name for name, _level in imported_names(projector)} - {""}
+        assert "json" not in reached
+        assert reached <= {"base64", "__future__"}

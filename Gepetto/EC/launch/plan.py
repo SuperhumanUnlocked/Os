@@ -84,6 +84,10 @@ _ENVIRONMENT_NAME_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _KEY_RE = re.compile(r"\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\Z")
 _HOST_RE = re.compile(r"\A[A-Za-z0-9._+-]+\Z")
 
+# Public because the sibling script interface needs the same grammar, and two copies of a
+# variable-name rule would let one interface accept what the other refuses.
+ENVIRONMENT_NAME_RE = _ENVIRONMENT_NAME_RE
+
 
 def _require(condition: bool, message: str) -> None:
     if not condition:
