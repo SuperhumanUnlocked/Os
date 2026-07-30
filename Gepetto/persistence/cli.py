@@ -497,6 +497,17 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
             subject=data, oracle=oracle,
         )
         return ([CrossDbReferenceCheck()], ctx, (spec.db_path,), cleanup, ())
+    if role == "llmac_ledger":
+        # The ledger's semantic question is not "does it agree with another DB"
+        # but "does it still reproduce itself": digests, uniqueness, sequence,
+        # supersession, authority, and projection parity via a scratch rebuild.
+        # Owned by E3 and imported lazily, exactly like the MK/EC arms above.
+        from Gepetto.E3.llmac.ledger.integrity import LedgerIntegrityCheck
+
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db=spec.name, subject=data,
+        )
+        return ([LedgerIntegrityCheck(spec.db_path)], ctx, (spec.db_path,), noop, ())
     return (), None, (), noop, ()
 
 
@@ -690,14 +701,37 @@ def _registry_seed_restore(baseline_path: Path) -> SeedRestore:
     return _restore
 
 
+def _llmac_seed_restore(baseline_path: Path) -> SeedRestore:
+    """Bind the ledger's refusal of row-level seeding.
+
+    An append-only ledger cannot be recovered by importing rows into it: that is
+    precisely the mutation the whole design forbids. The arm is present and audible
+    rather than absent, so a recovery attempt is told why it stopped instead of
+    silently finding no capability.
+    """
+
+    def _refuse(db_path: Path) -> SeedRestoreOutcome:
+        return SeedRestoreOutcome(
+            ok=False,
+            detail=(
+                "the llmac ledger has no synthetic seed and is never restored row by "
+                f"row; recover it from a snapshot, or replace the whole file from the "
+                f"backup baseline at {baseline_path} via `llmac restore`"
+            ),
+        )
+
+    return _refuse
+
+
 def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
     """Resolve a DbSpec into a RecoveryContext with its v1 capability arms.
 
     The capability matrix is keyed on the authoritative ``db_role`` (not the
     CLI name) and defaults fail-closed (no arms) for any unknown role:
-      registry   -> snapshot + seed   (EC baseline callback, if baseline_path)
-      governance -> snapshot only      (no seed in v1)
-      access /…  -> neither            (identity stamp only -> fail-closed)
+      registry     -> snapshot + seed  (EC baseline callback, if baseline_path)
+      governance   -> snapshot only     (no seed in v1)
+      llmac_ledger -> snapshot + a seed arm that refuses (append-only)
+      access /…    -> neither           (identity stamp only -> fail-closed)
     The snapshot directory is the ``snapshots`` sibling of the DB file.
     """
     snapshot_dir = spec.db_path.parent / "snapshots"
@@ -714,6 +748,13 @@ def _recovery_context(spec: DbSpec, expected: int) -> RecoveryContext:
             spec.name, snapshot_restore=True, seed_restore=False
         )
         seed = None
+    elif spec.db_role == "llmac_ledger":
+        # Snapshot restore is the real arm. The seed arm exists only to refuse
+        # out loud -- see _llmac_seed_restore.
+        cap = RecoveryCapability(
+            spec.name, snapshot_restore=True, seed_restore=True
+        )
+        seed = _llmac_seed_restore(spec.baseline_path)
     else:
         cap = RecoveryCapability(
             spec.name, snapshot_restore=False, seed_restore=False

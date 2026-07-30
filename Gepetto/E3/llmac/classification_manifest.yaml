@@ -1,0 +1,169 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Ledger Classification Manifest"
+# DocType: "Config"
+# System: "E3"
+# Component: "Gepetto.E3.LLMAC.Ledger"
+# FilePath: "Gepetto/E3/llmac/classification_manifest.yaml"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   E3-owned classification of llmac.db. Drives the manifest-validated backup export.
+#   The class vocabulary is owned by the MK resilience policy; this file only assigns
+#   columns to it.
+# DocID: "e3-llmac-classification-manifest-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: ["Gepetto.MK.Policies.ResiliencePolicy"]
+# ---
+
+# BRIDGE 2026-07-30 — semantically backup-authoritative; vocabulary extension + export-selection generalization bound to S2b.
+#
+# ============================================================================
+# Every column below is a ledger fact: an event, or a projection derived from
+# one. None of it is a secret and none of it is volatile runtime state, so the
+# no-secrets hard rule holds trivially rather than by exception.
+#
+# `seedable-public` is the bridge spelling. It is not what these columns are —
+# they are backup-authoritative, which the vocabulary cannot yet say. The
+# marker above is dated so the compromise stays visible until S2b resolves it.
+#
+# The persistence classification engine hard-aborts on any unclassified
+# column, so a column added by a future migration MUST be added here before
+# the ledger can be exported. That gate is the point.
+# ============================================================================
+
+classification_manifest:
+  db_role: llmac_ledger
+  schema_owner: E3
+  tables:
+    - table: campaigns
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: seedable-public }
+        - { column: ledger_seq,           column_class: seedable-public }
+        - { column: campaign_id,          column_class: seedable-public }
+        - { column: subject_id,           column_class: seedable-public }
+        - { column: suite_version,        column_class: seedable-public }
+        - { column: capability_pack,      column_class: seedable-public }
+        - { column: sampling_regime,      column_class: seedable-public }
+        - { column: campaign_descriptor,  column_class: seedable-public }
+
+    - table: devices
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,        column_class: seedable-public }
+        - { column: ledger_seq,                 column_class: seedable-public }
+        - { column: device_id,                  column_class: seedable-public }
+        - { column: device_class,               column_class: seedable-public }
+        - { column: hardware_profile_hash,      column_class: seedable-public }
+        - { column: device_descriptor_digest,   column_class: seedable-public }
+        - { column: device_observation_digest,  column_class: seedable-public }
+        - { column: device_descriptor_ref,      column_class: seedable-public }
+
+    - table: events
+      table_class: durable-curated
+      columns:
+        - { column: ledger_seq,            column_class: seedable-public }
+        - { column: event_digest,          column_class: seedable-public }
+        - { column: payload_digest,        column_class: seedable-public }
+        - { column: event_class,           column_class: seedable-public }
+        - { column: event_schema_version,  column_class: seedable-public }
+        - { column: authority_ref,         column_class: seedable-public }
+        - { column: supersedes_event_ref,  column_class: seedable-public }
+        - { column: operation_id,          column_class: seedable-public }
+        - { column: payload,               column_class: seedable-public }
+        - { column: recorded_at,           column_class: seedable-public }
+
+    - table: ledger_meta
+      table_class: durable-curated
+      columns:
+        - { column: key,    column_class: seedable-public }
+        - { column: value,  column_class: seedable-public }
+
+    - table: overlay_records
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: seedable-public }
+        - { column: ledger_seq,           column_class: seedable-public }
+        - { column: overlay_kind,         column_class: seedable-public }
+        - { column: target_kind,          column_class: seedable-public }
+        - { column: target_ref,           column_class: seedable-public }
+        - { column: prior_reading,        column_class: seedable-public }
+        - { column: new_reading,          column_class: seedable-public }
+        - { column: rationale,            column_class: seedable-public }
+
+    - table: run_observations
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: seedable-public }
+        - { column: ledger_seq,           column_class: seedable-public }
+        - { column: run_event_id,         column_class: seedable-public }
+        - { column: observation_key,      column_class: seedable-public }
+        - { column: value_kind,           column_class: seedable-public }
+        - { column: value_text,           column_class: seedable-public }
+        - { column: value_num,            column_class: seedable-public }
+        - { column: unit,                 column_class: seedable-public }
+        - { column: observed_at,          column_class: seedable-public }
+
+    - table: runs
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,        column_class: seedable-public }
+        - { column: ledger_seq,                 column_class: seedable-public }
+        - { column: run_event_id,               column_class: seedable-public }
+        - { column: run_spec_id,                column_class: seedable-public }
+        - { column: campaign_id,                column_class: seedable-public }
+        - { column: subject_id,                 column_class: seedable-public }
+        - { column: device_id,                  column_class: seedable-public }
+        - { column: run_state,                  column_class: seedable-public }
+        - { column: run_validity,               column_class: seedable-public }
+        - { column: invalid_reasons,            column_class: seedable-public }
+        - { column: attempt,                    column_class: seedable-public }
+        - { column: started_at,                 column_class: seedable-public }
+        - { column: completed_at,               column_class: seedable-public }
+        - { column: device_descriptor_digest,   column_class: seedable-public }
+        - { column: device_observation_digest,  column_class: seedable-public }
+        - { column: evidence_bundle_ref,        column_class: seedable-public }
+        - { column: legacy_campaign_ref,        column_class: seedable-public }
+
+    - table: source_artifacts
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: seedable-public }
+        - { column: ledger_seq,           column_class: seedable-public }
+        - { column: artifact_ref,         column_class: seedable-public }
+        - { column: artifact_kind,        column_class: seedable-public }
+        - { column: content_digest,       column_class: seedable-public }
+        - { column: aggregate_digest,     column_class: seedable-public }
+        - { column: byte_size,            column_class: seedable-public }
+        - { column: file_count,           column_class: seedable-public }
+        - { column: provenance_status,    column_class: seedable-public }
+        - { column: evidence_eligible,    column_class: seedable-public }
+        - { column: ingest_disposition,   column_class: seedable-public }
+        - { column: manifest_ref,         column_class: seedable-public }
+
+    - table: subject_snapshots
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: seedable-public }
+        - { column: ledger_seq,           column_class: seedable-public }
+        - { column: subject_id,           column_class: seedable-public }
+        - { column: snapshot_digest,      column_class: seedable-public }
+        - { column: snapshot,             column_class: seedable-public }
+        - { column: captured_at,          column_class: seedable-public }
+
+    - table: subjects
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,        column_class: seedable-public }
+        - { column: ledger_seq,                 column_class: seedable-public }
+        - { column: subject_id,                 column_class: seedable-public }
+        - { column: subject_descriptor,         column_class: seedable-public }
+        - { column: descriptor_absence_reason,  column_class: seedable-public }
+        - { column: device_id,                  column_class: seedable-public }
+        - { column: startup_profile_hash,       column_class: seedable-public }
+

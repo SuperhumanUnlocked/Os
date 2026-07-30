@@ -1,0 +1,592 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "LLMAC Backup, Docking and Integrity Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.Llmac.LedgerBackupTests"
+# FilePath: "tests/e3/test_ledger_backup.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-30"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The DbSpec surfaces and its three role arms, classification completeness and the
+#   unclassified-column abort, snapshot consistency under a concurrent append, staged
+#   publication, the strict refusal, and export -> restore -> integrity round trips.
+# Version: "0.1.0"
+# DocID: "e3-llmac-ledger-backup-tests-001"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.LLMAC.Ledger", "Gepetto.Persistence"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""The export contract's whole claim is that the manifest describes a state that existed, so
+the test that matters most appends DURING the export and proves the new event landed beyond
+the watermark rather than half inside it.
+
+Staged publication is tested by breaking it on purpose: an export that fails after writing
+staging must leave the previous watermark and pointer exactly as they were.
+"""
+
+import json
+
+import pytest
+
+from Gepetto.E3.llmac.ledger import backup
+from Gepetto.E3.llmac.ledger import connection as cx
+from Gepetto.E3.llmac.ledger import events as ev
+from Gepetto.E3.llmac.ledger import integrity
+from Gepetto.E3.llmac.ledger import views
+from Gepetto.persistence.classification import (
+    ClassificationError,
+    introspect_schema,
+    load_manifest,
+)
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
+from Gepetto.persistence.identity import stamp_identity
+
+from . import ledger_test_support as lts
+
+SPEC = DEFAULT_DB_REGISTRY["llmac"]
+MANIFEST_PATH = SPEC.manifest_path
+
+
+def seeded_ledger(tmp_path, name="llmac.db"):
+    """A stamped, migrated ledger holding a few events of several classes."""
+    db = lts.ledger_db(tmp_path, name)
+    stamp_identity(db, db_role="llmac_ledger", schema_owner="E3", created_from="test")
+    lts.seed_multi_class_ledger(db)
+    return db
+
+
+@pytest.fixture
+def db(tmp_path):
+    return seeded_ledger(tmp_path)
+
+
+@pytest.fixture
+def exported(tmp_path, db):
+    root = tmp_path / "backups"
+    result = backup.export_snapshot(db, root, manifest_path=MANIFEST_PATH)
+    return db, root, result
+
+
+class TestDocking:
+    def test_the_dbspec_names_the_ledger(self):
+        assert SPEC.db_role == "llmac_ledger"
+        assert SPEC.schema_owner == "E3"
+        assert SPEC.db_path.name == "llmac.db"
+        assert SPEC.migrations_dir.name == "migrations"
+
+    def test_the_baseline_lives_in_backups_never_in_seeds(self):
+        assert SPEC.baseline_path.parent.name == "backups"
+        assert "seeds" not in SPEC.baseline_path.parts
+        assert SPEC.seeds_dir is None
+
+    def test_the_spec_surfaces_an_expected_version(self):
+        from Gepetto.persistence.db_registry import expected_version
+
+        assert expected_version(SPEC) >= 5
+
+    def test_the_registry_exposes_llmac_to_the_db_flag(self):
+        assert "llmac" in DEFAULT_DB_REGISTRY
+
+    def test_status_resolves_the_role(self, db):
+        from Gepetto.persistence.identity import verify_identity, IdentityState
+
+        identity = verify_identity(db, expected_role="llmac_ledger", expected_owner="E3")
+        assert identity.state is IdentityState.OK
+
+
+class TestRoleArms:
+    def _context(self, db):
+        from Gepetto.persistence import cli as pcli
+
+        spec = type(SPEC)(
+            name="llmac", db_path=db, migrations_dir=SPEC.migrations_dir, seeds_dir=None,
+            db_role="llmac_ledger", schema_owner="E3",
+            manifest_path=SPEC.manifest_path, baseline_path=SPEC.baseline_path,
+        )
+        return pcli._recovery_context(spec, 5)
+
+    def test_recovery_offers_snapshot_restore(self, db):
+        assert self._context(db).capability.snapshot_restore is True
+
+    def test_the_seed_arm_is_present_rather_than_absent(self, db):
+        ctx = self._context(db)
+        assert ctx.capability.seed_restore is True
+        assert ctx.seed_restore is not None
+
+    def test_the_seed_arm_refuses_out_loud(self, db):
+        outcome = self._context(db).seed_restore(db)
+        assert outcome.ok is False
+        assert "no synthetic seed" in outcome.detail
+        assert "llmac restore" in outcome.detail
+
+    def test_the_semantic_gate_is_ledger_integrity(self, db):
+        from Gepetto.persistence import cli as pcli
+
+        spec = type(SPEC)(
+            name="llmac", db_path=db, migrations_dir=SPEC.migrations_dir, seeds_dir=None,
+            db_role="llmac_ledger", schema_owner="E3",
+            manifest_path=SPEC.manifest_path, baseline_path=SPEC.baseline_path,
+        )
+        checks, ctx, guards, cleanup, faults = pcli._prepare_semantic_gate(
+            spec, {"tables": {}}, DEFAULT_DB_REGISTRY
+        )
+        cleanup()
+        assert faults == ()
+        assert [type(c).__name__ for c in checks] == ["LedgerIntegrityCheck"]
+        assert ctx.target_db == "llmac"
+
+    def test_the_gate_arm_passes_on_a_sound_ledger(self, db):
+        from Gepetto.persistence.seed_validation import SemanticOperation, SemanticValidationContext
+
+        check = integrity.LedgerIntegrityCheck(db)
+        ctx = SemanticValidationContext(
+            operation=SemanticOperation.EXPORT, target_db="llmac", subject={}
+        )
+        assert check.check(ctx) == []
+
+    def test_the_gate_arm_reports_a_fault_on_a_damaged_ledger(self, db):
+        from Gepetto.persistence.seed_validation import (
+            ExportGateFault,
+            SemanticOperation,
+            SemanticValidationContext,
+        )
+
+        with cx.migration_session(db) as conn:
+            conn.execute("UPDATE events SET payload = '{\"tampered\":1}' WHERE ledger_seq = 1")
+        faults = integrity.LedgerIntegrityCheck(db).check(
+            SemanticValidationContext(
+                operation=SemanticOperation.EXPORT, target_db="llmac", subject={}
+            )
+        )
+        assert faults
+        assert faults[0].code is ExportGateFault.LEDGER_INTEGRITY_FAILED
+        assert faults[0].forceable is False
+
+
+class TestClassification:
+    def test_every_live_column_is_classified(self, db):
+        manifest = load_manifest(MANIFEST_PATH)
+        classified = {
+            (t.table, c.column) for t in manifest.tables for c in t.columns
+        }
+        live = {
+            (table, column)
+            for table, columns in introspect_schema(db).items()
+            for column in columns
+        }
+        assert live - classified == set()
+
+    def test_every_column_is_seedable_public_under_the_bridge(self):
+        manifest = load_manifest(MANIFEST_PATH)
+        classes = {c.column_class for t in manifest.tables for c in t.columns}
+        assert classes == {"seedable-public"}
+
+    def test_the_bridge_marker_is_present_verbatim(self):
+        text = MANIFEST_PATH.read_text(encoding="utf-8")
+        assert (
+            "# BRIDGE 2026-07-30 — semantically backup-authoritative; vocabulary "
+            "extension + export-selection generalization bound to S2b." in text
+        )
+
+    def test_the_manifest_declares_the_ledger_role(self):
+        manifest = load_manifest(MANIFEST_PATH)
+        assert manifest.db_role == "llmac_ledger"
+        assert manifest.schema_owner == "E3"
+
+    def test_an_unclassified_column_hard_aborts_the_export(self, db, tmp_path):
+        """The gate that makes a new migration classify itself before it can be exported."""
+        with cx.migration_session(db) as conn:
+            conn.execute("ALTER TABLE devices ADD COLUMN invented_column TEXT")
+        with pytest.raises(ClassificationError) as caught:
+            backup.export_snapshot(db, tmp_path / "backups", manifest_path=MANIFEST_PATH)
+        assert "invented_column" in str(caught.value)
+
+    def test_the_hard_abort_publishes_nothing(self, db, tmp_path):
+        with cx.migration_session(db) as conn:
+            conn.execute("ALTER TABLE devices ADD COLUMN invented_column TEXT")
+        root = tmp_path / "backups"
+        with pytest.raises(ClassificationError):
+            backup.export_snapshot(db, root, manifest_path=MANIFEST_PATH)
+        assert backup.read_watermark(root) is None
+
+
+class TestSnapshotConsistency:
+    def test_the_watermark_matches_the_ledger_head(self, exported):
+        db, _, result = exported
+        with views.open_ledger(db) as conn:
+            head = views.ledger_head(conn)
+        assert result.watermark.exported_through_seq == head.ledger_seq
+        assert result.watermark.event_count == head.event_count
+        assert result.watermark.head_event_digest == head.head_event_digest
+
+    def test_the_snapshot_survives_a_contending_writer(self, db, tmp_path):
+        """What actually happens, and why the watermark is still sound.
+
+        SQLite in journal mode declines to queue a writer behind an open read snapshot --
+        it refuses immediately rather than waiting. So a concurrent append does not join
+        the export half-way and does not block it either: the export completes on the
+        state it opened with, and the append is simply retried afterwards, where it lands
+        beyond the watermark and surfaces as unexported.
+        """
+        import sqlite3
+        import threading
+
+        root = tmp_path / "backups"
+        with views.open_ledger(db) as conn:
+            head_before = views.ledger_head(conn).ledger_seq
+
+        contended, released = {}, threading.Event()
+
+        def writer():
+            released.wait(timeout=10)
+            try:
+                lts.append(
+                    db, ev.CLASS_SOURCE_FACT_INGESTED,
+                    lts.source_fact_payload("mid-export/record.json"),
+                    stamp="2026-07-30T23:00:00+00:00",
+                )
+                contended["outcome"] = "committed"
+            except sqlite3.OperationalError as exc:
+                contended["outcome"] = str(exc)
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+
+        original = backup._read_watermark_fields
+
+        def release_writer_mid_export(conn):
+            fields = original(conn)
+            released.set()
+            thread.join(timeout=15)  # let the writer contend while we hold the snapshot
+            return fields
+
+        backup._read_watermark_fields = release_writer_mid_export
+        try:
+            result = backup.export_snapshot(db, root, manifest_path=MANIFEST_PATH)
+        finally:
+            backup._read_watermark_fields = original
+            thread.join(timeout=15)
+
+        # The snapshot is untouched by the contention, whichever way it resolved.
+        assert result.watermark.exported_through_seq == head_before
+        assert result.watermark.event_count == head_before
+        assert contended["outcome"] == "database is locked"
+
+        # And the append succeeds once the snapshot is released, beyond the watermark.
+        after = lts.append(
+            db, ev.CLASS_SOURCE_FACT_INGESTED,
+            lts.source_fact_payload("mid-export/record.json"),
+            stamp="2026-07-30T23:00:00+00:00",
+        )
+        assert after.ledger_seq > result.watermark.exported_through_seq
+        assert backup.unexported_count(db, root) == 1
+
+    def test_the_export_never_blocks_on_its_own_read(self, db, tmp_path):
+        """Two exports in a row work: the read transaction is always closed."""
+        root = tmp_path / "backups"
+        backup.export_snapshot(
+            db, root, manifest_path=MANIFEST_PATH, exported_at="2026-07-30T12:00:00+00:00"
+        )
+        second = backup.export_snapshot(
+            db, root, manifest_path=MANIFEST_PATH, exported_at="2026-07-30T13:00:00+00:00"
+        )
+        assert second.watermark.exported_through_seq > 0
+
+    def test_unexported_is_zero_right_after_an_export(self, exported):
+        db, root, _ = exported
+        assert backup.unexported_count(db, root) == 0
+
+    def test_a_later_append_shows_up_as_unexported(self, exported):
+        db, root, _ = exported
+        lts.append(
+            db, ev.CLASS_SOURCE_FACT_INGESTED,
+            lts.source_fact_payload("later/record.json"), stamp="later",
+        )
+        assert backup.unexported_count(db, root) == 1
+
+    def test_the_export_reads_under_one_explicit_transaction(self):
+        source = (backup.__file__ and open(backup.__file__, encoding="utf-8").read())
+        assert "BEGIN DEFERRED" in source
+        assert "isolation_level=None" in cx._open.__doc__ or "isolation_level=None" in open(
+            cx.__file__, encoding="utf-8"
+        ).read()
+
+
+class TestPublication:
+    def test_the_bundle_verifies_after_publication(self, exported):
+        _, _, result = exported
+        manifest = backup.verify_bundle(result.bundle_dir)
+        assert manifest["manifest_digest"] == result.watermark.manifest_digest
+
+    def test_the_manifest_binds_all_four_watermark_fields(self, exported):
+        _, _, result = exported
+        manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+        for field in (
+            "exported_through_seq", "event_count", "manifest_digest", "head_event_digest"
+        ):
+            assert field in manifest
+
+    def test_the_pointer_names_the_published_bundle(self, exported):
+        _, root, result = exported
+        pointer = json.loads(result.pointer_path.read_text(encoding="utf-8"))
+        assert pointer["bundle"] == result.bundle_dir.name
+        assert pointer["manifest_digest"] == result.watermark.manifest_digest
+
+    def test_the_dbspec_baseline_path_names_a_real_file(self, exported):
+        _, root, result = exported
+        assert result.baseline_path == root / backup.BASELINE_NAME
+        assert result.baseline_path.is_file()
+
+    def test_no_staging_directory_survives(self, exported):
+        _, root, _ = exported
+        assert not any(p.name.startswith(backup.STAGING_PREFIX) for p in root.iterdir())
+
+    def test_a_failure_during_staging_leaves_the_previous_watermark(self, db, tmp_path):
+        root = tmp_path / "backups"
+        first = backup.export_snapshot(db, root, manifest_path=MANIFEST_PATH)
+        before = backup.read_watermark(root)
+
+        original = backup.verify_bundle
+
+        def explode(bundle_dir):
+            raise backup.BackupError("injected staging failure")
+
+        backup.verify_bundle = explode
+        try:
+            with pytest.raises(backup.BackupError, match="injected"):
+                backup.export_snapshot(
+                    db, root, manifest_path=MANIFEST_PATH,
+                    exported_at="2027-01-01T00:00:00+00:00",
+                )
+        finally:
+            backup.verify_bundle = original
+
+        after = backup.read_watermark(root)
+        assert after.manifest_digest == before.manifest_digest
+        assert after.bundle == first.bundle_dir.name
+        assert not any(p.name.startswith(backup.STAGING_PREFIX) for p in root.iterdir())
+
+    def test_a_tampered_bundle_is_refused_by_verification(self, exported):
+        _, _, result = exported
+        result.baseline_path.write_text("{}", encoding="utf-8")
+        bundle_baseline = result.bundle_dir / backup.BASELINE_NAME
+        bundle_baseline.write_text("{}", encoding="utf-8")
+        with pytest.raises(backup.BackupError, match="does not match its recorded digest"):
+            backup.verify_bundle(result.bundle_dir)
+
+    def test_a_bundle_is_written_once(self, db, tmp_path):
+        root = tmp_path / "backups"
+        backup.export_snapshot(
+            db, root, manifest_path=MANIFEST_PATH, exported_at="2026-07-30T12:00:00+00:00"
+        )
+        with pytest.raises(backup.BackupError, match="written once"):
+            backup.export_snapshot(
+                db, root, manifest_path=MANIFEST_PATH, exported_at="2026-07-30T12:00:00+00:00"
+            )
+
+    def test_a_pointer_disagreeing_with_its_bundle_is_refused(self, exported):
+        _, root, result = exported
+        pointer = json.loads(result.pointer_path.read_text(encoding="utf-8"))
+        pointer["manifest_digest"] = "0" * 64
+        result.pointer_path.write_text(json.dumps(pointer), encoding="utf-8")
+        with pytest.raises(backup.BackupError, match="the pointer names manifest"):
+            backup.read_watermark(root)
+
+
+class TestIntegrity:
+    def test_a_sound_ledger_passes_all_six_checks(self, db):
+        report = integrity.verify_ledger(db)
+        assert report.passed
+        assert [o.name for o in report.outcomes] == list(integrity.CHECKS)
+
+    def test_a_tampered_payload_fails_the_digest_check(self, db):
+        with cx.migration_session(db) as conn:
+            conn.execute("UPDATE events SET payload = '{\"x\":1}' WHERE ledger_seq = 2")
+        report = integrity.verify_ledger(db)
+        assert not report.passed
+        assert integrity.CHECK_EVENT_DIGESTS in [o.name for o in report.failed]
+
+    def test_a_sequence_gap_is_caught(self, db):
+        """A removed event leaves a hole an append-only store can never produce."""
+        with cx.migration_session(db) as conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            digest = conn.execute(
+                "SELECT event_digest FROM events WHERE ledger_seq = 5"
+            ).fetchone()[0]
+            for table in cx.PROJECTION_TABLES:
+                conn.execute(f"DELETE FROM {table} WHERE origin_event_digest = ?", (digest,))
+            conn.execute("DELETE FROM events WHERE ledger_seq = 5")
+        report = integrity.verify_ledger(db)
+        assert integrity.CHECK_SEQUENCE_CONTINUITY in [o.name for o in report.failed]
+
+    def test_a_dangling_supersession_is_caught(self, db):
+        with cx.migration_session(db) as conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            conn.execute(
+                "UPDATE events SET supersedes_event_ref = ? WHERE supersedes_event_ref IS NOT NULL",
+                ("9" * 64,),
+            )
+        report = integrity.verify_ledger(db)
+        assert integrity.CHECK_SUPERSEDES_CHAINS in [o.name for o in report.failed]
+
+    def test_a_broken_projection_fails_parity(self, db):
+        with cx.migration_session(db) as conn:
+            conn.execute("DELETE FROM runs")
+        report = integrity.verify_ledger(db)
+        assert integrity.CHECK_PROJECTION_PARITY in [o.name for o in report.failed]
+
+    def test_verification_never_writes_to_the_ledger(self, db):
+        import hashlib
+
+        before = hashlib.sha256(db.read_bytes()).hexdigest()
+        integrity.verify_ledger(db)
+        assert hashlib.sha256(db.read_bytes()).hexdigest() == before
+
+    def test_the_render_names_every_check(self, db):
+        text = "\n".join(integrity.render(integrity.verify_ledger(db)))
+        for name in integrity.CHECKS:
+            assert name in text
+        assert "INTEGRITY PASS" in text
+
+
+class TestRestore:
+    def test_a_verified_candidate_replaces_the_target(self, db, tmp_path):
+        target = tmp_path / "restored" / "llmac.db"
+        result = backup.restore_ledger(db, target)
+        assert result.ok
+        assert target.is_file()
+        assert integrity.verify_ledger(target).passed
+
+    def test_the_restore_is_a_whole_file_replace(self, db, tmp_path):
+        import hashlib
+
+        target = tmp_path / "restored" / "llmac.db"
+        backup.restore_ledger(db, target)
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == hashlib.sha256(
+            db.read_bytes()
+        ).hexdigest()
+
+    def test_an_existing_target_is_backed_up_before_replacement(self, db, tmp_path):
+        target = seeded_ledger(tmp_path / "other", "target.db")
+        result = backup.restore_ledger(db, target)
+        assert result.ok
+        assert result.preserved is not None
+        assert result.preserved.is_file()
+
+    def test_a_failing_candidate_never_touches_the_target(self, db, tmp_path):
+        import hashlib
+
+        target = seeded_ledger(tmp_path / "other", "target.db")
+        before = hashlib.sha256(target.read_bytes()).hexdigest()
+        with cx.migration_session(db) as conn:
+            conn.execute("UPDATE events SET payload = '{\"x\":1}' WHERE ledger_seq = 1")
+        result = backup.restore_ledger(db, target)
+        assert result.ok is False
+        assert "the live ledger was not touched" in result.detail
+        assert hashlib.sha256(target.read_bytes()).hexdigest() == before
+
+    def test_a_missing_candidate_is_refused(self, tmp_path):
+        result = backup.restore_ledger(tmp_path / "absent.db", tmp_path / "target.db")
+        assert result.ok is False
+        assert "not found" in result.detail
+
+    def test_the_round_trip_ends_in_a_parity_rebuild(self, db, tmp_path):
+        from Gepetto.E3.llmac.ledger import projector
+
+        target = tmp_path / "restored" / "llmac.db"
+        backup.restore_ledger(db, target)
+        report = projector.rebuild(target, tmp_path / "scratch")
+        assert report.parity_ok
+        assert report.source_untouched
+
+
+class TestMigrationHandover:
+    def test_a_write_command_refuses_while_a_migration_is_pending(self, tmp_path):
+        from Gepetto.E3.llmac import cli
+        from Gepetto.E3.llmac.ledger import ingest as ing
+
+        db = tmp_path / "behind.db"
+        cx.apply_migrations(db, target=2)
+        with pytest.raises(ing.IngestError, match="migration"):
+            cli._require_migrated(db, None)
+
+    def test_a_current_ledger_passes_the_check(self, db):
+        from Gepetto.E3.llmac import cli
+
+        cli._require_migrated(db, None)
+
+    def test_the_refusal_names_the_migration_channel(self, tmp_path):
+        from Gepetto.E3.llmac import cli
+        from Gepetto.E3.llmac.ledger import ingest as ing
+
+        db = tmp_path / "behind.db"
+        cx.apply_migrations(db, target=1)
+        with pytest.raises(ing.IngestError, match="persistence migrate --db llmac"):
+            cli._require_migrated(db, None)
+
+    def test_the_cli_no_longer_auto_applies_migrations(self):
+        from Gepetto.E3.llmac import cli
+
+        source = open(cli.__file__, encoding="utf-8").read()
+        assert "apply_migrations" not in source
+
+    def test_the_db_path_comes_from_the_dbspec(self):
+        from Gepetto.E3.llmac import cli
+
+        assert cli.LEDGER_DB_PATH == SPEC.db_path
+        assert cli.LEDGER_BACKUP_ROOT == SPEC.baseline_path.parent
+
+
+class TestStrictRefusal:
+    """The stage-close hook: a stage cannot be closed while events sit outside the backup."""
+
+    def _status(self, db, root, strict):
+        import io
+
+        from Gepetto.E3.llmac import cli
+
+        out = io.StringIO()
+        argv = ["ledger-status", "--db", str(db), "--out", str(root)]
+        if strict:
+            argv.append("--strict")
+        return cli.main(argv, stdout=out), out.getvalue()
+
+    def test_status_reports_a_clean_watermark(self, exported):
+        db, root, result = exported
+        code, text = self._status(db, root, strict=True)
+        assert code == 0
+        assert "unexported     0" in text
+        assert result.watermark.manifest_digest in text
+
+    def test_strict_refuses_while_an_event_is_unexported(self, exported):
+        db, root, _ = exported
+        lts.append(
+            db, ev.CLASS_SOURCE_FACT_INGESTED,
+            lts.source_fact_payload("after/record.json"), stamp="after",
+        )
+        code, text = self._status(db, root, strict=True)
+        assert code == 4
+        assert "REFUSED" in text
+        assert "beyond the watermark" in text
+
+    def test_without_strict_the_same_state_only_reports(self, exported):
+        db, root, _ = exported
+        lts.append(
+            db, ev.CLASS_SOURCE_FACT_INGESTED,
+            lts.source_fact_payload("after/record.json"), stamp="after",
+        )
+        code, text = self._status(db, root, strict=False)
+        assert code == 0
+        assert "unexported     1" in text
+
+    def test_an_unexported_ledger_with_no_watermark_counts_everything(self, db, tmp_path):
+        code, text = self._status(db, tmp_path / "empty-backups", strict=False)
+        assert code == 0
+        assert "watermark      none published" in text
+        assert "unexported     10" in text

@@ -29,15 +29,19 @@ from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.E3.llmac.ledger import backup as ledger_backup
 from Gepetto.E3.llmac.ledger import bundles as ledger_bundles
 from Gepetto.E3.llmac.ledger import catalog as ledger_catalog
 from Gepetto.E3.llmac.ledger import descriptor as ledger_descriptor
 from Gepetto.E3.llmac.ledger import events as ev_contract
 from Gepetto.E3.llmac.ledger import connection as ledger_connection
 from Gepetto.E3.llmac.ledger import ingest as ledger_ingest
+from Gepetto.E3.llmac.ledger import integrity as ledger_integrity
 from Gepetto.E3.llmac.ledger import reconcile as ledger_reconcile
+from Gepetto.E3.llmac.ledger import views as ledger_views
 from Gepetto.E3.llmac.render import assembly, projection_adapter
 from Gepetto.config.loader import load_config
+from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY
 
 EXIT_OK = 0
 EXIT_USAGE = 2
@@ -50,8 +54,11 @@ RESULT_PREFIX = "RESULT"
 # sniffing content would let a record missing its schema version vanish instead of failing.
 NON_RECORD_FILES = ("manifest.json", "path-log-*.json")
 
-# The ledger's home until the DbSpec owns it; --db overrides for a scratch copy.
-LEDGER_DB_PATH = Path(__file__).resolve().parent / "data" / "llmac.db"
+# The DbSpec owns the ledger's location; --db overrides for a scratch copy.
+_LLMAC_SPEC = DEFAULT_DB_REGISTRY["llmac"]
+LEDGER_DB_PATH = _LLMAC_SPEC.db_path
+LEDGER_MANIFEST_PATH = _LLMAC_SPEC.manifest_path
+LEDGER_BACKUP_ROOT = _LLMAC_SPEC.baseline_path.parent
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -303,7 +310,59 @@ def build_parser() -> argparse.ArgumentParser:
         help="observation file path, or its 64-hex observation_digest in this ledger",
     )
     gate.add_argument("--db", metavar="PATH")
+
+    export = subcommands.add_parser(
+        "export", help="publish a verified snapshot export and move the watermark"
+    )
+    export.add_argument("--db", metavar="PATH")
+    export.add_argument("--out", metavar="DIR", help="backup root (default: the DbSpec's)")
+
+    # `status` belongs to the PRP lifecycle; the ledger's own status gets its own name
+    # rather than displacing a command operators already use.
+    status = subcommands.add_parser(
+        "ledger-status", help="ledger head, watermark and unexported count"
+    )
+    status.add_argument("--db", metavar="PATH")
+    status.add_argument("--out", metavar="DIR", help="backup root (default: the DbSpec's)")
+    status.add_argument(
+        "--strict",
+        action="store_true",
+        help="exit non-zero while any event sits beyond the watermark",
+    )
+
+    verify = subcommands.add_parser(
+        "verify", help="run the six ledger-integrity checks against a ledger file"
+    )
+    verify.add_argument("--db", metavar="PATH")
+
+    restore = subcommands.add_parser(
+        "restore", help="replace a ledger file wholesale after fail-closed verification"
+    )
+    restore.add_argument("candidate", help="the ledger file to restore from")
+    restore.add_argument("--into", required=True, metavar="PATH", help="target ledger file")
     return parser
+
+
+def _require_migrated(db: Path, out) -> None:
+    """The migration channel is `persistence migrate --db llmac`, and only that.
+
+    A write command that quietly migrated would make schema changes a side effect of
+    ingestion; refusing keeps the schema an operator decision with its own gate.
+    """
+    from Gepetto.persistence.runner import MigrationError, MigrationRunner
+
+    runner = MigrationRunner(db, LEDGER_MANIFEST_PATH.parent / "migrations")
+    try:
+        pending = runner.pending_migrations()
+    except MigrationError as exc:
+        raise ledger_ingest.IngestError(f"the ledger migrations are unreadable: {exc}") from exc
+    if pending:
+        versions = ", ".join(f"{m.version:03d}" for m in pending)
+        raise ledger_ingest.IngestError(
+            f"{db} is behind: migration(s) {versions} are pending. "
+            f"Run `python -m Gepetto.persistence migrate --db llmac` first -- "
+            f"this command does not change the schema."
+        )
 
 
 def _ledger_db(args) -> Path:
@@ -336,9 +395,7 @@ def _ingest(args, out) -> int:
         return _result(out, "PLANNED", "-")
 
     db = _ledger_db(args)
-    applied = ledger_connection.apply_migrations(db)
-    if applied:
-        print(f"migrations     applied {applied}", file=out)
+    _require_migrated(db, out)
     report = ledger_ingest.execute_plan(db, plan)
     print(f"ledger         {db}", file=out)
     print(f"records        {report.record_count} sealed records ingested", file=out)
@@ -383,9 +440,7 @@ def _ingest_bundles(args, out) -> int:
         return _result(out, "PLANNED", "-")
 
     db = _ledger_db(args)
-    applied = ledger_connection.apply_migrations(db)
-    if applied:
-        print(f"migrations     applied {applied}", file=out)
+    _require_migrated(db, out)
     report = ledger_bundles.execute_plan(db, plan)
     print(f"ledger         {db}", file=out)
     print(f"bundles        {report.bundles} ingested", file=out)
@@ -419,9 +474,7 @@ def _catalog_author(args, out) -> int:
     # Generated at the top of the stack so a retry reuses it; never inside the ledger.
     operation_id = args.operation_id or f"catalog-{uuid.uuid7()}"
     db = _ledger_db(args)
-    applied = ledger_connection.apply_migrations(db)
-    if applied:
-        print(f"migrations     applied {applied}", file=out)
+    _require_migrated(db, out)
     result = ledger_catalog.author_entry(
         db,
         catalog_entry_id=spec["catalog_entry_id"],
@@ -550,9 +603,7 @@ def _observe_ingest(args, out) -> int:
     path = Path(args.observation)
     observation = json.loads(path.read_text(encoding="utf-8"))
     db = _ledger_db(args)
-    applied = ledger_connection.apply_migrations(db)
-    if applied:
-        print(f"migrations     applied {applied}", file=out)
+    _require_migrated(db, out)
     try:
         ref = path.resolve().relative_to(Path.cwd().resolve()).as_posix()
     except ValueError:
@@ -603,9 +654,7 @@ def _descriptor_derive(args, out) -> int:
 def _descriptor_authorize(args, out) -> int:
     descriptor = json.loads(Path(args.descriptor).read_text(encoding="utf-8"))
     db = _ledger_db(args)
-    applied = ledger_connection.apply_migrations(db)
-    if applied:
-        print(f"migrations     applied {applied}", file=out)
+    _require_migrated(db, out)
     result = ledger_descriptor.authorize_descriptor(
         db, descriptor, operation_id=args.operation_id, authority_ref=args.authority
     )
@@ -652,6 +701,85 @@ def _descriptor(args, out) -> int:
         "authorize": _descriptor_authorize,
         "gate": _descriptor_gate,
     }[args.descriptor_command](args, out)
+
+
+def _backup_root(args) -> Path:
+    return Path(args.out) if getattr(args, "out", None) else LEDGER_BACKUP_ROOT
+
+
+def _ledger_export(args, out) -> int:
+    db = _ledger_db(args)
+    _require_migrated(db, out)
+    root = _backup_root(args)
+    result = ledger_backup.export_snapshot(db, root, manifest_path=LEDGER_MANIFEST_PATH)
+    w = result.watermark
+    print(f"ledger         {db}", file=out)
+    print(f"bundle         {result.bundle_dir}", file=out)
+    print(f"baseline       {result.baseline_path}", file=out)
+    print(f"pointer        {result.pointer_path}", file=out)
+    print(f"exported_through_seq {w.exported_through_seq}", file=out)
+    print(f"event_count    {w.event_count}", file=out)
+    print(f"head_event_digest    {w.head_event_digest}", file=out)
+    print(f"manifest_digest      {w.manifest_digest}", file=out)
+    print(f"unexported     {ledger_backup.unexported_count(db, root)}", file=out)
+    return _result(out, "EXPORTED", "-")
+
+
+def _ledger_status(args, out) -> int:
+    db = _ledger_db(args)
+    root = _backup_root(args)
+    with ledger_views.open_ledger(db) as conn:
+        head = ledger_views.ledger_head(conn)
+    watermark = ledger_backup.read_watermark(root)
+    print(f"ledger         {db}", file=out)
+    print(f"events         {head.event_count} (head ledger_seq {head.ledger_seq})", file=out)
+    if watermark is None:
+        print("watermark      none published", file=out)
+        unexported = head.event_count
+    else:
+        print(f"watermark      {watermark.bundle}", file=out)
+        print(f"  exported_through_seq {watermark.exported_through_seq}", file=out)
+        print(f"  event_count          {watermark.event_count}", file=out)
+        print(f"  head_event_digest    {watermark.head_event_digest}", file=out)
+        print(f"  manifest_digest      {watermark.manifest_digest}", file=out)
+        print(f"  exported_at          {watermark.exported_at}", file=out)
+        unexported = ledger_backup.unexported_count(db, root)
+    print(f"unexported     {unexported}", file=out)
+    if args.strict and unexported:
+        print(
+            f"REFUSED {unexported} event(s) beyond the watermark; export before closing",
+            file=out,
+        )
+        _result(out, "UNEXPORTED", "-")
+        return EXIT_FAILED
+    return _result(out, "CLEAN" if not unexported else "UNEXPORTED", "-")
+
+
+def _ledger_verify(args, out) -> int:
+    report = ledger_integrity.verify_ledger(_ledger_db(args))
+    for line in ledger_integrity.render(report):
+        print(line, file=out)
+    if not report.passed:
+        _result(out, "INTEGRITY_FAILED", "-")
+        return EXIT_FAILED
+    return _result(out, "INTEGRITY_PASS", "-")
+
+
+def _ledger_restore(args, out) -> int:
+    result = ledger_backup.restore_ledger(args.candidate, args.into)
+    print(f"candidate      {args.candidate}", file=out)
+    print(f"target         {result.target}", file=out)
+    if result.report is not None:
+        for line in ledger_integrity.render(result.report):
+            print(f"  {line}", file=out)
+    if not result.ok:
+        print(f"REFUSED        {result.detail}", file=out)
+        _result(out, "RESTORE_REFUSED", "-")
+        return EXIT_FAILED
+    if result.preserved is not None:
+        print(f"preserved      {result.preserved}", file=out)
+    print(f"detail         {result.detail}", file=out)
+    return _result(out, "RESTORED", "-")
 
 
 def _reconcile(args, out) -> int:
@@ -713,6 +841,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     # The ledger commands reach the harvest root and the ledger, never the gate root.
     if args.command in (
         "ingest", "ingest-bundles", "reconcile", "catalog", "observe", "descriptor",
+        "export", "ledger-status", "verify", "restore",
     ):
         handler = {
             "ingest": _ingest,
@@ -721,6 +850,10 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             "catalog": _catalog,
             "observe": _observe,
             "descriptor": _descriptor,
+            "export": _ledger_export,
+            "ledger-status": _ledger_status,
+            "verify": _ledger_verify,
+            "restore": _ledger_restore,
         }[args.command]
         try:
             return handler(args, out)
@@ -736,6 +869,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             ledger_bundles.BundleIngestError,
             ledger_catalog.CatalogError,
             ledger_descriptor.DescriptorError,
+            ledger_backup.BackupError,
             subprocess.SubprocessError,
             ev_contract.EventContractError,
             OSError,

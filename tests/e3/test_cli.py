@@ -141,6 +141,10 @@ class TestDispatch:
             "catalog",
             "observe",
             "descriptor",
+            "export",
+            "ledger-status",
+            "verify",
+            "restore",
         }
 
 
