@@ -72,7 +72,9 @@ _DECLARATIONS = (
     # The ledger machinery: enforcement and the projector are mechanism, so they gate with
     # the other neutral machinery; the identity and view contracts gate with the contracts.
     ("test_ledger_enforcement.py", GATE_CORE),
+    ("test_ledger_ingest.py", GATE_CORE),
     ("test_ledger_projector.py", GATE_CORE),
+    ("test_ledger_reconcile.py", GATE_CORE),
     ("test_manifest.py", GATE_CORE),
     ("test_probe_specs.py", GATE_CORE),
     ("test_validity.py", GATE_CORE),

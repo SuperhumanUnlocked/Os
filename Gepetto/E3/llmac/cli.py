@@ -27,6 +27,9 @@ from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
+from Gepetto.E3.llmac.ledger import connection as ledger_connection
+from Gepetto.E3.llmac.ledger import ingest as ledger_ingest
+from Gepetto.E3.llmac.ledger import reconcile as ledger_reconcile
 from Gepetto.E3.llmac.render import assembly, projection_adapter
 from Gepetto.config.loader import load_config
 
@@ -40,6 +43,9 @@ RESULT_PREFIX = "RESULT"
 # Sidecars that share a candidate directory with the records. Matched by name only —
 # sniffing content would let a record missing its schema version vanish instead of failing.
 NON_RECORD_FILES = ("manifest.json", "path-log-*.json")
+
+# The ledger's home until the DbSpec owns it; --db overrides for a scratch copy.
+LEDGER_DB_PATH = Path(__file__).resolve().parent / "data" / "llmac.db"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -150,7 +156,95 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="overwrite an existing script or manifest instead of refusing",
     )
+
+    ingest = subcommands.add_parser(
+        "ingest",
+        help="record the harvest transports in the ledger as SOURCE_FACT_INGESTED events",
+    )
+    ingest.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    ingest.add_argument(
+        "--harvest-root",
+        metavar="DIR",
+        help="override the configured harvest root; must be absolute",
+    )
+    ingest.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="list the events that would be appended and write nothing",
+    )
+
+    reconcile = subcommands.add_parser(
+        "reconcile",
+        help="account every harvest file against its manifest and the ledger",
+    )
+    reconcile.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    reconcile.add_argument(
+        "--harvest-root", metavar="DIR", help="override the configured harvest root"
+    )
     return parser
+
+
+def _ledger_db(args) -> Path:
+    return Path(args.db) if args.db else LEDGER_DB_PATH
+
+
+def _harvest_root(args) -> Path:
+    """An explicit --harvest-root still goes through the same absolute/no-traversal rules."""
+    if args.harvest_root:
+        return ledger_ingest.resolve_harvest_root(
+            {"paths": {"llmac_harvest_root": args.harvest_root}}, {}
+        )
+    return ledger_ingest.resolve_harvest_root(load_config(), None)
+
+
+def _ingest(args, out) -> int:
+    root = _harvest_root(args)
+    plan = ledger_ingest.plan_ingest(root)
+    print(f"harvest root   {root}", file=out)
+    if args.dry_run:
+        for event in plan.events:
+            print(f"  {event.kind:18s} {event.label}", file=out)
+        print(
+            f"planned        {len(plan.events)} events "
+            f"({plan.record_count} records, {plan.quarantined_count} quarantined, "
+            f"{len(plan.manifests)} manifests, {len(plan.trees)} raw trees, "
+            f"{plan.standalone_count} standalone)",
+            file=out,
+        )
+        return _result(out, "PLANNED", "-")
+
+    db = _ledger_db(args)
+    applied = ledger_connection.apply_migrations(db)
+    if applied:
+        print(f"migrations     applied {applied}", file=out)
+    report = ledger_ingest.execute_plan(db, plan)
+    print(f"ledger         {db}", file=out)
+    print(f"records        {report.record_count} sealed records ingested", file=out)
+    print(f"quarantined    {report.quarantined_count} sidecars quarantined + accounted", file=out)
+    print(f"manifests      {report.manifest_count} registered", file=out)
+    for tree in plan.trees:
+        print(
+            f"raw tree       {tree.root_ref}: {tree.file_count} files, "
+            f"{tree.byte_size:,} bytes, aggregate_digest {tree.aggregate_digest[:16]}...",
+            file=out,
+        )
+    print(f"standalone     {report.standalone_count} raw file(s) registered", file=out)
+    for written in report.inventories_written:
+        print(f"inventory      {written}", file=out)
+    print(f"events         {report.appended} appended, {report.no_ops} no-op "
+          f"(already recorded), {report.total} total", file=out)
+    return _result(out, "INGESTED", "-")
+
+
+def _reconcile(args, out) -> int:
+    root = _harvest_root(args)
+    report = ledger_reconcile.reconcile(_ledger_db(args), root)
+    for line in ledger_reconcile.render(report):
+        print(line, file=out)
+    if not report.clean:
+        _result(out, "GAPS", "-")
+        return EXIT_FAILED
+    return _result(out, "RECONCILED", "-")
 
 
 def build_driver(root: Path, runtime_family: str = "vllm") -> LlmacDriver:
@@ -191,6 +285,18 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             return EXIT_FAILED
         except (OSError, ValueError) as exc:
             print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_FAILED
+
+    # The ledger commands reach the harvest root and the ledger, never the gate root.
+    if args.command in ("ingest", "reconcile"):
+        handler = _ingest if args.command == "ingest" else _reconcile
+        try:
+            return handler(args, out)
+        except (ledger_ingest.HarvestRootError, ledger_connection.LedgerConnectionError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return EXIT_CONFIG
+        except (ledger_ingest.IngestError, OSError, ValueError) as exc:
+            print(f"FAILED: {exc}", file=sys.stderr)
             return EXIT_FAILED
 
     if args.command == "assess-replay":

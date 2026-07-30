@@ -27,8 +27,12 @@ change what the next test appends. Recording stamps are always passed explicitly
 let the clock in would be asserting on something identity deliberately excludes.
 """
 
+import hashlib
+import json
 import uuid
+from pathlib import Path
 
+from Gepetto.E3.llmac.identity import canonical_bytes
 from Gepetto.E3.llmac.ledger import connection as cx
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.ledger import writer
@@ -298,3 +302,118 @@ def seed_multi_class_ledger(db_path):
     results["run_id"] = run_id
     results["other_run_id"] = other_run
     return results
+
+
+# ==========================================================================
+# Synthetic harvest transports
+# ==========================================================================
+# Shaped like the real waves -- a v1 candidate with per-file hashes, a v2 candidate
+# that depends on it, an unlisted sidecar, a raw tree and a file beside the
+# candidates -- so a reader test exercises the classification, not a happy path.
+
+def _write_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return path
+
+
+def _sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def seal(manifest):
+    """Attach the digest a sealed manifest carries: sha256 over its own canonical body."""
+    body = {k: v for k, v in manifest.items() if k != "manifest_digest"}
+    return {**body, "manifest_digest": hashlib.sha256(canonical_bytes(body)).hexdigest()}
+
+
+def synthetic_record(index, version=1, record_id=None):
+    rid = record_id or hashlib.sha256(f"record-{version}-{index}".encode()).hexdigest()
+    return {
+        "record_id": rid,
+        "record_schema_version": version,
+        "source_class": "model_card",
+        "target": f"knob_{index}",
+    }
+
+
+def build_harvest(root, *, v2_dependency=True, sidecars=1, tree_files=2):
+    """A complete synthetic harvest root. Returns the paths a test needs to perturb."""
+    root = Path(root)
+    v1_dir = root / "wave-a" / "cand-1"
+    v2_dir = root / "wave-b" / "cand-1"
+
+    v1_records = []
+    entries = []
+    for index in (1, 2, 3):
+        record = synthetic_record(index, version=1)
+        path = _write_json(v1_dir / f"{index:02d}-rec.json", record)
+        entries.append(
+            {
+                "seq": index,
+                "file": path.name,
+                "record_id": record["record_id"],
+                "sha256": _sha(path),
+            }
+        )
+        v1_records.append(path)
+    v1_manifest = seal(
+        {
+            "manifest_schema_version": 1,
+            "candidate": "cand-1",
+            "state": "SEALED",
+            "entries": entries,
+            "sealed_at": "2026-07-30T09:00:00Z",
+        }
+    )
+    v1_manifest_path = _write_json(v1_dir / "manifest.json", v1_manifest)
+
+    sidecar_paths = []
+    for index in range(sidecars):
+        sidecar_paths.append(
+            _write_json(v1_dir / f"path-log-{index}.json", {"steps": [index], "runtime": "vllm"})
+        )
+
+    v2_records = []
+    record_ids = []
+    for index in (1, 2):
+        record = synthetic_record(index, version=2)
+        v2_records.append(_write_json(v2_dir / f"{index:02d}-rec.json", record))
+        record_ids.append(record["record_id"])
+    v2_body = {
+        "manifest_schema_version": 2,
+        "manifest_state": "SEALED",
+        "record_ids": sorted(record_ids),
+        "sealed_at": "2026-07-30T09:30:00Z",
+    }
+    if v2_dependency:
+        v2_body["dependency_manifests"] = [v1_manifest["manifest_digest"]]
+    v2_manifest = seal(v2_body)
+    v2_manifest_path = _write_json(v2_dir / "manifest.json", v2_manifest)
+
+    tree = root / "wave-a" / "_raw"
+    tree_paths = []
+    for index in range(tree_files):
+        target = tree / ("sub" if index % 2 else ".") / f"file-{index}.txt"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(f"raw payload {index}\n", encoding="utf-8")
+        tree_paths.append(target)
+
+    standalone = root / "wave-a" / "notes.md"
+    standalone.write_text("# operator notes\n", encoding="utf-8")
+
+    return {
+        "root": root,
+        "v1_dir": v1_dir,
+        "v2_dir": v2_dir,
+        "v1_manifest": v1_manifest_path,
+        "v2_manifest": v2_manifest_path,
+        "v1_manifest_digest": v1_manifest["manifest_digest"],
+        "v2_manifest_digest": v2_manifest["manifest_digest"],
+        "v1_records": v1_records,
+        "v2_records": v2_records,
+        "sidecars": sidecar_paths,
+        "tree": tree,
+        "tree_files": tree_paths,
+        "standalone": standalone,
+    }
