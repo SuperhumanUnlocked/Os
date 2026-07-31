@@ -1,6 +1,6 @@
 # BL-120 — Development Tooling Assessment & Capability Shortlist — Concept
 
-**Version:** v0.4 · **Date:** 2026-07-31 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
+**Version:** v0.5 · **Date:** 2026-07-31 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
 
 ## Premises (read first)
 - **Purpose first.** This BL reduces a broad tool candidate set to a small, evidenced Gepetto shortlist. It does not design the future EC capability architecture.
@@ -11,6 +11,7 @@
 - **No gate by enthusiasm.** A successful pilot does not automatically create a mandatory gate. Gate adoption requires a separate explicit decision.
 - **Findings do not expand this BL.** Tool findings are recorded and classified. Product-code fixes become existing/new BL work unless required to make the tool pilot valid and bounded to one small AP.
 - **Flexible future integration.** Provider replaceability, headless execution, structured output, and platform support are recorded because retained tools may later be exposed through EC. No adapter framework is built here.
+- **Parallel-work fence.** While BL-052 is active, a Quick Win may not read, scan, test, benchmark, configure, or modify the active Gepetto code/test estate; may not compete materially for CPU/I/O; and may not use `workspace/Info_Transfer.md`. Only isolated operator/review utilities and paper assessment are activatable.
 
 **Glossary:**
 - **Pilot** = bounded real-repository execution.
@@ -140,7 +141,18 @@ These are starting hypotheses; pilot evidence may change them.
 | **cloc** | CURRENT-UTILITY | reference in LOC comparison |
 | **BL-118 selector** | EXTERNAL-BL | Gepetto-native test-impact owner |
 
-### 4.2 Activation classes under current backlog pressure
+### 4.2 Parallel-safe Quick Wins while BL-052 is active
+
+| Priority | Tool | Immediate use | Activation rule |
+|---:|---|---|---|
+| 1 | **delta** | Human-readable Git/unified diffs: syntax highlighting, intraline changes, navigation, optional side-by-side. | Install only; pilot on copied/static diff input. No global Git config and no active-repo read. |
+| 2 | **bat** | Faster operator reading of Markdown, code, logs, and reports with syntax, line numbers, paging, and Git markers. | Install only; pilot on copied/static files outside the active repo. |
+| 3 | **fd + fzf** | Fast interactive file discovery and fuzzy selection for operator navigation. | Paper/installation check only; no indexing or scan of `D:\Lab` while BL-052 runs. |
+| Reserve | **difftastic** | Syntax-aware structural diff for refactor-heavy changes. | Compare with delta only after a static representative diff set exists; do not retain both without distinct value. |
+
+**Current next action:** delta first. It yields direct review value without repo execution, dependency changes, or BL-052 resource contention. Reports use a dedicated BL-120 artifact or terminal output, never `workspace/Info_Transfer.md`.
+
+### 4.3 Activation classes under current backlog pressure
 
 Low execution cost alone is insufficient. A tool is activated now only when it reduces current effort; tools that mainly produce new findings are deferred until those findings can be processed.
 
@@ -159,7 +171,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | **OSV-Scanner** | time-sensitive vulnerability findings requiring response | OPERATIONAL-MONITORING / DEFER until response process exists |
 | **SCC vs cloc** | additional metrics, no direct speed gain | METRICS / DEFER |
 
-### 4.3 Stage B — direct comparison groups
+### 4.4 Stage B — direct comparison groups
 
 #### Type checking
 
@@ -200,7 +212,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | **Lizard** | paper-reject: redundant general complexity metrics |
 | **Radon** | paper-reject: redundant Python metrics/maintainability scoring |
 
-### 4.4 Stage C — specialist pilots
+### 4.5 Stage C — specialist pilots
 
 | Tool | Triggered pilot | Initial class |
 |---|---|---|
@@ -210,7 +222,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | **Datasette** | operator tests read-only inspection of copied SQLite DBs | SPECIALIST-PILOT |
 | **Scalene** | profile one known CPU/GPU/memory-relevant workload | SPECIALIST-PILOT |
 
-### 4.5 Deferred until a concrete trigger
+### 4.6 Deferred until a concrete trigger
 
 | Tool | Reopen trigger |
 |---|---|
@@ -223,7 +235,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | **Prek** | hook strategy changes from current manual working-commit governance |
 | **sqlite-utils** | controlled offline analysis/import workflow exists; never generic live-DB mutation |
 
-### 4.6 Initial paper rejects or reserves
+### 4.7 Initial paper rejects or reserves
 
 | Tool | Initial decision | Reason |
 |---|---|---|
@@ -258,6 +270,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | D14 | `pytest-timeout` is not integrated; retain only as an ephemeral diagnostic option | compatibility and overhead were positive, but Windows+xdist turns timeout into an opaque worker crash without the useful serial stack; no routine productivity gain justifies that diagnostic loss |
 | D15 | Finding-generating tools stay dormant while the backlog cannot absorb their results | a cheap scan that creates unactionable backlog is negative present value; activate only with capacity and a bounded response campaign |
 | D16 | T-XDIST2 does not establish a scheduler/worker verdict | the baseline environment was invalid before any candidate ran; keep current arguments and do not mislabel unmeasured variants as rejected |
+| D17 | Parallel BL-120 work is limited to the §4.2 fence while BL-052 is active | read-only is insufficient when a task shares mutable inputs, compute resources, or the report channel with the active executor |
 
 **Likely accidental reopenings:** D6 (temptation to turn every useful tool into a gate), D10 (temptation to fix all scan findings immediately), D12 (temptation to design the future capability platform inside this assessment).
 
@@ -340,11 +353,11 @@ The active `master.md` gate policy remains authoritative at execution time.
 
 ## 9. Handoff
 
-- **Status:** v0.4 draft persisted by operator request on 2026-07-31. Triangle review open. No broad BL-120 campaign authorized.
-- **Decided for this draft:** productivity-before-diagnosis activation rule; pytest-xdist remains KEEP-NOW/DONE with current `-n auto --dist load`; pytest-timeout is DIAGNOSTIC-ON-DEMAND and will not be integrated; finding-generating tools remain dormant while the backlog is overloaded.
+- **Status:** v0.5 draft persisted by operator request on 2026-07-31. Triangle review open. No broad BL-120 campaign authorized.
+- **Decided for this draft:** productivity-before-diagnosis plus the §4.2 parallel-work fence; delta is the next safe Quick Win; pytest-xdist remains KEEP-NOW/DONE with current `-n auto --dist load`; pytest-timeout is DIAGNOSTIC-ON-DEMAND; finding-generating tools remain dormant.
 - **Frozen facts:** §2 document/operator-derived facts plus T-TIMEOUT and T-XDIST2 evidence in `workspace/Info_Transfer.md`. T-XDIST2 is INVALID-SPIKE only; scheduler/worker variants remain unmeasured.
 - **Open for review:** candidate omissions, AP ordering, KEEP-NOW threshold, whether AP-8 should remain in this BL or be deferred entirely.
-- **Next:** Triangle review of v0.4; fold corrections in place. No further tool spike is implied by approval; each dormant class requires explicit operator activation.
+- **Next:** isolated delta paper/pilot assessment only; then Triangle review of v0.5. No active-repo test, scan, benchmark, config change, or shared `Info_Transfer.md` use while BL-052 runs.
 - **Baseline:** captured at AP-1, not guessed here.
 - **Reference files:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/BL-118_Impact_Gate_Concept.md`; BL-112 detail card.
 
