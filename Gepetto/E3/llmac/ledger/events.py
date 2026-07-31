@@ -58,6 +58,26 @@ CLASS_INTERPRETATION_ADDED = "INTERPRETATION_ADDED"
 CLASS_RECLASSIFICATION_AUTHORIZED = "RECLASSIFICATION_AUTHORIZED"
 CLASS_RETENTION_RECORDED = "RETENTION_RECORDED"
 
+# Campaign records. Each carries one sealed contract record verbatim; the contract's own
+# record_digest is re-verified at projection time, never re-derived from the payload.
+CLASS_CAMPAIGN_COLUMN_SEALED = "CAMPAIGN_COLUMN_SEALED"
+CLASS_CANDIDATE_DECISION_SEALED = "CANDIDATE_DECISION_SEALED"
+CLASS_CAMPAIGN_CELL_SEALED = "CAMPAIGN_CELL_SEALED"
+CLASS_HYPOTHESIS_SEALED = "HYPOTHESIS_SEALED"
+CLASS_HYPOTHESIS_AUTHORIZATION_SEALED = "HYPOTHESIS_AUTHORIZATION_SEALED"
+CLASS_HYPOTHESIS_ATTEMPT_SEALED = "HYPOTHESIS_ATTEMPT_SEALED"
+CLASS_WINDOW_HANDOFF_SEALED = "WINDOW_HANDOFF_SEALED"
+
+CAMPAIGN_RECORD_CLASSES = (
+    CLASS_CAMPAIGN_COLUMN_SEALED,
+    CLASS_CANDIDATE_DECISION_SEALED,
+    CLASS_CAMPAIGN_CELL_SEALED,
+    CLASS_HYPOTHESIS_SEALED,
+    CLASS_HYPOTHESIS_AUTHORIZATION_SEALED,
+    CLASS_HYPOTHESIS_ATTEMPT_SEALED,
+    CLASS_WINDOW_HANDOFF_SEALED,
+)
+
 EVENT_CLASSES = (
     CLASS_SPECIFICATION_AUTHORIZED,
     CLASS_SOURCE_FACT_INGESTED,
@@ -66,7 +86,7 @@ EVENT_CLASSES = (
     CLASS_INTERPRETATION_ADDED,
     CLASS_RECLASSIFICATION_AUTHORIZED,
     CLASS_RETENTION_RECORDED,
-)
+) + CAMPAIGN_RECORD_CLASSES
 
 # Content-identified classes: the payload's own digests are the identity, so an
 # operation_id would make two ingests of one fact two events.
@@ -152,7 +172,12 @@ AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
         SCHEME_LEGACY,
     ),
     CLASS_RETENTION_RECORDED: (SCHEME_OPERATOR,),
+    # The envelope names the deterministic producer that sealed the record, never the
+    # operator: the human decision is already carried inside the record's own authority block.
+    **{cls: (SCHEME_IMPORTER,) for cls in CAMPAIGN_RECORD_CLASSES},
 }
+
+CAMPAIGN_SEAL_AUTHORITY = "importer:llmac-campaign-seal@1"
 
 # The interim sentinel exists for the descriptor chain, where the operator is the
 # authority until a catalog entry owns the specification.
@@ -200,6 +225,9 @@ PERMITTED_BLOCKS: dict[str, tuple[str, ...]] = {
     CLASS_INTERPRETATION_ADDED: (BLOCK_OVERLAY,),
     CLASS_RECLASSIFICATION_AUTHORIZED: (BLOCK_OVERLAY,),
     CLASS_RETENTION_RECORDED: (BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
+    # A campaign payload is the sealed record and nothing else, so no reserved block is
+    # permitted: a campaign event cannot reach the run/subject/overlay projections.
+    **{cls: () for cls in CAMPAIGN_RECORD_CLASSES},
 }
 
 REQUIRED_BLOCKS: dict[str, tuple[str, ...]] = {
@@ -309,21 +337,28 @@ def reject_nulls(value: object, path: str = "$") -> None:
             reject_nulls(item, f"{path}[{index}]")
 
 
-def canonical_payload_bytes(payload: object) -> bytes:
+def payload_admits_nulls(event_class: str | None) -> bool:
+    """A sealed campaign record has a closed field set in which null is a stated value --
+    `supersedes: None` says "this is a root" -- so its own contract owns the null rule."""
+    return event_class in CAMPAIGN_RECORD_CLASSES
+
+
+def canonical_payload_bytes(payload: object, event_class: str | None = None) -> bytes:
     """The one canonical form: `identity.canonical_bytes` plus the omit-absent rule."""
     if not isinstance(payload, dict):
         raise EventContractError(
             f"payload must be a mapping, got {type(payload).__name__}"
         )
-    reject_nulls(payload, "payload")
+    if not payload_admits_nulls(event_class):
+        reject_nulls(payload, "payload")
     try:
         return canonical_bytes(payload)
     except CanonicalizationError as exc:
         raise EventContractError(f"payload is not canonicalizable: {exc}") from exc
 
 
-def compute_payload_digest(payload: object) -> str:
-    return hashlib.sha256(canonical_payload_bytes(payload)).hexdigest()
+def compute_payload_digest(payload: object, event_class: str | None = None) -> str:
+    return hashlib.sha256(canonical_payload_bytes(payload, event_class)).hexdigest()
 
 
 def compute_event_digest(
@@ -468,7 +503,8 @@ def validate_payload(event_class: str, payload: object) -> dict:
         raise EventContractError(
             f"payload must be a mapping, got {type(payload).__name__}"
         )
-    reject_nulls(payload, "payload")
+    if not payload_admits_nulls(event_class):
+        reject_nulls(payload, "payload")
 
     permitted = PERMITTED_BLOCKS[event_class]
     present = [name for name in PROJECTION_BLOCKS if name in payload]
@@ -523,7 +559,7 @@ class LedgerEvent:
 
     @property
     def canonical_payload(self) -> bytes:
-        return canonical_payload_bytes(self.payload)
+        return canonical_payload_bytes(self.payload, self.event_class)
 
     def blocks(self) -> dict[str, Any]:
         """The reserved projection blocks this event carries, in declaration order."""
@@ -551,7 +587,7 @@ def build_event(
     )
     body = validate_payload(event_class, payload)
 
-    payload_digest = compute_payload_digest(body)
+    payload_digest = compute_payload_digest(body, event_class)
     event_digest = compute_event_digest(
         event_class=event_class,
         event_schema_version=version,
@@ -591,7 +627,7 @@ class StoredEvent:
 def verify_stored_identity(stored: StoredEvent) -> None:
     """Recompute both digests from the stored fields. A stored row whose identity does not
     reproduce is corruption, not a stale reading."""
-    payload_digest = compute_payload_digest(stored.payload)
+    payload_digest = compute_payload_digest(stored.payload, stored.event_class)
     if payload_digest != stored.payload_digest:
         raise EventContractError(
             f"ledger_seq {stored.ledger_seq}: payload_digest {stored.payload_digest} "

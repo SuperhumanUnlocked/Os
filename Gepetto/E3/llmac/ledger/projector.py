@@ -52,7 +52,7 @@ from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.validity import RUN_VALIDITY
 
-PROJECTION_SCHEMA_VERSION = 1
+PROJECTION_SCHEMA_VERSION = 2
 META_KEY_PROJECTION_VERSION = "projection_schema_version"
 
 PROJECTION_TABLES = conn_mod.PROJECTION_TABLES
@@ -449,6 +449,140 @@ def _overlay_row(block: dict, event_class: str) -> dict:
 
 
 # ==========================================================================
+# Campaign records
+# ==========================================================================
+
+# Each class names its owning contract module, the table it projects into, and the
+# fields lifted onto the row. The record itself stays the truth; these are its handles.
+_CAMPAIGN_SPEC: dict[str, tuple[str, str, tuple[str, ...]]] = {
+    ev.CLASS_CAMPAIGN_COLUMN_SEALED: (
+        "campaign_preparation_v1", "campaign_columns",
+        ("column_id", "record_digest", "column_schema_version", "supersedes", "pass_kind",
+         "parent_column_id", "platform_class", "runtime_family", "baseline_runtime_version",
+         "baseline_image_digest", "column_verdict", "opened_at"),
+    ),
+    ev.CLASS_CANDIDATE_DECISION_SEALED: (
+        "campaign_preparation_v1", "campaign_candidate_decisions",
+        ("candidate_decision_id", "record_digest", "candidate_decision_schema_version",
+         "supersedes", "column_id", "platform_class", "profile_variant", "decision"),
+    ),
+    ev.CLASS_CAMPAIGN_CELL_SEALED: (
+        "campaign_cell_v1", "campaign_cells",
+        ("cell_id", "record_digest", "cell_schema_version", "supersedes", "column_id",
+         "candidate_decision_id", "runtime_target", "profile_variant", "verdict"),
+    ),
+    ev.CLASS_HYPOTHESIS_SEALED: (
+        "hypothesis_v1", "campaign_hypotheses",
+        ("hypothesis_id", "record_digest", "hypothesis_schema_version", "supersedes",
+         "cell_id", "ordinal", "failure_class", "startup_profile_hash"),
+    ),
+    ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED: (
+        "hypothesis_v1", "campaign_hypothesis_authorizations",
+        ("hypothesis_authorization_id", "record_digest", "authorization_schema_version",
+         "supersedes",
+         "hypothesis_id", "hypothesis_ref", "cell_id", "startup_profile_hash",
+         "authorized_at"),
+    ),
+    ev.CLASS_HYPOTHESIS_ATTEMPT_SEALED: (
+        "hypothesis_attempt_v1", "campaign_attempts",
+        ("attempt_event_id", "record_digest", "attempt_event_schema_version", "cell_id",
+         "run_event_id", "hypothesis_id", "profile_record_id", "startup_profile_hash",
+         "ordinal", "disposition", "failure_class", "occurred_at"),
+    ),
+    ev.CLASS_WINDOW_HANDOFF_SEALED: (
+        "window_handoff_v1", "campaign_handoffs",
+        ("record_digest", "handoff_id", "handoff_schema_version", "column_id", "cell_id",
+         "candidate_decision_id", "active_hypothesis_id", "profile_record_id",
+         "startup_profile_hash", "catalog_binding_ref", "device_descriptor_ref", "visit"),
+    ),
+}
+
+# The record is the payload, so a payload that is not the record it claims to be must not
+# reach a row. Imported lazily: contracts must not be a hard import of the ledger spine.
+def _record_digest_of(module_name: str, record: dict) -> str:
+    from importlib import import_module
+
+    module = import_module(f"Gepetto.E3.llmac.contracts.{module_name}")
+    return module.compute_record_digest(record)
+
+
+def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
+    """Re-verify the contract's own record_digest, then lift the row's handles from it."""
+    module_name, table, fields = _CAMPAIGN_SPEC[event.event_class]
+    record = event.payload
+    claimed = record.get("record_digest")
+    if not isinstance(claimed, str) or not claimed:
+        raise ProjectorError(
+            f"{event.event_class} payload carries no record_digest; the payload must be the "
+            f"sealed contract record verbatim"
+        )
+    try:
+        computed = _record_digest_of(module_name, record)
+    except Exception as exc:
+        raise ProjectorError(
+            f"{event.event_class} payload is not a readable {module_name} record: {exc}"
+        ) from exc
+    if computed != claimed:
+        raise ProjectorError(
+            f"{event.event_class} record_digest {claimed[:12]} does not reproduce from the "
+            f"payload (computed {computed[:12]}); the record was edited after sealing"
+        )
+    # A structured field lands as the one canonical form, so byte comparison over a
+    # projection means the same thing it means over an event.
+    row = {
+        field: _canonical_json(record[field], f"{event.event_class}.{field}")
+        if isinstance(record.get(field), (dict, list)) else record.get(field)
+        for field in fields
+    }
+    if event.event_class == ev.CLASS_WINDOW_HANDOFF_SEALED:
+        # `supersedes` is the lineage edge; the column says so in the projection's own words.
+        row["predecessor_record_digest"] = record.get("supersedes")
+    return table, row
+
+
+def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]) -> None:
+    """The two rules a single record cannot answer alone, resolved against what is projected.
+
+    Both refuse rather than guess: an out-of-order append is a defect, not a row to repair.
+    """
+    for row in rows.get("campaign_hypothesis_authorizations", ()):
+        found = conn.execute(
+            "SELECT cell_id, ordinal FROM campaign_hypotheses WHERE hypothesis_id = ?",
+            (row["hypothesis_id"],),
+        ).fetchone()
+        if found is None:
+            raise ProjectorError(
+                f"authorization names hypothesis {str(row['hypothesis_id'])[:12]}, which this "
+                f"ledger has not recorded; the hypothesis is sealed before its authorization"
+            )
+        if found["cell_id"] != row["cell_id"]:
+            raise ProjectorError(
+                f"authorization claims cell {str(row['cell_id'])[:12]} but its hypothesis "
+                f"belongs to {str(found['cell_id'])[:12]}"
+            )
+        row["ordinal"] = found["ordinal"]
+
+    for row in rows.get("campaign_handoffs", ()):
+        previous = row.get("predecessor_record_digest")
+        if previous is None:
+            continue
+        found = conn.execute(
+            "SELECT cell_id, visit FROM campaign_handoffs WHERE record_digest = ?",
+            (previous,),
+        ).fetchone()
+        if found is None:
+            raise ProjectorError(
+                f"handoff supersedes reading {str(previous)[:12]}, which this ledger does not "
+                f"hold; a lineage edge points backwards only"
+            )
+        if (found["cell_id"], found["visit"]) != (row["cell_id"], row["visit"]):
+            raise ProjectorError(
+                f"handoff supersedes a reading of {str(found['cell_id'])[:12]}/{found['visit']}, "
+                f"not of its own {str(row['cell_id'])[:12]}/{row['visit']} lineage"
+            )
+
+
+# ==========================================================================
 # Projection
 # ==========================================================================
 
@@ -459,8 +593,13 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
     Deterministic in the event alone: the same event at the same seq always yields the same
     rows in the same order.
     """
-    blocks = event.blocks()
     rows: dict[str, list[dict]] = {}
+    if event.event_class in _CAMPAIGN_SPEC:
+        table, row = _campaign_record_row(event)
+        origin = {"origin_event_digest": event.event_digest, "ledger_seq": ledger_seq}
+        return {table: [{**origin, **row}]}
+
+    blocks = event.blocks()
 
     if ev.BLOCK_SUBJECT in blocks:
         rows["subjects"] = [_subject_row(blocks[ev.BLOCK_SUBJECT])]
@@ -576,6 +715,7 @@ def insert_projections(
     unknown = sorted(set(rows) - set(PROJECTION_TABLES))
     if unknown:
         raise ProjectorError(f"no such projection table(s): {', '.join(unknown)}")
+    _bind_campaign_context(conn, rows)
     written: dict[str, int] = {}
     for table in PROJECTION_TABLES:
         for row in rows.get(table, ()):

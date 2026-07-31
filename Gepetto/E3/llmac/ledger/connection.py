@@ -66,6 +66,13 @@ PROJECTION_TABLES = (
     "source_artifacts",
     "devices",
     "overlay_records",
+    "campaign_columns",
+    "campaign_candidate_decisions",
+    "campaign_cells",
+    "campaign_hypotheses",
+    "campaign_hypothesis_authorizations",
+    "campaign_attempts",
+    "campaign_handoffs",
 )
 
 AUTHORITATIVE_TABLES = (EVENTS_TABLE,) + PROJECTION_TABLES

@@ -36,6 +36,130 @@ classification_manifest:
   db_role: llmac_ledger
   schema_owner: E3
   tables:
+    - table: campaign_attempts
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,           column_class: backup-authoritative }
+        - { column: ledger_seq,                    column_class: backup-authoritative }
+        - { column: attempt_event_id,              column_class: backup-authoritative }
+        - { column: record_digest,                 column_class: backup-authoritative }
+        - { column: attempt_event_schema_version,  column_class: backup-authoritative }
+        - { column: cell_id,                       column_class: backup-authoritative }
+        - { column: run_event_id,                  column_class: backup-authoritative }
+        - { column: hypothesis_id,                 column_class: backup-authoritative }
+        - { column: profile_record_id,             column_class: backup-authoritative }
+        - { column: startup_profile_hash,          column_class: backup-authoritative }
+        - { column: ordinal,                       column_class: backup-authoritative }
+        - { column: disposition,                   column_class: backup-authoritative }
+        - { column: failure_class,                 column_class: backup-authoritative }
+        - { column: occurred_at,                   column_class: backup-authoritative }
+        - { column: comparability_key,             column_class: backup-authoritative }
+        - { column: suite_version,                 column_class: backup-authoritative }
+        - { column: task_version,                  column_class: backup-authoritative }
+        - { column: sampling_metadata,             column_class: backup-authoritative }
+        - { column: aggregation_rule,              column_class: backup-authoritative }
+
+    - table: campaign_candidate_decisions
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,                column_class: backup-authoritative }
+        - { column: ledger_seq,                         column_class: backup-authoritative }
+        - { column: candidate_decision_id,              column_class: backup-authoritative }
+        - { column: record_digest,                      column_class: backup-authoritative }
+        - { column: candidate_decision_schema_version,  column_class: backup-authoritative }
+        - { column: supersedes,                         column_class: backup-authoritative }
+        - { column: column_id,                          column_class: backup-authoritative }
+        - { column: platform_class,                     column_class: backup-authoritative }
+        - { column: profile_variant,                    column_class: backup-authoritative }
+        - { column: decision,                           column_class: backup-authoritative }
+
+    - table: campaign_cells
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,    column_class: backup-authoritative }
+        - { column: ledger_seq,             column_class: backup-authoritative }
+        - { column: cell_id,                column_class: backup-authoritative }
+        - { column: record_digest,          column_class: backup-authoritative }
+        - { column: cell_schema_version,    column_class: backup-authoritative }
+        - { column: supersedes,             column_class: backup-authoritative }
+        - { column: column_id,              column_class: backup-authoritative }
+        - { column: candidate_decision_id,  column_class: backup-authoritative }
+        - { column: runtime_target,         column_class: backup-authoritative }
+        - { column: profile_variant,        column_class: backup-authoritative }
+        - { column: verdict,                column_class: backup-authoritative }
+        - { column: comparability_key,      column_class: backup-authoritative }
+        - { column: suite_version,          column_class: backup-authoritative }
+        - { column: task_version,           column_class: backup-authoritative }
+        - { column: sampling_metadata,      column_class: backup-authoritative }
+        - { column: aggregation_rule,       column_class: backup-authoritative }
+
+    - table: campaign_columns
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,       column_class: backup-authoritative }
+        - { column: ledger_seq,                column_class: backup-authoritative }
+        - { column: column_id,                 column_class: backup-authoritative }
+        - { column: record_digest,             column_class: backup-authoritative }
+        - { column: column_schema_version,     column_class: backup-authoritative }
+        - { column: supersedes,                column_class: backup-authoritative }
+        - { column: pass_kind,                 column_class: backup-authoritative }
+        - { column: parent_column_id,          column_class: backup-authoritative }
+        - { column: platform_class,            column_class: backup-authoritative }
+        - { column: runtime_family,            column_class: backup-authoritative }
+        - { column: baseline_runtime_version,  column_class: backup-authoritative }
+        - { column: baseline_image_digest,     column_class: backup-authoritative }
+        - { column: column_verdict,            column_class: backup-authoritative }
+        - { column: opened_at,                 column_class: backup-authoritative }
+
+    - table: campaign_handoffs
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,        column_class: backup-authoritative }
+        - { column: ledger_seq,                 column_class: backup-authoritative }
+        - { column: record_digest,              column_class: backup-authoritative }
+        - { column: handoff_id,                 column_class: backup-authoritative }
+        - { column: handoff_schema_version,     column_class: backup-authoritative }
+        - { column: predecessor_record_digest,  column_class: backup-authoritative }
+        - { column: column_id,                  column_class: backup-authoritative }
+        - { column: cell_id,                    column_class: backup-authoritative }
+        - { column: candidate_decision_id,      column_class: backup-authoritative }
+        - { column: active_hypothesis_id,       column_class: backup-authoritative }
+        - { column: profile_record_id,          column_class: backup-authoritative }
+        - { column: startup_profile_hash,       column_class: backup-authoritative }
+        - { column: catalog_binding_ref,        column_class: backup-authoritative }
+        - { column: device_descriptor_ref,      column_class: backup-authoritative }
+        - { column: visit,                      column_class: backup-authoritative }
+
+    - table: campaign_hypotheses
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,        column_class: backup-authoritative }
+        - { column: ledger_seq,                 column_class: backup-authoritative }
+        - { column: hypothesis_id,              column_class: backup-authoritative }
+        - { column: record_digest,              column_class: backup-authoritative }
+        - { column: hypothesis_schema_version,  column_class: backup-authoritative }
+        - { column: supersedes,                 column_class: backup-authoritative }
+        - { column: cell_id,                    column_class: backup-authoritative }
+        - { column: ordinal,                    column_class: backup-authoritative }
+        - { column: failure_class,              column_class: backup-authoritative }
+        - { column: startup_profile_hash,       column_class: backup-authoritative }
+
+    - table: campaign_hypothesis_authorizations
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,           column_class: backup-authoritative }
+        - { column: ledger_seq,                    column_class: backup-authoritative }
+        - { column: hypothesis_authorization_id,   column_class: backup-authoritative }
+        - { column: record_digest,                 column_class: backup-authoritative }
+        - { column: authorization_schema_version,  column_class: backup-authoritative }
+        - { column: supersedes,                    column_class: backup-authoritative }
+        - { column: hypothesis_id,                 column_class: backup-authoritative }
+        - { column: hypothesis_ref,                column_class: backup-authoritative }
+        - { column: cell_id,                       column_class: backup-authoritative }
+        - { column: ordinal,                       column_class: backup-authoritative }
+        - { column: startup_profile_hash,          column_class: backup-authoritative }
+        - { column: authorized_at,                 column_class: backup-authoritative }
+
     - table: campaigns
       table_class: durable-curated
       columns:

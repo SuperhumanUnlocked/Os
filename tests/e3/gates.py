@@ -73,6 +73,7 @@ _DECLARATIONS = (
     # the other neutral machinery; the identity and view contracts gate with the contracts.
     ("test_ledger_backup.py", GATE_CORE),
     ("test_ledger_bundles.py", GATE_CORE),
+    ("test_ledger_campaign_projections.py", GATE_CORE),
     ("test_ledger_cutover.py", GATE_CORE),
     ("test_ledger_enforcement.py", GATE_CORE),
     ("test_ledger_ingest.py", GATE_CORE),
