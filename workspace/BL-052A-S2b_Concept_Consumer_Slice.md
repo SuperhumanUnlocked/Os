@@ -110,6 +110,12 @@ four schema-shaped gaps as campaign-table design inputs.
   envelope (§3.5 producer rule). Taxonomy consequence: the seven classes are
   operation_id-mandatory decision-class events, not content-identified fact classes;
   each also registers `PERMITTED_BLOCKS[cls] = ()`.
+  **[Fold-in 2026-07-31, AP-4]** Sealed payloads carry SEMANTIC explicit nulls (e.g.
+  `supersedes: None` states "root"); null admission is per-class
+  (`payload_admits_nulls`), so the single pinned omit-absent canonicalization function
+  stays untouched while the payload stays verbatim. The `events.event_class` CHECK is
+  enumerating; class additions require the proven stored-CREATE edit under
+  `PRAGMA writable_schema` behind the framework snapshot (006 precedent).
 - **Projection business keys (FINAL):**
 
   | Projection | Business key (UNIQUE) | Collection rules |
@@ -153,6 +159,9 @@ work-intent too.
 - **`append_event_group()` writer contract:** ONE append transaction — revalidate named
   preconditions → validate ALL events + cross-event references BEFORE the first INSERT →
   write events in defined order → write all projections → commit fully or not at all.
+  **[Fold-in 2026-07-31, AP-4]** Defined order includes: `HYPOTHESIS_AUTHORIZATION_SEALED`
+  never precedes its `HYPOTHESIS_SEALED` in a group — the authorization projection
+  resolves `ordinal` from the hypothesis row (projection-time, tested).
   Constraint conflicts map deterministically to `COMMAND_STALE` or a specific transition
   error. `append_event()` remains the single-event special case of the same internal
   mechanism. D-S2b-15's transactional guarantee lives HERE.
