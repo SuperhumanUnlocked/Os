@@ -78,6 +78,18 @@ CAMPAIGN_RECORD_CLASSES = (
     CLASS_WINDOW_HANDOFF_SEALED,
 )
 
+# Work-intent is a ledger fact too: the accepted event is the persisted intent plus the
+# precondition snapshot a resume checks against, the terminated event is the replay anchor.
+CLASS_CAMPAIGN_COMMAND_ACCEPTED = "CAMPAIGN_COMMAND_ACCEPTED"
+CLASS_CAMPAIGN_COMMAND_TERMINATED = "CAMPAIGN_COMMAND_TERMINATED"
+
+CAMPAIGN_COMMAND_CLASSES = (
+    CLASS_CAMPAIGN_COMMAND_ACCEPTED,
+    CLASS_CAMPAIGN_COMMAND_TERMINATED,
+)
+
+CAMPAIGN_CLASSES = CAMPAIGN_RECORD_CLASSES + CAMPAIGN_COMMAND_CLASSES
+
 EVENT_CLASSES = (
     CLASS_SPECIFICATION_AUTHORIZED,
     CLASS_SOURCE_FACT_INGESTED,
@@ -86,7 +98,7 @@ EVENT_CLASSES = (
     CLASS_INTERPRETATION_ADDED,
     CLASS_RECLASSIFICATION_AUTHORIZED,
     CLASS_RETENTION_RECORDED,
-) + CAMPAIGN_RECORD_CLASSES
+) + CAMPAIGN_CLASSES
 
 # Content-identified classes: the payload's own digests are the identity, so an
 # operation_id would make two ingests of one fact two events.
@@ -174,7 +186,7 @@ AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
     CLASS_RETENTION_RECORDED: (SCHEME_OPERATOR,),
     # The envelope names the deterministic producer that sealed the record, never the
     # operator: the human decision is already carried inside the record's own authority block.
-    **{cls: (SCHEME_IMPORTER,) for cls in CAMPAIGN_RECORD_CLASSES},
+    **{cls: (SCHEME_IMPORTER,) for cls in CAMPAIGN_CLASSES},
 }
 
 CAMPAIGN_SEAL_AUTHORITY = "importer:llmac-campaign-seal@1"
@@ -227,7 +239,7 @@ PERMITTED_BLOCKS: dict[str, tuple[str, ...]] = {
     CLASS_RETENTION_RECORDED: (BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
     # A campaign payload is the sealed record and nothing else, so no reserved block is
     # permitted: a campaign event cannot reach the run/subject/overlay projections.
-    **{cls: () for cls in CAMPAIGN_RECORD_CLASSES},
+    **{cls: () for cls in CAMPAIGN_CLASSES},
 }
 
 REQUIRED_BLOCKS: dict[str, tuple[str, ...]] = {
@@ -340,7 +352,7 @@ def reject_nulls(value: object, path: str = "$") -> None:
 def payload_admits_nulls(event_class: str | None) -> bool:
     """A sealed campaign record has a closed field set in which null is a stated value --
     `supersedes: None` says "this is a root" -- so its own contract owns the null rule."""
-    return event_class in CAMPAIGN_RECORD_CLASSES
+    return event_class in CAMPAIGN_CLASSES
 
 
 def canonical_payload_bytes(payload: object, event_class: str | None = None) -> bytes:

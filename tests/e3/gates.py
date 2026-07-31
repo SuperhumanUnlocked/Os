@@ -76,6 +76,7 @@ _DECLARATIONS = (
     ("test_ledger_campaign_projections.py", GATE_CORE),
     ("test_ledger_cutover.py", GATE_CORE),
     ("test_ledger_enforcement.py", GATE_CORE),
+    ("test_ledger_group_writer.py", GATE_CORE),
     ("test_ledger_ingest.py", GATE_CORE),
     ("test_ledger_projector.py", GATE_CORE),
     ("test_ledger_reconcile.py", GATE_CORE),

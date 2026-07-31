@@ -342,8 +342,15 @@ class TestRebuildParity:
     def test_the_replay_carries_the_new_projection_version(self, tmp_path, db):
         self.campaign_ledger(db)
         report = projector.rebuild(db, tmp_path / "scratch")
+        # The number moves with every projection change; what must hold is that the
+        # replayed database and the code that replayed it agree on it.
         assert report.projection_schema_version == projector.PROJECTION_SCHEMA_VERSION
-        assert projector.PROJECTION_SCHEMA_VERSION == 2
+        with cx.read_session(report.scratch_path) as conn:
+            stored = conn.execute(
+                "SELECT value FROM ledger_meta WHERE key = ?",
+                (projector.META_KEY_PROJECTION_VERSION,),
+            ).fetchone()["value"]
+        assert int(stored) == projector.PROJECTION_SCHEMA_VERSION
 
     def test_the_replay_lands_every_campaign_row_in_the_scratch_database(self, tmp_path, db):
         self.campaign_ledger(db)

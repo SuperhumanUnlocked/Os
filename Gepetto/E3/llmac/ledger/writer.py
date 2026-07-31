@@ -73,6 +73,146 @@ def _existing_seq(conn: sqlite3.Connection, event_digest: str) -> int | None:
     return None if row is None else int(row[0])
 
 
+COMMAND_STALE = "COMMAND_STALE"
+
+# A group is written in this order whatever order the caller supplied. Only the pairs that
+# genuinely depend on each other are ordered; everything else keeps the caller's sequence.
+_MUST_PRECEDE: tuple[tuple[str, str], ...] = (
+    # The authorization projection resolves its ordinal from the hypothesis row, inside the
+    # same transaction, so the hypothesis has to be inserted first.
+    (ev.CLASS_HYPOTHESIS_SEALED, ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED),
+    # The terminal event anchors an accepted command; accepting after terminating is not a
+    # lifecycle this ledger can hold.
+    (ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED, ev.CLASS_CAMPAIGN_COMMAND_TERMINATED),
+)
+
+
+@dataclass(frozen=True)
+class GroupResult:
+    """One transaction's worth of appends. `inserted` counts only what this call wrote."""
+
+    results: tuple[AppendResult, ...]
+    inserted: int
+
+    @property
+    def event_digests(self) -> tuple[str, ...]:
+        return tuple(r.event_digest for r in self.results)
+
+
+def _order_group(events: list[ev.LedgerEvent]) -> list[ev.LedgerEvent]:
+    """Derive the insertion order, or refuse. Refusing beats silently reordering a caller
+    that believed its sequence meant something."""
+    position = {id(e): index for index, e in enumerate(events)}
+    for first, second in _MUST_PRECEDE:
+        firsts = [e for e in events if e.event_class == first]
+        seconds = [e for e in events if e.event_class == second]
+        if not firsts or not seconds:
+            continue
+        if min(position[id(e)] for e in firsts) > min(position[id(e)] for e in seconds):
+            raise WriterError(
+                f"group is mis-ordered: {second} precedes {first}, which it depends on. "
+                f"The group is refused rather than reordered."
+            )
+    return events
+
+
+def _validate_group(events: list[ev.LedgerEvent]) -> None:
+    """Every cross-event reference, checked before the first INSERT."""
+    if not events:
+        raise WriterError("an event group must carry at least one event")
+    digests = [e.event_digest for e in events]
+    duplicates = sorted({d for d in digests if digests.count(d) > 1})
+    if duplicates:
+        raise WriterError(
+            f"group carries the same event twice: {', '.join(d[:12] for d in duplicates)}"
+        )
+    within = set(digests)
+    for event in events:
+        ref = event.supersedes_event_ref
+        if ref is not None and ref in within:
+            raise WriterError(
+                f"{event.event_class} supersedes {ref[:12]}, an event of its own group; "
+                f"supersession points at an event the ledger already holds"
+            )
+    _order_group(events)
+
+
+def _append_group(
+    db_path: str | Path, events: list[ev.LedgerEvent], stamp: str
+) -> GroupResult:
+    """The one mechanism. Validate everything, then one transaction, then commit or nothing."""
+    _validate_group(events)
+    ordered = _order_group(events)
+
+    with conn_mod.append_session(db_path) as conn:
+        projector.require_projection_version(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        results: list[AppendResult] = []
+        try:
+            for event in ordered:
+                existing = _existing_seq(conn, event.event_digest)
+                if existing is not None:
+                    results.append(AppendResult(
+                        event_digest=event.event_digest,
+                        payload_digest=event.payload_digest,
+                        ledger_seq=existing,
+                        inserted=False,
+                    ))
+                    continue
+                if event.supersedes_event_ref is not None:
+                    if _existing_seq(conn, event.supersedes_event_ref) is None:
+                        raise WriterError(
+                            f"supersedes_event_ref {event.supersedes_event_ref} names no event "
+                            f"in this ledger; supersession points backwards only"
+                        )
+                ledger_seq = projector.insert_event(conn, event, stamp)
+                written = projector.insert_projections(
+                    conn, projector.project_event(event, ledger_seq)
+                )
+                results.append(AppendResult(
+                    event_digest=event.event_digest,
+                    payload_digest=event.payload_digest,
+                    ledger_seq=ledger_seq,
+                    inserted=True,
+                    projection_rows=written,
+                ))
+            conn.execute("COMMIT")
+        except sqlite3.IntegrityError as exc:
+            conn.execute("ROLLBACK")
+            if len(ordered) == 1:
+                # Single-event race: the ledger already holds this fact.
+                duplicate = _existing_seq(conn, ordered[0].event_digest)
+                if duplicate is not None:
+                    return GroupResult(
+                        results=(AppendResult(
+                            event_digest=ordered[0].event_digest,
+                            payload_digest=ordered[0].payload_digest,
+                            ledger_seq=duplicate,
+                            inserted=False,
+                        ),),
+                        inserted=0,
+                    )
+            # A group that lost a uniqueness race is stale, not half-written: nothing landed.
+            raise WriterError(
+                f"{COMMAND_STALE}: the ledger refused the group and wrote no row: {exc}"
+            ) from exc
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+
+    return GroupResult(
+        results=tuple(results), inserted=sum(1 for r in results if r.inserted)
+    )
+
+
+def _stamp_of(recorded_at: str | None) -> str:
+    if recorded_at is None:
+        return _now_iso()
+    if isinstance(recorded_at, str) and recorded_at:
+        return recorded_at
+    raise WriterError(f"recorded_at must be a non-empty string, got {recorded_at!r}")
+
+
 def append_event(
     db_path: str | Path,
     *,
@@ -86,8 +226,9 @@ def append_event(
 ) -> AppendResult:
     """Append one event and all of its projections atomically.
 
-    `operation_id` is the caller's, generated at the top of the execution stack and passed
-    down, so an automatic retry appends the same decision rather than a second one.
+    The single-event special case of `append_event_group`. `operation_id` is the caller's,
+    generated at the top of the execution stack and passed down, so an automatic retry
+    appends the same decision rather than a second one.
     """
     event = ev.build_event(
         event_class=event_class,
@@ -97,58 +238,32 @@ def append_event(
         supersedes_event_ref=supersedes_event_ref,
         operation_id=operation_id,
     )
-    if recorded_at is None:
-        stamp = _now_iso()
-    elif isinstance(recorded_at, str) and recorded_at:
-        stamp = recorded_at
-    else:
-        raise WriterError(f"recorded_at must be a non-empty string, got {recorded_at!r}")
+    return _append_group(db_path, [event], _stamp_of(recorded_at)).results[0]
 
-    with conn_mod.append_session(db_path) as conn:
-        projector.require_projection_version(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            existing = _existing_seq(conn, event.event_digest)
-            if existing is not None:
-                conn.execute("COMMIT")
-                return AppendResult(
-                    event_digest=event.event_digest,
-                    payload_digest=event.payload_digest,
-                    ledger_seq=existing,
-                    inserted=False,
-                )
-            if event.supersedes_event_ref is not None:
-                target = _existing_seq(conn, event.supersedes_event_ref)
-                if target is None:
-                    raise WriterError(
-                        f"supersedes_event_ref {event.supersedes_event_ref} names no event "
-                        f"in this ledger; supersession points backwards only"
-                    )
-            ledger_seq = projector.insert_event(conn, event, stamp)
-            written = projector.insert_projections(
-                conn, projector.project_event(event, ledger_seq)
-            )
-            conn.execute("COMMIT")
-        except sqlite3.IntegrityError as exc:
-            conn.execute("ROLLBACK")
-            # A concurrent writer won the race; the ledger already holds this fact.
-            duplicate = _existing_seq(conn, event.event_digest)
-            if duplicate is not None:
-                return AppendResult(
-                    event_digest=event.event_digest,
-                    payload_digest=event.payload_digest,
-                    ledger_seq=duplicate,
-                    inserted=False,
-                )
-            raise WriterError(f"the ledger refused the event: {exc}") from exc
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
 
-    return AppendResult(
-        event_digest=event.event_digest,
-        payload_digest=event.payload_digest,
-        ledger_seq=ledger_seq,
-        inserted=True,
-        projection_rows=written,
-    )
+def append_event_group(
+    db_path: str | Path,
+    events: list[dict],
+    *,
+    recorded_at: str | None = None,
+) -> GroupResult:
+    """Append several events and every projection they produce, in ONE transaction.
+
+    Each entry is the keyword set `append_event` takes. Every event is built and every
+    cross-event reference checked before the first INSERT, the insertion order is derived
+    or the group is refused, and a fault anywhere leaves zero rows behind.
+    """
+    built = [
+        ev.build_event(
+            event_class=entry["event_class"],
+            authority_ref=entry["authority_ref"],
+            payload=entry["payload"],
+            event_schema_version=entry.get(
+                "event_schema_version", ev.EVENT_SCHEMA_VERSION
+            ),
+            supersedes_event_ref=entry.get("supersedes_event_ref"),
+            operation_id=entry.get("operation_id"),
+        )
+        for entry in events
+    ]
+    return _append_group(db_path, built, _stamp_of(recorded_at))

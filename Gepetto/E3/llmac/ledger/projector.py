@@ -52,7 +52,7 @@ from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.validity import RUN_VALIDITY
 
-PROJECTION_SCHEMA_VERSION = 2
+PROJECTION_SCHEMA_VERSION = 3
 META_KEY_PROJECTION_VERSION = "projection_schema_version"
 
 PROJECTION_TABLES = conn_mod.PROJECTION_TABLES
@@ -141,9 +141,14 @@ def _opt_choice(
     return _req_choice(block, key, label, allowed)
 
 
-def _canonical_json(value: object, label: str) -> str:
-    """Every structured column holds the one canonical form, so byte comparison is meaningful."""
-    ev.reject_nulls(value, label)
+def _canonical_json(value: object, label: str, *, allow_nulls: bool = False) -> str:
+    """Every structured column holds the one canonical form, so byte comparison is meaningful.
+
+    `allow_nulls` follows the payload's own class rule: a campaign record states absence with
+    an explicit null, so rejecting it here would contradict the payload it came from.
+    """
+    if not allow_nulls:
+        ev.reject_nulls(value, label)
     try:
         return canonical_bytes(value).decode("utf-8")
     except Exception as exc:  # noqa: BLE001 - canonicalization refusals are all fatal here
@@ -506,6 +511,44 @@ def _record_digest_of(module_name: str, record: dict) -> str:
     return module.compute_record_digest(record)
 
 
+_COMMAND_SPEC: dict[str, tuple[str, tuple[str, ...]]] = {
+    ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED: (
+        "campaign_commands_accepted",
+        ("command_id", "command_digest", "command_schema_version", "command_type",
+         "target_kind", "target_id", "authority_ref", "preconditions", "accepted_at"),
+    ),
+    ev.CLASS_CAMPAIGN_COMMAND_TERMINATED: (
+        "campaign_commands_terminated",
+        ("command_id", "accepted_event_ref", "outcome", "refusal_reason", "produced",
+         "terminated_at"),
+    ),
+}
+
+
+def _command_row(event: ev.LedgerEvent) -> tuple[str, dict]:
+    """The command payload is the event's own shape, so there is no record_digest to
+    re-verify here -- `command_digest` is the identity the writer compares against."""
+    table, fields = _COMMAND_SPEC[event.event_class]
+    payload = event.payload
+    row = {
+        field: _canonical_json(
+            payload[field], f"{event.event_class}.{field}", allow_nulls=True)
+        if isinstance(payload.get(field), (dict, list)) else payload.get(field)
+        for field in fields
+    }
+    missing = [f for f in ("command_id",) if not row.get(f)]
+    if missing:
+        raise ProjectorError(
+            f"{event.event_class} payload carries no {', '.join(missing)}"
+        )
+    if row["command_id"] != event.operation_id:
+        raise ProjectorError(
+            f"{event.event_class} command_id {row['command_id']!r} does not match its "
+            f"operation_id {event.operation_id!r}; the command id IS the operation id"
+        )
+    return table, row
+
+
 def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
     """Re-verify the contract's own record_digest, then lift the row's handles from it."""
     module_name, table, fields = _CAMPAIGN_SPEC[event.event_class]
@@ -530,7 +573,8 @@ def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
     # A structured field lands as the one canonical form, so byte comparison over a
     # projection means the same thing it means over an event.
     row = {
-        field: _canonical_json(record[field], f"{event.event_class}.{field}")
+        field: _canonical_json(
+            record[field], f"{event.event_class}.{field}", allow_nulls=True)
         if isinstance(record.get(field), (dict, list)) else record.get(field)
         for field in fields
     }
@@ -561,6 +605,24 @@ def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]
                 f"belongs to {str(found['cell_id'])[:12]}"
             )
         row["ordinal"] = found["ordinal"]
+
+    for row in rows.get("campaign_commands_terminated", ()):
+        found = conn.execute(
+            "SELECT command_digest, origin_event_digest FROM campaign_commands_accepted "
+            "WHERE command_id = ?",
+            (row["command_id"],),
+        ).fetchone()
+        if found is None:
+            raise ProjectorError(
+                f"command {row['command_id']!r} is terminated but this ledger never accepted "
+                f"it; the terminal event anchors an accepted command"
+            )
+        if row["accepted_event_ref"] != found["origin_event_digest"]:
+            raise ProjectorError(
+                f"command {row['command_id']!r} terminates accepted event "
+                f"{str(row['accepted_event_ref'])[:12]}, but this ledger accepted it as "
+                f"{str(found['origin_event_digest'])[:12]}"
+            )
 
     for row in rows.get("campaign_handoffs", ()):
         previous = row.get("predecessor_record_digest")
@@ -594,9 +656,12 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
     rows in the same order.
     """
     rows: dict[str, list[dict]] = {}
+    origin = {"origin_event_digest": event.event_digest, "ledger_seq": ledger_seq}
     if event.event_class in _CAMPAIGN_SPEC:
         table, row = _campaign_record_row(event)
-        origin = {"origin_event_digest": event.event_digest, "ledger_seq": ledger_seq}
+        return {table: [{**origin, **row}]}
+    if event.event_class in _COMMAND_SPEC:
+        table, row = _command_row(event)
         return {table: [{**origin, **row}]}
 
     blocks = event.blocks()
@@ -632,7 +697,6 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
             _overlay_row(blocks[ev.BLOCK_OVERLAY], event.event_class)
         ]
 
-    origin = {"origin_event_digest": event.event_digest, "ledger_seq": ledger_seq}
     return {table: [{**origin, **row} for row in table_rows] for table, table_rows in rows.items()}
 
 

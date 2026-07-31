@@ -93,6 +93,33 @@ classification_manifest:
         - { column: sampling_metadata,      column_class: backup-authoritative }
         - { column: aggregation_rule,       column_class: backup-authoritative }
 
+    - table: campaign_commands_accepted
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,     column_class: backup-authoritative }
+        - { column: ledger_seq,              column_class: backup-authoritative }
+        - { column: command_id,              column_class: backup-authoritative }
+        - { column: command_digest,          column_class: backup-authoritative }
+        - { column: command_schema_version,  column_class: backup-authoritative }
+        - { column: command_type,            column_class: backup-authoritative }
+        - { column: target_kind,             column_class: backup-authoritative }
+        - { column: target_id,               column_class: backup-authoritative }
+        - { column: authority_ref,           column_class: backup-authoritative }
+        - { column: preconditions,           column_class: backup-authoritative }
+        - { column: accepted_at,             column_class: backup-authoritative }
+
+    - table: campaign_commands_terminated
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,  column_class: backup-authoritative }
+        - { column: ledger_seq,           column_class: backup-authoritative }
+        - { column: command_id,           column_class: backup-authoritative }
+        - { column: accepted_event_ref,   column_class: backup-authoritative }
+        - { column: outcome,              column_class: backup-authoritative }
+        - { column: refusal_reason,       column_class: backup-authoritative }
+        - { column: produced,             column_class: backup-authoritative }
+        - { column: terminated_at,        column_class: backup-authoritative }
+
     - table: campaign_columns
       table_class: durable-curated
       columns:
