@@ -103,6 +103,13 @@ four schema-shaped gaps as campaign-table design inputs.
   `CAMPAIGN_COMMAND_ACCEPTED`, `CAMPAIGN_COMMAND_TERMINATED`.
   Event identity is EXCLUSIVELY the S2a rule; payload = sealed record verbatim; the
   contract's `record_digest` re-verified at projection time, never re-derived.
+  **[Ruled 2026-07-31, AP-4 Leg-0]** Envelope authority for all seven `*_SEALED`
+  classes = the versioned deterministic-producer ref `importer:llmac-campaign-seal@1`
+  (SCHEME_IMPORTER, gate-ingest precedent). The operator's DECISION authority lives
+  inside the record's contract-validated authority block and is never restated on the
+  envelope (§3.5 producer rule). Taxonomy consequence: the seven classes are
+  operation_id-mandatory decision-class events, not content-identified fact classes;
+  each also registers `PERMITTED_BLOCKS[cls] = ()`.
 - **Projection business keys (FINAL):**
 
   | Projection | Business key (UNIQUE) | Collection rules |
