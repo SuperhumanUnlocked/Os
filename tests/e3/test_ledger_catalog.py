@@ -45,6 +45,9 @@ from . import ledger_test_support as lts
 ENTRY_BODY = {"probe": "fc", "expected": "PASS", "note": "mechanism fixture"}
 SCHEMA_BODY = {"fields": ["fc_verdict", "fc_requests"], "schema_version": 1}
 OTHER_DIGEST = "b" * 64
+# These fixtures are sentinel-rooted, so a round-trip read has to opt in the way a
+# production caller does. The strict default is exercised in TestAdmissionDefault.
+OPT_IN = cat.SENTINEL_ADMISSIBLE_SCHEMES
 
 
 @pytest.fixture
@@ -72,7 +75,7 @@ class TestAuthorResolveRoundTrip:
         result = author(db)
         assert result.authored is True
         with cx.read_session(db) as conn:
-            entry = cat.resolve_binding(conn, result.entry.binding_ref)
+            entry = cat.resolve_binding(conn, result.entry.binding_ref, admissible_schemes=OPT_IN)
             body = cat.read_body(conn, entry)
         assert entry.catalog_entry_id == "scenario-demo-fc"
         assert entry.entry_kind == cat.ENTRY_KIND_CATALOG
@@ -83,7 +86,7 @@ class TestAuthorResolveRoundTrip:
             db, entry_id="fc-result-schema", kind=cat.ENTRY_KIND_RESULT_SCHEMA, body=SCHEMA_BODY
         )
         with cx.read_session(db) as conn:
-            entry = cat.resolve_binding(conn, result.entry.binding_ref)
+            entry = cat.resolve_binding(conn, result.entry.binding_ref, admissible_schemes=OPT_IN)
             assert cat.read_body(conn, entry) == SCHEMA_BODY
         assert entry.entry_kind == cat.ENTRY_KIND_RESULT_SCHEMA
 
@@ -147,8 +150,8 @@ class TestImmutability:
         first = author(db)
         second = author(db, version="v2", body={"probe": "fc", "expected": "FAIL"})
         with cx.read_session(db) as conn:
-            assert cat.resolve_binding(conn, first.entry.binding_ref).entry_version == "v1"
-            assert cat.resolve_binding(conn, second.entry.binding_ref).entry_version == "v2"
+            assert cat.resolve_binding(conn, first.entry.binding_ref, admissible_schemes=OPT_IN).entry_version == "v1"
+            assert cat.resolve_binding(conn, second.entry.binding_ref, admissible_schemes=OPT_IN).entry_version == "v2"
 
     def test_a_new_version_hides_nothing(self, db):
         author(db)
@@ -269,12 +272,16 @@ class TestAuthorityScopeLock:
             with pytest.raises(ev.EventContractError, match="may not be authorized"):
                 author(db, authority=authority)
 
-    def test_the_admissible_set_matches_the_frozen_matrix(self):
-        assert cat.ADMISSIBLE_SCHEMES == (
+    def test_the_opt_in_set_matches_the_frozen_matrix(self):
+        assert cat.SENTINEL_ADMISSIBLE_SCHEMES == (
             ev.SCHEME_CATALOG,
             ev.AUTHORITY_OPERATOR_INTERIM,
         )
         assert ev.AUTHORITY_MATRIX[ev.CLASS_SPECIFICATION_AUTHORIZED] == (ev.SCHEME_CATALOG,)
+
+    def test_the_read_default_is_narrower_than_the_author_matrix(self):
+        assert cat.DEFAULT_ADMISSIBLE_SCHEMES == (ev.SCHEME_CATALOG,)
+        assert set(cat.DEFAULT_ADMISSIBLE_SCHEMES) < set(cat.SENTINEL_ADMISSIBLE_SCHEMES)
 
 
 class TestOperationId:
@@ -370,7 +377,7 @@ class TestReadModel:
         report = projector.rebuild(db, tmp_path / "scratch")
         assert report.parity_ok
         with cx.read_session(report.scratch_path) as conn:
-            assert cat.resolve_binding(conn, result.entry.binding_ref).entry_version == "v1"
+            assert cat.resolve_binding(conn, result.entry.binding_ref, admissible_schemes=OPT_IN).entry_version == "v1"
 
 
 class TestSpecFile:
@@ -409,3 +416,36 @@ class TestSpecFile:
     def test_an_unreadable_spec_is_refused(self, tmp_path):
         with pytest.raises(cat.CatalogError, match="unreadable"):
             cat.load_spec(tmp_path / "absent.json")
+
+
+class TestAdmissionDefault:
+    """Reading is strict by default; the sentinel is opted into per call (D-S2b-1)."""
+
+    def test_a_sentinel_rooted_entry_is_refused_by_default(self, db):
+        result = author(db)
+        with cx.read_session(db) as conn:
+            with pytest.raises(cat.CatalogError) as caught:
+                cat.resolve_binding(conn, result.entry.binding_ref)
+        assert caught.value.code == cat.CATALOG_UNAUTHORIZED
+        assert ev.AUTHORITY_OPERATOR_INTERIM in str(caught.value)
+
+    def test_the_same_entry_resolves_under_explicit_opt_in(self, db):
+        result = author(db)
+        with cx.read_session(db) as conn:
+            entry = cat.resolve_binding(
+                conn, result.entry.binding_ref, admissible_schemes=OPT_IN
+            )
+        assert entry.authority_scheme == ev.AUTHORITY_OPERATOR_INTERIM
+
+    def test_authoring_on_the_sentinel_is_unchanged(self, db):
+        # The flip is a read-side rule; the sentinel may still root an I9 chain.
+        assert author(db).authored is True
+
+    def test_the_descriptor_gate_still_resolves_a_sentinel_rooted_descriptor(self, db):
+        from Gepetto.E3.llmac.ledger import descriptor as d
+
+        result = author(db, entry_id="spark-desc", kind=cat.ENTRY_KIND_DEVICE_DESCRIPTOR,
+                        body={"device_descriptor_id": "spark-desc", "entry_version": "v1"})
+        with cx.read_session(db) as conn:
+            body = d.load_authorized_descriptor(conn, result.entry.binding_ref)
+        assert body["device_descriptor_id"] == "spark-desc"

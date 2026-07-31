@@ -591,3 +591,75 @@ class TestStrictRefusal:
         assert code == 0
         assert "watermark      none published" in text
         assert "unexported     10" in text
+
+
+class TestSidecarPreflight:
+    """A -wal/-shm sidecar means part of the database is outside the file being copied."""
+
+    def sidecar(self, db, suffix="-wal"):
+        path = db.with_name(db.name + suffix)
+        path.write_bytes(b"")
+        return path
+
+    def test_export_refuses_when_a_wal_sidecar_is_present(self, tmp_path, db):
+        wal = self.sidecar(db)
+        with pytest.raises(backup.BackupError, match="WAL sidecar present"):
+            backup.export_snapshot(db, tmp_path / "backups", manifest_path=MANIFEST_PATH)
+        assert str(wal) in self._message(tmp_path, db)
+
+    def _message(self, tmp_path, db):
+        try:
+            backup.export_snapshot(db, tmp_path / "b2", manifest_path=MANIFEST_PATH)
+        except backup.BackupError as exc:
+            return str(exc)
+        return ""
+
+    def test_export_refuses_on_a_shm_sidecar_too(self, tmp_path, db):
+        self.sidecar(db, "-shm")
+        with pytest.raises(backup.BackupError, match="WAL sidecar present"):
+            backup.export_snapshot(db, tmp_path / "backups", manifest_path=MANIFEST_PATH)
+
+    def test_export_writes_nothing_when_it_refuses(self, tmp_path, db):
+        self.sidecar(db)
+        root = tmp_path / "backups"
+        with pytest.raises(backup.BackupError):
+            backup.export_snapshot(db, root, manifest_path=MANIFEST_PATH)
+        assert not root.exists()
+
+    def test_restore_refuses_a_candidate_with_a_sidecar(self, tmp_path, db):
+        target = seeded_ledger(tmp_path / "live", "llmac.db")
+        before = target.read_bytes()
+        self.sidecar(db)
+        result = backup.restore_ledger(db, target)
+        assert result.ok is False
+        assert "candidate" in result.detail
+        assert target.read_bytes() == before
+
+    def test_restore_refuses_a_target_with_a_sidecar(self, tmp_path, db):
+        target = seeded_ledger(tmp_path / "live", "llmac.db")
+        before = target.read_bytes()
+        self.sidecar(target)
+        result = backup.restore_ledger(db, target)
+        assert result.ok is False
+        assert "target" in result.detail
+        assert target.read_bytes() == before
+
+    def test_the_refusal_names_the_sidecar_path(self, tmp_path, db):
+        target = seeded_ledger(tmp_path / "live", "llmac.db")
+        wal = self.sidecar(target)
+        assert str(wal) in backup.restore_ledger(db, target).detail
+
+    def test_restore_preserves_nothing_when_it_refuses(self, tmp_path, db):
+        target = seeded_ledger(tmp_path / "live", "llmac.db")
+        self.sidecar(target)
+        backup.restore_ledger(db, target)
+        assert list(target.parent.glob("*.pre_restore-*")) == []
+        assert list(target.parent.glob("*.incoming")) == []
+
+    def test_a_clean_pair_still_exports_and_restores(self, tmp_path, db):
+        result = backup.export_snapshot(db, tmp_path / "backups", manifest_path=MANIFEST_PATH)
+        assert result.manifest_path.is_file()
+        assert result.watermark.event_count > 0
+        target = seeded_ledger(tmp_path / "live", "llmac.db")
+        assert backup.restore_ledger(db, target).ok is True
+        assert backup.find_sidecars(db) == []

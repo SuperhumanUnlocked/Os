@@ -381,3 +381,96 @@ class TestDatabaseLevelConstraints:
             lts.append(db, ev.CLASS_SOURCE_FACT_INGESTED, lts.source_fact_payload())
         with views.open_ledger(db) as conn:
             assert views.ledger_head(conn).event_count == 0
+
+
+class TestJournalModeEnforcement:
+    """WAL splits the ledger across sidecars the single-file backup cannot carry (§3.7)."""
+
+    def flip_to_wal(self, db):
+        raw = sqlite3.connect(str(db))
+        try:
+            assert raw.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        finally:
+            raw.close()
+        return db
+
+    def test_a_fresh_ledger_is_in_the_rollback_journal(self, tmp_path):
+        db = lts.ledger_db(tmp_path)
+        raw = sqlite3.connect(str(db))
+        try:
+            assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        finally:
+            raw.close()
+        assert cx.JOURNAL_MODE == "delete"
+
+    def mode_of(self, db):
+        raw = sqlite3.connect(str(db))
+        try:
+            return raw.execute("PRAGMA journal_mode").fetchone()[0]
+        finally:
+            raw.close()
+
+    def test_a_writable_open_converts_wal_back(self, tmp_path):
+        # Writable modes set the pragma, so the conversion itself is the enforcement.
+        for session in (cx.append_session, cx.migration_session):
+            db = self.flip_to_wal(lts.ledger_db(tmp_path, f"{session.__name__}.db"))
+            with session(db):
+                pass
+            assert self.mode_of(db) == "delete"
+
+    def test_a_writable_open_refuses_when_the_conversion_is_blocked(self, tmp_path):
+        db = self.flip_to_wal(lts.ledger_db(tmp_path))
+        holder = sqlite3.connect(str(db), isolation_level=None)
+        holder.execute("BEGIN")
+        holder.execute("SELECT count(*) FROM events").fetchone()
+        try:
+            with pytest.raises(cx.LedgerConnectionError, match="journal_mode is 'wal'"):
+                with cx.append_session(db):
+                    pass
+        finally:
+            holder.execute("COMMIT")
+            holder.close()
+
+    def test_read_only_refuses_a_wal_database(self, tmp_path):
+        db = self.flip_to_wal(lts.ledger_db(tmp_path))
+        with pytest.raises(cx.LedgerConnectionError, match="journal_mode is 'wal'"):
+            with cx.read_session(db):
+                pass
+
+    def test_the_refusal_names_the_found_mode_and_the_path(self, tmp_path):
+        db = self.flip_to_wal(lts.ledger_db(tmp_path))
+        with pytest.raises(cx.LedgerConnectionError) as caught:
+            with cx.read_session(db):
+                pass
+        assert "'wal'" in str(caught.value)
+        assert "'delete'" in str(caught.value)
+        assert str(db) in str(caught.value)
+
+    def test_rebuild_converts_a_wal_scratch_database(self, tmp_path):
+        scratch = self.flip_to_wal(lts.ledger_db(tmp_path, "x.scratch.db"))
+        with cx.rebuild_session(scratch):
+            pass
+        assert self.mode_of(scratch) == "delete"
+
+    def test_read_only_verifies_and_never_switches_back(self, tmp_path):
+        db = self.flip_to_wal(lts.ledger_db(tmp_path))
+        with pytest.raises(cx.LedgerConnectionError):
+            with cx.read_session(db):
+                pass
+        raw = sqlite3.connect(str(db))
+        try:
+            assert raw.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        finally:
+            raw.close()
+
+    def test_a_clean_ledger_stays_at_delete_through_an_open(self, tmp_path):
+        db = lts.ledger_db(tmp_path)
+        with cx.append_session(db):
+            pass
+        assert self.mode_of(db) == "delete"
+
+    def test_the_happy_path_is_unchanged(self, tmp_path):
+        db = lts.ledger_db(tmp_path)
+        lts.append(db, ev.CLASS_SOURCE_FACT_INGESTED, lts.source_fact_payload())
+        with views.open_ledger(db) as conn:
+            assert views.ledger_head(conn).event_count == 1

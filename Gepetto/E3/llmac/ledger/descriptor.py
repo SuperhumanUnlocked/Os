@@ -511,7 +511,11 @@ def authorize_descriptor(
 
 def load_authorized_descriptor(conn, binding: str) -> dict:
     """Resolve a catalog binding to the descriptor body it froze."""
-    entry = catalog.resolve_binding(conn, binding)
+    # Descriptors are still sentinel-rooted, so this path opts in where the read default
+    # refuses. BL-106 retires the sentinel and owns the removal of this argument.
+    entry = catalog.resolve_binding(
+        conn, binding, admissible_schemes=catalog.SENTINEL_ADMISSIBLE_SCHEMES
+    )
     if entry.entry_kind != catalog.ENTRY_KIND_DEVICE_DESCRIPTOR:
         raise DescriptorError(
             f"{entry.catalog_entry_id}@{entry.entry_version} is a {entry.entry_kind}, "

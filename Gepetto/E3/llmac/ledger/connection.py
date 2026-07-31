@@ -82,6 +82,9 @@ MODES = (MODE_APPEND, MODE_REBUILD, MODE_MIGRATION, MODE_RESTORE, MODE_RO)
 # A rebuild target must say so in its own name; the live ledger cannot end up here.
 SCRATCH_SUFFIX = ".scratch.db"
 
+# The rollback journal, not WAL: the backup contract exports and restores a single file.
+JOURNAL_MODE = "delete"
+
 _TIMEOUT_SECONDS = 5.0
 
 # SQLite implements DDL as INSERT/UPDATE against its own schema catalog, so the DDL
@@ -165,6 +168,38 @@ def _authorizer(mode: str):
     return authorize
 
 
+def _read_journal_mode(conn: sqlite3.Connection) -> str:
+    try:
+        row = conn.execute("PRAGMA journal_mode").fetchone()
+    except sqlite3.Error:
+        return "unreadable"
+    return (row[0] if row else "").lower()
+
+
+def _enforce_journal_mode(conn: sqlite3.Connection, path: Path, mode: str) -> None:
+    """WAL would split the ledger across -wal/-shm, which the single-file backup cannot carry.
+
+    A read-only connection cannot set the mode, so it verifies instead of switching back.
+    """
+    try:
+        if mode == MODE_RO:
+            row = conn.execute("PRAGMA journal_mode").fetchone()
+        else:
+            row = conn.execute(f"PRAGMA journal_mode={JOURNAL_MODE}").fetchone()
+        found = (row[0] if row else "").lower()
+    except sqlite3.Error:
+        # A conversion another connection is blocking must not surface as a raw driver
+        # error from inside the factory; report the mode the database is actually in.
+        found = _read_journal_mode(conn)
+    if found != JOURNAL_MODE:
+        conn.close()
+        raise LedgerConnectionError(
+            f"ledger journal_mode is {found!r}, expected {JOURNAL_MODE!r}: {path}. "
+            f"The backup contract exports one file; WAL splits the database across "
+            f"-wal/-shm sidecars that no export or restore carries."
+        )
+
+
 def _open(db_path: str | Path, mode: str) -> sqlite3.Connection:
     """The private factory. Pragmas are applied before the authorizer is installed, so no
     mode has to permit the pragma that configured it."""
@@ -197,6 +232,7 @@ def _open(db_path: str | Path, mode: str) -> sqlite3.Connection:
         )
         conn.execute("PRAGMA foreign_keys=ON")
 
+    _enforce_journal_mode(conn, path, mode)
     conn.row_factory = sqlite3.Row
     conn.set_authorizer(_authorizer(mode))
     return conn

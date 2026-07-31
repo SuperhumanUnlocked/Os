@@ -254,7 +254,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="SCHEME",
-        help="authority scheme this context admits; repeatable (default: all admissible)",
+        help=(
+            "authority scheme this context admits; repeatable. Default admits the catalog "
+            "chain only; pass OPERATOR_INTERIM to also admit sentinel-rooted entries"
+        ),
     )
 
     observe = subcommands.add_parser(
@@ -521,7 +524,7 @@ def _catalog_show(args, out) -> int:
 
 
 def _catalog_resolve(args, out) -> int:
-    admissible = tuple(args.admit) or ledger_catalog.ADMISSIBLE_SCHEMES
+    admissible = tuple(args.admit) or ledger_catalog.DEFAULT_ADMISSIBLE_SCHEMES
     try:
         with ledger_connection.read_session(_ledger_db(args)) as conn:
             entry = ledger_catalog.resolve_binding(

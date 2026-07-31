@@ -83,9 +83,10 @@ _HEX64 = r"[0-9a-f]{64}"
 # reference charset, which admits neither. Same three parts, spelling that travels.
 BINDING_RE = re.compile(rf"\A{BINDING_SCHEME}:(?P<entry>{_LABEL})/(?P<version>{_LABEL})/(?P<digest>{_HEX64})\Z")
 
-# What may authorize a catalog entry, per the frozen matrix: a parent entry in the I9
-# chain, or the interim sentinel that roots a chain before one exists.
-ADMISSIBLE_SCHEMES = (ev.SCHEME_CATALOG, ev.AUTHORITY_OPERATOR_INTERIM)
+# The read default is deliberately narrower than the author matrix: authoring may root an
+# I9 chain on the sentinel, reading admits it only when a caller opts in for that call.
+DEFAULT_ADMISSIBLE_SCHEMES = (ev.SCHEME_CATALOG,)
+SENTINEL_ADMISSIBLE_SCHEMES = (ev.SCHEME_CATALOG, ev.AUTHORITY_OPERATOR_INTERIM)
 
 _ENTRY_ID_RE = re.compile(rf"\A{_LABEL}\Z")
 _VERSION_RE = re.compile(rf"\A{_LABEL}\Z")
@@ -307,12 +308,13 @@ def resolve_binding(
     conn: sqlite3.Connection,
     binding: object,
     *,
-    admissible_schemes: tuple[str, ...] = ADMISSIBLE_SCHEMES,
+    admissible_schemes: tuple[str, ...] = DEFAULT_ADMISSIBLE_SCHEMES,
 ) -> CatalogEntry:
     """Resolve a binding ref to its authorizing entry, or refuse.
 
     Every refusal raises before anything is returned, so a consumer cannot half-proceed on a
-    binding that did not check out.
+    binding that did not check out. Admits the I9 chain only; a caller that must accept a
+    sentinel-rooted entry passes `SENTINEL_ADMISSIBLE_SCHEMES` and owns that widening.
     """
     entry_id, version, supplied_digest = parse_binding_ref(binding)
 

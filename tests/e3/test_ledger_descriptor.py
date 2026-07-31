@@ -324,7 +324,10 @@ class TestAuthorizationChain:
         assert result.authored is True
         assert result.entry.entry_kind == cat.ENTRY_KIND_DEVICE_DESCRIPTOR
         with cx.read_session(db) as conn:
-            assert cat.resolve_binding(conn, result.entry.binding_ref) is not None
+            assert cat.resolve_binding(
+                conn, result.entry.binding_ref,
+                admissible_schemes=cat.SENTINEL_ADMISSIBLE_SCHEMES,
+            ) is not None
 
     def test_there_is_no_second_spec_store(self, db):
         obs = observation()

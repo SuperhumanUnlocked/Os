@@ -452,3 +452,53 @@ class TestInFlightStatus:
         assert code == cli.EXIT_OK
         assert "no runs found" in text
         assert working["run_event_id"] in self.block(text)
+
+
+class TestCatalogAdmitDefault:
+    """`--admit` empty is now the strict read; OPERATOR_INTERIM restores the old one."""
+
+    def seeded(self, tmp_path):
+        from Gepetto.E3.llmac.ledger import catalog as cat
+        from Gepetto.E3.llmac.ledger import events as ev
+
+        from . import ledger_test_support as lts
+
+        db = lts.ledger_db(tmp_path)
+        result = cat.author_entry(
+            db, catalog_entry_id="scenario-demo-fc", entry_version="v1",
+            entry_kind=cat.ENTRY_KIND_CATALOG, body={"probe": "fc"},
+            authority_ref=ev.AUTHORITY_OPERATOR_INTERIM, operation_id="op-1",
+            recorded_at="2026-07-30T12:00:00+00:00",
+        )
+        return db, result.entry.binding_ref
+
+    def resolve(self, db, ref, *extra):
+        out = io.StringIO()
+        code = cli.main(["catalog", "resolve", ref, "--db", str(db), *extra], stdout=out)
+        return code, out.getvalue()
+
+    def test_empty_admit_refuses_a_sentinel_rooted_entry(self, tmp_path):
+        db, ref = self.seeded(tmp_path)
+        code, text = self.resolve(db, ref)
+        assert code == cli.EXIT_FAILED
+        assert "REFUSED CATALOG_UNAUTHORIZED" in text
+
+    def test_explicit_operator_interim_resolves_it(self, tmp_path):
+        db, ref = self.seeded(tmp_path)
+        code, text = self.resolve(db, ref, "--admit", "OPERATOR_INTERIM")
+        assert code == cli.EXIT_OK
+        assert "RESULT RESOLVED" in text
+        assert "scenario-demo-fc@v1" in text
+
+    def test_the_admit_help_names_the_opt_in(self):
+        from Gepetto.E3.llmac.ledger import catalog as cat
+
+        action = self.admit_action(cli.build_parser())
+        assert action.default == []
+        assert "OPERATOR_INTERIM" in action.help
+        assert cat.DEFAULT_ADMISSIBLE_SCHEMES == (cat.ev.SCHEME_CATALOG,)
+
+    def admit_action(self, parser):
+        catalog = [a for a in parser._actions if a.dest == "command"][0].choices["catalog"]
+        resolve = [a for a in catalog._actions if a.dest == "catalog_command"][0].choices["resolve"]
+        return [a for a in resolve._actions if a.dest == "admit"][0]

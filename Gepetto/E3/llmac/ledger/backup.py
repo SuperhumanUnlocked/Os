@@ -66,8 +66,20 @@ STAGING_PREFIX = ".staging-"
 EXPORT_CLASSES = frozenset({"backup-authoritative"})
 
 
+# WAL sidecars. Their presence means part of the database is not in the file being copied.
+SIDECAR_SUFFIXES = ("-wal", "-shm")
+
+
 class BackupError(RuntimeError):
     """An export or restore was refused."""
+
+
+def find_sidecars(db_path: Path) -> list[Path]:
+    return [
+        sidecar for sidecar in
+        (db_path.with_name(db_path.name + suffix) for suffix in SIDECAR_SUFFIXES)
+        if sidecar.exists()
+    ]
 
 
 @dataclass(frozen=True)
@@ -131,6 +143,11 @@ def export_snapshot(
     db_path, out_root = Path(db_path), Path(out_root)
     if not db_path.is_file():
         raise BackupError(f"ledger database not found: {db_path}")
+    for sidecar in find_sidecars(db_path):
+        raise BackupError(
+            f"WAL sidecar present: {sidecar}. This export covers one file, so committed "
+            f"state living in the sidecar would be silently omitted."
+        )
 
     classification = load_manifest(manifest_path)
     policy = load_resilience_policy().policy
@@ -307,6 +324,17 @@ def restore_ledger(
     candidate_db, target_db = Path(candidate_db), Path(target_db)
     if not candidate_db.is_file():
         return RestoreResult(False, f"candidate not found: {candidate_db}", target_db)
+
+    # Before any copy: a sidecar on either side means the whole-file replace would move an
+    # incomplete database, or strand live WAL state pointing at the file it replaced.
+    for role, side in (("candidate", candidate_db), ("target", target_db)):
+        for sidecar in find_sidecars(side):
+            return RestoreResult(
+                False,
+                f"WAL sidecar present beside the {role}: {sidecar}; this restore replaces "
+                f"one file and cannot carry it. The live ledger was not touched.",
+                target_db,
+            )
 
     try:
         report = integrity.verify_ledger(candidate_db)
