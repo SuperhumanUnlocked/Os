@@ -232,10 +232,15 @@ list. Site-7 ruling: `cmd_export_baseline` refuses loudly on zero exported table
 
 ### 3.7 WAL ruling — enforced
 
-Creation sets `PRAGMA journal_mode=DELETE`; every productive open checks the mode
-(fail-closed structured error on deviation, no silent switch-back); backup/restore
-preflight verifies no `-wal`/`-shm` sidecars; comment states rationale, code enforces.
-Revisit trigger: second concurrent writer with measured need (not before W11).
+**[RULING 2026-07-31, operator — supersedes the R2-F4 refuse-everywhere spelling]**
+Writable opens REPAIR: `PRAGMA journal_mode=DELETE` is executed and verified, so a
+WAL-flipped DB is converted back and operation continues; RO opens refuse with a
+structured error naming the found mode (they cannot set pragmas). Rationale: the E³
+ledger is not system-critical the way EC governance data is; irregular-activity
+detection is Epoptis's future duty (perception → MK), not a connection factory's; and
+the mechanism is SQLite-specific ahead of a possible PostgreSQL/DuckDB move.
+Backup/restore preflight still refuses on `-wal`/`-shm` sidecars. Revisit trigger
+unchanged: second concurrent writer with measured need (not before W11).
 
 ### 3.8 Consumer-ledger matrix (I13 accounting)
 
@@ -259,7 +264,7 @@ Revisit trigger: second concurrent writer with measured need (not before W11).
 
 ## §4 Decisions (all operator-ratified 2026-07-31)
 
-- **D-S2b-1** WAL off, enforced (§3.7).
+- **D-S2b-1** WAL off, enforced (§3.7; ruling 2026-07-31: writable = repair, RO = refuse).
 - **D-S2b-2** Finalized-only ingest; pending-set; explicit re-ingest idempotency (§3.4).
 - **D-S2b-3** Admission fail-closed default `("catalog",)`; explicit descriptor threading.
 - **D-S2b-4** Generic `export-baseline` refuses empty exports loudly.
