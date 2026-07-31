@@ -298,5 +298,25 @@ class TestTrichotomy:
         assert rows(db, "campaign_handoffs") == []
         assert rows(db, "campaign_commands_terminated") == []
 
+    def test_a_stale_group_quarantines_instead_of_raising_a_writer_error(self, db, root):
+        """Found by the E2E: a second command over an already-sealed window used to escape as
+        a raw WriterError, leaving published artifacts in the start-eligible tree."""
+        first = command("win-a")
+        accept(db, first)
+        run(db, root, first)
+        second = command("win-b")
+        accept(db, second)
+        with pytest.raises(win.WindowError) as caught:
+            run(db, root, second)
+        assert caught.value.code == cmd.REFUSAL_PRECONDITION_UNMET
+        # The artifacts left `published/`, and the command was closed.
+        assert not art.published_path(root, "win-b").exists()
+        assert art.quarantine_path(root, "win-b").is_dir()
+        outcomes = {r["command_id"]: r["outcome"]
+                    for r in rows(db, "campaign_commands_terminated")}
+        assert outcomes["win-b"] == cmd.OUTCOME_QUARANTINED
+        with cx.read_session(db) as conn:
+            assert list(conn.execute("SELECT * FROM campaign_commands_open")) == []
+
     def test_the_three_classes_are_the_whole_vocabulary(self):
         assert set(win.ORPHAN_CLASSES) == {win.RESUMABLE, win.STALE, win.DIVERGENT}

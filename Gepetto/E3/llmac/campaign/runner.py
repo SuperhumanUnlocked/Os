@@ -432,22 +432,38 @@ def submit(
     db_path: str | Path,
     command: dict,
     *,
-    record: dict,
+    record: dict | None = None,
+    window: dict | None = None,
     recorded_at: str | None = None,
 ) -> Outcome:
-    """Execute one command: preflight, accept, then domain event + terminal in one group.
+    """Execute one command: preflight, accept, then the produced events + terminal in one group.
 
-    `record` is the already-sealed contract record the command carries. Sealing happens in
-    the caller so a refusal names the contract error, not a runner wrapper of it.
+    `record` is the already-sealed contract record a single-record command carries; sealing
+    happens in the caller so a refusal names the contract error, not a runner wrapper of it.
+    `window` carries the saga's inputs for OPEN_WINDOW, which produces two records and has an
+    external effect between accept and terminal -- so its steps live in `campaign.window`.
     """
     command = cmd.validate_command(command)
     command_id = command[cmd.COMMAND_ID_FIELD]
     spec = cmd.COMMAND_MATRIX[command["command_type"]]
-    _, event_class = _SEALS[command["command_type"]]
-    if event_class not in spec.produces:
-        raise RunnerError(
-            f"{command['command_type']} may not produce {event_class}", cmd.COMMAND_STALE
-        )
+    is_window = command["command_type"] == cmd.OPEN_WINDOW
+    if is_window:
+        if window is None:
+            raise RunnerError(
+                f"{cmd.OPEN_WINDOW} needs its saga inputs; pass window=",
+                cmd.REFUSAL_PRECONDITION_UNMET,
+            )
+    else:
+        if record is None:
+            raise RunnerError(
+                f"{command['command_type']} carries one sealed record; pass record=",
+                cmd.REFUSAL_RECORD_REFUSED,
+            )
+        _, event_class = _SEALS[command["command_type"]]
+        if event_class not in spec.produces:
+            raise RunnerError(
+                f"{command['command_type']} may not produce {event_class}", cmd.COMMAND_STALE
+            )
 
     db_path = Path(db_path)
     with conn_mod.read_session(db_path) as conn:
@@ -475,6 +491,20 @@ def submit(
     else:
         # Resume: the intent is already persisted, so continue from verified state.
         accepted_ref = accepted_row["origin_event_digest"]
+
+    if is_window:
+        from Gepetto.E3.llmac.campaign import window as window_mod
+
+        try:
+            return window_mod.open_window(
+                db_path, command, recorded_at=recorded_at, **window
+            )
+        except window_mod.WindowError as exc:
+            if exc.code in spec.refusals:
+                return _terminate_refused(
+                    db_path, command, accepted_ref, exc.code, str(exc), recorded_at
+                )
+            raise
 
     domain = {
         "event_class": event_class,

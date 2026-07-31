@@ -44,7 +44,6 @@ class TestTheGateVocabulary:
             "CORE",
             "RUNTIME",
             "CONTRACT",
-            "WORKFLOW",
             "LEGACY",
             "STAGE_CLOSE",
         )
@@ -149,7 +148,7 @@ class TestOutputIsDeterministic:
         assert positions == sorted(positions)
 
     def test_request_order_does_not_change_output_order(self):
-        assert gates.files("WORKFLOW", "CORE") == gates.files("CORE", "WORKFLOW")
+        assert gates.files("LEGACY", "CORE") == gates.files("CORE", "LEGACY")
 
     def test_a_repeated_gate_is_not_emitted_twice(self):
         assert gates.files("CORE", "CORE") == gates.files("CORE")

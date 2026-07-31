@@ -36,17 +36,19 @@ import sys
 GATE_CORE = "CORE"
 GATE_RUNTIME = "RUNTIME"
 GATE_CONTRACT = "CONTRACT"
-GATE_WORKFLOW = "WORKFLOW"
 GATE_LEGACY = "LEGACY"
 GATE_STAGE_CLOSE = "STAGE_CLOSE"
 
 # Declaration order is the execution order: cheapest and most load-bearing first, the
 # stage-close reconciliation last.
+#
+# WORKFLOW is gone rather than empty. It held the campaign workflow contracts while they
+# waited for a consumer; S2b gave every one of them one, so the gate had nothing left to own
+# and a gate that owns nothing is a gate that silently stops running anything.
 GATE_ORDER = (
     GATE_CORE,
     GATE_RUNTIME,
     GATE_CONTRACT,
-    GATE_WORKFLOW,
     GATE_LEGACY,
     GATE_STAGE_CLOSE,
 )
@@ -131,7 +133,6 @@ _DECLARATIONS = (
     ("test_resolved_launch_v1_contract.py", GATE_CONTRACT),
     ("test_target_contract.py", GATE_CONTRACT),
     ("test_target_render_metadata_contract.py", GATE_CONTRACT),
-    # -- WORKFLOW: the campaign contracts still waiting for their consumer -------------
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
     ("test_api_identity.py", GATE_LEGACY),
     ("test_api_identity_gate.py", GATE_LEGACY),

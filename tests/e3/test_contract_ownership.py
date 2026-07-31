@@ -62,9 +62,9 @@ CONSUMER_PENDING = (
     ("launch_script_projection_v1", DUE_W8_OR_W11),
 )
 
-# The declared modules whose contract test is CONTRACT-mapped rather than WORKFLOW. The
-# projection manifest waits for a consumer like the campaign cluster does, but it is not
-# campaign workflow, so the WORKFLOW completeness rule below excludes exactly these.
+# Every declared module's contract test gates with the contracts. This was a carve-out while
+# the WORKFLOW gate existed; that gate retired when S2b gave its last contract a consumer, so
+# the tuple now names the whole pending set and the rule below is a completeness check.
 CONTRACT_GATED_PENDING = ("launch_script_projection_v1",)
 
 # The contract whose consumer arrived, and the production command that is it. Kept as a
@@ -435,11 +435,12 @@ class TestTheConsumerPendingSetIsClosed:
         return dict(CONSUMER_PENDING)
 
     @staticmethod
-    def _workflow_modules():
-        """The module each WORKFLOW-mapped contract test is about, by the estate's naming."""
+    def _contract_gated_modules():
+        """The module each CONTRACT-mapped contract test is about, by the estate's naming."""
         return {
             name[len("test_") : -len("_contract.py")]
-            for name in (path.rsplit("/", 1)[1] for path in gates.files("WORKFLOW"))
+            for name in (path.rsplit("/", 1)[1] for path in gates.files("CONTRACT"))
+            if name.startswith("test_") and name.endswith("_contract.py")
         }
 
     @pytest.mark.parametrize("module,_due", CONSUMER_PENDING, ids=[m for m, _ in CONSUMER_PENDING])
@@ -454,23 +455,25 @@ class TestTheConsumerPendingSetIsClosed:
         names = [module for module, _ in CONSUMER_PENDING]
         assert len(names) == len(set(names))
 
-    def test_every_workflow_contract_test_resolves_to_a_declared_module(self):
-        assert self._workflow_modules() <= set(self._declared())
+    def test_every_declared_module_gates_with_the_contracts(self):
+        """A pending contract must be reachable by a gate, or nothing runs its test."""
+        assert set(self._declared()) <= self._contract_gated_modules()
 
-    def test_no_undeclared_workflow_contract_enters_the_estate(self):
-        assert self._workflow_modules() == set(self._declared()) - set(CONTRACT_GATED_PENDING)
+    def test_every_declared_module_is_contract_gated(self):
+        assert set(self._declared()) == set(CONTRACT_GATED_PENDING)
 
     @pytest.mark.parametrize("module", CONTRACT_GATED_PENDING)
     def test_a_contract_gated_pending_module_is_declared(self, module):
         assert module in self._declared()
+        assert module in self._contract_gated_modules()
 
     @pytest.mark.parametrize("module", CONTRACT_GATED_PENDING)
     def test_a_contract_gated_pending_module_is_mapped_to_the_contract_gate(self, module):
         names = {path.rsplit("/", 1)[1] for path in gates.files("CONTRACT")}
         assert f"test_{module}_contract.py" in names
 
-    def test_no_contract_gated_module_is_also_a_workflow_one(self):
-        assert not set(CONTRACT_GATED_PENDING) & self._workflow_modules()
+    def test_no_closed_module_is_still_declared(self):
+        assert not {m for m, _c in CLOSED_BY_CONSUMER} & set(self._declared())
 
     def test_a_declared_module_has_no_production_consumer_outside_the_set(self):
         """The reason the declaration exists: these are reachable from no entry point."""

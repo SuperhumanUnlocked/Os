@@ -27,14 +27,14 @@
   Run LLMAC test gates from the canonical mapping.
 .EXAMPLE
   .\tools\e3-gates.ps1 -Gate CONTRACT
-  .\tools\e3-gates.ps1 -Gate CONTRACT,WORKFLOW
+  .\tools\e3-gates.ps1 -Gate CONTRACT,LEGACY
   .\tools\e3-gates.ps1 -All
   .\tools\e3-gates.ps1 -Changed Gepetto/E3/llmac/contracts/profile_v1.py
   .\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-gepetto     # elevated operator only
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('CORE', 'RUNTIME', 'CONTRACT', 'WORKFLOW', 'LEGACY', 'STAGE_CLOSE')]
+    [ValidateSet('CORE', 'RUNTIME', 'CONTRACT', 'LEGACY', 'STAGE_CLOSE')]
     [string[]] $Gate = @(),
     [switch] $All,
     [string[]] $Changed = @(),

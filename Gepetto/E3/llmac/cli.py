@@ -28,6 +28,7 @@ from Gepetto.E3.llmac.adapters import vllm_replay_binding
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.campaign import command as campaign_command
+from Gepetto.E3.llmac.campaign import artifacts as campaign_artifacts
 from Gepetto.E3.llmac.campaign import runner as campaign_runner
 from Gepetto.E3.llmac.campaign import specifications as campaign_specifications
 from Gepetto.E3.llmac.campaign import window as campaign_window
@@ -248,6 +249,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="the sealed contract record this command carries",
     )
     submit.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+
+    open_window = campaign_commands.add_parser(
+        "open-window",
+        help="open a window: seal the handoff, compute its admission, publish the artifacts",
+    )
+    open_window.add_argument("command_file", help="path to the OPEN_WINDOW command JSON")
+    open_window.add_argument("--handoff", required=True, metavar="FILE",
+                             help="the sealed WindowHandoffV1 reading")
+    open_window.add_argument("--artifact-root", metavar="DIR",
+                             help="override the configured launch artifact root")
+    open_window.add_argument("--file", action="append", default=[], metavar="PATH",
+                             help="an artifact to publish; repeatable")
+    open_window.add_argument("--interim-descriptor", action="store_true",
+                             help="the descriptor carries interim authority (refuses a live start)")
+    open_window.add_argument("--db", metavar="PATH")
 
     window = campaign_commands.add_parser(
         "window", help="the handoff reading and the admission paired with it (read-only)"
@@ -642,6 +658,49 @@ def _campaign_state(args, out) -> int:
     return _result(out, "LISTED", state.cell_id)
 
 
+def _campaign_open_window(args, out) -> int:
+    command = campaign_command.validate_command(_read_json(args.command_file, "command"))
+    handoff = _read_json(args.handoff, "handoff")
+    root = (
+        Path(args.artifact_root) if args.artifact_root
+        else campaign_artifacts.resolve_artifact_root(load_config())
+    )
+    files = {Path(p).name: Path(p).read_bytes() for p in args.file}
+    try:
+        outcome = campaign_runner.submit(
+            _ledger_db(args), command,
+            window={
+                "handoff": handoff,
+                "artifact_root": root,
+                "files": files,
+                "requested_by_authority_ref": command["authority_ref"],
+                "descriptor_authority_is_interim": args.interim_descriptor,
+            },
+        )
+    except (campaign_runner.RunnerError, campaign_window.WindowError,
+            campaign_command.CampaignCommandError,
+            ledger_projector.ProjectorError) as exc:
+        code = getattr(exc, "code", None) or "INVALID"
+        print(f"REFUSED {code}", file=out)
+        print(f"  {exc}", file=out)
+        _result(out, code, command[campaign_command.COMMAND_ID_FIELD])
+        return EXIT_FAILED
+    if outcome is None:
+        print("HALTED  the saga stopped between publish and append", file=out)
+        return _result(out, "HALTED", command[campaign_command.COMMAND_ID_FIELD])
+    print(f"command        {outcome.command_id}", file=out)
+    print(f"artifact root  {root}", file=out)
+    print(f"published      {campaign_artifacts.published_path(root, outcome.command_id)}",
+          file=out)
+    print(f"outcome        {outcome.outcome}"
+          f"{' (replayed)' if outcome.replayed else ''}", file=out)
+    if outcome.refusal_reason:
+        print(f"refusal        {outcome.refusal_reason}", file=out)
+    for digest in outcome.produced:
+        print(f"produced       {digest}", file=out)
+    return _result(out, outcome.outcome, outcome.command_id)
+
+
 def _campaign_window(args, out) -> int:
     """The handoff readings of a cell and the admission each one carries."""
     db = _ledger_db(args)
@@ -689,6 +748,7 @@ def _campaign(args, out) -> int:
         "submit": _campaign_submit,
         "state": _campaign_state,
         "window": _campaign_window,
+        "open-window": _campaign_open_window,
     }[args.campaign_command](args, out)
 
 

@@ -464,26 +464,46 @@ def open_window(
         ev.build_event(**handoff_event).event_digest,
         ev.build_event(**admission_event).event_digest,
     )
-    writer.append_event_group(
-        db_path,
-        [
-            handoff_event,
-            admission_event,
-            {
-                "event_class": ev.CLASS_CAMPAIGN_COMMAND_TERMINATED,
-                "authority_ref": ev.CAMPAIGN_SEAL_AUTHORITY,
-                "payload": cmd.terminated_payload(
-                    command,
-                    accepted_event_ref=accepted["origin_event_digest"],
-                    outcome=cmd.OUTCOME_COMPLETED,
-                    produced=produced,
-                    terminated_at=recorded_at,
-                ),
-                "operation_id": command_id,
-            },
-        ],
-        recorded_at=recorded_at,
-    )
+    try:
+        writer.append_event_group(
+            db_path,
+            [
+                    handoff_event,
+                admission_event,
+                {
+                    "event_class": ev.CLASS_CAMPAIGN_COMMAND_TERMINATED,
+                    "authority_ref": ev.CAMPAIGN_SEAL_AUTHORITY,
+                    "payload": cmd.terminated_payload(
+                        command,
+                        accepted_event_ref=accepted["origin_event_digest"],
+                        outcome=cmd.OUTCOME_COMPLETED,
+                        produced=produced,
+                        terminated_at=recorded_at,
+                    ),
+                    "operation_id": command_id,
+                },
+            ],
+            recorded_at=recorded_at,
+        )
+    except writer.WriterError as exc:
+        # The group lost a uniqueness race -- another reading already holds this window. The
+        # artifacts are published, so they leave the start-eligible tree rather than linger.
+        quarantine(artifact_root, command_id)
+        writer.append_event(
+            db_path,
+            event_class=ev.CLASS_CAMPAIGN_COMMAND_TERMINATED,
+            authority_ref=ev.CAMPAIGN_SEAL_AUTHORITY,
+            payload=cmd.terminated_payload(
+                command,
+                accepted_event_ref=accepted["origin_event_digest"],
+                outcome=cmd.OUTCOME_QUARANTINED,
+                refusal_reason=cmd.REFUSAL_PRECONDITION_UNMET,
+                terminated_at=recorded_at,
+            ),
+            operation_id=command_id,
+            recorded_at=recorded_at,
+        )
+        raise WindowError(str(exc), cmd.REFUSAL_PRECONDITION_UNMET) from exc
     return runner_mod.Outcome(
         command_id=command_id, outcome=cmd.OUTCOME_COMPLETED, produced=produced
     )
