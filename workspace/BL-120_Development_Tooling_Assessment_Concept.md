@@ -1,6 +1,6 @@
 # BL-120 — Development Tooling Assessment & Capability Shortlist — Concept
 
-**Version:** v0.3 · **Date:** 2026-07-30 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
+**Version:** v0.4 · **Date:** 2026-07-31 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
 
 ## Premises (read first)
 - **Purpose first.** This BL reduces a broad tool candidate set to a small, evidenced Gepetto shortlist. It does not design the future EC capability architecture.
@@ -54,7 +54,8 @@ The immediate need is not a broad tooling platform. The need is to:
 | 2.9 | No general EC development-tool provider architecture exists. | Future suitability is scored only; no adapter or capability contracts are built here. |
 | 2.10 | `pytest-xdist` was already compared, integrated as a dev dependency in the `notOP` group, locked through `uv.lock`, covered by test/config changes, and committed during BL-052 work. The measured suite runs were substantially faster and Claude Code receives an immediate inner-loop benefit. | Final verdict: KEEP-NOW / EXISTING. BL-120 does not repeat the pilot; AP-1 records the exact live version, configuration, commit anchor, commands, and measured timings. |
 | 2.11 | `pytest-timeout` 2.4.0 was tested ephemerally on commit `2abe23dad00d9669db2ea50abca393e1dc5562b3`. Full xdist results were unchanged and showed no material overhead; serial timeout diagnostics were clean. On Windows+xdist, however, the timed-out worker appeared as `Not properly terminated`/crashed, was replaced, and no timeout stack reached the controller. | Final verdict: DIAGNOSTIC-ON-DEMAND / CONDITIONAL. Do not install or enable canonically; use ephemerally only when investigating a suspected hang. Source: `workspace/Info_Transfer.md` T-TIMEOUT report. |
-| 2.12 | The remaining tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
+| 2.12 | T-XDIST2 attempted to compare `auto/load`, `logical/load`, `auto/worksteal`, and `logical/worksteal` on commit `ba6b02cf990f726d5fe1fe0d139768b279777213`. The detached worktree lacked the gitignored LLMAC ledger/evidence-root state, so the baseline produced six environment-only failures and the comparison stopped before any variant ran. | Verdict: INVALID-SPIKE, not KEEP/REJECT evidence. Retain `-n auto --dist load`; repeat only after the isolated test environment can reproduce the green executor baseline without importing productive state. Source: `workspace/Info_Transfer.md` T-XDIST2 report. |
+| 2.13 | The remaining tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
 
 ### AP-1 live capture required before tool execution
 
@@ -133,7 +134,7 @@ These are starting hypotheses; pilot evidence may change them.
 |---|---|---|
 | **uv** | EXISTING | keep; no reassessment |
 | **pytest** | EXISTING | test foundation |
-| **pytest-xdist** | KEEP-NOW / EXISTING | already compared, integrated, tested, locked, and committed during BL-052; no repeat pilot |
+| **pytest-xdist** | KEEP-NOW / EXISTING | integrated and proven; scheduler/worker retuning remains UNMEASURED because T-XDIST2 was invalidated by detached-worktree environment drift |
 | **pytest-timeout** | DIAGNOSTIC-ON-DEMAND | tested; no canonical integration because Windows+xdist loses useful timeout diagnostics and reports worker crash |
 | **Ruff** | EXTERNAL-BL | BL-112 remains sole adoption owner |
 | **cloc** | CURRENT-UTILITY | reference in LOC comparison |
@@ -256,6 +257,7 @@ Low execution cost alone is insufficient. A tool is activated now only when it r
 | D13 | `pytest-xdist` is a completed KEEP-NOW result, not BL-120 pilot scope | BL-052 already supplied comparative timing evidence, integration, tests, `uv.lock`, and commit; repeating it would waste time |
 | D14 | `pytest-timeout` is not integrated; retain only as an ephemeral diagnostic option | compatibility and overhead were positive, but Windows+xdist turns timeout into an opaque worker crash without the useful serial stack; no routine productivity gain justifies that diagnostic loss |
 | D15 | Finding-generating tools stay dormant while the backlog cannot absorb their results | a cheap scan that creates unactionable backlog is negative present value; activate only with capacity and a bounded response campaign |
+| D16 | T-XDIST2 does not establish a scheduler/worker verdict | the baseline environment was invalid before any candidate ran; keep current arguments and do not mislabel unmeasured variants as rejected |
 
 **Likely accidental reopenings:** D6 (temptation to turn every useful tool into a gate), D10 (temptation to fix all scan findings immediately), D12 (temptation to design the future capability platform inside this assessment).
 
@@ -338,11 +340,11 @@ The active `master.md` gate policy remains authoritative at execution time.
 
 ## 9. Handoff
 
-- **Status:** v0.3 draft persisted by operator request on 2026-07-30. Triangle review open. No broad BL-120 campaign authorized.
-- **Decided for this draft:** productivity-before-diagnosis activation rule; pytest-xdist is KEEP-NOW/DONE; pytest-timeout is DIAGNOSTIC-ON-DEMAND and will not be integrated; finding-generating tools remain dormant while the backlog is overloaded.
-- **Frozen facts:** §2 document/operator-derived facts plus T-TIMEOUT evidence in `workspace/Info_Transfer.md`. AP-1 captures exact xdist integration anchors; neither xdist nor timeout is retested.
+- **Status:** v0.4 draft persisted by operator request on 2026-07-31. Triangle review open. No broad BL-120 campaign authorized.
+- **Decided for this draft:** productivity-before-diagnosis activation rule; pytest-xdist remains KEEP-NOW/DONE with current `-n auto --dist load`; pytest-timeout is DIAGNOSTIC-ON-DEMAND and will not be integrated; finding-generating tools remain dormant while the backlog is overloaded.
+- **Frozen facts:** §2 document/operator-derived facts plus T-TIMEOUT and T-XDIST2 evidence in `workspace/Info_Transfer.md`. T-XDIST2 is INVALID-SPIKE only; scheduler/worker variants remain unmeasured.
 - **Open for review:** candidate omissions, AP ordering, KEEP-NOW threshold, whether AP-8 should remain in this BL or be deferred entirely.
-- **Next:** Triangle review of v0.3; fold corrections in place. No further tool spike is implied by approval; each dormant class requires explicit operator activation.
+- **Next:** Triangle review of v0.4; fold corrections in place. No further tool spike is implied by approval; each dormant class requires explicit operator activation.
 - **Baseline:** captured at AP-1, not guessed here.
 - **Reference files:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/BL-118_Impact_Gate_Concept.md`; BL-112 detail card.
 
