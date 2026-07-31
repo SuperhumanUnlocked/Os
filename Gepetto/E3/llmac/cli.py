@@ -29,6 +29,8 @@ from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvide
 from Gepetto.E3.llmac.client import LlmacClient
 from Gepetto.E3.llmac.campaign import command as campaign_command
 from Gepetto.E3.llmac.campaign import runner as campaign_runner
+from Gepetto.E3.llmac.campaign import specifications as campaign_specifications
+from Gepetto.E3.llmac.campaign import window as campaign_window
 # The campaign command surface names every contract it can be asked to seal or to read a
 # cell's readiness from. Each import is a consumption path, not a re-export.
 from Gepetto.E3.llmac.contracts import campaign_cell_content_v1 as cell_content
@@ -40,6 +42,8 @@ from Gepetto.E3.llmac.contracts import hypothesis_attempt_v1 as hypothesis_attem
 from Gepetto.E3.llmac.contracts import hypothesis_history_v1 as hypothesis_history
 from Gepetto.E3.llmac.contracts import hypothesis_v1 as hypothesis
 from Gepetto.E3.llmac.contracts import issue_sweep_v1 as issue_sweep
+from Gepetto.E3.llmac.contracts import launch_admission_v1 as launch_admission
+from Gepetto.E3.llmac.contracts import window_handoff_v1 as window_handoff
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
@@ -244,6 +248,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="the sealed contract record this command carries",
     )
     submit.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+
+    window = campaign_commands.add_parser(
+        "window", help="the handoff reading and the admission paired with it (read-only)"
+    )
+    window.add_argument("cell_id", help="64-char cell id")
+    window.add_argument("--db", metavar="PATH")
 
     state = campaign_commands.add_parser(
         "state", help="derived cell state: ladder, authorizations, attempts, open commands"
@@ -632,10 +642,53 @@ def _campaign_state(args, out) -> int:
     return _result(out, "LISTED", state.cell_id)
 
 
+def _campaign_window(args, out) -> int:
+    """The handoff readings of a cell and the admission each one carries."""
+    db = _ledger_db(args)
+    _require_migrated(db, out)
+    with ledger_connection.read_session(db) as conn:
+        readings = [dict(r) for r in conn.execute(
+            "SELECT * FROM campaign_handoffs WHERE cell_id = ? ORDER BY ledger_seq",
+            (args.cell_id,),
+        )]
+        heads = {r["record_digest"] for r in conn.execute(
+            "SELECT record_digest FROM campaign_handoff_head WHERE cell_id = ?",
+            (args.cell_id,),
+        )}
+        admissions = {
+            r[launch_admission.HANDOFF_REF_FIELD]: dict(r)
+            for r in conn.execute(
+                "SELECT * FROM campaign_launch_admissions WHERE cell_id = ?",
+                (args.cell_id,),
+            )
+        }
+    print(f"cell           {args.cell_id}", file=out)
+    print(f"readings       {len(readings)} ({len(heads)} head)", file=out)
+    for row in readings:
+        mark = "HEAD" if row["record_digest"] in heads else "superseded"
+        print(f"   {row['visit']:8s} {row['record_digest'][:16]}  {mark}", file=out)
+        pair = admissions.get(row["record_digest"])
+        if pair is None:
+            print(f"      admission   ABSENT", file=out)
+            continue
+        print(
+            f"      admission   {pair['record_digest'][:16]}  "
+            f"artifacts={'yes' if pair['artifact_generation_admissible'] else 'no'}  "
+            f"live_start={'yes' if pair['live_start_admissible'] else 'no'}",
+            file=out,
+        )
+        reasons = json.loads(pair["refusal_reasons"] or "[]")
+        if reasons:
+            print(f"      refusals    {', '.join(reasons)}", file=out)
+    print(f"handoff schema {window_handoff.HANDOFF_SCHEMA_VERSION}", file=out)
+    return _result(out, "LISTED", args.cell_id)
+
+
 def _campaign(args, out) -> int:
     return {
         "submit": _campaign_submit,
         "state": _campaign_state,
+        "window": _campaign_window,
     }[args.campaign_command](args, out)
 
 

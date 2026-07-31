@@ -176,7 +176,7 @@ class TestAffectedGateSelection:
             "tests/e3/test_window_handoff_v1_contract.py",
             "tests/e3/test_validity.py",
         ])
-        assert chosen == ("CORE", "WORKFLOW")
+        assert chosen == ("CORE", "CONTRACT")
 
     def test_windows_separators_resolve_the_same(self):
         assert gates.gates_for_changed([r"tests\e3\test_parsers.py"]) == ("RUNTIME",)

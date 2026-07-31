@@ -90,6 +90,7 @@ SEAL_CELL = "SEAL_CELL"
 PROPOSE_HYPOTHESIS = "PROPOSE_HYPOTHESIS"
 AUTHORIZE_HYPOTHESIS = "AUTHORIZE_HYPOTHESIS"
 RECORD_ATTEMPT = "RECORD_ATTEMPT"
+OPEN_WINDOW = "OPEN_WINDOW"
 
 OUTCOME_COMPLETED = "COMPLETED"
 OUTCOME_REFUSED = "REFUSED"
@@ -102,11 +103,17 @@ REFUSAL_PRECONDITION_UNMET = "PRECONDITION_UNMET"
 REFUSAL_RECORD_REFUSED = "RECORD_REFUSED"
 REFUSAL_LADDER_CLOSED = "LADDER_CLOSED"
 REFUSAL_ORDINAL_UNAVAILABLE = "ORDINAL_UNAVAILABLE"
+# A specification whose file no longer matches the fact that registered it. Distinct from
+# RECORD_REFUSED: the record is well-formed, the bytes behind it moved.
+REFUSAL_SPECIFICATION_DIGEST_MISMATCH = "SPECIFICATION_DIGEST_MISMATCH"
+REFUSAL_NEXT_READING_REFUSED = "NEXT_READING_REFUSED"
 REFUSAL_REASONS = (
+    REFUSAL_LADDER_CLOSED,
+    REFUSAL_NEXT_READING_REFUSED,
+    REFUSAL_ORDINAL_UNAVAILABLE,
     REFUSAL_PRECONDITION_UNMET,
     REFUSAL_RECORD_REFUSED,
-    REFUSAL_LADDER_CLOSED,
-    REFUSAL_ORDINAL_UNAVAILABLE,
+    REFUSAL_SPECIFICATION_DIGEST_MISMATCH,
 )
 
 COMMAND_ID_DIVERGENT = "COMMAND_ID_DIVERGENT"
@@ -175,6 +182,27 @@ COMMAND_MATRIX: dict[str, CommandType] = {
         preconditions=("HYPOTHESIS_AUTHORIZED", "RUN_UNRECORDED"),
         produces=(ev.CLASS_HYPOTHESIS_ATTEMPT_SEALED,),
         refusals=(REFUSAL_PRECONDITION_UNMET, REFUSAL_RECORD_REFUSED),
+    ),
+    # The only type that produces two records, and the only one with an external effect
+    # between accept and terminal. Its preconditions name the three W6 INPUTS by content
+    # digest, so a window opened from a moved file is refused rather than published.
+    OPEN_WINDOW: CommandType(
+        target_kind="CELL",
+        preconditions=(
+            "CELL_READY",
+            "NEXT_READING_AUTHORIZED",
+            "CANDIDATE_DECISION_SEALED",
+            "PROFILE_REGISTERED",
+            "RESOLVED_LAUNCH_REGISTERED",
+            "EVIDENCE_CORPUS_REGISTERED",
+        ),
+        produces=(ev.CLASS_WINDOW_HANDOFF_SEALED, ev.CLASS_LAUNCH_ADMISSION_SEALED),
+        refusals=(
+            REFUSAL_PRECONDITION_UNMET,
+            REFUSAL_RECORD_REFUSED,
+            REFUSAL_SPECIFICATION_DIGEST_MISMATCH,
+            REFUSAL_NEXT_READING_REFUSED,
+        ),
     ),
 }
 

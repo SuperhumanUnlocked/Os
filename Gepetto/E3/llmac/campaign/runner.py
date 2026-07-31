@@ -307,6 +307,61 @@ def _check_run_unrecorded(conn, command, state, entry):
     return True  # the (cell_id, run_event_id) index decides it inside the transaction
 
 
+def _check_cell_ready(conn, command, state, entry):
+    """A window opens on a READY cell and on nothing else."""
+    from Gepetto.E3.llmac.contracts import campaign_cell_v1 as cell_contract
+
+    return state.sealed and state.verdict == cell_contract.CELL_READY
+
+
+def _check_next_reading_authorized(conn, command, state, entry):
+    """The reading this window would open on must be the authorized one."""
+    named = _as_read_id(entry)
+    if named is None:
+        return False
+    return named in {a["hypothesis_id"] for a in state.authorizations}
+
+
+def _registered(conn, entry, kind):
+    """The precondition states the content digest it read; the fact must carry the same."""
+    from Gepetto.E3.llmac.campaign import specifications as spec
+
+    claimed = entry.get("as_read")
+    if not isinstance(claimed, str) or len(claimed) != 64:
+        return False
+    row = conn.execute(
+        "SELECT content_digest FROM source_artifacts WHERE artifact_kind = ? "
+        "AND content_digest = ? LIMIT 1",
+        (kind, claimed),
+    ).fetchone()
+    return row is not None
+
+
+def _check_profile_registered(conn, command, state, entry):
+    from Gepetto.E3.llmac.campaign import specifications as spec
+
+    return _registered(conn, entry, spec.PROFILE_ARTIFACT_KIND)
+
+
+def _check_resolved_launch_registered(conn, command, state, entry):
+    from Gepetto.E3.llmac.campaign import specifications as spec
+
+    return _registered(conn, entry, spec.RESOLVED_LAUNCH_ARTIFACT_KIND)
+
+
+def _check_evidence_corpus_registered(conn, command, state, entry):
+    """The third W6 input. Evidence records are already RECORD artifacts, so this reads the
+    existing harvest registration rather than a specification one."""
+    claimed = entry.get("as_read")
+    if not isinstance(claimed, str) or len(claimed) != 64:
+        return False
+    row = conn.execute(
+        "SELECT content_digest FROM source_artifacts WHERE content_digest = ? LIMIT 1",
+        (claimed,),
+    ).fetchone()
+    return row is not None
+
+
 # Every name any matrix row uses must appear here; the estate asserts that.
 PRECONDITION_CHECKS = {
     "COLUMN_ABSENT": _check_column_absent,
@@ -320,6 +375,11 @@ PRECONDITION_CHECKS = {
     "ORDINAL_UNAUTHORIZED": _check_ordinal_unauthorized,
     "HYPOTHESIS_AUTHORIZED": _check_hypothesis_authorized,
     "RUN_UNRECORDED": _check_run_unrecorded,
+    "CELL_READY": _check_cell_ready,
+    "NEXT_READING_AUTHORIZED": _check_next_reading_authorized,
+    "PROFILE_REGISTERED": _check_profile_registered,
+    "RESOLVED_LAUNCH_REGISTERED": _check_resolved_launch_registered,
+    "EVIDENCE_CORPUS_REGISTERED": _check_evidence_corpus_registered,
 }
 
 

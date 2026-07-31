@@ -1,0 +1,302 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Window Consumer Saga Tests"
+# DocType: "Test"
+# System: "E3"
+# Component: "E3.Llmac.CampaignWindowTests"
+# FilePath: "tests/e3/test_campaign_window.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Created_Date: "2026-07-31"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The window saga end to end on a disposable ledger: publish-before-append, both
+#   admissibility outcomes, handoff/admission pairing, replay, and the orphan trichotomy --
+#   resumable completes, stale quarantines outside the published tree, divergent halts.
+# Version: "0.1.0"
+# DocID: "e3-llmac-campaign-window-tests-001"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.LLMAC.Campaign"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""The crash test is the one that matters. `crash_after_publish=True` returns between the
+publish and the append, which is the exact state the trichotomy exists for -- so the resume is
+asserted against a real orphan rather than a simulated one, and the digests are compared to
+prove the second invocation adopted the first one's work instead of re-minting it.
+"""
+
+import json
+
+import pytest
+
+from Gepetto.E3.llmac.campaign import artifacts as art
+from Gepetto.E3.llmac.campaign import command as cmd
+from Gepetto.E3.llmac.campaign import window as win
+from Gepetto.E3.llmac.contracts import launch_admission_v1 as la
+from Gepetto.E3.llmac.contracts import window_handoff_v1 as wh
+from Gepetto.E3.llmac.ledger import connection as cx
+from Gepetto.E3.llmac.ledger import events as ev
+from Gepetto.E3.llmac.ledger import writer
+
+from . import campaign_cell_v1_test_support as cellsup
+from . import ledger_test_support as lts
+from . import window_handoff_v1_test_support as whsup
+
+OPERATOR = {"kind": "OPERATOR", "id": "operator:mirko"}
+FILES = {"start.sh": b"#!/bin/sh\necho window\n", "projection.json": b'{"state":"SCRIPT_READY"}\n'}
+
+
+@pytest.fixture
+def db(tmp_path):
+    return lts.ledger_db(tmp_path)
+
+
+@pytest.fixture
+def root(tmp_path):
+    return art.ensure_layout(tmp_path / "artifacts")
+
+
+def command(command_id="win-1", *, rationale=None):
+    spec = cmd.COMMAND_MATRIX[cmd.OPEN_WINDOW]
+    return cmd.seal_command({
+        "command_schema_version": cmd.COMMAND_SCHEMA_VERSION,
+        "command_id": command_id,
+        "command_digest": None,
+        "command_type": cmd.OPEN_WINDOW,
+        "target_kind": spec.target_kind,
+        "target_id": whsup.ROOT_A["cell_id"],
+        "preconditions": [
+            {"name": name, "as_read": None, "input_event_digest": None}
+            for name in spec.preconditions
+        ],
+        "authority_ref": OPERATOR,
+        "rationale": rationale,
+    })
+
+
+def accept(db, body):
+    return writer.append_event(
+        db, event_class=ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED,
+        authority_ref=ev.CAMPAIGN_SEAL_AUTHORITY,
+        payload=cmd.accepted_payload(body), operation_id=body[cmd.COMMAND_ID_FIELD],
+    )
+
+
+def run(db, root, body, **kwargs):
+    return win.open_window(
+        db, body, handoff=whsup.ROOT_A, artifact_root=root, files=FILES,
+        requested_by_authority_ref=OPERATOR, **kwargs,
+    )
+
+
+def rows(db, table):
+    with cx.read_session(db) as conn:
+        return [dict(r) for r in conn.execute(f"SELECT * FROM {table} ORDER BY ledger_seq")]
+
+
+def event_count(db):
+    with cx.read_session(db) as conn:
+        return conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"]
+
+
+class TestCommandType:
+    def test_the_matrix_is_complete_and_closed(self):
+        spec = cmd.COMMAND_MATRIX[cmd.OPEN_WINDOW]
+        assert spec.produces == (
+            ev.CLASS_WINDOW_HANDOFF_SEALED, ev.CLASS_LAUNCH_ADMISSION_SEALED
+        )
+        assert set(spec.refusals) <= set(cmd.REFUSAL_REASONS)
+        assert spec.preconditions == (
+            "CELL_READY", "NEXT_READING_AUTHORIZED", "CANDIDATE_DECISION_SEALED",
+            "PROFILE_REGISTERED", "RESOLVED_LAUNCH_REGISTERED", "EVIDENCE_CORPUS_REGISTERED",
+        )
+
+    def test_it_is_the_only_type_producing_two_records(self):
+        two = [n for n, s in cmd.COMMAND_MATRIX.items() if len(s.produces) > 1]
+        assert two == [cmd.OPEN_WINDOW]
+
+    def test_every_precondition_has_a_reading(self):
+        from Gepetto.E3.llmac.campaign import runner
+
+        for name, spec in cmd.COMMAND_MATRIX.items():
+            for precondition in spec.preconditions:
+                assert precondition in runner.PRECONDITION_CHECKS, (name, precondition)
+
+
+class TestSaga:
+    def test_a_window_publishes_then_appends(self, db, root):
+        body = command()
+        accept(db, body)
+        outcome = run(db, root, body)
+        assert outcome.outcome == cmd.OUTCOME_COMPLETED
+        assert len(outcome.produced) == 2
+        assert (art.published_path(root, "win-1") / "start.sh").is_file()
+        assert (art.published_path(root, "win-1") / win.PUBLISHED_MANIFEST).is_file()
+        assert len(rows(db, "campaign_handoffs")) == 1
+        assert len(rows(db, "campaign_launch_admissions")) == 1
+        with cx.read_session(db) as conn:
+            assert list(conn.execute("SELECT * FROM campaign_commands_open")) == []
+
+    def test_the_terminal_event_binds_both_produced_digests(self, db, root):
+        body = command()
+        accept(db, body)
+        outcome = run(db, root, body)
+        terminated = rows(db, "campaign_commands_terminated")[0]
+        assert sorted(json.loads(terminated["produced"])) == sorted(outcome.produced)
+        assert terminated["outcome"] == cmd.OUTCOME_COMPLETED
+
+    def test_nothing_is_published_before_verification_passes(self, db, root):
+        body = command()
+        accept(db, body)
+
+        def refuse(files, manifest):
+            raise win.WindowError("verification failed", cmd.REFUSAL_RECORD_REFUSED)
+
+        with pytest.raises(win.WindowError, match="verification failed"):
+            run(db, root, body, verify=refuse)
+        assert not art.published_path(root, "win-1").exists()
+        assert rows(db, "campaign_handoffs") == []
+
+    def test_a_replay_appends_nothing(self, db, root):
+        body = command()
+        accept(db, body)
+        first = run(db, root, body)
+        before = event_count(db)
+        again = run(db, root, body)
+        assert again.produced == first.produced
+        assert event_count(db) == before
+
+    def test_the_staging_directory_is_a_sibling_never_a_child(self, root):
+        published = art.published_path(root, "win-1")
+        staging = art.staging_path(root, "win-1")
+        assert staging.parent == published.parent
+        assert staging.name.startswith(art.STAGING_PREFIX)
+        assert art.quarantine_path(root, "win-1").parent != published.parent
+
+
+class TestAdmissibility:
+    def test_an_interim_descriptor_renders_and_refuses_the_start(self, db, root):
+        body = command()
+        accept(db, body)
+        run(db, root, body, descriptor_authority_is_interim=True)
+        row = rows(db, "campaign_launch_admissions")[0]
+        assert row["artifact_generation_admissible"] == 1
+        assert row["live_start_admissible"] == 0
+        assert json.loads(row["refusal_reasons"]) == [la.DESCRIPTOR_AUTHORITY_INTERIM]
+
+    def test_a_clean_input_set_admits_both(self, db, root):
+        body = command()
+        accept(db, body)
+        run(db, root, body, descriptor_authority_is_interim=False)
+        row = rows(db, "campaign_launch_admissions")[0]
+        assert row["artifact_generation_admissible"] == 1
+        assert row["live_start_admissible"] == 1
+        assert json.loads(row["refusal_reasons"]) == []
+
+    def test_the_admission_pairs_with_exactly_its_reading(self, db, root):
+        body = command()
+        accept(db, body)
+        run(db, root, body)
+        handoff = rows(db, "campaign_handoffs")[0]
+        admission = rows(db, "campaign_launch_admissions")[0]
+        assert admission["window_handoff_record_digest"] == handoff["record_digest"]
+        assert la.pairs_with(
+            {la.HANDOFF_REF_FIELD: admission["window_handoff_record_digest"]},
+            whsup.ROOT_A[wh.RECORD_DIGEST_FIELD],
+        )
+
+    def test_one_admission_per_reading(self, db, root):
+        body = command()
+        accept(db, body)
+        run(db, root, body)
+        # A second admission for the same reading violates the FINAL key.
+        admission = rows(db, "campaign_launch_admissions")[0]
+        with pytest.raises(Exception):
+            writer.append_event(
+                db, event_class=ev.CLASS_LAUNCH_ADMISSION_SEALED,
+                authority_ref=ev.CAMPAIGN_SEAL_AUTHORITY,
+                payload=la.seal_admission({
+                    "admission_schema_version": la.ADMISSION_SCHEMA_VERSION,
+                    la.HANDOFF_REF_FIELD: admission["window_handoff_record_digest"],
+                    la.RECORD_DIGEST_FIELD: None,
+                    "cell_id": admission["cell_id"],
+                    "visit": admission["visit"],
+                    "catalog_resolution_event_ref": None,
+                    "descriptor_event_ref": None,
+                    "observation_event_ref": None,
+                    "requested_by_authority_ref": OPERATOR,
+                    "computed_by": {"consumer": "other", "rule_version": "v9"},
+                    "artifact_generation_admissible": True,
+                    "live_start_admissible": True,
+                    "refusal_reasons": [],
+                    "computed_at": None,
+                }),
+                operation_id="win-2",
+            )
+
+
+class TestTrichotomy:
+    def crashed(self, db, root, body):
+        """A real orphan: published, no terminal event."""
+        accept(db, body)
+        assert run(db, root, body, crash_after_publish=True) is None
+        assert art.published_path(root, body[cmd.COMMAND_ID_FIELD]).is_dir()
+        assert rows(db, "campaign_handoffs") == []
+        return win.published_manifest(root, body[cmd.COMMAND_ID_FIELD])
+
+    def test_a_crash_after_publish_leaves_an_open_command(self, db, root):
+        body = command()
+        self.crashed(db, root, body)
+        with cx.read_session(db) as conn:
+            assert [c["command_id"] for c in conn.execute(
+                "SELECT * FROM campaign_commands_open")] == ["win-1"]
+
+    def test_resumable_completes_and_adopts_the_published_work(self, db, root):
+        body = command()
+        published = self.crashed(db, root, body)
+        outcome = run(db, root, body)
+        assert outcome.outcome == cmd.OUTCOME_COMPLETED
+        # The same artifacts, not re-minted ones.
+        assert win.published_manifest(root, "win-1") == published
+        assert rows(db, "campaign_handoffs")[0]["record_digest"] == \
+            published["handoff_record_digest"]
+        with cx.read_session(db) as conn:
+            assert list(conn.execute("SELECT * FROM campaign_commands_open")) == []
+
+    def test_stale_quarantines_outside_the_published_tree(self, db, root):
+        body = command()
+        self.crashed(db, root, body)
+        # The snapshot no longer holds: rewrite the published manifest's preconditions.
+        manifest_path = art.published_path(root, "win-1") / win.PUBLISHED_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["preconditions"] = "[]"
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True),
+                                 encoding="utf-8")
+        outcome = run(db, root, body)
+        assert outcome.outcome == cmd.OUTCOME_QUARANTINED
+        assert not art.published_path(root, "win-1").exists()
+        assert art.quarantine_path(root, "win-1").is_dir()
+        terminated = rows(db, "campaign_commands_terminated")[0]
+        assert terminated["outcome"] == cmd.OUTCOME_QUARANTINED
+
+    def test_divergent_halts_and_adopts_nothing(self, db, root):
+        body = command()
+        self.crashed(db, root, body)
+        manifest_path = art.published_path(root, "win-1") / win.PUBLISHED_MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest["command_digest"] = "f" * 64
+        manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True),
+                                 encoding="utf-8")
+        with pytest.raises(win.WindowError, match="nothing is adopted"):
+            run(db, root, body)
+        # Halted: the window stays exactly where it was, neither adopted nor removed.
+        assert art.published_path(root, "win-1").is_dir()
+        assert not art.quarantine_path(root, "win-1").exists()
+        assert rows(db, "campaign_handoffs") == []
+        assert rows(db, "campaign_commands_terminated") == []
+
+    def test_the_three_classes_are_the_whole_vocabulary(self):
+        assert set(win.ORPHAN_CLASSES) == {win.RESUMABLE, win.STALE, win.DIVERGENT}

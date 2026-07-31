@@ -67,6 +67,7 @@ _DECLARATIONS = (
     ("test_assess_replay_cli.py", GATE_CORE),
     ("test_campaign_runner.py", GATE_CORE),
     ("test_campaign_specifications.py", GATE_CORE),
+    ("test_campaign_window.py", GATE_CORE),
     ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),
@@ -111,7 +112,9 @@ _DECLARATIONS = (
     ("test_hypothesis_history_v1_contract.py", GATE_CONTRACT),
     ("test_hypothesis_v1_contract.py", GATE_CONTRACT),
     ("test_issue_sweep_v1_contract.py", GATE_CONTRACT),
+    ("test_launch_admission_v1_contract.py", GATE_CONTRACT),
     ("test_ledger_catalog.py", GATE_CONTRACT),
+    ("test_window_handoff_v1_contract.py", GATE_CONTRACT),
     ("test_ledger_descriptor.py", GATE_CONTRACT),
     ("test_ledger_identity.py", GATE_CONTRACT),
     ("test_ledger_views.py", GATE_CONTRACT),
@@ -129,8 +132,6 @@ _DECLARATIONS = (
     ("test_target_contract.py", GATE_CONTRACT),
     ("test_target_render_metadata_contract.py", GATE_CONTRACT),
     # -- WORKFLOW: the campaign contracts still waiting for their consumer -------------
-    ("test_launch_admission_v1_contract.py", GATE_WORKFLOW),
-    ("test_window_handoff_v1_contract.py", GATE_WORKFLOW),
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
     ("test_api_identity.py", GATE_LEGACY),
     ("test_api_identity_gate.py", GATE_LEGACY),

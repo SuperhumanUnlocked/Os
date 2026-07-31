@@ -105,10 +105,11 @@ def append(db, event_class, payload, operation_id):
 
 
 class TestCommandContract:
-    def test_the_matrix_is_closed_over_six_types(self):
+    def test_the_matrix_is_closed_over_the_seven_types(self):
         assert set(cmd.COMMAND_TYPES) == {
             cmd.SEAL_COLUMN, cmd.SEAL_CANDIDATE_DECISION, cmd.SEAL_CELL,
             cmd.PROPOSE_HYPOTHESIS, cmd.AUTHORIZE_HYPOTHESIS, cmd.RECORD_ATTEMPT,
+            cmd.OPEN_WINDOW,
         }
 
     def test_every_type_names_what_it_produces_and_how_it_may_refuse(self):
