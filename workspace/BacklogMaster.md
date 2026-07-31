@@ -1,7 +1,7 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.80.0
-**Date:** 2026-07-30
+**Version:** v0.82.0
+**Date:** 2026-07-31
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
 **Last assigned BL-ID:** BL-120
@@ -140,7 +140,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 | BL-118 | Deterministic Test Impact Gate (concept APPROVED v1.0 — see detail card) | E3 | impact | FEAT | CROSS | M | CONCEPT | 2026-07-27 |
-| BL-119 | Repo hygiene: workspace→PM repo split, central agent contracts, worktree rules (post-BL-052-merge, pre-BL-118-implementation) | INFRA | — | CHORE | CROSS | S | READY | 2026-07-27 |
+| BL-119 | Parallel AI Development and Repository Decoupling (approved concept v1.0) | INFRA | — | OPS | CROSS | L | READY | 2026-07-31 |
 
 ### Cluster G — Research & Spikes
 
@@ -599,21 +599,17 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 ---
 
 <!-- #BL-119 -->
-### BL-119 — Repo Hygiene: Workspace PM-Repo Split + Central Agent Contracts
+### BL-119 — Parallel AI Development and Repository Decoupling
 
-**Type:** `CHORE` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `S` | **Maturity:** `READY` | **Last verified:** 2026-07-27
+**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-07-31
 
-- **Genesis:** BL-118 parallelization exposed three structural defects: (1) governance docs (master.md, BacklogMaster, concepts) are trapped inside code branches — the current operational state is invisible from any other branch/worktree; (2) CLAUDE.md/AGENTS.md are gitignored → untracked → physically absent from every additional worktree (an agent started there is contract-less); (3) parallel worktrees would duplicate venvs and agent files.
-- **Goal:** One central, always-current PM layer valid for all repos/worktrees; the code repo reduced to pure code + build files; exactly one venv and one canonical copy of each agent contract.
-- **Design (operator-ratified 2026-07-27, session BL-118):**
-  1. `D:\Lab\workspace` becomes its own git repo (PM repo). In the code repo: `workspace/` added to `.gitignore`; history stays in git, no rewrite. Doc paths unchanged.
-  2. Canonical CLAUDE.md + AGENTS.md **move into the PM repo** (central contract for all repos/worktrees, analog master.md). Each code-repo root keeps a tracked 3-line stub pointing to `D:\Lab\workspace\CLAUDE.md` / `AGENTS.md`. Contracts switch governance references to absolute paths (sibling worktrees have no local workspace/).
-  3. Git root **stays `D:\Lab`** — no move to `D:\Lab\Gepetto`: `Gepetto.*` imports bind the package name to the directory name (worktree dirs would break imports); tests/, pytest.ini, .coveragerc, pyproject.toml, uv.lock live at root by design.
-  4. venv: single shared venv via `$env:UV_PROJECT_ENVIRONMENT = "D:\Lab\.venv"` in sibling worktrees; valid while uv.lock is identical across branches (dependency-changing BLs touch pyproject/uv.lock = global-infra caution anyway).
-  5. Agent contracts gain the worktree rules (session 2026-07-27): worktree↔branch exclusivity table, "literal D:\Lab means your worktree root", basetemp set extended per worktree (`pytest-exec-<bl>` / `pytest-scoped-<bl>`, no concurrent canonical gates), stop condition "wrong worktree".
-- **Sequencing:** hard AFTER BL-052 merge; hard BEFORE BL-118 implementation start. BL-118 branch/worktree are re-cut afterwards (only the concept commit exists; the concept file migrates into the PM repo where it belongs).
-- **Cross-links:** BL-118 (blocked-by BL-119); BL-052 (BL-119 waits for its merge); ChatGPT git ruling 2026-07-27 (worktree/merge flow — folded into BL-118 concept §9, generalized here).
-- **Why READY:** all decisions ratified in-session; remaining work is mechanical (git init/ignore/mv, stub files, contract edits). Triangle-Pflicht: NO — repo/process hygiene, no Target-Architecture surface; the git-flow substance was already reviewed by ChatGPT (PASS WITH CHANGES, 2026-07-27).
+- **Concept:** APPROVED v1.0 at `workspace/BL-119_Parallel_AI_Development_and_Repository_Decoupling_Concept.md` — **sole implementation truth; supersedes this card entirely.**
+- **One-liner:** enable Claude Code and Codex to implement independent BLs concurrently through one engineering repo with two stable worktrees, private environments, one separate PM truth, serialized fail-closed integration, and relocation-driven removal of brittle path/start/test/adapter/Spark coupling.
+- **Strategic value:** approximately doubles available implementation capacity while converting repository relocation into a system-wide architecture and code-quality stress test.
+- **Activation:** hard AFTER BL-052 merge and clean baseline. AP-0a–0d are the project-owned read-only Boundary/Relocation IST and frozen migration contract; `UNKNOWN > 0` blocks transfer.
+- **Sequencing:** hard BEFORE BL-118 implementation. A later Documentation Refresh runs after BL-119 so it targets the final repository/process topology.
+- **Closed reversals:** the claims that the root must remain `D:\Lab`, one `.venv` must be shared, and Claude/Codex may use identical pointer stubs are obsolete; size `S` and Triangle exemption are also replaced by concept §4.
+- **Next:** after BL-052 closure, operator creates `feature/bl-119-parallel-topology`; AP-0a starts the project-owned read-only Startup/Config/Test IST.
 
 
 ---
