@@ -295,7 +295,7 @@ Revisit trigger: second concurrent writer with measured need (not before W11).
 | AP-4 | Seven record classes + their projections + F-2 columns + identity matrix + authorizer + backup rows | AP-1 |
 | AP-5 | Command classes (ACCEPTED/TERMINATED) + `append_event_group` + `CampaignCommandV1` + runner + spec derivation + I12 ladder — σ-Pivot: command infrastructure with its first consumer | AP-4 |
 | AP-6 | **Leg-0: sixteen-kind source matrix (hard STOP).** `LaunchAdmissionV1` + `LAUNCH_ADMISSION_SEALED` + identity/authority/projection/backup rows + window consumer saga 1–8 + orphan trichotomy basis + stale-comment fix — contract and consumer atomic | AP-2,3,5 |
-| AP-7 | G4 E2E: crash/resume/stale/divergent demos + chaos tests + ingest-on-finalize wiring + acceptance run on real data. No first-time safety semantics | AP-6 |
+| AP-7 | G4 E2E: crash/resume/stale/divergent demos + chaos tests + ingest-on-finalize wiring + acceptance run on real data. No first-time safety semantics. **[Docked 2026-07-31, AP-2 finds]** guard the `scan_bundles` manifest read (absent/truncated working manifest must classify, not raise) · isolate the `test_ledger_cutover.py` status tests from the live evidence root | AP-6 |
 
 Per AP: Leg-0 probe + STOP, real-run duty, estate-only while iterating, full suite once at
 AP end (operator ruling 2026-07-31 — see §8). G4 closes at slice close review.
