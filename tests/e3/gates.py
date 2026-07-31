@@ -65,6 +65,7 @@ GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
 _DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
     ("test_assess_replay_cli.py", GATE_CORE),
+    ("test_campaign_runner.py", GATE_CORE),
     ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),
@@ -100,6 +101,15 @@ _DECLARATIONS = (
     ("test_evidence_v2_source_contract.py", GATE_CONTRACT),
     ("test_identity.py", GATE_CONTRACT),
     ("test_launch_script_projection_v1_contract.py", GATE_CONTRACT),
+    ("test_campaign_cell_content_v1_contract.py", GATE_CONTRACT),
+    ("test_campaign_cell_v1_contract.py", GATE_CONTRACT),
+    ("test_campaign_preparation_v1_contract.py", GATE_CONTRACT),
+    ("test_harvest_preparation_v1_contract.py", GATE_CONTRACT),
+    ("test_harvest_step_v1_contract.py", GATE_CONTRACT),
+    ("test_hypothesis_attempt_v1_contract.py", GATE_CONTRACT),
+    ("test_hypothesis_history_v1_contract.py", GATE_CONTRACT),
+    ("test_hypothesis_v1_contract.py", GATE_CONTRACT),
+    ("test_issue_sweep_v1_contract.py", GATE_CONTRACT),
     ("test_ledger_catalog.py", GATE_CONTRACT),
     ("test_ledger_descriptor.py", GATE_CONTRACT),
     ("test_ledger_identity.py", GATE_CONTRACT),
@@ -117,16 +127,7 @@ _DECLARATIONS = (
     ("test_resolved_launch_v1_contract.py", GATE_CONTRACT),
     ("test_target_contract.py", GATE_CONTRACT),
     ("test_target_render_metadata_contract.py", GATE_CONTRACT),
-    # -- WORKFLOW: campaign cell, hypothesis, attempt, handoff, harvest workflow -------
-    ("test_campaign_cell_content_v1_contract.py", GATE_WORKFLOW),
-    ("test_campaign_cell_v1_contract.py", GATE_WORKFLOW),
-    ("test_campaign_preparation_v1_contract.py", GATE_WORKFLOW),
-    ("test_harvest_preparation_v1_contract.py", GATE_WORKFLOW),
-    ("test_harvest_step_v1_contract.py", GATE_WORKFLOW),
-    ("test_hypothesis_attempt_v1_contract.py", GATE_WORKFLOW),
-    ("test_hypothesis_history_v1_contract.py", GATE_WORKFLOW),
-    ("test_hypothesis_v1_contract.py", GATE_WORKFLOW),
-    ("test_issue_sweep_v1_contract.py", GATE_WORKFLOW),
+    # -- WORKFLOW: the campaign contracts still waiting for their consumer -------------
     ("test_window_handoff_v1_contract.py", GATE_WORKFLOW),
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
     ("test_api_identity.py", GATE_LEGACY),

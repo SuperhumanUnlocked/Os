@@ -48,26 +48,17 @@ SNAPSHOT_DIR = LLMAC_DIR / "snapshots" / "prp"
 LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 
 DUE_S2_S3 = "S2_S3"
-DUE_COLUMN_OPEN = "FIRST_RUNTIME_COLUMN_OPEN"
 # Either stage can be the first to consume a projection: W11 projects it onto a device, W8
 # observes a start through it, and whichever arrives first is the one that owed the consumer.
 DUE_W8_OR_W11 = "W8_OR_W11"
 # W6B_PROJECTOR is gone rather than unused: rendered_launch_v1's consumer arrived with
-# project-launch, and a stage token nothing is due at would read as an obligation still open.
-DUE_STAGES = (DUE_COLUMN_OPEN, DUE_S2_S3, DUE_W8_OR_W11)
+# project-launch, and a stage token nothing is due at would read as an obligation still
+# open. FIRST_RUNTIME_COLUMN_OPEN went the same way when the harvest trio closed.
+DUE_STAGES = (DUE_S2_S3, DUE_W8_OR_W11)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
 CONSUMER_PENDING = (
-    ("campaign_cell_content_v1", DUE_S2_S3),
-    ("campaign_cell_v1", DUE_S2_S3),
-    ("campaign_preparation_v1", DUE_S2_S3),
-    ("harvest_preparation_v1", DUE_COLUMN_OPEN),
-    ("harvest_step_v1", DUE_COLUMN_OPEN),
-    ("hypothesis_attempt_v1", DUE_S2_S3),
-    ("hypothesis_history_v1", DUE_S2_S3),
-    ("hypothesis_v1", DUE_S2_S3),
-    ("issue_sweep_v1", DUE_COLUMN_OPEN),
     ("launch_script_projection_v1", DUE_W8_OR_W11),
     ("window_handoff_v1", DUE_S2_S3),
 )
@@ -80,7 +71,21 @@ CONTRACT_GATED_PENDING = ("launch_script_projection_v1",)
 # The contract whose consumer arrived, and the production command that is it. Kept as a
 # positive assertion rather than only as a deletion: removing a pending entry proves that
 # nobody declared an obligation, not that anybody discharged one.
-CLOSED_BY_CONSUMER = (("rendered_launch_v1", "project-launch"),)
+# Closure asserts that a consumer EXISTS, never that the contract's full substance is
+# exercised: the harvest trio closes because a cell seal certifies a harvest completion
+# through it, not because anything here authors harvests. That stays column-open/W8.
+CLOSED_BY_CONSUMER = (
+    ("campaign_cell_content_v1", "campaign"),
+    ("campaign_cell_v1", "campaign"),
+    ("campaign_preparation_v1", "campaign"),
+    ("harvest_preparation_v1", "campaign"),
+    ("harvest_step_v1", "campaign"),
+    ("hypothesis_attempt_v1", "campaign"),
+    ("hypothesis_history_v1", "campaign"),
+    ("hypothesis_v1", "campaign"),
+    ("issue_sweep_v1", "campaign"),
+    ("rendered_launch_v1", "project-launch"),
+)
 
 # What a probe specification must never reach: the run lifecycle and everything it owns.
 RUN_MACHINERY = (

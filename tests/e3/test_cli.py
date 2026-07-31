@@ -147,6 +147,7 @@ class TestDispatch:
             "ingest",
             "ingest-bundles",
             "reconcile",
+            "campaign",
             "catalog",
             "observe",
             "descriptor",

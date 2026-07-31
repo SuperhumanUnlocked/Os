@@ -27,11 +27,25 @@ from Gepetto.E3.llmac.adapters.manual_prp_lifecycle import ManualPrpLifecycle
 from Gepetto.E3.llmac.adapters import vllm_replay_binding
 from Gepetto.E3.llmac.adapters.manual_runtime_evidence import ManualRuntimeEvidence
 from Gepetto.E3.llmac.client import LlmacClient
+from Gepetto.E3.llmac.campaign import command as campaign_command
+from Gepetto.E3.llmac.campaign import runner as campaign_runner
+# The campaign command surface names every contract it can be asked to seal or to read a
+# cell's readiness from. Each import is a consumption path, not a re-export.
+from Gepetto.E3.llmac.contracts import campaign_cell_content_v1 as cell_content
+from Gepetto.E3.llmac.contracts import campaign_cell_v1 as campaign_cell
+from Gepetto.E3.llmac.contracts import campaign_preparation_v1 as campaign_prep
+from Gepetto.E3.llmac.contracts import harvest_preparation_v1 as harvest_prep
+from Gepetto.E3.llmac.contracts import harvest_step_v1 as harvest_step
+from Gepetto.E3.llmac.contracts import hypothesis_attempt_v1 as hypothesis_attempt
+from Gepetto.E3.llmac.contracts import hypothesis_history_v1 as hypothesis_history
+from Gepetto.E3.llmac.contracts import hypothesis_v1 as hypothesis
+from Gepetto.E3.llmac.contracts import issue_sweep_v1 as issue_sweep
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
 from Gepetto.E3.llmac.contracts import rendered_launch_v1 as rd
 from Gepetto.E3.llmac.driver import LlmacDriver
 from Gepetto.E3.llmac.ledger import backup as ledger_backup
 from Gepetto.E3.llmac.ledger import bundles as ledger_bundles
+from Gepetto.E3.llmac.ledger import projector as ledger_projector
 from Gepetto.E3.llmac.ledger import catalog as ledger_catalog
 from Gepetto.E3.llmac.ledger import descriptor as ledger_descriptor
 from Gepetto.E3.llmac.ledger import events as ev_contract
@@ -215,6 +229,27 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument(
         "--gate-root", metavar="DIR", help="override the configured evidence root"
     )
+
+    campaign = subcommands.add_parser(
+        "campaign", help="submit a campaign command and read derived campaign state"
+    )
+    campaign_commands = campaign.add_subparsers(dest="campaign_command", required=True)
+
+    submit = campaign_commands.add_parser(
+        "submit", help="execute one campaign command; replay of a known id returns its outcome"
+    )
+    submit.add_argument("command_file", help="path to the CampaignCommandV1 JSON")
+    submit.add_argument(
+        "--record", required=True, metavar="FILE",
+        help="the sealed contract record this command carries",
+    )
+    submit.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+
+    state = campaign_commands.add_parser(
+        "state", help="derived cell state: ladder, authorizations, attempts, open commands"
+    )
+    state.add_argument("cell_id", help="64-char cell id")
+    state.add_argument("--db", metavar="PATH")
 
     catalog = subcommands.add_parser(
         "catalog", help="author, list and resolve catalog entries"
@@ -541,6 +576,74 @@ def _catalog_resolve(args, out) -> int:
     print(f"authority      {entry.authority_ref}", file=out)
     print(f"ledger_seq     {entry.ledger_seq}", file=out)
     return _result(out, "RESOLVED", "-")
+
+
+def _campaign_submit(args, out) -> int:
+    command = campaign_command.validate_command(_read_json(args.command_file, "command"))
+    record = _read_json(args.record, "record")
+    try:
+        outcome = campaign_runner.submit(_ledger_db(args), command, record=record)
+    except (campaign_runner.RunnerError, campaign_command.CampaignCommandError,
+            ledger_projector.ProjectorError) as exc:
+        code = getattr(exc, "code", None) or "INVALID"
+        print(f"REFUSED {code}", file=out)
+        print(f"  {exc}", file=out)
+        _result(out, code, command[campaign_command.COMMAND_ID_FIELD])
+        return EXIT_FAILED
+    print(f"command        {outcome.command_id}", file=out)
+    print(f"type           {command['command_type']}", file=out)
+    print(f"outcome        {outcome.outcome}"
+          f"{' (replayed)' if outcome.replayed else ''}", file=out)
+    if outcome.refusal_reason:
+        print(f"refusal        {outcome.refusal_reason}", file=out)
+    for digest in outcome.produced:
+        print(f"produced       {digest}", file=out)
+    return _result(out, outcome.outcome, outcome.command_id)
+
+
+def _campaign_state(args, out) -> int:
+    db = _ledger_db(args)
+    _require_migrated(db, out)
+    with ledger_connection.read_session(db) as conn:
+        state = campaign_runner.derive_cell_state(conn, args.cell_id)
+        pending = campaign_runner.open_commands(conn)
+    print(f"cell           {state.cell_id}", file=out)
+    print(f"sealed         {state.sealed}"
+          f"{'' if state.verdict is None else f' ({state.verdict})'}", file=out)
+    print(f"ready verdict  {campaign_cell.CELL_READY} requires "
+          f"{harvest_prep.COMPLETION_COMPLETE} harvest completion", file=out)
+    print(f"ladder         {campaign_runner.ORDINALS}; next "
+          f"{state.next_ordinal if state.next_ordinal is not None else 'CLOSED'}", file=out)
+    print(f"hypotheses     {len(state.hypotheses)}", file=out)
+    for row in state.hypotheses:
+        authorized = row["hypothesis_id"] in {
+            a["hypothesis_id"] for a in state.authorizations
+        }
+        print(f"   ordinal {row['ordinal']}  {row['hypothesis_id'][:16]}  "
+              f"{'AUTHORIZED' if authorized else 'proposed'}", file=out)
+    print(f"attempts       {len(state.attempts)}", file=out)
+    for row in state.attempts:
+        print(f"   {row['disposition']:24s} {row['run_event_id']}", file=out)
+    print(f"spent ordinals {sorted(state.causal_ordinals()) or 'none'} "
+          f"({hypothesis_attempt.CAUSAL_ATTEMPT} only)", file=out)
+    print(f"open commands  {len(pending)}", file=out)
+    for row in pending:
+        print(f"   {row['command_type']:24s} {row['command_id']}", file=out)
+    return _result(out, "LISTED", state.cell_id)
+
+
+def _campaign(args, out) -> int:
+    return {
+        "submit": _campaign_submit,
+        "state": _campaign_state,
+    }[args.campaign_command](args, out)
+
+
+def _read_json(path, label):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} at {path} is not readable JSON: {exc}") from exc
 
 
 def _catalog(args, out) -> int:
@@ -928,6 +1031,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     if args.command in (
         "ingest", "ingest-bundles", "reconcile", "catalog", "observe", "descriptor",
         "export", "ledger-status", "verify", "restore", "evidence-root-cutover",
+        "campaign",
     ):
         handler = {
             "ingest": _ingest,
@@ -936,6 +1040,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             "catalog": _catalog,
             "observe": _observe,
             "descriptor": _descriptor,
+            "campaign": _campaign,
             "export": _ledger_export,
             "ledger-status": _ledger_status,
             "verify": _ledger_verify,
