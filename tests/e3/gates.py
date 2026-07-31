@@ -66,6 +66,7 @@ _DECLARATIONS = (
     # -- CORE: neutral evaluators, scoring, run validity, assessment behaviour ---------
     ("test_assess_replay_cli.py", GATE_CORE),
     ("test_campaign_runner.py", GATE_CORE),
+    ("test_campaign_specifications.py", GATE_CORE),
     ("test_d21_replay_contract.py", GATE_CORE),
     ("test_driver.py", GATE_CORE),
     ("test_evidence.py", GATE_CORE),

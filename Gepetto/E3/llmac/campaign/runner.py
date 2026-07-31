@@ -266,9 +266,11 @@ def _check_candidate_absent(conn, command, state, entry):
 
 
 def _check_candidate_sealed(conn, command, state, entry):
+    """The candidate this command read, by id. There is no "any candidate exists" fallback:
+    a permissive check is one that stops constraining the moment anything is sealed."""
     named = _as_read_id(entry)
     if named is None:
-        return bool(_rows(conn, "campaign_candidate_decisions"))
+        return False
     return _present(conn, "campaign_candidate_decisions", "candidate_decision_id", named)
 
 

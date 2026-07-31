@@ -281,6 +281,11 @@ ARTIFACT_KINDS = (
     # A normalized platform observation: kept outside both transport roots, so it is
     # claimed by neither reconciliation sweep.
     "DEVICE_OBSERVATION",
+    # The two W6 specification records a window is opened from. Registered for provenance and
+    # as a tamper anchor, never as evidence: a specification says what was asked for, and an
+    # assessment that treated it as a finding would be reading its own inputs back.
+    "PROFILE_RECORD",
+    "RESOLVED_LAUNCH",
 )
 
 OVERLAY_RECLASSIFICATION = "RECLASSIFICATION"
