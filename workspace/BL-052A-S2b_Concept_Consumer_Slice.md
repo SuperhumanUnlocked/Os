@@ -116,6 +116,17 @@ four schema-shaped gaps as campaign-table design inputs.
   stays untouched while the payload stays verbatim. The `events.event_class` CHECK is
   enumerating; class additions require the proven stored-CREATE edit under
   `PRAGMA writable_schema` behind the framework snapshot (006 precedent).
+  **[Ruled 2026-07-31, K — CHECK stays]** `writable_schema` is authorized ONLY for exact
+  expansion of the existing `events.event_class` enumerating CHECK, using the
+  migration-006 procedure with full post-verification: verified export + framework
+  snapshot before mutation · exact old/new CHECK text recorded · schema reload ·
+  `integrity_check` ok · empty `foreign_key_check` · unchanged event count · surviving
+  indexes/child FKs · negative unknown-class test. No column, FK, index, projection, or
+  unrelated constraint surgery may use this exception. Revisit at the first new event
+  class AFTER S2b (referential class registry vs CHECK) — not in AP-5/6.
+  Null-regression duty (docked to AP-5): explicit null survives seal→payload→projection
+  unchanged · omitted field vs explicit null yield DIFFERENT canonical payloads and
+  digests · nulls admissible only in the explicitly freed fields.
 - **Projection business keys (FINAL):**
 
   | Projection | Business key (UNIQUE) | Collection rules |
@@ -159,9 +170,12 @@ work-intent too.
 - **`append_event_group()` writer contract:** ONE append transaction — revalidate named
   preconditions → validate ALL events + cross-event references BEFORE the first INSERT →
   write events in defined order → write all projections → commit fully or not at all.
-  **[Fold-in 2026-07-31, AP-4]** Defined order includes: `HYPOTHESIS_AUTHORIZATION_SEALED`
-  never precedes its `HYPOTHESIS_SEALED` in a group — the authorization projection
-  resolves `ordinal` from the hypothesis row (projection-time, tested).
+  **[Fold-in 2026-07-31, AP-4; sharpened same day]** WRITER CONTRACT, not caller
+  convention: `append_event_group` validates all cross-event references before the first
+  INSERT, derives a deterministic insertion order or REFUSES a mis-ordered group
+  (`HYPOTHESIS_AUTHORIZATION_SEALED` never precedes its `HYPOTHESIS_SEALED`; the
+  authorization projection resolves `ordinal` from the hypothesis row inside the same
+  transaction). No partial append on ordering faults.
   Constraint conflicts map deterministically to `COMMAND_STALE` or a specific transition
   error. `append_event()` remains the single-event special case of the same internal
   mechanism. D-S2b-15's transactional guarantee lives HERE.
