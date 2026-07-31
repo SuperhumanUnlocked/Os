@@ -61,9 +61,9 @@ BASELINE_NAME = "llmac_baseline.json"
 POINTER_NAME = "CURRENT.json"
 STAGING_PREFIX = ".staging-"
 
-# The bridge spelling: every authoritative column is classified seedable-public
-# until the vocabulary can say backup-authoritative.
-EXPORT_CLASSES = frozenset({"seedable-public"})
+# A ledger backup carries every authoritative column, not the seedable subset:
+# restore reconstructs the append-only chain, it does not reseed curated content.
+EXPORT_CLASSES = frozenset({"backup-authoritative"})
 
 
 class BackupError(RuntimeError):

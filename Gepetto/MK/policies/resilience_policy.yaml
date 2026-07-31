@@ -90,6 +90,7 @@ resilience_policy:
       - durable-curated
       - transient-runtime
     column_classes:
+      - backup-authoritative
       - seedable-public
       - seedable-local
       - secret-never-seed

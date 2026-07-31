@@ -182,16 +182,17 @@ class TestClassification:
         }
         assert live - classified == set()
 
-    def test_every_column_is_seedable_public_under_the_bridge(self):
+    def test_every_column_is_backup_authoritative(self):
         manifest = load_manifest(MANIFEST_PATH)
         classes = {c.column_class for t in manifest.tables for c in t.columns}
-        assert classes == {"seedable-public"}
+        assert classes == {"backup-authoritative"}
 
-    def test_the_bridge_marker_is_present_verbatim(self):
+    def test_the_bridge_resolved_marker_is_present_verbatim(self):
         text = MANIFEST_PATH.read_text(encoding="utf-8")
         assert (
-            "# BRIDGE 2026-07-30 — semantically backup-authoritative; vocabulary "
-            "extension + export-selection generalization bound to S2b." in text
+            "# BRIDGE RESOLVED 2026-07-31 — vocabulary extended, export "
+            "selection generalized (S2b AP-1); every authoritative column is "
+            "backup-authoritative." in text
         )
 
     def test_the_manifest_declares_the_ledger_role(self):

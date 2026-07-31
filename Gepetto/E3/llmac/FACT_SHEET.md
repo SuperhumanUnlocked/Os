@@ -19,7 +19,7 @@ derived from them and rebuildable from them alone.
 | Migrations | `Gepetto/E3/llmac/migrations/` — `001`…`005`, linear |
 | Seeds | none. An append-only ledger has no synthetic seed. |
 | Baseline | `Gepetto/E3/llmac/backups/llmac_baseline.json` — **`backups/`, never `seeds/`**: a backup artifact, not curated content to reseed from |
-| Classification | `Gepetto/E3/llmac/classification_manifest.yaml` — 10 tables / 87 columns, all `seedable-public` under the dated S2b bridge |
+| Classification | `Gepetto/E3/llmac/classification_manifest.yaml` — 10 tables / 87 columns, all `backup-authoritative` |
 
 Migration channel is `python -m Gepetto.persistence migrate up --db llmac` and only that. The
 llmac write commands refuse while a migration is pending; they never migrate as a side effect.
