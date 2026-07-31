@@ -285,8 +285,9 @@ unchanged: second concurrent writer with measured need (not before W11).
 | `window_handoff_v1` | window consumer saga | AP-6 | handoff seal = launch-artifact precondition |
 | `CampaignCommandV1` (new, S2b) | runner + saga | AP-5 | ACCEPTED before effects; divergent id refused; replay returns outcome |
 | `LaunchAdmissionV1` (new, S2b) | window consumer (computation) | AP-6 | admission sealed + paired; ownership-test entry added; enforcement `DUE_W8` |
-| `campaign_cell_content_v1` | assess at AP-5 Leg-0 | — | may stay CONSUMER_PENDING with justification |
-| harvest trio / `launch_script_projection_v1` | none (fences) | — | `DUE_COLUMN_OPEN` / `DUE_W8_OR_W11` |
+| `campaign_cell_content_v1` | closes with the cell cluster **[ruled 2026-07-31, AP-5]** | AP-5 | four contracts import it; cannot stay pending once the cluster closes |
+| harvest trio | closes transitively **[ruled 2026-07-31, AP-5 — supersedes the DUE_COLUMN_OPEN pending fence]** | AP-5 | the cell-seal path certifies completions (`validate_harvest_completion` → CELL_READY), making the trio reachable from cli; the fence test requires closed contracts to import zero pending modules. Closure asserts CONSUMER EXISTENCE only — authoring real harvests stays column-open/W8 substance |
+| `launch_script_projection_v1` | none (fence) | — | `DUE_W8_OR_W11` |
 
 *fence-list naming follows `test_contract_ownership.py`; entry moves verified per AP.
 **AP-6 Leg-0:** sixteen-kind source matrix, hard STOP on any unsourceable kind;
@@ -340,7 +341,9 @@ AP end (operator ruling 2026-07-31 — see §8). G4 closes at slice close review
 No live model start · no start ENFORCEMENT (computation only) · no Visit B execution · no
 F-1 purge · no F-2 methodology · no MK as authorizing actor · no budget-policy authoring ·
 no revocation model · no BL-106 pull-forward · no WAL · no `launch_script_projection_v1`
-consumer claim · no harvest-side consumers · no `abandon` verb (trichotomy covers it;
+consumer claim · no harvest AUTHORING (real completions/sweeps/steps stay column-open
+scope; the trio's validators closed transitively via the cell-seal path, AP-5 ruling) ·
+no `abandon` verb (trichotomy covers it;
 revisit only if AP-7 demos show a gap).
 
 ## §7 Affected files (by AP; anchors from IST — Leg-0 per AP re-verifies)
