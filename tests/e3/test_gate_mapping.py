@@ -39,7 +39,7 @@ PACKAGE = "tests.e3"
 
 
 class TestTheGateVocabulary:
-    def test_the_six_gates_are_closed_and_ordered(self):
+    def test_the_five_gates_are_closed_and_ordered(self):
         assert gates.GATE_ORDER == (
             "CORE",
             "RUNTIME",
