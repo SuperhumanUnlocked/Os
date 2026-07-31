@@ -1,6 +1,6 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.78.0
+**Version:** v0.80.0
 **Date:** 2026-07-30
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
@@ -146,7 +146,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
-| BL-120 | Development Tooling Assessment & Capability Shortlist (draft concept v0.1) | CROSS | — | RESEARCH | CROSS | L | INSUFFICIENT | 2026-07-30 |
+| BL-120 | Development Tooling Assessment & Capability Shortlist (draft concept v0.3) | CROSS | — | RESEARCH | CROSS | L | INSUFFICIENT | 2026-07-30 |
 
 ### Cluster H — Documentation
 
@@ -623,8 +623,10 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `RESEARCH` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-30
 
-- **Concept:** DRAFT v0.1 at `workspace/BL-120_Development_Tooling_Assessment_Concept.md` — **sole evolving truth for scope, candidate classifications, comparison groups, deferred tools, AP structure, and the non-normative future-process appendix.** Persisted before Triangle approval by explicit operator ruling so this card can remain thin. Do not implement until the concept is approved.
-- **One-liner (triage only):** test low-friction development/quality tools against the real Gepetto repository, remove unsuitable and redundant candidates, select at most one preferred provider per category, and produce the shortlist later assigned to Gepetto system capabilities.
+- **Concept:** DRAFT v0.3 at `workspace/BL-120_Development_Tooling_Assessment_Concept.md` — **sole evolving truth for scope, candidate classifications, comparison groups, deferred tools, AP structure, and the non-normative future-process appendix.** Persisted before Triangle approval by explicit operator ruling so this card can remain thin. No broad tooling campaign is authorized.
+- **Completed productivity result:** `pytest-xdist` was compared and integrated during BL-052 (`notOP` dev dependency, `uv.lock`, tests/config, commit); runs were substantially faster and Claude Code gains immediate test-loop productivity. Verdict = KEEP-NOW / EXISTING.
+- **Completed negative integration decision:** `pytest-timeout` 2.4.0 preserved full-suite results with no material overhead and worked well serially, but Windows+xdist surfaced a timed-out test as an opaque crashed/replaced worker without the useful timeout stack. Verdict = DIAGNOSTIC-ON-DEMAND only; no installation or canonical enablement.
+- **Activation rule:** productivity before diagnosis. Tools whose main output is a new finding/backlog list remain classified but unrun until the operator opens capacity to process their results.
 - **Boundaries:** BL-112 remains Ruff owner; BL-118 remains deterministic test-impact owner; no EC capability framework, E³/Epoptis implementation, mandatory new gates, automatic upgrades, or broad fixing of scan findings.
-- **Sequencing:** parked while BL-052 is active. Next action is Triangle review of concept v0.1; AP-0 only after operator activation and current strategic constraints permit.
+- **Sequencing:** parked while BL-052 is active. Next action is Triangle review of concept v0.3; approval does not activate dormant quality/security/metrics pilots.
 - **Why INSUFFICIENT:** the structured draft exists, but Triangle review, live baseline capture, and operator approval remain open.

@@ -1,13 +1,13 @@
 # BL-120 — Development Tooling Assessment & Capability Shortlist — Concept
 
-**Version:** v0.2 · **Date:** 2026-07-30 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
+**Version:** v0.3 · **Date:** 2026-07-30 · **Status:** DRAFT — persisted early by operator ruling; not implementation authority until Triangle-approved
 
 ## Premises (read first)
 - **Purpose first.** This BL reduces a broad tool candidate set to a small, evidenced Gepetto shortlist. It does not design the future EC capability architecture.
 - **Operator-authorized lifecycle exception.** The operator requested persistence of this v0.1 draft before Triangle approval so `BacklogMaster.md` can stay thin and point to one evolving truth document. This draft may be edited in place; implementation starts only after approval.
 - **Real-repository evidence.** Tools are judged against the live Gepetto repository, test suite, documentation, and development workflow—not vendor claims or synthetic examples.
 - **One provider per redundant category.** Competing tools are compared; Gepetto does not retain several tools that solve the same problem without a demonstrated second use.
-- **Low-friction first.** Tools that are simple to run and have an obvious potential benefit are tested before specialist tools that require new test design or architecture.
+- **Productivity before diagnosis.** While the backlog is overloaded, only tools that directly shorten or protect current work are activated. Tools whose main output is a new finding list remain classified but unrun until Gepetto has capacity to act on the results.
 - **No gate by enthusiasm.** A successful pilot does not automatically create a mandatory gate. Gate adoption requires a separate explicit decision.
 - **Findings do not expand this BL.** Tool findings are recorded and classified. Product-code fixes become existing/new BL work unless required to make the tool pilot valid and bounded to one small AP.
 - **Flexible future integration.** Provider replaceability, headless execution, structured output, and platform support are recorded because retained tools may later be exposed through EC. No adapter framework is built here.
@@ -53,7 +53,8 @@ The immediate need is not a broad tooling platform. The need is to:
 | 2.8 | The suite and active BL-052 work are still changing. | AP-1 captures the exact baseline commit, suite count, Python/uv versions, and timings before comparison. |
 | 2.9 | No general EC development-tool provider architecture exists. | Future suitability is scored only; no adapter or capability contracts are built here. |
 | 2.10 | `pytest-xdist` was already compared, integrated as a dev dependency in the `notOP` group, locked through `uv.lock`, covered by test/config changes, and committed during BL-052 work. The measured suite runs were substantially faster and Claude Code receives an immediate inner-loop benefit. | Final verdict: KEEP-NOW / EXISTING. BL-120 does not repeat the pilot; AP-1 records the exact live version, configuration, commit anchor, commands, and measured timings. |
-| 2.11 | The remaining tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
+| 2.11 | `pytest-timeout` 2.4.0 was tested ephemerally on commit `2abe23dad00d9669db2ea50abca393e1dc5562b3`. Full xdist results were unchanged and showed no material overhead; serial timeout diagnostics were clean. On Windows+xdist, however, the timed-out worker appeared as `Not properly terminated`/crashed, was replaced, and no timeout stack reached the controller. | Final verdict: DIAGNOSTIC-ON-DEMAND / CONDITIONAL. Do not install or enable canonically; use ephemerally only when investigating a suspected hang. Source: `workspace/Info_Transfer.md` T-TIMEOUT report. |
+| 2.12 | The remaining tool candidate set is research-derived, not yet live-verified against Gepetto. | Initial classifications below are hypotheses, not final verdicts. |
 
 ### AP-1 live capture required before tool execution
 
@@ -133,23 +134,29 @@ These are starting hypotheses; pilot evidence may change them.
 | **uv** | EXISTING | keep; no reassessment |
 | **pytest** | EXISTING | test foundation |
 | **pytest-xdist** | KEEP-NOW / EXISTING | already compared, integrated, tested, locked, and committed during BL-052; no repeat pilot |
+| **pytest-timeout** | DIAGNOSTIC-ON-DEMAND | tested; no canonical integration because Windows+xdist loses useful timeout diagnostics and reports worker crash |
 | **Ruff** | EXTERNAL-BL | BL-112 remains sole adoption owner |
 | **cloc** | CURRENT-UTILITY | reference in LOC comparison |
 | **BL-118 selector** | EXTERNAL-BL | Gepetto-native test-impact owner |
 
-### 4.2 Stage A — immediate low-friction pilots
+### 4.2 Activation classes under current backlog pressure
 
-| Tool | Intended question | Initial class |
+Low execution cost alone is insufficient. A tool is activated now only when it reduces current effort; tools that mainly produce new findings are deferred until those findings can be processed.
+
+| Tool | Primary effect | Current class |
 |---|---|---|
-| **pytest-randomly** | Do tests depend on order, global state, or leaked seeds? | PILOT-NOW |
-| **pytest-timeout** | Can stuck tests be bounded without disrupting valid long tests? | PILOT-NOW |
-| **pytest-cov / coverage.py** | Does coverage/context evidence improve test analysis and future mutation/impact work? | PILOT-NOW |
-| **Deptry** | Are dependencies missing, unused, transitive, or misgrouped? | PILOT-NOW |
-| **Gitleaks** | Does the repository/history contain secret candidates, with acceptable noise? | PILOT-NOW |
-| **OSV-Scanner** | Can `uv.lock` and later image inputs be scanned reproducibly for known vulnerabilities? | PILOT-NOW |
-| **Lychee** | Are workspace Markdown links broken, and can network noise be controlled? | PILOT-NOW |
-| **SCC** | Does it add decision-useful metrics beyond cloc? | PILOT-NOW-COMPARE |
-| **Complexipy** | Do cognitive-complexity findings identify real maintenance hotspots? | PILOT-NOW-ADVISORY |
+| **pytest-xdist** | directly reduces test wall time | KEEP-NOW / DONE |
+| **pytest-timeout** | protects a suspected-hang investigation, but degrades Windows+xdist diagnostics | DIAGNOSTIC-ON-DEMAND |
+| **Ruff** | formatting/autofix and faster feedback | PRODUCTIVITY — owned by BL-112 |
+| **BL-118 selector** | reduces unnecessary test execution | PRODUCTIVITY — owned by BL-118 |
+| **pytest-randomly** | discovers order/state defects | QUALITY-CAMPAIGN / DEFER |
+| **pytest-cov / coverage.py** | exposes coverage gaps and test-to-code evidence | QUALITY-CAMPAIGN / DEFER |
+| **Deptry** | generates dependency-hygiene findings | QUALITY-CAMPAIGN / DEFER |
+| **Lychee** | generates documentation repair findings | QUALITY-CAMPAIGN / DEFER |
+| **Complexipy** | generates maintainability/refactor candidates | QUALITY-CAMPAIGN / DEFER |
+| **Gitleaks** | may create secret-remediation/rotation work | OPERATIONAL-MONITORING / DEFER absent incident |
+| **OSV-Scanner** | time-sensitive vulnerability findings requiring response | OPERATIONAL-MONITORING / DEFER until response process exists |
+| **SCC vs cloc** | additional metrics, no direct speed gain | METRICS / DEFER |
 
 ### 4.3 Stage B — direct comparison groups
 
@@ -247,6 +254,8 @@ These are starting hypotheses; pilot evidence may change them.
 | D11 | Final output is a shortlist plus explicit rejects/deferred triggers | future work must not reopen the entire research set |
 | D12 | Appendix A is context, not Target Architecture design | selection should consider future use without prematurely designing EC/E³/Epoptis interfaces |
 | D13 | `pytest-xdist` is a completed KEEP-NOW result, not BL-120 pilot scope | BL-052 already supplied comparative timing evidence, integration, tests, `uv.lock`, and commit; repeating it would waste time |
+| D14 | `pytest-timeout` is not integrated; retain only as an ephemeral diagnostic option | compatibility and overhead were positive, but Windows+xdist turns timeout into an opaque worker crash without the useful serial stack; no routine productivity gain justifies that diagnostic loss |
+| D15 | Finding-generating tools stay dormant while the backlog cannot absorb their results | a cheap scan that creates unactionable backlog is negative present value; activate only with capacity and a bounded response campaign |
 
 **Likely accidental reopenings:** D6 (temptation to turn every useful tool into a gate), D10 (temptation to fix all scan findings immediately), D12 (temptation to design the future capability platform inside this assessment).
 
@@ -258,7 +267,7 @@ These are starting hypotheses; pilot evidence may change them.
 |---|---|---|---|
 | **AP-0** | Branch | create `feature/bl-120-tooling-assessment` after the active BL permits | — |
 | **AP-1** | Baseline + pilot protocol | capture §2 live baseline; finalize evidence template and ephemeral run conventions | `docs(tooling): establish BL-120 assessment baseline` |
-| **AP-2** | Remaining pytest support pilots | randomly, timeout, coverage; use integrated xdist as the proven reference result and do not reassess it | `test(tooling): assess pytest support tools` |
+| **AP-2** | Productivity findings closeout | persist xdist KEEP-NOW and pytest-timeout DIAGNOSTIC-ON-DEMAND evidence; no new tool integration | `docs(tooling): record productivity tool evidence` |
 | **AP-3** | Hygiene/security/docs pilots | Deptry, Gitleaks, OSV-Scanner, Lychee | `chore(tooling): assess hygiene and security tools` |
 | **AP-4** | Metrics pilots | cloc vs SCC; Complexipy; optional bounded Vulture audit | `chore(tooling): assess repository metrics tools` |
 | **AP-5** | Type-checker comparison | Basedpyright vs Pyrefly vs ty; Pyright only if needed as family control | `chore(tooling): compare Python type checkers` |
@@ -272,6 +281,8 @@ These are starting hypotheses; pilot evidence may change them.
 ### AP sizing rule
 
 If any AP exceeds two Executor responses, split by tool family; do not compress evidence or combine unrelated fixes.
+
+**Activation fence:** AP-3 through AP-8 remain dormant until the operator explicitly opens capacity for the corresponding quality, security, metrics, or specialist findings. Ease of execution is not an activation trigger.
 
 ---
 
@@ -327,11 +338,11 @@ The active `master.md` gate policy remains authoritative at execution time.
 
 ## 9. Handoff
 
-- **Status:** v0.2 draft persisted by operator request on 2026-07-30. Triangle review open. No BL-120 implementation authorized.
-- **Decided for this draft:** funnel, classifications, one-provider rule, low-friction-first sequence, strict separation from future capability architecture; pytest-xdist is already KEEP-NOW and outside the remaining pilot work.
-- **Frozen facts:** §2 document/operator-derived facts. AP-1 still captures the exact repository/tool baseline and xdist integration anchors; it does not repeat the xdist comparison.
+- **Status:** v0.3 draft persisted by operator request on 2026-07-30. Triangle review open. No broad BL-120 campaign authorized.
+- **Decided for this draft:** productivity-before-diagnosis activation rule; pytest-xdist is KEEP-NOW/DONE; pytest-timeout is DIAGNOSTIC-ON-DEMAND and will not be integrated; finding-generating tools remain dormant while the backlog is overloaded.
+- **Frozen facts:** §2 document/operator-derived facts plus T-TIMEOUT evidence in `workspace/Info_Transfer.md`. AP-1 captures exact xdist integration anchors; neither xdist nor timeout is retested.
 - **Open for review:** candidate omissions, AP ordering, KEEP-NOW threshold, whether AP-8 should remain in this BL or be deferred entirely.
-- **Next:** Triangle review of v0.2; fold corrections in place; operator approval; sequence after active BL-052 constraints permit.
+- **Next:** Triangle review of v0.3; fold corrections in place. No further tool spike is implied by approval; each dormant class requires explicit operator activation.
 - **Baseline:** captured at AP-1, not guessed here.
 - **Reference files:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/BL-118_Impact_Gate_Concept.md`; BL-112 detail card.
 
