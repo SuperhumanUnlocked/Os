@@ -43,6 +43,7 @@ the precondition snapshot its ACCEPTED event froze:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from dataclasses import dataclass
@@ -199,13 +200,24 @@ def _harvest_side(harvest_root: Path, cell: dict) -> dict:
             )
         return json.loads(path.read_text(encoding="utf-8"))
 
-    return {
+    side = {
         "completion": load(cell.get("harvest_completion_ref"), "harvest completion"),
         "evidence_records": load(cell.get("effective_evidence_view_ref"), "evidence view"),
         "issue_sweep": load(cell.get("runtime_issue_sweep_ref"), "issue sweep"),
         "manifests": load(cell.get("evidence_manifest_ref"), "manifests"),
         "steps": load(cell.get("harvest_step_ref"), "harvest steps"),
     }
+    # `validate_next_hypothesis` refuses an absent dependency class BY NAME, and an absent
+    # history is a different claim from an empty one -- so a ref the cell does not carry is
+    # reported here rather than passed on as None for the contract to trip over later.
+    absent = sorted(name for name, value in side.items() if value is None)
+    if absent:
+        raise WindowError(
+            f"the cell names no {', '.join(absent)}; the history cannot be certified without "
+            f"every dependency class",
+            cmd.REFUSAL_PRECONDITION_UNMET,
+        )
+    return side
 
 
 def check_next_reading(history: dict) -> dict:
@@ -293,8 +305,12 @@ def publish(root: Path, command_id: str, files: dict[str, bytes], manifest: dict
     staging.mkdir(parents=True)
     for name, payload in files.items():
         (staging / name).write_bytes(payload)
+    bound = dict(manifest)
+    bound["artifact_digests"] = {
+        name: hashlib.sha256(payload).hexdigest() for name, payload in files.items()
+    }
     (staging / PUBLISHED_MANIFEST).write_text(
-        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+        json.dumps(bound, indent=2, sort_keys=True), encoding="utf-8"
     )
     staging.replace(target)
     return target
@@ -344,7 +360,21 @@ def classify_orphan(root: Path, command_id: str, accepted: dict, expected: dict)
         return DIVERGENT
     if manifest.get("preconditions") != accepted.get("preconditions"):
         return STALE
+    # The manifest says what SHOULD be there; the bytes say what IS. A tampered artifact under
+    # an intact manifest is the case a manifest-only comparison would wave through.
+    for name, expected in (manifest.get("artifact_digests") or {}).items():
+        path = art.published_path(Path(root), command_id) / name
+        if not path.is_file() or _file_digest(path) != expected:
+            return DIVERGENT
     return RESUMABLE
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 # ==========================================================================

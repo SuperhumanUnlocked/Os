@@ -223,6 +223,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="list the events that would be appended and write nothing",
     )
 
+    pending = subcommands.add_parser(
+        "ingest-pending",
+        help="ingest the finalized bundles the ledger does not yet hold; re-running is a no-op",
+    )
+    pending.add_argument("--db", metavar="PATH", help="ledger database (default: the E3 ledger)")
+    pending.add_argument(
+        "--gate-root", metavar="DIR", help="override the configured evidence root"
+    )
+    pending.add_argument(
+        "--dry-run", action="store_true", help="list what is pending and write nothing"
+    )
+
     reconcile = subcommands.add_parser(
         "reconcile",
         help="account every harvest and gate file against its manifest and the ledger",
@@ -1084,6 +1096,26 @@ def _evidence_root_cutover(args, out) -> int:
     return _result(out, "DRY_RUN_CLEAN" if report.dry_run else "CUTOVER_COMPLETE", "-")
 
 
+def _ingest_pending(args, out) -> int:
+    """The pending set is derived: finalized on disk minus already in the ledger."""
+    root = _gate_root(args)
+    db = _ledger_db(args)
+    _require_migrated(db, out)
+    pending = ledger_bundles.pending_bundles(db, root)
+    print(f"gate root      {root}", file=out)
+    print(f"pending        {len(pending)} finalized bundle(s) not yet in the ledger", file=out)
+    for bundle in pending:
+        print(f"   {bundle.state_dir:10s} {bundle.run_event_id}", file=out)
+    if args.dry_run:
+        return _result(out, "PENDING", "-")
+    if not pending:
+        return _result(out, "NOTHING_PENDING", "-")
+    report = ledger_bundles.ingest_pending(db, root)
+    print(f"events         {report.appended} appended, {report.no_ops} no-op "
+          f"(already recorded), {report.total} total", file=out)
+    return _result(out, "INGESTED", "-")
+
+
 def _reconcile(args, out) -> int:
     """Both roots, each with its own section: they answer different questions."""
     db = _ledger_db(args)
@@ -1144,7 +1176,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
     if args.command in (
         "ingest", "ingest-bundles", "reconcile", "catalog", "observe", "descriptor",
         "export", "ledger-status", "verify", "restore", "evidence-root-cutover",
-        "campaign",
+        "campaign", "ingest-pending",
     ):
         handler = {
             "ingest": _ingest,
@@ -1154,6 +1186,7 @@ def main(argv=None, driver_factory=build_driver, stdout=None) -> int:
             "observe": _observe,
             "descriptor": _descriptor,
             "campaign": _campaign,
+            "ingest-pending": _ingest_pending,
             "export": _ledger_export,
             "ledger-status": _ledger_status,
             "verify": _ledger_verify,

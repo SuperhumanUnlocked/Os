@@ -153,16 +153,25 @@ def scan_bundles(root: Path) -> list[BundleFacts]:
                 f"unexpected bundle path shape {'/'.join(parts)}; "
                 f"expected <state>/<subject>/<campaign>/<run>"
             )
+        try:
+            manifest = store.read_manifest(path)
+        except (OSError, ValueError):
+            # A bundle mid-write has no readable manifest yet. That is a classification, not
+            # a crash: raising here would take down `reconcile` for a campaign in progress.
+            manifest = {}
         facts.append(
             BundleFacts(
                 path=path,
                 ref=gate_ref(path, root),
                 state_dir=entry["state_dir"],
-                classification=entry["classification"],
+                classification=(
+                    store.SCAN_CORRUPT if not manifest and entry["state_dir"] != store.STATE_WORKING
+                    else entry["classification"]
+                ),
                 subject_id=parts[1],
                 legacy_campaign_ref=parts[2],
                 run_event_id=parts[3],
-                manifest=store.read_manifest(path),
+                manifest=manifest,
             )
         )
     return sorted(facts, key=lambda b: b.ref)
@@ -794,3 +803,30 @@ def verdict_parity(db_path: str | Path, root: str | Path) -> dict:
                 "actual": actual,
             }
     return result
+
+
+# ==========================================================================
+# Pending set
+# ==========================================================================
+
+
+def pending_bundles(db_path: str | Path, root: Path) -> list[BundleFacts]:
+    """Finalized on disk MINUS already in the ledger. Derived, never stored.
+
+    A pending set held as state would be a second truth that could disagree with both sides;
+    this is recomputable at any moment from the two things that are already true.
+    """
+    plan = plan_gate(Path(root))
+    with conn_mod.read_session(Path(db_path)) as conn:
+        held = {row["event_digest"] for row in views.effective_events(conn)}
+        held |= {row["event_digest"] for row in views.superseded_events(conn)}
+    return [
+        bundle for bundle, event in zip(plan.bundles, plan.run_events)
+        if event.event_digest not in held
+    ]
+
+
+def ingest_pending(db_path: str | Path, root: Path) -> GateReport:
+    """Ingest exactly what is pending. Re-running is a no-op: identity is the event digest,
+    so an already-held bundle produces the same digest and appends nothing."""
+    return ingest_bundles(db_path, root)

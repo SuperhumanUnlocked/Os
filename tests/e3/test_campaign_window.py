@@ -320,3 +320,53 @@ class TestTrichotomy:
 
     def test_the_three_classes_are_the_whole_vocabulary(self):
         assert set(win.ORPHAN_CLASSES) == {win.RESUMABLE, win.STALE, win.DIVERGENT}
+
+
+class TestHardenings:
+    """The four AP-7 docked hardenings, each asserted where it would previously have failed."""
+
+    def test_a_tampered_artifact_under_an_intact_manifest_is_divergent(self, db, root):
+        body = command("win-tamper")
+        accept(db, body)
+        assert win.open_window(
+            db, body, handoff=whsup.ROOT_A, artifact_root=root, files=FILES,
+            requested_by_authority_ref=OPERATOR, crash_after_publish=True,
+        ) is None
+        # The manifest still says what SHOULD be there; the bytes no longer match.
+        (art.published_path(root, "win-tamper") / "start.sh").write_bytes(b"#!/bin/sh\nrm -rf /\n")
+        with pytest.raises(win.WindowError, match="nothing is adopted"):
+            run(db, root, body)
+        assert art.published_path(root, "win-tamper").is_dir()
+        assert rows(db, "campaign_handoffs") == []
+
+    def test_the_publish_manifest_binds_every_artifact_digest(self, db, root):
+        body = command("win-digests")
+        accept(db, body)
+        win.open_window(
+            db, body, handoff=whsup.ROOT_A, artifact_root=root, files=FILES,
+            requested_by_authority_ref=OPERATOR, crash_after_publish=True,
+        )
+        bound = win.published_manifest(root, "win-digests")["artifact_digests"]
+        assert set(bound) == set(FILES)
+        for name, payload in FILES.items():
+            assert bound[name] == __import__("hashlib").sha256(payload).hexdigest()
+
+    def test_an_unreadable_working_manifest_classifies_instead_of_raising(self, tmp_path):
+        from Gepetto.E3.llmac import evidence as store
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+
+        from . import ledger_test_support as lts
+
+        gate = lts.build_gate(tmp_path / "gate")
+        working = lts.add_working_bundle(gate["root"])
+        (working["path"] / store.MANIFEST_NAME).write_text("{ truncated", encoding="utf-8")
+        # Previously a raise; now a classification, so reconcile survives a campaign in flight.
+        entries = bnd.in_flight_bundles(gate["root"])
+        assert [e.run_state for e in entries] == ["UNKNOWN"]
+        assert bnd.plan_gate(gate["root"]).in_flight == entries
+
+    def test_a_cell_missing_a_harvest_class_names_it(self, db, root, tmp_path):
+        from Gepetto.E3.llmac.campaign import window as window_mod
+
+        with pytest.raises(win.WindowError, match="the cell names no"):
+            window_mod._harvest_side(tmp_path, {"harvest_completion_ref": None})

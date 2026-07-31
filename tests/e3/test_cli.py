@@ -146,6 +146,7 @@ class TestDispatch:
             "project-launch",
             "ingest",
             "ingest-bundles",
+            "ingest-pending",
             "reconcile",
             "campaign",
             "catalog",

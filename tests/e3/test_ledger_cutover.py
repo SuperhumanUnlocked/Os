@@ -262,6 +262,14 @@ class TestRetirement:
 
 
 class TestReadCutover:
+    @pytest.fixture(autouse=True)
+    def _isolated_root(self, tmp_path, monkeypatch):
+        """`status` resolves the configured evidence root, and `resolve_root` creates it. Left
+        alone these tests reach the operator's live root, which makes them machine-coupled."""
+        monkeypatch.setattr(
+            cli, "resolve_root", lambda *a, **k: store.ensure_layout(tmp_path / "evidence")
+        )
+
     def test_status_reads_the_ledger_not_the_files(self, tmp_path):
         gate = lts.build_gate(tmp_path / "gate")
         db = lts.ledger_db(tmp_path)
