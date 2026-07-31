@@ -120,6 +120,26 @@ classification_manifest:
         - { column: produced,             column_class: backup-authoritative }
         - { column: terminated_at,        column_class: backup-authoritative }
 
+    - table: campaign_launch_admissions
+      table_class: durable-curated
+      columns:
+        - { column: origin_event_digest,            column_class: backup-authoritative }
+        - { column: ledger_seq,                     column_class: backup-authoritative }
+        - { column: window_handoff_record_digest,   column_class: backup-authoritative }
+        - { column: record_digest,                  column_class: backup-authoritative }
+        - { column: admission_schema_version,       column_class: backup-authoritative }
+        - { column: cell_id,                        column_class: backup-authoritative }
+        - { column: visit,                          column_class: backup-authoritative }
+        - { column: catalog_resolution_event_ref,   column_class: backup-authoritative }
+        - { column: descriptor_event_ref,           column_class: backup-authoritative }
+        - { column: observation_event_ref,          column_class: backup-authoritative }
+        - { column: requested_by_authority_ref,     column_class: backup-authoritative }
+        - { column: computed_by,                    column_class: backup-authoritative }
+        - { column: artifact_generation_admissible, column_class: backup-authoritative }
+        - { column: live_start_admissible,          column_class: backup-authoritative }
+        - { column: refusal_reasons,                column_class: backup-authoritative }
+        - { column: computed_at,                    column_class: backup-authoritative }
+
     - table: campaign_columns
       table_class: durable-curated
       columns:

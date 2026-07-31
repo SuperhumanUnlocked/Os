@@ -128,6 +128,7 @@ _DECLARATIONS = (
     ("test_target_contract.py", GATE_CONTRACT),
     ("test_target_render_metadata_contract.py", GATE_CONTRACT),
     # -- WORKFLOW: the campaign contracts still waiting for their consumer -------------
+    ("test_launch_admission_v1_contract.py", GATE_WORKFLOW),
     ("test_window_handoff_v1_contract.py", GATE_WORKFLOW),
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
     ("test_api_identity.py", GATE_LEGACY),

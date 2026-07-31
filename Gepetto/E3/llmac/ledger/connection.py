@@ -73,6 +73,7 @@ PROJECTION_TABLES = (
     "campaign_hypothesis_authorizations",
     "campaign_attempts",
     "campaign_handoffs",
+    "campaign_launch_admissions",
     "campaign_commands_accepted",
     "campaign_commands_terminated",
 )

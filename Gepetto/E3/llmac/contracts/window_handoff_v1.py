@@ -285,8 +285,8 @@ def _validate_handoff_body(block: dict) -> dict:
     _require_sorted_unique_ids(
         block["evidence_manifest_digests"], "evidence_manifest_digests", allow_empty=False
     )
-    # Shape only. Naming a catalog binding is mandatory; certifying what it points at needs a
-    # Catalog owner that does not exist yet, and inventing one here would be fiction.
+    # Shape only, and deliberately so: `ledger/catalog.py` owns resolution, and a contract
+    # that resolved bindings itself would be a second admission authority.
     _require_reference(block["catalog_binding_ref"], "catalog_binding_ref")
     _require_reference(block["device_descriptor_ref"], "device_descriptor_ref")
     _require_choice(block["visit"], VISITS, "visit")

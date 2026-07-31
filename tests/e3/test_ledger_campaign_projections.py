@@ -88,9 +88,12 @@ SEVEN = (
 
 
 class TestClassRegistration:
-    def test_all_seven_are_event_classes(self):
-        assert len(ev.CAMPAIGN_RECORD_CLASSES) == 7
+    def test_every_campaign_record_class_is_registered(self):
+        # The set grows as records arrive; what must hold is that each one is an event class
+        # and that the seven this file exercises are all in it.
         assert set(ev.CAMPAIGN_RECORD_CLASSES) <= set(ev.EVENT_CLASSES)
+        assert {cls for cls, _b, _t, _k in SEVEN} <= set(ev.CAMPAIGN_RECORD_CLASSES)
+        assert ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED in ev.CAMPAIGN_RECORD_CLASSES
 
     def test_every_one_requires_a_caller_supplied_operation_id(self):
         for cls in ev.CAMPAIGN_RECORD_CLASSES:

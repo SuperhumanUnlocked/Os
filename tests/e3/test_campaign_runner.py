@@ -214,21 +214,21 @@ class TestSubmit:
             runner.submit(db, moved, record=record)
         assert caught.value.code == cmd.COMMAND_ID_DIVERGENT
 
-    def test_a_stale_command_writes_no_domain_event(self, db):
+    def test_a_second_seal_of_one_column_is_precondition_unmet_not_stale(self, db):
+        # The preflight reads COLUMN_ABSENT and refuses early. PRECONDITION_UNMET means the
+        # work was never admissible; COMMAND_STALE would mean the ledger moved under it.
         record = prepsup.column()
         runner.submit(db, seal(draft(cmd.SEAL_COLUMN, record["column_id"])), record=record)
-        before = event_count(db)
-        # A different id sealing the same column: the unique index refuses it.
-        with pytest.raises(Exception, match=writer.COMMAND_STALE):
-            runner.submit(
-                db, seal(draft(cmd.SEAL_COLUMN, record["column_id"], command_id="cmd-2")),
-                record=prepsup.column(opened_at="2026-07-31T09:00:00Z"),
-            )
+        outcome = runner.submit(
+            db, seal(draft(cmd.SEAL_COLUMN, record["column_id"], command_id="cmd-2")),
+            record=prepsup.column(opened_at="2026-07-31T09:00:00Z"),
+        )
+        assert outcome.outcome == cmd.OUTCOME_REFUSED
+        assert outcome.refusal_reason == cmd.REFUSAL_PRECONDITION_UNMET
         with cx.read_session(db) as conn:
             assert len(list(conn.execute("SELECT * FROM campaign_columns"))) == 1
-            # The intent is recorded and left open: a resume can finish or refuse it.
-            assert len(list(conn.execute("SELECT * FROM campaign_commands_open"))) == 1
-        assert event_count(db) == before + 1
+            # Refused is closed, not open: nothing is left for a resume to finish.
+            assert list(conn.execute("SELECT * FROM campaign_commands_open")) == []
 
     def test_a_record_that_does_not_reproduce_is_refused_not_raised(self, db):
         broken = dict(prepsup.column())
@@ -253,21 +253,46 @@ class TestSubmit:
         assert again.refusal_reason == cmd.REFUSAL_RECORD_REFUSED
         assert event_count(db) == before
 
-    @pytest.mark.parametrize("command_type,record_of,table", [
-        (cmd.SEAL_COLUMN, lambda: prepsup.column(), "campaign_columns"),
-        (cmd.SEAL_CANDIDATE_DECISION, lambda: prepsup.candidate(),
-         "campaign_candidate_decisions"),
-        (cmd.SEAL_CELL, lambda: cellsup.cell(), "campaign_cells"),
-    ])
-    def test_each_seal_type_lands_its_own_projection(self, db, command_type, record_of, table):
-        record = record_of()
-        target = record.get("column_id") or record.get("cell_id")
-        outcome = runner.submit(
-            db, seal(draft(command_type, target)), record=record
+    def test_each_seal_type_lands_its_own_projection(self, db):
+        """The chain in the order the preconditions require: column, then candidate, then cell."""
+        steps = (
+            (cmd.SEAL_COLUMN, prepsup.column(), "campaign_columns", "column_id"),
+            (cmd.SEAL_CANDIDATE_DECISION, prepsup.candidate(),
+             "campaign_candidate_decisions", "candidate_decision_id"),
+            (cmd.SEAL_CELL, cellsup.cell(), "campaign_cells", "cell_id"),
         )
-        assert outcome.outcome == cmd.OUTCOME_COMPLETED
+        column_id = steps[0][1]["column_id"]
+        candidate_id = steps[1][1]["candidate_decision_id"]
+        # Each command states what it read: the column it was prepared against, and for a
+        # cell, the candidate decision that admitted it.
+        as_read = {
+            "COLUMN_SEALED": column_id,
+            "CANDIDATE_DECISION_SEALED": candidate_id,
+        }
+        for index, (command_type, record, table, key) in enumerate(steps):
+            spec = cmd.COMMAND_MATRIX[command_type]
+            body = draft(
+                command_type, record[key], command_id=f"cmd-{index}",
+                preconditions=[
+                    {"name": name, "as_read": as_read.get(name),
+                     "input_event_digest": None}
+                    for name in spec.preconditions
+                ],
+            )
+            outcome = runner.submit(db, seal(body), record=record)
+            assert outcome.outcome == cmd.OUTCOME_COMPLETED, command_type
+            with cx.read_session(db) as conn:
+                assert len(list(conn.execute(f"SELECT * FROM {table}"))) == 1, command_type
+
+    def test_a_cell_without_its_column_is_refused_before_anything_is_sealed(self, db):
+        record = cellsup.cell()
+        outcome = runner.submit(
+            db, seal(draft(cmd.SEAL_CELL, record["cell_id"])), record=record
+        )
+        assert outcome.outcome == cmd.OUTCOME_REFUSED
+        assert outcome.refusal_reason == cmd.REFUSAL_PRECONDITION_UNMET
         with cx.read_session(db) as conn:
-            assert len(list(conn.execute(f"SELECT * FROM {table}"))) == 1
+            assert list(conn.execute("SELECT * FROM campaign_cells")) == []
 
 
 class TestDerivedState:

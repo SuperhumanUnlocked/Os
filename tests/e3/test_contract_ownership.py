@@ -47,6 +47,7 @@ SNAPSHOT_DIR = LLMAC_DIR / "snapshots" / "prp"
 
 LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 
+DUE_AP6B = "AP6B_WINDOW_CONSUMER"
 DUE_S2_S3 = "S2_S3"
 # Either stage can be the first to consume a projection: W11 projects it onto a device, W8
 # observes a start through it, and whichever arrives first is the one that owed the consumer.
@@ -54,11 +55,14 @@ DUE_W8_OR_W11 = "W8_OR_W11"
 # W6B_PROJECTOR is gone rather than unused: rendered_launch_v1's consumer arrived with
 # project-launch, and a stage token nothing is due at would read as an obligation still
 # open. FIRST_RUNTIME_COLUMN_OPEN went the same way when the harvest trio closed.
-DUE_STAGES = (DUE_S2_S3, DUE_W8_OR_W11)
+DUE_STAGES = (DUE_AP6B, DUE_S2_S3, DUE_W8_OR_W11)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
 CONSUMER_PENDING = (
+    # The contract ships in AP-6a, its window-consumer in AP-6b. Declared rather than closed
+    # because the fence records what is true now, not what is planned.
+    ("launch_admission_v1", DUE_AP6B),
     ("launch_script_projection_v1", DUE_W8_OR_W11),
     ("window_handoff_v1", DUE_S2_S3),
 )

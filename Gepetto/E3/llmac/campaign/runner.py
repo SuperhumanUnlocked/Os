@@ -232,18 +232,128 @@ def _replay(conn, command: dict) -> Outcome | None:
     )
 
 
+# Each named precondition is a question the projections can answer. The matrix names them
+# per type; this maps each name to the reading that decides it, so every type is checked the
+# same way and a type cannot quietly ship without one.
+def _absent(conn, table: str, column: str, value: str) -> bool:
+    return not _rows(conn, table, f"{column} = ?", (value,))
+
+
+def _present(conn, table: str, column: str, value: str) -> bool:
+    return bool(_rows(conn, table, f"{column} = ?", (value,)))
+
+
+def _as_read_id(entry) -> str | None:
+    """A precondition states what it read; an id there is the subject of the check."""
+    value = entry.get("as_read")
+    return value if isinstance(value, str) and len(value) == 64 else None
+
+
+def _check_column_absent(conn, command, state, entry):
+    return _absent(conn, "campaign_columns", "column_id", command["target_id"])
+
+
+def _check_column_sealed(conn, command, state, entry):
+    """The column this command claims to have read, or the one its cell names."""
+    named = _as_read_id(entry) or state.column_id or command["target_id"]
+    return _present(conn, "campaign_columns", "column_id", named)
+
+
+def _check_candidate_absent(conn, command, state, entry):
+    return _absent(
+        conn, "campaign_candidate_decisions", "candidate_decision_id", command["target_id"]
+    )
+
+
+def _check_candidate_sealed(conn, command, state, entry):
+    named = _as_read_id(entry)
+    if named is None:
+        return bool(_rows(conn, "campaign_candidate_decisions"))
+    return _present(conn, "campaign_candidate_decisions", "candidate_decision_id", named)
+
+
+def _check_cell_absent(conn, command, state, entry):
+    return not state.sealed
+
+
+def _check_cell_sealed(conn, command, state, entry):
+    return state.sealed
+
+
+def _check_ordinal_open(conn, command, state, entry):
+    check_ladder(state, _proposed_ordinal(command))
+    return True
+
+
+def _check_hypothesis_sealed(conn, command, state, entry):
+    return _present(conn, "campaign_hypotheses", "hypothesis_id", command["target_id"])
+
+
+def _check_ordinal_unauthorized(conn, command, state, entry):
+    return _absent(
+        conn, "campaign_hypothesis_authorizations", "hypothesis_id", command["target_id"]
+    )
+
+
+def _check_hypothesis_authorized(conn, command, state, entry):
+    return _present(
+        conn, "campaign_hypothesis_authorizations", "hypothesis_id", command["target_id"]
+    )
+
+
+def _check_run_unrecorded(conn, command, state, entry):
+    return True  # the (cell_id, run_event_id) index decides it inside the transaction
+
+
+# Every name any matrix row uses must appear here; the estate asserts that.
+PRECONDITION_CHECKS = {
+    "COLUMN_ABSENT": _check_column_absent,
+    "COLUMN_SEALED": _check_column_sealed,
+    "CANDIDATE_DECISION_ABSENT": _check_candidate_absent,
+    "CANDIDATE_DECISION_SEALED": _check_candidate_sealed,
+    "CELL_ABSENT": _check_cell_absent,
+    "CELL_SEALED": _check_cell_sealed,
+    "ORDINAL_OPEN": _check_ordinal_open,
+    "HYPOTHESIS_SEALED": _check_hypothesis_sealed,
+    "ORDINAL_UNAUTHORIZED": _check_ordinal_unauthorized,
+    "HYPOTHESIS_AUTHORIZED": _check_hypothesis_authorized,
+    "RUN_UNRECORDED": _check_run_unrecorded,
+}
+
+
 def preflight(conn, command: dict, state: CellState | None = None) -> None:
-    """The precondition check that happens before anything is appended."""
-    if command["command_type"] == cmd.PROPOSE_HYPOTHESIS:
-        if state is None:
-            state = derive_cell_state(conn, command["target_id"])
-        if not state.sealed:
+    """Evaluate every named precondition of this command's type, uniformly.
+
+    A precondition that reads false here is `PRECONDITION_UNMET` -- the work was never
+    admissible. That is a different fact from `COMMAND_STALE`, which means the ledger moved
+    between this check and the append; the transactional revalidation inside the group stays
+    the guarantee, and this is only the early, well-named refusal.
+    """
+    spec = cmd.COMMAND_MATRIX[command["command_type"]]
+    if state is None:
+        state = derive_cell_state(conn, _cell_of(command))
+    stated = {e["name"]: e for e in command["preconditions"]}
+    for name in spec.preconditions:
+        check = PRECONDITION_CHECKS.get(name)
+        if check is None:
             raise RunnerError(
-                f"cell {command['target_id'][:12]} is not sealed",
+                f"{command['command_type']} names precondition {name!r}, which nothing "
+                f"evaluates; a precondition without a reading is not a check",
                 cmd.REFUSAL_PRECONDITION_UNMET,
             )
-        ordinal = _proposed_ordinal(command)
-        check_ladder(state, ordinal)
+        if not check(conn, command, state, stated[name]):
+            raise RunnerError(
+                f"{command['command_type']} requires {name}, which does not hold for "
+                f"{command['target_kind'].lower()} {command['target_id'][:12]}",
+                cmd.REFUSAL_PRECONDITION_UNMET,
+            )
+
+
+def _cell_of(command: dict) -> str:
+    """The cell whose state answers this command's preconditions."""
+    if command["target_kind"] == "CELL":
+        return command["target_id"]
+    return command.get("cell_id") or command["target_id"]
 
 
 def _proposed_ordinal(command: dict) -> int:
@@ -287,9 +397,8 @@ def submit(
 
     if accepted_row is None:
         try:
-            preflight_conn_state = state
             with conn_mod.read_session(db_path) as conn:
-                preflight(conn, command, preflight_conn_state)
+                preflight(conn, command, state)
         except RunnerError as exc:
             return _refuse(db_path, command, exc, recorded_at)
         accepted = writer.append_event(

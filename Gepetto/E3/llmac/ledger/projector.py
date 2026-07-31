@@ -52,7 +52,7 @@ from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.validity import RUN_VALIDITY
 
-PROJECTION_SCHEMA_VERSION = 3
+PROJECTION_SCHEMA_VERSION = 4
 META_KEY_PROJECTION_VERSION = "projection_schema_version"
 
 PROJECTION_TABLES = conn_mod.PROJECTION_TABLES
@@ -493,6 +493,14 @@ _CAMPAIGN_SPEC: dict[str, tuple[str, str, tuple[str, ...]]] = {
         ("attempt_event_id", "record_digest", "attempt_event_schema_version", "cell_id",
          "run_event_id", "hypothesis_id", "profile_record_id", "startup_profile_hash",
          "ordinal", "disposition", "failure_class", "occurred_at"),
+    ),
+    ev.CLASS_LAUNCH_ADMISSION_SEALED: (
+        "launch_admission_v1", "campaign_launch_admissions",
+        ("window_handoff_record_digest", "record_digest", "admission_schema_version",
+         "cell_id", "visit", "catalog_resolution_event_ref", "descriptor_event_ref",
+         "observation_event_ref", "requested_by_authority_ref", "computed_by",
+         "artifact_generation_admissible", "live_start_admissible", "refusal_reasons",
+         "computed_at"),
     ),
     ev.CLASS_WINDOW_HANDOFF_SEALED: (
         "window_handoff_v1", "campaign_handoffs",
