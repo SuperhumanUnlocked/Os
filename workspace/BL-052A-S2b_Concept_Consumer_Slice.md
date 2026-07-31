@@ -395,3 +395,40 @@ terminal summary with complete commit commands. Commits operator-only, single li
 fences most at risk during implementation: no live start (W8) · enforcement stays DUE_W8
 (computation only) · harvest trio stays CONSUMER_PENDING · `launch_script_projection_v1`
 untouched. AP order is 1→2→3 in any order (independent), then 4→5→6→7 strictly.
+
+
+---
+
+## §10 Slice Close Review — 2026-07-31 (CLOSED)
+
+**G4 CLOSED** with the §3.5 wording: admission COMPUTATION and fail-closed handover are
+proven; start ENFORCEMENT stays `DUE_W8`. Acceptance evidence: live ledger 310→318 CLEAN —
+honest `BLOCKED_EVIDENCE` column · operator-authorized candidate (`operator:mirko`, one
+command) · well-formed SEAL_CELL **REFUSED** with zero domain events (two independent gates)
+· `ingest-pending` NOTHING_PENDING · closing export, unexported 0. I13: CONSUMER_PENDING =
+exactly `launch_script_projection_v1` (`DUE_W8_OR_W11`); CLOSED_BY_CONSUMER = 11 asserted
+pairs.
+
+**Close baselines (first FIVE-gate era; per-gate NOT comparable to the six-gate era):**
+five gates grouped (elevated) **7,950 + 23** · full suite executor **11,525 + 27** ·
+elevated T3 **11,528 + 24** (+3/−3 privilege delta, historical pattern) · 77 mapped files /
+5 gates · migrations through 008 · ledger 318 events, watermark CLEAN.
+
+**Executed:** AP-1 · AP-2 · AP-3(+ruling: WAL writable=repair/RO=refuse) · AP-4(+Option A
+authority) · AP-5a/5b(+harvest transitive closure) · AP-6a/6b/6c(+artifact kinds, gate
+retirement A) · AP-7(hardenings, chaos, ingest-pending, G4 acceptance). All rulings live as
+dated markers in §3/§5.
+
+**Open threads carried (owners named):** start enforcement + `launch_script_projection_v1`
++ harvest formalization + budget authoring + revocation + BL-106 +
+`_check_run_unrecorded` note → **W8** · W2 runtime-version re-research (Gemini/Perplexity
+brief) → **next chat, first task** · class-registry-vs-CHECK revisit → first new event
+class after S2b · harvest automation → own BL at pull · F-1/F-2 → backlog · BL-118/119 →
+hard-after BL-052 merge · loud WAL repair → "aktuell nein" (Epoptis-era candidate).
+
+**Lessons:** consumer APs were cut too big — three forced splits, all at clean seams; size
+to 1–2 CC responses. R2-Q4's majority "sourceable" verdict was wrong; the mandatory
+source matrix caught it before code. Real-run duty found 5+ defects unit tests could not
+see (terminal-anchor, traceback-escape-to-published, live-root test leak, nested-null
+canonicalization, uniqueness-race). The unplanned DIVERGENT halt is the trichotomy's best
+validation.
