@@ -339,6 +339,7 @@ class GateAxes:
     identity_migration_events: int = 0
     registration_events: int = 0
     deferred: int = 0
+    in_flight: int = 0
 
 
 @dataclass
@@ -347,6 +348,7 @@ class GateReconcileReport:
     axes: GateAxes = field(default_factory=GateAxes)
     census: list = field(default_factory=list)
     deferred: list = field(default_factory=list)
+    in_flight: list = field(default_factory=list)
     gaps: list[Gap] = field(default_factory=list)
 
     @property
@@ -369,9 +371,14 @@ def reconcile_gate(db_path: str | Path, root: str | Path) -> GateReconcileReport
         raise bnd.BundleIngestError(f"gate root is not a directory: {root}")
 
     plan = bnd.plan_gate(root)
-    report = GateReconcileReport(root=root, census=plan.census, deferred=plan.deferred)
+    report = GateReconcileReport(
+        root=root, census=plan.census, deferred=plan.deferred,
+        in_flight=plan.in_flight,
+    )
     registered = _registered_artifacts(db_path)
 
+    # In-flight is neither unaccounted nor a gap: the files are known, and not yet due.
+    report.axes.in_flight = len(plan.in_flight)
     report.axes.files = len(plan.census)
     report.axes.bundles = len(plan.bundles)
     report.axes.overlay_records = plan.overlay_record_count
@@ -424,6 +431,8 @@ def reconcile_gate(db_path: str | Path, root: str | Path) -> GateReconcileReport
 
 def render_gate(report: GateReconcileReport) -> list[str]:
     """Five axes, never one total."""
+    from Gepetto.E3.llmac.ledger import bundles as bnd
+
     a = report.axes
     lines = [f"gate root      {report.root}"]
     lines.append(f"files          {a.files_registered}/{a.files} registered (census below)")
@@ -435,6 +444,12 @@ def render_gate(report: GateReconcileReport) -> list[str]:
     )
     lines.append(f"registration events {a.registration_events}")
     lines.append(f"bundles        {a.bundles_ingested}/{a.bundles} ingested")
+    lines.append(f"in-flight      {a.in_flight} working, not yet ingestable")
+    for item in report.in_flight:
+        lines.append(
+            f"   {item.run_state:24s} {item.run_event_id[:24]}  "
+            f"({item.subject_id[:16]}, age {bnd.format_age(item.since)})"
+        )
     lines.append(f"deferred       {a.deferred} entries not applied")
     for item in report.deferred:
         lines.append(f"   {item.reason:24s} {item.target_ref[:24]}  ({item.detail})")

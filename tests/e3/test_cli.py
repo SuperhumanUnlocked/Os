@@ -383,3 +383,72 @@ class TestEvidenceRootResolution:
         message = str(ei.value)
         assert "GEPETTO_LLMAC_EVIDENCE_ROOT" in message
         assert "paths.llmac_evidence_root" in message
+
+
+class TestInFlightStatus:
+    """`status` gains one file-read leg; everything else it prints stays ledger-backed."""
+
+    def ledger_and_root(self, tmp_path):
+        from Gepetto.E3.llmac.ledger import bundles as bnd
+
+        from . import ledger_test_support as lts
+
+        gate = lts.build_gate(tmp_path / "gate")
+        db = lts.ledger_db(tmp_path)
+        bnd.ingest_bundles(db, gate["root"])
+        return db, gate, lts
+
+    def invoke(self, db, root, monkeypatch):
+        out = io.StringIO()
+        monkeypatch.setattr(cli, "resolve_root", lambda *a, **k: root)
+        code = cli.main(["status", "--db", str(db)], stdout=out)
+        return code, out.getvalue()
+
+    def block(self, text):
+        return text.split("IN-FLIGHT (files, not ledger)")[1]
+
+    def test_an_all_finalized_root_prints_none(self, tmp_path, monkeypatch):
+        db, gate, _ = self.ledger_and_root(tmp_path)
+        code, text = self.invoke(db, gate["root"], monkeypatch)
+        assert code == cli.EXIT_OK
+        assert "IN-FLIGHT (files, not ledger)" in text
+        assert self.block(text).strip().splitlines()[0] == "none"
+
+    def test_a_working_bundle_is_listed_with_its_state_and_subject(self, tmp_path, monkeypatch):
+        db, gate, lts = self.ledger_and_root(tmp_path)
+        working = lts.add_working_bundle(gate["root"], run_state="RUNNING")
+        code, text = self.invoke(db, gate["root"], monkeypatch)
+        assert code == cli.EXIT_OK
+        block = self.block(text)
+        assert working["run_event_id"] in block
+        assert "RUNNING" in block
+        assert lts.GATE_SUBJECT[:16] in block
+
+    def test_the_block_is_labeled_as_files_not_ledger(self, tmp_path, monkeypatch):
+        db, gate, lts = self.ledger_and_root(tmp_path)
+        lts.add_working_bundle(gate["root"])
+        _, text = self.invoke(db, gate["root"], monkeypatch)
+        # The label is the whole point: a reader must not mistake it for a ledger row.
+        assert "IN-FLIGHT (files, not ledger)" in text
+        assert text.index("RUN_EVENT_ID") < text.index("IN-FLIGHT (files, not ledger)")
+
+    def test_the_ledger_rows_are_unchanged_by_an_in_flight_bundle(self, tmp_path, monkeypatch):
+        db, gate, lts = self.ledger_and_root(tmp_path)
+        _, before = self.invoke(db, gate["root"], monkeypatch)
+        lts.add_working_bundle(gate["root"])
+        _, after = self.invoke(db, gate["root"], monkeypatch)
+        head = lambda text: text.split("IN-FLIGHT (files, not ledger)")[0]
+        assert head(after) == head(before)
+
+    def test_an_empty_ledger_still_reports_in_flight(self, tmp_path, monkeypatch):
+        from . import ledger_test_support as lts
+
+        from Gepetto.E3.llmac.evidence import ensure_layout
+
+        root = ensure_layout(tmp_path / "evidence")
+        db = lts.ledger_db(tmp_path)
+        working = lts.add_working_bundle(root)
+        code, text = self.invoke(db, root, monkeypatch)
+        assert code == cli.EXIT_OK
+        assert "no runs found" in text
+        assert working["run_event_id"] in self.block(text)

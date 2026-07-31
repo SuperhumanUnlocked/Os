@@ -565,3 +565,103 @@ class TestCommittedFixture:
     def test_the_fixture_is_canonical_json(self):
         captured = json.loads(FIXTURE.read_text(encoding="utf-8"))
         assert bnd.canonical(captured) == bnd.canonical(json.loads(bnd.canonical(captured)))
+
+
+class TestInFlight:
+    """A working bundle is visible and inert: reported, never ingested (§3.4, D-S2b-2)."""
+
+    def test_a_working_bundle_produces_no_run_event(self, gate):
+        before = len(bnd.plan_gate(gate["root"]).run_events)
+        lts.add_working_bundle(gate["root"])
+        plan = bnd.plan_gate(gate["root"])
+        assert len(plan.run_events) == before
+        assert len(plan.in_flight) == 1
+
+    def test_a_working_bundle_is_absent_from_the_ingestable_bundles(self, gate):
+        working = lts.add_working_bundle(gate["root"])
+        plan = bnd.plan_gate(gate["root"])
+        assert working["run_event_id"] not in {b.run_event_id for b in plan.bundles}
+        assert {b.state_dir for b in plan.bundles} <= set(bnd.BUNDLE_STATE_DIRS)
+
+    def test_working_files_are_excluded_from_census_and_registrations(self, gate):
+        before = {entry.ref for entry in bnd.plan_gate(gate["root"]).census}
+        lts.add_working_bundle(gate["root"])
+        plan = bnd.plan_gate(gate["root"])
+        assert {entry.ref for entry in plan.census} == before
+        assert not any(
+            ref.startswith("working/")
+            for event in plan.registration_events
+            for ref in [a["artifact_ref"] for a in event.payload["source_artifacts"]]
+        )
+
+    def test_the_entry_carries_what_an_operator_needs(self, gate):
+        working = lts.add_working_bundle(gate["root"], run_state="RUNNING")
+        entry = bnd.plan_gate(gate["root"]).in_flight[0]
+        assert entry.run_event_id == working["run_event_id"]
+        assert entry.run_state == "RUNNING"
+        assert entry.subject_id == lts.GATE_SUBJECT
+        assert entry.classification == "WORKING"
+        assert entry.since == "2026-07-22T14:00:00+00:00"
+
+    def test_in_flight_bundles_matches_the_plan(self, gate):
+        lts.add_working_bundle(gate["root"])
+        assert bnd.in_flight_bundles(gate["root"]) == bnd.plan_gate(gate["root"]).in_flight
+
+    def test_finalizing_makes_it_ingestable_on_the_next_plan(self, gate):
+        working = lts.add_working_bundle(gate["root"])
+        store.write_hash_index(working["path"])
+        store.finalize_bundle(gate["root"], working["path"])
+        plan = bnd.plan_gate(gate["root"])
+        assert plan.in_flight == []
+        assert working["run_event_id"] in {b.run_event_id for b in plan.bundles}
+        assert working["run_event_id"] in {
+            e.payload["run_event_id"] for e in plan.run_events
+        }
+
+    def test_an_all_finalized_root_plans_exactly_as_before(self, gate):
+        plan = bnd.plan_gate(gate["root"])
+        assert plan.in_flight == []
+        assert len(plan.bundles) == 3
+        assert len(plan.run_events) == 3
+
+    def test_age_is_unknown_without_a_usable_timestamp(self):
+        assert bnd.format_age(None) == "unknown"
+        assert bnd.format_age("") == "unknown"
+        assert bnd.format_age("not-a-timestamp") == "unknown"
+
+
+class TestInFlightReconciliation:
+    """In-flight is its own axis: not unaccounted, not deferred, not a gap."""
+
+    def test_a_working_bundle_keeps_the_gate_clean(self, ingested):
+        db, gate = ingested
+        lts.add_working_bundle(gate["root"])
+        report = rec.reconcile_gate(db, gate["root"])
+        assert report.gaps == []
+        assert report.unaccounted == 0
+        assert report.clean
+
+    def test_it_is_counted_on_its_own_axis(self, ingested):
+        db, gate = ingested
+        before = rec.reconcile_gate(db, gate["root"]).axes
+        assert before.in_flight == 0
+        lts.add_working_bundle(gate["root"])
+        axes = rec.reconcile_gate(db, gate["root"]).axes
+        assert axes.in_flight == 1
+        assert axes.files == before.files
+        assert axes.bundles == before.bundles
+        assert axes.deferred == before.deferred
+
+    def test_the_render_lists_it_and_still_reports_zero_unaccounted(self, ingested):
+        db, gate = ingested
+        working = lts.add_working_bundle(gate["root"])
+        text = "\n".join(rec.render_gate(rec.reconcile_gate(db, gate["root"])))
+        assert "in-flight      1 working, not yet ingestable" in text
+        assert working["run_event_id"][:24] in text
+        assert "RUNNING" in text
+        assert "ZERO UNACCOUNTED GATE FILES" in text
+
+    def test_zero_in_flight_still_prints_the_line(self, ingested):
+        db, gate = ingested
+        text = "\n".join(rec.render_gate(rec.reconcile_gate(db, gate["root"])))
+        assert "in-flight      0 working, not yet ingestable" in text

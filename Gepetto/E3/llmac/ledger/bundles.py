@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 from Gepetto.E3.llmac import evidence as store
@@ -165,6 +166,51 @@ def scan_bundles(root: Path) -> list[BundleFacts]:
             )
         )
     return sorted(facts, key=lambda b: b.ref)
+
+
+def _in_flight_entry(bundle: BundleFacts) -> InFlightEntry:
+    stamps = bundle.manifest.get("timestamps") or {}
+    since = next(
+        (stamps[k] for k in ("started_at", "queued_at")
+         if isinstance(stamps.get(k), str) and stamps[k]),
+        None,
+    )
+    return InFlightEntry(
+        ref=bundle.ref,
+        subject_id=bundle.subject_id,
+        run_event_id=bundle.run_event_id,
+        run_state=str(bundle.manifest.get("run_state") or "UNKNOWN"),
+        classification=bundle.classification,
+        since=since,
+    )
+
+
+def in_flight_bundles(root: Path) -> list[InFlightEntry]:
+    """Bundles still being written: on disk, deliberately outside every ingest action."""
+    return [
+        _in_flight_entry(b) for b in scan_bundles(root)
+        if b.state_dir not in BUNDLE_STATE_DIRS
+    ]
+
+
+def format_age(since: str | None) -> str:
+    """Wall-clock age of an in-flight bundle, rendered for an operator reading a list."""
+    if not since:
+        return "unknown"
+    try:
+        started = datetime.fromisoformat(str(since).replace("Z", "+00:00"))
+    except ValueError:
+        return "unknown"
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    seconds = int((datetime.now(timezone.utc) - started).total_seconds())
+    if seconds < 0:
+        return "unknown"
+    if seconds < 60:
+        return f"{seconds}s"
+    if seconds < 3600:
+        return f"{seconds // 60}m"
+    return f"{seconds // 3600}h{(seconds % 3600) // 60:02d}m"
 
 
 def read_overlay_records(root: Path) -> tuple[list[dict], list[dict]]:
@@ -416,6 +462,16 @@ class DeferredEntry:
     detail: str
 
 
+@dataclass(frozen=True)
+class InFlightEntry:
+    ref: str
+    subject_id: str
+    run_event_id: str
+    run_state: str
+    classification: str
+    since: str | None
+
+
 @dataclass
 class GatePlan:
     root: Path
@@ -425,6 +481,7 @@ class GatePlan:
     census: list[CensusEntry] = field(default_factory=list)
     deferred: list[DeferredEntry] = field(default_factory=list)
     bundles: list[BundleFacts] = field(default_factory=list)
+    in_flight: list[InFlightEntry] = field(default_factory=list)
     overlay_record_count: int = 0
 
     @property
@@ -489,7 +546,13 @@ def plan_gate(root: Path) -> GatePlan:
         raise BundleIngestError(f"gate root is not a directory: {root}")
 
     plan = GatePlan(root=root)
-    plan.bundles = scan_bundles(root)
+    # A working bundle is still being written; ingesting it would record a run whose
+    # finalized re-ingest yields a different event_digest, so it stays out of every action.
+    scanned = scan_bundles(root)
+    plan.bundles = [b for b in scanned if b.state_dir in BUNDLE_STATE_DIRS]
+    plan.in_flight = [
+        _in_flight_entry(b) for b in scanned if b.state_dir not in BUNDLE_STATE_DIRS
+    ]
     by_run = {b.run_event_id: b for b in plan.bundles}
 
     digest_of_run: dict[str, str] = {}
@@ -538,9 +601,12 @@ def plan_gate(root: Path) -> GatePlan:
 
     # --- census: every file, one line, whatever it is ------------------------------
     bundle_refs = [b.ref for b in plan.bundles]
+    in_flight_prefixes = tuple(f"{entry.ref}/" for entry in plan.in_flight)
     grouped: dict[str, list[CensusEntry]] = {}
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
         ref = gate_ref(path, root)
+        if ref.startswith(in_flight_prefixes):
+            continue
         entry = CensusEntry(
             ref=ref,
             file_type=_file_type(ref),

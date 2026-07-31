@@ -458,6 +458,20 @@ def gate_manifest(run_event_id, *, run_state="COMPLETED", run_validity="VALID",
     return manifest
 
 
+def add_working_bundle(root, *, run_state="RUNNING", run_event_id=None):
+    """A bundle mid-write: manifest and raw artifact present, hash index deliberately absent."""
+    from Gepetto.E3.llmac import evidence as store
+
+    run_event_id = run_event_id or new_run_id()
+    bundle = store.create_working_bundle(
+        Path(root), GATE_SUBJECT, GATE_CAMPAIGN, run_event_id,
+        gate_manifest(run_event_id, run_state=run_state, run_validity="",
+                      metrics=False, device=False),
+    )
+    store.write_raw_artifact(bundle, "runtime-init.log", b"log\n")
+    return {"run_event_id": run_event_id, "path": bundle}
+
+
 def build_gate(root, *, with_reclassification=True, with_migration=True):
     """A synthetic evidence root shaped like the real one. Returns what a test perturbs."""
     from Gepetto.E3.llmac import evidence as store

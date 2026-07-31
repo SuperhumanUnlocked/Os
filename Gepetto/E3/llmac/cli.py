@@ -1412,6 +1412,7 @@ def _status(args, driver_factory, root, out) -> int:
         rows = ledger_views.effective_runs(conn)
         if not rows:
             print("no runs found", file=out)
+            _render_in_flight(root, out)
             return _result(out, "EMPTY", "-")
         verdicts, identities = {}, {}
         for row in rows:
@@ -1434,7 +1435,32 @@ def _status(args, driver_factory, root, out) -> int:
         if annotate:
             line = f"{line}  {_identity_annotation(identities.get(subject))}"
         print(line, file=out)
+    _render_in_flight(root, out)
     return _result(out, "LISTED", "-")
+
+
+def _render_in_flight(root, out) -> None:
+    """The one thing the ledger cannot answer: runs still being written.
+
+    Source-labeled because it is a file reading standing next to ledger-backed rows.
+    """
+    print("", file=out)
+    print("IN-FLIGHT (files, not ledger)", file=out)
+    try:
+        entries = ledger_bundles.in_flight_bundles(root)
+    except (OSError, ValueError, ledger_bundles.BundleIngestError) as exc:
+        print(f"unreadable: {exc}", file=out)
+        return
+    if not entries:
+        print("none", file=out)
+        return
+    print(f"{'RUN_EVENT_ID':<38} {'RUN_STATE':<10} {'SUBJECT':<18} AGE", file=out)
+    for entry in entries:
+        print(
+            f"{entry.run_event_id:<38} {entry.run_state:<10} "
+            f"{entry.subject_id[:16]:<18} {ledger_bundles.format_age(entry.since)}",
+            file=out,
+        )
 
 
 def _identity_annotation(entry) -> str:
