@@ -297,8 +297,8 @@ Revisit trigger: second concurrent writer with measured need (not before W11).
 | AP-6 | **Leg-0: sixteen-kind source matrix (hard STOP).** `LaunchAdmissionV1` + `LAUNCH_ADMISSION_SEALED` + identity/authority/projection/backup rows + window consumer saga 1–8 + orphan trichotomy basis + stale-comment fix — contract and consumer atomic | AP-2,3,5 |
 | AP-7 | G4 E2E: crash/resume/stale/divergent demos + chaos tests + ingest-on-finalize wiring + acceptance run on real data. No first-time safety semantics | AP-6 |
 
-Per AP: Leg-0 probe + STOP, real-run duty, estate-only while iterating, six gates + full
-suite once at AP end (master.md §6 xdist commands). G4 closes at slice close review.
+Per AP: Leg-0 probe + STOP, real-run duty, estate-only while iterating, full suite once at
+AP end (operator ruling 2026-07-31 — see §8). G4 closes at slice close review.
 
 ## §6 Non-goals (fences)
 
@@ -333,9 +333,13 @@ revisit only if AP-7 demos show a gap).
 
 ## §8 Testing
 
-Estate-only while iterating; six gates + full suite ONCE at each AP end via master.md §6
-xdist commands; count mismatch = finding → serial fallback + report; elevated-T3 trailing
-expectation tracked for the operator. New contracts (`CampaignCommandV1`,
+**[RULING 2026-07-31, operator]** AP-end verification = the full suite ONCE under xdist
+(it already collects `tests\e3`); during iteration: affected estate + mapped gates only.
+The grouped six-gate run with per-gate counts moves to SLICE CLOSE (baseline capture),
+alongside elevated T3. Supersedes the S2a-era dual run (six gates + full suite per AP),
+which duplicated ~7.7k e3 executions per AP for marginal attribution value. AP-1 ran under
+the old rule (historical). Count mismatch under `-n auto` stays a finding → serial fallback
++ report; elevated-T3 trailing expectation tracked for the operator. New contracts (`CampaignCommandV1`,
 `LaunchAdmissionV1`) get per-contract test files following the existing pattern (incl.
 test-support builders). AP-1 adds the machine-derived manifest-validation test. Real-run
 duty per AP: every AP executes its production path against real data (live ledger, real
