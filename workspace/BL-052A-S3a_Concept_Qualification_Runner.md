@@ -1,0 +1,271 @@
+# BL-052A-S3-A — Concept: Qualification Runner
+
+**Version:** v1.0 FINAL — operator-approved 2026-07-31 after 2 Triangle rounds (ChatGPT · Gemini · DeepSeek) · **Branch:** `feature/bl-052-campaign`
+**Status:** APPROVED. Corrections during implementation fold in place with dated markers.
+**Predecessor:** S2b CLOSED (`bl-052a-s2b-done`); G4 closed for computation, start ENFORCEMENT stays `DUE_W8`.
+**Normative frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.5 — I3, I4, I12/§3b.5, I13/§3b.6, §3b.1 · `workspace/BL-052A_Integration_Requirements.md` §5 · frozen measurement contract `assessment-contract@v1` = `Gepetto/E3/llmac/MEASUREMENT_LOGIC.md`.
+**IST source:** read-only probe, Windows-CC, 2026-07-31.
+
+---
+
+## §1 What this stage is
+
+S3-A **authors and authorizes the qualification suite, then builds the runner that executes it.** Both halves are load-bearing: a runner without an authorized suite has nothing it may run.
+
+### §1.1 The three campaign questions (operator ruling 2026-07-31)
+
+The assessment center establishes qualitative suitability. Concretely:
+
+1. **Is the estimated hardware fit real, and how much headroom is there?** Specifically: what is the maximum usable KV-cache headroom for this model on this device?
+2. **Does the model start cleanly, and do the tests run through** — tool calling above all?
+3. **What is the quality?**
+
+Best case: everything works in one pass. Worst case: the model does not start. Between those lies a wide field of gradations — parser failures from wrong launch parameters, from genuine defects, or from missing support in that runtime version. **Distinguishing these three causes is a primary job of this stage**, not a side effect (§3.4).
+
+### §1.2 How that maps to the frozen layer model
+
+| Operator question | Layer | Note |
+|---|---|---|
+| 2 — starts cleanly | **L0** feasibility | load, identity, readiness, active parser/backend, clean shutdown+restart |
+| 2 — tests run through | **complete L1** contract admission | tool selection and arguments, no-tool-when-none, nonexistent-tool refusal, tool-error handling, reasoning/content separation |
+| 3 — quality | **compact common L2** | identical Core Pack for every subject; this is the comparability spine |
+| 1 — hardware fit | **warm/steady L4** | startup, TTFT, ITL, throughput, peak + steady memory, UMA watch |
+| 1 — KV-cache headroom | **Calibration partition** | §3.10 — a search, not a measurement; per I3 it never shares task instances with Evaluation |
+
+This set is exactly the framework's **Visit A**. The operator ruling and the framework agree.
+
+## §2 IST (2026-07-31, read-only probe)
+
+**Anchors:** branch clean · five gates in `tests/e3/gates.py` · two demo-scoped catalog specs.
+
+**The 21-step traversal.** Steps 1, 3–8 and 15–17 exist. The break is the middle and the tail:
+
+| # | Step | State |
+|---|---|---|
+| 2 | Author + freeze the entry's result schema | **GAP.** `catalog.ENTRY_KIND_RESULT_SCHEMA` declared at `catalog.py:60`, zero producers, zero consumers |
+| 9 | Start the runtime from published artifacts | **GAP.** `project-launch` renders a start script + `SCRIPT_READY`; nothing executes it |
+| 10 | Plan the run — QUALIFICATION manifest with its layer | **GAP.** `manifest.create_manifest` accepts it; no caller passes it. `adapters/manual_prp_lifecycle.py` is the only lifecycle adapter and hardcodes `RUN_KIND_PRP` (`:28`, `:74`) |
+| 11 | Bind run-spec to catalog + task + evaluator, versions AND digests | **GAP.** `create_manifest` takes a bare `run_spec_id`, no catalog reference; no pre-start check |
+| 12 | Execute the catalog-bound task | **GAP.** `driver.LlmacDriver.execute` runs two hardcoded `probe_specs.PROBE_SPECS` plans |
+| 13 | Select and run the authorized evaluator | **GAP.** `PROBE_SPECS[version]["scorer"] != "fc" → return {}`. One evaluator, hardwired |
+| 16 | Ingest as `RUN_RECORDED` | **EXISTS, lossy.** `ledger/bundles._run_block` drops `layer`, `qualification_layer`, `qualification_id`, `judged_results`, `task_reference` |
+| 18–21 | Qualification identity, status, evidence-complete, sealed record | **GAP.** `qualification_plan_version`, `qualification_status`, `qualification_evidence_complete` — zero hits in the tree |
+
+**Catalog.** Admission path complete and working (author → `SPECIFICATION_AUTHORIZED` → views → binding resolution, four closed refusals). **`qualification_content` is read by nothing.**
+
+**Frozen contract.** Fixes A1–A7, B1–B3, C1–C5, D (L0–L5 + D-L1…D-L5), E1–E6, F1–F9, G1–G4, H1–H3, J1–J4. Zero occurrences of "visit" — it partitions by LAYER only. **This is an ownership boundary, not an omission:** the contract governs measurement semantics; the visit split is program sequencing and lives in the framework (§3.8).
+
+**Evaluators.** `d21.py` emits an ad-hoc dict, no contract module. Seventeen other evaluation surfaces. One task evaluator, selected by a hardcoded scorer string.
+
+**Tests.** CORE 21 · RUNTIME 8 · CONTRACT 35 · LEGACY 12 · STAGE_CLOSE 2. Undeclared test files are a hard error at STAGE_CLOSE.
+
+**Two mis-classified records.** `019f8a17` and `019f84f4` both ended in HTTP 404 from a served-name mismatch — our configuration, not the candidate — and both stand as `run_validity=VALID`. One carried a wrong mechanism conclusion in the W2 matrix for ten days.
+
+## §3 Design
+
+### §3.1 The freeze surface
+
+Frozen: **task identity** (task_id@version, partition, origin class) · **evaluation rules** per task · **result shape** · the **L1 gate-rule matrix** (D-L1 delegates it here: "full matrix authored in BL-052A under this rule") · the **suite/plan specification** binding all of it. Mobile: budgets within contract bounds, ordering, per-cell parameters, image deviations.
+
+Rationale: freezing the measuring instrument is what makes cell 1 and cell 20 comparable. Freezing beyond that is pre-design without evidence — no qualification cell has ever run.
+
+### §3.2 The change path
+
+ML A5: `qualification_id = subject_id + qualification_plan_version + assessment_contract_version`. A suite change raises the **plan version**; prior evidence stays valid under its own version rather than being invalidated. **The plan version does not exist in the codebase** — building it is what makes the frame honest rather than decorative. Precedent: the evidence store enforces "never overwrite" and never built the correction path, which is why two provably wrong records are stuck today.
+
+### §3.3 Three budgets, never one word
+
+| Budget | Unit | Rule |
+|---|---|---|
+| **Visit / startup** | one authorized model startup | One per cell per visit. Every task authorized for that visit executes before shutdown (I12). A test-mandated restart stays inside the same visit |
+| **Measurement trial** | `run_spec` / `run_event` per task | Governed by the frozen contract. **No additional startup while the visit is live** — trials are cheap, startups are not |
+| **Hypothesis** | one falsifiable configuration hypothesis | Max three per cell (I12). Each records observed failure, failure class, hypothesis, one load-bearing change, expected counter-observation, remaining budget |
+
+The expensive axis is the startup, not the trial. Three L4 measurements inside one warm visit cost seconds; repeated *visits* are what I12 forbids.
+
+**Criticality is never a cost lever — binding rule.** Complete L1 contains cases the gate-rule matrix will classify, and the contract sets critical contract cases at ≥3 valid runs, L4 at 3 measured runs. Those land inside Visit A. The tempting move is to write the matrix so that few cases come out critical, and thereby buy a smaller budget. **That is forbidden.** Criticality follows from contract relevance, severity and failure consequence. If the desired trial count decides what counts as critical, the measurement no longer measures the system; it measures our willingness to pay, and reports the answer as a property of the model.
+
+Order is fixed: **author the D-L1 matrix cost-blind → compute the resulting trial budget → only then judge it.** If the result is unacceptable, the only legitimate route is an explicit move to `assessment-contract@v2` (ML J2: "Contract change ⇒ v2; results never mixed"). Not a v1.2 agenda item, not a classification choice.
+
+*Stated this heavily because two of three independent reviewers recommended the forbidden shortcut unprompted. When the wrong path is the obvious one, a footnote will not hold.*
+
+**Two aborts, never one name:**
+
+- **Abort on weakness** — about the candidate, rule-driven (I12: an unequivocal unsupported/runtime defect may close the cell early). Eligible input to W10.
+- **Abort on saturation** — about *us*: enough suitable candidates are already qualified. **Not** a qualification status and **not** a run abort, because the affected runs never started. Modelled as a campaign command — `CLOSE_COLUMN_EARLY` / `SKIP_REMAINING_CELLS`, reason `PORTFOLIO_SATURATION`, `authority_ref`, structured references to the already-sufficient subjects, rationale. **Affected cells stay `UNASSESSED` and receive no qualification.** W10 reads the campaign decision, never a status value.
+
+### §3.4 Failure attribution — the gradation ladder
+
+Between "works" and "does not start" lies a field of parser failures: from wrong launch parameters, from genuine defects, from missing runtime support. Telling these apart is a primary output.
+
+The framework carries the split (§3b.5, retry accounting): **harness, wrapper, capture, attach, descriptor, identity, `MANIFEST_MISMATCH` and `PROFILE_MISMATCH` defects consume no hypothesis budget and block the cell until corrected.** Only model/runtime configuration hypotheses consume budget.
+
+| Observation | Reading | Cost |
+|---|---|---|
+| Our setup was wrong (served name, descriptor, wrapper) | `run_validity=INVALID`, `invalid_reason` per C2 | No hypothesis consumed; cell blocked until fixed |
+| Plausibly a launch-parameter choice | Hypothesis: one load-bearing change, retry | One of three |
+| Runtime version does not support it | `VALID`, `failure_class` per C4 | Cell closes, filled not failed |
+
+**Default is fail-closed against us:** a failed start counts as our defect until the launch-parameter set is demonstrably complete (§3.5). Operator experience and both mis-classified records agree — most early failures trace to incomplete preparation, not to the model. Without this default the campaign measures our research and reports it as a model property.
+
+### §3.5 Launch-parameter obligation set
+
+A hand-authored obligation list is circular: it confirms that what the author thought of is documented, never that something necessary is missing. Exactly the served-name failure passes such a check.
+
+The escape is to treat the obligation set as **derived, not authored.** It is validated against a versioned `LaunchMechanismObligationProfile` keyed on runtime family + image digest + execution mode + parser/backend class, carrying: mandatory fields declared by the runtime adapter · obligations derived from the four source axes — model card, vendor playbook, container documentation, known-issue sweep — each marked `FOUND / ABSENT_VERIFIED / NOT_APPLICABLE` · explicit conflicts between sources · rule version and digest.
+
+The per-cell set then records, for every obligation the profile raises: chosen value · provenance · status `CONFIRMED / NOT_APPLICABLE / UNRESOLVED` · source and version binding · digest over the whole set. **Cell seal passes only when every obligation of the authorized rule version is closed, with no `UNRESOLVED`, no unhandled source conflict and no missing source axis.**
+
+**The system cannot prove absolute completeness.** No mechanism knows that a runtime silently requires a flag nobody has written down. What it proves is completeness against a **named, versioned knowledge base** — and when that base is later found lacking, the rule version rises and the gap appears as a version delta rather than as a mysterious failed cell. Claiming more would be the self-deception §3.4 exists to prevent.
+
+Forum findings are admissible as pointers under the standing rule (W2 matrix §5, 2026-07-31): external sources generate pointers, never evidence. A pointer closes through local reproduction or an authoritative technical source. Per I13, contract and productive cell-seal consumer land in the same AP.
+
+### §3.6 The runner
+
+Plan → bind → execute → evaluate → persist. Plan constructs a QUALIFICATION manifest carrying its layer, replacing the PRP-only adapter · bind ties run-spec to catalog entry, task and evaluator including versions and digests, refusing before runtime start (§3b.1 item 3) · execute runs the catalog-defined task, not a hardcoded probe plan · evaluate selects from a registry, with `d21` as first registered evaluator under a result contract · persist writes validated results, and ingest carries all five currently dropped fields.
+
+### §3.7 The starter — via the EC boundary, never direct
+
+`BL-052A_Integration_Requirements.md` §5 is explicit: **"E³ never touches devices directly"**; runtime lifecycle is `RuntimeLifecycleAdapter` — GATE requests, **S2 executes**, S2's API must offer non-blocking start/job semantics — and the S1 `ManualPrpLifecyclePort` exception "is closed and may be replayed but never used for new starts". No such adapter exists in the tree today.
+
+Path: E³ runner → `RuntimeLifecycleAdapter` → non-blocking S2 job API → device agent. No agent imports, no agent HTTP from E³. At start time the current catalog, descriptor and admission conditions are re-validated.
+
+**σ-Pivot tension, and the honest label.** The starter cannot execute a model before W8. Counterweight: the manual start is the demonstrated source of both mis-classified records at a handful of pre-runs, and the campaign multiplies that exposure. An inert job proves the control plane and nothing about starting a model, so the obligations are tracked separately:
+
+| Obligation | Closes | Where |
+|---|---|---|
+| `RuntimeLifecycleAdapter` consumer path | inert job through the productive adapter, real ledger and admission evidence | **S3-A** |
+| Live start enforcement | first authorized real model start | **`DUE_W8`** — unchanged |
+
+S3-A therefore never claims campaign readiness for the start path. AP-18 additionally fixes: correlation-ID propagation · job-ID idempotency on repeat · no duplicate process creation after a timeout · S2 as sole lifecycle orchestrator. Being an E³↔EC/S2 contract change, AP-18 carries an explicit T3 gate.
+
+### §3.8 Visit model
+
+The frozen measurement contract is silent on visits because sequencing is not its business. In the framework the visits are binding:
+
+- **I4** (amended 2026-07-20): "every cell receives **Visit A** (L0 + complete L1 + one compact common L2 Core Pack + all warm/steady-state L4 measurements available in that visit); only survivors receive **Visit B**".
+- **§3b.5** carries the visit-depth table, "frozen before the first qualification start", plus: a survivor's second visit is permitted only because it executes *different* tasks, never to make earlier evidence count again.
+
+Retiring visits would silently change I4, I12, the W8 sequence, S3-B, and the Genesis/W10 admission threshold — a framework change with its own decision, not a paragraph in a stage concept. It is also unnecessary: **Visit A is the lean pass the operator ruling describes** (§1.2), and the heavy repetition sits in Visit B, which only survivors receive.
+
+**S3-B retains content:** implementation of the survivor-only entries. Their **authorization** happens here.
+
+### §3.9 What S3-A authorizes
+
+Visit A **and** Visit B catalog entries and result schemas — authorization for both, implementation for Visit A only (§3b.1 item 5). Deferring Visit-B *authorization* would mean deciding what to measure after seeing who survived, which is the one thing the freeze exists to prevent.
+
+### §3.10 KV-cache headroom — calibration, completed BEFORE the visit
+
+B3 is plain: during the qualification cycle the runtime profile, system prompt, tool schema, task versions and sampling params are immutable, and **any change ⇒ new profile/campaign ID + restart of affected layers**. A search that varies context cap or memory fraction changes the startup profile hash, which makes it a different subject — not a trial of the same one.
+
+Sequence: **calibration runs first and finishes → a final profile/subject snapshot is frozen → only then does Visit A begin.** A parameter change requiring a restart produces a new profile/subject candidate; it is never a trial inside a running qualification.
+
+**"Raise until the device refuses" is not a method here.** On unified memory the refusal is a whole-node freeze requiring a physical power cycle; provoking it as a search bound is not acceptable. Instead: first check whether the runtime already reports KV capacity, token capacity and max concurrency at init — if it does, one start may answer the question outright. Only otherwise a **bounded** search with a defined safety reserve.
+
+The result must be precise enough to use: not an abstract "KV ceiling" but **safe KV token capacity under a stated concurrency, KV dtype, context cap and memory reserve.** That value is recorded in the frozen profile — it defines the conditions under which the visit runs — and never enters an L2 quality comparison (I3).
+
+### §3.11 Qualification status is derived, never stored
+
+Per I10 the ledger is append-only and **effective state is derived**; I2 sets the precedent explicitly for promotion state ("derived, never stored"). `qualification_status` follows: there is no current-status field to mutate.
+
+Derivation: no record → `UNASSESSED` · started, incomplete → `IN_PROGRESS` · complete → `EVIDENCE_COMPLETE` · qualification-relevant drift → `STALE` (E6: never erased back to `UNASSESSED`) · authorized invalidation → `INVALIDATED`.
+
+Consequence for ordering: the completeness view needs the authorized plan, its required campaign set, and the effective runs — so the **record contract comes first**, then the seal producer, then the projection, then `qualification_evidence_complete` as a view, and only then the derived status. Building the view first would invent a second truth ahead of the records it describes.
+
+### §3.12 Event-class decision — own breakout
+
+S2b ruled that the enumerating `events.event_class` CHECK stays, authorized `writable_schema` **only** for exact expansion of that CHECK under the migration-006 procedure, and deferred the referential-class-registry question with an explicit trigger: **the first new event class after S2b.**
+
+This stage introduces new persistent qualification and campaign semantics. **The trigger fires here.** Without a decision the executor would either repeat the schema exception, invent a registry design on the spot, or park qualification state outside the authoritative event model — each an unauthorized architecture decision.
+
+It is **its own breakout** with its own Triangle round and operator ruling, covering: which new semantics reuse existing classes · which genuinely need a new class · authority scheme per class · business identity versus event identity · projection and effective view · correction by overlay, successor or new record event · the resolution for the enumerating CHECK.
+
+Sequencing: the breakout closes **before AP-13**. It does not block suite authoring or the runner's execution path.
+
+## §4 Fences
+
+- No live model start as an acceptance criterion. The adapter control path closes in S3-A; **live start enforcement stays `DUE_W8`** as a separate obligation.
+- Calibration completes and the profile is frozen **before** Visit A opens. No parameter change inside a running qualification.
+- Visit B is authorized here, implemented in S3-B.
+- Harvest **authoring** stays manual (framework ruling 2026-07-31); automation stays out of BL-052.
+- Rendering instrument and script projector stay EC-owned; runtime lifecycle stays EC/S2-owned. S3-A consumes through adapters, never imports across the boundary.
+- No changes to the sealed S2b command spine except additive command types.
+- **Reclassification of the two records runs through `RECLASSIFICATION_AUTHORIZED` overlays** — the mechanism that exists and already carries a live `legacy:` example in the baseline. The original `RUN_RECORDED` events stay; only their effective reading changes. Full event replacement (`supersedes_event_ref`) is not the mechanism here and has no productive writer.
+
+## §5 Work packages
+
+Numbering follows execution order, so a handoff and a commit range mean the same thing.
+
+**Phase 1 — prerequisites (independent, any order).**
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-1 | Catalog hardening: enforce `qualification_content`; activate `ENTRY_KIND_RESULT_SCHEMA` end to end | — |
+| AP-2 | Ingest loss repair: carry and validate the five dropped fields | — |
+| AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer (one AP per I13) | — |
+
+**Phase 2 — author and authorize the suite.** The plan instance is produced *after* the entries exist, so it binds real digests instead of freezing an empty shell.
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-4 | `QualificationPlanV1` **contract** (schema only): contract version, catalog version, task/evaluator/schema digests, layer, partition, pack, sampling regime, visit, required-campaign set, completeness rule | — |
+| AP-5 | D-L1 gate-rule matrix, authored cost-blind (§3.3); resulting trial budget computed and reported | AP-4 |
+| AP-6 | Author the Visit-A and Visit-B tasks, evaluators and result schemas | AP-1, AP-4, AP-5 |
+| AP-7 | Produce the concrete plan **instance** over the exact versions and digests from AP-6 | AP-6 |
+| AP-8 | Triangle review of suite + plan, then operator authorization as a ledger event. **Acceptance: Visit-B entries are authorized, implementation deferred to S3-B** | AP-7 |
+
+**Phase 3 — build the runner.**
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-9 | `qualification_plan_version` + `qualification_id` constructor | AP-8 |
+| AP-10 | QUALIFICATION manifest + layer + run-spec binding with pre-start refusal | AP-1, AP-9 |
+| AP-11 | Evaluator registry; `d21` registered with a result contract | AP-1 |
+| AP-12 | Catalog-bound task execution in the driver | AP-10, AP-11 |
+
+**Phase 4 — qualification persistence.** Blocked until the event-class breakout closes (§3.12). Order per §3.11: record before view, view before status.
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-13 | Qualification record contract + event semantics + seal producer | AP-9, breakout |
+| AP-14 | Projection of the immutable qualification records | AP-13 |
+| AP-15 | `qualification_evidence_complete` as a view over plan obligations and effective run evidence | AP-14 |
+| AP-16 | `qualification_status` fully derived (§3.11) — no stored field | AP-15 |
+| AP-17 | Campaign decision commands: early column close / cell skip with `PORTFOLIO_SATURATION` | AP-13 |
+
+**Phase 5 — start path and corrections.**
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-18 | `RuntimeLifecycleAdapter` + non-blocking S2 job API binding; inert-job control path; explicit T3 gate | AP-12 |
+| AP-19 | Reclassification of the two records. **First an IST step:** if the existing overlay import already permits an authorized productive correction, no new command is built | AP-2 |
+
+AP-19 carries that IST condition deliberately — a new `RECLASSIFY_RUN` command would be infrastructure without new consumer value if the existing path already suffices.
+
+**Work orders are self-contained.** The PM chat already holds the concepts; if the executor reads them too, the same context is paid for twice against a shared token budget. The executor receives a cut order carrying exactly the slice its AP needs: affected IST rows with file and line, design instruction, fences, acceptance criteria. **No order instructs anyone to read a document.** Hard 5 KiB cap; if a self-contained order will not fit, the AP splits — pointers are not the fallback.
+
+## §6 Decisions of record
+
+### §6.1 Rejected during review
+
+**Classify L1 criticality so that few cases come out critical.** Recommended by two of three independent reviewers, forbidden in §3.3. Criticality follows contract relevance and failure consequence, never the desired budget — it is the one route by which a measurement system starts reporting cost preferences as model properties.
+
+**Make catalog-bound task execution depend on the starter.** Until the starter exists, task execution runs against a manually started endpoint, which is today's situation. Making the dependency real would force the whole runner to wait on an AP whose acceptance is deferred to W8. The dependency runs the other way.
+
+### §6.2 Open at approval
+
+- **Trial budget** *(operator)* — AP-5 authors the matrix cost-blind and reports the resulting budget. If that budget is unacceptable, the operator decides then whether to open `assessment-contract@v2`. **Decision point sits after AP-5, before AP-8.**
+- **Event-class breakout** (§3.12) — own Triangle round and operator ruling; closes before AP-13.
+- **Pre-implementation duties** — affected-files surface, closed decision table, Coding-Invariants check. Due before the first Work Order, not before AP-1's Leg-0 probe.
+
+## §7 Testing
+
+AP end: full suite once under xdist. Iteration: affected estate plus mapped gates. Slice close: five LLMAC gates grouped. Global elevated T3 at WP merge/tag or on a concrete T3 trigger — not routinely added at slice close. **AP-18 is a named T3 trigger** (E³↔EC/S2 contract change).
+
+Undeclared test files are a hard error at STAGE_CLOSE; every AP adding test files declares them in the same commit.
+
+Real-run duty per AP. AP-18's real run is the inert-job control path; the live model start is W8.
+
+## §8 Handoff
+
+Next: pre-implementation duties (§6.2), then a fresh Leg-0 probe for AP-1, then its Work Order to Windows-CC (self-contained, ≤5 KiB, target instance on line 1). The event-class breakout runs in parallel and closes before AP-13. Report channel `workspace/Info_Transfer.md`. Commits operator-only, single line, `--no-verify`, ≤72 chars.
