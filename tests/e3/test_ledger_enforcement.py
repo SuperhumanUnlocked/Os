@@ -350,6 +350,37 @@ class TestDatabaseLevelConstraints:
             _denied(conn, f"INSERT INTO {cx.ADMISSION_TABLE} (event_class) VALUES ('X')")
             _denied(conn, f"DELETE FROM {cx.ADMISSION_TABLE}")
 
+    def test_the_rebuild_surface_cannot_write_the_admission_table(self, tmp_path):
+        # Structural today -- the table is outside _MUTATE_ALLOWED[MODE_REBUILD] -- but a
+        # rebuild that could rewrite what the ledger admits would be deriving admission from
+        # the events it is meant to constrain.
+        scratch = cx.scratch_db_path(tmp_path / "probe")
+        scratch.parent.mkdir(parents=True, exist_ok=True)
+        cx.apply_migrations(scratch)
+        with cx.rebuild_session(scratch) as conn:
+            _denied(conn, f"INSERT INTO {cx.ADMISSION_TABLE} (event_class) VALUES ('X')")
+            _denied(conn, f"DELETE FROM {cx.ADMISSION_TABLE}")
+            _denied(conn, f"UPDATE {cx.ADMISSION_TABLE} SET event_class = 'X'")
+            assert conn.execute(
+                f"SELECT COUNT(*) FROM {cx.ADMISSION_TABLE}"
+            ).fetchone()[0] == len(ev.EVENT_CLASSES)
+
+    def test_a_rebuild_carries_the_admitted_classes_across_unchanged(self, seeded, tmp_path):
+        from Gepetto.E3.llmac.ledger import projector
+
+        def admitted(path):
+            with cx.read_session(path) as conn:
+                return sorted(
+                    r["event_class"]
+                    for r in conn.execute(f"SELECT event_class FROM {cx.ADMISSION_TABLE}")
+                )
+
+        report = projector.rebuild(seeded, tmp_path / "rebuild")
+        assert report.parity_ok
+        # Preserved by the migration that built the scratch database, never replayed into it.
+        assert admitted(report.scratch_path) == admitted(seeded)
+        assert cx.ADMISSION_TABLE not in projector.AUTHORITATIVE_TABLES
+
     def test_the_admission_table_is_not_a_projection(self):
         # Ledger metadata: never rebuilt from the spine, so it is not in the parity set.
         assert cx.ADMISSION_TABLE not in cx.PROJECTION_TABLES

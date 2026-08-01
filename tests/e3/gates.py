@@ -59,7 +59,7 @@ TEST_ROOT = "tests/e3"
 PRODUCTION_ROOT = "Gepetto/E3/llmac"
 
 # The partition machinery itself. A change here can move any gate's contents, so it
-# resolves to the reconciliation gate rather than fanning out to all six.
+# resolves to the reconciliation gate rather than fanning out to every gate.
 GATE_INFRASTRUCTURE = ("tests/e3/gates.py", "tools/e3-gates.ps1")
 
 # Declared as ordered pairs, not a literal dict: a dict swallows a duplicated filename

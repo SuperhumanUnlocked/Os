@@ -180,21 +180,21 @@ class TestAffectedGateSelection:
     def test_windows_separators_resolve_the_same(self):
         assert gates.gates_for_changed([r"tests\e3\test_parsers.py"]) == ("RUNTIME",)
 
-    def test_a_production_change_fails_closed_to_all_six(self):
+    def test_a_production_change_fails_closed_to_every_gate(self):
         assert gates.gates_for_changed(
             ["Gepetto/E3/llmac/contracts/profile_v1.py"]
         ) == gates.GATE_ORDER
 
-    def test_an_unmapped_test_path_fails_closed_to_all_six(self):
+    def test_an_unmapped_test_path_fails_closed_to_every_gate(self):
         assert gates.gates_for_changed(["tests/e3/test_invented.py"]) == gates.GATE_ORDER
 
-    def test_a_support_module_fails_closed_to_all_six(self):
+    def test_a_support_module_fails_closed_to_every_gate(self):
         """A support module can feed any gate, so it cannot narrow the selection."""
         assert gates.gates_for_changed(
             ["tests/e3/profile_v1_test_support.py"]
         ) == gates.GATE_ORDER
 
-    def test_a_fixture_file_fails_closed_to_all_six(self):
+    def test_a_fixture_file_fails_closed_to_every_gate(self):
         assert gates.gates_for_changed(
             ["tests/e3/fixtures/prp_init_logs/vllm-26.06-marlin.log"]
         ) == gates.GATE_ORDER
