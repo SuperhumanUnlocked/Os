@@ -502,11 +502,11 @@ class TestRestore:
         assert "not found" in result.detail
 
     def test_the_round_trip_ends_in_a_parity_rebuild(self, db, tmp_path):
-        from Gepetto.E3.llmac.ledger import projector
+        from Gepetto.E3.llmac.ledger import projection_rebuild
 
         target = tmp_path / "restored" / "llmac.db"
         backup.restore_ledger(db, target)
-        report = projector.rebuild(target, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(target, tmp_path / "scratch")
         assert report.parity_ok
         assert report.source_untouched
 

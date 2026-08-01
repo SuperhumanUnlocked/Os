@@ -47,7 +47,7 @@ from pathlib import Path
 
 from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
-from Gepetto.E3.llmac.ledger import projector
+from Gepetto.E3.llmac.ledger import projection_rebuild
 
 CHECK_EVENT_DIGESTS = "event_digests"
 CHECK_DIGEST_UNIQUENESS = "digest_uniqueness"
@@ -94,7 +94,7 @@ class IntegrityReport:
 
 
 def _stored_events(conn: sqlite3.Connection) -> list[ev.StoredEvent]:
-    return list(projector.iter_stored_events(conn))
+    return list(projection_rebuild.iter_stored_events(conn))
 
 
 def _check_digests(events: list[ev.StoredEvent]) -> CheckOutcome:
@@ -207,7 +207,7 @@ def _check_parity(db_path: Path) -> CheckOutcome:
     scratch_root = Path(tempfile.mkdtemp(prefix="llmac-integrity-"))
     try:
         try:
-            report = projector.rebuild(db_path, scratch_root)
+            report = projection_rebuild.rebuild(db_path, scratch_root)
         except (ev.EventContractError, sqlite3.DatabaseError, OSError) as exc:
             # A replay that cannot even run is a parity failure, not an exception for
             # the caller to handle: verification reports, it does not throw.

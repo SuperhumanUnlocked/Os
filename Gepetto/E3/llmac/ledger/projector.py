@@ -28,9 +28,9 @@
 trustworthy as the version that wrote it. That version lives in `ledger_meta`, is checked before
 any write, and bumping it is a migration plus a full rebuild -- never an edit with old rows left.
 
-Rebuild is a two-database operation on purpose: the live ledger opens read-only and stays the
-event source, a fresh `.scratch.db` receives the replay, parity is proven there. A projector
-that could write the database it is verifying could not verify it.
+Replay, parity and the two-database rebuild live in `projection_rebuild`, which imports this
+module for the version gate, the spine insert and the row transform. The dependency runs one
+way: nothing here may import it back, and there is no facade re-exporting it.
 
 ROW SQL LIVES HERE, the `events` row included: an event row is the first projection of an event,
 and splitting the INSERTs across two modules would give the schema two owners. Production
@@ -44,12 +44,9 @@ producing no row is correct or catastrophic.
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 from collections.abc import Iterator
-from dataclasses import dataclass
 from dataclasses import fields as dataclass_fields
-from pathlib import Path
 
 from Gepetto.E3.llmac.identity import canonical_bytes, validate_run_event_id
 from Gepetto.E3.llmac.ledger import connection as conn_mod
@@ -831,7 +828,7 @@ def _observation_target(event: ev.LedgerEvent) -> str | None:
 
 # Row SQL
 
-_EVENT_COLUMNS = (
+EVENT_COLUMNS = (
     "event_digest",
     "payload_digest",
     "event_class",
@@ -845,10 +842,10 @@ _EVENT_COLUMNS = (
 
 # `StoredEvent` declares its own fields; this compares that independent declaration against the
 # tuple the spine row and the replay SELECT are both derived from, so the two cannot drift.
-if {f.name for f in dataclass_fields(ev.StoredEvent)} != {"ledger_seq", *_EVENT_COLUMNS}:
+if {f.name for f in dataclass_fields(ev.StoredEvent)} != {"ledger_seq", *EVENT_COLUMNS}:
     raise ProjectorDefect(
         f"StoredEvent fields {sorted(f.name for f in dataclass_fields(ev.StoredEvent))} and "
-        f"_EVENT_COLUMNS {sorted(('ledger_seq', *_EVENT_COLUMNS))} name different shapes"
+        f"EVENT_COLUMNS {sorted(('ledger_seq', *EVENT_COLUMNS))} name different shapes"
     )
 
 
@@ -869,7 +866,7 @@ def insert_event(
     # is a plain attribute read; every other column is.
     row = {
         column: getattr(event, column)
-        for column in _EVENT_COLUMNS
+        for column in EVENT_COLUMNS
         if column not in ("payload", "recorded_at")
     }
     row["payload"] = event.canonical_payload.decode("utf-8")
@@ -883,7 +880,7 @@ def insert_event(
 
 def insert_stored_event(conn: sqlite3.Connection, stored: ev.StoredEvent) -> None:
     """Re-insert an event verbatim, ledger_seq included. Replay only."""
-    row = {column: getattr(stored, column) for column in _EVENT_COLUMNS}
+    row = {column: getattr(stored, column) for column in EVENT_COLUMNS}
     row["ledger_seq"] = stored.ledger_seq
     row["payload"] = canonical_bytes(stored.payload).decode("utf-8")
     _insert(conn, conn_mod.EVENTS_TABLE, row)
@@ -936,181 +933,3 @@ def require_projection_version(conn: sqlite3.Connection) -> int:
         )
     verify_direct_event_views(conn)
     return version
-
-
-def iter_stored_events(conn: sqlite3.Connection) -> Iterator[ev.StoredEvent]:
-    """Every event in ledger_seq order -- the one replay order there is."""
-    cursor = conn.execute(
-        f"SELECT ledger_seq, {', '.join(_EVENT_COLUMNS)} "
-        f"FROM {conn_mod.EVENTS_TABLE} ORDER BY ledger_seq"
-    )
-    for row in cursor:
-        values = {column: row[column] for column in _EVENT_COLUMNS}
-        values["event_schema_version"] = int(values["event_schema_version"])
-        values["payload"] = json.loads(values["payload"])
-        yield ev.StoredEvent(ledger_seq=int(row["ledger_seq"]), **values)
-
-
-def _stored_as_event(stored: ev.StoredEvent) -> ev.LedgerEvent:
-    return ev.LedgerEvent(
-        event_class=stored.event_class,
-        event_schema_version=stored.event_schema_version,
-        authority_ref=stored.authority_ref,
-        payload=stored.payload,
-        payload_digest=stored.payload_digest,
-        event_digest=stored.event_digest,
-        supersedes_event_ref=stored.supersedes_event_ref,
-        operation_id=stored.operation_id,
-    )
-
-
-# Parity
-
-
-@dataclass(frozen=True)
-class TableDifference:
-    table: str
-    only_in_source: tuple[tuple, ...]
-    only_in_target: tuple[tuple, ...]
-    source_count: int
-    target_count: int
-
-
-@dataclass(frozen=True)
-class RebuildReport:
-    scratch_path: Path
-    event_count: int
-    projection_schema_version: int
-    parity_ok: bool
-    differences: tuple[TableDifference, ...]
-    source_file_digest_before: str
-    source_file_digest_after: str
-
-    @property
-    def source_untouched(self) -> bool:
-        return self.source_file_digest_before == self.source_file_digest_after
-
-
-def _row_sort_key(row: tuple) -> str:
-    """Total and type-stable: None next to a string is a TypeError under plain sorting."""
-    return json.dumps(list(row), sort_keys=True, default=str)
-
-
-def _table_rows(conn: sqlite3.Connection, table: str) -> list[tuple]:
-    cursor = conn.execute(f"SELECT * FROM {table}")
-    columns = [d[0] for d in cursor.description]
-    ordered = sorted(range(len(columns)), key=lambda i: columns[i])
-    rows = [tuple(row[i] for i in ordered) for row in cursor.fetchall()]
-    return sorted(rows, key=_row_sort_key)
-
-
-def compare_tables(
-    source: sqlite3.Connection,
-    target: sqlite3.Connection,
-    tables: tuple[str, ...] = AUTHORITATIVE_TABLES,
-) -> tuple[TableDifference, ...]:
-    """Multiset comparison per table: a duplicated row is a difference, not a match."""
-    differences: list[TableDifference] = []
-    for table in tables:
-        left = _table_rows(source, table)
-        right = _table_rows(target, table)
-        if left == right:
-            continue
-        remaining = list(right)
-        only_left: list[tuple] = []
-        for row in left:
-            if row in remaining:
-                remaining.remove(row)
-            else:
-                only_left.append(row)
-        differences.append(
-            TableDifference(
-                table=table,
-                only_in_source=tuple(only_left[:DIFFERENCE_SAMPLE]),
-                only_in_target=tuple(remaining[:DIFFERENCE_SAMPLE]),
-                source_count=len(left),
-                target_count=len(right),
-            )
-        )
-    return tuple(differences)
-
-
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def replay_into(
-    scratch_path: Path, stored_events: list[ev.StoredEvent]
-) -> dict[str, int]:
-    """Replay events into an already-migrated scratch database, in one transaction."""
-    written: dict[str, int] = {}
-    with conn_mod.rebuild_session(scratch_path) as conn:
-        require_projection_version(conn)
-        conn.execute("BEGIN")
-        try:
-            for stored in stored_events:
-                # Replay is also verification: a row whose identity does not reproduce
-                # would otherwise be copied forward as though it were sound.
-                ev.verify_stored_identity(stored)
-                insert_stored_event(conn, stored)
-                rows = project_event(_stored_as_event(stored), stored.ledger_seq)
-                for table, count in insert_projections(conn, rows).items():
-                    written[table] = written.get(table, 0) + count
-            conn.execute("COMMIT")
-        except BaseException:
-            conn.execute("ROLLBACK")
-            raise
-    return written
-
-
-def rebuild(
-    live_db_path: str | Path,
-    scratch_dir: str | Path,
-    *,
-    migrations_dir: str | Path | None = None,
-    target_version: int | None = None,
-) -> RebuildReport:
-    """Replay the live ledger into a fresh scratch database and prove parity there.
-
-    The live database is opened read-only and its file digest is taken before and after, so
-    "no cutover happened" is a measured fact rather than a claim. No caller can turn this
-    into an in-place rebuild.
-    """
-    live = Path(live_db_path)
-    if not live.is_file():
-        raise ProjectorError(f"ledger database not found: {live}")
-    digest_before = _file_digest(live)
-
-    scratch = conn_mod.scratch_db_path(scratch_dir)
-    if scratch.exists():
-        raise ProjectorError(
-            f"scratch database already exists: {scratch}; a rebuild starts empty"
-        )
-    scratch.parent.mkdir(parents=True, exist_ok=True)
-
-    with conn_mod.read_session(live) as source:
-        require_projection_version(source)
-        stored_events = list(iter_stored_events(source))
-
-    conn_mod.apply_migrations(
-        scratch, migrations_dir=migrations_dir, target=target_version
-    )
-    replay_into(scratch, stored_events)
-
-    with conn_mod.read_session(live) as source, conn_mod.read_session(scratch) as target:
-        differences = compare_tables(source, target)
-        version = require_projection_version(target)
-
-    return RebuildReport(
-        scratch_path=scratch,
-        event_count=len(stored_events),
-        projection_schema_version=version,
-        parity_ok=not differences,
-        differences=differences,
-        source_file_digest_before=digest_before,
-        source_file_digest_after=_file_digest(live),
-    )

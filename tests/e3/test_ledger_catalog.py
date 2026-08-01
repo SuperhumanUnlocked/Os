@@ -371,10 +371,10 @@ class TestReadModel:
             assert views.ledger_head(conn).event_count == 2
 
     def test_the_view_survives_a_projector_rebuild(self, db, tmp_path):
-        from Gepetto.E3.llmac.ledger import projector
+        from Gepetto.E3.llmac.ledger import projection_rebuild
 
         result = author(db)
-        report = projector.rebuild(db, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(db, tmp_path / "scratch")
         assert report.parity_ok
         with cx.read_session(report.scratch_path) as conn:
             assert cat.resolve_binding(conn, result.entry.binding_ref, admissible_schemes=OPT_IN).entry_version == "v1"

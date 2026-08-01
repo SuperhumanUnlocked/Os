@@ -44,61 +44,12 @@ def seeded(tmp_path):
     return db
 
 
-class TestRebuildParity:
-    def test_a_full_replay_reproduces_every_projection(self, seeded, tmp_path):
-        report = projector.rebuild(seeded, tmp_path / "scratch")
-        assert report.parity_ok
-        assert report.differences == ()
-        assert report.event_count == 8
-
-    def test_an_empty_ledger_rebuilds_to_an_empty_one(self, tmp_path):
-        db = lts.ledger_db(tmp_path)
-        report = projector.rebuild(db, tmp_path / "scratch")
-        assert report.parity_ok
-        assert report.event_count == 0
-
-    def test_the_live_database_is_provably_untouched(self, seeded, tmp_path):
-        report = projector.rebuild(seeded, tmp_path / "scratch")
-        assert report.source_untouched
-        assert report.source_file_digest_before == report.source_file_digest_after
-
-    def test_the_rebuild_lands_in_a_scratch_file_beside_the_live_one(self, seeded, tmp_path):
-        report = projector.rebuild(seeded, tmp_path / "scratch")
-        assert report.scratch_path.name.endswith(cx.SCRATCH_SUFFIX)
-        assert report.scratch_path != seeded
-        assert report.scratch_path.is_file()
-
-    def test_a_rebuild_never_reuses_an_existing_scratch_database(self, seeded, tmp_path):
-        projector.rebuild(seeded, tmp_path / "scratch")
-        with pytest.raises(projector.ProjectorError, match="already exists"):
-            projector.rebuild(seeded, tmp_path / "scratch")
-
-    def test_a_missing_ledger_is_a_clear_refusal(self, tmp_path):
-        with pytest.raises(projector.ProjectorError, match="not found"):
-            projector.rebuild(tmp_path / "absent.db", tmp_path / "scratch")
-
-    def test_parity_reports_an_injected_difference(self, seeded, tmp_path):
-        report = projector.rebuild(seeded, tmp_path / "scratch")
-        with cx.rebuild_session(report.scratch_path) as conn:
-            conn.execute("DELETE FROM devices")
-        with cx.read_session(seeded) as source, cx.read_session(report.scratch_path) as target:
-            differences = projector.compare_tables(source, target)
-        assert [d.table for d in differences] == ["devices"]
-        assert differences[0].target_count == 0
-        assert differences[0].only_in_source
-
-
 class TestProjectionVersionGate:
     def test_a_version_mismatch_refuses_the_write_path(self, tmp_path, monkeypatch):
         db = lts.ledger_db(tmp_path)
         monkeypatch.setattr(projector, "PROJECTION_SCHEMA_VERSION", 99)
         with pytest.raises(projector.ProjectorError, match="migration plus a full rebuild"):
             lts.append(db, ev.CLASS_SOURCE_FACT_INGESTED, lts.source_fact_payload())
-
-    def test_a_version_mismatch_refuses_the_rebuild(self, seeded, tmp_path, monkeypatch):
-        monkeypatch.setattr(projector, "PROJECTION_SCHEMA_VERSION", 99)
-        with pytest.raises(projector.ProjectorError, match="projection_schema_version"):
-            projector.rebuild(seeded, tmp_path / "scratch")
 
     def test_an_unmigrated_database_is_named_as_such(self, tmp_path):
         empty = tmp_path / "empty.db"
@@ -113,26 +64,6 @@ class TestProjectionVersionGate:
                 projector.require_projection_version(conn)
                 == projector.PROJECTION_SCHEMA_VERSION
             )
-
-
-class TestReplayVerifiesIdentity:
-    def test_a_tampered_payload_stops_the_replay(self, seeded, tmp_path):
-        with cx.migration_session(seeded) as conn:
-            conn.execute(
-                "UPDATE events SET payload = '{\"tampered\":true}' WHERE ledger_seq = 2"
-            )
-        with pytest.raises(ev.EventContractError, match="payload_digest"):
-            projector.rebuild(seeded, tmp_path / "scratch")
-
-    def test_a_tampered_envelope_stops_the_replay(self, seeded, tmp_path):
-        with cx.migration_session(seeded) as conn:
-            conn.execute(
-                "UPDATE events SET authority_ref = 'importer:other@9.9.9' "
-                "WHERE event_class = 'SOURCE_FACT_INGESTED'"
-            )
-        with pytest.raises(ev.EventContractError, match="event_digest"):
-            projector.rebuild(seeded, tmp_path / "scratch")
-
 
 class TestRowMapping:
     def _event(self, event_class, payload, **kwargs):

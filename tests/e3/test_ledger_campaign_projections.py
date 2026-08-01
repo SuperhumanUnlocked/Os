@@ -38,6 +38,7 @@ from Gepetto.E3.llmac.contracts import hypothesis_attempt_v1 as ha
 from Gepetto.E3.llmac.contracts import window_handoff_v1 as wh
 from Gepetto.E3.llmac.ledger import connection as cx
 from Gepetto.E3.llmac.ledger import events as ev
+from Gepetto.E3.llmac.ledger import projection_rebuild
 from Gepetto.E3.llmac.ledger import projector
 from Gepetto.E3.llmac.ledger import writer
 
@@ -337,14 +338,14 @@ class TestRebuildParity:
 
     def test_a_replay_reproduces_every_campaign_row(self, tmp_path, db):
         self.campaign_ledger(db)
-        report = projector.rebuild(db, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(db, tmp_path / "scratch")
         assert report.parity_ok
         assert report.differences == ()
         assert report.source_untouched
 
     def test_the_replay_carries_the_new_projection_version(self, tmp_path, db):
         self.campaign_ledger(db)
-        report = projector.rebuild(db, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(db, tmp_path / "scratch")
         # The number moves with every projection change; what must hold is that the
         # replayed database and the code that replayed it agree on it.
         assert report.projection_schema_version == projector.PROJECTION_SCHEMA_VERSION
@@ -357,7 +358,7 @@ class TestRebuildParity:
 
     def test_the_replay_lands_every_campaign_row_in_the_scratch_database(self, tmp_path, db):
         self.campaign_ledger(db)
-        report = projector.rebuild(db, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(db, tmp_path / "scratch")
         with cx.read_session(report.scratch_path) as conn:
             counts = {
                 table: conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"]
@@ -374,10 +375,10 @@ class TestRebuildParity:
 
     def test_an_injected_campaign_difference_breaks_parity(self, tmp_path, db):
         self.campaign_ledger(db)
-        report = projector.rebuild(db, tmp_path / "scratch")
+        report = projection_rebuild.rebuild(db, tmp_path / "scratch")
         assert report.parity_ok
         with cx.migration_session(db) as conn:
             conn.execute("UPDATE campaign_cells SET verdict = 'TAMPERED'")
-        again = projector.rebuild(db, tmp_path / "scratch2")
+        again = projection_rebuild.rebuild(db, tmp_path / "scratch2")
         assert not again.parity_ok
         assert "campaign_cells" in {d.table for d in again.differences}

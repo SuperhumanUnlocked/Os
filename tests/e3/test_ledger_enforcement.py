@@ -366,6 +366,7 @@ class TestDatabaseLevelConstraints:
             ).fetchone()[0] == len(ev.EVENT_CLASSES)
 
     def test_a_rebuild_carries_the_admitted_classes_across_unchanged(self, seeded, tmp_path):
+        from Gepetto.E3.llmac.ledger import projection_rebuild
         from Gepetto.E3.llmac.ledger import projector
 
         def admitted(path):
@@ -375,7 +376,7 @@ class TestDatabaseLevelConstraints:
                     for r in conn.execute(f"SELECT event_class FROM {cx.ADMISSION_TABLE}")
                 )
 
-        report = projector.rebuild(seeded, tmp_path / "rebuild")
+        report = projection_rebuild.rebuild(seeded, tmp_path / "rebuild")
         assert report.parity_ok
         # Preserved by the migration that built the scratch database, never replayed into it.
         assert admitted(report.scratch_path) == admitted(seeded)
