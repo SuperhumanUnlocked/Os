@@ -13,9 +13,10 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The canonical event -> projection-row mapping, the row-level SQL for the authoritative
-#   tables, and the two-database rebuild contract: replay a live ledger into a fresh scratch
-#   database and prove parity there. Never rebuilds in place.
+#   The canonical event -> projection-row mapping, the closed projection-mode vocabulary that
+#   makes an empty result legal or fatal, the row-level SQL for the authoritative tables, and
+#   the two-database rebuild contract: replay a live ledger into a fresh scratch database and
+#   prove parity there. Never rebuilds in place.
 # Version: "0.1.0"
 # DocID: "e3-llmac-ledger-projector-001"
 # Visibility: "Visible"
@@ -36,6 +37,11 @@ ROW SQL LIVES HERE, including the `events` row: an event row is the first projec
 event, and splitting the INSERT statements across two modules would give the schema two owners.
 `writer.append_event` remains the sole production append path -- it owns validation, the
 transaction and duplicate detection, and calls into this module for the rows.
+
+DISPATCH IS MODE-DRIVEN AND FAIL-CLOSED. Every admitted class declares one projection mode, and
+the mode is the only thing that says whether producing no row is correct or catastrophic. An
+empty result is legal for a catalog entry a view reads off the spine, and is an invisible event
+for a sealed record -- so the class declares which it is instead of falling through.
 """
 
 from __future__ import annotations
@@ -64,6 +70,10 @@ DIFFERENCE_SAMPLE = 10
 
 class ProjectorError(RuntimeError):
     """A projection could not be derived, written or verified."""
+
+
+class ProjectionModeError(ProjectorError):
+    """A class carries no projection mode, or does not satisfy the one it carries."""
 
 
 # ==========================================================================
@@ -653,6 +663,120 @@ def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]
 
 
 # ==========================================================================
+# Projection modes
+# ==========================================================================
+
+# The closed vocabulary. A mode answers exactly one question -- when is producing no
+# projection row correct -- and nothing else routes on it.
+MODE_BLOCK_PROJECTION = "BLOCK_PROJECTION"
+MODE_SEALED_RECORD = "SEALED_RECORD"
+MODE_COMMAND = "COMMAND"
+MODE_DIRECT_EVENT_VIEW = "DIRECT_EVENT_VIEW"
+MODE_EVENT_ONLY = "EVENT_ONLY"
+
+PROJECTION_MODES = (
+    MODE_BLOCK_PROJECTION,
+    MODE_SEALED_RECORD,
+    MODE_COMMAND,
+    MODE_DIRECT_EVENT_VIEW,
+    MODE_EVENT_ONLY,
+)
+
+# These two carry their whole fact in the row. No row means the fact is unreachable.
+ROW_BEARING_MODES = frozenset({MODE_SEALED_RECORD, MODE_COMMAND})
+
+PROJECTION_MODE: dict[str, str] = {
+    ev.CLASS_SPECIFICATION_AUTHORIZED: MODE_DIRECT_EVENT_VIEW,
+    ev.CLASS_SOURCE_FACT_INGESTED: MODE_BLOCK_PROJECTION,
+    ev.CLASS_RUN_RECORDED: MODE_BLOCK_PROJECTION,
+    ev.CLASS_EXTRACTION_CORRECTED: MODE_BLOCK_PROJECTION,
+    ev.CLASS_INTERPRETATION_ADDED: MODE_BLOCK_PROJECTION,
+    ev.CLASS_RECLASSIFICATION_AUTHORIZED: MODE_BLOCK_PROJECTION,
+    ev.CLASS_RETENTION_RECORDED: MODE_BLOCK_PROJECTION,
+    **{cls: MODE_SEALED_RECORD for cls in ev.CAMPAIGN_RECORD_CLASSES},
+    **{cls: MODE_COMMAND for cls in ev.CAMPAIGN_COMMAND_CLASSES},
+}
+
+# The spine-reading views a DIRECT_EVENT_VIEW class is read through. `catalog_entries` carries
+# the class filter (migration 004); `catalog_entries_latest` derives from it, not from `events`.
+DIRECT_EVENT_VIEWS: dict[str, tuple[str, ...]] = {
+    ev.CLASS_SPECIFICATION_AUTHORIZED: ("catalog_entries",),
+}
+
+# Declaration, not inference: a class reaches EVENT_ONLY by being named here and nowhere else.
+# Empty today -- no admitted class records a fact the spine alone carries.
+EVENT_ONLY_CLASSES: frozenset[str] = frozenset()
+
+
+def _require_mode(event_class: str) -> str:
+    mode = PROJECTION_MODE.get(event_class)
+    if mode is None:
+        raise ProjectionModeError(
+            f"{event_class} is an admitted event class with no projection mode; every class "
+            f"declares exactly one of {PROJECTION_MODES}, so a new class cannot project by "
+            f"falling through"
+        )
+    if mode not in PROJECTION_MODES:
+        raise ProjectionModeError(
+            f"{event_class} declares unknown projection mode {mode!r}; the vocabulary is "
+            f"{PROJECTION_MODES}"
+        )
+    return mode
+
+
+def _require_mode_obligation(
+    event_class: str, mode: str, rows: dict[str, list[dict]]
+) -> None:
+    """What the mode promised, checked against what the class actually produced."""
+    materialized = sum(len(table_rows) for table_rows in rows.values())
+    if mode in ROW_BEARING_MODES and materialized == 0:
+        raise ProjectionModeError(
+            f"{event_class} is {mode} and produced no projection row; the event would commit "
+            f"sealed, counted and chain-valid while being invisible to every normal read"
+        )
+    if mode == MODE_DIRECT_EVENT_VIEW and not DIRECT_EVENT_VIEWS.get(event_class):
+        raise ProjectionModeError(
+            f"{event_class} is {MODE_DIRECT_EVENT_VIEW} but names no spine-reading view; "
+            f"the mode is what makes an empty projection readable"
+        )
+    if mode == MODE_EVENT_ONLY:
+        if event_class not in EVENT_ONLY_CLASSES:
+            raise ProjectionModeError(
+                f"{event_class} carries {MODE_EVENT_ONLY} without appearing in "
+                f"EVENT_ONLY_CLASSES; the mode is granted by declaration only"
+            )
+        if materialized:
+            raise ProjectionModeError(
+                f"{event_class} is {MODE_EVENT_ONLY} but produced {materialized} projection "
+                f"row(s); the spine is the only record it has"
+            )
+
+
+def verify_direct_event_views(conn: sqlite3.Connection) -> None:
+    """Every view a DIRECT_EVENT_VIEW class is read through exists in this database.
+
+    A schema obligation, so it is checked once per session rather than per event:
+    `project_event` stays deterministic in the event alone.
+    """
+    present = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'view'")
+    }
+    missing = sorted(
+        f"{event_class} -> {view}"
+        for event_class, views in DIRECT_EVENT_VIEWS.items()
+        for view in views
+        if view not in present
+    )
+    if missing:
+        raise ProjectionModeError(
+            f"the database carries no read view for {', '.join(missing)}; a "
+            f"{MODE_DIRECT_EVENT_VIEW} class projects no row, so without its view the "
+            f"event is unreachable"
+        )
+
+
+# ==========================================================================
 # Projection
 # ==========================================================================
 
@@ -661,17 +785,47 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
     """Every projection row this event produces, keyed by table and bound to its origin.
 
     Deterministic in the event alone: the same event at the same seq always yields the same
-    rows in the same order.
+    rows in the same order. Dispatch is on the declared mode, never on membership in a spec
+    map, so a class whose dispatch entry is missing refuses instead of projecting nothing.
     """
-    rows: dict[str, list[dict]] = {}
+    mode = _require_mode(event.event_class)
+    if mode == MODE_SEALED_RECORD:
+        rows = _sealed_record_rows(event)
+    elif mode == MODE_COMMAND:
+        rows = _command_rows(event)
+    else:
+        rows = _block_rows(event)
+    _require_mode_obligation(event.event_class, mode, rows)
     origin = {"origin_event_digest": event.event_digest, "ledger_seq": ledger_seq}
-    if event.event_class in _CAMPAIGN_SPEC:
-        table, row = _campaign_record_row(event)
-        return {table: [{**origin, **row}]}
-    if event.event_class in _COMMAND_SPEC:
-        table, row = _command_row(event)
-        return {table: [{**origin, **row}]}
+    return {
+        table: [{**origin, **row} for row in table_rows]
+        for table, table_rows in rows.items()
+    }
 
+
+def _sealed_record_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
+    if event.event_class not in _CAMPAIGN_SPEC:
+        raise ProjectionModeError(
+            f"{event.event_class} is {MODE_SEALED_RECORD} but names no contract module, table "
+            f"or lifted fields; register it in _CAMPAIGN_SPEC"
+        )
+    table, row = _campaign_record_row(event)
+    return {table: [row]}
+
+
+def _command_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
+    if event.event_class not in _COMMAND_SPEC:
+        raise ProjectionModeError(
+            f"{event.event_class} is {MODE_COMMAND} but names no table or lifted fields; "
+            f"register it in _COMMAND_SPEC"
+        )
+    table, row = _command_row(event)
+    return {table: [row]}
+
+
+def _block_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
+    """The reserved-block path. Origin binding is the caller's."""
+    rows: dict[str, list[dict]] = {}
     blocks = event.blocks()
 
     if ev.BLOCK_SUBJECT in blocks:
@@ -705,7 +859,7 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
             _overlay_row(blocks[ev.BLOCK_OVERLAY], event.event_class)
         ]
 
-    return {table: [{**origin, **row} for row in table_rows] for table, table_rows in rows.items()}
+    return rows
 
 
 def _observation_target(event: ev.LedgerEvent) -> str | None:
@@ -803,7 +957,12 @@ def insert_projections(
 
 
 def require_projection_version(conn: sqlite3.Connection) -> int:
-    """The database's projector version must be the one this code is."""
+    """The database's projector version must be the one this code is, and the read views a
+    DIRECT_EVENT_VIEW class depends on must exist.
+
+    Both are session-level schema facts. The version is checked first so a mixed-version
+    database still reports that rather than a downstream symptom of it.
+    """
     try:
         stored = conn_mod.read_meta(conn, META_KEY_PROJECTION_VERSION)
     except sqlite3.Error as exc:
@@ -821,6 +980,7 @@ def require_projection_version(conn: sqlite3.Connection) -> int:
             f"{PROJECTION_SCHEMA_VERSION} in this projector: a version change is a "
             f"migration plus a full rebuild, never a mixed-version database"
         )
+    verify_direct_event_views(conn)
     return version
 
 
