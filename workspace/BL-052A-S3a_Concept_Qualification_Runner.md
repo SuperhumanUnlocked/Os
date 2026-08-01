@@ -249,7 +249,7 @@ Success is not a target line count. Pressing a file just under the refactor thre
 | AP | Content | Depends on |
 |---|---|---|
 | AP-2 | **Ingest loss repair, payload-only.** All five manifest fields carried into the `RUN_RECORDED` payload and admitted by `_RUN_KEYS`; none projected. `NON_PROJECTED_RUN_FIELDS` declares the non-projection machine-readably | — |
-| AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer | — |
+| AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer. Cut into **AP-3a** (contract) and **AP-3b** (qualification admission consumer); contract agreed 2026-08-01 in `workspace/BL-052A-S3a_AP3_Launch_Obligation_Contract.md` | — |
 
 **AP-1 is CANCELLED (2026-08-01), its number not reused.** A fresh probe falsified both premises. `ENTRY_KIND_RESULT_SCHEMA` needed no activation: the catalog path is kind-agnostic — nothing branches on `entry_kind` anywhere — and a test already authors and resolves one. What is missing is not transport but the **relational binding**: a task or evaluator naming an authorized schema by version and digest, refused before start, validated at evaluation. Those duties belong to AP-4, AP-7, AP-10 and AP-11 and are named there.
 
