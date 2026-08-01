@@ -116,13 +116,13 @@ The generic writer knows neither command preconditions nor every projection's un
 
 ### §5.6 Permitted-difference list — frozen here, not discovered later
 
-The acceptance rule for the collapse must not be written after the diff is seen. Permitted functional deltas, and nothing else:
+The acceptance rule for the collapse must not be written after the diff is seen. **AP-5a consumed items 3 and 4** (projection version set directly; `subjects` quoted-name artifact normalized) — they are no longer deltas, they are the baseline. AP-5b compares against the AP-5a baseline, and its permitted functional deltas are:
 
 1. enumerating CHECK → admission foreign key
 2. 17 → 15 admitted classes
-3. `projection_schema_version` set directly to `'4'`
-4. surgery-artifact table names normalized (`subjects_rebuilt`)
-5. baseline identity fields added (§5.1)
+3. baseline identity fields added (§5.1)
+
+Plus exactly one permitted **textual** delta: the `-- F-2:` comments reproduced verbatim into the baseline by AP-5a carry the phrase "Never written by this AP", which no longer refers to anything there. AP-5a could not reword it — that would have been a textual difference it forbade.
 
 Everything else — tables, views, indexes, columns, nullability, defaults, primary keys, uniques, foreign keys — is expected **unchanged**. Comparison runs over `sqlite_schema` **and** structured pragmas: `table_info`, `index_list`/`index_xinfo`, `foreign_key_list`, view inventory, projection/effective-view parity.
 
