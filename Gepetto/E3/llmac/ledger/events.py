@@ -210,16 +210,6 @@ VALUE_KIND_INTEGER = "INTEGER"
 VALUE_KIND_REAL = "REAL"
 VALUE_KIND_BOOLEAN = "BOOLEAN"
 VALUE_KIND_JSON = "JSON"
-VALUE_KINDS = (
-    VALUE_KIND_TEXT,
-    VALUE_KIND_INTEGER,
-    VALUE_KIND_REAL,
-    VALUE_KIND_BOOLEAN,
-    VALUE_KIND_JSON,
-)
-NUMERIC_VALUE_KINDS = frozenset(
-    {VALUE_KIND_INTEGER, VALUE_KIND_REAL, VALUE_KIND_BOOLEAN}
-)
 
 # The run-state vocabulary has an owner already; this module reads it rather than
 # restating it, so a new state never needs a ledger migration.
@@ -595,14 +585,20 @@ def payload_admits_nulls(event_class: str | None) -> bool:
     return event_class in CAMPAIGN_CLASSES
 
 
-def canonical_payload_bytes(payload: object, event_class: str | None = None) -> bytes:
-    """The one canonical form: `identity.canonical_bytes` plus the omit-absent rule."""
+def _admitted_payload(payload: object, event_class: str | None) -> dict:
+    """A mapping, carrying only the nulls its own class admits."""
     if not isinstance(payload, dict):
         raise EventContractError(
             f"payload must be a mapping, got {type(payload).__name__}"
         )
     if not payload_admits_nulls(event_class):
         reject_nulls(payload, "payload")
+    return payload
+
+
+def canonical_payload_bytes(payload: object, event_class: str | None = None) -> bytes:
+    """The one canonical form: `identity.canonical_bytes` plus the omit-absent rule."""
+    _admitted_payload(payload, event_class)
     try:
         return canonical_bytes(payload)
     except CanonicalizationError as exc:
@@ -749,12 +745,7 @@ def validate_operation_id(event_class: str, value: object) -> str | None:
 def validate_payload(event_class: str, payload: object) -> dict:
     """Reserved block keys must be permitted for the class and required ones present.
     Every other key is class payload this module deliberately does not police."""
-    if not isinstance(payload, dict):
-        raise EventContractError(
-            f"payload must be a mapping, got {type(payload).__name__}"
-        )
-    if not payload_admits_nulls(event_class):
-        reject_nulls(payload, "payload")
+    _admitted_payload(payload, event_class)
 
     permitted = PERMITTED_BLOCKS[event_class]
     present = [name for name in PROJECTION_BLOCKS if name in payload]

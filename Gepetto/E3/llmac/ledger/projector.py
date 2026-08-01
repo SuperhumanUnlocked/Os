@@ -48,6 +48,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
+from dataclasses import fields as dataclass_fields
 from pathlib import Path
 
 from Gepetto.E3.llmac.identity import canonical_bytes, validate_run_event_id
@@ -356,19 +357,30 @@ def _observation_value(value: object, label: str) -> tuple[str, str, float | Non
     raise AssertionError  # unreachable; _fail always raises
 
 
+def _unique_entries(
+    entries: list, label: str, allowed: tuple[str, ...], key_field: str
+) -> Iterator[tuple[str, str, dict]]:
+    """Each entry's label, its key and the entry itself; a key repeated within one event
+    refuses, because the second row would silently overwrite the first."""
+    seen: set[str] = set()
+    for index, entry in enumerate(entries):
+        entry_label = f"{label}[{index}]"
+        _reject_unknown(entry, allowed, entry_label)
+        key = _req_str(entry, key_field, entry_label)
+        if key in seen:
+            _fail(f"{entry_label} repeats {key_field} {key!r} within one event")
+        seen.add(key)
+        yield entry_label, key, entry
+
+
 def _observation_rows(entries: list, run_event_id: str | None) -> list[dict]:
     label = "payload.observations"
     if run_event_id is None:
         _fail(f"{label} needs a run to attach to; no run_event_id was available")
     rows: list[dict] = []
-    seen: set[str] = set()
-    for index, entry in enumerate(entries):
-        entry_label = f"{label}[{index}]"
-        _reject_unknown(entry, _OBSERVATION_KEYS, entry_label)
-        key = _req_str(entry, "observation_key", entry_label)
-        if key in seen:
-            _fail(f"{entry_label} repeats observation_key {key!r} within one event")
-        seen.add(key)
+    for entry_label, key, entry in _unique_entries(
+        entries, label, _OBSERVATION_KEYS, "observation_key"
+    ):
         if "value" not in entry:
             _fail(f"{entry_label} must carry a value")
         kind, text, number = _observation_value(entry["value"], f"{entry_label}.value")
@@ -389,14 +401,9 @@ def _observation_rows(entries: list, run_event_id: str | None) -> list[dict]:
 def _source_artifact_rows(entries: list) -> list[dict]:
     label = "payload.source_artifacts"
     rows: list[dict] = []
-    seen: set[str] = set()
-    for index, entry in enumerate(entries):
-        entry_label = f"{label}[{index}]"
-        _reject_unknown(entry, _SOURCE_ARTIFACT_KEYS, entry_label)
-        ref = _req_str(entry, "artifact_ref", entry_label)
-        if ref in seen:
-            _fail(f"{entry_label} repeats artifact_ref {ref!r} within one event")
-        seen.add(ref)
+    for entry_label, ref, entry in _unique_entries(
+        entries, label, _SOURCE_ARTIFACT_KEYS, "artifact_ref"
+    ):
         disposition = _req_choice(
             entry, "ingest_disposition", entry_label, ev.INGEST_DISPOSITIONS
         )
@@ -495,17 +502,22 @@ _COMMAND_SPEC: dict[str, tuple[str, tuple[str, ...]]] = {
 }
 
 
+def _lift_fields(source: dict, field_names: tuple[str, ...], event_class: str) -> dict:
+    """A structured field lands as the one canonical form, so byte comparison over a
+    projection means the same thing it means over an event. Scalars pass through."""
+    return {
+        field: _canonical_json(
+            source[field], f"{event_class}.{field}", allow_nulls=True)
+        if isinstance(source.get(field), (dict, list)) else source.get(field)
+        for field in field_names
+    }
+
+
 def _command_row(event: ev.LedgerEvent) -> tuple[str, dict]:
     """The command payload is the event's own shape, so there is no record_digest to
     re-verify here -- `command_digest` is the identity the writer compares against."""
     table, fields = _COMMAND_SPEC[event.event_class]
-    payload = event.payload
-    row = {
-        field: _canonical_json(
-            payload[field], f"{event.event_class}.{field}", allow_nulls=True)
-        if isinstance(payload.get(field), (dict, list)) else payload.get(field)
-        for field in fields
-    }
+    row = _lift_fields(event.payload, fields, event.event_class)
     missing = [f for f in ("command_id",) if not row.get(f)]
     if missing:
         raise ProjectorError(
@@ -540,12 +552,7 @@ def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
             f"{event.event_class} record_digest {claimed[:12]} does not reproduce from the "
             f"payload (computed {computed[:12]}); the record was edited after sealing"
         )
-    row = {
-        field: _canonical_json(
-            record[field], f"{event.event_class}.{field}", allow_nulls=True)
-        if isinstance(record.get(field), (dict, list)) else record.get(field)
-        for field in fields
-    }
+    row = _lift_fields(record, fields, event.event_class)
     if event.event_class == ev.CLASS_WINDOW_HANDOFF_SEALED:
         # `supersedes` is the lineage edge; the column says so in the projection's own words.
         row["predecessor_record_digest"] = record.get("supersedes")
@@ -836,6 +843,14 @@ _EVENT_COLUMNS = (
     "recorded_at",
 )
 
+# `StoredEvent` declares its own fields; this compares that independent declaration against the
+# tuple the spine row and the replay SELECT are both derived from, so the two cannot drift.
+if {f.name for f in dataclass_fields(ev.StoredEvent)} != {"ledger_seq", *_EVENT_COLUMNS}:
+    raise ProjectorDefect(
+        f"StoredEvent fields {sorted(f.name for f in dataclass_fields(ev.StoredEvent))} and "
+        f"_EVENT_COLUMNS {sorted(('ledger_seq', *_EVENT_COLUMNS))} name different shapes"
+    )
+
 
 def _insert(conn: sqlite3.Connection, table: str, row: dict) -> sqlite3.Cursor:
     columns = sorted(row)
@@ -850,17 +865,15 @@ def insert_event(
     conn: sqlite3.Connection, event: ev.LedgerEvent, recorded_at: str
 ) -> int:
     """Insert the spine row and return the assigned ledger_seq."""
+    # `recorded_at` is assigned at append and `payload` is stored canonicalized, so neither
+    # is a plain attribute read; every other column is.
     row = {
-        "event_digest": event.event_digest,
-        "payload_digest": event.payload_digest,
-        "event_class": event.event_class,
-        "event_schema_version": event.event_schema_version,
-        "authority_ref": event.authority_ref,
-        "supersedes_event_ref": event.supersedes_event_ref,
-        "operation_id": event.operation_id,
-        "payload": event.canonical_payload.decode("utf-8"),
-        "recorded_at": recorded_at,
+        column: getattr(event, column)
+        for column in _EVENT_COLUMNS
+        if column not in ("payload", "recorded_at")
     }
+    row["payload"] = event.canonical_payload.decode("utf-8")
+    row["recorded_at"] = recorded_at
     cursor = _insert(conn, conn_mod.EVENTS_TABLE, row)
     seq = cursor.lastrowid
     if seq is None:
@@ -870,18 +883,9 @@ def insert_event(
 
 def insert_stored_event(conn: sqlite3.Connection, stored: ev.StoredEvent) -> None:
     """Re-insert an event verbatim, ledger_seq included. Replay only."""
-    row = {
-        "ledger_seq": stored.ledger_seq,
-        "event_digest": stored.event_digest,
-        "payload_digest": stored.payload_digest,
-        "event_class": stored.event_class,
-        "event_schema_version": stored.event_schema_version,
-        "authority_ref": stored.authority_ref,
-        "supersedes_event_ref": stored.supersedes_event_ref,
-        "operation_id": stored.operation_id,
-        "payload": canonical_bytes(stored.payload).decode("utf-8"),
-        "recorded_at": stored.recorded_at,
-    }
+    row = {column: getattr(stored, column) for column in _EVENT_COLUMNS}
+    row["ledger_seq"] = stored.ledger_seq
+    row["payload"] = canonical_bytes(stored.payload).decode("utf-8")
     _insert(conn, conn_mod.EVENTS_TABLE, row)
 
 
@@ -941,18 +945,10 @@ def iter_stored_events(conn: sqlite3.Connection) -> Iterator[ev.StoredEvent]:
         f"FROM {conn_mod.EVENTS_TABLE} ORDER BY ledger_seq"
     )
     for row in cursor:
-        yield ev.StoredEvent(
-            ledger_seq=int(row["ledger_seq"]),
-            event_digest=row["event_digest"],
-            payload_digest=row["payload_digest"],
-            event_class=row["event_class"],
-            event_schema_version=int(row["event_schema_version"]),
-            authority_ref=row["authority_ref"],
-            supersedes_event_ref=row["supersedes_event_ref"],
-            operation_id=row["operation_id"],
-            payload=json.loads(row["payload"]),
-            recorded_at=row["recorded_at"],
-        )
+        values = {column: row[column] for column in _EVENT_COLUMNS}
+        values["event_schema_version"] = int(values["event_schema_version"])
+        values["payload"] = json.loads(values["payload"])
+        yield ev.StoredEvent(ledger_seq=int(row["ledger_seq"]), **values)
 
 
 def _stored_as_event(stored: ev.StoredEvent) -> ev.LedgerEvent:
