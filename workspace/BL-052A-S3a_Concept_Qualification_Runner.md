@@ -204,13 +204,16 @@ Numbering follows execution order, so a handoff and a commit range mean the same
 
 | AP | Content | Depends on |
 |---|---|---|
-| AP-0A | Text correction and safe deduplication: drop project history, fix the stale `_bind_campaign_context` rule count, compress the two restating comments and both module docstrings, collapse the fivefold event column list. Plus one read-only step: count `EVENT_SPECS` — fifteen or seventeen — to settle whether the producer axis is residue or an unclosed thread of the collapse slice. Report, no action | — |
-| AP-0B | Generic field validators to `ledger/fieldcheck.py`. Twelve private functions, no foreign call site: no name import from `projector` exists repo-wide | AP-0A |
-| AP-0C | Rebuild, replay and parity to `ledger/projection_rebuild.py`. **No facade** — the dependency runs rebuild → projector, so a re-export would close a cycle. Call sites are rewritten; the projector test file moves or splits, with its gate mapping in the same commit | AP-0B |
+| AP-0A | **Text only, no structure.** Comment and docstring corrections in both files: `events.py:244-247` project history, `:286-289` retirement post-mortem, `:90-91` self-restatement, `:586` stale AP reference · `projector.py:484-485` and `:554-555` restating the code, `:569-572` the stale rule count (says two, the body has three loops), `:646-647` which cites migration 004 — a migration the collapse slice removed. Module docstrings compressed to ~11 and ~12, value-preserving | — |
+| AP-0B | **Safe removals and deduplication.** Dead symbols `VALUE_KINDS` / `NUMERIC_VALUE_KINDS` (`events.py:225-234`, zero consumers repo-wide) · the twice-verbatim field-lifting comprehension (`projector.py:515-519`, `:556-561`) · the shared loop preamble of `_observation_rows` and `_source_artifact_rows` (`:372-378`, `:400-406`) · the fivefold event column list (`:847-857`, `:873-883`, `:892-904`, `:966-977`, `events.py:888-897`) · the duplicated payload openers (`events.py:621-626`, `:775-780`) | AP-0A |
+| AP-0C | Generic field validators to `ledger/fieldcheck.py`. Twelve private functions, no foreign call site: no name import from `projector` exists repo-wide | AP-0B |
+| AP-0D | Rebuild, replay and parity to `ledger/projection_rebuild.py`. **No facade** — the dependency runs rebuild → projector, so a re-export would close a cycle. External surface is `integrity.py:97` and `:210` plus six test files; `TableDifference` and `RebuildReport` never cross the boundary. The projector test file moves or splits, with its gate mapping in the same commit | AP-0C |
 
-Fences for Phase 0: the `_sealed_record_rows` monkeypatch seam stays untouched, a fail-closed guard test binds to it · `_index_specs(EVENT_SPECS)` stays an import-time call and is never replaced by a dict comprehension, it is the duplicate-class guard · the producer axis is not touched here · no generic row-builder framework · `_opt_str` is unified only after its own behaviour proof, otherwise left alone. **`events.py` is not split:** 921 lines under the threshold, one coherent responsibility — definition, identity, registry and validation of a ledger event.
+Explicitly out of Phase 0, each for its own reason: the `_sealed_record_rows` / `_command_rows` forwarder duplication is coupled to a fail-closed guard test that monkeypatches the seam (`test_ledger_projection_modes.py:324`) and may only move together with it · `_opt_str` is unified only after its own behaviour proof, since its divergent null handling may be deliberate · the `producer` axis stays, because `events.py:280-281` declares it recorded-but-never-acted-on by design and retiring it is a schema decision on both sides · `SPEC_BY_CLASS` looks dead to any grep but its `_index_specs()` call is the import-time duplicate-class guard, so the line is not touched. The trailing `# type: ignore` and `# noqa` pragmas are tool directives, not comments; a sweep that treats them as prose changes type-check behaviour.
 
-Success is not a target line count. Pressing a file just under the refactor threshold is rule optimisation; the criterion is one responsibility per module, no new cycles, and identical projection and rebuild results.
+AP-0A carries one read-only step alongside its edits: count `EVENT_SPECS`. Fifteen entries means the two reserved producerless classes are gone and `master.md`'s collapse row overstates; seventeen means the reservation exists but is unmarked. Report, no action.
+
+Success is not a target line count. Pressing a file just under the refactor threshold is rule optimisation; the criterion is one responsibility per module, no new cycles, and identical projection and rebuild results. **`events.py` is not split:** 921 lines under the threshold, one coherent responsibility — definition, identity, registry and validation of a ledger event. No generic row-builder framework: the eight builders share a two-line preamble and nothing else, each carrying a per-class rule that genuinely differs.
 
 **Phase 1 — prerequisites (independent, any order).**
 
@@ -280,7 +283,7 @@ AP end: full suite once under xdist. Iteration: affected estate plus mapped gate
 
 Undeclared test files are a hard error at STAGE_CLOSE; every AP adding test files declares them in the same commit.
 
-Real-run duty per AP. AP-0C's real run is a rebuild parity execution proving identical projection output across the move; AP-18's real run is the inert-job control path; the live model start is W8.
+Real-run duty per AP. AP-0D's real run is a rebuild parity execution proving identical projection output across the move; AP-18's real run is the inert-job control path; the live model start is W8.
 
 ## §8 Handoff
 
