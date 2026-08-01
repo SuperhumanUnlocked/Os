@@ -493,7 +493,7 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Live Baseline & Backlog
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test baseline (2026-08-01, baseline-collapse slice close):** E3 = 80 mapped files; five gates grouped, elevated: 8,096 passed + 23 skipped. Full suite: executor 11,671 + 27; elevated T3 11,674 + 24 (admin-only privilege delta, +3/−3 as historically). Per-gate counts are not captured. **Tests green != live system green.**
+**Test baseline (2026-08-01, S3-A AP-0C):** E3 = **81 mapped files** (AP-0C split `test_ledger_projection_rebuild.py` out; `gates.py` generates three parameterized checks per test file, so the file itself accounts for the +3). Full suite, executor: **11,674 + 27**. Five gates grouped and elevated T3 have NOT been re-measured since the collapse slice — their last figures, 8,096 + 23 and 11,674 + 24, are stale by the same +3 and are re-established at the next elevated run, not assumed. Per-gate counts are not captured. **Tests green != live system green.**
 
 **Parallel execution:** `pytest-xdist` is a locked dev dependency; §3 owns all runnable commands. T-OPT proved identical serial/parallel counts (`workspace/T-OPT_Report.md`).
 
