@@ -143,7 +143,7 @@ class TestKillMatrix:
         accept(db, body)
 
         def explode(*args, **kwargs):
-            raise writer.WriterError(f"{writer.COMMAND_STALE}: killed mid-append")
+            raise writer.WriterError("killed mid-append", writer.COMMAND_STALE)
 
         monkeypatch.setattr(writer, "append_event_group", explode)
         with pytest.raises(win.WindowError) as caught:

@@ -87,9 +87,8 @@ WRITER_CODES = (
 
 
 def writer_code(exc: writer.WriterError) -> str | None:
-    """The writer's own code prefix, or None where it raised without one."""
-    head = str(exc).split(":", 1)[0].strip()
-    return head if head in WRITER_CODES else None
+    """The code the writer attached, or None where it raised without one."""
+    return exc.code
 
 
 @dataclass(frozen=True)

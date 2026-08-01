@@ -417,15 +417,18 @@ class TestWriterCodeDiscrimination:
         writer.COMMAND_STALE, writer.EVENT_CLASS_NOT_ADMITTED, writer.LEDGER_INTEGRITY_ERROR,
     ])
     def test_a_coded_writer_error_is_read_back_as_its_code(self, code):
-        assert win.writer_code(writer.WriterError(f"{code}: detail here")) == code
+        assert win.writer_code(writer.WriterError("detail here", code)) == code
 
     def test_a_writer_error_without_a_code_reads_as_none(self):
         # The caller-fault raises -- mis-ordered group, empty group -- carry no code, and an
         # uncoded refusal is not a business outcome either.
         assert win.writer_code(writer.WriterError("group is mis-ordered: A precedes B")) is None
 
-    def test_an_unknown_prefix_is_not_mistaken_for_a_code(self):
-        assert win.writer_code(writer.WriterError("SOMETHING_ELSE: detail")) is None
+    def test_a_message_that_looks_coded_does_not_make_a_code(self):
+        # The saga reads the attribute, so prose cannot promote itself to an outcome.
+        assert win.writer_code(
+            writer.WriterError(f"{writer.COMMAND_STALE}: detail")
+        ) is None
 
     def test_a_proven_race_is_still_recorded_as_before(self, db, root):
         # The path AP-2 made trustworthy: unchanged end to end.

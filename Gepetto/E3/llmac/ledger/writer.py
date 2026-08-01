@@ -48,7 +48,15 @@ from Gepetto.E3.llmac.ledger import projector
 
 
 class WriterError(RuntimeError):
-    """An append could not be performed."""
+    """An append could not be performed. `code` names which refusal, when there is one.
+
+    The message keeps the code as its prefix so an operator reading a traceback still sees it;
+    the attribute exists so a caller never has to read the message back to find out.
+    """
+
+    def __init__(self, message: str, code: str | None = None):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass(frozen=True)
@@ -157,7 +165,8 @@ def _require_admission(
     if unadmitted:
         raise WriterError(
             f"{EVENT_CLASS_NOT_ADMITTED}: this ledger does not admit event class(es) "
-            f"{', '.join(unadmitted)}; the schema is behind the code and nothing was attempted"
+            f"{', '.join(unadmitted)}; the schema is behind the code and nothing was attempted",
+            EVENT_CLASS_NOT_ADMITTED,
         )
 
     wanted: set[str] = set()
@@ -167,7 +176,8 @@ def _require_admission(
     if unregistered:
         raise WriterError(
             f"{LEDGER_INTEGRITY_ERROR}: no such projection table(s): "
-            f"{', '.join(unregistered)}"
+            f"{', '.join(unregistered)}",
+            LEDGER_INTEGRITY_ERROR,
         )
     present = {
         row["name"]
@@ -177,7 +187,8 @@ def _require_admission(
     if missing:
         raise WriterError(
             f"{LEDGER_INTEGRITY_ERROR}: this ledger carries no projection table "
-            f"{', '.join(missing)}; the schema is behind the code"
+            f"{', '.join(missing)}; the schema is behind the code",
+            LEDGER_INTEGRITY_ERROR,
         )
 
 
@@ -335,11 +346,13 @@ def _append_group(
             if demonstration is not None:
                 raise WriterError(
                     f"{COMMAND_STALE}: the ledger moved under this group and wrote no row; "
-                    f"{demonstration}"
+                    f"{demonstration}",
+                    COMMAND_STALE,
                 ) from exc
             raise WriterError(
                 f"{LEDGER_INTEGRITY_ERROR}: the ledger refused the group and wrote no row, and "
-                f"no conflicting business key was found, so this is not a lost race: {exc}"
+                f"no conflicting business key was found, so this is not a lost race: {exc}",
+                LEDGER_INTEGRITY_ERROR,
             ) from exc
         except BaseException:
             conn.execute("ROLLBACK")
