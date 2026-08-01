@@ -56,6 +56,7 @@ from Gepetto.E3.llmac.contracts import launch_admission_v1 as la
 from Gepetto.E3.llmac.contracts import window_handoff_v1 as wh
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.ledger import writer
+from Gepetto.E3.llmac.ledger.digests import file_digest
 
 CONSUMER_NAME = "llmac-window-consumer"
 ADMISSION_RULE_VERSION = "v1"
@@ -379,17 +380,9 @@ def classify_orphan(root: Path, command_id: str, accepted: dict, expected: dict)
     # an intact manifest is the case a manifest-only comparison would wave through.
     for name, expected in (manifest.get("artifact_digests") or {}).items():
         path = art.published_path(Path(root), command_id) / name
-        if not path.is_file() or _file_digest(path) != expected:
+        if not path.is_file() or file_digest(path) != expected:
             return DIVERGENT
     return RESUMABLE
-
-
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 # ==========================================================================

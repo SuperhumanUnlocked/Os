@@ -19,7 +19,7 @@
 # Version: "0.1.0"
 # DocID: "e3-llmac-ledger-projection-rebuild-001"
 # Visibility: "Visible"
-# Calls: ["E3.Llmac.Ledger.Projector", "E3.Llmac.Ledger.Connection"]
+# Calls: ["Gepetto.E3.LLMAC.Ledger"]
 # DependsOn: []
 # ---
 
@@ -34,7 +34,6 @@ a re-export pointing back would close a cycle. There is deliberately no facade.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -43,6 +42,7 @@ from pathlib import Path
 
 from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
+from Gepetto.E3.llmac.ledger.digests import file_digest
 # Bound here at import, so monkeypatch.setattr(projector, ...) does not reach
 # this module; a test that needs to replace one of these patches it here.
 from Gepetto.E3.llmac.ledger.projector import (
@@ -157,14 +157,6 @@ def compare_tables(
     return tuple(differences)
 
 
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def replay_into(
     scratch_path: Path, stored_events: list[ev.StoredEvent]
 ) -> dict[str, int]:
@@ -205,7 +197,7 @@ def rebuild(
     live = Path(live_db_path)
     if not live.is_file():
         raise ProjectorError(f"ledger database not found: {live}")
-    digest_before = _file_digest(live)
+    digest_before = file_digest(live)
 
     scratch = conn_mod.scratch_db_path(scratch_dir)
     if scratch.exists():
@@ -234,5 +226,5 @@ def rebuild(
         parity_ok=not differences,
         differences=differences,
         source_file_digest_before=digest_before,
-        source_file_digest_after=_file_digest(live),
+        source_file_digest_after=file_digest(live),
     )
