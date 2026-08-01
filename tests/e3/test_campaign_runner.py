@@ -397,3 +397,153 @@ class TestLadder:
         assert again.replayed is True
         assert again.outcome == cmd.OUTCOME_REFUSED
         assert event_count(db) == before
+
+
+class TestWindowTerminationHasOneOwner:
+    """The saga closes the command itself where it had to quarantine artifacts. The runner used
+    to close it a second time, which the uniqueness index correctly refused -- so the caller got
+    a raw WriterError instead of the outcome already recorded."""
+
+    OPERATOR = {"kind": "OPERATOR", "id": "operator:mirko"}
+    FILES = {"start.sh": b"#!/bin/sh\necho window\n",
+             "projection.json": b'{"state":"SCRIPT_READY"}\n'}
+
+    @pytest.fixture
+    def artifacts(self, tmp_path):
+        from Gepetto.E3.llmac.campaign import artifacts as art
+
+        return art.ensure_layout(tmp_path / "artifacts")
+
+    def window_command(self, command_id):
+        from . import window_handoff_v1_test_support as whsup
+
+        spec = cmd.COMMAND_MATRIX[cmd.OPEN_WINDOW]
+        return seal({
+            "command_schema_version": cmd.COMMAND_SCHEMA_VERSION,
+            "command_id": command_id,
+            "command_digest": None,
+            "command_type": cmd.OPEN_WINDOW,
+            "target_kind": spec.target_kind,
+            "target_id": whsup.ROOT_A["cell_id"],
+            "preconditions": [
+                {"name": name, "as_read": None, "input_event_digest": None}
+                for name in spec.preconditions
+            ],
+            "authority_ref": self.OPERATOR,
+            "rationale": None,
+        })
+
+    def window_kwargs(self, artifacts):
+        from . import window_handoff_v1_test_support as whsup
+
+        return {
+            "handoff": whsup.ROOT_A,
+            "artifact_root": artifacts,
+            "files": self.FILES,
+            "requested_by_authority_ref": self.OPERATOR,
+        }
+
+    def accept_window(self, db, command):
+        # Pre-persisting the intent is what a resume looks like, and it lets the saga run
+        # without the six-precondition preflight this test is not about.
+        return append(db, ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED,
+                      cmd.accepted_payload(command), command[cmd.COMMAND_ID_FIELD])
+
+    def terminations(self, db, command_id):
+        with cx.read_session(db) as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT command_id, outcome, refusal_reason FROM "
+                "campaign_commands_terminated WHERE command_id = ?", (command_id,))]
+
+    def seed_race(self, db, artifacts):
+        """One window sealed for the cell/visit, and a second command aimed at the same one."""
+        first = self.window_command("win-a")
+        self.accept_window(db, first)
+        runner.submit(db, first, window=self.window_kwargs(artifacts))
+        second = self.window_command("win-b")
+        self.accept_window(db, second)
+        return second
+
+    def test_a_proven_race_returns_the_recorded_outcome(self, db, artifacts):
+        second = self.seed_race(db, artifacts)
+        outcome = runner.submit(db, second, window=self.window_kwargs(artifacts))
+        assert outcome.command_id == "win-b"
+        assert outcome.outcome == cmd.OUTCOME_QUARANTINED
+        assert outcome.refusal_reason == cmd.REFUSAL_PRECONDITION_UNMET
+        # Not a replay: this invocation published, quarantined and closed the command.
+        assert outcome.replayed is False
+
+    def test_a_proven_race_writes_exactly_one_termination(self, db, artifacts):
+        second = self.seed_race(db, artifacts)
+        runner.submit(db, second, window=self.window_kwargs(artifacts))
+        assert len(self.terminations(db, "win-b")) == 1
+
+    def test_a_proven_race_still_quarantines_the_artifacts(self, db, artifacts):
+        from Gepetto.E3.llmac.campaign import artifacts as art
+
+        second = self.seed_race(db, artifacts)
+        runner.submit(db, second, window=self.window_kwargs(artifacts))
+        assert not art.published_path(artifacts, "win-b").exists()
+        assert art.quarantine_path(artifacts, "win-b").is_dir()
+
+    def test_no_writer_error_escapes_the_race_path(self, db, artifacts):
+        second = self.seed_race(db, artifacts)
+        # The defect this closes: the second termination collided with the uniqueness index.
+        outcome = runner.submit(db, second, window=self.window_kwargs(artifacts))
+        assert isinstance(outcome, runner.Outcome)
+
+    def test_the_runner_still_terminates_what_the_saga_left_open(
+        self, db, artifacts, monkeypatch
+    ):
+        from Gepetto.E3.llmac.campaign import window as window_mod
+
+        command = self.window_command("win-open")
+        self.accept_window(db, command)
+
+        def refuse(*args, **kwargs):
+            # A refusal the saga raises WITHOUT closing the command -- the common case, and
+            # the one the runner owns.
+            raise window_mod.WindowError("no next reading", cmd.REFUSAL_NEXT_READING_REFUSED)
+
+        monkeypatch.setattr(window_mod, "open_window", refuse)
+        outcome = runner.submit(db, command, window=self.window_kwargs(artifacts))
+        assert outcome.outcome == cmd.OUTCOME_REFUSED
+        assert outcome.refusal_reason == cmd.REFUSAL_NEXT_READING_REFUSED
+        assert len(self.terminations(db, "win-open")) == 1
+
+    def test_a_code_outside_the_refusal_matrix_still_surfaces(
+        self, db, artifacts, monkeypatch
+    ):
+        from Gepetto.E3.llmac.campaign import window as window_mod
+
+        command = self.window_command("win-raise")
+        self.accept_window(db, command)
+
+        def halt(*args, **kwargs):
+            raise window_mod.WindowError("divergent", window_mod.DIVERGENT)
+
+        monkeypatch.setattr(window_mod, "open_window", halt)
+        with pytest.raises(window_mod.WindowError):
+            runner.submit(db, command, window=self.window_kwargs(artifacts))
+        assert self.terminations(db, "win-raise") == []
+
+    def test_a_recorded_outcome_reads_the_row_it_was_given(self):
+        row = {
+            "command_id": "cmd-x",
+            "outcome": cmd.OUTCOME_QUARANTINED,
+            "produced": '["' + "a" * 64 + '"]',
+            "refusal_reason": cmd.REFUSAL_PRECONDITION_UNMET,
+        }
+        outcome = runner._recorded_outcome(row, replayed=False)
+        assert outcome.outcome == cmd.OUTCOME_QUARANTINED
+        assert outcome.produced == ("a" * 64,)
+        assert outcome.refusal_reason == cmd.REFUSAL_PRECONDITION_UNMET
+        assert outcome.replayed is False
+
+    def test_a_replay_of_a_closed_window_still_reads_as_replayed(self, db, artifacts):
+        second = self.seed_race(db, artifacts)
+        runner.submit(db, second, window=self.window_kwargs(artifacts))
+        again = runner.submit(db, second, window=self.window_kwargs(artifacts))
+        assert again.replayed is True
+        assert again.outcome == cmd.OUTCOME_QUARANTINED
+        assert len(self.terminations(db, "win-b")) == 1

@@ -36,6 +36,7 @@ resumes from; a crash inside the group leaves nothing.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -206,6 +207,18 @@ def _terminated(conn, command_id: str) -> dict | None:
     return rows[0] if rows else None
 
 
+def _recorded_outcome(terminated: dict, *, replayed: bool) -> Outcome:
+    """The terminal row, read back as the outcome it states. `replayed` is the caller's: the
+    row is the same either way, but who wrote it is not."""
+    return Outcome(
+        command_id=terminated["command_id"],
+        outcome=terminated["outcome"],
+        produced=tuple(json.loads(terminated["produced"] or "[]")),
+        refusal_reason=terminated["refusal_reason"],
+        replayed=replayed,
+    )
+
+
 def _replay(conn, command: dict) -> Outcome | None:
     """Same id: verify the digest binds the same intent, then answer from the ledger."""
     accepted = _accepted(conn, command[cmd.COMMAND_ID_FIELD])
@@ -221,15 +234,7 @@ def _replay(conn, command: dict) -> Outcome | None:
     terminated = _terminated(conn, command[cmd.COMMAND_ID_FIELD])
     if terminated is None:
         return None
-    import json
-
-    return Outcome(
-        command_id=terminated["command_id"],
-        outcome=terminated["outcome"],
-        produced=tuple(json.loads(terminated["produced"] or "[]")),
-        refusal_reason=terminated["refusal_reason"],
-        replayed=True,
-    )
+    return _recorded_outcome(terminated, replayed=True)
 
 
 # Each named precondition is a question the projections can answer. The matrix names them
@@ -500,11 +505,17 @@ def submit(
                 db_path, command, recorded_at=recorded_at, **window
             )
         except window_mod.WindowError as exc:
-            if exc.code in spec.refusals:
-                return _terminate_refused(
-                    db_path, command, accepted_ref, exc.code, str(exc), recorded_at
-                )
-            raise
+            if exc.code not in spec.refusals:
+                raise
+            # The terminal row is the only truth about whether a command is closed, and the
+            # saga closes it itself wherever it had to quarantine artifacts. So ask, never assume.
+            with conn_mod.read_session(db_path) as conn:
+                already = _terminated(conn, command_id)
+            if already is not None:
+                return _recorded_outcome(already, replayed=False)
+            return _terminate_refused(
+                db_path, command, accepted_ref, exc.code, str(exc), recorded_at
+            )
 
     domain = {
         "event_class": event_class,
