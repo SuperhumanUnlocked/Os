@@ -172,15 +172,19 @@ Derivation: no record → `UNASSESSED` · started, incomplete → `IN_PROGRESS` 
 
 Consequence for ordering: the completeness view needs the authorized plan, its required campaign set, and the effective runs — so the **record contract comes first**, then the seal producer, then the projection, then `qualification_evidence_complete` as a view, and only then the derived status. Building the view first would invent a second truth ahead of the records it describes.
 
-### §3.12 Event-class decision — own breakout
+### §3.12 Event-class decision — CLOSED 2026-08-01
 
 S2b ruled that the enumerating `events.event_class` CHECK stays, authorized `writable_schema` **only** for exact expansion of that CHECK under the migration-006 procedure, and deferred the referential-class-registry question with an explicit trigger: **the first new event class after S2b.**
 
 This stage introduces new persistent qualification and campaign semantics. **The trigger fires here.** Without a decision the executor would either repeat the schema exception, invent a registry design on the spot, or park qualification state outside the authoritative event model — each an unauthorized architecture decision.
 
-It is **its own breakout** with its own Triangle round and operator ruling, covering: which new semantics reuse existing classes · which genuinely need a new class · authority scheme per class · business identity versus event identity · projection and effective view · correction by overlay, successor or new record event · the resolution for the enumerating CHECK.
+It ran as its own breakout, 14 packages, closed 2026-08-01: `workspace/BL-052A_Concept_Ledger_Baseline_Collapse.md`.
 
-Sequencing: the breakout closes **before AP-13**. It does not block suite authoring or the runner's execution path.
+**Outcome — the registry-versus-CHECK framing dissolved.** Migrations 001–008 were collapsed into one baseline, which removed `PRAGMA writable_schema` from the codebase entirely rather than only from future migrations. Admitted classes now live in a table with a foreign key proven to fire, seeded by a hand-written list held equal to `EVENT_SPECS` by a conformance check — independent declaration, not derivation (`Coding_Invariants.md` §1a). Class properties are declared once in `EVENT_SPECS`; everything else derives.
+
+**What this stage inherits:** adding an event class is one spec declaration, one baseline seed row and one projection dispatch entry — and the projector now refuses at runtime if the dispatch entry is missing, so the silent-commit failure mode is gone.
+
+Sequencing: **AP-13 is unblocked.**
 
 ## §4 Fences
 
@@ -223,7 +227,7 @@ Numbering follows execution order, so a handoff and a commit range mean the same
 | AP-11 | Evaluator registry; `d21` registered with a result contract | AP-1 |
 | AP-12 | Catalog-bound task execution in the driver | AP-10, AP-11 |
 
-**Phase 4 — qualification persistence.** Blocked until the event-class breakout closes (§3.12). Order per §3.11: record before view, view before status.
+**Phase 4 — qualification persistence.** Order per §3.11: record before view, view before status.
 
 | AP | Content | Depends on |
 |---|---|---|
@@ -255,7 +259,7 @@ AP-19 carries that IST condition deliberately — a new `RECLASSIFY_RUN` command
 ### §6.2 Open at approval
 
 - **Trial budget** *(operator)* — AP-5 authors the matrix cost-blind and reports the resulting budget. If that budget is unacceptable, the operator decides then whether to open `assessment-contract@v2`. **Decision point sits after AP-5, before AP-8.**
-- **Event-class breakout** (§3.12) — own Triangle round and operator ruling; closes before AP-13.
+- **Event-class breakout** (§3.12) — **CLOSED 2026-08-01.** AP-13 is unblocked.
 - **Pre-implementation duties** — affected-files surface, closed decision table, Coding-Invariants check. Due before the first Work Order, not before AP-1's Leg-0 probe.
 
 ## §7 Testing
