@@ -200,6 +200,18 @@ Sequencing: **AP-13 is unblocked.**
 
 Numbering follows execution order, so a handoff and a commit range mean the same thing.
 
+**Phase 0 — pre-cleanup (added 2026-08-01).** `projector.py` carries three responsibilities in one module. A read-only audit measured comment bloat at 4.6 % and found the row builders irreducible — each carries a distinct per-class rule — so the size is structural, not narrative. Every later phase writes into this file and each one adds callers, so the cost of moving it rises with every package that lands first. Behaviour-preserving throughout: no semantics change in Phase 0.
+
+| AP | Content | Depends on |
+|---|---|---|
+| AP-0A | Text correction and safe deduplication: drop project history, fix the stale `_bind_campaign_context` rule count, compress the two restating comments and both module docstrings, collapse the fivefold event column list. Plus one read-only step: count `EVENT_SPECS` — fifteen or seventeen — to settle whether the producer axis is residue or an unclosed thread of the collapse slice. Report, no action | — |
+| AP-0B | Generic field validators to `ledger/fieldcheck.py`. Twelve private functions, no foreign call site: no name import from `projector` exists repo-wide | AP-0A |
+| AP-0C | Rebuild, replay and parity to `ledger/projection_rebuild.py`. **No facade** — the dependency runs rebuild → projector, so a re-export would close a cycle. Call sites are rewritten; the projector test file moves or splits, with its gate mapping in the same commit | AP-0B |
+
+Fences for Phase 0: the `_sealed_record_rows` monkeypatch seam stays untouched, a fail-closed guard test binds to it · `_index_specs(EVENT_SPECS)` stays an import-time call and is never replaced by a dict comprehension, it is the duplicate-class guard · the producer axis is not touched here · no generic row-builder framework · `_opt_str` is unified only after its own behaviour proof, otherwise left alone. **`events.py` is not split:** 921 lines under the threshold, one coherent responsibility — definition, identity, registry and validation of a ledger event.
+
+Success is not a target line count. Pressing a file just under the refactor threshold is rule optimisation; the criterion is one responsibility per module, no new cycles, and identical projection and rebuild results.
+
 **Phase 1 — prerequisites (independent, any order).**
 
 | AP | Content | Depends on |
@@ -268,8 +280,8 @@ AP end: full suite once under xdist. Iteration: affected estate plus mapped gate
 
 Undeclared test files are a hard error at STAGE_CLOSE; every AP adding test files declares them in the same commit.
 
-Real-run duty per AP. AP-18's real run is the inert-job control path; the live model start is W8.
+Real-run duty per AP. AP-0C's real run is a rebuild parity execution proving identical projection output across the move; AP-18's real run is the inert-job control path; the live model start is W8.
 
 ## §8 Handoff
 
-Next: pre-implementation duties (§6.2), then a fresh Leg-0 probe for AP-1, then its Work Order to Windows-CC (self-contained, ≤5 KiB, target instance on line 1). The event-class breakout runs in parallel and closes before AP-13. Report channel `workspace/Info_Transfer.md`. Commits operator-only, single line, `--no-verify`, ≤72 chars.
+Next: pre-implementation duties (§6.2), then a fresh Leg-0 probe for AP-0A, then its Work Order to Windows-CC (self-contained, ≤5 KiB, target instance on line 1). The event-class breakout is closed (§3.12) and AP-13 is unblocked. Report channel `workspace/Info_Transfer.md`. Commits operator-only, single line, `--no-verify`, ≤72 chars.
