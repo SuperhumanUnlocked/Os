@@ -55,6 +55,7 @@ from Gepetto.E3.llmac.campaign import specifications as spec
 from Gepetto.E3.llmac.contracts import launch_admission_v1 as la
 from Gepetto.E3.llmac.contracts import window_handoff_v1 as wh
 from Gepetto.E3.llmac.ledger import events as ev
+from Gepetto.E3.llmac.ledger import writer
 
 CONSUMER_NAME = "llmac-window-consumer"
 ADMISSION_RULE_VERSION = "v1"
@@ -74,6 +75,21 @@ class WindowError(RuntimeError):
     def __init__(self, message: str, code: str | None = None):
         super().__init__(message if code is None else f"{code}: {message}")
         self.code = code
+
+
+# Of the writer's codes only a proven race is a business outcome; the other two are the
+# ledger's own machinery, and a WriterError with no code at all is a caller fault.
+WRITER_CODES = (
+    writer.COMMAND_STALE,
+    writer.EVENT_CLASS_NOT_ADMITTED,
+    writer.LEDGER_INTEGRITY_ERROR,
+)
+
+
+def writer_code(exc: writer.WriterError) -> str | None:
+    """The writer's own code prefix, or None where it raised without one."""
+    head = str(exc).split(":", 1)[0].strip()
+    return head if head in WRITER_CODES else None
 
 
 @dataclass(frozen=True)
@@ -404,7 +420,6 @@ def open_window(
     """
     from Gepetto.E3.llmac.campaign import runner as runner_mod
     from Gepetto.E3.llmac.ledger import connection as conn_mod
-    from Gepetto.E3.llmac.ledger import writer
 
     command_id = command[cmd.COMMAND_ID_FIELD]
     artifact_root = Path(artifact_root)
@@ -516,9 +531,13 @@ def open_window(
             recorded_at=recorded_at,
         )
     except writer.WriterError as exc:
-        # The group lost a uniqueness race -- another reading already holds this window. The
-        # artifacts are published, so they leave the start-eligible tree rather than linger.
+        # Whatever refused the group, it rolled back whole, so no event claims the window that
+        # was published. It leaves the start-eligible tree first; only the label differs below.
         quarantine(artifact_root, command_id)
+        if writer_code(exc) != writer.COMMAND_STALE:
+            # Not an outcome this campaign had: recorded as an unmet precondition it would send
+            # an operator to the campaign state instead of to the deployment.
+            raise
         writer.append_event(
             db_path,
             event_class=ev.CLASS_CAMPAIGN_COMMAND_TERMINATED,

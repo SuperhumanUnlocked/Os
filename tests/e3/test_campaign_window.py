@@ -370,3 +370,167 @@ class TestHardenings:
 
         with pytest.raises(win.WindowError, match="the cell names no"):
             window_mod._harvest_side(tmp_path, {"harvest_completion_ref": None})
+
+
+class TestWriterCodeDiscrimination:
+    """The saga's catch site sees three writer codes. Only a proven race is an outcome this
+    campaign had; the other two are the ledger's own machinery and must not be recorded as
+    business refusals, however sound the artifact handling around them is."""
+
+    def _induce_integrity_error(self, monkeypatch):
+        """A real NOT NULL violation on the handoff row: the database refuses, and no
+        business key is held by anyone, so the writer cannot call it a lost race."""
+        from Gepetto.E3.llmac.ledger import projector
+
+        real = projector._campaign_record_row
+
+        def blank_startup_hash(event):
+            table, row = real(event)
+            if table == "campaign_handoffs":
+                return table, {**row, "startup_profile_hash": None}
+            return table, row
+
+        monkeypatch.setattr(projector, "_campaign_record_row", blank_startup_hash)
+
+    def _narrow_the_class_check(self, db, dropped):
+        with cx.migration_session(db) as conn:
+            sql = conn.execute(
+                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'events'"
+            ).fetchone()["sql"]
+            shrunk = sql.replace(f"'{dropped}',\n", "", 1)
+            assert shrunk != sql, f"{dropped} was not in the stored CHECK"
+            conn.execute("PRAGMA writable_schema = ON")
+            conn.execute(
+                "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'events'",
+                (shrunk,),
+            )
+            conn.execute("PRAGMA writable_schema = RESET")
+            return sql
+
+    def _restore_the_class_check(self, db, sql):
+        with cx.migration_session(db) as conn:
+            conn.execute("PRAGMA writable_schema = ON")
+            conn.execute(
+                "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'events'",
+                (sql,),
+            )
+            conn.execute("PRAGMA writable_schema = RESET")
+
+    def test_the_saga_knows_exactly_the_writer_codes(self):
+        assert win.WRITER_CODES == (
+            writer.COMMAND_STALE,
+            writer.EVENT_CLASS_NOT_ADMITTED,
+            writer.LEDGER_INTEGRITY_ERROR,
+        )
+
+    @pytest.mark.parametrize("code", [
+        writer.COMMAND_STALE, writer.EVENT_CLASS_NOT_ADMITTED, writer.LEDGER_INTEGRITY_ERROR,
+    ])
+    def test_a_coded_writer_error_is_read_back_as_its_code(self, code):
+        assert win.writer_code(writer.WriterError(f"{code}: detail here")) == code
+
+    def test_a_writer_error_without_a_code_reads_as_none(self):
+        # The caller-fault raises -- mis-ordered group, empty group -- carry no code, and an
+        # uncoded refusal is not a business outcome either.
+        assert win.writer_code(writer.WriterError("group is mis-ordered: A precedes B")) is None
+
+    def test_an_unknown_prefix_is_not_mistaken_for_a_code(self):
+        assert win.writer_code(writer.WriterError("SOMETHING_ELSE: detail")) is None
+
+    def test_a_proven_race_is_still_recorded_as_before(self, db, root):
+        # The path AP-2 made trustworthy: unchanged end to end.
+        first = command("win-a")
+        accept(db, first)
+        run(db, root, first)
+        second = command("win-b")
+        accept(db, second)
+        with pytest.raises(win.WindowError) as caught:
+            run(db, root, second)
+        assert caught.value.code == cmd.REFUSAL_PRECONDITION_UNMET
+        assert win.writer_code(caught.value.__cause__) == writer.COMMAND_STALE
+        assert not art.published_path(root, "win-b").exists()
+        assert art.quarantine_path(root, "win-b").is_dir()
+        terminated = {r["command_id"]: r for r in rows(db, "campaign_commands_terminated")}
+        assert terminated["win-b"]["outcome"] == cmd.OUTCOME_QUARANTINED
+        assert terminated["win-b"]["refusal_reason"] == cmd.REFUSAL_PRECONDITION_UNMET
+
+    def test_an_integrity_error_quarantines_but_records_no_refusal(
+        self, db, root, monkeypatch
+    ):
+        body = command("win-integrity")
+        accept(db, body)
+        self._induce_integrity_error(monkeypatch)
+        with pytest.raises(writer.WriterError) as caught:
+            run(db, root, body)
+        assert win.writer_code(caught.value) == writer.LEDGER_INTEGRITY_ERROR
+        # Safe on the artifacts, silent in the ledger's outcome vocabulary.
+        assert not art.published_path(root, "win-integrity").exists()
+        assert art.quarantine_path(root, "win-integrity").is_dir()
+        assert rows(db, "campaign_commands_terminated") == []
+        assert rows(db, "campaign_handoffs") == []
+
+    def test_an_integrity_error_leaves_the_command_open(self, db, root, monkeypatch):
+        body = command("win-integrity")
+        accept(db, body)
+        self._induce_integrity_error(monkeypatch)
+        with pytest.raises(writer.WriterError):
+            run(db, root, body)
+        with cx.read_session(db) as conn:
+            still_open = [
+                r["command_id"] for r in conn.execute(
+                    "SELECT command_id FROM campaign_commands_open"
+                )
+            ]
+        assert still_open == ["win-integrity"]
+
+    def test_an_unadmitted_class_quarantines_but_records_no_refusal(self, db, root):
+        body = command("win-admit")
+        accept(db, body)
+        self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        with pytest.raises(writer.WriterError) as caught:
+            run(db, root, body)
+        assert win.writer_code(caught.value) == writer.EVENT_CLASS_NOT_ADMITTED
+        assert not art.published_path(root, "win-admit").exists()
+        assert art.quarantine_path(root, "win-admit").is_dir()
+        assert rows(db, "campaign_commands_terminated") == []
+
+    def test_the_window_resumes_once_the_schema_is_repaired(self, db, root):
+        body = command("win-admit")
+        accept(db, body)
+        original = self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        with pytest.raises(writer.WriterError):
+            run(db, root, body)
+        self._restore_the_class_check(db, original)
+
+        outcome = run(db, root, body)
+        assert outcome.outcome == cmd.OUTCOME_COMPLETED
+        assert len(outcome.produced) == 2
+        assert art.published_path(root, "win-admit").is_dir()
+        assert len(rows(db, "campaign_handoffs")) == 1
+        with cx.read_session(db) as conn:
+            assert list(conn.execute("SELECT * FROM campaign_commands_open")) == []
+        # One acceptance, not two: the resume reused the intent already persisted.
+        assert len(rows(db, "campaign_commands_accepted")) == 1
+
+    def test_the_quarantined_copy_survives_the_resume(self, db, root):
+        body = command("win-admit")
+        accept(db, body)
+        original = self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        with pytest.raises(writer.WriterError):
+            run(db, root, body)
+        self._restore_the_class_check(db, original)
+        run(db, root, body)
+        # Quarantine moves, never deletes: what was published stays readable as evidence.
+        assert art.quarantine_path(root, "win-admit").is_dir()
+
+    def test_no_new_refusal_reason_was_minted(self):
+        assert cmd.REFUSAL_REASONS == (
+            "LADDER_CLOSED",
+            "NEXT_READING_REFUSED",
+            "ORDINAL_UNAVAILABLE",
+            "PRECONDITION_UNMET",
+            "RECORD_REFUSED",
+            "SPECIFICATION_DIGEST_MISMATCH",
+        )
+        for code in win.WRITER_CODES:
+            assert code not in cmd.REFUSAL_REASONS
