@@ -42,7 +42,7 @@ This set is exactly the framework's **Visit A**. The operator ruling and the fra
 
 | # | Step | State |
 |---|---|---|
-| 2 | Author + freeze the entry's result schema | **GAP.** `catalog.ENTRY_KIND_RESULT_SCHEMA` declared at `catalog.py:60`, zero producers, zero consumers |
+| 2 | Author + freeze the entry's result schema | **Transport EXISTS.** The catalog is kind-agnostic; `ENTRY_KIND_RESULT_SCHEMA` (`catalog.py:60`) authors, projects, resolves and reads like any other kind, and a test proves it. Missing: a productive producer, and the relational binding of a task or evaluator to a named schema version and digest |
 | 9 | Start the runtime from published artifacts | **GAP.** `project-launch` renders a start script + `SCRIPT_READY`; nothing executes it |
 | 10 | Plan the run — QUALIFICATION manifest with its layer | **GAP.** `manifest.create_manifest` accepts it; no caller passes it. `adapters/manual_prp_lifecycle.py` is the only lifecycle adapter and hardcodes `RUN_KIND_PRP` (`:28`, `:74`) |
 | 11 | Bind run-spec to catalog + task + evaluator, versions AND digests | **GAP.** `create_manifest` takes a bare `run_spec_id`, no catalog reference; no pre-start check |
@@ -51,7 +51,7 @@ This set is exactly the framework's **Visit A**. The operator ruling and the fra
 | 16 | Ingest as `RUN_RECORDED` | **EXISTS, lossy.** `ledger/bundles._run_block` drops `layer`, `qualification_layer`, `qualification_id`, `judged_results`, `task_reference` |
 | 18–21 | Qualification identity, status, evidence-complete, sealed record | **GAP.** `qualification_plan_version`, `qualification_status`, `qualification_evidence_complete` — zero hits in the tree |
 
-**Catalog.** Admission path complete and working (author → `SPECIFICATION_AUTHORIZED` → views → binding resolution, four closed refusals). **`qualification_content` is read by nothing.**
+**Catalog.** Admission path complete and working (author → `SPECIFICATION_AUTHORIZED` → views → binding resolution, four closed refusals), and deliberately kind-agnostic: it checks shape and does not interpret body content. **`qualification_content` is not a field of this contract** — it appears only as a hand-written key in two demo fixture bodies.
 
 **Frozen contract.** Fixes A1–A7, B1–B3, C1–C5, D (L0–L5 + D-L1…D-L5), E1–E6, F1–F9, G1–G4, H1–H3, J1–J4. Zero occurrences of "visit" — it partitions by LAYER only. **This is an ownership boundary, not an omission:** the contract governs measurement semantics; the visit split is program sequencing and lives in the framework (§3.8).
 
@@ -238,9 +238,12 @@ Success is not a target line count. Pressing a file just under the refactor thre
 
 | AP | Content | Depends on |
 |---|---|---|
-| AP-1 | Catalog hardening: enforce `qualification_content`; activate `ENTRY_KIND_RESULT_SCHEMA` end to end | — |
 | AP-2 | Ingest loss repair: carry and validate the five dropped fields | — |
 | AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer (one AP per I13) | — |
+
+**AP-1 is CANCELLED (2026-08-01), its number not reused.** A fresh probe falsified both premises. `ENTRY_KIND_RESULT_SCHEMA` needed no activation: the catalog path is kind-agnostic — nothing branches on `entry_kind` anywhere — and a test already authors and resolves one. What is missing is not transport but the **relational binding**: a task or evaluator naming an authorized schema by version and digest, refused before start, validated at evaluation. Those duties belong to AP-4, AP-7, AP-10 and AP-11 and are named there.
+
+`qualification_content` was never a declared field either — it is one of five hand-written keys inside `body` in two demo fixtures, and the catalog checks shape without interpreting content. It is **not** introduced, because membership is not an intrinsic property of an entry: an entry is qualification content of a plan exactly when that authorized plan binds it by role, version and digest. A stored flag could contradict the binding in both directions, and storing it would repeat §3.11's error one level down, where I10 already holds that effective state is derived and never stored. The generic catalog stays kind-agnostic; qualification-specific body validation belongs to the contract modules AP-4 and AP-6 build, not to `ledger/catalog.py`.
 
 **Phase 2 — author and authorize the suite.** The plan instance is produced *after* the entries exist, so it binds real digests instead of freezing an empty shell.
 
@@ -248,7 +251,7 @@ Success is not a target line count. Pressing a file just under the refactor thre
 |---|---|---|
 | AP-4 | `QualificationPlanV1` **contract** (schema only): contract version, catalog version, task/evaluator/schema digests, layer, partition, pack, sampling regime, visit, required-campaign set, completeness rule | — |
 | AP-5 | D-L1 gate-rule matrix, authored cost-blind (§3.3); resulting trial budget computed and reported | AP-4 |
-| AP-6 | Author the Visit-A and Visit-B tasks, evaluators and result schemas | AP-1, AP-4, AP-5 |
+| AP-6 | Author the Visit-A and Visit-B tasks, evaluators and result schemas | AP-4, AP-5 |
 | AP-7 | Produce the concrete plan **instance** over the exact versions and digests from AP-6 | AP-6 |
 | AP-8 | Triangle review of suite + plan, then operator authorization as a ledger event. **Acceptance: Visit-B entries are authorized, implementation deferred to S3-B** | AP-7 |
 
@@ -257,8 +260,8 @@ Success is not a target line count. Pressing a file just under the refactor thre
 | AP | Content | Depends on |
 |---|---|---|
 | AP-9 | `qualification_plan_version` + `qualification_id` constructor | AP-8 |
-| AP-10 | QUALIFICATION manifest + layer + run-spec binding with pre-start refusal | AP-1, AP-9 |
-| AP-11 | Evaluator registry; `d21` registered with a result contract | AP-1 |
+| AP-10 | QUALIFICATION manifest + layer + run-spec binding with pre-start refusal | AP-9 |
+| AP-11 | Evaluator registry; `d21` registered with a result contract. The evaluator validates its result against the **authorized** schema, resolved by version and digest — not against a shape it carries itself | AP-6 |
 | AP-12 | Catalog-bound task execution in the driver | AP-10, AP-11 |
 
 **Phase 4 — qualification persistence.** Order per §3.11: record before view, view before status.
