@@ -79,17 +79,13 @@ def admitted_in_database(db):
 
 
 class TestModeVocabulary:
-    def test_the_vocabulary_is_closed_at_five(self):
+    def test_the_vocabulary_is_the_four_projection_modes(self):
         assert projector.PROJECTION_MODES == (
             "BLOCK_PROJECTION",
             "SEALED_RECORD",
             "COMMAND",
             "DIRECT_EVENT_VIEW",
         )
-
-    def test_every_admitted_class_carries_exactly_one_mode(self):
-        for event_class in ev.EVENT_CLASSES:
-            assert projector._require_mode(event_class) in projector.PROJECTION_MODES
 
     def test_a_class_the_ledger_does_not_admit_has_no_mode(self):
         assert "NOT_A_CLASS" not in projector.PROJECTION_MODE

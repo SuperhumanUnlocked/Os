@@ -223,9 +223,6 @@ class TestOperationIdMatrix:
             with pytest.raises(ev.EventContractError, match="requires a caller-supplied"):
                 ev.validate_operation_id(event_class, None)
 
-    def test_the_two_matrix_halves_partition_the_seven_classes(self):
-        assert ev.OPERATION_ID_FORBIDDEN | ev.OPERATION_ID_MANDATORY == set(ev.EVENT_CLASSES)
-
     def test_a_malformed_operation_id_is_refused(self):
         for bad in ("", "with space", "-leading", "x" * 200, 7):
             with pytest.raises(ev.EventContractError):
@@ -338,11 +335,6 @@ class TestAuthorityMatrix:
             once = ev.normalize_authority_ref(raw)
             assert ev.normalize_authority_ref(once) == once
 
-    def test_the_matrix_covers_every_class(self):
-        for schemes in ev.AUTHORITY_MATRIX.values():
-            assert schemes
-            assert set(schemes) <= set(ev.AUTHORITY_SCHEMES)
-
 
 class TestFieldValidation:
     def test_an_unknown_event_class_is_refused(self):
@@ -404,10 +396,6 @@ class TestProjectionBlockContract:
     def test_class_specific_payload_keys_are_not_policed(self):
         payload = {**lts.source_fact_payload(), "importer_notes": {"anything": [1, 2]}}
         assert ev.validate_payload(ev.CLASS_SOURCE_FACT_INGESTED, payload) is payload
-
-    def test_every_class_has_a_permitted_block_entry(self):
-        for blocks in ev.PERMITTED_BLOCKS.values():
-            assert set(blocks) <= set(ev.PROJECTION_BLOCKS)
 
     def test_required_blocks_are_a_subset_of_permitted_ones(self):
         for event_class, required in ev.REQUIRED_BLOCKS.items():

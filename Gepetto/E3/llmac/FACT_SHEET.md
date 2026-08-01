@@ -16,23 +16,21 @@ derived from them and rebuildable from them alone.
 | DB key | `llmac` (registered in `persistence/db_registry.py`) |
 | Role / owner | `llmac_ledger` / `E3` |
 | File | `Gepetto/E3/llmac/data/llmac.db` (gitignored) |
-| Migrations | `Gepetto/E3/llmac/migrations/` — `001`…`005`, linear |
+| Migrations | `Gepetto/E3/llmac/migrations/` — one baseline, `001_llmac_ledger_baseline.sql` |
 | Seeds | none. An append-only ledger has no synthetic seed. |
 | Baseline | `Gepetto/E3/llmac/backups/llmac_baseline.json` — **`backups/`, never `seeds/`**: a backup artifact, not curated content to reseed from |
-| Classification | `Gepetto/E3/llmac/classification_manifest.yaml` — 10 tables / 87 columns, all `backup-authoritative` |
+| Classification | `Gepetto/E3/llmac/classification_manifest.yaml` — 21 tables / 219 columns, all `backup-authoritative` |
 
 Migration channel is `python -m Gepetto.persistence migrate up --db llmac` and only that. The
 llmac write commands refuse while a migration is pending; they never migrate as a side effect.
 
 ### Migrations
 
-| # | Adds |
-|---|---|
-| 001 | `ledger_meta`, `events` spine, the 8 append-only projections |
-| 002 | the 9 `<table>_effective` views |
-| 003 | nullable `subjects.subject_descriptor` + `descriptor_absence_reason`; `runs.legacy_campaign_ref`; `runs_effective.campaign_scope` |
-| 004 | `catalog_entries`, `catalog_entries_latest` views |
-| 005 | `devices.device_descriptor_ref` |
+One baseline builds the whole schema: `ledger_meta` (carrying `projection_schema_version` and
+`schema_epoch`), `ledger_admitted_event_classes`, the `events` spine, 18 append-only
+projections, the 19 `<table>_effective` views, and the four derived read views. The eight-step
+history it replaced lifted one populated database from version to version; that database is
+retired, and the history survives in git.
 
 ---
 
@@ -41,7 +39,7 @@ llmac write commands refuse while a migration is pending; they never migrate as 
 | Module | Duty |
 |---|---|
 | `connection.py` | the one private connection factory and its per-mode SQLite authorizer (append · rebuild · migration · restore · ro); owns the authoritative table list |
-| `events.py` | the event contract: 7 classes, two-digest identity, authority and operation-id matrices, reserved projection blocks, dispositions |
+| `events.py` | the event contract: one registry declaring every admitted class, two-digest identity, and the authority, operation-id, block and projection matrices derived from it |
 | `writer.py` | `append_event()` — the sole production append path; one transaction for the event and all its projections |
 | `projector.py` | canonical event → projection-row mapping, row SQL, and the two-database rebuild contract |
 | `views.py` | effective-state read API over the views |
@@ -58,7 +56,7 @@ llmac write commands refuse while a migration is pending; they never migrate as 
 
 ## Event contract
 
-Seven classes. `event_digest = sha256` over the semantic envelope (`event_class`,
+Fifteen admitted classes, declared once in `EVENT_SPECS`. `event_digest = sha256` over the semantic envelope (`event_class`,
 `event_schema_version`, normalized `authority_ref`, `supersedes_event_ref`, `payload_digest`,
 `operation_id` when present) — never over `recorded_at` or `ledger_seq`, which is why
 re-ingesting a fact reproduces its identity instead of minting a second event.
@@ -68,10 +66,19 @@ re-ingesting a fact reproduces its identity instead of minting a second event.
 | `SPECIFICATION_AUTHORIZED` | `catalog:` **or** the `OPERATOR_INTERIM` sentinel (the only class the sentinel serves) | MANDATORY |
 | `SOURCE_FACT_INGESTED` | `importer:` | **FORBIDDEN** |
 | `RUN_RECORDED` | `run-spec:` | **FORBIDDEN** |
-| `EXTRACTION_CORRECTED` | `importer:` · `operator:` · `triangle:` | MANDATORY |
 | `INTERPRETATION_ADDED` | `operator:` · `triangle:` · `mk:` · **`legacy:`** | MANDATORY |
 | `RECLASSIFICATION_AUTHORIZED` | `triangle:` · `operator:` · `mk:` · **`legacy:`** | MANDATORY |
-| `RETENTION_RECORDED` | `operator:` | MANDATORY |
+| the eight `*_SEALED` campaign records | `importer:` (`importer:llmac-campaign-seal@1`) | MANDATORY |
+| `CAMPAIGN_COMMAND_ACCEPTED` · `CAMPAIGN_COMMAND_TERMINATED` | `importer:` (same seal) | MANDATORY |
+
+**Reserved, not admitted:** `EXTRACTION_CORRECTED` and `RETENTION_RECORDED`. The constants and
+their semantics stay; the registry does not declare them and the database's admission table does
+not carry them, so `events.event_class` refuses them by foreign key.
+
+Which classes a database accepts is a table, `ledger_admitted_event_classes`, written by the
+baseline and referenced by `events.event_class` — not a CHECK. The registry declares its own
+list and the baseline writes its own; a conformance test demands they agree, which is only worth
+running while the two arrive independently.
 
 `legacy:` is scope-locked to the two overlay classes and validates for no other. It exists
 because pre-ledger artifacts authorize themselves by being the recorded artifact — the identity
@@ -79,7 +86,7 @@ migration record names no person, and inventing one would be fiction. A body tha
 its scheme (`operator:operator`) is refused as a placeholder.
 
 The two content-identified classes forbid `operation_id` because their payload digests *are* the
-identity; the five decision classes require one, always caller-supplied at the top of the stack —
+identity; the other thirteen require one, always caller-supplied at the top of the stack —
 nothing in this package generates identifiers.
 
 ### Dispositions
@@ -100,10 +107,10 @@ Eight projections — `subjects`, `subject_snapshots`, `campaigns`, `runs`, `run
 `source_artifacts`, `devices`, `overlay_records` — each row bound to its `origin_event_digest`
 and `ledger_seq`. All append-only: a successor is a new row, never an update.
 
-Nine `<table>_effective` views resolve what holds now: an event no later event superseded, and
-the highest `ledger_seq` per business identity. Superseded rows stay fully readable in the base
-tables. `projection_schema_version` is DB-wide (currently 1); a change is a migration plus a full
-scratch rebuild, never edited logic over old rows.
+Nineteen `<table>_effective` views resolve what holds now — one per authoritative table: an
+event no later event superseded, and the highest `ledger_seq` per business identity. Superseded
+rows stay fully readable in the base tables. `projection_schema_version` is DB-wide (currently
+4); a change is a migration plus a full scratch rebuild, never edited logic over old rows.
 
 A reclassification reinterprets a verdict and does **not** supersede its run (D-S14) — the run,
 its observations and its device stay effective, and only the verdict resolves through the
@@ -172,8 +179,9 @@ from Gepetto.E3.llmac.ledger.projector import rebuild
 ## What this is NOT
 
 - **Not a campaign runner.** No cell runner, no I12 state machine, no live start.
-- **Not purge execution.** `RETENTION_RECORDED` and `overlay_kind=RETENTION` exist; nothing
-  writes them. Retention tooling is the F-1 backlog item.
+- **Not purge execution.** `RETENTION_RECORDED` is reserved — named and documented, admitted by
+  neither the code registry nor the database. `overlay_kind=RETENTION` remains in the schema.
+  Retention tooling is the F-1 backlog item.
 - **Not G4.** S2a is the persistence foundation. Campaign readiness needs a real campaign-path
   consumer, which is **S2b** — a foundation does not certify itself campaign-ready.
 - **Not the file store's replacement.** The evidence roots remain the raw/transport layer and the
