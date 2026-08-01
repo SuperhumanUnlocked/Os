@@ -37,7 +37,6 @@ import re
 
 import pytest
 
-from Gepetto.E3.llmac.contracts import launch_admission_v1 as la
 from Gepetto.E3.llmac.ledger import connection as cx
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.ledger import projector
@@ -45,20 +44,22 @@ from Gepetto.E3.llmac.ledger import writer
 
 from . import campaign_cell_v1_test_support as cellsup
 from . import campaign_preparation_v1_test_support as prepsup
-from . import hypothesis_attempt_v1_test_support as attsup
-from . import hypothesis_v1_test_support as hysup
 from . import ledger_test_support as lts
-from . import window_handoff_v1_test_support as whsup
+from .projection_mode_test_support import (
+    CLASS_FIXTURES,
+    FIXTURED_CLASSES,
+    PREREQUISITES,
+    accepted_payload,
+    append,
+    build,
+    event_count,
+    terminated_payload,
+)
 
 
 @pytest.fixture
 def db(tmp_path):
     return lts.ledger_db(tmp_path)
-
-
-def event_count(db):
-    with cx.read_session(db) as conn:
-        return conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"]
 
 
 # The enumerating CHECK on the column. The operation-id CHECK also names two classes, so an
@@ -79,148 +80,6 @@ def stored_class_check(db):
     match = _CLASS_CHECK_RE.search(row["sql"])
     assert match is not None, "the events table carries no enumerating event_class CHECK"
     return set(re.findall(r"'([^']+)'", match.group("body")))
-
-
-# ==========================================================================
-# One valid event per admitted class
-# ==========================================================================
-# Built once here so the fail-closed cases and the positive round trip exercise the same
-# payloads. The two campaign families need a caller-supplied operation_id; a command needs
-# the operation_id to BE its command_id, which is what `_command_row` cross-checks.
-
-CAMPAIGN_COMMAND_ID = "cmd-modes-1"
-
-
-def accepted_payload():
-    return {
-        "command_id": CAMPAIGN_COMMAND_ID,
-        "command_digest": "a" * 64,
-        "command_schema_version": 1,
-        "command_type": "SEAL_COLUMN",
-        "target_kind": "COLUMN",
-        "target_id": "c" * 64,
-        "authority_ref": {"kind": "OPERATOR", "id": "mirko"},
-        "preconditions": [
-            {"name": "COLUMN_ABSENT", "as_read": None, "input_event_digest": None}
-        ],
-        "accepted_at": "2026-08-01T10:00:00Z",
-    }
-
-
-def terminated_payload(accepted_ref):
-    return {
-        "command_id": CAMPAIGN_COMMAND_ID,
-        "accepted_event_ref": accepted_ref,
-        "outcome": "COMPLETED",
-        "refusal_reason": None,
-        "produced": [],
-        "terminated_at": "2026-08-01T10:00:05Z",
-    }
-
-
-def admission_record():
-    return la.seal_admission(
-        {
-            "admission_schema_version": la.ADMISSION_SCHEMA_VERSION,
-            la.HANDOFF_REF_FIELD: whsup.ROOT_A[la.RECORD_DIGEST_FIELD],
-            la.RECORD_DIGEST_FIELD: None,
-            "cell_id": whsup.ROOT_A["cell_id"],
-            "visit": whsup.ROOT_A["visit"],
-            "catalog_resolution_event_ref": "d" * 64,
-            "descriptor_event_ref": "e" * 64,
-            "observation_event_ref": "f" * 64,
-            "requested_by_authority_ref": {"kind": "OPERATOR", "id": "operator:mirko"},
-            "computed_by": {"consumer": "llmac-window-consumer", "rule_version": "v1"},
-            "artifact_generation_admissible": True,
-            "live_start_admissible": True,
-            "refusal_reasons": [],
-            "computed_at": "2026-08-01T12:00:00Z",
-        }
-    )
-
-
-RUN_ID = "0197c4c0-3a00-7e5c-a143-bd8f601c3e77"
-
-# class -> (payload factory, the projection tables that append must touch). The table sets are
-# read off the payloads, not off the mode: a mode that silently changed what projects would
-# otherwise still pass.
-CLASS_FIXTURES = (
-    (ev.CLASS_SPECIFICATION_AUTHORIZED, lts.specification_payload, {"devices"}),
-    (ev.CLASS_SOURCE_FACT_INGESTED, lts.source_fact_payload, {"source_artifacts"}),
-    (
-        ev.CLASS_RUN_RECORDED,
-        lambda: lts.run_payload(RUN_ID),
-        {"runs", "subjects", "campaigns", "run_observations", "devices"},
-    ),
-    (
-        ev.CLASS_EXTRACTION_CORRECTED,
-        lambda: lts.correction_payload(RUN_ID),
-        {"run_observations"},
-    ),
-    (
-        ev.CLASS_INTERPRETATION_ADDED,
-        lambda: lts.overlay_payload(RUN_ID, overlay_kind=ev.OVERLAY_IDENTITY_MIGRATION),
-        {"overlay_records"},
-    ),
-    (
-        ev.CLASS_RECLASSIFICATION_AUTHORIZED,
-        lambda: lts.overlay_payload(RUN_ID),
-        {"overlay_records"},
-    ),
-    (ev.CLASS_RETENTION_RECORDED, lts.retention_payload, {"overlay_records"}),
-    (ev.CLASS_CAMPAIGN_COLUMN_SEALED, prepsup.column, {"campaign_columns"}),
-    (
-        ev.CLASS_CANDIDATE_DECISION_SEALED,
-        prepsup.candidate,
-        {"campaign_candidate_decisions"},
-    ),
-    (ev.CLASS_CAMPAIGN_CELL_SEALED, cellsup.cell, {"campaign_cells"}),
-    (ev.CLASS_HYPOTHESIS_SEALED, lambda: hysup.H1, {"campaign_hypotheses"}),
-    (
-        ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED,
-        lambda: attsup.AUTH_H1,
-        {"campaign_hypothesis_authorizations"},
-    ),
-    (ev.CLASS_HYPOTHESIS_ATTEMPT_SEALED, attsup.attempt, {"campaign_attempts"}),
-    (ev.CLASS_WINDOW_HANDOFF_SEALED, lambda: whsup.ROOT_A, {"campaign_handoffs"}),
-    (ev.CLASS_LAUNCH_ADMISSION_SEALED, admission_record, {"campaign_launch_admissions"}),
-    (
-        ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED,
-        accepted_payload,
-        {"campaign_commands_accepted"},
-    ),
-)
-
-FIXTURED_CLASSES = {cls for cls, _p, _t in CLASS_FIXTURES} | {
-    ev.CLASS_CAMPAIGN_COMMAND_TERMINATED
-}
-
-# An authorization resolves its ordinal from the hypothesis row inside the same transaction, so
-# it cannot be the first event in a ledger. The only ordering the fixtures need.
-PREREQUISITES: dict[str, tuple[tuple[str, object], ...]] = {
-    ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED: (
-        (ev.CLASS_HYPOTHESIS_SEALED, lambda: hysup.H1),
-    ),
-}
-
-
-def append(db, event_class, payload):
-    """One append with the class's own authority. Campaign classes carry the seal authority."""
-    if event_class in ev.CAMPAIGN_CLASSES:
-        operation_id = (
-            CAMPAIGN_COMMAND_ID
-            if event_class in ev.CAMPAIGN_COMMAND_CLASSES
-            else f"op-{event_class.lower()}"
-        )
-        return writer.append_event(
-            db,
-            event_class=event_class,
-            authority_ref=ev.CAMPAIGN_SEAL_AUTHORITY,
-            payload=payload,
-            operation_id=operation_id,
-            recorded_at="2026-08-01T10:00:00+00:00",
-        )
-    return lts.append(db, event_class, payload)
 
 
 # ==========================================================================
@@ -444,19 +303,7 @@ class TestDirectEventViews:
 
 class TestFailClosedDispatch:
     def _event(self, event_class, payload):
-        kwargs = {"event_class": event_class, "payload": payload}
-        if event_class in ev.CAMPAIGN_CLASSES:
-            kwargs["authority_ref"] = ev.CAMPAIGN_SEAL_AUTHORITY
-            kwargs["operation_id"] = (
-                CAMPAIGN_COMMAND_ID
-                if event_class in ev.CAMPAIGN_COMMAND_CLASSES
-                else "op-1"
-            )
-        else:
-            kwargs["authority_ref"] = lts.AUTHORITY_BY_CLASS[event_class]
-            if event_class in ev.OPERATION_ID_MANDATORY:
-                kwargs["operation_id"] = "op-1"
-        return ev.build_event(**kwargs)
+        return build(event_class, payload)
 
     def test_a_class_with_no_mode_refuses(self, monkeypatch):
         event = self._event(ev.CLASS_CAMPAIGN_COLUMN_SEALED, prepsup.column())

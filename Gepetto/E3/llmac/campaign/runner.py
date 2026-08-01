@@ -536,6 +536,10 @@ def submit(
             ],
             recorded_at=recorded_at,
         )
+    except projector.ProjectorDefect:
+        # Not the record: a registration or a schema behind the code. The next invocation after
+        # the fix succeeds, so the command stays open and the operator sees the defect unmasked.
+        raise
     except projector.ProjectorError as exc:
         # The record itself is bad, and it will still be bad on the next invocation, so the
         # command is closed rather than left open for a resume that cannot succeed.

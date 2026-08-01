@@ -36,6 +36,7 @@ metadata and never reaches either digest, so pinning it cannot change an identit
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -73,7 +74,15 @@ def _existing_seq(conn: sqlite3.Connection, event_digest: str) -> int | None:
     return None if row is None else int(row[0])
 
 
+# The ledger moved under this caller: another writer holds the business key it aimed at.
+# Only ever claimed from a read that FOUND the holder.
 COMMAND_STALE = "COMMAND_STALE"
+# The database refused and no conflicting key was found. Says nothing about the caller's work,
+# so nothing downstream may record it as an outcome.
+LEDGER_INTEGRITY_ERROR = "LEDGER_INTEGRITY_ERROR"
+# This database's own class vocabulary does not contain the class -- the schema is behind the
+# code. Raised from an explicit check, never inferred from a constraint failure.
+EVENT_CLASS_NOT_ADMITTED = "EVENT_CLASS_NOT_ADMITTED"
 
 # A group is written in this order whatever order the caller supplied. Only the pairs that
 # genuinely depend on each other are ordered; everything else keeps the caller's sequence.
@@ -137,6 +146,133 @@ def _validate_group(events: list[ev.LedgerEvent]) -> None:
     _order_group(events)
 
 
+def _require_admission(
+    conn: sqlite3.Connection, events: list[ev.LedgerEvent]
+) -> None:
+    """What this database will accept, asked before the first insert rather than inferred from
+    the constraint failure afterwards. SQLite answers UNIQUE, CHECK, FK and NOT NULL with one
+    exception type, so a class the schema does not know is unrecognisable once it is thrown."""
+    admitted = projector.admitted_event_classes(conn)
+    unadmitted = sorted({e.event_class for e in events if e.event_class not in admitted})
+    if unadmitted:
+        raise WriterError(
+            f"{EVENT_CLASS_NOT_ADMITTED}: this ledger does not admit event class(es) "
+            f"{', '.join(unadmitted)}; the schema is behind the code and nothing was attempted"
+        )
+
+    wanted: set[str] = set()
+    for event in events:
+        wanted |= projector.projected_tables(event)
+    unregistered = sorted(wanted - set(conn_mod.PROJECTION_TABLES))
+    if unregistered:
+        raise WriterError(
+            f"{LEDGER_INTEGRITY_ERROR}: no such projection table(s): "
+            f"{', '.join(unregistered)}"
+        )
+    present = {
+        row["name"]
+        for row in conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'")
+    }
+    missing = sorted(wanted - present)
+    if missing:
+        raise WriterError(
+            f"{LEDGER_INTEGRITY_ERROR}: this ledger carries no projection table "
+            f"{', '.join(missing)}; the schema is behind the code"
+        )
+
+
+@dataclass(frozen=True)
+class _UniqueIndex:
+    name: str
+    columns: tuple[str, ...]
+    predicate: str | None
+
+
+# Everything after the index's own WHERE is its partial predicate. Read from the schema rather
+# than restated here: the partial indexes ARE the business keys that can legitimately conflict.
+_PARTIAL_INDEX_RE = re.compile(r"\bWHERE\b(?P<predicate>.+)$", re.IGNORECASE | re.DOTALL)
+
+
+def _unique_indexes(conn: sqlite3.Connection, table: str) -> list[_UniqueIndex]:
+    found: list[_UniqueIndex] = []
+    for row in conn.execute(f"PRAGMA index_list({table})").fetchall():
+        if not row["unique"]:
+            continue
+        columns = tuple(
+            info["name"]
+            for info in conn.execute(f"PRAGMA index_info({row['name']})").fetchall()
+            if info["name"] is not None
+        )
+        if not columns:
+            continue
+        definition = conn.execute(
+            "SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?", (row["name"],)
+        ).fetchone()
+        predicate = None
+        if definition is not None and definition["sql"] is not None:
+            match = _PARTIAL_INDEX_RE.search(definition["sql"])
+            predicate = None if match is None else match.group("predicate").strip()
+        found.append(_UniqueIndex(row["name"], columns, predicate))
+    return found
+
+
+def _index_holder(
+    conn: sqlite3.Connection, table: str, index: _UniqueIndex, row: dict
+) -> str | None:
+    """The origin event of a row already occupying this key, or None."""
+    # A NULL never collides in a SQLite unique index, and a column the row does not carry
+    # cannot be compared at all -- neither is a demonstration.
+    if any(column not in row or row[column] is None for column in index.columns):
+        return None
+    where = " AND ".join(f"{column} = ?" for column in index.columns)
+    if index.predicate:
+        where = f"{where} AND ({index.predicate})"
+    found = conn.execute(
+        f"SELECT origin_event_digest FROM {table} WHERE {where} LIMIT 1",
+        tuple(row[column] for column in index.columns),
+    ).fetchone()
+    return None if found is None else found["origin_event_digest"]
+
+
+def _demonstrate_conflict(
+    db_path: str | Path, events: list[ev.LedgerEvent]
+) -> str | None:
+    """Find the row that refused this group, or return None and let the caller say so.
+
+    Read on a second connection: the append surface denies PRAGMA, and the index metadata is
+    what makes the demonstration schema-derived rather than a restated key list.
+    """
+    try:
+        with conn_mod.read_session(Path(db_path)) as conn:
+            for event in events:
+                seq = _existing_seq(conn, event.event_digest)
+                if seq is not None:
+                    return (
+                        f"{event.event_class} {event.event_digest[:12]} is already at "
+                        f"ledger_seq {seq}"
+                    )
+            for event in events:
+                try:
+                    rows = projector.project_event(event, 0)
+                except Exception:  # noqa: BLE001 - an underivable row demonstrates nothing
+                    continue
+                for table, table_rows in rows.items():
+                    for row in table_rows:
+                        for index in _unique_indexes(conn, table):
+                            holder = _index_holder(conn, table, index, row)
+                            if holder is not None and holder != event.event_digest:
+                                key = ", ".join(
+                                    f"{column}={row[column]!r}" for column in index.columns
+                                )
+                                return (
+                                    f"{table}.{index.name} already holds {key} for event "
+                                    f"{holder[:12]}"
+                                )
+    except sqlite3.Error:
+        return None
+    return None
+
+
 def _append_group(
     db_path: str | Path, events: list[ev.LedgerEvent], stamp: str
 ) -> GroupResult:
@@ -146,6 +282,7 @@ def _append_group(
 
     with conn_mod.append_session(db_path) as conn:
         projector.require_projection_version(conn)
+        _require_admission(conn, ordered)
         conn.execute("BEGIN IMMEDIATE")
         results: list[AppendResult] = []
         try:
@@ -192,9 +329,17 @@ def _append_group(
                         ),),
                         inserted=0,
                     )
-            # A group that lost a uniqueness race is stale, not half-written: nothing landed.
+            # One exception type covers UNIQUE, CHECK, FK and NOT NULL, so `exc` cannot say
+            # which happened: it is carried for diagnosis, and the code comes from the read.
+            demonstration = _demonstrate_conflict(db_path, ordered)
+            if demonstration is not None:
+                raise WriterError(
+                    f"{COMMAND_STALE}: the ledger moved under this group and wrote no row; "
+                    f"{demonstration}"
+                ) from exc
             raise WriterError(
-                f"{COMMAND_STALE}: the ledger refused the group and wrote no row: {exc}"
+                f"{LEDGER_INTEGRITY_ERROR}: the ledger refused the group and wrote no row, and "
+                f"no conflicting business key was found, so this is not a lost race: {exc}"
             ) from exc
         except BaseException:
             conn.execute("ROLLBACK")

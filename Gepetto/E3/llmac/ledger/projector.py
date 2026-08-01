@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -69,10 +70,24 @@ DIFFERENCE_SAMPLE = 10
 
 
 class ProjectorError(RuntimeError):
-    """A projection could not be derived, written or verified."""
+    """A projection could not be derived, written or verified.
+
+    Raised bare, it means the EVENT is wrong: a payload the row builders refuse. That is a
+    business refusal, and it will be refused identically on every retry.
+    """
 
 
-class ProjectionModeError(ProjectorError):
+class ProjectorDefect(ProjectorError):
+    """This code or this database is wrong, not the event.
+
+    The separating question is whether the same call succeeds after a fix. A missing
+    registration or a schema behind the code does; a malformed record does not. Callers that
+    close work over a refusal must let a defect through instead -- closing a command over a
+    defect records a business outcome that never happened.
+    """
+
+
+class ProjectionModeError(ProjectorDefect):
     """A class carries no projection mode, or does not satisfy the one it carries."""
 
 
@@ -803,24 +818,75 @@ def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict
     }
 
 
-def _sealed_record_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
-    if event.event_class not in _CAMPAIGN_SPEC:
+def _sealed_record_table(event_class: str) -> str:
+    if event_class not in _CAMPAIGN_SPEC:
         raise ProjectionModeError(
-            f"{event.event_class} is {MODE_SEALED_RECORD} but names no contract module, table "
+            f"{event_class} is {MODE_SEALED_RECORD} but names no contract module, table "
             f"or lifted fields; register it in _CAMPAIGN_SPEC"
         )
+    return _CAMPAIGN_SPEC[event_class][1]
+
+
+def _command_table(event_class: str) -> str:
+    if event_class not in _COMMAND_SPEC:
+        raise ProjectionModeError(
+            f"{event_class} is {MODE_COMMAND} but names no table or lifted fields; "
+            f"register it in _COMMAND_SPEC"
+        )
+    return _COMMAND_SPEC[event_class][0]
+
+
+def _sealed_record_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
+    _sealed_record_table(event.event_class)
     table, row = _campaign_record_row(event)
     return {table: [row]}
 
 
 def _command_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
-    if event.event_class not in _COMMAND_SPEC:
-        raise ProjectionModeError(
-            f"{event.event_class} is {MODE_COMMAND} but names no table or lifted fields; "
-            f"register it in _COMMAND_SPEC"
-        )
+    _command_table(event.event_class)
     table, row = _command_row(event)
     return {table: [row]}
+
+
+def projected_tables(event: ev.LedgerEvent) -> frozenset[str]:
+    """Which projection tables this event will write, derived without a ledger_seq.
+
+    Lets a caller admit the write before opening it. The block path is answered by building
+    the rows rather than by a second table list, so the two cannot drift apart.
+    """
+    mode = _require_mode(event.event_class)
+    if mode == MODE_SEALED_RECORD:
+        return frozenset({_sealed_record_table(event.event_class)})
+    if mode == MODE_COMMAND:
+        return frozenset({_command_table(event.event_class)})
+    return frozenset(_block_rows(event))
+
+
+# The vocabulary the DATABASE admits, which is not automatically the one this code declares:
+# `EVENT_CLASSES` and the stored CHECK are two lists, and a migration can be behind the code.
+_STORED_CLASS_CHECK_RE = re.compile(
+    r"event_class\s+TEXT\s+NOT NULL\s+CHECK\s*\(\s*event_class\s+IN\s*\((?P<body>[^)]*)\)",
+    re.IGNORECASE,
+)
+
+
+def admitted_event_classes(conn: sqlite3.Connection) -> frozenset[str]:
+    """The class set this database will accept, read from its own stored CREATE statement."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?",
+        (conn_mod.EVENTS_TABLE,),
+    ).fetchone()
+    if row is None or row["sql"] is None:
+        raise ProjectorDefect(
+            f"this database carries no {conn_mod.EVENTS_TABLE} table; run the migrations first"
+        )
+    match = _STORED_CLASS_CHECK_RE.search(row["sql"])
+    if match is None:
+        raise ProjectorDefect(
+            f"the stored {conn_mod.EVENTS_TABLE} statement carries no enumerating event_class "
+            f"CHECK, so what this database admits cannot be read"
+        )
+    return frozenset(re.findall(r"'([^']+)'", match.group("body")))
 
 
 def _block_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:
@@ -940,7 +1006,7 @@ def insert_projections(
     error reporting, not because the order carries meaning."""
     unknown = sorted(set(rows) - set(PROJECTION_TABLES))
     if unknown:
-        raise ProjectorError(f"no such projection table(s): {', '.join(unknown)}")
+        raise ProjectorDefect(f"no such projection table(s): {', '.join(unknown)}")
     _bind_campaign_context(conn, rows)
     written: dict[str, int] = {}
     for table in PROJECTION_TABLES:
@@ -966,16 +1032,16 @@ def require_projection_version(conn: sqlite3.Connection) -> int:
     try:
         stored = conn_mod.read_meta(conn, META_KEY_PROJECTION_VERSION)
     except sqlite3.Error as exc:
-        raise ProjectorError(
+        raise ProjectorDefect(
             f"the ledger database is not initialized ({exc}); run the migrations first"
         ) from exc
     if stored is None:
-        raise ProjectorError(
+        raise ProjectorDefect(
             f"the ledger database carries no {META_KEY_PROJECTION_VERSION}"
         )
     version = int(stored)
     if version != PROJECTION_SCHEMA_VERSION:
-        raise ProjectorError(
+        raise ProjectorDefect(
             f"projection_schema_version {version} in the database, "
             f"{PROJECTION_SCHEMA_VERSION} in this projector: a version change is a "
             f"migration plus a full rebuild, never a mixed-version database"
