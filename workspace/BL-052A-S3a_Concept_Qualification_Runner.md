@@ -251,6 +251,10 @@ The non-projection is declared, never silent — the collapse slice closed that 
 
 AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `judged_results` are checked as mappings and nothing more, `layer` keeps its existing admissible type with no new vocabulary, and the PRP `qualification_id` rule is preserved rather than extended. Tightening happens at each field's own contract. Probe findings that bound the package: `CLASS_RUN_RECORDED` is appended from exactly one site (`bundles.py:349`), and `events.py` constrains permitted **blocks**, not the fields inside them — so the field set lives solely in `_RUN_KEYS` and `events.py` is not touched.
 
+**Delivered 2026-08-01, with two rulings the implementation forced.** `RUN_RECORDED` is a BASE class, so `reject_nulls` runs over the whole payload and an explicit `null` makes the event unappendable. "Null stays null" is therefore implemented as **omit**, which is lossless under `.get()` because every one of the five is an H2-mandatory manifest key and the null/absent mapping is total. `judged_results: {}` is carried rather than omitted — an empty mapping is a value, and dropping it would be the reinterpretation the invariant forbids.
+
+**Open question handed to AP-4.** `layer` turned out to have no validator, no consumer and a single producer that writes `None`; it is carried untouched because imposing a type would have been new vocabulary. But `QualificationPlanV1` names *layer, partition, pack*, so AP-4 must settle what `layer` means beside `qualification_layer` — two manifest fields, one validated by `run_kind` and one not, both empty today.
+
 **Phase 2 — author and authorize the suite.** The plan instance is produced *after* the entries exist, so it binds real digests instead of freezing an empty shell.
 
 | AP | Content | Depends on |
@@ -288,6 +292,8 @@ AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `jud
 | AP-19 | Reclassification of the two records. **First an IST step:** if the existing overlay import already permits an authorized productive correction, no new command is built | AP-2 |
 
 AP-19 carries that IST condition deliberately — a new `RECLASSIFY_RUN` command would be infrastructure without new consumer value if the existing path already suffices.
+
+**Slice-close item: preparation for the BL-052 pause (operator ruling 2026-08-01).** S3-A's close is the seam at which BL-052 pauses for BL-119, because it is the last point before a live model start. W8 fills the ledger with campaign evidence, grows `harvest/` and puts runtime state on Spark; relocating an empty ledger is trivial, relocating a half-run Visit-A column is data risk. The closing packages therefore carry an explicit preparation item, not an afterthought: name it a **pause after S3-A, never a BL-052 closure**, since BL-119's own premise reads "not authorized before BL-052 closure" and that reading must be amended by ruling rather than by practice · record the ruling in `master.md` and in the BL-119 concept · and sweep this concept and its handoff for `D:\Lab` paths, the `Info_Transfer.md` channel and the current basetemps, none of which survive the relocation and none of which are in BL-119's scope. AP-18 lands before the pause by design: carrying a fresh E³↔EC/S2 adapter contract across a root move would be gratuitous risk.
 
 **Work orders are self-contained.** The PM chat already holds the concepts; if the executor reads them too, the same context is paid for twice against a shared token budget. The executor receives a cut order carrying exactly the slice its AP needs: affected IST rows with file and line, design instruction, fences, acceptance criteria. **No order instructs anyone to read a document.** Hard 5 KiB cap; if a self-contained order will not fit, the AP splits — pointers are not the fallback.
 
