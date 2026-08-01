@@ -266,24 +266,31 @@ MODE_BLOCK_PROJECTION = "BLOCK_PROJECTION"
 MODE_SEALED_RECORD = "SEALED_RECORD"
 MODE_COMMAND = "COMMAND"
 MODE_DIRECT_EVENT_VIEW = "DIRECT_EVENT_VIEW"
-MODE_EVENT_ONLY = "EVENT_ONLY"
 
 PROJECTION_MODES = (
     MODE_BLOCK_PROJECTION,
     MODE_SEALED_RECORD,
     MODE_COMMAND,
     MODE_DIRECT_EVENT_VIEW,
-    MODE_EVENT_ONLY,
 )
 
 # These two carry their whole fact in the row. No row means the fact is unreachable.
 ROW_BEARING_MODES = frozenset({MODE_SEALED_RECORD, MODE_COMMAND})
 
-# Recorded, never acted on. A class nothing appends is still fully admitted: narrowing the
-# admitted set is a schema decision, and a code list that disagreed with the stored CHECK is
-# the drift this registry exists to prevent.
+# Recorded, never acted on: a class nothing appends is still fully admitted. Retiring one is
+# a schema decision, taken in the same commit on both sides -- see RESERVED_EVENT_CLASSES.
 PRODUCER_PRESENT = "PRESENT"
 PRODUCER_ABSENT = "ABSENT"
+PRODUCERS = (PRODUCER_PRESENT, PRODUCER_ABSENT)
+
+# Named, documented, and not admitted. Both were fully specified and never appended, and
+# `RETENTION_RECORDED` also carried a hole the fail-closed dispatch could not close: it
+# permitted two blocks and required neither, so an append carrying neither projected nothing.
+# The constants stay because the semantics are still the design; the database refuses them.
+RESERVED_EVENT_CLASSES = (
+    CLASS_EXTRACTION_CORRECTED,
+    CLASS_RETENTION_RECORDED,
+)
 
 
 @dataclass(frozen=True)
@@ -306,6 +313,40 @@ class EventClassSpec:
     projection_fields: tuple[str, ...] = ()
     read_views: tuple[str, ...] = ()
     producer: str = PRODUCER_PRESENT
+
+    def __post_init__(self) -> None:
+        """Every field value against its own vocabulary, at declaration.
+
+        A mistyped policy silently lands the class in neither half of a derived partition,
+        which no downstream check can distinguish from a class that was never declared.
+        Cross-field policy -- which mode a family may take, required within permitted -- is
+        deliberately NOT checked here: those are relationships between two declarations, and
+        a test that compares them is only worth running while they stay independent.
+        """
+        for field, value, vocabulary in (
+            ("family", self.family, FAMILIES),
+            ("operation_id", self.operation_id, OPERATION_ID_POLICIES),
+            ("projection_mode", self.projection_mode, PROJECTION_MODES),
+            ("producer", self.producer, PRODUCERS),
+        ):
+            if value not in vocabulary:
+                raise EventContractError(
+                    f"{self.name}: {field} {value!r} is not one of {vocabulary}"
+                )
+        if not self.authority_schemes:
+            raise EventContractError(f"{self.name}: names no authority scheme")
+        for field, values, vocabulary in (
+            ("authority_schemes", self.authority_schemes, AUTHORITY_SCHEMES),
+            ("permitted_blocks", self.permitted_blocks, PROJECTION_BLOCKS),
+            ("required_blocks", self.required_blocks, PROJECTION_BLOCKS),
+            ("overlay_kinds", self.overlay_kinds, OVERLAY_KINDS),
+        ):
+            unknown = sorted(set(values) - set(vocabulary))
+            if unknown:
+                raise EventContractError(
+                    f"{self.name}: {field} names unknown {', '.join(unknown)}; "
+                    f"known are {vocabulary}"
+                )
 
 
 _CAMPAIGN_RECORD = dict(
@@ -365,18 +406,6 @@ EVENT_SPECS: tuple[EventClassSpec, ...] = (
         required_blocks=(BLOCK_RUN,),
     ),
     EventClassSpec(
-        name=CLASS_EXTRACTION_CORRECTED,
-        family=FAMILY_BASE,
-        operation_id=OPERATION_ID_REQUIRED,
-        # Not named in the concept's five-row matrix: the human-decision schemes plus, for a
-        # re-extraction, the versioned importer that produced it.
-        authority_schemes=(SCHEME_IMPORTER, SCHEME_OPERATOR, SCHEME_TRIANGLE),
-        projection_mode=MODE_BLOCK_PROJECTION,
-        permitted_blocks=(BLOCK_OBSERVATIONS,),
-        required_blocks=(BLOCK_OBSERVATIONS,),
-        producer=PRODUCER_ABSENT,
-    ),
-    EventClassSpec(
         name=CLASS_INTERPRETATION_ADDED,
         family=FAMILY_BASE,
         operation_id=OPERATION_ID_REQUIRED,
@@ -397,16 +426,6 @@ EVENT_SPECS: tuple[EventClassSpec, ...] = (
         permitted_blocks=(BLOCK_OVERLAY,),
         required_blocks=(BLOCK_OVERLAY,),
         overlay_kinds=(OVERLAY_RECLASSIFICATION,),
-    ),
-    EventClassSpec(
-        name=CLASS_RETENTION_RECORDED,
-        family=FAMILY_BASE,
-        operation_id=OPERATION_ID_REQUIRED,
-        authority_schemes=(SCHEME_OPERATOR,),
-        projection_mode=MODE_BLOCK_PROJECTION,
-        permitted_blocks=(BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
-        overlay_kinds=(OVERLAY_RETENTION,),
-        producer=PRODUCER_ABSENT,
     ),
     EventClassSpec(
         name=CLASS_CAMPAIGN_COLUMN_SEALED,

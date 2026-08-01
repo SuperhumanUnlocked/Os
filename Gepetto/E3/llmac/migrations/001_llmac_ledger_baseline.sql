@@ -39,6 +39,49 @@ CREATE TABLE ledger_meta (
 
 INSERT INTO ledger_meta (key, value) VALUES ('projection_schema_version', '4');
 
+-- The lineage this schema belongs to. A version number cannot name it: version 1 here is a
+-- different schema than version 1 was before the collapse, so a restore that compared only
+-- numbers would accept an incompatible historical ledger. The restore gate compares this.
+INSERT INTO ledger_meta (key, value) VALUES ('schema_epoch', 'llmac-baseline-2026-08');
+
+
+-- ============================================================
+-- ledger_admitted_event_classes — which classes this database accepts
+-- ============================================================
+-- Ledger metadata, not a projection: never rebuilt from the spine, never written by the
+-- append path, owned by this file alone. `events.event_class` references it, so an
+-- unadmitted class is refused by the database rather than by a CHECK that has to be
+-- rewritten under `writable_schema` every time the list moves.
+--
+-- The list below is deliberately hand-written and NOT generated from the code registry.
+-- A generator would derive both sides from one source, and the conformance check that
+-- compares them would then assert nothing. It is worth running only while the two arrive
+-- independently.
+--
+-- A row whose class events have referenced is never physically removed: the foreign key is
+-- what makes that true, and history is the point of a ledger.
+
+CREATE TABLE ledger_admitted_event_classes (
+    event_class TEXT PRIMARY KEY
+);
+
+INSERT INTO ledger_admitted_event_classes (event_class) VALUES
+    ('SPECIFICATION_AUTHORIZED'),
+    ('SOURCE_FACT_INGESTED'),
+    ('RUN_RECORDED'),
+    ('INTERPRETATION_ADDED'),
+    ('RECLASSIFICATION_AUTHORIZED'),
+    ('CAMPAIGN_COLUMN_SEALED'),
+    ('CANDIDATE_DECISION_SEALED'),
+    ('CAMPAIGN_CELL_SEALED'),
+    ('HYPOTHESIS_SEALED'),
+    ('HYPOTHESIS_AUTHORIZATION_SEALED'),
+    ('HYPOTHESIS_ATTEMPT_SEALED'),
+    ('WINDOW_HANDOFF_SEALED'),
+    ('LAUNCH_ADMISSION_SEALED'),
+    ('CAMPAIGN_COMMAND_ACCEPTED'),
+    ('CAMPAIGN_COMMAND_TERMINATED');
+
 
 -- ============================================================
 -- events — the spine; the only truth in this database
@@ -48,7 +91,7 @@ INSERT INTO ledger_meta (key, value) VALUES ('projection_schema_version', '4');
 -- event_digest, which excludes recorded_at and ledger_seq by
 -- construction so re-ingestion reproduces it.
 --
--- The second CHECK is the identity matrix, restated where no code path can
+-- The remaining CHECK is the identity matrix, restated where no code path can
 -- bypass it: content-identified classes must not carry an operation_id,
 -- decision classes must. It sits outside the statement because SQLite stores
 -- a CREATE body verbatim, comments included, and this one belongs to the
@@ -60,24 +103,8 @@ CREATE TABLE events (
                                  CHECK (length(event_digest) = 64),
     payload_digest       TEXT    NOT NULL
                                  CHECK (length(payload_digest) = 64),
-    event_class          TEXT    NOT NULL CHECK (event_class IN (
-                                     'SPECIFICATION_AUTHORIZED',
-                                     'SOURCE_FACT_INGESTED',
-                                     'RUN_RECORDED',
-                                     'EXTRACTION_CORRECTED',
-                                     'INTERPRETATION_ADDED',
-                                     'RECLASSIFICATION_AUTHORIZED',
-                                     'RETENTION_RECORDED',
-                                     'CAMPAIGN_COLUMN_SEALED',
-                                     'CANDIDATE_DECISION_SEALED',
-                                     'CAMPAIGN_CELL_SEALED',
-                                     'HYPOTHESIS_SEALED',
-                                     'HYPOTHESIS_AUTHORIZATION_SEALED',
-                                     'HYPOTHESIS_ATTEMPT_SEALED',
-                                     'WINDOW_HANDOFF_SEALED',
-                                     'LAUNCH_ADMISSION_SEALED',
-                                     'CAMPAIGN_COMMAND_ACCEPTED',
-                                     'CAMPAIGN_COMMAND_TERMINATED')),
+    event_class          TEXT    NOT NULL
+                                 REFERENCES ledger_admitted_event_classes(event_class),
     event_schema_version INTEGER NOT NULL CHECK (event_schema_version >= 1),
     authority_ref        TEXT    NOT NULL CHECK (length(authority_ref) > 0),
     supersedes_event_ref TEXT    REFERENCES events(event_digest),
@@ -404,7 +431,7 @@ CREATE TABLE campaign_cells (
     runtime_target        TEXT,
     profile_variant       TEXT,
     verdict               TEXT    NOT NULL,
-    -- F-2: schema now, methodology backlog. Never written by this AP.
+    -- F-2: schema now, methodology later. No writer fills these yet.
     comparability_key     TEXT,
     suite_version         TEXT,
     task_version          TEXT,
@@ -484,7 +511,7 @@ CREATE TABLE campaign_attempts (
     disposition                  TEXT    NOT NULL,
     failure_class                TEXT,
     occurred_at                  TEXT,
-    -- F-2: schema now, methodology backlog. Never written by this AP.
+    -- F-2: schema now, methodology later. No writer fills these yet.
     comparability_key            TEXT,
     suite_version                TEXT,
     task_version                 TEXT,

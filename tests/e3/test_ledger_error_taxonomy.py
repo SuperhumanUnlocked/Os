@@ -65,21 +65,14 @@ def entry(event_class, payload, operation_id):
     }
 
 
-def narrow_the_class_check(db, dropped):
-    """Put a disposable ledger in the real schema-behind-the-code state, by removing one class
-    from its stored CHECK. The same edit migration 006 makes, in the other direction."""
+def narrow_the_admitted_set(db, dropped):
+    """Put a disposable ledger in the real schema-behind-the-code state: a class the code
+    declares that this database does not admit."""
     with cx.migration_session(db) as conn:
-        sql = conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'events'"
-        ).fetchone()["sql"]
-        shrunk = sql.replace(f"'{dropped}',\n", "", 1)
-        assert shrunk != sql, f"{dropped} was not in the stored CHECK"
-        conn.execute("PRAGMA writable_schema = ON")
-        conn.execute(
-            "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'events'",
-            (shrunk,),
-        )
-        conn.execute("PRAGMA writable_schema = RESET")
+        deleted = conn.execute(
+            f"DELETE FROM {cx.ADMISSION_TABLE} WHERE event_class = ?", (dropped,)
+        ).rowcount
+    assert deleted == 1, f"{dropped} was not admitted to begin with"
 
 
 def seal_column_command(record, command_id="cmd-1"):
@@ -182,8 +175,8 @@ class TestAdmittedClasses:
         with cx.read_session(db) as conn:
             assert projector.admitted_event_classes(conn) == frozenset(ev.EVENT_CLASSES)
 
-    def test_a_narrowed_check_is_read_as_narrowed(self, db):
-        narrow_the_class_check(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
+    def test_a_narrowed_admission_set_is_read_as_narrowed(self, db):
+        narrow_the_admitted_set(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
         with cx.read_session(db) as conn:
             admitted = projector.admitted_event_classes(conn)
         assert ev.CLASS_LAUNCH_ADMISSION_SEALED not in admitted
@@ -206,7 +199,7 @@ class TestAdmittedClasses:
 
 class TestWriterAdmission:
     def test_an_unadmitted_class_is_named_before_anything_is_attempted(self, db):
-        narrow_the_class_check(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
+        narrow_the_admitted_set(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
         with pytest.raises(
             writer.WriterError, match=writer.EVENT_CLASS_NOT_ADMITTED
         ) as caught:
@@ -223,7 +216,7 @@ class TestWriterAdmission:
         assert event_count(db) == 0
 
     def test_no_sqlite_error_is_constructed_while_refusing_it(self, db, monkeypatch):
-        narrow_the_class_check(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
+        narrow_the_admitted_set(db, ev.CLASS_LAUNCH_ADMISSION_SEALED)
         seen = []
         original = sqlite3.Error.__init__
 

@@ -55,6 +55,9 @@ MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 
 EVENTS_TABLE = "events"
 META_TABLE = "ledger_meta"
+# Ledger metadata the baseline owns: `events.event_class` references it, and no surface
+# below MODE_MIGRATION may write it.
+ADMISSION_TABLE = "ledger_admitted_event_classes"
 SCHEMA_VERSION_TABLE = "_schema_version"
 
 PROJECTION_TABLES = (
@@ -79,7 +82,7 @@ PROJECTION_TABLES = (
 )
 
 AUTHORITATIVE_TABLES = (EVENTS_TABLE,) + PROJECTION_TABLES
-LEDGER_TABLES = AUTHORITATIVE_TABLES + (META_TABLE,)
+LEDGER_TABLES = AUTHORITATIVE_TABLES + (META_TABLE, ADMISSION_TABLE)
 
 MODE_APPEND = "append"
 MODE_REBUILD = "rebuild"

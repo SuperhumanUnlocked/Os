@@ -392,29 +392,19 @@ class TestWriterCodeDiscrimination:
 
         monkeypatch.setattr(projector, "_campaign_record_row", blank_startup_hash)
 
-    def _narrow_the_class_check(self, db, dropped):
+    def _narrow_the_admitted_set(self, db, dropped):
+        """A class the code declares that this database does not admit."""
         with cx.migration_session(db) as conn:
-            sql = conn.execute(
-                "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'events'"
-            ).fetchone()["sql"]
-            shrunk = sql.replace(f"'{dropped}',\n", "", 1)
-            assert shrunk != sql, f"{dropped} was not in the stored CHECK"
-            conn.execute("PRAGMA writable_schema = ON")
-            conn.execute(
-                "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'events'",
-                (shrunk,),
-            )
-            conn.execute("PRAGMA writable_schema = RESET")
-            return sql
+            deleted = conn.execute(
+                f"DELETE FROM {cx.ADMISSION_TABLE} WHERE event_class = ?", (dropped,)
+            ).rowcount
+        assert deleted == 1, f"{dropped} was not admitted to begin with"
 
-    def _restore_the_class_check(self, db, sql):
+    def _restore_the_admitted_set(self, db, dropped):
         with cx.migration_session(db) as conn:
-            conn.execute("PRAGMA writable_schema = ON")
             conn.execute(
-                "UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'events'",
-                (sql,),
+                f"INSERT INTO {cx.ADMISSION_TABLE} (event_class) VALUES (?)", (dropped,)
             )
-            conn.execute("PRAGMA writable_schema = RESET")
 
     def test_the_saga_knows_exactly_the_writer_codes(self):
         assert win.WRITER_CODES == (
@@ -486,7 +476,7 @@ class TestWriterCodeDiscrimination:
     def test_an_unadmitted_class_quarantines_but_records_no_refusal(self, db, root):
         body = command("win-admit")
         accept(db, body)
-        self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        self._narrow_the_admitted_set(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
         with pytest.raises(writer.WriterError) as caught:
             run(db, root, body)
         assert win.writer_code(caught.value) == writer.EVENT_CLASS_NOT_ADMITTED
@@ -497,10 +487,10 @@ class TestWriterCodeDiscrimination:
     def test_the_window_resumes_once_the_schema_is_repaired(self, db, root):
         body = command("win-admit")
         accept(db, body)
-        original = self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        self._narrow_the_admitted_set(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
         with pytest.raises(writer.WriterError):
             run(db, root, body)
-        self._restore_the_class_check(db, original)
+        self._restore_the_admitted_set(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
 
         outcome = run(db, root, body)
         assert outcome.outcome == cmd.OUTCOME_COMPLETED
@@ -515,10 +505,10 @@ class TestWriterCodeDiscrimination:
     def test_the_quarantined_copy_survives_the_resume(self, db, root):
         body = command("win-admit")
         accept(db, body)
-        original = self._narrow_the_class_check(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
+        self._narrow_the_admitted_set(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
         with pytest.raises(writer.WriterError):
             run(db, root, body)
-        self._restore_the_class_check(db, original)
+        self._restore_the_admitted_set(db, ev.CLASS_WINDOW_HANDOFF_SEALED)
         run(db, root, body)
         # Quarantine moves, never deletes: what was published stays readable as evidence.
         assert art.quarantine_path(root, "win-admit").is_dir()

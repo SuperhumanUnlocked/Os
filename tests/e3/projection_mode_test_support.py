@@ -110,11 +110,6 @@ CLASS_FIXTURES = (
         {"runs", "subjects", "campaigns", "run_observations", "devices"},
     ),
     (
-        ev.CLASS_EXTRACTION_CORRECTED,
-        lambda: lts.correction_payload(RUN_ID),
-        {"run_observations"},
-    ),
-    (
         ev.CLASS_INTERPRETATION_ADDED,
         lambda: lts.overlay_payload(RUN_ID, overlay_kind=ev.OVERLAY_IDENTITY_MIGRATION),
         {"overlay_records"},
@@ -124,7 +119,6 @@ CLASS_FIXTURES = (
         lambda: lts.overlay_payload(RUN_ID),
         {"overlay_records"},
     ),
-    (ev.CLASS_RETENTION_RECORDED, lts.retention_payload, {"overlay_records"}),
     (ev.CLASS_CAMPAIGN_COLUMN_SEALED, prepsup.column, {"campaign_columns"}),
     (
         ev.CLASS_CANDIDATE_DECISION_SEALED,

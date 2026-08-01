@@ -593,7 +593,7 @@ class TestStrictRefusal:
         code, text = self._status(db, tmp_path / "empty-backups", strict=False)
         assert code == 0
         assert "watermark      none published" in text
-        assert "unexported     10" in text
+        assert "unexported     8" in text
 
 
 class TestSidecarPreflight:
@@ -718,10 +718,14 @@ class TestRestoreLineageGate:
         else:
             self.set_meta(db, projector.META_KEY_PROJECTION_VERSION, "99")
 
-    def test_the_epoch_constant_is_absent_in_this_tree(self):
-        # AP-5 sets it. Until then absence is the value, and both sides being absent is what
-        # lets one restore path serve both sides of the collapse.
-        assert backup.EXPECTED_SCHEMA_EPOCH is None
+    def test_the_epoch_names_the_lineage_the_baseline_writes(self, db):
+        # The two arrive independently: the constant here, the row from the baseline SQL.
+        assert backup.EXPECTED_SCHEMA_EPOCH
+        with cx.read_session(db) as conn:
+            assert (
+                cx.read_meta(conn, backup.META_KEY_SCHEMA_EPOCH)
+                == backup.EXPECTED_SCHEMA_EPOCH
+            )
 
     def test_a_fresh_ledger_matches_on_all_three(self, db):
         checks = backup.read_lineage(db)
@@ -732,11 +736,20 @@ class TestRestoreLineageGate:
         ]
         assert all(c.matches for c in checks)
 
-    def test_absence_is_a_value_the_epoch_check_accepts(self, db):
-        epoch = backup.read_lineage(db)[0]
-        assert epoch.expected is None
-        assert epoch.found is None
-        assert epoch.matches is True
+    def test_a_pre_collapse_candidate_carries_no_epoch_and_is_refused(self, db, tmp_path):
+        # What a ledger built before the collapse looks like: the key simply is not there.
+        with cx.migration_session(db) as conn:
+            conn.execute(
+                "DELETE FROM ledger_meta WHERE key = ?", (backup.META_KEY_SCHEMA_EPOCH,)
+            )
+        target = self.target(tmp_path)
+        before = self.fingerprint(target)
+        result = backup.restore_ledger(db, target)
+        assert result.ok is False
+        assert "schema epoch" in result.detail
+        assert "absent" in result.detail
+        assert self.fingerprint(target) == before
+        assert self.residue(target) == ([], [])
 
     def test_the_migration_check_reads_the_frameworks_own_expectation(self, db):
         from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
@@ -750,13 +763,8 @@ class TestRestoreLineageGate:
 
         assert backup.read_lineage(db)[2].expected == projector.PROJECTION_SCHEMA_VERSION
 
-    def test_a_candidate_without_the_epoch_key_is_refused(self, db, tmp_path, monkeypatch):
-        monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)
-        result = backup.restore_ledger(db, self.target(tmp_path))
-        assert result.ok is False
-        assert "schema epoch" in result.detail
-        assert "absent" in result.detail
-        assert self.EPOCH in result.detail
+    def test_a_matching_candidate_restores(self, db, tmp_path):
+        assert backup.restore_ledger(db, self.target(tmp_path)).ok is True
 
     def test_a_candidate_with_another_epoch_is_refused(self, db, tmp_path, monkeypatch):
         monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)

@@ -67,10 +67,9 @@ LEDGER_DB_KEY = "llmac"
 # number-only gate would accept an incompatible historical ledger.
 META_KEY_SCHEMA_EPOCH = "schema_epoch"
 
-# Absent until a collapse names one. Absence is a value: today no ledger carries the key,
-# both sides are absent, and the check passes -- so neither side of the collapse needs a
-# special case, and a pre-collapse candidate is refused the moment this is set.
-EXPECTED_SCHEMA_EPOCH: str | None = None
+# The lineage the baseline names. A pre-collapse ledger carries no epoch at all, so it
+# mismatches and is refused -- which is the whole reason the gate landed before the collapse.
+EXPECTED_SCHEMA_EPOCH: str | None = "llmac-baseline-2026-08"
 
 MANIFEST_NAME = "manifest.json"
 BASELINE_NAME = "llmac_baseline.json"

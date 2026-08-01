@@ -295,12 +295,6 @@ class TestAuthorityMatrix:
         with pytest.raises(ev.EventContractError, match="allowed schemes"):
             ev.validate_authority_ref(ev.CLASS_RUN_RECORDED, lts.IMPORTER_AUTHORITY)
 
-    def test_retention_is_an_operator_decision_only(self):
-        with pytest.raises(ev.EventContractError, match="allowed schemes"):
-            ev.validate_authority_ref(
-                ev.CLASS_RETENTION_RECORDED, lts.TRIANGLE_AUTHORITY
-            )
-
     def test_a_malformed_authority_ref_is_refused(self):
         malformed = (
             "",
@@ -383,14 +377,19 @@ class TestProjectionBlockContract:
             ev.validate_payload(ev.CLASS_SOURCE_FACT_INGESTED, {"manifest_ref": "m"})
 
     def test_a_list_block_must_be_a_non_empty_list(self):
-        for block in sorted(ev.LIST_BLOCKS):
-            event_class = (
-                ev.CLASS_SOURCE_FACT_INGESTED
-                if block == ev.BLOCK_SOURCE_ARTIFACTS
-                else ev.CLASS_EXTRACTION_CORRECTED
-            )
+        # Each block is offered to a class that permits it, with that class's other required
+        # blocks present, so the refusal is about the empty list and nothing else.
+        cases = {
+            ev.BLOCK_SOURCE_ARTIFACTS: (ev.CLASS_SOURCE_FACT_INGESTED, {}),
+            ev.BLOCK_OBSERVATIONS: (
+                ev.CLASS_RUN_RECORDED,
+                {ev.BLOCK_RUN: {"run_event_id": lts.new_run_id()}},
+            ),
+        }
+        assert set(cases) == set(ev.LIST_BLOCKS)
+        for block, (event_class, extra) in sorted(cases.items()):
             with pytest.raises(ev.EventContractError, match="non-empty list"):
-                ev.validate_payload(event_class, {block: []})
+                ev.validate_payload(event_class, {**extra, block: []})
 
     def test_a_list_block_entry_must_be_a_mapping(self):
         with pytest.raises(ev.EventContractError, match="must be a mapping"):

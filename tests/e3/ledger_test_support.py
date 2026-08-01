@@ -59,10 +59,8 @@ AUTHORITY_BY_CLASS = {
     ev.CLASS_SPECIFICATION_AUTHORIZED: CATALOG_AUTHORITY,
     ev.CLASS_SOURCE_FACT_INGESTED: IMPORTER_AUTHORITY,
     ev.CLASS_RUN_RECORDED: RUN_AUTHORITY,
-    ev.CLASS_EXTRACTION_CORRECTED: OPERATOR_AUTHORITY,
     ev.CLASS_INTERPRETATION_ADDED: OPERATOR_AUTHORITY,
     ev.CLASS_RECLASSIFICATION_AUTHORIZED: TRIANGLE_AUTHORITY,
-    ev.CLASS_RETENTION_RECORDED: OPERATOR_AUTHORITY,
 }
 
 
@@ -277,10 +275,6 @@ def seed_multi_class_ledger(db_path):
         run_payload(other_run, with_subject=False, with_campaign=False),
         stamp="2026-07-30T09:05:00+00:00",
     )
-    results["correction"] = append(
-        db_path, ev.CLASS_EXTRACTION_CORRECTED, correction_payload(run_id),
-        operation_id="corr-0001", stamp="2026-07-30T09:06:00+00:00",
-    )
     results["reclassification"] = append(
         db_path, ev.CLASS_RECLASSIFICATION_AUTHORIZED, overlay_payload(run_id),
         operation_id="recl-0001", stamp="2026-07-30T09:07:00+00:00",
@@ -294,10 +288,6 @@ def seed_multi_class_ledger(db_path):
             rationale="subject-identity cutover",
         ),
         operation_id="idmig-0001", stamp="2026-07-30T09:08:00+00:00",
-    )
-    results["retention"] = append(
-        db_path, ev.CLASS_RETENTION_RECORDED, retention_payload(),
-        operation_id="ret-0001", stamp="2026-07-30T09:09:00+00:00",
     )
     results["run_id"] = run_id
     results["other_run_id"] = other_run

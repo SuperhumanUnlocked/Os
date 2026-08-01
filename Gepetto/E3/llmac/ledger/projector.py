@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -636,7 +635,6 @@ MODE_BLOCK_PROJECTION = ev.MODE_BLOCK_PROJECTION
 MODE_SEALED_RECORD = ev.MODE_SEALED_RECORD
 MODE_COMMAND = ev.MODE_COMMAND
 MODE_DIRECT_EVENT_VIEW = ev.MODE_DIRECT_EVENT_VIEW
-MODE_EVENT_ONLY = ev.MODE_EVENT_ONLY
 
 PROJECTION_MODES = ev.PROJECTION_MODES
 ROW_BEARING_MODES = ev.ROW_BEARING_MODES
@@ -650,11 +648,6 @@ PROJECTION_MODE: dict[str, str] = {
 DIRECT_EVENT_VIEWS: dict[str, tuple[str, ...]] = {
     spec.name: spec.read_views for spec in ev.EVENT_SPECS if spec.read_views
 }
-
-EVENT_ONLY_CLASSES: frozenset[str] = frozenset(
-    spec.name for spec in ev.EVENT_SPECS if spec.projection_mode == ev.MODE_EVENT_ONLY
-)
-
 
 def _require_mode(event_class: str) -> str:
     mode = PROJECTION_MODE.get(event_class)
@@ -687,17 +680,6 @@ def _require_mode_obligation(
             f"{event_class} is {MODE_DIRECT_EVENT_VIEW} but names no spine-reading view; "
             f"the mode is what makes an empty projection readable"
         )
-    if mode == MODE_EVENT_ONLY:
-        if event_class not in EVENT_ONLY_CLASSES:
-            raise ProjectionModeError(
-                f"{event_class} carries {MODE_EVENT_ONLY} without appearing in "
-                f"EVENT_ONLY_CLASSES; the mode is granted by declaration only"
-            )
-        if materialized:
-            raise ProjectionModeError(
-                f"{event_class} is {MODE_EVENT_ONLY} but produced {materialized} projection "
-                f"row(s); the spine is the only record it has"
-            )
 
 
 def verify_direct_event_views(conn: sqlite3.Connection) -> None:
@@ -795,31 +777,22 @@ def projected_tables(event: ev.LedgerEvent) -> frozenset[str]:
     return frozenset(_block_rows(event))
 
 
-# The vocabulary the DATABASE admits, which is not automatically the one this code declares:
-# `EVENT_CLASSES` and the stored CHECK are two lists, and a migration can be behind the code.
-_STORED_CLASS_CHECK_RE = re.compile(
-    r"event_class\s+TEXT\s+NOT NULL\s+CHECK\s*\(\s*event_class\s+IN\s*\((?P<body>[^)]*)\)",
-    re.IGNORECASE,
-)
-
-
 def admitted_event_classes(conn: sqlite3.Connection) -> frozenset[str]:
-    """The class set this database will accept, read from its own stored CREATE statement."""
-    row = conn.execute(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?",
-        (conn_mod.EVENTS_TABLE,),
-    ).fetchone()
-    if row is None or row["sql"] is None:
+    """The class set this database will accept, read from the table `events` references.
+
+    Not the same list as `EVENT_CLASSES`: the two arrive independently -- one from the code
+    registry, one from the baseline -- and a schema behind the code must surface as itself.
+    """
+    try:
+        rows = conn.execute(
+            f"SELECT event_class FROM {conn_mod.ADMISSION_TABLE}"
+        ).fetchall()
+    except sqlite3.Error as exc:
         raise ProjectorDefect(
-            f"this database carries no {conn_mod.EVENTS_TABLE} table; run the migrations first"
-        )
-    match = _STORED_CLASS_CHECK_RE.search(row["sql"])
-    if match is None:
-        raise ProjectorDefect(
-            f"the stored {conn_mod.EVENTS_TABLE} statement carries no enumerating event_class "
-            f"CHECK, so what this database admits cannot be read"
-        )
-    return frozenset(re.findall(r"'([^']+)'", match.group("body")))
+            f"this database carries no {conn_mod.ADMISSION_TABLE} ({exc}); "
+            f"run the migrations first"
+        ) from exc
+    return frozenset(row["event_class"] for row in rows)
 
 
 def _block_rows(event: ev.LedgerEvent) -> dict[str, list[dict]]:

@@ -111,7 +111,7 @@ class TestAppendSurface:
 
     def test_reads_are_available(self, seeded):
         with cx.append_session(seeded) as conn:
-            assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 10
+            assert conn.execute("SELECT COUNT(*) FROM events").fetchone()[0] == 8
 
 
 class TestRebuildSurface:
@@ -321,6 +321,40 @@ class TestDatabaseLevelConstraints:
                     "VALUES (?, ?, 'RETENTION_RECORDED', 1, ?, '{}', 't')",
                     ("7" * 64, "6" * 64, lts.OPERATOR_AUTHORITY),
                 )
+
+    def test_the_admission_foreign_key_fires(self, seeded):
+        # A constraint that exists but is not enforced is worse than none: `foreign_keys=ON`
+        # is set per connection, so the FK is only real if the driver actually refuses.
+        with cx.migration_session(seeded) as conn:
+            with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+                conn.execute(
+                    "INSERT INTO events (event_digest, payload_digest, event_class, "
+                    "event_schema_version, authority_ref, operation_id, payload, recorded_at) "
+                    "VALUES (?, ?, 'NOT_AN_ADMITTED_CLASS', 1, ?, 'op-1', '{}', 't')",
+                    ("4" * 64, "3" * 64, lts.OPERATOR_AUTHORITY),
+                )
+
+    def test_a_retired_class_is_refused_by_the_database(self, seeded):
+        for retired in ev.RESERVED_EVENT_CLASSES:
+            with cx.migration_session(seeded) as conn:
+                with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+                    conn.execute(
+                        "INSERT INTO events (event_digest, payload_digest, event_class, "
+                        "event_schema_version, authority_ref, operation_id, payload, "
+                        "recorded_at) VALUES (?, ?, ?, 1, ?, 'op-1', '{}', 't')",
+                        ("5" * 64, "6" * 64, retired, lts.OPERATOR_AUTHORITY),
+                    )
+
+    def test_the_admission_table_is_not_writable_from_the_append_path(self, seeded):
+        with cx.append_session(seeded) as conn:
+            _denied(conn, f"INSERT INTO {cx.ADMISSION_TABLE} (event_class) VALUES ('X')")
+            _denied(conn, f"DELETE FROM {cx.ADMISSION_TABLE}")
+
+    def test_the_admission_table_is_not_a_projection(self):
+        # Ledger metadata: never rebuilt from the spine, so it is not in the parity set.
+        assert cx.ADMISSION_TABLE not in cx.PROJECTION_TABLES
+        assert cx.ADMISSION_TABLE not in cx.AUTHORITATIVE_TABLES
+        assert cx.ADMISSION_TABLE in cx.LEDGER_TABLES
 
     def test_the_event_digest_is_unique_in_the_database(self, seeded):
         with cx.read_session(seeded) as conn:

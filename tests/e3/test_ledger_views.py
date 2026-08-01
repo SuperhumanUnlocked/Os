@@ -99,17 +99,6 @@ class TestSupersessionChains:
             assert views.effective_run(conn, run_id)["run_state"] == "COMPLETED"
             assert len(views.effective_events(conn)) == 2
 
-    def test_a_correction_supersedes_only_the_key_it_corrects(self, seeded):
-        db, seed = seeded
-        with views.open_ledger(db) as conn:
-            observations = {
-                row["observation_key"]: views.decode_observation(row)
-                for row in views.effective_observations(conn, seed["run_id"])
-            }
-        assert observations["tokens_per_second"] == 39.0
-        assert observations["fc_verdict"] == "PASS"
-        assert observations["context_cap_respected"] is True
-
 
 class TestOverlays:
     def test_overlays_of_different_kinds_on_one_target_all_stand(self, seeded):
@@ -152,12 +141,6 @@ class TestOverlays:
         assert run["origin_event_digest"] == seed["run_completed"].event_digest
         assert lts.SUBJECT_B in migration[0]["new_reading"]
 
-    def test_a_retention_overlay_targets_an_artifact_not_a_run(self, seeded):
-        db, _ = seeded
-        with views.open_ledger(db) as conn:
-            rows = views.effective_overlays(conn, overlay_kind=ev.OVERLAY_RETENTION)
-        assert [row["target_kind"] for row in rows] == ["ARTIFACT"]
-
 
 class TestDispositionReads:
     def test_only_sealed_records_are_evidence_eligible(self, seeded):
@@ -193,9 +176,9 @@ class TestReadApi:
         db, seed = seeded
         with views.open_ledger(db) as conn:
             head = views.ledger_head(conn)
-        assert head.event_count == 10
-        assert head.ledger_seq == 10
-        assert head.head_event_digest == seed["retention"].event_digest
+        assert head.event_count == 8
+        assert head.ledger_seq == 8
+        assert head.head_event_digest == seed["identity_migration"].event_digest
 
     def test_listings_are_ordered_and_return_plain_dicts(self, seeded):
         db, _ = seeded

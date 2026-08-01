@@ -245,6 +245,11 @@ classification_manifest:
         - { column: payload,               column_class: backup-authoritative }
         - { column: recorded_at,           column_class: backup-authoritative }
 
+    - table: ledger_admitted_event_classes
+      table_class: durable-curated
+      columns:
+        - { column: event_class,  column_class: backup-authoritative }
+
     - table: ledger_meta
       table_class: durable-curated
       columns:

@@ -33,8 +33,6 @@ Registration is asserted against the family that owns it -- `_CAMPAIGN_SPEC` aga
 the mode map, and the stored CHECK.
 """
 
-import re
-
 import pytest
 
 from Gepetto.E3.llmac.ledger import connection as cx
@@ -62,24 +60,17 @@ def db(tmp_path):
     return lts.ledger_db(tmp_path)
 
 
-# The enumerating CHECK on the column. The operation-id CHECK also names two classes, so an
-# unanchored search would read the identity matrix as if it were the class vocabulary.
-_CLASS_CHECK_RE = re.compile(
-    r"event_class\s+TEXT\s+NOT NULL\s+CHECK\s*\(\s*event_class\s+IN\s*\((?P<body>[^)]*)\)",
-    re.IGNORECASE,
-)
+def admitted_in_database(db):
+    """The class set the database itself admits, read from the table `events` references.
 
-
-def stored_class_check(db):
-    """The class set the database itself admits, read from the stored CREATE statement."""
+    The baseline writes this list by hand and the registry declares its own; the two arrive
+    independently, which is the only reason comparing them is worth anything.
+    """
     with cx.read_session(db) as conn:
-        row = conn.execute(
-            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'events'"
-        ).fetchone()
-    assert row is not None, "the migrated ledger carries no events table"
-    match = _CLASS_CHECK_RE.search(row["sql"])
-    assert match is not None, "the events table carries no enumerating event_class CHECK"
-    return set(re.findall(r"'([^']+)'", match.group("body")))
+        return {
+            row["event_class"]
+            for row in conn.execute(f"SELECT event_class FROM {cx.ADMISSION_TABLE}")
+        }
 
 
 # ==========================================================================
@@ -94,7 +85,6 @@ class TestModeVocabulary:
             "SEALED_RECORD",
             "COMMAND",
             "DIRECT_EVENT_VIEW",
-            "EVENT_ONLY",
         )
 
     def test_every_admitted_class_carries_exactly_one_mode(self):
@@ -144,11 +134,6 @@ class TestModeVocabulary:
             {projector.MODE_SEALED_RECORD, projector.MODE_COMMAND}
         )
 
-    def test_event_only_is_declared_and_currently_unpopulated(self):
-        # Declaration is the only route in, so an empty set is a statement, not an oversight.
-        assert projector.EVENT_ONLY_CLASSES == frozenset()
-        assert projector.MODE_EVENT_ONLY not in set(projector.PROJECTION_MODE.values())
-
 
 # ==========================================================================
 # Registration
@@ -196,20 +181,45 @@ class TestSpecRegistration:
 # ==========================================================================
 
 
-class TestStoredClassCheck:
-    """The Python vocabulary and the database's own are two lists that must be one."""
+class TestAdmittedClassConformance:
+    """The Python vocabulary and the database's own are two hand-written lists that must
+    agree. Neither is generated from the other -- a generator would make this vacuous."""
 
-    def test_the_stored_check_admits_exactly_the_declared_classes(self, db):
-        assert stored_class_check(db) == set(ev.EVENT_CLASSES)
+    def test_the_database_admits_exactly_the_declared_classes(self, db):
+        assert admitted_in_database(db) == set(ev.EVENT_CLASSES)
+
+    def test_no_reserved_class_is_admitted(self, db):
+        # The cutover is atomic: a class the code retired must be absent from the database in
+        # the same commit, or a fresh build admits what nothing can append.
+        assert set(ev.RESERVED_EVENT_CLASSES) & set(ev.EVENT_CLASSES) == set()
+        assert set(ev.RESERVED_EVENT_CLASSES) & admitted_in_database(db) == set()
+
+    def test_a_reserved_class_is_still_named_and_documented(self):
+        # Retired, not deleted: the constants stay because the semantics are still the design.
+        assert ev.CLASS_EXTRACTION_CORRECTED in ev.RESERVED_EVENT_CLASSES
+        assert ev.CLASS_RETENTION_RECORDED in ev.RESERVED_EVENT_CLASSES
+
+    def test_a_reserved_class_cannot_be_built(self):
+        for reserved in ev.RESERVED_EVENT_CLASSES:
+            with pytest.raises(ev.EventContractError, match="unknown event_class"):
+                ev.validate_event_class(reserved)
+
+    def test_every_block_projection_class_now_requires_a_block(self):
+        # The hole AP-1 named and could not close: RETENTION_RECORDED permitted two blocks and
+        # required neither, so an append carrying neither projected nothing and was accepted.
+        # Retiring it leaves no BLOCK_PROJECTION class that can produce an empty result.
+        for cls, mode in projector.PROJECTION_MODE.items():
+            if mode == projector.MODE_BLOCK_PROJECTION:
+                assert ev.REQUIRED_BLOCKS.get(cls), cls
 
     def test_no_declared_class_is_refused_by_the_database(self, db):
         # Spelled out separately from the equality: this direction is the silent one, because
         # a class Python admits and SQLite refuses fails only when someone appends it.
-        missing = sorted(set(ev.EVENT_CLASSES) - stored_class_check(db))
+        missing = sorted(set(ev.EVENT_CLASSES) - admitted_in_database(db))
         assert not missing, f"the events CHECK would refuse: {', '.join(missing)}"
 
     def test_the_database_admits_no_class_the_ledger_does_not_declare(self, db):
-        extra = sorted(stored_class_check(db) - set(ev.EVENT_CLASSES))
+        extra = sorted(admitted_in_database(db) - set(ev.EVENT_CLASSES))
         assert not extra, f"the events CHECK admits unknown class(es): {', '.join(extra)}"
 
 
@@ -329,39 +339,6 @@ class TestFailClosedDispatch:
             projector.DIRECT_EVENT_VIEWS, ev.CLASS_SPECIFICATION_AUTHORIZED
         )
         with pytest.raises(projector.ProjectionModeError, match="no spine-reading view"):
-            projector.project_event(event, 1)
-
-    def test_event_only_is_refused_for_a_class_that_never_declared_it(
-        self, monkeypatch
-    ):
-        event = self._event(ev.CLASS_RETENTION_RECORDED, lts.retention_payload())
-        monkeypatch.setitem(
-            projector.PROJECTION_MODE,
-            ev.CLASS_RETENTION_RECORDED,
-            projector.MODE_EVENT_ONLY,
-        )
-        with pytest.raises(
-            projector.ProjectionModeError, match="EVENT_ONLY_CLASSES"
-        ):
-            projector.project_event(event, 1)
-
-    def test_a_declared_event_only_class_that_projects_a_row_refuses(
-        self, monkeypatch
-    ):
-        event = self._event(ev.CLASS_RETENTION_RECORDED, lts.retention_payload())
-        monkeypatch.setitem(
-            projector.PROJECTION_MODE,
-            ev.CLASS_RETENTION_RECORDED,
-            projector.MODE_EVENT_ONLY,
-        )
-        monkeypatch.setattr(
-            projector,
-            "EVENT_ONLY_CLASSES",
-            frozenset({ev.CLASS_RETENTION_RECORDED}),
-        )
-        with pytest.raises(
-            projector.ProjectionModeError, match="the spine is the only record"
-        ):
             projector.project_event(event, 1)
 
     def test_an_unknown_mode_string_refuses(self, monkeypatch):
@@ -485,7 +462,7 @@ class TestEveryClassStillProjectsWhatItDid:
         assert FIXTURED_CLASSES == set(ev.EVENT_CLASSES)
 
     def test_the_seeded_multi_class_ledger_still_projects_as_before(self, db):
-        """The ten-event spine every other ledger estate builds on, counted whole. Any mode
+        """The eight-event spine every other ledger estate builds on, counted whole. Any mode
         that quietly stopped projecting would move one of these numbers."""
         lts.seed_multi_class_ledger(db)
         with cx.read_session(db) as conn:
@@ -493,14 +470,77 @@ class TestEveryClassStillProjectsWhatItDid:
                 table: conn.execute(f"SELECT COUNT(*) c FROM {table}").fetchone()["c"]
                 for table in cx.PROJECTION_TABLES
             }
-            assert conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"] == 10
+            assert conn.execute("SELECT COUNT(*) c FROM events").fetchone()["c"] == 8
         assert counts == {
             **{table: 0 for table in cx.PROJECTION_TABLES},
             "subjects": 2,
             "campaigns": 2,
             "runs": 3,
-            "run_observations": 16,
+            "run_observations": 15,
             "source_artifacts": 2,
             "devices": 4,
-            "overlay_records": 3,
+            "overlay_records": 2,
         }
+
+
+# ==========================================================================
+# The registry validates its own declarations
+# ==========================================================================
+
+
+class TestSpecSelfValidation:
+    """A mistyped field value lands the class in neither half of a derived partition, which
+    no downstream check can tell apart from a class that was never declared at all."""
+
+    def base(self, **overrides):
+        body = dict(
+            name="PROBE_CLASS",
+            family=ev.FAMILY_BASE,
+            operation_id=ev.OPERATION_ID_REQUIRED,
+            authority_schemes=(ev.SCHEME_OPERATOR,),
+            projection_mode=ev.MODE_BLOCK_PROJECTION,
+            permitted_blocks=(ev.BLOCK_OVERLAY,),
+        )
+        body.update(overrides)
+        return body
+
+    def test_a_clean_declaration_is_accepted(self):
+        assert ev.EventClassSpec(**self.base()).name == "PROBE_CLASS"
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("family", "NOT_A_FAMILY"),
+            ("operation_id", "TYPO"),
+            ("projection_mode", "TYPO"),
+            ("producer", "MAYBE"),
+        ],
+    )
+    def test_a_mistyped_policy_field_is_refused_at_declaration(self, field, value):
+        with pytest.raises(ev.EventContractError, match=field):
+            ev.EventClassSpec(**self.base(**{field: value}))
+
+    @pytest.mark.parametrize(
+        "field,value",
+        [
+            ("authority_schemes", ("not-a-scheme",)),
+            ("permitted_blocks", ("not_a_block",)),
+            ("required_blocks", ("not_a_block",)),
+            ("overlay_kinds", ("NOT_AN_OVERLAY",)),
+        ],
+    )
+    def test_an_unknown_vocabulary_member_is_refused(self, field, value):
+        with pytest.raises(ev.EventContractError, match=field):
+            ev.EventClassSpec(**self.base(**{field: value}))
+
+    def test_a_class_naming_no_authority_is_refused(self):
+        with pytest.raises(ev.EventContractError, match="no authority scheme"):
+            ev.EventClassSpec(**self.base(authority_schemes=()))
+
+    def test_cross_field_policy_is_left_to_the_conformance_suite(self):
+        # Deliberately accepted here: family and mode are two declarations, and the tests that
+        # compare them are only worth running while nothing derives one from the other.
+        spec = ev.EventClassSpec(
+            **self.base(family=ev.FAMILY_CAMPAIGN_RECORD, projection_mode=ev.MODE_BLOCK_PROJECTION)
+        )
+        assert spec.family == ev.FAMILY_CAMPAIGN_RECORD

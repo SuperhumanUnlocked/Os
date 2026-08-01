@@ -49,7 +49,7 @@ class TestRebuildParity:
         report = projector.rebuild(seeded, tmp_path / "scratch")
         assert report.parity_ok
         assert report.differences == ()
-        assert report.event_count == 10
+        assert report.event_count == 8
 
     def test_an_empty_ledger_rebuilds_to_an_empty_one(self, tmp_path):
         db = lts.ledger_db(tmp_path)
@@ -235,19 +235,6 @@ class TestRowMapping:
         row = rows["subject_snapshots"][0]
         assert len(row["snapshot_digest"]) == 64
         assert row["snapshot"] == '{"memory_gib":128}'
-
-    def test_a_correction_attaches_to_the_run_it_names(self):
-        run_id = lts.new_run_id()
-        event = self._event(ev.CLASS_EXTRACTION_CORRECTED, lts.correction_payload(run_id))
-        rows = projector.project_event(event, 3)
-        assert rows["run_observations"][0]["run_event_id"] == run_id
-
-    def test_a_correction_with_no_run_to_attach_to_is_refused(self):
-        payload = {"observations": [{"observation_key": "k", "value": 1}]}
-        with pytest.raises(projector.ProjectorError, match="needs a run to attach to"):
-            projector.project_event(
-                self._event(ev.CLASS_EXTRACTION_CORRECTED, payload), 1
-            )
 
     def test_an_unknown_projection_table_is_refused(self, tmp_path):
         db = lts.ledger_db(tmp_path)
