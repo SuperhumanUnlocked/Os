@@ -13,8 +13,8 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The event contract: seven classes, the two-digest identity, the operation-id and
-#   authority matrices, the reserved projection blocks, and the ingest dispositions.
+#   The event contract: one registry declaring every admitted class, the two-digest identity,
+#   and the operation-id, authority, block and projection matrices derived from that registry.
 #   Pure validation and hashing, no I/O and no SQL.
 # Version: "0.1.0"
 # DocID: "e3-llmac-ledger-events-001"
@@ -36,6 +36,12 @@ two spellings of the same fact.
 
 `operation_id` is always caller-supplied. Nothing in this package generates one -- a retry that
 minted a fresh id would turn one decision into two events.
+
+EVERY PER-CLASS PROPERTY IS DECLARED ONCE, in `EVENT_SPECS`. The matrices below it are derived,
+including the ones the projector routes on, so a new class cannot arrive in some of them and be
+missing from others. What the registry cannot own -- the stored `event_class` CHECK, the
+projection table list, the contract modules -- stays independently asserted, because a check
+whose both sides came from one source would only be restating it.
 """
 
 from __future__ import annotations
@@ -49,6 +55,11 @@ from Gepetto.E3.llmac.identity import CanonicalizationError, canonical_bytes
 from Gepetto.E3.llmac.manifest import RUN_STATES
 
 EVENT_SCHEMA_VERSION = 1
+
+
+class EventContractError(ValueError):
+    """An event violates the ledger's event contract."""
+
 
 CLASS_SPECIFICATION_AUTHORIZED = "SPECIFICATION_AUTHORIZED"
 CLASS_SOURCE_FACT_INGESTED = "SOURCE_FACT_INGESTED"
@@ -69,45 +80,10 @@ CLASS_HYPOTHESIS_ATTEMPT_SEALED = "HYPOTHESIS_ATTEMPT_SEALED"
 CLASS_WINDOW_HANDOFF_SEALED = "WINDOW_HANDOFF_SEALED"
 CLASS_LAUNCH_ADMISSION_SEALED = "LAUNCH_ADMISSION_SEALED"
 
-CAMPAIGN_RECORD_CLASSES = (
-    CLASS_CAMPAIGN_COLUMN_SEALED,
-    CLASS_CANDIDATE_DECISION_SEALED,
-    CLASS_CAMPAIGN_CELL_SEALED,
-    CLASS_HYPOTHESIS_SEALED,
-    CLASS_HYPOTHESIS_AUTHORIZATION_SEALED,
-    CLASS_HYPOTHESIS_ATTEMPT_SEALED,
-    CLASS_WINDOW_HANDOFF_SEALED,
-    CLASS_LAUNCH_ADMISSION_SEALED,
-)
-
 # Work-intent is a ledger fact too: the accepted event is the persisted intent plus the
 # precondition snapshot a resume checks against, the terminated event is the replay anchor.
 CLASS_CAMPAIGN_COMMAND_ACCEPTED = "CAMPAIGN_COMMAND_ACCEPTED"
 CLASS_CAMPAIGN_COMMAND_TERMINATED = "CAMPAIGN_COMMAND_TERMINATED"
-
-CAMPAIGN_COMMAND_CLASSES = (
-    CLASS_CAMPAIGN_COMMAND_ACCEPTED,
-    CLASS_CAMPAIGN_COMMAND_TERMINATED,
-)
-
-CAMPAIGN_CLASSES = CAMPAIGN_RECORD_CLASSES + CAMPAIGN_COMMAND_CLASSES
-
-EVENT_CLASSES = (
-    CLASS_SPECIFICATION_AUTHORIZED,
-    CLASS_SOURCE_FACT_INGESTED,
-    CLASS_RUN_RECORDED,
-    CLASS_EXTRACTION_CORRECTED,
-    CLASS_INTERPRETATION_ADDED,
-    CLASS_RECLASSIFICATION_AUTHORIZED,
-    CLASS_RETENTION_RECORDED,
-) + CAMPAIGN_CLASSES
-
-# Content-identified classes: the payload's own digests are the identity, so an
-# operation_id would make two ingests of one fact two events.
-OPERATION_ID_FORBIDDEN = frozenset({CLASS_SOURCE_FACT_INGESTED, CLASS_RUN_RECORDED})
-# Decision classes: two content-equal decisions are two decisions, and only a
-# caller-supplied id can say so without reaching for the clock.
-OPERATION_ID_MANDATORY = frozenset(EVENT_CLASSES) - OPERATION_ID_FORBIDDEN
 
 DIGEST_LENGTH = 64
 
@@ -165,37 +141,7 @@ _AUTHORITY_BODY = {
     SCHEME_LEGACY: re.compile(rf"\A{_LABEL}(@{_LABEL})?#{_HEX64}\Z"),
 }
 
-# Which authority may authorize which class. The two correction classes are not
-# named in the concept's five-row matrix; they accept the human-decision schemes
-# plus, for a re-extraction, the versioned importer that produced it.
-AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
-    CLASS_SPECIFICATION_AUTHORIZED: (SCHEME_CATALOG,),
-    CLASS_SOURCE_FACT_INGESTED: (SCHEME_IMPORTER,),
-    CLASS_RUN_RECORDED: (SCHEME_RUN_SPEC,),
-    CLASS_EXTRACTION_CORRECTED: (SCHEME_IMPORTER, SCHEME_OPERATOR, SCHEME_TRIANGLE),
-    CLASS_INTERPRETATION_ADDED: (
-        SCHEME_OPERATOR,
-        SCHEME_TRIANGLE,
-        SCHEME_MK,
-        SCHEME_LEGACY,
-    ),
-    CLASS_RECLASSIFICATION_AUTHORIZED: (
-        SCHEME_TRIANGLE,
-        SCHEME_OPERATOR,
-        SCHEME_MK,
-        SCHEME_LEGACY,
-    ),
-    CLASS_RETENTION_RECORDED: (SCHEME_OPERATOR,),
-    # The envelope names the deterministic producer that sealed the record, never the
-    # operator: the human decision is already carried inside the record's own authority block.
-    **{cls: (SCHEME_IMPORTER,) for cls in CAMPAIGN_CLASSES},
-}
-
 CAMPAIGN_SEAL_AUTHORITY = "importer:llmac-campaign-seal@1"
-
-# The interim sentinel exists for the descriptor chain, where the operator is the
-# authority until a catalog entry owns the specification.
-SENTINEL_AUTHORIZED_CLASSES = frozenset({CLASS_SPECIFICATION_AUTHORIZED})
 
 # ==========================================================================
 # Reserved projection blocks
@@ -223,34 +169,6 @@ PROJECTION_BLOCKS = (
 
 # Blocks that carry many rows; the rest carry exactly one.
 LIST_BLOCKS = frozenset({BLOCK_OBSERVATIONS, BLOCK_SOURCE_ARTIFACTS})
-
-PERMITTED_BLOCKS: dict[str, tuple[str, ...]] = {
-    CLASS_SPECIFICATION_AUTHORIZED: (BLOCK_SUBJECT, BLOCK_CAMPAIGN, BLOCK_DEVICE),
-    CLASS_SOURCE_FACT_INGESTED: (BLOCK_SOURCE_ARTIFACTS,),
-    CLASS_RUN_RECORDED: (
-        BLOCK_RUN,
-        BLOCK_SUBJECT,
-        BLOCK_SUBJECT_SNAPSHOT,
-        BLOCK_CAMPAIGN,
-        BLOCK_OBSERVATIONS,
-        BLOCK_DEVICE,
-    ),
-    CLASS_EXTRACTION_CORRECTED: (BLOCK_OBSERVATIONS,),
-    CLASS_INTERPRETATION_ADDED: (BLOCK_OVERLAY,),
-    CLASS_RECLASSIFICATION_AUTHORIZED: (BLOCK_OVERLAY,),
-    CLASS_RETENTION_RECORDED: (BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
-    # A campaign payload is the sealed record and nothing else, so no reserved block is
-    # permitted: a campaign event cannot reach the run/subject/overlay projections.
-    **{cls: () for cls in CAMPAIGN_CLASSES},
-}
-
-REQUIRED_BLOCKS: dict[str, tuple[str, ...]] = {
-    CLASS_SOURCE_FACT_INGESTED: (BLOCK_SOURCE_ARTIFACTS,),
-    CLASS_RUN_RECORDED: (BLOCK_RUN,),
-    CLASS_EXTRACTION_CORRECTED: (BLOCK_OBSERVATIONS,),
-    CLASS_INTERPRETATION_ADDED: (BLOCK_OVERLAY,),
-    CLASS_RECLASSIFICATION_AUTHORIZED: (BLOCK_OVERLAY,),
-}
 
 # ==========================================================================
 # Dispositions
@@ -299,15 +217,6 @@ OVERLAY_KINDS = (
 
 OVERLAY_TARGET_KINDS = ("RUN", "SUBJECT", "CAMPAIGN", "ARTIFACT")
 
-# Which overlay an event class may carry. An identity migration is an additional
-# reading of the same historical identity, which is why it rides
-# INTERPRETATION_ADDED and does not supersede what it reinterprets.
-OVERLAY_KINDS_BY_CLASS: dict[str, tuple[str, ...]] = {
-    CLASS_RECLASSIFICATION_AUTHORIZED: (OVERLAY_RECLASSIFICATION,),
-    CLASS_INTERPRETATION_ADDED: (OVERLAY_IDENTITY_MIGRATION,),
-    CLASS_RETENTION_RECORDED: (OVERLAY_RETENTION,),
-}
-
 VALUE_KIND_TEXT = "TEXT"
 VALUE_KIND_INTEGER = "INTEGER"
 VALUE_KIND_REAL = "REAL"
@@ -328,12 +237,338 @@ NUMERIC_VALUE_KINDS = frozenset(
 # restating it, so a new state never needs a ledger migration.
 RUN_STATE_VOCABULARY = RUN_STATES
 
+
+# ==========================================================================
+# The class registry
+# ==========================================================================
+# One declaration per class; every matrix below it is derived. Where derivation already
+# existed -- the operation-id complement, the campaign comprehensions -- it never drifted,
+# and where it did not, four packages of this slice went to failures of the form
+# "someone must remember site N".
+
+FAMILY_BASE = "BASE"
+FAMILY_CAMPAIGN_RECORD = "CAMPAIGN_RECORD"
+FAMILY_CAMPAIGN_COMMAND = "CAMPAIGN_COMMAND"
+FAMILIES = (FAMILY_BASE, FAMILY_CAMPAIGN_RECORD, FAMILY_CAMPAIGN_COMMAND)
+
+# Content-identified classes REFUSE an operation_id: the payload's own digests are the
+# identity, so one would make two ingests of one fact two events. Decision classes REQUIRE
+# one: two content-equal decisions are two decisions, and only a caller-supplied id can say
+# so without reaching for the clock.
+OPERATION_ID_REQUIRED = "REQUIRED"
+OPERATION_ID_REFUSED = "REFUSED"
+OPERATION_ID_POLICIES = (OPERATION_ID_REQUIRED, OPERATION_ID_REFUSED)
+
+# When producing no projection row is correct, and when it is an invisible event. The
+# projector routes on these and re-exports them; they are declared here because they are a
+# property of the class, and the class is declared once.
+MODE_BLOCK_PROJECTION = "BLOCK_PROJECTION"
+MODE_SEALED_RECORD = "SEALED_RECORD"
+MODE_COMMAND = "COMMAND"
+MODE_DIRECT_EVENT_VIEW = "DIRECT_EVENT_VIEW"
+MODE_EVENT_ONLY = "EVENT_ONLY"
+
+PROJECTION_MODES = (
+    MODE_BLOCK_PROJECTION,
+    MODE_SEALED_RECORD,
+    MODE_COMMAND,
+    MODE_DIRECT_EVENT_VIEW,
+    MODE_EVENT_ONLY,
+)
+
+# These two carry their whole fact in the row. No row means the fact is unreachable.
+ROW_BEARING_MODES = frozenset({MODE_SEALED_RECORD, MODE_COMMAND})
+
+# Recorded, never acted on. A class nothing appends is still fully admitted: narrowing the
+# admitted set is a schema decision, and a code list that disagreed with the stored CHECK is
+# the drift this registry exists to prevent.
+PRODUCER_PRESENT = "PRESENT"
+PRODUCER_ABSENT = "ABSENT"
+
+
+@dataclass(frozen=True)
+class EventClassSpec:
+    """Everything the ledger knows about one event class, stated once."""
+
+    name: str
+    family: str
+    operation_id: str
+    authority_schemes: tuple[str, ...]
+    projection_mode: str
+    permitted_blocks: tuple[str, ...] = ()
+    required_blocks: tuple[str, ...] = ()
+    overlay_kinds: tuple[str, ...] = ()
+    sentinel_authorized: bool = False
+    # Projection layout. A projectionless mode says so by naming no table rather than by
+    # being absent from a map somewhere else.
+    projection_table: str | None = None
+    contract_module: str | None = None
+    projection_fields: tuple[str, ...] = ()
+    read_views: tuple[str, ...] = ()
+    producer: str = PRODUCER_PRESENT
+
+
+_CAMPAIGN_RECORD = dict(
+    family=FAMILY_CAMPAIGN_RECORD,
+    operation_id=OPERATION_ID_REQUIRED,
+    # The envelope names the deterministic producer that sealed the record, never the
+    # operator: the human decision is already carried inside the record's own authority block.
+    authority_schemes=(SCHEME_IMPORTER,),
+    projection_mode=MODE_SEALED_RECORD,
+)
+
+_CAMPAIGN_COMMAND = dict(
+    family=FAMILY_CAMPAIGN_COMMAND,
+    operation_id=OPERATION_ID_REQUIRED,
+    authority_schemes=(SCHEME_IMPORTER,),
+    projection_mode=MODE_COMMAND,
+)
+
+# Declaration order IS the order of every derived tuple, `EVENT_CLASSES` included.
+EVENT_SPECS: tuple[EventClassSpec, ...] = (
+    EventClassSpec(
+        name=CLASS_SPECIFICATION_AUTHORIZED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REQUIRED,
+        authority_schemes=(SCHEME_CATALOG,),
+        # A catalog entry projects no row; `catalog_entries` reads it off the spine.
+        projection_mode=MODE_DIRECT_EVENT_VIEW,
+        permitted_blocks=(BLOCK_SUBJECT, BLOCK_CAMPAIGN, BLOCK_DEVICE),
+        # The interim sentinel exists for the descriptor chain, where the operator is the
+        # authority until a catalog entry owns the specification.
+        sentinel_authorized=True,
+        read_views=("catalog_entries",),
+    ),
+    EventClassSpec(
+        name=CLASS_SOURCE_FACT_INGESTED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REFUSED,
+        authority_schemes=(SCHEME_IMPORTER,),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(BLOCK_SOURCE_ARTIFACTS,),
+        required_blocks=(BLOCK_SOURCE_ARTIFACTS,),
+    ),
+    EventClassSpec(
+        name=CLASS_RUN_RECORDED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REFUSED,
+        authority_schemes=(SCHEME_RUN_SPEC,),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(
+            BLOCK_RUN,
+            BLOCK_SUBJECT,
+            BLOCK_SUBJECT_SNAPSHOT,
+            BLOCK_CAMPAIGN,
+            BLOCK_OBSERVATIONS,
+            BLOCK_DEVICE,
+        ),
+        required_blocks=(BLOCK_RUN,),
+    ),
+    EventClassSpec(
+        name=CLASS_EXTRACTION_CORRECTED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REQUIRED,
+        # Not named in the concept's five-row matrix: the human-decision schemes plus, for a
+        # re-extraction, the versioned importer that produced it.
+        authority_schemes=(SCHEME_IMPORTER, SCHEME_OPERATOR, SCHEME_TRIANGLE),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(BLOCK_OBSERVATIONS,),
+        required_blocks=(BLOCK_OBSERVATIONS,),
+        producer=PRODUCER_ABSENT,
+    ),
+    EventClassSpec(
+        name=CLASS_INTERPRETATION_ADDED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REQUIRED,
+        authority_schemes=(SCHEME_OPERATOR, SCHEME_TRIANGLE, SCHEME_MK, SCHEME_LEGACY),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(BLOCK_OVERLAY,),
+        required_blocks=(BLOCK_OVERLAY,),
+        # An identity migration is an additional reading of the same historical identity,
+        # which is why it rides here and does not supersede what it reinterprets.
+        overlay_kinds=(OVERLAY_IDENTITY_MIGRATION,),
+    ),
+    EventClassSpec(
+        name=CLASS_RECLASSIFICATION_AUTHORIZED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REQUIRED,
+        authority_schemes=(SCHEME_TRIANGLE, SCHEME_OPERATOR, SCHEME_MK, SCHEME_LEGACY),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(BLOCK_OVERLAY,),
+        required_blocks=(BLOCK_OVERLAY,),
+        overlay_kinds=(OVERLAY_RECLASSIFICATION,),
+    ),
+    EventClassSpec(
+        name=CLASS_RETENTION_RECORDED,
+        family=FAMILY_BASE,
+        operation_id=OPERATION_ID_REQUIRED,
+        authority_schemes=(SCHEME_OPERATOR,),
+        projection_mode=MODE_BLOCK_PROJECTION,
+        permitted_blocks=(BLOCK_OVERLAY, BLOCK_SOURCE_ARTIFACTS),
+        overlay_kinds=(OVERLAY_RETENTION,),
+        producer=PRODUCER_ABSENT,
+    ),
+    EventClassSpec(
+        name=CLASS_CAMPAIGN_COLUMN_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="campaign_preparation_v1",
+        projection_table="campaign_columns",
+        projection_fields=(
+            "column_id", "record_digest", "column_schema_version", "supersedes", "pass_kind",
+            "parent_column_id", "platform_class", "runtime_family", "baseline_runtime_version",
+            "baseline_image_digest", "column_verdict", "opened_at",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_CANDIDATE_DECISION_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="campaign_preparation_v1",
+        projection_table="campaign_candidate_decisions",
+        projection_fields=(
+            "candidate_decision_id", "record_digest", "candidate_decision_schema_version",
+            "supersedes", "column_id", "platform_class", "profile_variant", "decision",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_CAMPAIGN_CELL_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="campaign_cell_v1",
+        projection_table="campaign_cells",
+        projection_fields=(
+            "cell_id", "record_digest", "cell_schema_version", "supersedes", "column_id",
+            "candidate_decision_id", "runtime_target", "profile_variant", "verdict",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_HYPOTHESIS_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="hypothesis_v1",
+        projection_table="campaign_hypotheses",
+        projection_fields=(
+            "hypothesis_id", "record_digest", "hypothesis_schema_version", "supersedes",
+            "cell_id", "ordinal", "failure_class", "startup_profile_hash",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_HYPOTHESIS_AUTHORIZATION_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="hypothesis_v1",
+        projection_table="campaign_hypothesis_authorizations",
+        projection_fields=(
+            "hypothesis_authorization_id", "record_digest", "authorization_schema_version",
+            "supersedes",
+            "hypothesis_id", "hypothesis_ref", "cell_id", "startup_profile_hash",
+            "authorized_at",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_HYPOTHESIS_ATTEMPT_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="hypothesis_attempt_v1",
+        projection_table="campaign_attempts",
+        projection_fields=(
+            "attempt_event_id", "record_digest", "attempt_event_schema_version", "cell_id",
+            "run_event_id", "hypothesis_id", "profile_record_id", "startup_profile_hash",
+            "ordinal", "disposition", "failure_class", "occurred_at",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_WINDOW_HANDOFF_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="window_handoff_v1",
+        projection_table="campaign_handoffs",
+        projection_fields=(
+            "record_digest", "handoff_id", "handoff_schema_version", "column_id", "cell_id",
+            "candidate_decision_id", "active_hypothesis_id", "profile_record_id",
+            "startup_profile_hash", "catalog_binding_ref", "device_descriptor_ref", "visit",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_LAUNCH_ADMISSION_SEALED,
+        **_CAMPAIGN_RECORD,
+        contract_module="launch_admission_v1",
+        projection_table="campaign_launch_admissions",
+        projection_fields=(
+            "window_handoff_record_digest", "record_digest", "admission_schema_version",
+            "cell_id", "visit", "catalog_resolution_event_ref", "descriptor_event_ref",
+            "observation_event_ref", "requested_by_authority_ref", "computed_by",
+            "artifact_generation_admissible", "live_start_admissible", "refusal_reasons",
+            "computed_at",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_CAMPAIGN_COMMAND_ACCEPTED,
+        **_CAMPAIGN_COMMAND,
+        projection_table="campaign_commands_accepted",
+        projection_fields=(
+            "command_id", "command_digest", "command_schema_version", "command_type",
+            "target_kind", "target_id", "authority_ref", "preconditions", "accepted_at",
+        ),
+    ),
+    EventClassSpec(
+        name=CLASS_CAMPAIGN_COMMAND_TERMINATED,
+        **_CAMPAIGN_COMMAND,
+        projection_table="campaign_commands_terminated",
+        projection_fields=(
+            "command_id", "accepted_event_ref", "outcome", "refusal_reason", "produced",
+            "terminated_at",
+        ),
+    ),
+)
+
+
+def _index_specs(specs: tuple[EventClassSpec, ...]) -> dict[str, EventClassSpec]:
+    """A repeated name would make one class two declarations, which nothing downstream
+    could detect: the derived dict would silently keep the last."""
+    index: dict[str, EventClassSpec] = {}
+    for spec in specs:
+        if spec.name in index:
+            raise EventContractError(f"{spec.name} is declared twice in EVENT_SPECS")
+        index[spec.name] = spec
+    return index
+
+
+SPEC_BY_CLASS = _index_specs(EVENT_SPECS)
+
+
+def _names(**match) -> tuple[str, ...]:
+    return tuple(
+        spec.name
+        for spec in EVENT_SPECS
+        if all(getattr(spec, field) == value for field, value in match.items())
+    )
+
+
+EVENT_CLASSES = tuple(spec.name for spec in EVENT_SPECS)
+CAMPAIGN_RECORD_CLASSES = _names(family=FAMILY_CAMPAIGN_RECORD)
+CAMPAIGN_COMMAND_CLASSES = _names(family=FAMILY_CAMPAIGN_COMMAND)
+CAMPAIGN_CLASSES = CAMPAIGN_RECORD_CLASSES + CAMPAIGN_COMMAND_CLASSES
+
+OPERATION_ID_FORBIDDEN = frozenset(_names(operation_id=OPERATION_ID_REFUSED))
+OPERATION_ID_MANDATORY = frozenset(_names(operation_id=OPERATION_ID_REQUIRED))
+
+AUTHORITY_MATRIX: dict[str, tuple[str, ...]] = {
+    spec.name: spec.authority_schemes for spec in EVENT_SPECS
+}
+SENTINEL_AUTHORIZED_CLASSES = frozenset(_names(sentinel_authorized=True))
+
+PERMITTED_BLOCKS: dict[str, tuple[str, ...]] = {
+    spec.name: spec.permitted_blocks for spec in EVENT_SPECS
+}
+# Absent, not empty: `validate_payload` reads this with `.get`, and a class with nothing
+# required must not be a key that says it requires nothing.
+REQUIRED_BLOCKS: dict[str, tuple[str, ...]] = {
+    spec.name: spec.required_blocks for spec in EVENT_SPECS if spec.required_blocks
+}
+OVERLAY_KINDS_BY_CLASS: dict[str, tuple[str, ...]] = {
+    spec.name: spec.overlay_kinds for spec in EVENT_SPECS if spec.overlay_kinds
+}
+
+# Recorded for the AP that will decide what to do about it. Nothing reads this to gate.
+CLASSES_WITHOUT_PRODUCER = frozenset(_names(producer=PRODUCER_ABSENT))
+
 _HEX_DIGEST_RE = re.compile(rf"\A{_HEX64}\Z")
 _OPERATION_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
-
-
-class EventContractError(ValueError):
-    """An event violates the ledger's event contract."""
 
 
 # ==========================================================================

@@ -482,58 +482,14 @@ def _overlay_row(block: dict, event_class: str) -> dict:
 # Campaign records
 # ==========================================================================
 
-# Each class names its owning contract module, the table it projects into, and the
-# fields lifted onto the row. The record itself stays the truth; these are its handles.
+# Each class names its owning contract module, the table it projects into, and the fields
+# lifted onto the row -- all three declared once, in the class registry.
 _CAMPAIGN_SPEC: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    ev.CLASS_CAMPAIGN_COLUMN_SEALED: (
-        "campaign_preparation_v1", "campaign_columns",
-        ("column_id", "record_digest", "column_schema_version", "supersedes", "pass_kind",
-         "parent_column_id", "platform_class", "runtime_family", "baseline_runtime_version",
-         "baseline_image_digest", "column_verdict", "opened_at"),
-    ),
-    ev.CLASS_CANDIDATE_DECISION_SEALED: (
-        "campaign_preparation_v1", "campaign_candidate_decisions",
-        ("candidate_decision_id", "record_digest", "candidate_decision_schema_version",
-         "supersedes", "column_id", "platform_class", "profile_variant", "decision"),
-    ),
-    ev.CLASS_CAMPAIGN_CELL_SEALED: (
-        "campaign_cell_v1", "campaign_cells",
-        ("cell_id", "record_digest", "cell_schema_version", "supersedes", "column_id",
-         "candidate_decision_id", "runtime_target", "profile_variant", "verdict"),
-    ),
-    ev.CLASS_HYPOTHESIS_SEALED: (
-        "hypothesis_v1", "campaign_hypotheses",
-        ("hypothesis_id", "record_digest", "hypothesis_schema_version", "supersedes",
-         "cell_id", "ordinal", "failure_class", "startup_profile_hash"),
-    ),
-    ev.CLASS_HYPOTHESIS_AUTHORIZATION_SEALED: (
-        "hypothesis_v1", "campaign_hypothesis_authorizations",
-        ("hypothesis_authorization_id", "record_digest", "authorization_schema_version",
-         "supersedes",
-         "hypothesis_id", "hypothesis_ref", "cell_id", "startup_profile_hash",
-         "authorized_at"),
-    ),
-    ev.CLASS_HYPOTHESIS_ATTEMPT_SEALED: (
-        "hypothesis_attempt_v1", "campaign_attempts",
-        ("attempt_event_id", "record_digest", "attempt_event_schema_version", "cell_id",
-         "run_event_id", "hypothesis_id", "profile_record_id", "startup_profile_hash",
-         "ordinal", "disposition", "failure_class", "occurred_at"),
-    ),
-    ev.CLASS_LAUNCH_ADMISSION_SEALED: (
-        "launch_admission_v1", "campaign_launch_admissions",
-        ("window_handoff_record_digest", "record_digest", "admission_schema_version",
-         "cell_id", "visit", "catalog_resolution_event_ref", "descriptor_event_ref",
-         "observation_event_ref", "requested_by_authority_ref", "computed_by",
-         "artifact_generation_admissible", "live_start_admissible", "refusal_reasons",
-         "computed_at"),
-    ),
-    ev.CLASS_WINDOW_HANDOFF_SEALED: (
-        "window_handoff_v1", "campaign_handoffs",
-        ("record_digest", "handoff_id", "handoff_schema_version", "column_id", "cell_id",
-         "candidate_decision_id", "active_hypothesis_id", "profile_record_id",
-         "startup_profile_hash", "catalog_binding_ref", "device_descriptor_ref", "visit"),
-    ),
+    spec.name: (spec.contract_module, spec.projection_table, spec.projection_fields)
+    for spec in ev.EVENT_SPECS
+    if spec.projection_mode == ev.MODE_SEALED_RECORD
 }
+
 
 # The record is the payload, so a payload that is not the record it claims to be must not
 # reach a row. Imported lazily: contracts must not be a hard import of the ledger spine.
@@ -545,16 +501,9 @@ def _record_digest_of(module_name: str, record: dict) -> str:
 
 
 _COMMAND_SPEC: dict[str, tuple[str, tuple[str, ...]]] = {
-    ev.CLASS_CAMPAIGN_COMMAND_ACCEPTED: (
-        "campaign_commands_accepted",
-        ("command_id", "command_digest", "command_schema_version", "command_type",
-         "target_kind", "target_id", "authority_ref", "preconditions", "accepted_at"),
-    ),
-    ev.CLASS_CAMPAIGN_COMMAND_TERMINATED: (
-        "campaign_commands_terminated",
-        ("command_id", "accepted_event_ref", "outcome", "refusal_reason", "produced",
-         "terminated_at"),
-    ),
+    spec.name: (spec.projection_table, spec.projection_fields)
+    for spec in ev.EVENT_SPECS
+    if spec.projection_mode == ev.MODE_COMMAND
 }
 
 
@@ -681,46 +630,30 @@ def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]
 # Projection modes
 # ==========================================================================
 
-# The closed vocabulary. A mode answers exactly one question -- when is producing no
-# projection row correct -- and nothing else routes on it.
-MODE_BLOCK_PROJECTION = "BLOCK_PROJECTION"
-MODE_SEALED_RECORD = "SEALED_RECORD"
-MODE_COMMAND = "COMMAND"
-MODE_DIRECT_EVENT_VIEW = "DIRECT_EVENT_VIEW"
-MODE_EVENT_ONLY = "EVENT_ONLY"
+# The vocabulary and every per-class assignment are the registry's; re-exported here because
+# this is where routing happens and callers already import them from the projector.
+MODE_BLOCK_PROJECTION = ev.MODE_BLOCK_PROJECTION
+MODE_SEALED_RECORD = ev.MODE_SEALED_RECORD
+MODE_COMMAND = ev.MODE_COMMAND
+MODE_DIRECT_EVENT_VIEW = ev.MODE_DIRECT_EVENT_VIEW
+MODE_EVENT_ONLY = ev.MODE_EVENT_ONLY
 
-PROJECTION_MODES = (
-    MODE_BLOCK_PROJECTION,
-    MODE_SEALED_RECORD,
-    MODE_COMMAND,
-    MODE_DIRECT_EVENT_VIEW,
-    MODE_EVENT_ONLY,
-)
-
-# These two carry their whole fact in the row. No row means the fact is unreachable.
-ROW_BEARING_MODES = frozenset({MODE_SEALED_RECORD, MODE_COMMAND})
+PROJECTION_MODES = ev.PROJECTION_MODES
+ROW_BEARING_MODES = ev.ROW_BEARING_MODES
 
 PROJECTION_MODE: dict[str, str] = {
-    ev.CLASS_SPECIFICATION_AUTHORIZED: MODE_DIRECT_EVENT_VIEW,
-    ev.CLASS_SOURCE_FACT_INGESTED: MODE_BLOCK_PROJECTION,
-    ev.CLASS_RUN_RECORDED: MODE_BLOCK_PROJECTION,
-    ev.CLASS_EXTRACTION_CORRECTED: MODE_BLOCK_PROJECTION,
-    ev.CLASS_INTERPRETATION_ADDED: MODE_BLOCK_PROJECTION,
-    ev.CLASS_RECLASSIFICATION_AUTHORIZED: MODE_BLOCK_PROJECTION,
-    ev.CLASS_RETENTION_RECORDED: MODE_BLOCK_PROJECTION,
-    **{cls: MODE_SEALED_RECORD for cls in ev.CAMPAIGN_RECORD_CLASSES},
-    **{cls: MODE_COMMAND for cls in ev.CAMPAIGN_COMMAND_CLASSES},
+    spec.name: spec.projection_mode for spec in ev.EVENT_SPECS
 }
 
 # The spine-reading views a DIRECT_EVENT_VIEW class is read through. `catalog_entries` carries
 # the class filter (migration 004); `catalog_entries_latest` derives from it, not from `events`.
 DIRECT_EVENT_VIEWS: dict[str, tuple[str, ...]] = {
-    ev.CLASS_SPECIFICATION_AUTHORIZED: ("catalog_entries",),
+    spec.name: spec.read_views for spec in ev.EVENT_SPECS if spec.read_views
 }
 
-# Declaration, not inference: a class reaches EVENT_ONLY by being named here and nowhere else.
-# Empty today -- no admitted class records a fact the spine alone carries.
-EVENT_ONLY_CLASSES: frozenset[str] = frozenset()
+EVENT_ONLY_CLASSES: frozenset[str] = frozenset(
+    spec.name for spec in ev.EVENT_SPECS if spec.projection_mode == ev.MODE_EVENT_ONLY
+)
 
 
 def _require_mode(event_class: str) -> str:
