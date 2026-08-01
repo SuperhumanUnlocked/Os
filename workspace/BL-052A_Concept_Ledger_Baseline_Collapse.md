@@ -129,6 +129,12 @@ Everything else — tables, views, indexes, columns, nullability, defaults, prim
 
 The two under-migration tests must keep their meaning; the failure case remains constructible via a synthetic two-step migration directory in the test, a deliberately stale schema version, or a stored pre-collapse fixture carrying an old identity. Required coverage after the collapse: current baseline accepted · older epoch or fingerprint refused · incomplete or ahead-of-baseline lineage refused · **restore changes the live file by zero bytes on every refusal**. Lowering negative coverage during a lineage cutover is the wrong moment for it.
 
+### §5.8 Command termination ownership — settled 2026-08-01 in AP-2c
+
+**Termination is a ledger fact, not a caller's responsibility.** Whether a command is closed is answered by reading `campaign_commands_terminated`; the saga and the runner both defer to that row rather than to each other. This applies migration 007's own stated discipline — "Open commands are derived, never stored: accepted ANTI-JOIN terminated. A status column would be a second truth that could disagree with the events" — to the caller layer, where the runner had been assuming a second truth of its own.
+
+Rejected: a flag by which a self-terminating raise site announces it already closed the command. It works, but it puts correctness on every present and future raise site remembering to set it — the same "remember site N" failure mode this slice removed in AP-1 (a forgotten dispatch entry), AP-2 (a mislabelled code) and AP-2b (a stale comment). AP-2c also established that the saga has **more than one** self-terminating exit; the orphan path at `window.py:467` terminates and returns rather than raising, so the runner never sees it. Any signal-based scheme would have had to cover them all.
+
 ## §6 Work packages
 
 One slice, separate packages. The safety net precedes the restructuring; the lineage gate precedes the lineage change.
