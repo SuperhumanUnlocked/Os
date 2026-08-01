@@ -57,6 +57,7 @@ from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
 from Gepetto.E3.llmac.ledger import views
 from Gepetto.E3.llmac.ledger import writer
+from Gepetto.E3.llmac.manifest import validate_layer
 from Gepetto.E3.llmac.validity import RUN_VALIDITY
 
 RECLASSIFICATION_ARTIFACT_KIND = "gate-reclassification"
@@ -290,7 +291,37 @@ def _run_block(bundle: BundleFacts) -> dict:
     device_id = (m.get("device_state_at_start") or {}).get("device_id")
     if isinstance(device_id, str) and device_id:
         block["device_id"] = device_id
+    _carry_manifest_fields(m, block)
     return block
+
+
+# Carried verbatim, never reinterpreted: the manifest is the authority on all five and the
+# ledger is the only place they survive. Null and absent are one fact here, spelled absent,
+# because RUN_RECORDED refuses a serialized null.
+def _carry_manifest_fields(m: dict, block: dict) -> None:
+    run_kind = m.get("run_kind")
+    qualification_layer = m.get("qualification_layer")
+    validate_layer(run_kind, qualification_layer)
+    qualification_id = m.get("qualification_id")
+    if run_kind == "PRP" and qualification_id is not None:
+        raise BundleIngestError(
+            f"PRP runs carry no qualification_id, got {qualification_id!r}"
+        )
+    for key in ("task_reference", "judged_results"):
+        value = m.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise BundleIngestError(
+                f"manifest {key} must be a mapping when present, got {type(value).__name__}"
+            )
+    for key, value in (
+        ("layer", m.get("layer")),
+        ("qualification_layer", qualification_layer),
+        ("qualification_id", qualification_id),
+        ("task_reference", m.get("task_reference")),
+        ("judged_results", m.get("judged_results")),
+    ):
+        if value is not None:
+            block[key] = value
 
 
 def _subject_block(bundle: BundleFacts) -> dict:

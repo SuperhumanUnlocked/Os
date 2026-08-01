@@ -214,6 +214,18 @@ _RUN_KEYS = (
     "device_observation_digest",
     "evidence_bundle_ref",
     "legacy_campaign_ref",
+    "layer",
+    "qualification_layer",
+    "qualification_id",
+    "task_reference",
+    "judged_results",
+)
+
+# Admitted into the payload and deliberately given no column: no productive ledger consumer
+# reads them yet, and a projection is rebuildable from the spine once one exists. Losing them
+# at ingest is not.
+NON_PROJECTED_RUN_FIELDS = frozenset(
+    {"layer", "qualification_layer", "qualification_id", "task_reference", "judged_results"}
 )
 _OBSERVATION_KEYS = ("observation_key", "value", "unit", "observed_at")
 _SOURCE_ARTIFACT_KEYS = (
