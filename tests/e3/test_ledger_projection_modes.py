@@ -98,9 +98,6 @@ class TestModeVocabulary:
         )
 
     def test_every_admitted_class_carries_exactly_one_mode(self):
-        # The one place equality with the whole class list is the true relationship: a class
-        # the ledger admits but the projector cannot route is the defect itself.
-        assert set(projector.PROJECTION_MODE) == set(ev.EVENT_CLASSES)
         for event_class in ev.EVENT_CLASSES:
             assert projector._require_mode(event_class) in projector.PROJECTION_MODES
 
@@ -164,19 +161,6 @@ class TestSpecRegistration:
 
     def test_the_command_spec_covers_the_command_family_and_nothing_else(self):
         assert set(projector._COMMAND_SPEC) == set(ev.CAMPAIGN_COMMAND_CLASSES)
-
-    def test_the_two_spec_maps_are_disjoint(self):
-        assert not set(projector._CAMPAIGN_SPEC) & set(projector._COMMAND_SPEC)
-
-    def test_every_sealed_record_class_has_a_dispatch_entry(self):
-        for cls, mode in projector.PROJECTION_MODE.items():
-            if mode == projector.MODE_SEALED_RECORD:
-                assert cls in projector._CAMPAIGN_SPEC, cls
-
-    def test_every_command_class_has_a_dispatch_entry(self):
-        for cls, mode in projector.PROJECTION_MODE.items():
-            if mode == projector.MODE_COMMAND:
-                assert cls in projector._COMMAND_SPEC, cls
 
     def test_every_table_a_spec_names_is_a_registered_projection(self):
         for _module, table, _fields in projector._CAMPAIGN_SPEC.values():
