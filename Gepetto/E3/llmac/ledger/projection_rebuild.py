@@ -43,9 +43,10 @@ from pathlib import Path
 
 from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import events as ev
+# Bound here at import, so monkeypatch.setattr(projector, ...) does not reach
+# this module; a test that needs to replace one of these patches it here.
 from Gepetto.E3.llmac.ledger.projector import (
     AUTHORITATIVE_TABLES,
-    DIFFERENCE_SAMPLE,
     EVENT_COLUMNS,
     ProjectorError,
     insert_projections,
@@ -119,6 +120,10 @@ def _table_rows(conn: sqlite3.Connection, table: str) -> list[tuple]:
     ordered = sorted(range(len(columns)), key=lambda i: columns[i])
     rows = [tuple(row[i] for i in ordered) for row in cursor.fetchall()]
     return sorted(rows, key=_row_sort_key)
+
+
+# How many differing rows a parity report carries per table; the count is always exact.
+DIFFERENCE_SAMPLE = 10
 
 
 def compare_tables(

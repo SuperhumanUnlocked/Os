@@ -59,9 +59,6 @@ META_KEY_PROJECTION_VERSION = "projection_schema_version"
 PROJECTION_TABLES = conn_mod.PROJECTION_TABLES
 AUTHORITATIVE_TABLES = conn_mod.AUTHORITATIVE_TABLES
 
-# How many differing rows a parity report carries per table; the count is always exact.
-DIFFERENCE_SAMPLE = 10
-
 
 class ProjectorError(RuntimeError):
     """A projection could not be derived, written or verified.
