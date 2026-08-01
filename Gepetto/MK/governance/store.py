@@ -36,7 +36,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Optional
 
-from Gepetto.persistence._db import connect_read
+from Gepetto.persistence import connect_read
 
 from .models import Client, ClientBinding
 

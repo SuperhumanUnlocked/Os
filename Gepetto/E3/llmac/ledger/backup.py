@@ -347,7 +347,7 @@ def read_lineage(db_path: str | Path) -> tuple[LineageCheck, ...]:
     The framework's own snapshot path gates on the migration version; a ledger restore that
     only proved internal consistency would accept a database from another schema entirely.
     """
-    from Gepetto.persistence._db import applied_schema_version
+    from Gepetto.persistence import applied_schema_version
     from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
 
     spec = DEFAULT_DB_REGISTRY[LEDGER_DB_KEY]

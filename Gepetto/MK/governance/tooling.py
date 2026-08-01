@@ -48,7 +48,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from Gepetto.persistence._db import connect_read, connect_write
+from Gepetto.persistence import connect_read, connect_write
 
 from .identity import (
     BindingKind,
