@@ -193,14 +193,87 @@ once would legitimise a wrong semantic binding rather than satisfy I13.
 The 5 KiB self-containment test applies to each order separately; if an order will not fit,
 its AP splits on that trigger and no other.
 
-## §12 Open at agreement — and how each closes
+## §12 Rulings and open items
 
-Triangle was closed after round 3 by operator ruling. Four items remain, and they do not
-close the same way.
+### §12.1 Cell contract — OPERATOR RULING 2026-08-01, binding
 
-| Item | Closes by |
+> `CampaignCellV1` receives an explicit **pre-use contract completion**. `CELL_SCHEMA_VERSION`
+> remains **1** and no V2 module is created — conditional on a fresh negative proof that no
+> sealed CampaignCellV1 instance exists. The obligation-profile binding enters the record
+> digest but not the cell identity. Any productive legacy instance invalidates this ruling
+> and requires escalation for a V2 compatibility design.
+
+Rationale: versions protect existing data contracts; they do not document every gap found
+before first use. A `campaign_cell_v2.py` would assert a compatibility boundary with
+nothing behind it, and a bump to 2 inside a module named `_v1` would be incoherent.
+
+**The ruling rests on "no sealed record", not on "unused".** The form has been exercised —
+S2b's acceptance REFUSED a well-formed cell carrying zero domain events. A refused cell
+leaves nothing behind, so the finding holds; but the claim must be stated at the strength
+it actually has.
+
+**Consequences, all binding:**
+
+- `launch_obligation_profile_ref` is a **mandatory** field of the cell record. Not nullable.
+- No dual parser, no `schema_version in (1, 2)`, no legacy branch, no transition mode.
+  Claiming the contract was never sealed and then supporting the old shape would undercut
+  the claim itself.
+- The prior test-internal record shape becomes hard-invalid; tests and builders are updated
+  in the same AP.
+- `CELL_READY` refuses a ref that is missing, divergent, unauthorized or not applicable.
+
+### §12.2 The negative proof — AP-3b Leg-0, before any edit
+
+CC proves this against the live state; it must never be carried over from this document.
+Repo- and ledger-wide, plus the evidence tree:
+
+- no campaign-cell events
+- no campaign-cell projection rows
+- no productive cell JSON artefacts
+- no authorized catalog or plan bindings against the old shape
+- **`D:\Lab.evidence\harvest\` included** — 165 MB across 3,364 files, outside both repo
+  and ledger, and therefore outside every check the other four bullets perform
+- test data and builders only
+
+**One productive hit and this ruling falls automatically to a V2 module plus compatibility
+path. CC escalates and stops; it does not proceed on judgement.**
+
+### §12.3 Blast radius — counted, not estimated
+
+A mandatory non-nullable field hard-invalidates every existing fixture and builder that
+constructs a campaign cell. `campaign_cell_v1.py` is 636 lines with cross-checks; the
+number of dependent test sites is unknown. **AP-3b's Leg-0 counts them before the order is
+cut** — the count decides whether AP-3b fits one self-contained order. Blast radius is
+undercounted by default; this is not an exception.
+
+### §12.4 First profile scope — AP-3a Leg-0
+
+How many of the 19 `RUNTIME_PARAMETER` targets the first authored profile raises depends on
+what harvest evidence actually closes. Per parameter, the probe establishes: applicable to
+the first concrete target or not · a defensible requirement statement present or not ·
+evidence and derivation closure complete or not · contradictions present or not.
+
+**The first profile carries only evidenced obligations and declares its coverage boundary.**
+An unevidenced parameter is never quietly classified as optional, and never filled with
+`VALUE_OR_DEFAULT_REQUIRED` to make the table look complete — that is precisely the
+self-deception §1 exists to prevent: it would look like coverage and be none.
+
+### §12.5 `validate_decision_coverage` — possibly not part of AP-3 at all
+
+The `config value → decision` hole exists with or without an obligation profile: a set
+parameter with no decision passes today. If nothing else covers that direction, the fix
+depends on nothing in this contract and could run as its own small package **before**
+AP-3a, leaving AP-3b narrower.
+
+AP-3a's Leg-0 carries the question: does anything anywhere enforce that a set
+`technical_config` value has a decision? If the answer is no, the package is pulled forward
+by operator decision. If the answer is yes, a premise of §3 has fallen and this contract is
+corrected before implementation rather than after.
+
+### §12.6 Deferred to implementation, with owners
+
+| Item | Closes at |
 |---|---|
-| New schema-version module versus an explicitly declared pre-use rewrite of `campaign_cell_v1` | **Operator ruling, before AP-3b.** A silent `CELL_SCHEMA_VERSION` bump inside a module still named `_v1` is incoherent, and choosing between the two is an architecture decision an executor must not make |
-| How many of the 19 `RUNTIME_PARAMETER` targets the first authored profile actually raises | **AP-3a's Leg-0 probe.** It depends on what the harvest knowledge base supplies and it sizes the order |
-| Whether `validate_decision_coverage` is independent of obligations and therefore its own package — it fixes a hole that exists with or without a profile | Implementation finding, AP-3b cut time |
-| Whether composite applicability needs its own entry kind or lives inside the obligation profile body | Implementation finding, AP-3a |
+| Whether composite applicability needs its own entry kind or lives in the obligation profile body | AP-3a, against the drafted record |
+| Final AP-3a / AP-3b order cut against the 5 KiB test | Each order's own cut time |
+
