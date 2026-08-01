@@ -238,12 +238,18 @@ Success is not a target line count. Pressing a file just under the refactor thre
 
 | AP | Content | Depends on |
 |---|---|---|
-| AP-2 | Ingest loss repair: carry and validate the five dropped fields | — |
+| AP-2 | **Ingest loss repair, payload-only.** All five manifest fields carried into the `RUN_RECORDED` payload and admitted by `_RUN_KEYS`; none projected. `NON_PROJECTED_RUN_FIELDS` declares the non-projection machine-readably | — |
 | AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer (one AP per I13) | — |
 
 **AP-1 is CANCELLED (2026-08-01), its number not reused.** A fresh probe falsified both premises. `ENTRY_KIND_RESULT_SCHEMA` needed no activation: the catalog path is kind-agnostic — nothing branches on `entry_kind` anywhere — and a test already authors and resolves one. What is missing is not transport but the **relational binding**: a task or evaluator naming an authorized schema by version and digest, refused before start, validated at evaluation. Those duties belong to AP-4, AP-7, AP-10 and AP-11 and are named there.
 
 `qualification_content` was never a declared field either — it is one of five hand-written keys inside `body` in two demo fixtures, and the catalog checks shape without interpreting content. It is **not** introduced, because membership is not an intrinsic property of an entry: an entry is qualification content of a plan exactly when that authorized plan binds it by role, version and digest. A stored flag could contradict the binding in both directions, and storing it would repeat §3.11's error one level down, where I10 already holds that effective state is derived and never stored. The generic catalog stays kind-agnostic; qualification-specific body validation belongs to the contract modules AP-4 and AP-6 build, not to `ledger/catalog.py`.
+
+**AP-2 is payload-only (decided 2026-08-01 after Triangle).** The event is the truth and `runs` is a derived view: `replay_into` rebuilds every projection from the spine, and `require_projection_version` already states that a version change is a migration plus a full rebuild. No column therefore has to exist before its consumer — a later migration projects historical AP-2 events out of the spine. And none of the five has a productive ledger consumer today: `qualification_layer` and `qualification_id` are contractually `null` for PRP runs (`manifest.py:88`, `:201`), `task_reference`'s present shape `{task_id, partition, origin}` is not the I9 binding contract AP-10 will define, and `judged_results` has no result contract until AP-11. Columns for any of them now would fossilise a transitional form. **The new migration epoch opens at its first real schema consumer, not here.**
+
+The non-projection is declared, never silent — the collapse slice closed that failure mode for events and it must not reopen one level down. `NON_PROJECTED_RUN_FIELDS` names the five, and a conformance check holds `_RUN_KEYS` equal to the union of the keys `_run_row` actually emits and that set. Three independently written things, so the check asserts something; proven by perturbation per the independent-declaration discipline in `Coding_Invariants.md` §1a.
+
+AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `judged_results` are checked as mappings and nothing more, `layer` keeps its existing admissible type with no new vocabulary, and the PRP `qualification_id` rule is preserved rather than extended. Tightening happens at each field's own contract. Probe findings that bound the package: `CLASS_RUN_RECORDED` is appended from exactly one site (`bundles.py:349`), and `events.py` constrains permitted **blocks**, not the fields inside them — so the field set lives solely in `_RUN_KEYS` and `events.py` is not touched.
 
 **Phase 2 — author and authorize the suite.** The plan instance is produced *after* the entries exist, so it binds real digests instead of freezing an empty shell.
 
