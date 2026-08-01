@@ -110,7 +110,9 @@ The framework carries the split (§3b.5, retry accounting): **harness, wrapper, 
 
 ### §3.5 Launch-parameter obligation set
 
-A hand-authored obligation list is circular: it confirms that what the author thought of is documented, never that something necessary is missing. Exactly the served-name failure passes such a check.
+A hand-authored obligation list is circular: it confirms that what the author thought of is documented, never that something necessary is missing.
+
+**Correction 2026-08-01.** This paragraph previously cited the served-name failure as the instance of that circularity. It is not one. `served_model_name` sits in `FORBIDDEN_TECHNICAL_CONFIG_FIELDS` (`profile_v1.py:113-133`) precisely because EC cannot derive it deterministically and it may never enter the startup hash — so it never travels through `technical_config`, and no obligation check over that map could have caught it. The circularity is nonetheless real and located: `validate_decision_map` (`profile_v1.py:772`) iterates only over the keys **present**, so a parameter that was never set is invisible to every check above it. A concrete `technical_config` parameter that can go missing unnoticed is under probe; until one is named, this paragraph rests on the code defect rather than on an incident.
 
 The escape is to treat the obligation set as **derived, not authored.** It is validated against a versioned `LaunchMechanismObligationProfile` keyed on runtime family + image digest + execution mode + parser/backend class, carrying: mandatory fields declared by the runtime adapter · obligations derived from the four source axes — model card, vendor playbook, container documentation, known-issue sweep — each marked `FOUND / ABSENT_VERIFIED / NOT_APPLICABLE` · explicit conflicts between sources · rule version and digest.
 
@@ -118,7 +120,7 @@ The per-cell set then records, for every obligation the profile raises: chosen v
 
 **The system cannot prove absolute completeness.** No mechanism knows that a runtime silently requires a flag nobody has written down. What it proves is completeness against a **named, versioned knowledge base** — and when that base is later found lacking, the rule version rises and the gap appears as a version delta rather than as a mysterious failed cell. Claiming more would be the self-deception §3.4 exists to prevent.
 
-Forum findings are admissible as pointers under the standing rule (W2 matrix §5, 2026-07-31): external sources generate pointers, never evidence. A pointer closes through local reproduction or an authoritative technical source. Per I13, contract and productive cell-seal consumer land in the same AP.
+Forum findings are admissible as pointers under the standing rule (W2 matrix §5, 2026-07-31): external sources generate pointers, never evidence. A pointer closes through local reproduction or an authoritative technical source. Per I13 the productive cell-seal consumer lands in the same AP **or the immediately following one** — the framework admits both, and a same-AP-only reading of this line was wrong.
 
 ### §3.6 The runner
 
@@ -239,7 +241,7 @@ Success is not a target line count. Pressing a file just under the refactor thre
 | AP | Content | Depends on |
 |---|---|---|
 | AP-2 | **Ingest loss repair, payload-only.** All five manifest fields carried into the `RUN_RECORDED` payload and admitted by `_RUN_KEYS`; none projected. `NON_PROJECTED_RUN_FIELDS` declares the non-projection machine-readably | — |
-| AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer (one AP per I13) | — |
+| AP-3 | `LaunchMechanismObligationProfile` + per-cell obligation set + cell-seal consumer | — |
 
 **AP-1 is CANCELLED (2026-08-01), its number not reused.** A fresh probe falsified both premises. `ENTRY_KIND_RESULT_SCHEMA` needed no activation: the catalog path is kind-agnostic — nothing branches on `entry_kind` anywhere — and a test already authors and resolves one. What is missing is not transport but the **relational binding**: a task or evaluator naming an authorized schema by version and digest, refused before start, validated at evaluation. Those duties belong to AP-4, AP-7, AP-10 and AP-11 and are named there.
 
