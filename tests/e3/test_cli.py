@@ -121,6 +121,11 @@ class TestDispatch:
         test_ledger_cutover.py::TestReadCutover."""
         driver = FakeDriver()
         out = io.StringIO()
+        # Same idiom as `run()`: without it `status` resolves the machine's configured root
+        # and `ensure_layout` creates it, which also made EXIT_CONFIG mean the wrong thing.
+        monkeypatch.setattr(
+            cli, "resolve_root", lambda *a, **k: ensure_layout(tmp_path / "evidence")
+        )
         code = cli.main(
             ["status", "--db", str(tmp_path / "absent.db")],
             driver_factory=lambda *a, **k: driver,
