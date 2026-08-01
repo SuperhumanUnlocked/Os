@@ -23,25 +23,20 @@
 # DependsOn: []
 # ---
 
-"""Identity is what makes this a ledger rather than a log, so it is computed in exactly one
-place and from exactly one field list. Two digests, strictly separated: `payload_digest` over
-the canonical payload, `event_digest` over the semantic envelope. Recording metadata --
-`recorded_at`, `ledger_seq` -- is never an input to either, which is why re-ingesting the same
-fact reproduces the same identity instead of minting a second event.
+"""Identity is what makes this a ledger rather than a log. Two digests, strictly separated:
+`payload_digest` over the canonical payload, `event_digest` over the semantic envelope, each
+from one field list. Recording metadata (`recorded_at`, `ledger_seq`) is never an input, so a
+re-ingest reproduces the identity instead of minting a second event; `operation_id` is never
+generated here for the same reason -- a retry that minted one would fork a decision in two.
 
-Canonicalization is not re-implemented here. `identity.canonical_bytes` is the one pinned
-function in E3 and stays it; this module adds the omit-absent rule on top: a payload carrying
-an explicit null is refused rather than serialized, because `{"a": null}` and `{}` must not be
-two spellings of the same fact.
+Canonicalization is not re-implemented: `identity.canonical_bytes` is E3's one pinned function.
+The omit-absent rule rides on top -- an explicit null is refused rather than serialized, because
+`{"a": null}` and `{}` must not be two spellings of the same fact.
 
-`operation_id` is always caller-supplied. Nothing in this package generates one -- a retry that
-minted a fresh id would turn one decision into two events.
-
-EVERY PER-CLASS PROPERTY IS DECLARED ONCE, in `EVENT_SPECS`. The matrices below it are derived,
-including the ones the projector routes on, so a new class cannot arrive in some of them and be
-missing from others. What the registry cannot own -- the stored `event_class` CHECK, the
-projection table list, the contract modules -- stays independently asserted, because a check
-whose both sides came from one source would only be restating it.
+EVERY PER-CLASS PROPERTY IS DECLARED ONCE, in `EVENT_SPECS`; every matrix below it is derived,
+the projector's routing included. What the registry cannot own -- the stored `event_class`
+CHECK, the projection table list, the contract modules -- stays independently asserted, because
+a check whose both sides came from one source would only be restating it.
 """
 
 from __future__ import annotations
@@ -87,8 +82,7 @@ CLASS_CAMPAIGN_COMMAND_TERMINATED = "CAMPAIGN_COMMAND_TERMINATED"
 
 DIGEST_LENGTH = 64
 
-# The envelope field list. The digest is defined by this tuple and nothing else;
-# recorded_at and ledger_seq are absent by construction, not by omission.
+# The envelope field list; the digest is defined by this tuple and nothing else.
 EVENT_ENVELOPE_FIELDS = (
     "event_class",
     "event_schema_version",
@@ -98,9 +92,7 @@ EVENT_ENVELOPE_FIELDS = (
     "payload_digest",
 )
 
-# ==========================================================================
 # Authority
-# ==========================================================================
 
 AUTHORITY_OPERATOR_INTERIM = "OPERATOR_INTERIM"
 
@@ -143,9 +135,7 @@ _AUTHORITY_BODY = {
 
 CAMPAIGN_SEAL_AUTHORITY = "importer:llmac-campaign-seal@1"
 
-# ==========================================================================
 # Reserved projection blocks
-# ==========================================================================
 
 BLOCK_SUBJECT = "subject"
 BLOCK_SUBJECT_SNAPSHOT = "subject_snapshot"
@@ -170,9 +160,7 @@ PROJECTION_BLOCKS = (
 # Blocks that carry many rows; the rest carry exactly one.
 LIST_BLOCKS = frozenset({BLOCK_OBSERVATIONS, BLOCK_SOURCE_ARTIFACTS})
 
-# ==========================================================================
 # Dispositions
-# ==========================================================================
 
 PROVENANCE_SEALED = "SEALED"
 PROVENANCE_UNMANIFESTED = "UNMANIFESTED"
@@ -238,13 +226,8 @@ NUMERIC_VALUE_KINDS = frozenset(
 RUN_STATE_VOCABULARY = RUN_STATES
 
 
-# ==========================================================================
 # The class registry
-# ==========================================================================
-# One declaration per class; every matrix below it is derived. Where derivation already
-# existed -- the operation-id complement, the campaign comprehensions -- it never drifted,
-# and where it did not, four packages of this slice went to failures of the form
-# "someone must remember site N".
+# One declaration per class; every matrix below it is derived.
 
 FAMILY_BASE = "BASE"
 FAMILY_CAMPAIGN_RECORD = "CAMPAIGN_RECORD"
@@ -283,10 +266,8 @@ PRODUCER_PRESENT = "PRESENT"
 PRODUCER_ABSENT = "ABSENT"
 PRODUCERS = (PRODUCER_PRESENT, PRODUCER_ABSENT)
 
-# Named, documented, and not admitted. Both were fully specified and never appended, and
-# `RETENTION_RECORDED` also carried a hole the fail-closed dispatch could not close: it
-# permitted two blocks and required neither, so an append carrying neither projected nothing.
-# The constants stay because the semantics are still the design; the database refuses them.
+# Named, documented, and not admitted: both were fully specified and never appended. The
+# constants stay because the semantics are still the design; the database refuses them.
 RESERVED_EVENT_CLASSES = (
     CLASS_EXTRACTION_CORRECTED,
     CLASS_RETENTION_RECORDED,
@@ -583,16 +564,14 @@ OVERLAY_KINDS_BY_CLASS: dict[str, tuple[str, ...]] = {
     spec.name: spec.overlay_kinds for spec in EVENT_SPECS if spec.overlay_kinds
 }
 
-# Recorded for the AP that will decide what to do about it. Nothing reads this to gate.
+# Nothing reads this to gate; it records the fact, not a decision about it.
 CLASSES_WITHOUT_PRODUCER = frozenset(_names(producer=PRODUCER_ABSENT))
 
 _HEX_DIGEST_RE = re.compile(rf"\A{_HEX64}\Z")
 _OPERATION_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 
 
-# ==========================================================================
 # Canonicalization
-# ==========================================================================
 
 
 def reject_nulls(value: object, path: str = "$") -> None:
@@ -657,9 +636,7 @@ def compute_event_digest(
     return hashlib.sha256(canonical_bytes(envelope)).hexdigest()
 
 
-# ==========================================================================
 # Field validation
-# ==========================================================================
 
 
 def validate_event_class(value: object) -> str:
@@ -811,9 +788,7 @@ def validate_payload(event_class: str, payload: object) -> dict:
     return payload
 
 
-# ==========================================================================
 # The event
-# ==========================================================================
 
 
 @dataclass(frozen=True)

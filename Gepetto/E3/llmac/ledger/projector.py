@@ -25,23 +25,20 @@
 # ---
 
 """One projector version governs the whole database, so a projection row is only ever as
-trustworthy as the version that wrote it. That version is stored in `ledger_meta`, checked
-before any write, and bumping it is a migration plus a full rebuild -- never an edit to the
-logic below with the old rows left in place.
+trustworthy as the version that wrote it. That version lives in `ledger_meta`, is checked before
+any write, and bumping it is a migration plus a full rebuild -- never an edit with old rows left.
 
-Rebuild is a two-database operation on purpose. The live ledger opens read-only and stays the
-event source; a fresh `.scratch.db` receives the replay; parity is proven there. A projector
+Rebuild is a two-database operation on purpose: the live ledger opens read-only and stays the
+event source, a fresh `.scratch.db` receives the replay, parity is proven there. A projector
 that could write the database it is verifying could not verify it.
 
-ROW SQL LIVES HERE, including the `events` row: an event row is the first projection of an
-event, and splitting the INSERT statements across two modules would give the schema two owners.
-`writer.append_event` remains the sole production append path -- it owns validation, the
-transaction and duplicate detection, and calls into this module for the rows.
+ROW SQL LIVES HERE, the `events` row included: an event row is the first projection of an event,
+and splitting the INSERTs across two modules would give the schema two owners. Production
+appends still go only through `writer.append_event`, which owns validation, the transaction and
+duplicate detection and calls in here for the rows.
 
-DISPATCH IS MODE-DRIVEN AND FAIL-CLOSED. Every admitted class declares one projection mode, and
-the mode is the only thing that says whether producing no row is correct or catastrophic. An
-empty result is legal for a catalog entry a view reads off the spine, and is an invisible event
-for a sealed record -- so the class declares which it is instead of falling through.
+DISPATCH IS MODE-DRIVEN AND FAIL-CLOSED: the declared mode is the only thing that says whether
+producing no row is correct or catastrophic.
 """
 
 from __future__ import annotations
@@ -90,9 +87,7 @@ class ProjectionModeError(ProjectorDefect):
     """A class carries no projection mode, or does not satisfy the one it carries."""
 
 
-# ==========================================================================
 # Field readers
-# ==========================================================================
 
 
 def _fail(message: str) -> None:
@@ -186,9 +181,7 @@ def _req_mapping(block: dict, key: str, label: str) -> dict:
     return value  # type: ignore[return-value]
 
 
-# ==========================================================================
 # Row builders
-# ==========================================================================
 
 # A descriptor that cannot be reconstructed is recorded as absent with a reason,
 # never as a guess: a fabricated descriptor would contradict the id it is keyed on.
@@ -477,12 +470,8 @@ def _overlay_row(block: dict, event_class: str) -> dict:
     }
 
 
-# ==========================================================================
 # Campaign records
-# ==========================================================================
 
-# Each class names its owning contract module, the table it projects into, and the fields
-# lifted onto the row -- all three declared once, in the class registry.
 _CAMPAIGN_SPEC: dict[str, tuple[str, str, tuple[str, ...]]] = {
     spec.name: (spec.contract_module, spec.projection_table, spec.projection_fields)
     for spec in ev.EVENT_SPECS
@@ -551,8 +540,6 @@ def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
             f"{event.event_class} record_digest {claimed[:12]} does not reproduce from the "
             f"payload (computed {computed[:12]}); the record was edited after sealing"
         )
-    # A structured field lands as the one canonical form, so byte comparison over a
-    # projection means the same thing it means over an event.
     row = {
         field: _canonical_json(
             record[field], f"{event.event_class}.{field}", allow_nulls=True)
@@ -566,9 +553,9 @@ def _campaign_record_row(event: ev.LedgerEvent) -> tuple[str, dict]:
 
 
 def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]) -> None:
-    """The two rules a single record cannot answer alone, resolved against what is projected.
+    """The three rules a single record cannot answer alone, resolved against what is projected.
 
-    Both refuse rather than guess: an out-of-order append is a defect, not a row to repair.
+    All three refuse rather than guess: an out-of-order append is a defect, not a row to repair.
     """
     for row in rows.get("campaign_hypothesis_authorizations", ()):
         found = conn.execute(
@@ -625,9 +612,7 @@ def _bind_campaign_context(conn: sqlite3.Connection, rows: dict[str, list[dict]]
             )
 
 
-# ==========================================================================
 # Projection modes
-# ==========================================================================
 
 # The vocabulary and every per-class assignment are the registry's; re-exported here because
 # this is where routing happens and callers already import them from the projector.
@@ -643,8 +628,7 @@ PROJECTION_MODE: dict[str, str] = {
     spec.name: spec.projection_mode for spec in ev.EVENT_SPECS
 }
 
-# The spine-reading views a DIRECT_EVENT_VIEW class is read through. `catalog_entries` carries
-# the class filter (migration 004); `catalog_entries_latest` derives from it, not from `events`.
+# The spine-reading views a DIRECT_EVENT_VIEW class is read through.
 DIRECT_EVENT_VIEWS: dict[str, tuple[str, ...]] = {
     spec.name: spec.read_views for spec in ev.EVENT_SPECS if spec.read_views
 }
@@ -706,9 +690,7 @@ def verify_direct_event_views(conn: sqlite3.Connection) -> None:
         )
 
 
-# ==========================================================================
 # Projection
-# ==========================================================================
 
 
 def project_event(event: ev.LedgerEvent, ledger_seq: int) -> dict[str, list[dict]]:
@@ -840,9 +822,7 @@ def _observation_target(event: ev.LedgerEvent) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-# ==========================================================================
 # Row SQL
-# ==========================================================================
 
 _EVENT_COLUMNS = (
     "event_digest",
@@ -923,9 +903,7 @@ def insert_projections(
     return written
 
 
-# ==========================================================================
 # Reading the spine
-# ==========================================================================
 
 
 def require_projection_version(conn: sqlite3.Connection) -> int:
@@ -990,9 +968,7 @@ def _stored_as_event(stored: ev.StoredEvent) -> ev.LedgerEvent:
     )
 
 
-# ==========================================================================
 # Parity
-# ==========================================================================
 
 
 @dataclass(frozen=True)
