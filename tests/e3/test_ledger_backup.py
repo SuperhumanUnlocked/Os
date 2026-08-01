@@ -88,7 +88,11 @@ class TestDocking:
     def test_the_spec_surfaces_an_expected_version(self):
         from Gepetto.persistence.db_registry import expected_version
 
-        assert expected_version(SPEC) >= 5
+        # Derived, never declared: the highest version on disk, which for a contiguous set
+        # is the file count. Asserting a literal here would survive a lost migration file.
+        on_disk = sorted(SPEC.migrations_dir.glob("*.sql"))
+        assert on_disk
+        assert expected_version(SPEC) == len(on_disk)
 
     def test_the_registry_exposes_llmac_to_the_db_flag(self):
         assert "llmac" in DEFAULT_DB_REGISTRY
@@ -512,8 +516,8 @@ class TestMigrationHandover:
         from Gepetto.E3.llmac import cli
         from Gepetto.E3.llmac.ledger import ingest as ing
 
+        # An incomplete lineage: nothing applied yet, so the whole baseline is pending.
         db = tmp_path / "behind.db"
-        cx.apply_migrations(db, target=2)
         with pytest.raises(ing.IngestError, match="migration"):
             cli._require_migrated(db, None)
 
@@ -527,7 +531,6 @@ class TestMigrationHandover:
         from Gepetto.E3.llmac.ledger import ingest as ing
 
         db = tmp_path / "behind.db"
-        cx.apply_migrations(db, target=1)
         with pytest.raises(ing.IngestError, match="persistence migrate --db llmac"):
             cli._require_migrated(db, None)
 
@@ -827,6 +830,26 @@ class TestRestoreLineageGate:
         detail = backup.restore_ledger(db, self.target(tmp_path)).detail
         assert "WAL sidecar" in detail
         assert "migration version" not in detail
+
+    def clear_migration_version(self, db):
+        """An incomplete lineage: a real ledger that never recorded which baseline built it."""
+        with cx.migration_session(db) as conn:
+            conn.execute("DELETE FROM _schema_version")
+
+    def test_an_incomplete_lineage_is_refused(self, db, tmp_path):
+        self.clear_migration_version(db)
+        result = backup.restore_ledger(db, self.target(tmp_path))
+        assert result.ok is False
+        assert "migration version" in result.detail
+        assert "absent" in result.detail
+
+    def test_an_incomplete_lineage_refusal_moves_not_one_byte(self, db, tmp_path):
+        target = self.target(tmp_path)
+        self.clear_migration_version(db)
+        before = self.fingerprint(target)
+        assert backup.restore_ledger(db, target).ok is False
+        assert self.fingerprint(target) == before
+        assert self.residue(target) == ([], [])
 
     def test_an_unreadable_candidate_is_still_named_as_such(self, tmp_path):
         candidate = tmp_path / "junk.db"
