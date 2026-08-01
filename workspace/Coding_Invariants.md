@@ -20,7 +20,7 @@ The ten invariants below are calibrated to actual Gepetto failure modes, not abs
 | # | Invariant | Rule | Architecture Ref | Pass criterion |
 |---|---|---|---|---|
 | 1 | **Interface First** | Define a clear external runtime contract (API, DTO, protocol, event schema, CLI). Never consume another module's internal types. | TA §11, §13 | For every cross-module call, name the contract the consumer references. Internal class/struct shapes from another module never appear in consumer code. |
-| 2 | **Semantic Ownership** | Every persistent state has exactly one semantic owner (MK, M², EC, Epoptis, CORDIS, E³, Kalliope). No shared shadow state. The owner is responsible for the data's full lifecycle (init, update, purge). | TA §5, §8 Inv.1 | For every persistent attribute, name one owner domain and one storage location. Duplicates are marked authoritative-vs-cache with refresh discipline. State lifecycle (init/purge) is the owner's responsibility. |
+| 2 | **Semantic Ownership** | Every persistent state has exactly one semantic owner (MK, M², EC, Epoptis, CORDIS, E³, Kalliope). No shared shadow state. The owner is responsible for the data's full lifecycle (init, update, purge). | TA §5, §8 Inv.1 | For every persistent attribute, name one owner domain and one storage location. Duplicates are marked authoritative-vs-cache with refresh discipline, **or declared independently and held equal by a conformance check** (see §1a). State lifecycle (init/purge) is the owner's responsibility. |
 | 3 | **Observable Encapsulation** *(Forward-Looking)* | Encapsulate internals; expose health, status, events, summaries observably. Document observability expectations now, even where the Epoptis contract is pending. | TA §10 N5, §11 | New modules enumerate what is observable from outside. `NEEDS-EPOPTIS-CONTRACT` is acceptable for events awaiting unified spec, but events themselves must be listed. |
 | 4 | **No Cross-Domain Shortcuts** | Forbid direct cross-domain access taken for speed. Today's shortcut is tomorrow's mold. | TA §11, §8 | Every cross-module dependency matches TA §11 direction. Shortcuts are explicitly justified or refused. |
 | 5 | **Adapter at Boundaries** | Access external systems (runtimes, devices, tools) through adapters. No inline calls in business code. | TA §3a, §13 | Each external system has one adapter module. Business code calls the adapter, not the external API. |
@@ -57,6 +57,24 @@ Cross-service calls (S2↔S5, UI↔S1 writes, Spark Agent↔S2 lifecycle) must t
 | Logic & Responsibility | #2, #6, #9 |
 | Reliability | #3, #8 |
 | Meta | #10 |
+
+---
+
+## 1a. Independent declaration as a duplication discipline
+
+Invariant 2's default for duplicated state is authoritative-vs-cache with a refresh path. A third form is admissible, and it is the opposite of derivation:
+
+**Two declarations may be written independently by hand and held equal by a conformance check.** Neither is a cache; there is no refresh; the check fails the suite when they disagree.
+
+This is legitimate only where the independence *is* the guarantee. The worked case: the admitted LLMAC event classes are declared in `EVENT_SPECS` (code) and again as literal rows in the ledger baseline (SQL), with a test demanding exact equality. **Deriving one from the other would make that test vacuous** — it would compare two views of one source and could no longer fail. The check is worth running only while both sides arrive independently.
+
+Conditions for using this form:
+
+- The conformance check exists, runs in the standard suite, and fails on any disagreement.
+- Both sides are hand-written. A generator on either side collapses the form back into derivation.
+- The pairing is named where it lives, so a later reader does not "tidy" it into a derivation and silently kill the check.
+
+Ruled 2026-08-01 during BL-052A. Applies wherever a code declaration and a schema declaration must agree.
 
 ---
 
