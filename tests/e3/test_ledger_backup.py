@@ -663,3 +663,174 @@ class TestSidecarPreflight:
         target = seeded_ledger(tmp_path / "live", "llmac.db")
         assert backup.restore_ledger(db, target).ok is True
         assert backup.find_sidecars(db) == []
+
+
+class TestRestoreLineageGate:
+    """A candidate can be internally perfect and still belong to another schema. The framework
+    snapshot path already gates on the version; before this, ledger restore did not, so the
+    two routes held the same file to two standards."""
+
+    EPOCH = "test-epoch-alpha"
+
+    def target(self, tmp_path):
+        return seeded_ledger(tmp_path / "live", "llmac.db")
+
+    def fingerprint(self, path):
+        import hashlib
+
+        stat = path.stat()
+        return stat.st_size, stat.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def residue(self, path):
+        return (
+            sorted(path.parent.glob("*.incoming")),
+            sorted(path.parent.glob("*.pre_restore-*")),
+        )
+
+    def set_meta(self, db, key, value):
+        with cx.migration_session(db) as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?, ?)", (key, value)
+            )
+
+    def bump_migration_version(self, db, version=99):
+        with cx.migration_session(db) as conn:
+            conn.execute(
+                "INSERT INTO _schema_version (version, applied_at, description) "
+                "VALUES (?, ?, ?)",
+                (version, "2026-08-01T00:00:00Z", "lineage gate test"),
+            )
+
+    def tamper(self, db):
+        with cx.migration_session(db) as conn:
+            conn.execute("UPDATE events SET payload = '{}' WHERE ledger_seq = 1")
+
+    def break_lineage(self, db, kind, monkeypatch):
+        from Gepetto.E3.llmac.ledger import projector
+
+        if kind == "epoch":
+            monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)
+        elif kind == "migration":
+            self.bump_migration_version(db)
+        else:
+            self.set_meta(db, projector.META_KEY_PROJECTION_VERSION, "99")
+
+    def test_the_epoch_constant_is_absent_in_this_tree(self):
+        # AP-5 sets it. Until then absence is the value, and both sides being absent is what
+        # lets one restore path serve both sides of the collapse.
+        assert backup.EXPECTED_SCHEMA_EPOCH is None
+
+    def test_a_fresh_ledger_matches_on_all_three(self, db):
+        checks = backup.read_lineage(db)
+        assert [c.name for c in checks] == [
+            "schema epoch",
+            "migration version",
+            "projection schema version",
+        ]
+        assert all(c.matches for c in checks)
+
+    def test_absence_is_a_value_the_epoch_check_accepts(self, db):
+        epoch = backup.read_lineage(db)[0]
+        assert epoch.expected is None
+        assert epoch.found is None
+        assert epoch.matches is True
+
+    def test_the_migration_check_reads_the_frameworks_own_expectation(self, db):
+        from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+
+        assert backup.read_lineage(db)[1].expected == expected_version(
+            DEFAULT_DB_REGISTRY["llmac"]
+        )
+
+    def test_the_projection_check_reads_the_projectors_pin(self, db):
+        from Gepetto.E3.llmac.ledger import projector
+
+        assert backup.read_lineage(db)[2].expected == projector.PROJECTION_SCHEMA_VERSION
+
+    def test_a_candidate_without_the_epoch_key_is_refused(self, db, tmp_path, monkeypatch):
+        monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)
+        result = backup.restore_ledger(db, self.target(tmp_path))
+        assert result.ok is False
+        assert "schema epoch" in result.detail
+        assert "absent" in result.detail
+        assert self.EPOCH in result.detail
+
+    def test_a_candidate_with_another_epoch_is_refused(self, db, tmp_path, monkeypatch):
+        monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)
+        self.set_meta(db, backup.META_KEY_SCHEMA_EPOCH, "some-other-lineage")
+        result = backup.restore_ledger(db, self.target(tmp_path))
+        assert result.ok is False
+        assert "some-other-lineage" in result.detail
+
+    def test_a_candidate_with_the_matching_epoch_restores(self, db, tmp_path, monkeypatch):
+        monkeypatch.setattr(backup, "EXPECTED_SCHEMA_EPOCH", self.EPOCH)
+        self.set_meta(db, backup.META_KEY_SCHEMA_EPOCH, self.EPOCH)
+        assert backup.restore_ledger(db, self.target(tmp_path)).ok is True
+
+    def test_a_migration_version_mismatch_is_refused(self, db, tmp_path):
+        self.bump_migration_version(db)
+        result = backup.restore_ledger(db, self.target(tmp_path))
+        assert result.ok is False
+        assert "migration version" in result.detail
+        assert "99" in result.detail
+
+    def test_a_projection_version_mismatch_is_refused(self, db, tmp_path):
+        from Gepetto.E3.llmac.ledger import projector
+
+        self.set_meta(db, projector.META_KEY_PROJECTION_VERSION, "99")
+        result = backup.restore_ledger(db, self.target(tmp_path))
+        assert result.ok is False
+        assert "projection schema version" in result.detail
+        assert "99" in result.detail
+
+    @pytest.mark.parametrize("kind", ["epoch", "migration", "projection"])
+    def test_every_refusal_names_both_values_and_the_untouched_ledger(
+        self, db, tmp_path, monkeypatch, kind
+    ):
+        self.break_lineage(db, kind, monkeypatch)
+        detail = backup.restore_ledger(db, self.target(tmp_path)).detail
+        assert "candidate" in detail
+        assert "this code expects" in detail
+        assert "the live ledger was not touched" in detail
+
+    @pytest.mark.parametrize("kind", ["epoch", "migration", "projection"])
+    def test_a_lineage_refusal_moves_not_one_byte(self, db, tmp_path, monkeypatch, kind):
+        target = self.target(tmp_path)
+        self.break_lineage(db, kind, monkeypatch)
+        before = self.fingerprint(target)
+        assert backup.restore_ledger(db, target).ok is False
+        assert self.fingerprint(target) == before
+
+    @pytest.mark.parametrize("kind", ["epoch", "migration", "projection"])
+    def test_a_lineage_refusal_leaves_no_staging_or_preserved_copy(
+        self, db, tmp_path, monkeypatch, kind
+    ):
+        target = self.target(tmp_path)
+        self.break_lineage(db, kind, monkeypatch)
+        result = backup.restore_ledger(db, target)
+        assert result.ok is False
+        assert result.preserved is None
+        assert self.residue(target) == ([], [])
+
+    def test_lineage_is_decided_before_the_integrity_replay(self, db, tmp_path):
+        # Both wrong: the cheap metadata read must be what answers, not the full rebuild.
+        self.bump_migration_version(db)
+        self.tamper(db)
+        detail = backup.restore_ledger(db, self.target(tmp_path)).detail
+        assert "migration version" in detail
+        assert "integrity" not in detail
+
+    def test_the_sidecar_check_still_comes_first(self, db, tmp_path):
+        # Unchanged precedence: a sidecar is a statement about the copy, not about the schema.
+        self.bump_migration_version(db)
+        db.with_name(db.name + "-wal").write_bytes(b"")
+        detail = backup.restore_ledger(db, self.target(tmp_path)).detail
+        assert "WAL sidecar" in detail
+        assert "migration version" not in detail
+
+    def test_an_unreadable_candidate_is_still_named_as_such(self, tmp_path):
+        candidate = tmp_path / "junk.db"
+        candidate.write_bytes(b"not a database at all")
+        result = backup.restore_ledger(candidate, self.target(tmp_path))
+        assert result.ok is False
+        assert "unreadable" in result.detail

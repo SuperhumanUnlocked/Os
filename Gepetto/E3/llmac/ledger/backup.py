@@ -15,7 +15,7 @@
 # Summary: >
 #   Snapshot export under one read transaction, a watermark manifest published by staging
 #   and atomic rename, the unexported count that reads from it, and restore as a whole-file
-#   atomic replace after fail-closed verification.
+#   atomic replace after a lineage gate and fail-closed verification.
 # Version: "0.1.0"
 # DocID: "e3-llmac-ledger-backup-001"
 # Visibility: "Visible"
@@ -36,7 +36,9 @@ renamed atomically, and the current-pointer marker is replaced last -- so a fail
 leaves the previous watermark exactly where it was.
 
 Restore never touches a row. The ledger is append-only, so the only honest restore is the whole
-file: verify the candidate first, back up what is there, then replace atomically.
+file: prove the candidate belongs to this schema lineage, verify it, back up what is there, then
+replace atomically. Internal consistency is not belonging -- a database from another schema can
+be perfectly consistent with itself, which is why the lineage gate runs before the replay.
 """
 
 from __future__ import annotations
@@ -53,8 +55,22 @@ from pathlib import Path
 from Gepetto.E3.llmac.identity import canonical_bytes
 from Gepetto.E3.llmac.ledger import connection as conn_mod
 from Gepetto.E3.llmac.ledger import integrity
+from Gepetto.E3.llmac.ledger import projector
 
 BACKUP_SCHEMA_VERSION = 1
+
+# The DbSpec whose migrations define what version this code expects.
+LEDGER_DB_KEY = "llmac"
+
+# The lineage a ledger belongs to, which the version number alone cannot name: after a
+# baseline collapse, version 1 is a different schema than version 1 was before it, so a
+# number-only gate would accept an incompatible historical ledger.
+META_KEY_SCHEMA_EPOCH = "schema_epoch"
+
+# Absent until a collapse names one. Absence is a value: today no ledger carries the key,
+# both sides are absent, and the check passes -- so neither side of the collapse needs a
+# special case, and a pre-collapse candidate is refused the moment this is set.
+EXPECTED_SCHEMA_EPOCH: str | None = None
 
 MANIFEST_NAME = "manifest.json"
 BASELINE_NAME = "llmac_baseline.json"
@@ -299,6 +315,59 @@ def unexported_count(db_path: str | Path, out_root: str | Path) -> int:
 
 
 # ==========================================================================
+# Lineage
+# ==========================================================================
+
+
+@dataclass(frozen=True)
+class LineageCheck:
+    """One claim about which schema a candidate belongs to, and what this code expects."""
+
+    name: str
+    expected: object
+    found: object
+
+    @property
+    def matches(self) -> bool:
+        return self.expected == self.found
+
+    def refusal(self) -> str:
+        return (
+            f"candidate {self.name} is {_shown(self.found)}, this code expects "
+            f"{_shown(self.expected)}; the live ledger was not touched"
+        )
+
+
+def _shown(value: object) -> str:
+    return "absent" if value is None else repr(value)
+
+
+def read_lineage(db_path: str | Path) -> tuple[LineageCheck, ...]:
+    """What lineage a ledger claims, against what this code belongs to.
+
+    The framework's own snapshot path gates on the migration version; a ledger restore that
+    only proved internal consistency would accept a database from another schema entirely.
+    """
+    from Gepetto.persistence._db import applied_schema_version
+    from Gepetto.persistence.db_registry import DEFAULT_DB_REGISTRY, expected_version
+
+    spec = DEFAULT_DB_REGISTRY[LEDGER_DB_KEY]
+    with conn_mod.read_session(Path(db_path)) as conn:
+        epoch = conn_mod.read_meta(conn, META_KEY_SCHEMA_EPOCH)
+        projection = conn_mod.read_meta(conn, projector.META_KEY_PROJECTION_VERSION)
+        migration = applied_schema_version(conn)
+    return (
+        LineageCheck("schema epoch", EXPECTED_SCHEMA_EPOCH, epoch),
+        LineageCheck("migration version", expected_version(spec), migration),
+        LineageCheck(
+            "projection schema version",
+            projector.PROJECTION_SCHEMA_VERSION,
+            None if projection is None else int(projection),
+        ),
+    )
+
+
+# ==========================================================================
 # Restore
 # ==========================================================================
 
@@ -335,6 +404,18 @@ def restore_ledger(
                 f"one file and cannot carry it. The live ledger was not touched.",
                 target_db,
             )
+
+    # Before the integrity replay, which rebuilds every projection into a scratch database:
+    # three metadata reads answer in milliseconds what a full replay would only confuse.
+    try:
+        lineage = read_lineage(candidate_db)
+    except (
+        sqlite3.DatabaseError, OSError, conn_mod.LedgerConnectionError, ValueError
+    ) as exc:
+        return RestoreResult(False, f"candidate is unreadable: {exc}", target_db)
+    for check in lineage:
+        if not check.matches:
+            return RestoreResult(False, check.refusal(), target_db)
 
     try:
         report = integrity.verify_ledger(candidate_db)
