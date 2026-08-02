@@ -48,22 +48,26 @@ LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 # Either stage can be the first to consume a projection: W11 projects it onto a device, W8
 # observes a start through it, and whichever arrives first is the one that owed the consumer.
 DUE_W8_OR_W11 = "W8_OR_W11"
+# The plan schema is authored before the entries it will bind, so its consumer is the first
+# code that resolves those bindings against the ledger rather than any later runner.
+DUE_S3A_AP5D = "S3A_AP5D"
 # W6B_PROJECTOR is gone rather than unused: rendered_launch_v1's consumer arrived with
 # project-launch, and a stage token nothing is due at would read as an obligation still
 # open. FIRST_RUNTIME_COLUMN_OPEN went the same way when the harvest trio closed, and
 # S2_S3 when the window consumer closed the last of the campaign cluster.
-DUE_STAGES = (DUE_W8_OR_W11,)
+DUE_STAGES = (DUE_W8_OR_W11, DUE_S3A_AP5D)
 
 # The workflow contracts authorized to exist without a production consumer, and the stage
 # each one's consumer is due at. Meaning is Framework §3b.6; this only fences the set.
 CONSUMER_PENDING = (
     ("launch_script_projection_v1", DUE_W8_OR_W11),
+    ("qualification_plan_v1", DUE_S3A_AP5D),
 )
 
 # Every declared module's contract test gates with the contracts. This was a carve-out while
 # the WORKFLOW gate existed; that gate retired when S2b gave its last contract a consumer, so
 # the tuple now names the whole pending set and the rule below is a completeness check.
-CONTRACT_GATED_PENDING = ("launch_script_projection_v1",)
+CONTRACT_GATED_PENDING = ("launch_script_projection_v1", "qualification_plan_v1")
 
 # The contract whose consumer arrived, and the production command that is it. Kept as a
 # positive assertion rather than only as a deletion: removing a pending entry proves that
