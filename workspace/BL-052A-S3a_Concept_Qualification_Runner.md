@@ -1,6 +1,6 @@
 # BL-052A-S3-A — Concept: Qualification Runner
 
-**Version:** v1.1 — operator-directed pilot recut 2026-08-02; supersedes the pre-pilot AP-4–AP-19 waterfall while preserving closed Phase 0/1 history · **Branch:** `feature/bl-052-campaign`
+**Version:** v1.2 — AP-4 closed 2026-08-02; operator-directed pilot recut preserved · **Branch:** `feature/bl-052-campaign`
 **Status:** OPERATOR-APPROVED CORRECTION. The pilot and same-combination rerun are now architecture inputs; corrections continue to fold in place with dated markers.
 **Predecessor:** S2b CLOSED (`bl-052a-s2b-done`); G4 closed for computation, start ENFORCEMENT is exercised by the first W8 pilot.
 **Normative frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.6 — I3, I4, I12/§3b.5, I13/§3b.6, §3b.1 · `workspace/BL-052A_Integration_Requirements.md` §5 · frozen measurement contract `assessment-contract@v1` = `Gepetto/E3/llmac/MEASUREMENT_LOGIC.md`.
@@ -254,7 +254,7 @@ AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `jud
 
 | AP | Content | Depends on |
 |---|---|---|
-| AP-4 | Minimal `QualificationPlanV1`: schema version, plan version, `assessment_contract_version`, one visit, task/evaluator/result-schema `binding_ref`s, canonical `layer`, partition, capability pack and sampling regime. The binding set is the catalog freeze; no catalog-wide version, future campaign IDs, derived status, migration or projection | — |
+| AP-4 | **CLOSED 2026-08-02.** Minimal `QualificationPlanV1`: schema version, plan version, `assessment_contract_version`, one visit, task/evaluator/result-schema `binding_ref`s, canonical `layer`, partition, capability pack and sampling regime. Consumer-pending at `S3A_AP5D`; 84 mapped E3 test files after delivery | — |
 | AP-5a | Real L0 + essential complete L1 pilot tasks, evaluators and result schemas; authored as live catalog entries | AP-4 |
 | AP-5b | Compact common L2 quality pack: instruction following, grounded reasoning over supplied material, structured output and multi-step consistency; live entries | AP-5a |
 | AP-5c | Warm/steady L4 instrumentation with explicit measurement-device identity and mismatch refusal; live entries | AP-5b |
@@ -303,8 +303,8 @@ Real-run duty is outcome-specific: AP-5d resolves against the live ledger; AP-7 
 
 ## §8 Handoff
 
-Current state: Phase 0 and Phase 1 are closed. AP-3 is deferred. The AP-4 read-only probe closed `PARTIALLY FALSIFIED`: no plan exists; `layer` and `qualification_layer` duplicate one L0–L5 concept; `visit` is forbidden on campaign cells; there is no catalog-wide version; plan/task/evaluator/schema transitions are unbound.
+Current state: Phase 0 and Phase 1 are closed. AP-3 is deferred. AP-4 is CLOSED: the pure Visit-A `QualificationPlanV1` contract binds ordered task/evaluator/result-schema references and remains consumer-pending until AP-5d resolves a concrete plan against the live catalog.
 
-Next: AP-4 implementation Work Order for the minimal pilot plan contract. Then AP-5a–d build the actual Assessment Center content, AP-6a/b make it executable, AP-7 binds runtime lifecycle, and AP-8 starts the first real vLLM pilot. AP-9–AP-11 are the mandatory inspect/correct/rerun loop before expansion.
+Next: AP-5a authors the real L0 and essential L1 pilot content as live catalog entries, reusing the existing D21 function-calling core instead of creating a parallel evaluator. AP-5b adds the compact common L2 pack, AP-5c adds device-bound L4 instrumentation, and AP-5d binds the concrete plan. AP-6a/b then make that exact catalog content executable.
 
 Claude Code appends full reports to the gitignored `workspace/Info_Transfer.md`; terminal output is limited to ruling, report heading, files changed and test totals. Work Orders are self-contained, ≤5 KiB, name the target instance on line 1 and explicitly permit only that reporting write. Commits remain operator-only, single line, `--no-verify`, ≤72 chars.
