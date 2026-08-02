@@ -349,4 +349,8 @@ Real-run duty per AP. AP-0C's real run is a rebuild parity execution proving ide
 
 ## §8 Handoff
 
-Next: pre-implementation duties (§6.2), then a fresh Leg-0 probe for AP-0A, then its Work Order to Windows-CC (self-contained, ≤5 KiB, target instance on line 1). The event-class breakout is closed (§3.12) and AP-13 is unblocked. Report channel `workspace/Info_Transfer.md`. Commits operator-only, single line, `--no-verify`, ≤72 chars.
+Current state: Phase 0 and Phase 1 are closed. AP-1 was cancelled after its premises were falsified; AP-2 landed payload-only; AP-2b/AP-2c removed dissolved PRP snapshots, the obsolete device capture and transfer scan, and five rc22 records. The AP-3 obligation-profile contract is agreed but deferred until after the first qualification pilot because the current harvest basis cannot author the first profile.
+
+Next: a read-only Leg-0 probe for AP-4. It must classify every proposed qualification-plan field as authoritative reuse, alias requiring decision, new requirement, or undefined; distinguish catalog entry/version/body/frozen-event/binding identities; and name the first productive consumer required by Framework I13. The probe does not draft or implement the contract. Its report determines the smallest AP-4 boundary; only then is the AP-4 plan contract and implementation Work Order authored. AP-5 follows cost-blind, with the operator trial-budget decision after AP-5 and before AP-8.
+
+Report channel remains `workspace/Info_Transfer.md` until BL-119 relocates the PM repository after S3-A. Work Orders are self-contained, ≤5 KiB, and name the target instance on line 1. Commits remain operator-only, single line, `--no-verify`, ≤72 chars.
