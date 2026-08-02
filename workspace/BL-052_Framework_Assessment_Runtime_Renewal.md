@@ -224,6 +224,14 @@ Order (effective, incl. build track): W0 → (W1‖W2‖W3) → W4 → S1 → **
 
 **Device scope — operator ruling 2026-08-01.** BL-052 runs on **Spark (`internal_2`) only**: vLLM, then TRT-LLM, then SGLang, under the staggering already normative above. **ProArt P16 (`internal_1`) is out of scope**; a full ProArt pass has no basis before **BL-036** (multi-device setup, laptop workflow). W9–W11 stay single, at the end, over the Spark portfolio.
 
+**E³ may discard. Operator ruling 2026-08-02, not open for re-litigation.** E³ is an experimentation surface, not an accounting system. Captures, snapshots, candidate records, superseded documentation and failed-run material are **material**, and material is deletable, replaceable and revisable — in seconds, by decision, without a retirement mechanism, a tombstone record or a design round.
+
+**Exactly one lock exists:** anything backing a profile that is **active as a default in EC**. That lock begins at the E³ → EC handover, by operator decision, and it ends when the default is replaced. Nothing else in E³ is protected.
+
+A reference to an entry is **not** a reason to keep it. A citation into deleted material is a dangling reference and that is acceptable; the entry it points at was judged worthless, and a worthless entry preserved to keep a pointer valid is worse than the dangling pointer. Where a check, fixture or path breaks because material was discarded, **the check is adjusted** — the material is not kept alive to satisfy it. If deleting something requires a discussion longer than the deletion, the parameters are wrong, and the parameters get fixed.
+
+One obligation only, and it costs a sentence: a discard names what, when and why. This is not process, it is the difference between a fact and a mystery — the rc22 deletion of 2026-07-31 was justified as "zero evidence references" while five records cited it, and the false justification was only found weeks later.
+
 **Hardware-open by construction.** Being out of test scope is not permission to build Spark-specific. Assessment logic, contracts and the mechanism must carry an arbitrary device; device-dependent behaviour stays confined to the device axes that already exist — device descriptor, platform selector, `device_id` inside subject identity. Concrete adapters per hardware platform may prove necessary and that is acceptable. What must not happen is that adding a second device requires re-designing the assessment.
 
 **The vLLM column is the pilot.** It carries the whole machinery — obligation profile, admission gate, ledger, cell seal — under real conditions for the first time; what breaks there is fixed before TRT-LLM opens. TRT-LLM and SGLang then test whether the approach generalises rather than repeating it. A runtime that forces process or system rework has produced a finding, not a delay.
