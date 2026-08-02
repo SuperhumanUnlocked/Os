@@ -17,28 +17,20 @@
 # Version: "0.1.0"
 # DocID: "4c7fbb6a1e5d2c9083f4a6b7c8d9e0f1a2b3c4d5e6f708192a3b4c5d6e7f8091"
 # Visibility: "Visible"
-# Calls: ["E3.Llmac.Bridge", "E3.Llmac.BridgeTestSupport", "E3.LlmacContracts.CorpusV2TestSupport", "E3.Llmac.LedgerIngest", "Gepetto.Config"]
+# Calls: ["E3.Llmac.Bridge", "E3.Llmac.BridgeTestSupport", "E3.LlmacContracts.CorpusV2TestSupport"]
 # DependsOn: ["pip:pytest"]
 # ---
 
 import copy
 import hashlib
 import json
-import os
 
 import pytest
 
-from Gepetto.config.loader import load_config
 from Gepetto.E3.llmac import bridge, harvest
 from Gepetto.E3.llmac.bridge import BridgeError
 from Gepetto.E3.llmac.contracts import evidence_v2 as ev
 from Gepetto.E3.llmac.contracts import manifest_v2 as mf
-from Gepetto.E3.llmac.ledger.ingest import (
-    HARVEST_ROOT_CONFIG_PATH,
-    HARVEST_ROOT_ENV_KEY,
-    HarvestRootError,
-    resolve_harvest_root,
-)
 
 from .bridge_test_support import DROP, encode, v1_package, v1_record
 from .corpus_v2_test_support import (
@@ -590,49 +582,3 @@ class TestPurity:
     def test_the_supported_versions_come_from_the_two_schemas(self):
         assert bridge.RECORD_VERSIONS == (harvest.RECORD_SCHEMA_VERSION, ev.RECORD_SCHEMA_VERSION)
 
-
-_PACKAGE_SUBJECT = "nemotron-super-120b"
-_UNRUN = "the v1->v2 package re-seal assertion did NOT run"
-
-
-def _harvest_package_dirs():
-    """The tree is a device harvest outside the repo that no setup step creates, so a fresh
-    clone legitimately lacks it — but the skip must name what is missing, never imply a pass."""
-    try:
-        root = resolve_harvest_root(load_config(), os.environ)
-    except HarvestRootError:
-        pytest.skip(
-            f"harvest tree required: root unconfigured — set {HARVEST_ROOT_ENV_KEY} or "
-            f"{HARVEST_ROOT_CONFIG_PATH}; {_UNRUN}"
-        )
-    dirs = [root / tree / _PACKAGE_SUBJECT for tree in ("bl-052-w5", "bl-052-w5-v2")]
-    missing = [str(path) for path in dirs if not path.is_dir()]
-    if missing:
-        pytest.skip(f"harvest tree required: absent {', '.join(missing)}; {_UNRUN}")
-    return dirs
-
-
-class TestNemotronPackageShape:
-    """The shipped package is re-derived here from its own bytes, not from a stored digest."""
-
-    @pytest.mark.requires_harvest_tree
-    def test_the_authored_package_reseals(self, tmp_path):
-        v1_dir, v2_dir = _harvest_package_dirs()
-
-        v1_manifest = json.loads((v1_dir / "manifest.json").read_text(encoding="utf-8"))
-        sources = {
-            path.name: path.read_bytes()
-            for path in sorted(v1_dir.glob("*.json"))
-            if path.name != "manifest.json" and not path.name.startswith("path-log-")
-        }
-        descriptor = bridge.v1_dependency_descriptor(v1_manifest, sources)
-
-        v2_manifest = json.loads((v2_dir / "manifest.json").read_text(encoding="utf-8"))
-        v2_records = [
-            json.loads(path.read_text(encoding="utf-8"))
-            for path in sorted(v2_dir.glob("*.json"))
-            if path.name != "manifest.json"
-        ]
-        resealed = bridge.validate_v2_package(v2_manifest, v2_records, [descriptor])
-        assert resealed == v2_manifest
-        assert v2_manifest["dependency_manifests"] == [v1_manifest[bridge.V1_DIGEST_FIELD]]

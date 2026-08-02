@@ -4,7 +4,7 @@
   "historical_root": "workspace/transfer/",
   "current_root": "D:\\Lab.evidence\\harvest\\bl-052a-s1",
   "relocation_manifest": "D:\\Lab.evidence\\harvest\\bl-052a-s1\\RELOCATION_MANIFEST.json",
-  "manifest_sha256": "2007c9c7a476443da21b7b7c58aac12c129df9e98c00a945dc3f0ae095b887c1",
+  "manifest_sha256": "3c2288476e54512a5b8419b139d2a10965e29f9351d884fdc72b7e032283792c",
   "reason": "pre-W5 cleanup step 3",
   "date": "2026-07-25",
   "relocated_file_count": 27,
@@ -16,6 +16,13 @@
     "date": "2026-08-02",
     "semantics": "DELETE",
     "removed_file_count": 20,
-    "note": "manifest_sha256 above is the AMENDED manifest; the 2026-07-25 value was 5092d3f2287aa0c1f51d214f13b744c30172645c6916fedd669467759c44f37f"
+    "note": "manifest_sha256 above is the AMENDED manifest; the 2026-07-25 value was 5092d3f2287aa0c1f51d214f13b744c30172645c6916fedd669467759c44f37f, the first amendment 2007c9c7a476443da21b7b7c58aac12c129df9e98c00a945dc3f0ae095b887c1"
+  },
+  "amended_final": {
+    "ap": "AP-2c-final",
+    "date": "2026-08-02",
+    "semantics": "DELETE",
+    "removed": "five sealed v2 records citing rc22, plus the whole _device-capture tree and its inventory",
+    "why": "rc22 removed from the device 2026-07-31, superseded by rc23; its records describe an image that no longer exists."
   }
 }

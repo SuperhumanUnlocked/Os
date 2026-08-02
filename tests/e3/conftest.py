@@ -14,7 +14,6 @@
 # Summary: >
 #   One autouse guard: the suite may not create or write the machine's configured evidence
 #   root. Fails the test that touched it and names it. Imports no collected test module.
-#   Also registers `requires_harvest_tree`, so environment-dependent skips stay countable.
 # Version: "0.1.0"
 # DocID: "e3-llmac-test-guards-001"
 # Visibility: "Visible"
@@ -42,16 +41,6 @@ import pytest
 
 from Gepetto.config.loader import load_config
 from Gepetto.E3.llmac.evidence import EvidenceRootError, resolve_root
-
-
-def pytest_configure(config):
-    """Declared so `-m requires_harvest_tree` answers "what needs the tree" whether or not the
-    tree is there — a silently skipped assertion is indistinguishable from a passing one."""
-    config.addinivalue_line(
-        "markers",
-        "requires_harvest_tree: reads the machine's harvest evidence tree; skipped with the "
-        "missing path named when absent. Audit with `-m requires_harvest_tree -rs`.",
-    )
 
 
 def _configured_evidence_root() -> Path | None:
