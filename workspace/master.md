@@ -1,9 +1,7 @@
 # Gepetto OS — Master Orientation
-
-**Version:** v2.7.0
-**Date:** 2026-07-31
+**Version:** v2.7.1
+**Date:** 2026-08-02
 **Maintainer:** Mirko Kubin
-
 ---
 
 ## 0. Document Rules
@@ -179,7 +177,7 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** · branch `feature/bl-052-campaign` · framework SSOT `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.5 (I1–I13).
+**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** · branch `feature/bl-052-campaign` · framework SSOT `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.6 (I1–I13).
 
 | Slice | Current truth |
 |---|---|
@@ -188,9 +186,9 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 | S2a | CLOSED (`bl-052a-s2a-done`): append-only LLMAC ledger, projections/effective views, ingestion, catalog, pre-launch gate, backup, read cutover. Live: 310 events; 8/8 parity; both evidence roots ZERO UNACCOUNTED; watermark 310/310 CLEAN. G4 remains open. |
 | S2b | CLOSED (`bl-052a-s2b-done`): campaign command lifecycle in the ledger, seven record classes + projections, launch admission with dual admissibility, full window saga with orphan trichotomy, strict catalog admission, chaos suite. **G4 CLOSED** — admission COMPUTATION and fail-closed handover are proven; start ENFORCEMENT stays `DUE_W8`. Live: ledger 318 events, watermark CLEAN; the acceptance sealed one `BLOCKED_EVIDENCE` column, admitted one operator-authorized candidate, and REFUSED a well-formed cell with zero domain events. `WORKFLOW` gate retired (six→five). Concept: `workspace/BL-052A-S2b_Concept_Consumer_Slice.md`. |
 | Baseline collapse | CLOSED: corrective slice between S2b and S3-A. Migrations 001–008 replaced by one baseline; `PRAGMA writable_schema` gone from the codebase, not just from future migrations. Admitted event classes moved from an enumerating CHECK into a table with a foreign key that is proven to fire; 17 → 15 classes, the two producerless ones retired outright — neither the code registry nor the baseline seed declares them. Silent projection drop closed (an event could commit with no projection row and no error); ledger error taxonomy split from business refusals across writer, window saga and runner; one owner for command termination. Restore now gates on schema lineage — epoch, migration version, projection version — with a zero-byte guarantee on refusal. Pre-collapse ledger, backups and `llmac-evidence/` retired; `harvest/` preserved. Concept: `workspace/BL-052A_Concept_Ledger_Baseline_Collapse.md`. |
-| Next | S3-A implementation — concept approved (`workspace/BL-052A-S3a_Concept_Qualification_Runner.md`), 23 packages in six phases (numbering runs to AP-19 with AP-1 vacant). **Phase 0 CLOSED**: five behaviour-preserving packages; `ledger/projector.py` 1144 → 932 with one responsibility, `ledger/projection_rebuild.py` (230) and `ledger/digests.py` (45) carved out, `events.py` 921 → 887, not split. **Phase 1 CLOSED**: AP-1 was cancelled after its premises were falsified; AP-2 landed payload-only with no migration; AP-2b/AP-2c removed dissolved PRP snapshots, the obsolete device capture and transfer scan, and five rc22 records. The AP-3 obligation-profile contract is agreed but deferred until after the first qualification pilot because no closed harvest basis exists. **AP-4 qualification-plan read-only probe is next.** Harvest authoring stays MANUAL (framework ruling 2026-07-31). No new LLM starts before W8. |
+| Next | S3-A concept v1.1 is recut around the iterative vLLM pilot. **Phase 0/1 CLOSED**; AP-3 deferred. The AP-4 probe closed `PARTIALLY FALSIFIED`: no plan exists, `layer`/`qualification_layer` duplicate one axis, `visit` is forbidden on cells, no catalog-wide version exists, and plan/task/evaluator/schema transitions are unbound. **AP-4 implementation is next:** minimal one-visit plan contract. AP-5a–d build the real L0/L1/L2/L4 Assessment Center content, AP-6a/b make it executable, AP-7 binds lifecycle, AP-8 runs Pilot 1, AP-9–AP-11 inspect/correct/rerun the same combination before expansion. Harvest authoring stays MANUAL. |
 
-**Sequence:** W0–W4 → S1 → W5 (G3-Spark HELD) → W6 → S2a → S2b (G4 closed: computation; ENFORCEMENT DUE_W8) → W2 refresh → baseline collapse → **S3-A (active)** → W8 vLLM Visit A (**pilot**) → S3-B → W8 vLLM Visit B → W8 TRT → W8 SGLang → W9 → W10 → W11. **Spark (`internal_2`) only; ProArt P16 (`internal_1`) out of scope, prerequisite BL-036** (operator ruling 2026-08-01) — but built hardware-open. Mechanics and gates in the framework §4.
+**Sequence:** W0–W4 → S1 → W5 (G3-Spark HELD) → W6 → S2a/S2b (G4 computation closed) → baseline collapse → **S3-A AP-4–AP-7 minimal vertical pilot build** → **W8 vLLM Pilot 1** → inspect → bounded corrections → **same-combination rerun** → operator expansion decision → later Visit-A expansion/Visit B → W8 TRT → W8 SGLang → W9 → W10 → W11. No next model/runtime and no BL-119 interruption before the corrected pilot rerun unless the operator explicitly changes the seam. **Spark (`internal_2`) only; ProArt P16 (`internal_1`) out of scope, prerequisite BL-036** — built hardware-open.
 
 ### Last Completed (3)
 
