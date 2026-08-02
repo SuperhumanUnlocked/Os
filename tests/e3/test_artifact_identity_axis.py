@@ -1,8 +1,5 @@
 """The model axis is provenance-qualified: hf:X@sha and local:X@sha are different subjects."""
 
-import json
-from pathlib import Path
-
 import pytest
 
 from Gepetto.E3.llmac.identity import SUBJECT_DESCRIPTOR_FIELDS
@@ -18,12 +15,6 @@ from Gepetto.E3.llmac.subjects import (
 
 from .snapshot_builders import build_snapshot, rederive
 
-SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
-
-# Discovered, never tabulated: a pinned id per snapshot proved a completed axis move and is
-# retired. The composition is proven by perturbation and pinned once, both from generated input.
-COMMITTED_SNAPSHOT_NAMES = sorted(path.name for path in SNAPSHOT_DIR.glob("*.json"))
-
 MALFORMED = [
     ("hf:nvidia/Qwen3@", "revision must be non-empty"),
     ("hf:@abc123", "location must be non-empty"),
@@ -38,10 +29,6 @@ MALFORMED = [
     ("hf:nvidia/Qwen3@abc/123", "revision contains disallowed characters"),
     ("hf:nvidia/Qwen 3@abc123", "must not contain whitespace"),
 ]
-
-
-def snapshot_file(name):
-    return json.loads((SNAPSHOT_DIR / name).read_text(encoding="utf-8"))
 
 
 def with_artifact_identity(value):
@@ -147,13 +134,3 @@ class TestSchemeSensitivity:
         }
         assert snapshot_subject_id(rederive(moved)) == snapshot_subject_id(build_snapshot())
 
-
-class TestTheCommittedCorpusStillReads:
-    """Corpus integrity, not a value pin. The composition itself is proven by perturbation in
-    test_subject_id_axis_perturbation.py and pinned once in test_subject_id_stability_pin.py."""
-
-    @pytest.mark.parametrize("name", COMMITTED_SNAPSHOT_NAMES)
-    def test_the_committed_api_identity_reproduces_from_its_id(self, name):
-        # validate_snapshot rederives the name, so a snapshot whose served_model_name no
-        # longer reproduces from its axes cannot even be read.
-        assert validate_snapshot(snapshot_file(name)) is not None

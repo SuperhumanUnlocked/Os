@@ -28,7 +28,6 @@ already committed before the move — none is regenerated from the code it is ch
 """
 
 import ast
-import json
 import pathlib
 
 import pytest
@@ -43,7 +42,6 @@ from .prp_reproducers import gemma_vendor_launch_descriptor, nemotron_vendor_lau
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 LLMAC_DIR = REPO_ROOT / "Gepetto" / "E3" / "llmac"
 CONTRACTS_DIR = LLMAC_DIR / "contracts"
-SNAPSHOT_DIR = LLMAC_DIR / "snapshots" / "prp"
 
 LEGACY_MODULES = ("Gepetto.E3.llmac.harvest", "Gepetto.E3.llmac.subjects")
 
@@ -316,31 +314,19 @@ class TestTheTokenValuesAreUnchanged:
         assert sp.TRT_DUAL_IDENTITY_FIELDS == ("container_release", "trtllm_version")
 
 
-class TestStoredHashesStillReproduce:
-    """The hashes were committed before the move; the reproducers run the moved validators."""
+class TestTheVendorRecipeHashesAreStable:
+    """Self-pins over the descriptors in prp_reproducers, which is where the recipes live now
+    that the snapshots are gone. The stored-side halves went with them: a snapshot carrying the
+    same number was corpus integrity, never a property of the composition."""
 
     GEMMA = "65a64781d0d811750c8ec692a2cd61c0e2da69dbde47eac60751e44b0b77692d"
     NEMOTRON = "50785fa8571af04f855a960b2b4866f05200c443483c731b3d5ce9c1e2abc77a"
 
-    @staticmethod
-    def stored(name):
-        return json.loads((SNAPSHOT_DIR / name).read_text(encoding="utf-8"))
-
-    def test_the_gemma_recipe_reproduces_its_stored_hash(self):
+    def test_the_gemma_recipe_reproduces_its_hash(self):
         assert subjects.startup_profile_hash(gemma_vendor_launch_descriptor()) == self.GEMMA
-        assert self.stored("p3c-gemma-vendor.json")["startup_profile_hash"] == self.GEMMA
 
-    def test_the_nemotron_recipe_reproduces_its_stored_hash(self):
+    def test_the_nemotron_recipe_reproduces_its_hash(self):
         assert subjects.startup_profile_hash(nemotron_vendor_launch_descriptor()) == self.NEMOTRON
-        assert self.stored("p5-nemotron-vendor.json")["startup_profile_hash"] == self.NEMOTRON
-
-    @pytest.mark.parametrize(
-        "name",
-        ["p3c-gemma-vendor.json", "p5-nemotron-vendor.json", "h1-qwen332b-trtllm-toolparser-qwen3.json"],
-    )
-    def test_a_stored_artifact_identity_is_already_canonical(self, name):
-        stored = self.stored(name)["subject_descriptor"]["artifact_identity"]
-        assert sp.canonical_artifact_identity(stored) == stored
 
 
 class TestAcceptanceAndRefusalAreUnchanged:

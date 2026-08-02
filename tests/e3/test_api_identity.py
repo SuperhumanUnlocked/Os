@@ -1,8 +1,5 @@
 """AP-12a — derive_served_model_name@v1, the schema-v2 field, and the reproduction gate."""
 
-import json
-from pathlib import Path
-
 import pytest
 
 from Gepetto.E3.llmac.identity import (
@@ -32,7 +29,6 @@ from Gepetto.E3.llmac.subjects import (
 
 from .snapshot_builders import build_snapshot, rederive
 
-SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
 
 DESCRIPTOR = {
     "model_repo": "nvidia/Qwen3-Next-80B-A3B-Instruct-NVFP4",
@@ -356,39 +352,3 @@ class TestTheLegacyDoorIsGone:
         with pytest.raises(SubjectValidationError, match="unsupported snapshot_schema_version"):
             driver.prepare(self.legacy())
         assert driver.prepare(build_snapshot()).run_event_id
-
-    def test_every_committed_snapshot_is_runnable_again(self):
-        # The window's purpose, discharged: AP-12b materialized the names, so the machine runs.
-        for path in SNAPSHOT_DIR.glob("*.json"):
-            committed = json.loads(path.read_text(encoding="utf-8"))
-            assert load_snapshot_for_execution(committed) is not None
-
-
-COMMITTED_SNAPSHOT_NAMES = sorted(path.name for path in SNAPSHOT_DIR.glob("*.json"))
-
-
-class TestTheCommittedCatalogIsSeparable:
-    """What survives the retired per-snapshot pins: the two properties that are about THESE
-    sixteen subjects rather than about the composition. A pinned id per snapshot proved a
-    completed axis move; the composition itself is proven by perturbation and pinned once."""
-
-    def snapshot(self, name):
-        return json.loads((SNAPSHOT_DIR / name).read_text(encoding="utf-8"))
-
-    def subject_ids(self):
-        return {name: snapshot_subject_id(self.snapshot(name)) for name in COMMITTED_SNAPSHOT_NAMES}
-
-    def test_no_two_committed_subjects_share_a_twelve_hex_prefix(self):
-        # The prefix reaches the served model name, so a collision here is a product defect
-        # no generated input can surface — it is a property of the real catalog.
-        prefixes = [value[:SUBJECT_ID_PREFIX_WIDTH] for value in self.subject_ids().values()]
-        assert len(set(prefixes)) == len(prefixes)
-
-    @pytest.mark.parametrize("name", COMMITTED_SNAPSHOT_NAMES)
-    def test_every_subject_derives_a_name_against_the_live_catalog(self, name):
-        ids = self.subject_ids()
-        committed = self.snapshot(name)
-        derived = derive_served_model_name(
-            committed["subject_descriptor"], ids[name], catalog=ids.values()
-        )
-        assert derived == derived_api_identity(committed)["served_model_name"]

@@ -152,7 +152,6 @@ _DECLARATIONS = (
     ("test_harvest.py", GATE_LEGACY),
     ("test_identity_migration.py", GATE_LEGACY),
     ("test_llmac_run_ps1.py", GATE_LEGACY),
-    ("test_prp_snapshots.py", GATE_LEGACY),
     ("test_reclassification.py", GATE_LEGACY),
     ("test_subjects.py", GATE_LEGACY),
     # -- STAGE_CLOSE: cross-estate integrity and full-collection reconciliation --------
