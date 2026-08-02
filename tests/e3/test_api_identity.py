@@ -364,89 +364,31 @@ class TestTheLegacyDoorIsGone:
             assert load_snapshot_for_execution(committed) is not None
 
 
-# §8.3 — the subject_ids of the committed catalog, repinned when the model axis became
-# provenance-qualified. The pre-move values and the proof they had to move live in
-# test_artifact_identity_axis.py; here they are the fixed point every later AP must not disturb.
-COMMITTED_SUBJECT_IDS = {
-    "h1-qwen332b-trtllm-toolparser-qwen3.json": "19646397bf2164e0e520e127e81ae3f0307b4c7ba2406c1b52f68e74fc0a3e84",
-    "p1-qwen3next80b-sglang.json": "662b722f56b96b5973947b7caa080b0f10cce85a2dcfcc7fc3c714a9aefb719f",
-    "p1a-qwen3next80b-vllm-marlin.json": "5c3bc0b64b99fb349d02b977685a169619b640e74205e670c632285a57c87bf1",
-    "p1b-qwen3next80b-vllm-b12x.json": "1accb068e090ffc19a3db525746b2c338d937607661791d4740d87f9257d8204",
-    "p2-qwen332b-trtllm.json": "6f4f6c8ddd45181139b9799da7dff7cc311ef4acf8547ec732c53ca991aa5d35",
-    "p2-qwen3next80b-trtllm-FAILED.json": "aa063cde5941f8e06a7adc4823e8f35220755852f89c485e986fada99cebe3e6",
-    "p3-gemma431b-vllm-stock.json": "3c485fdb73d85b4459de0fbbb2efcd11c52686c0b32cc8e53dd6524d66f6c35c",
-    "p3b-gemma431b-vllm-ctxcap.json": "d6df5600096419802d66aff4ad212fff9b2ddef0fe715bebbe1a4bf019f04360",
-    "p3c-gemma-vendor.json": "a67045ed141bb03ae6d5254d15eb4336233050ce4a2ad93ac614f3cf4e5957c4",
-    "p5-gemma-vllm.json": "32788a8fa4e9078eddddb23ca921e805fac242058b1d4530cce44f9e115f1890",
-    "p5-mistral-vllm.json": "e0b9c9e2eed013c232518b6da70ca56ba8f3052aba01742a932e54ad76773464",
-    "p5-nemotron-super-vllm.json": "209df06b0faf47a38cca67bf0db63ace81272360c7550342001365d2b8d416d6",
-    "p5-nemotron-vendor.json": "891489aef247174d76ba375ac787b0b039c46bda21b63e89c42e89eb08ac77b3",
-    "p5-phi-vllm.json": "d2fbdf200057903700043a0c53f1f7f096efbd40e652c0c98663afb54458cbc6",
-    "p5-qwen-vllm.json": "6833c5cb336f08541e9f02a439b5b53f911387e27df85a5585c2d7bcefa1b633",
-    "p5-scout-vllm.json": "d5e1dd197980907a8161b067d77796e97ba7c4814c31ac4d2e10e91ed7ec393a",
-}
+COMMITTED_SNAPSHOT_NAMES = sorted(path.name for path in SNAPSHOT_DIR.glob("*.json"))
 
 
-class TestReproductionGate:
-    """BLOCKING (contract §8.3). If any subject_id here moves, the API projection leaked into
-    an identity hash and AP-12b must not migrate anything. The contract names H1 + P-3 + PRP-1;
-    the whole catalog is pinned because that is strictly stronger and PRP-1 is ambiguous
-    (the committed launch references are P-1A, P-1B and B3 — there is no plain P-1)."""
+class TestTheCommittedCatalogIsSeparable:
+    """What survives the retired per-snapshot pins: the two properties that are about THESE
+    sixteen subjects rather than about the composition. A pinned id per snapshot proved a
+    completed axis move; the composition itself is proven by perturbation and pinned once."""
 
     def snapshot(self, name):
         return json.loads((SNAPSHOT_DIR / name).read_text(encoding="utf-8"))
 
-    def test_every_committed_snapshot_is_covered(self):
-        assert {path.name for path in SNAPSHOT_DIR.glob("*.json")} == set(COMMITTED_SUBJECT_IDS)
-
-    @pytest.mark.parametrize("name", sorted(COMMITTED_SUBJECT_IDS))
-    def test_the_committed_subject_id_reproduces(self, name):
-        assert snapshot_subject_id(self.snapshot(name)) == COMMITTED_SUBJECT_IDS[name]
-
-    @pytest.mark.parametrize("name", sorted(COMMITTED_SUBJECT_IDS))
-    def test_adding_api_identity_moves_no_subject_id(self, name):
-        committed = self.snapshot(name)
-        migrated = {**committed, API_IDENTITY_FIELD: derived_api_identity(committed)}
-        migrated["snapshot_schema_version"] = SNAPSHOT_SCHEMA_VERSION
-        assert snapshot_subject_id(migrated) == COMMITTED_SUBJECT_IDS[name]
-
-    @pytest.mark.parametrize("name", sorted(COMMITTED_SUBJECT_IDS))
-    def test_adding_api_identity_moves_no_startup_profile_hash(self, name):
-        committed = self.snapshot(name)
-        migrated = {**committed, API_IDENTITY_FIELD: derived_api_identity(committed)}
-        assert migrated["startup_profile_hash"] == committed["startup_profile_hash"]
-
-    def test_no_two_committed_subjects_share_a_full_subject_id(self):
-        # Stronger than the prefix check: two snapshots identical on all seven axes would
-        # collide outright, and model_repo — not an axis — could not tell them apart.
-        assert len(set(COMMITTED_SUBJECT_IDS.values())) == len(COMMITTED_SUBJECT_IDS)
-
-    def test_no_two_committed_subjects_are_distinguished_only_by_model_repo(self):
-        """The axis now carries the repo, so this holds structurally — it stays as the live
-        check that no committed pair relies on model_repo, which is not an axis, to differ."""
-        by_id = {}
-        for name in sorted(COMMITTED_SUBJECT_IDS):
-            snapshot = self.snapshot(name)
-            by_id.setdefault(snapshot_subject_id(snapshot), []).append(
-                (name, snapshot["subject_descriptor"]["model_repo"])
-            )
-        collisions = {
-            key: entries
-            for key, entries in by_id.items()
-            if len({repo for _, repo in entries}) > 1
-        }
-        assert not collisions, f"repo-only distinction is live, not theoretical: {collisions}"
+    def subject_ids(self):
+        return {name: snapshot_subject_id(self.snapshot(name)) for name in COMMITTED_SNAPSHOT_NAMES}
 
     def test_no_two_committed_subjects_share_a_twelve_hex_prefix(self):
-        prefixes = [value[:SUBJECT_ID_PREFIX_WIDTH] for value in COMMITTED_SUBJECT_IDS.values()]
+        # The prefix reaches the served model name, so a collision here is a product defect
+        # no generated input can surface — it is a property of the real catalog.
+        prefixes = [value[:SUBJECT_ID_PREFIX_WIDTH] for value in self.subject_ids().values()]
         assert len(set(prefixes)) == len(prefixes)
 
-    @pytest.mark.parametrize("name", sorted(COMMITTED_SUBJECT_IDS))
+    @pytest.mark.parametrize("name", COMMITTED_SNAPSHOT_NAMES)
     def test_every_subject_derives_a_name_against_the_live_catalog(self, name):
+        ids = self.subject_ids()
         committed = self.snapshot(name)
         derived = derive_served_model_name(
-            committed["subject_descriptor"],
-            COMMITTED_SUBJECT_IDS[name],
-            catalog=COMMITTED_SUBJECT_IDS.values(),
+            committed["subject_descriptor"], ids[name], catalog=ids.values()
         )
         assert derived == derived_api_identity(committed)["served_model_name"]

@@ -339,8 +339,9 @@ class TestIdentity:
         }
 
     @pytest.mark.parametrize("path", snapshot_files(), ids=ids)
-    def test_stored_startup_profile_hash_is_reproducible(self, path):
-        # Guards against a hand-edited hash: recompute from the launch descriptor shape.
+    def test_stored_startup_profile_hash_is_well_formed(self, path):
+        # Shape only. Reproduction needs the launch descriptor, which snapshots do not store —
+        # the two that have reproducers are checked against them in TestIdentity.
         snapshot = load(path)
         assert re.fullmatch(r"[0-9a-f]{64}", snapshot["startup_profile_hash"])
 
