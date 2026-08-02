@@ -101,6 +101,18 @@ rather than raised and excused. Conditionality goes to applicability or a separa
 activation predicate — never a fifth kind. **For V1, config-value-dependent conditionality
 is forbidden outright.**
 
+## §5a Every value is provisional until a run on our hardware says otherwise
+
+Nothing in the source corpus rests on a run on our device for the parameter it names. Documentary findings — model cards, vendor playbooks, container docs, issue reports — are **preliminary indications of a starting condition**, not settled truth. A run later confirms one, overturns it, or hardens it into a working default. The Matrix says the same thing in one line: *playbook/card = guidance, device init-log = truth.*
+
+The corpus can already express the distinction without a new field: `claim.kind` says **what** is asserted, `observation_kind` says **how well it is known**, and `generated_output` locates the run. The evidential grade of an obligation is therefore **derived** from the records it cites, per I10 — nothing about it is stored.
+
+Two transitions have no operator today, and this is a finding, not a build order: **promotion** — `CORROBORATES` confirms and changes nothing, `SUPERSEDES` hardens by deleting its antecedent, so "this paper claim now rests on a run" cannot be said without losing the paper trail — and **withdrawal**, which has no shape at all: no retraction kind, no supersede-to-nothing, and `ABSENT_VERIFIED` cannot name a run log as its search boundary. The W2 fold-in of 2026-07-31 withdrew a documentary conclusion after the raw logs were re-read; in records that would not have been representable. Both become real the first time a run contradicts a paper claim — and only then will their required shape be known.
+
+**On ceilings specifically.** The 0.85 memory-fraction figure is a vendor guideline with a safety margin, not a measured limit; 0.9 has run on Spark without trouble. It is a **ceiling the operator can lower** when memory runs short — and later the system itself — and it is to be tested upward rather than treated as a boundary. Recording it as a starting value is right; treating a documentary ceiling as a proven one is exactly the promotion this section forbids.
+
+**Consequence for the first profile.** It will be small and it will be documentary. Four of 22 registered targets carry an obligation-grade statement: one genuine prohibition, scoped to hybrid-attention models and resting on a foreign issue report, and three bounds on the memory fractions. One target is contested, with the project's own resolution being "run PRP-1". That is not a shortfall to be padded — §12.4 stands: only evidenced obligations, and the coverage boundary is declared out loud.
+
 ## §6 Target grammar — from the registry
 
 All 33 targets partition by `profile_destination`:
