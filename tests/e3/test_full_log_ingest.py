@@ -29,9 +29,9 @@ H1_LOG = FULL_LOGS / "runtime-init-trtllm-20260720T153332-h1.log"
 H1_DEVICE = FULL_LOGS / "device-state-20260720T153332-h1.json"
 P3_LOG = FULL_LOGS / "runtime-init-vllm-20260721T075429-p3.log"
 P3_DEVICE = FULL_LOGS / "device-state-20260721T075429-p3.json"
-SNAPSHOTS = Path(__file__).resolve().parents[2] / "Gepetto" / "E3" / "llmac" / "snapshots" / "prp"
-H1_SNAPSHOT = SNAPSHOTS / "h1-qwen332b-trtllm-toolparser-qwen3.json"
-P3_SNAPSHOT = SNAPSHOTS / "p3-gemma431b-vllm-stock.json"
+# Input, not a value pin: these replay against the logs beside them, so the test owns them.
+H1_SNAPSHOT = FULL_LOGS / "h1-qwen332b-trtllm-toolparser-qwen3.json"
+P3_SNAPSHOT = FULL_LOGS / "p3-gemma431b-vllm-stock.json"
 
 
 def load_snapshot():
