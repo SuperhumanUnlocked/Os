@@ -136,6 +136,7 @@ _DECLARATIONS = (
     ("test_rendered_launch_v1_contract.py", GATE_CONTRACT),
     ("test_resolved_launch_v1_container_contract.py", GATE_CONTRACT),
     ("test_resolved_launch_v1_contract.py", GATE_CONTRACT),
+    ("test_subject_id_axis_perturbation.py", GATE_CONTRACT),
     ("test_target_contract.py", GATE_CONTRACT),
     ("test_target_render_metadata_contract.py", GATE_CONTRACT),
     # -- LEGACY: historical PRPs, S1 schema, migrations, v1 bridges --------------------
