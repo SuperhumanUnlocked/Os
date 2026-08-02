@@ -111,7 +111,17 @@ Two transitions have no operator today, and this is a finding, not a build order
 
 **On ceilings specifically.** The 0.85 memory-fraction figure is a vendor guideline with a safety margin, not a measured limit; 0.9 has run on Spark without trouble. It is a **ceiling the operator can lower** when memory runs short — and later the system itself — and it is to be tested upward rather than treated as a boundary. Recording it as a starting value is right; treating a documentary ceiling as a proven one is exactly the promotion this section forbids.
 
-**Consequence for the first profile.** It will be small and it will be documentary. Four of 22 registered targets carry an obligation-grade statement: one genuine prohibition, scoped to hybrid-attention models and resting on a foreign issue report, and three bounds on the memory fractions. One target is contested, with the project's own resolution being "run PRP-1". That is not a shortfall to be padded — §12.4 stands: only evidenced obligations, and the coverage boundary is declared out loud.
+**Consequence for the first profile.** It will be small and it will be documentary — but **how** small is a property of the source consulted, not of the knowledge state, and that distinction cost two counts before it was seen.
+
+A first inventory graded the two W2 summary documents and found four obligation-grade statements among 22 registered targets. A second inventory graded `workspace/transfer/toplist-doc-scan.md` — the verbatim archive the Matrix itself cites — and found two. **The two sets are disjoint.** None of the summaries' four occurs in the archive at all; neither of the archive's two occurs in the summaries. And the archive's obligations run the other way: one is a *lower* bound ("maintain a context length of at least 128K tokens"), where every statement in the summaries is a cap.
+
+The cause is not contradiction but coverage. The scan holds two of the four source classes — model card and container docs. No vendor playbook, no known issues; the summaries' obligations all come from the missing two. **Neither number is the project's inventory. Both measure a half.** Any figure quoted here must name the source it was taken against, or it repeats the error §1 exists to prevent.
+
+Two consequences follow. **The transcription source is the archive, not the summaries** — condensation kept the numbers and discarded the modality: both Spark environment blocks were shortened, each time dropping a registered target while naming unregistered neighbours, six registered targets affected; `--max-num-seqs 16`, the only value above 4 in the corpus, vanished, which is what makes the cap reading look uncontradicted. And **the grading scale must carry the record contract's own modalities** — `RECOMMENDATION` and `DEFAULT`. "We recommend" is the archive's dominant wording, and a scale without a slot for it forces every recommendation up into a requirement or down into a bare value.
+
+An explicit `=0` is not a prohibition on syntax alone. Its wrapper reads "we recommend setting the following environment variables", and `targets.py:74-76` keeps "unset" and "explicitly false" as different claims. Reading it as a prohibition would manufacture an obligation out of a recommendation.
+
+**Storage of the source documents is unresolved and has a deadline.** The archive and both summaries live under `workspace/`, which BL-119 turns into a separate PM repository — the authoritative knowledge source would then sit in a different repository from the system consuming it. The binding moment is earlier still: the first evidence record citing `scan §B6` requires §B6 to stay reachable and unchanged for as long as that record stands. Decide at the transcription package's cut, together with how a record cites a document at all; digest binding, not folder choice, is likely the operative answer.
 
 ## §6 Target grammar — from the registry
 
@@ -260,15 +270,11 @@ undercounted by default; this is not an exception.
 
 ### §12.4 First profile scope — AP-3a Leg-0
 
-How many of the 19 `RUNTIME_PARAMETER` targets the first authored profile raises depends on
-what harvest evidence actually closes. Per parameter, the probe establishes: applicable to
-the first concrete target or not · a defensible requirement statement present or not ·
-evidence and derivation closure complete or not · contradictions present or not.
+How many of the 22 registered targets the first authored profile raises depends on what harvest evidence actually closes — **and on which sources were consulted**, per §5a: a count against the W2 summaries and a count against the verbatim archive returned four and two, disjoint, because each holds different source classes. No figure enters a profile without naming its source.
 
-**The first profile carries only evidenced obligations and declares its coverage boundary.**
-An unevidenced parameter is never quietly classified as optional, and never filled with
-`VALUE_OR_DEFAULT_REQUIRED` to make the table look complete — that is precisely the
-self-deception §1 exists to prevent: it would look like coverage and be none.
+Per parameter, the probe establishes: applicable to the first concrete target or not · a defensible requirement statement present or not, graded with the record contract's own modalities including `RECOMMENDATION` and `DEFAULT` · evidence and derivation closure complete or not · contradictions present or not · scope — runtime-wide, per image, per model, or per quantisation.
+
+**The first profile carries only evidenced obligations and declares its coverage boundary**, and that boundary now includes the source classes it did *not* consult. An unevidenced parameter is never quietly classified as optional, and never filled with `VALUE_OR_DEFAULT_REQUIRED` to make the table look complete — that is precisely the self-deception §1 exists to prevent: it would look like coverage and be none.
 
 ### §12.5 `validate_decision_coverage` — possibly not part of AP-3 at all
 
