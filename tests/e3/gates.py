@@ -126,6 +126,7 @@ _DECLARATIONS = (
     ("test_ledger_identity.py", GATE_CONTRACT),
     ("test_ledger_views.py", GATE_CONTRACT),
     ("test_manifest_v2_contract.py", GATE_CONTRACT),
+    ("test_measurement_logic_v2_contract.py", GATE_CONTRACT),
     ("test_mechanism_catalog_contract.py", GATE_CONTRACT),
     ("test_nemotron_recipe_input_inventory.py", GATE_CONTRACT),
     ("test_parser_config_v1_contract.py", GATE_CONTRACT),
