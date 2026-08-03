@@ -1,10 +1,10 @@
 # BL-052A-S3-A — Concept: Qualification Runner
 
-**Version:** v1.2 — AP-4 closed 2026-08-02; operator-directed pilot recut preserved · **Branch:** `feature/bl-052-campaign`
-**Status:** OPERATOR-APPROVED CORRECTION. The pilot and same-combination rerun are now architecture inputs; corrections continue to fold in place with dated markers.
+**Version:** v1.3 — parser-evidence ruling and AP-4x contract cut, 2026-08-03 · **Branch:** `feature/bl-052-campaign`
+**Status:** OPERATOR-APPROVED CORRECTION. The pilot and same-combination rerun are architecture inputs; corrections continue to fold in place with dated markers.
 **Predecessor:** S2b CLOSED (`bl-052a-s2b-done`); G4 closed for computation, start ENFORCEMENT is exercised by the first W8 pilot.
-**Normative frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.6 — I3, I4, I12/§3b.5, I13/§3b.6, §3b.1 · `workspace/BL-052A_Integration_Requirements.md` §5 · frozen measurement contract `assessment-contract@v1` = `Gepetto/E3/llmac/MEASUREMENT_LOGIC.md`.
-**IST source:** read-only probes, Windows-CC, 2026-07-31 and AP-4 probe 2026-08-02.
+**Normative frame:** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.6 — I3, I4, I12/§3b.5, I13/§3b.6, §3b.1 · `workspace/BL-052A_Integration_Requirements.md` §5 · frozen historical contract `assessment-contract@v1` = `Gepetto/E3/llmac/MEASUREMENT_LOGIC.md`; J2 requires a new contract version for the parser-evidence semantic correction (§3.5a).
+**IST source:** Windows-CC probes 2026-07-31/2026-08-02; W2 capability documents plus Windows/Spark AP-5x parser-evidence probes, adjudicated 2026-08-03.
 
 ---
 
@@ -73,6 +73,10 @@ The first vLLM combination tests the model, runtime, launch profile, instrumenta
 
 **Two mis-classified records.** `019f8a17` and `019f84f4` both ended in HTTP 404 from a served-name mismatch — our configuration, not the candidate — and both stand as `run_validity=VALID`. One carried a wrong mechanism conclusion in the W2 matrix for ten days.
 
+**Parser capability baseline and evidence gap (adjudicated 2026-08-03).** `BL-052_W2_Runtime_Capability_Report.md` and `BL-052_W2_Runtime_Capability_Matrix_Spark.md` remain the manual capability/preparation basis. They already distinguish model-specific built-in parsers, plugin-only paths (`super_v3`, `nano_v3`), image constraints and one validated plugin-class mechanism. They are curated guidance, not runtime evidence; BL-052 adds no parser-capability database or automated research system.
+
+The retained real vLLM fixtures prove only requested parser arguments (`requested_args_echo`), which current QUALIFICATION validity rejects. Installed-source inspection across the five local vLLM images found no normal-init, identity-bearing selection record for the native parser IDs inspected; the same ID may also map to a different implementation across image versions. This establishes a parser-telemetry contract gap, not missing parser support. Plugin capability remains governed by W2 and the concrete bound artifact; the Spark census did not inspect or refute it. Backend evidence is separate: runtime-originated attention/MoE/GEMM selection exists on conditional paths, and the current extractor misses at least one active-attention form.
+
 ## §3 Design
 
 ### §3.1 The freeze surface
@@ -111,11 +115,40 @@ The framework carries the split (§3b.5, retry accounting): **harness, wrapper, 
 
 ### §3.5 Launch parameters in Pilot 1
 
-The full `LaunchMechanismObligationProfile` is deferred with AP-3. Its present knowledge base is too sparse to improve the first run.
+The full `LaunchMechanismObligationProfile` is deferred with AP-3. Its present knowledge base is too sparse to improve the first run. W2 remains the manual authoring basis for expected parser, known native/plugin mechanism, image constraints and preparation risks; it is never promoted into observed runtime truth.
 
-Pilot 1 uses one operator-reviewed startup profile and records: every explicitly set parameter, every declared `RUNTIME_DEFAULT`, the rendered launch artifact, the runtime-reported effective configuration available at startup, and the exact image/parser/backend identities. Missing comprehensive guidance does not block the pilot.
+Pilot 1 uses one operator-reviewed startup profile and records: every explicitly set parameter, every declared `RUNTIME_DEFAULT`, the rendered launch artifact, the runtime-reported effective configuration available at startup, and the exact image/parser/backend identities. For a plugin path it additionally binds the plugin artifact digest and load/mount path. Missing comprehensive guidance does not block the pilot.
 
-Attribution remains fail-closed against the instrument: a start or parser failure is not called model weakness until the known harness, identity, rendered-profile and runtime-support checks have been inspected. An unresolved cause stays unresolved and feeds the post-pilot correction loop. Pilot observations are the evidence used to decide whether AP-3 is worth building.
+Attribution remains fail-closed against the instrument: a start or parser failure is not called model weakness until the known harness, identity, rendered-profile, plugin preparation and runtime-support checks have been inspected. An unresolved cause stays unresolved and feeds the post-pilot correction loop. Pilot observations are the evidence used to decide whether AP-3 is worth building.
+
+### §3.5a Parser truth and admissible evidence — operator ruling 2026-08-03
+
+Parser truth has three levels and no new store:
+
+| Level | Meaning | Source |
+|---|---|---|
+| **Declared requirement** | parser expected for the model; built-in or plugin preparation path | operator-reviewed W2/profile preparation |
+| **Effective binding** | exact image digest, startup-profile hash, rendered launch, requested parser ID and plugin artifact/load path where applicable | existing Profile/Resolved Launch/manifest artifacts |
+| **Observed qualification** | readiness, runtime evidence where available, and authorized L1 parser-dependent results | existing capture and E³ `RUN_RECORDED` path |
+
+`assessment-contract@v1` C5/H2 requires a directly confirmed active parser. The AP-5x probes show that current vLLM native parser paths cannot satisfy that requirement at normal initialization. J2 therefore requires a new contract version before AP-5a. `assessment-contract@v1` remains frozen for historical evidence; AP-4x authors `assessment-contract@v2` with only the bounded parser-evidence correction below. No v2 qualification run may start before that amendment is authorized and consumed.
+
+The v2 contract permits two parser-evidence paths:
+
+1. **`registration_confirmed`** — runtime-originated evidence directly identifies the selected parser implementation.
+2. **`operational_binding_confirmed`** — the exact effective binding is mismatch-free, the runtime reaches readiness, and the complete authorized positive and negative L1 parser-dependent set passes. This proves the operational binding of the named parser configuration, not direct observation of its internal class.
+
+Validity and outcome remain separate. Constituent L1 runs are not made valid by passing themselves: their run validity uses the exact effective binding, successful readiness and absence of a known mismatch. `operational_binding_confirmed` is derived only after the required L1 set completes; it never rewrites a task FAIL into INVALID or a task PASS into VALID.
+
+| Observation | Reading |
+|---|---|
+| required plugin/parser omitted, wrong ID, wrong digest or broken load path | `INVALID`; use the existing cause-specific `PROFILE_MISMATCH` or `HARNESS_DEFECT` |
+| capture cannot establish a required available evidence path | `INVALID / TELEMETRY_INCOMPLETE` |
+| exact preparation is present and the runtime explicitly lacks both native support and an applicable plugin mechanism | `VALID / FAIL`; `RUNTIME_START` or `PARSER` by observed phase |
+| exact preparation and readiness, but required L1 set incomplete or not all PASS | no `operational_binding_confirmed`; preserve each task's own validity/outcome and keep qualification evidence incomplete |
+| direct registration evidence, or exact binding + readiness + complete green L1 set | parser evidence requirement satisfied by the corresponding path |
+
+The concrete Pilot-1 model, baseline image and any named per-cell deviation remain W8 Column-Open decisions. AP-5 authors runtime-neutral task/result contracts that can represent built-in and plugin preparation; it does not repeat the W2 inventory or preselect the pilot.
 
 ### §3.6 The vertical pilot runner
 
@@ -168,7 +201,8 @@ Sequencing: the event-class mechanism is available, but the pilot path adds no n
 - The build phase ends with the inert lifecycle control path; the immediately following **W8 Pilot 1 is a required real-run gate**, not a distant final acceptance.
 - The safe operator-reviewed profile is frozen for Pilot 1; no separate headroom-search precondition exists. A parameter correction after the run creates a new plan/profile version and is tested by the same-combination rerun.
 - Visit B, generalized completeness and derived qualification status remain deferred until the Pilot-1 rerun provides evidence.
-- Harvest **authoring** stays manual (framework ruling 2026-07-31); automation stays out of BL-052.
+- Harvest **authoring** stays manual (framework ruling 2026-07-31); automation stays out of BL-052. W2 remains the parser/runtime capability-preparation basis; no duplicate parser inventory, capability DB or automated research path is built here.
+- `operational_binding_confirmed` is a qualification-level assertion over existing bound artifacts and L1 evidence, not a new persistent truth store and not a claim about an unobserved internal parser class.
 - Rendering instrument and script projector stay EC-owned; runtime lifecycle stays EC/S2-owned. S3-A consumes through adapters, never imports across the boundary.
 - No changes to the sealed S2b command spine except additive command types.
 - **Reclassification of the two records runs through `RECLASSIFICATION_AUTHORIZED` overlays** — the mechanism that exists and already carries a live `legacy:` example in the baseline. The original `RUN_RECORDED` events stay; only their effective reading changes. Full event replacement (`supersedes_event_ref`) is not the mechanism here and has no productive writer.
@@ -255,7 +289,8 @@ AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `jud
 | AP | Content | Depends on |
 |---|---|---|
 | AP-4 | **CLOSED 2026-08-02.** Minimal `QualificationPlanV1`: schema version, plan version, `assessment_contract_version`, one visit, task/evaluator/result-schema `binding_ref`s, canonical `layer`, partition, capability pack and sampling regime. Consumer-pending at `S3A_AP5D`; 84 mapped E3 test files after delivery | — |
-| AP-5a | Real L0 + essential complete L1 pilot tasks, evaluators and result schemas; authored as live catalog entries | AP-4 |
+| AP-4x | **Parser-evidence contract correction.** Author and authorize `assessment-contract@v2`: preserve v1, amend only C5/H2 and the evidence vocabulary required by §3.5a; prove direct-registration and operational-binding paths, validity/outcome separation, and native/plugin preparation refusals. No catalog content or runtime start | AP-4 |
+| AP-5a | Real L0 + essential complete L1 pilot tasks, evaluators and result schemas; authored as live catalog entries against `assessment-contract@v2`, including the positive/negative set required for `operational_binding_confirmed` | AP-4x |
 | AP-5b | Compact common L2 quality pack: instruction following, grounded reasoning over supplied material, structured output and multi-step consistency; live entries | AP-5a |
 | AP-5c | Warm/steady L4 instrumentation with explicit measurement-device identity and mismatch refusal; live entries | AP-5b |
 | AP-5d | Produce the concrete Visit-A plan over the exact live bindings and prove missing/divergent/unauthorized resolution against the live catalog | AP-5c |
@@ -285,7 +320,11 @@ AP-2 invents no semantics. `validate_layer` is reused, `task_reference` and `jud
 
 The cost-blind full-matrix budget exercise, complete two-visit preauthorization and fixed AP-9–AP-19 architecture were valid attempts to protect comparability, but they produced too much theory before a single qualification run. Operator ruling 2026-08-02 supersedes them for the pilot path.
 
-### §6.2 Open after the rerun
+### §6.2 Parser evidence — CLOSED 2026-08-03
+
+W2 remains manual capability/preparation guidance, not runtime evidence. BL-052 builds no replacement knowledge store. The parser truth split and two admissible evidence paths are §3.5a. Because the change alters measurement semantics, historical `assessment-contract@v1` stays frozen and AP-4x creates `assessment-contract@v2`; no silent in-place reinterpretation is permitted. Pilot subject/image selection remains at W8 Column Open.
+
+### §6.3 Open after the rerun
 
 - Which Pilot-1 structures generalize beyond one vLLM/model combination.
 - Required trial counts and statistical confidence for final qualification claims.
@@ -303,8 +342,8 @@ Real-run duty is outcome-specific: AP-5d resolves against the live ledger; AP-7 
 
 ## §8 Handoff
 
-Current state: Phase 0 and Phase 1 are closed. AP-3 is deferred. AP-4 is CLOSED: the pure Visit-A `QualificationPlanV1` contract binds ordered task/evaluator/result-schema references and remains consumer-pending until AP-5d resolves a concrete plan against the live catalog.
+Current state: Phase 0 and Phase 1 are closed. AP-3 is deferred. AP-4 is CLOSED: the pure Visit-A `QualificationPlanV1` contract binds ordered task/evaluator/result-schema references and remains consumer-pending until AP-5d resolves a concrete plan against the live catalog. The AP-5x probes are consumed as deltas against W2; no further generic parser/image census is authorized.
 
-Next: AP-5a authors the real L0 and essential L1 pilot content as live catalog entries, reusing the existing D21 function-calling core instead of creating a parallel evaluator. AP-5b adds the compact common L2 pack, AP-5c adds device-bound L4 instrumentation, and AP-5d binds the concrete plan. AP-6a/b then make that exact catalog content executable.
+Next: AP-4x authors and authorizes the bounded `assessment-contract@v2` parser-evidence correction in §3.5a. AP-5a then authors the real L0 and essential L1 pilot content as live catalog entries, reusing the existing D21 function-calling core instead of creating a parallel evaluator. AP-5b adds the compact common L2 pack, AP-5c adds device-bound L4 instrumentation, and AP-5d binds the concrete plan. AP-6a/b then make that exact catalog content executable.
 
 Claude Code appends full reports to the gitignored `workspace/Info_Transfer.md`; terminal output is limited to ruling, report heading, files changed and test totals. Work Orders are self-contained, ≤5 KiB, name the target instance on line 1 and explicitly permit only that reporting write. Commits remain operator-only, single line, `--no-verify`, ≤72 chars.
