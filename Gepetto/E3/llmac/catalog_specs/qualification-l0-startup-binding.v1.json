@@ -1,0 +1,26 @@
+{
+  "catalog_entry_id": "qualification-l0-startup-binding",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "TASK",
+    "task_kind": "L0_STARTUP_BINDING",
+    "startup_scoped": true,
+    "parser_dependent": true,
+    "requires_observation": {
+      "observation_schema": "l0_startup_observation",
+      "observation_schema_version": 1
+    },
+    "expectation_owner": "RUN_MANIFEST",
+    "required_checks": [
+      "backend_binding",
+      "identity",
+      "parser_binding",
+      "readiness"
+    ],
+    "reusable": {
+      "declares": "which checks a startup must show",
+      "does_not_declare": "any concrete model, backend, parser, image digest, startup-profile hash or rendered-launch reference. Those are per-run values and live in the immutable QUALIFICATION manifest, so this entry stays reusable across every subject."
+    }
+  }
+}

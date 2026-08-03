@@ -1,0 +1,156 @@
+{
+  "catalog_entry_id": "qualification-result-l0-startup-binding",
+  "entry_version": "v1",
+  "entry_kind": "RESULT_SCHEMA",
+  "body": {
+    "role": "RESULT_SCHEMA",
+    "result_kind": "L0_STARTUP_BINDING",
+    "closed": true,
+    "authoritative_validity_field": "run_validity",
+    "fields": [
+      {
+        "name": "assessment_contract_version",
+        "type": "enum",
+        "values": [
+          "assessment-contract@v2"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "run_kind",
+        "type": "enum",
+        "values": [
+          "QUALIFICATION"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "run_validity",
+        "type": "enum",
+        "values": [
+          "VALID",
+          "INVALID",
+          "ABORTED"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "invalid_reasons",
+        "type": "list",
+        "item_type": "enum",
+        "values": [
+          "HARNESS_DEFECT",
+          "MANIFEST_MISMATCH",
+          "PROFILE_MISMATCH",
+          "FOREIGN_LOAD",
+          "DEVICE_PRECONDITION",
+          "BACKEND_SUBSTITUTION",
+          "TELEMETRY_INCOMPLETE",
+          "FIXTURE_INVALID",
+          "UNCONTROLLED_RESTART"
+        ],
+        "nullable": false,
+        "presence": "NON_EMPTY_ONLY_WHEN_INVALID"
+      },
+      {
+        "name": "observability_gaps",
+        "type": "list",
+        "item_type": "string",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "readiness_metrics",
+        "type": "readiness",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "identity_control_detail",
+        "type": "enum",
+        "values": [
+          "",
+          "MODEL_NAME_VALIDATION_DISABLED"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS",
+        "note": "Closed. A negative identity control that did not run is recorded in observability_gaps, never as a third token here."
+      },
+      {
+        "name": "parser_evidence_path",
+        "type": "enum",
+        "values": [
+          "none_reached",
+          "registration_confirmed"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "backend_confirmed",
+        "type": "bool",
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "readiness_fields": [
+      {
+        "name": "reached",
+        "type": "bool",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "polls",
+        "type": "int",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "elapsed_s",
+        "type": "number",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "last_status",
+        "type": "int",
+        "nullable": true,
+        "presence": "ALWAYS",
+        "note": "Null or non-null in either direction. A readiness that was reached records the status that answered; one that was not may still record the last status a poll received, and a poll that never got an answer records none."
+      }
+    ],
+    "valid_requires": {
+      "readiness_reached": true,
+      "backend_confirmed": true,
+      "identity_control_detail_empty": true,
+      "converse_enforced": false,
+      "reason": "A VALID result must show readiness reached, the backend confirmed and the identity control detail empty. MODEL_NAME_VALIDATION_DISABLED records that a deliberately nonexistent model name was accepted, which the identity gate already treats as an invalid identity contract. The converse is not declared for any of the three: an INVALID result may carry all of them and still be invalid for an independent reason, so requiring any to be false would force a cause the schema cannot know."
+    },
+    "invalid_reason_selection": {
+      "fixed_mapping": false,
+      "reason": "No domain-to-reason table is declared. Under assessment-contract@v2 C5-R2 and C5-R3 the reason follows from the concrete cause a comparison of the effective binding against the manifest expectation proves, so fixing it in advance would decide what only that comparison can know. The full enum above stays the only constraint; the four preparation-fault candidates named in the evaluator entry are scoped to that fault class and are not the L0 vocabulary."
+    },
+    "forbidden_fields": {
+      "names": [
+        "assessment_outcome",
+        "outcome",
+        "failure_class",
+        "indeterminate_reason",
+        "operational_binding_confirmed",
+        "qualification_evidence_complete",
+        "qualification_status",
+        "candidate_attribution",
+        "verdict",
+        "score"
+      ],
+      "reason": "A startup result states whether a run counts as evidence. An assessment outcome, an operational binding, a qualification status or an attribution to the candidate are all decided elsewhere and would be a second authority here."
+    },
+    "none_reached_note": {
+      "reason": "A result whose parser_evidence_path is `none_reached` may be VALID with no invalid reason at all. The path records that no direct registration evidence arrived; per assessment-contract@v2 H2-10 that alone never invalidates a constituent run."
+    }
+  }
+}

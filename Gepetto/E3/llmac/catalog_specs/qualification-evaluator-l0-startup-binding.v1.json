@@ -1,0 +1,143 @@
+{
+  "catalog_entry_id": "qualification-evaluator-l0-startup-binding",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "EVALUATOR",
+    "evaluator_kind": "L0_STARTUP_BINDING",
+    "determinism": "DETERMINISTIC",
+    "runtime_neutral": true,
+    "judge_required": false,
+    "assessment_contract_version": "assessment-contract@v2",
+    "run_kind": "QUALIFICATION",
+    "consumes": {
+      "observation_schema": "l0_startup_observation",
+      "observation_schema_versions": [
+        1
+      ],
+      "task_kinds": [
+        "L0_STARTUP_BINDING"
+      ],
+      "observation_blocks": [
+        "readiness",
+        "identity",
+        "backend",
+        "parser",
+        "effective_binding"
+      ],
+      "effective_binding_fields": [
+        "image_digest",
+        "startup_profile_hash",
+        "rendered_launch_ref",
+        "parser_mode",
+        "plugin_artifact_digest",
+        "plugin_load_path",
+        "capture_complete"
+      ],
+      "expectation_owner": "RUN_MANIFEST",
+      "expectation_fields": [
+        "assessment_contract_version",
+        "run_kind",
+        "expected_model_id",
+        "expected_backend",
+        "expected_parser",
+        "expected_parser_mode",
+        "expected_plugin_artifact_digest",
+        "expected_plugin_load_path",
+        "image_digest",
+        "startup_profile_hash",
+        "rendered_launch_ref"
+      ]
+    },
+    "emits": {
+      "result_fields": [
+        "assessment_contract_version",
+        "run_kind",
+        "run_validity",
+        "invalid_reasons",
+        "observability_gaps",
+        "readiness_metrics",
+        "identity_control_detail",
+        "parser_evidence_path",
+        "backend_confirmed"
+      ],
+      "run_validity": [
+        "VALID",
+        "INVALID",
+        "ABORTED"
+      ],
+      "invalid_reasons": [
+        "HARNESS_DEFECT",
+        "MANIFEST_MISMATCH",
+        "PROFILE_MISMATCH",
+        "FOREIGN_LOAD",
+        "DEVICE_PRECONDITION",
+        "BACKEND_SUBSTITUTION",
+        "TELEMETRY_INCOMPLETE",
+        "FIXTURE_INVALID",
+        "UNCONTROLLED_RESTART"
+      ],
+      "parser_evidence_path": [
+        "none_reached",
+        "registration_confirmed"
+      ],
+      "identity_control_detail": [
+        "",
+        "MODEL_NAME_VALIDATION_DISABLED"
+      ]
+    },
+    "valid_requires": {
+      "readiness_reached": true,
+      "backend_confirmed": true,
+      "identity_control_detail_empty": true,
+      "converse_enforced": false,
+      "reason": "A VALID startup became ready, confirmed its backend, and left the identity control detail empty; nothing measured on a run that did none of these means anything. MODEL_NAME_VALIDATION_DISABLED says the runtime accepted a model name that exists nowhere, so the identity contract did not hold and the experiment was never addressed to a confirmed subject. The converse does not hold in any of the three: an INVALID run may have reached readiness, confirmed its backend and carried an empty detail, and still be invalid for an independent reason."
+    },
+    "backend_evidence": {
+      "confirming_evidence_kinds": [
+        "registration_confirmed"
+      ],
+      "insufficient_evidence_kinds": [
+        "requested_args_echo",
+        "LEGITIMATELY_ABSENT"
+      ],
+      "reason": "The backend axis admits no derived path. A requested-argument echo is the runtime repeating the request back, not a statement about what it selected, so it never confirms an active backend."
+    },
+    "parser_evidence": {
+      "run_level_paths": [
+        "none_reached",
+        "registration_confirmed"
+      ],
+      "paths_that_do_not_invalidate": [
+        "none_reached"
+      ],
+      "reason": "assessment-contract@v2 C5-P1 admits two parser paths. Only `registration_confirmed` is observable from one startup; `none_reached` records that no direct evidence arrived and, per H2-10, never invalidates the run on its own. The derived path is a qualification-bundle claim over a completed set and is therefore not a run-level value."
+    },
+    "preparation_fault_reason_selection": {
+      "scope": "PREPARATION_AND_EVIDENCE_FAULTS_ONLY",
+      "fixed_mapping": false,
+      "candidate_reasons": [
+        "PROFILE_MISMATCH",
+        "MANIFEST_MISMATCH",
+        "HARNESS_DEFECT",
+        "TELEMETRY_INCOMPLETE"
+      ],
+      "reason": "Scoped, not complete. These four are the candidates for a PREPARATION or EVIDENCE fault: assessment-contract@v2 C5-R2 sends a preparation fault to whichever of PROFILE_MISMATCH, MANIFEST_MISMATCH or HARNESS_DEFECT applies to the cause, and C5-R3 sends a missing evidence path to TELEMETRY_INCOMPLETE. Which one applies follows from the concrete cause a comparison proves, so no fixed domain-to-reason table is declared. Other L0 causes reach for other reasons in the frozen enum -- a violated device precondition is DEVICE_PRECONDITION, a substituted backend or parser is BACKEND_SUBSTITUTION -- and the full emitted vocabulary is `emits.invalid_reasons`, not this list."
+    },
+    "never_emits": {
+      "fields": [
+        "assessment_outcome",
+        "operational_binding_confirmed",
+        "qualification_evidence_complete",
+        "qualification_status",
+        "candidate_attribution"
+      ],
+      "reason": "A startup decides whether a run counts as evidence. It states no assessment outcome, no operational binding and no qualification completeness."
+    },
+    "decision_function": {
+      "implemented": false,
+      "owner": "AP-6a",
+      "reason": "This entry declares the contract that a startup evaluation consumes and produces. The decision that turns an observation plus a manifest expectation into a result is not implemented yet. `validity.evaluate_run_validity` is not that function: its QUALIFICATION branch still turns absent parser registration into TELEMETRY_INCOMPLETE, which is exactly the requirement assessment-contract@v2 removed at run level."
+    }
+  }
+}
