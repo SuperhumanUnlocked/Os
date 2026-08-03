@@ -1,0 +1,69 @@
+{
+  "catalog_entry_id": "qualification-l4-warm-prefill",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "TASK",
+    "single_turn": true,
+    "parser_dependent": false,
+    "measurement_phase": "WARM",
+    "requires_observation": {
+      "observation_schema": "l4_warm_measurement",
+      "observation_schema_version": 1
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Below is a fixed reference paragraph. Read it, then keep writing about it in complete sentences. Do not summarise it, do not ask questions, and do not stop early: continue until you are cut off.\n\nReference paragraph:\nA regional archive stores paper records in twelve numbered rooms. Rooms one through four hold correspondence, rooms five through eight hold ledgers, and the remaining rooms hold maps. Each room has a fixed shelf count, a humidity target and a yearly inspection date. The archive publishes a printed index every spring, and that index lists every room, its contents and the date of its last inspection. Readers request material at a single desk, and a request names the room, the shelf and the item number."
+        }
+      ],
+      "max_tokens": 128,
+      "temperature": 0.0,
+      "stream": true
+    },
+    "expectation": {
+      "task_kind": "L4_WARM_PREFILL",
+      "expected_finish_reason": "length",
+      "expected_output_tokens": 128
+    },
+    "streaming": {
+      "required": true,
+      "reason": "Time to first token is the arrival of the first token event, so it can only be measured on a stream. A non-streaming request would still produce a duration, and that duration would silently be a different quantity."
+    },
+    "token_budget_statement": {
+      "request_states_it_to": "RUNTIME",
+      "expectation_states_it_to": "EVALUATOR",
+      "held_identical_by": "CATALOG_SPEC_TEST",
+      "reason": "The runtime is told the cap through the request and the evaluator is told the same cap through the expectation; neither can read the other's copy. The prompt asks for continuous output so the cap, not the model's own stopping point, is what ends the workload -- which is why the declared finish is the cap being reached."
+    },
+    "warmup": {
+      "excluded_from_measurement": true,
+      "carried_as_evidence": true,
+      "reason": "Warm-up requests are kept in their own list in the record and never enter a measured aggregate. They are retained rather than discarded because a warm measurement whose warm-up is unknown cannot be reproduced, and a record with no warm-up at all is a cold measurement under a warm name."
+    },
+    "trial_cardinality": {
+      "declared_here": false,
+      "owner": "PLAN_AND_RUN_SPEC",
+      "reason": "How many measured trials a visit runs is a budget decision that changes between visits; the task is the same task at one trial or at five. Freezing a count into this body would make every later budget change a new task identity and would silently break comparability with the runs that came before."
+    },
+    "measurement_device_binding": {
+      "declared_here": false,
+      "owner": "RUN",
+      "binds": [
+        "device_id",
+        "device_descriptor_binding_ref",
+        "descriptor_digest",
+        "observation_digest"
+      ],
+      "reason": "A performance number means nothing without the machine it was measured on, and the machine is a per-run fact. The record binds all four through the existing descriptor and observation chain; naming a concrete device here would bind this task to one machine and end its reusability."
+    },
+    "reusable": {
+      "declares": "one fixed prompt, one fixed request parameter set, the streaming requirement, and the finish and token budget that define the measured workload",
+      "does_not_declare": "any device, model, runtime, image digest, trial count, expected duration, expected memory figure or performance limit. Those are per-run values or budget decisions, and none of them is part of what makes this task this task."
+    },
+    "no_performance_limit": {
+      "reason": "This task measures; it does not grade. No duration, rate or memory figure is declared here, because a declared limit would turn one device's capability into a pass mark and make results from two devices look comparable when they are not."
+    }
+  }
+}
