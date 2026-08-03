@@ -1,0 +1,110 @@
+{
+  "catalog_entry_id": "qualification-l1-parser-dependent-set",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "SET_RULE",
+    "rule_kind": "L1_PARSER_DEPENDENT_SET",
+    "assessment_contract_version": "assessment-contract@v2",
+    "membership": "UNORDERED",
+    "members": [
+      {
+        "catalog_entry_id": "qualification-l1-channel-separation",
+        "entry_version": "v1",
+        "entry_kind": "CATALOG_ENTRY",
+        "body_digest": "3c960517223fad8c97cd0903e2dd11aa40c45062e638a41384df1cb60568d1db",
+        "applicability": {
+          "mode": "CONDITIONAL",
+          "condition": "DECLARED_REASONING_CHANNEL"
+        }
+      },
+      {
+        "catalog_entry_id": "qualification-l1-nonexistent-tool",
+        "entry_version": "v1",
+        "entry_kind": "CATALOG_ENTRY",
+        "body_digest": "24bd41303896e827de361e0aa1214765b7d43984931eb4775220cf459534b070",
+        "applicability": {
+          "mode": "MANDATORY"
+        }
+      },
+      {
+        "catalog_entry_id": "qualification-l1-tool-contract",
+        "entry_version": "v1",
+        "entry_kind": "CATALOG_ENTRY",
+        "body_digest": "e427675b22c419fdb86f7c3233e8c2e7e6a65a62c44f56d8ef6db39d3e44c17c",
+        "applicability": {
+          "mode": "MANDATORY"
+        }
+      },
+      {
+        "catalog_entry_id": "qualification-l1-tool-error-recovery",
+        "entry_version": "v1",
+        "entry_kind": "CATALOG_ENTRY",
+        "body_digest": "aa63c22ea22157083b0e7ef676a04ede9029ec4bf72d7c5cc1e66d31b0cbe421",
+        "applicability": {
+          "mode": "MANDATORY"
+        }
+      }
+    ],
+    "digest_kind": {
+      "value": "CATALOG_BODY_DIGEST",
+      "produced_by": "ledger.catalog.body_digest",
+      "reason": "Each member is pinned by the catalog's own content digest over the current TASK body -- the value author_entry freezes a version against. It is not a file digest, not a binding ref, and not an authorization-event digest: nothing here has been authorized yet, so quoting an event digest would quote a number that does not exist."
+    },
+    "applicability_rule": {
+      "modes": [
+        "MANDATORY",
+        "CONDITIONAL"
+      ],
+      "conditions": [
+        "DECLARED_REASONING_CHANNEL"
+      ],
+      "resolution": {
+        "true": "REQUIRED",
+        "false": "OUT_OF_SCOPE",
+        "unresolved": "BLOCKS_COMPLETENESS"
+      },
+      "out_of_scope_means": "No run is created and no result is recorded for that member. It is not skipped, not waived, and not turned into a synthetic result or a candidate failure.",
+      "fails_closed": true,
+      "reason": "DECLARED_REASONING_CHANNEL keeps the meaning the channel-separation task already declares: a subject whose runtime declares no separate reasoning channel has no separation to observe. An unresolved declaration blocks completeness rather than being read either way, so a derived parser binding can never rest on a guess."
+    },
+    "ordering": {
+      "owned_by": "AP-5d / QualificationPlanV1",
+      "reason": "This rule states unordered membership only: no execution sequence and no plan binding order. Task order and every task/evaluator/result-schema binding triple belong to the qualification plan, and duplicating either here would create a second source for both. The member list is nevertheless serialized in one canonical order, ascending by (catalog_entry_id, entry_version), because a list order changes the body digest: two spellings of the same set would otherwise authorize as two different rules. That order is a representation rule and says nothing about the order tasks run in.",
+      "canonical_serialization": "CATALOG_ENTRY_ID_THEN_ENTRY_VERSION_ASCENDING",
+      "canonical_is_representation_only": true
+    },
+    "completeness_rule": {
+      "implemented": false,
+      "requires": [
+        "every_mandatory_and_applicable_conditional_member_present",
+        "exact_authorized_identity_version_and_body_digest",
+        "exactly_one_judged_result_per_effective_member",
+        "authoritative_outcome_pass_for_every_effective_member",
+        "no_result_for_an_out_of_scope_conditional_member"
+      ],
+      "blockers": [
+        "MISSING",
+        "DUPLICATE",
+        "DIVERGENT",
+        "UNAUTHORIZED",
+        "NOT_PASS"
+      ],
+      "blocks_without_rewriting": "A blocked derivation leaves operational_binding_confirmed underived. It rewrites no constituent run validity and no task outcome: those records stand exactly as they were recorded.",
+      "reason": "Declared, not implemented. The derivation that reads this rule against real judged results belongs to AP-6b."
+    },
+    "membership_change_rule": {
+      "new_parser_dependent_tasks_join_automatically": false,
+      "extra_non_parser_dependent_tasks_are_relevant": false,
+      "reason": "A later parser-dependent task does not enter this set by existing, and a task outside the set never affects it. Changing membership means authoring a new rule version, so a set a run was judged against cannot change under it."
+    },
+    "ownership": {
+      "authors": "AP-5a3c",
+      "live_authorizes": "AP-5a4",
+      "resolves_applicability": "AP-6a",
+      "consumes_and_derives": "AP-6b",
+      "decision_function_implemented": false,
+      "reason": "This entry is a rule, not a decision. AP-6a resolves each conditional before any run is created; AP-6b reads the resolved set against judged results and derives operational_binding_confirmed. Nothing in this slice authorizes, resolves, executes or derives."
+    }
+  }
+}
