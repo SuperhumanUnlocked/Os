@@ -1,0 +1,46 @@
+{
+  "catalog_entry_id": "qualification-evaluator-d21",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "EVALUATOR",
+    "evaluator_kind": "D21_FUNCTION_CALLING",
+    "determinism": "DETERMINISTIC",
+    "runtime_neutral": true,
+    "judge_required": false,
+    "consumes": {
+      "observation_schema": "fc_observation",
+      "observation_schema_versions": [
+        1,
+        2
+      ],
+      "set_shape": "COMPLETE_D21_PAIR",
+      "probe_kinds": [
+        "negative",
+        "positive"
+      ],
+      "expectation_owner": "TASK",
+      "expectation_fields": [
+        "probe_version",
+        "expected_name",
+        "expected_arguments"
+      ]
+    },
+    "emits": {
+      "outcome": [
+        "PASS",
+        "FAIL",
+        "INDETERMINATE"
+      ],
+      "failure_class": [
+        "PARSER",
+        "SCHEMA",
+        "TOOL_ARGUMENT",
+        "TOOL_SELECTION"
+      ],
+      "indeterminate_reason": [
+        "INSUFFICIENT_EVIDENCE"
+      ]
+    }
+  }
+}

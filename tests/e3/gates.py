@@ -133,6 +133,7 @@ _DECLARATIONS = (
     ("test_profile_v1_contract.py", GATE_CONTRACT),
     ("test_profile_v1_expectations_contract.py", GATE_CONTRACT),
     ("test_profile_v1_memory_ec_contract.py", GATE_CONTRACT),
+    ("test_qualification_l1_d21_catalog_specs.py", GATE_CONTRACT),
     ("test_qualification_plan_v1_contract.py", GATE_CONTRACT),
     ("test_readiness_policy_v1_contract.py", GATE_CONTRACT),
     ("test_rendered_launch_v1_contract.py", GATE_CONTRACT),

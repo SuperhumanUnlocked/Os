@@ -1,0 +1,168 @@
+{
+  "catalog_entry_id": "qualification-result-d21",
+  "entry_version": "v1",
+  "entry_kind": "RESULT_SCHEMA",
+  "body": {
+    "role": "RESULT_SCHEMA",
+    "result_kind": "D21_FUNCTION_CALLING_SET",
+    "closed": true,
+    "authoritative_outcome_field": "outcome",
+    "fields": [
+      {
+        "name": "outcome",
+        "type": "enum",
+        "values": [
+          "PASS",
+          "FAIL",
+          "INDETERMINATE"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "failure_class",
+        "type": "enum",
+        "values": [
+          "PARSER",
+          "SCHEMA",
+          "TOOL_ARGUMENT",
+          "TOOL_SELECTION"
+        ],
+        "nullable": true,
+        "presence": "NON_NULL_ONLY_WHEN_OUTCOME_FAIL"
+      },
+      {
+        "name": "secondary_failure_classes",
+        "type": "list",
+        "item_type": "enum",
+        "values": [
+          "PARSER",
+          "SCHEMA",
+          "TOOL_ARGUMENT",
+          "TOOL_SELECTION"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "indeterminate_reason",
+        "type": "enum",
+        "values": [
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "nullable": true,
+        "presence": "NON_NULL_ONLY_WHEN_OUTCOME_INDETERMINATE"
+      },
+      {
+        "name": "probe_results",
+        "type": "list",
+        "item_type": "probe_result",
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "probe_result_fields": [
+      {
+        "name": "probe_id",
+        "type": "string",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "kind",
+        "type": "enum",
+        "values": [
+          "negative",
+          "positive"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "outcome",
+        "type": "enum",
+        "values": [
+          "PASS",
+          "FAIL",
+          "INDETERMINATE"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "failure_class",
+        "type": "enum",
+        "values": [
+          "PARSER",
+          "SCHEMA",
+          "TOOL_ARGUMENT",
+          "TOOL_SELECTION"
+        ],
+        "nullable": true,
+        "presence": "NON_NULL_ONLY_WHEN_OUTCOME_FAIL"
+      },
+      {
+        "name": "indeterminate_reason",
+        "type": "enum",
+        "values": [
+          "INSUFFICIENT_EVIDENCE"
+        ],
+        "nullable": true,
+        "presence": "NON_NULL_ONLY_WHEN_OUTCOME_INDETERMINATE"
+      },
+      {
+        "name": "findings",
+        "type": "list",
+        "item_type": "finding",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "schema_version",
+        "type": "enum",
+        "values": [
+          1,
+          2
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "finding_fields": [
+      {
+        "name": "criterion",
+        "type": "string",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "verdict",
+        "type": "enum",
+        "values": [
+          "PASS",
+          "FAIL",
+          "INDETERMINATE"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "detail",
+        "type": "string",
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "second_authority_refused": {
+      "field": "verdict",
+      "refused_at": [
+        "result",
+        "probe_result"
+      ],
+      "admitted_at": [
+        "finding"
+      ],
+      "reason": "The sole assessment authority of this result is `outcome`. A scorer-local per-probe `verdict` would be a second one and could disagree with it on name, arguments, finish semantics or answer channel. The `verdict` inside a finding is D21's own per-criterion label, not an assessment outcome, which is why it is admitted only there."
+    }
+  }
+}

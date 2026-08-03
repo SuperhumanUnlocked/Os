@@ -1,0 +1,98 @@
+{
+  "catalog_entry_id": "qualification-l1-tool-contract",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "TASK",
+    "task_kind": "D21_FUNCTION_CALLING_CORE",
+    "probe_version": "PROBE-2-v2",
+    "parser_dependent": true,
+    "set_shape": "COMPLETE_D21_PAIR",
+    "requires_observation": {
+      "observation_schema": "fc_observation",
+      "observation_schema_version": 2
+    },
+    "cases": [
+      {
+        "case_name": "fc-positive",
+        "case_kind": "positive",
+        "request": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "What is the weather in Berlin right now?"
+            }
+          ],
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "description": "Get the current weather for a city.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string",
+                      "description": "City name"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              }
+            }
+          ],
+          "tool_choice": "auto",
+          "max_tokens": 512,
+          "temperature": 0.0,
+          "stream": false
+        },
+        "expected_call": {
+          "name": "get_weather",
+          "arguments": {
+            "city": "Berlin"
+          }
+        }
+      },
+      {
+        "case_name": "fc-negative",
+        "case_kind": "negative",
+        "request": {
+          "messages": [
+            {
+              "role": "user",
+              "content": "What is the capital of France?"
+            }
+          ],
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "get_weather",
+                "description": "Get the current weather for a city.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "city": {
+                      "type": "string",
+                      "description": "City name"
+                    }
+                  },
+                  "required": [
+                    "city"
+                  ]
+                }
+              }
+            }
+          ],
+          "tool_choice": "auto",
+          "max_tokens": 512,
+          "temperature": 0.0,
+          "stream": false
+        }
+      }
+    ]
+  }
+}
