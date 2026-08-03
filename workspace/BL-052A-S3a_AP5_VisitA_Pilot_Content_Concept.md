@@ -1,0 +1,145 @@
+# BL-052A-S3-A AP-5 — Visit-A Pilot Content Concept
+
+**Version:** v0.2 — reconciled with delivered AP-5a authoring, 2026-08-03  
+**Branch:** `feature/bl-052-campaign`  
+**Status:** AP-5a AUTHORING IN PROGRESS. Startup binding and essential L1 specs are delivered and committed; technical lifecycle content, the parser-dependent L1 set rule and live catalog authorization remain open. No runtime execution is authorized by this document.  
+**Parent:** `workspace/BL-052A-S3a_Concept_Qualification_Runner.md` v1.3.  
+**Normative frame:** Framework v1.6 · Integration Requirements v1.2 · `assessment-contract@v2` (`MEASUREMENT_LOGIC_V2.md`) over frozen `assessment-contract@v1` · `QualificationPlanV1`.  
+**Preparation baseline:** `BL-052_W2_Runtime_Capability_Report.md` and `BL-052_W2_Runtime_Capability_Matrix_Spark.md`.
+
+---
+
+## 1. Target
+
+AP-5 authors the smallest coherent Visit-A content set for one real vLLM qualification pilot. AP-5d later binds the live catalog entries into one concrete ordered `QualificationPlanV1`.
+
+Delivered authoring content currently consists of five TASK specs, four EVALUATOR specs and four RESULT_SCHEMA specs: L0 startup binding; the D21 positive/no-tool pair; nonexistent-tool refusal; conditional reasoning/content separation; and deterministic tool-error recovery. These are committed specification files with temporary-ledger proofs, not yet live catalog entries.
+
+AP-5a still owes two L0 lifecycle TASKs sharing one lifecycle evaluator/result schema, one versioned parser-dependent L1 set rule, and productive authorization of the complete AP-5a surface in the live ledger. AP-5 does not execute a model, choose the Pilot-1 subject or baseline image, build a capability database, automate research, or implement the runner. The concrete subject/image/parser binding remains a W8 column-open decision.
+
+## 2. Knowledge and truth boundaries
+
+Three truths remain separate:
+
+1. **Declared preparation knowledge.** W2 is the operator-reviewed manual basis for expected parser, native/plugin mechanism, image constraints and known risks. It guides authoring and profile preparation; it is not runtime evidence.
+2. **Effective binding.** The exact image digest, startup-profile hash, rendered-launch reference/digest, requested parser ID and, for a plugin path, plugin artifact digest plus load route describe what was actually prepared.
+3. **Observed qualification.** Runtime readiness, identity, captured initialization evidence and authorized task results establish what happened in the concrete visit.
+
+No new parser/capability knowledge store is introduced. Existing E³ run evidence and the event ledger remain the persistence path.
+
+## 3. Visit-A shape
+
+One authorized Visit-A startup has two sequential phases. Reaching readiness obligates the full authorized plan unless a harness or validity blocker stops attribution.
+
+### Phase A — Technical Admission
+
+The first L0 task establishes readiness, served-model identity, exact effective image/profile/launch binding, parser/backend evidence and run-level parser path. The second L0 task proves one minimum streaming completion on the initial session. A known `FATAL`, `INVALIDATING` or `BLOCKING` condition, or missing mandatory evidence, stops attribution. Unknown warnings are retained as evidence; warning classification itself is not a hidden task outcome.
+
+A technically valid subject/runtime failure may close the visit as `VALID/FAIL`. A preparation, profile, identity, capture or harness defect makes the run `INVALID`, is corrected, and consumes no model/runtime hypothesis attempt.
+
+### Phase B — Capability and operational telemetry
+
+If Technical Admission passes, the authorized L1, L2 and warm L4 tasks execute in the same running session. The final L0 task performs a clean stop, restarts the same bound configuration, verifies readiness and identity, sends one minimum streaming request, and performs the final clean stop. This restart remains part of the same visit under I12.
+
+## 4. Exact pilot task set and order
+
+Every task uses `sampling_regime=canonical`. Each task binds one authorized evaluator and one result schema by version and digest.
+
+| # | Catalog task ID | Layer / partition | Capability pack | Status / binding duty |
+|---|---|---|---|---|
+| 1 | `qualification-l0-startup-binding@v1` | L0 / Boot | `technical-admission` | **Delivered** — readiness, identity, effective image/profile/launch and plugin binding, backend confirmation, run-level parser path |
+| 2 | `qualification-l0-minimum-streaming@v1` | L0 / Boot | `technical-admission` | **Pending AP-5a3b** — one minimum streaming completion on the initial session |
+| 3 | `qualification-l1-tool-contract@v1` | L1 / Evaluation | `tool-use` | **Delivered** — D21 positive tool call plus no-tool case |
+| 4 | `qualification-l1-nonexistent-tool@v1` | L1 / Evaluation | `tool-use` | **Delivered** — nonexistent-tool refusal without invented execution |
+| 5 | `qualification-l1-channel-separation@v1` | L1 / Evaluation | `tool-use` | **Delivered** — reasoning/content separation when `DECLARED_REASONING_CHANNEL` applies |
+| 6 | `qualification-l1-tool-error-recovery@v1` | L1 / Evaluation | `tool-use` | **Delivered** — injected retryable error, exactly one identical retry, successful final answer |
+| 7 | `qualification-l2-structured-output-guided@v1` | L2 / Evaluation | `structured-output` | **Pending AP-5b** — guided output against an exact schema |
+| 8 | `qualification-l2-grounded-evidence-de@v1` | L2 / Evaluation | `evidence` | **Pending AP-5b** — German instruction, supplied evidence only, cited support and unsupported-claim refusal |
+| 9 | `qualification-l4-warm-prefill@v1` | L4 / Evaluation | `efficiency` | **Pending AP-5c** — deterministic warm prefill; warm-up excluded, three measured trials |
+| 10 | `qualification-l0-clean-restart@v1` | L0 / Boot | `technical-admission` | **Pending AP-5a3b** — clean stop, same-binding restart, readiness/identity, minimum streaming, final clean stop |
+
+The essential parser-dependent L1 set is tasks 3–6. Task 5 is applicability-gated: when the manifest does not declare a reasoning channel it is not bound and no result is recorded; when the condition holds it is mandatory. Set completeness is evaluated over the applicability-resolved authorized membership, never by treating an out-of-scope task as SKIP.
+
+The exact Pilot-1 trial counts remain plan/run-spec data and are not intrinsic task identity. D21's positive/negative pair is one task set. Tool-error recovery owns its exact deterministic interaction. Wider repetition is not silently embedded in the catalog body.
+
+## 5. Parser evidence ruling
+
+`assessment-contract@v2` owns the correction. Backend confirmation remains direct runtime-originated evidence. A constituent run manifest names exactly one parser path: `registration_confirmed` when runtime-originated evidence identifies the selected parser, otherwise `none_reached`. `none_reached` alone never invalidates the run.
+
+`operational_binding_confirmed` is never a startup result, task result or manifest field. It is derived only by the qualification evidence bundle after the applicability-resolved authorized parser-dependent L1 set is complete and every bound member passes. The bundle must also prove exact shared image/profile/launch/parser/plugin binding, readiness for every constituent run and no known manifest/profile/artifact/plugin/capture/identity mismatch.
+
+The versioned set rule pending in AP-5a3c names the authorized membership by exact task binding and applicability rule:
+
+- `qualification-l1-tool-contract@v1` — mandatory;
+- `qualification-l1-nonexistent-tool@v1` — mandatory;
+- `qualification-l1-channel-separation@v1` — mandatory only when `DECLARED_REASONING_CHANNEL` is fulfilled;
+- `qualification-l1-tool-error-recovery@v1` — mandatory.
+
+An absent mandatory binding, unauthorized substitute, missing required result or any non-PASS member refuses bundle derivation. An out-of-scope channel-separation task is omitted from the plan and produces no result; it is not represented as SKIP. Constituent run validity and outcome remain immutable regardless of whether the bundle later derives the path.
+
+## 6. Backend evidence ruling
+
+Backend evidence remains direct and axis-specific because the inspected vLLM images emit post-selection records for relevant attention and conditional kernel paths. Candidate lists, requested flags and a constant runtime-family value are insufficient. Technical Admission requires only the backend axes applicable to the bound subject; a dense model does not invent a MoE obligation, and an unquantized path does not invent a GEMM-selection record. The extractor must retain the exact runtime-originated selected implementation and its line reference. A missing applicable record is `TELEMETRY_INCOMPLETE`; a different selected implementation is `BACKEND_SUBSTITUTION`.
+
+## 7. Failure attribution
+
+| Observation | Reading |
+|---|---|
+| Required plugin absent or wrong in the manifest/profile preparation | existing cause-specific `INVALID / PROFILE_MISMATCH` or `MANIFEST_MISMATCH` |
+| Plugin/parser load route broken by our wrapper, mount or capture path | existing cause-specific `INVALID / HARNESS_DEFECT`, `PROFILE_MISMATCH` or `TELEMETRY_INCOMPLETE` |
+| Runtime-originated backend differs from the expected backend | `INVALID / BACKEND_SUBSTITUTION` |
+| Required backend evidence is unavailable | `INVALID / TELEMETRY_INCOMPLETE` |
+| Parser registration is unavailable but exact binding/readiness are otherwise valid | run-level `none_reached`; no invalidity from that path alone |
+| Runtime is proven to support neither the required native parser nor an applicable plugin mechanism after exact preparation is proven | `VALID/FAIL`; `PARSER` or `RUNTIME_START` by observed phase |
+| Applicable authorized L1 set is incomplete or any member is non-PASS | no bundle-level `operational_binding_confirmed`; constituent records remain unchanged |
+| Exact shared binding, readiness, mismatch absence and complete green authorized L1 set | bundle derives `operational_binding_confirmed`; never rewrites constituent validity/outcome |
+
+Static `CANNOT_CONFIRM` means only that direct registration telemetry is unavailable. It never means parser unsupported.
+
+## 8. Catalog surface
+
+### Delivered authoring specs — 13
+
+- TASK: `qualification-l0-startup-binding`, `qualification-l1-tool-contract`, `qualification-l1-nonexistent-tool`, `qualification-l1-channel-separation`, `qualification-l1-tool-error-recovery`;
+- EVALUATOR: `qualification-evaluator-l0-startup-binding`, `qualification-evaluator-d21`, `qualification-evaluator-l1-sentinel`, `qualification-evaluator-tool-error-recovery`;
+- RESULT_SCHEMA: `qualification-result-l0-startup-binding`, `qualification-result-d21`, `qualification-result-l1-sentinel`, `qualification-result-tool-error-recovery`.
+
+### Pending AP-5a authoring specs — 5
+
+- TASK: `qualification-l0-minimum-streaming`, `qualification-l0-clean-restart`;
+- EVALUATOR: `qualification-evaluator-l0-technical-lifecycle`;
+- RESULT_SCHEMA: `qualification-result-l0-technical-lifecycle`;
+- CATALOG_ENTRY set rule: `qualification-l1-parser-dependent-set`.
+
+AP-5a therefore closes on 18 exact specification files plus productive authorization and strict resolution of those entries in the live ledger. AP-5b and AP-5c add their own L2/L4 surfaces; AP-5d adds the one concrete ordered plan over all required live binding references. Specification files and temporary-ledger tests are not live catalog authorization.
+
+## 9. Package split
+
+| AP | Content |
+|---|---|
+| AP-5a1 | **CLOSED.** D21 positive/no-tool task, evaluator and result schema. |
+| AP-5a2a | **CLOSED.** Nonexistent-tool and conditional reasoning/content-separation tasks with shared sentinel evaluator/result schema. |
+| AP-5a2b | **CLOSED.** Deterministic tool-error-recovery task, evaluator and result schema. |
+| AP-5a3a | **CLOSED.** L0 startup observation/expectation/result contract and task/evaluator/result specs; no decision function. |
+| AP-5a3b | Author minimum-streaming and clean-restart TASKs with one shared technical-lifecycle observation/evaluator/result contract. No lifecycle execution. |
+| AP-5a3c | Author the versioned applicability-resolved parser-dependent L1 set rule over exact task identities. No bundle derivation. |
+| AP-5a4 | Productively authorize all 18 AP-5a specs in the live ledger and prove strict binding resolution. No runtime start. |
+| AP-5b | Author compact common L2 content and its evaluator/result contracts as live entries. |
+| AP-5c | Author warm/steady L4 content with explicit measurement-device identity and mismatch refusal as live entries. |
+| AP-5d | Authorize the exact ordered Visit-A plan over live bindings and prove missing/divergent/unauthorized refusal. |
+
+## 10. Fences
+
+- No new research automation, capability database or parser registry owned by Gepetto.
+- No repetition of the W2 inventory; later checks are explicit deltas or concrete cell preparation.
+- No Pilot-1 subject, image baseline or per-cell deviation decision before W8 column open.
+- No model/server start, plugin download/install or device mutation in AP-5.
+- No Visit B, unguided structured-output comparison, burst/KV/OOM/long-context curve or generalized completeness/status machinery.
+- No direct E³ device access; runtime lifecycle remains EC/S2-owned.
+- No new Measurement Logic outcome, invalid-reason or failure-class vocabulary. A discovered semantic conflict with frozen C5 blocks implementation and returns to the operator rather than being patched locally.
+
+## 11. Acceptance
+
+AP-5a is complete only when all 18 named AP-5a specifications exist, the lifecycle and applicability-resolved L1-set contracts are closed, every entry is productively authorized in the live ledger, and every exact binding resolves under its declared authority. No temporary-ledger proof or committed JSON file substitutes for live authorization.
+
+AP-5 as a whole is conceptually complete when the ten-task Visit-A order, L1 applicability/completeness rule, v2 parser evidence ownership, L2/L4 additions, failure attribution, exact live catalog bindings and AP split are represented without treating W2 as runtime evidence or requiring a new knowledge store.
