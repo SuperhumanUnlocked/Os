@@ -1,8 +1,8 @@
 # BL-052A-S3-A AP-5 — Visit-A Pilot Content Concept
 
-**Version:** v0.5 — AP-5a and AP-5b closed, AP-5c authored, 2026-08-03
+**Version:** v0.6 — AP-5a, AP-5b and AP-5c closed, 2026-08-03
 **Branch:** `feature/bl-052-campaign`
-**Status:** AP-5a and AP-5b CLOSED — 24 specifications productively authorized in the live ledger, integrity verified. AP-5c is AUTHORED: the warm/steady L4 task, its evaluator and its result schema are gate-green and awaiting live authorization. No runtime execution is authorized by this document.
+**Status:** AP-5a, AP-5b and AP-5c CLOSED — 27 specifications productively authorized in the live ledger, integrity verified. All ten Visit-A tasks now exist as live catalog entries. AP-5d, the one concrete ordered plan over those bindings, is next. No runtime execution is authorized by this document.
 **Parent:** `workspace/BL-052A-S3a_Concept_Qualification_Runner.md` v1.3.
 **Normative frame:** Framework v1.6 · Integration Requirements v1.2 · `assessment-contract@v2` (`MEASUREMENT_LOGIC_V2.md`) over frozen `assessment-contract@v1` · `QualificationPlanV1`.
 **Preparation baseline:** `BL-052_W2_Runtime_Capability_Report.md` and `BL-052_W2_Runtime_Capability_Matrix_Spark.md`.
@@ -17,7 +17,7 @@ AP-5a is closed. Its surface is seven TASK specs, five EVALUATOR specs, five RES
 
 AP-5b is closed. It adds the compact common L2 pack: one guided structured-output task and one German grounded-evidence task, each with its own evaluator and result schema — six further live entries on two independent evaluator-rooted chains.
 
-AP-5c is authored and awaits live authorization. It adds the warm/steady L4 instrument: one deterministic warm-prefill task, its evaluator and its result schema, with the measurement device bound through the existing descriptor and observation chain and a mismatch refused before any performance figure is attributed. AP-5 does not execute a model, choose the Pilot-1 subject or baseline image, build a capability database, automate research, or implement the runner. The concrete subject/image/parser binding remains a W8 column-open decision.
+AP-5c is closed. It adds the warm/steady L4 instrument: one deterministic warm-prefill task, its evaluator and its result schema, with the measurement device bound through the existing descriptor and observation chain and any disagreement — identity, digest or platform axis — refused by that chain's own gate before a performance figure is attributed. AP-5 does not execute a model, choose the Pilot-1 subject or baseline image, build a capability database, automate research, or implement the runner. The concrete subject/image/parser binding remains a W8 column-open decision.
 
 ## 2. Knowledge and truth boundaries
 
@@ -57,7 +57,7 @@ Every task uses `sampling_regime=canonical`. Each task binds one authorized eval
 | 6 | `qualification-l1-tool-error-recovery@v1` | L1 / Evaluation | `tool-use` | **Delivered** — injected retryable error, exactly one identical retry, successful final answer |
 | 7 | `qualification-l2-structured-output-guided@v1` | L2 / Evaluation | `structured-output` | **Delivered** — guided output against an exact closed schema |
 | 8 | `qualification-l2-grounded-evidence-de@v1` | L2 / Evaluation | `evidence` | **Delivered** — German instruction, supplied evidence only, cited support and unsupported-claim refusal |
-| 9 | `qualification-l4-warm-prefill@v1` | L4 / Evaluation | `efficiency` | **Authored AP-5c** — deterministic warm prefill; warm-up excluded and retained, device identity bound, trial count plan-owned; live authorization pending |
+| 9 | `qualification-l4-warm-prefill@v1` | L4 / Evaluation | `efficiency` | **Delivered** — deterministic warm prefill; warm-up excluded and retained, device chain gated, trial count plan-owned |
 | 10 | `qualification-l0-clean-restart@v1` | L0 / Boot | `technical-admission` | **Delivered** — clean stop, same-binding restart, readiness/identity, minimum streaming, final clean stop |
 
 The essential parser-dependent L1 set is tasks 3–6. Task 5 is applicability-gated: when the manifest does not declare a reasoning channel it is not bound and no result is recorded; when the condition holds it is mandatory. Set completeness is evaluated over the applicability-resolved authorized membership, never by treating an out-of-scope task as SKIP.
@@ -107,7 +107,7 @@ Static `CANNOT_CONFIRM` means only that direct registration telemetry is unavail
 - RESULT_SCHEMA: `qualification-result-l0-startup-binding`, `qualification-result-l0-technical-lifecycle`, `qualification-result-d21`, `qualification-result-l1-sentinel`, `qualification-result-tool-error-recovery`;
 - CATALOG_ENTRY set rule: `qualification-l1-parser-dependent-set`.
 
-### AP-5c authoring specs — 3, authored, live authorization pending
+### AP-5c authoring specs — 3, CLOSED and live
 
 - TASK: `qualification-l4-warm-prefill`;
 - EVALUATOR: `qualification-evaluator-l4-warm-prefill`;
@@ -133,7 +133,7 @@ The two L2 families share no entry and no root: neither depends on the other, so
 | AP-5a3c | **CLOSED.** The versioned applicability-resolved parser-dependent L1 set rule over exact task identities. |
 | AP-5a4 | **CLOSED.** All 18 AP-5a specs productively authorized in the live ledger, strict binding resolution proven. |
 | AP-5b | **CLOSED.** Compact common L2 content: guided structured output and German grounded evidence, each with its own evaluator and result schema, live on two independent evaluator-rooted chains. |
-| AP-5c | **AUTHORED, live authorization pending.** Warm/steady L4 content with explicit measurement-device identity and mismatch refusal: one deterministic warm-prefill task, its evaluator and its result schema on a third evaluator-rooted chain. |
+| AP-5c | **CLOSED.** Warm/steady L4 content with explicit measurement-device identity and mismatch refusal: one deterministic warm-prefill task, its evaluator and its result schema, live on a third evaluator-rooted chain. |
 | AP-5d | Authorize the exact ordered Visit-A plan over live bindings and prove missing/divergent/unauthorized refusal. |
 
 ## 10. Fences
