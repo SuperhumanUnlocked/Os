@@ -13,10 +13,10 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The Visit-A qualification plan: its two version axes, and an ordered task list whose
-#   every entry names a task, an evaluator and a result schema by catalog binding and
-#   places itself on exactly one layer, partition, capability pack and sampling regime.
-# Version: "0.1.0"
+#   The Visit-A qualification plan: its two version axes, the applicability rule it binds, and
+#   an ordered task list whose every entry names a task, an evaluator and a result schema by
+#   catalog binding and places itself on exactly one layer, partition, pack and sampling regime.
+# Version: "0.2.0"
 # DocID: "e3-llmac-qualification-plan-v1-001"
 # Visibility: "Visible"
 # Calls: ["E3.Llmac.Identity"]
@@ -29,6 +29,20 @@ the ledger's three refusals and a schema answering them would be a second answer
 
 The plan carries no identity: once authored it is a catalog entry, whose body and frozen
 digests already say which plan this is, so a plan id here would be free to disagree with them.
+
+`tasks` is the ordered authorized task universe, and `applicability_rule_binding_ref` binds the
+one authorized rule that says which of them a concrete subject actually owes. The plan binds
+that rule and restates nothing from it: no member identity, no condition, no mode, no resolved
+outcome. A copy here could disagree with the rule it copied, and the rule is what a run was
+judged against.
+
+Resolution is the consumer's, not this module's. AP-6a resolves the bound rule before any run
+exists and derives the effective order as a stable subsequence of the plan order -- keeping what
+the rule requires, omitting what it resolves out, refusing what it cannot resolve. An omission
+is an absence: no run, no result, and never a SKIP standing in for one.
+
+`plan_schema_version` stays 1. No plan has been authored and no consumer reads one, so this is a
+correction to a shape nothing has used yet rather than a migration of a shape in service.
 """
 
 from __future__ import annotations
@@ -64,8 +78,13 @@ PLAN_FIELDS = (
     "qualification_plan_version",
     "assessment_contract_version",
     "visit",
+    "applicability_rule_binding_ref",
     "tasks",
 )
+
+# Plan-level because applicability is a property of the set, not of a task read alone: a task
+# cannot say whether it applies without the rule, and the rule is one entry for the whole plan.
+PLAN_BINDING_FIELDS = ("applicability_rule_binding_ref",)
 
 TASK_BINDING_FIELDS = (
     "task_binding_ref",
@@ -81,15 +100,26 @@ TASK_FIELDS = TASK_BINDING_FIELDS + (
 )
 
 # Named for a pointed error; the exact field set would reject them anyway. Each is either a
-# name this plan deliberately does not carry, or state another owner derives.
+# name this plan deliberately does not carry, or state another owner derives. The applicability
+# names are here because the bound rule owns every one of them, and the effective ones because
+# they are the consumer's derivation over a resolution this plan has not performed.
 FORBIDDEN_PLAN_FIELDS = (
+    "applicability",
+    "applicability_conditions",
+    "applicability_modes",
+    "applicability_resolution",
+    "applicability_rule",
     "body_digest",
     "campaign_id",
     "campaign_ids",
     "catalog_version",
     "completeness",
     "completeness_rule",
+    "conditional_tasks",
+    "effective_tasks",
     "frozen_digest",
+    "mandatory_tasks",
+    "members",
     "plan_id",
     "qualification_evidence_complete",
     "qualification_id",
@@ -98,16 +128,28 @@ FORBIDDEN_PLAN_FIELDS = (
     "record_digest",
     "required_campaign_set",
     "required_campaigns",
+    "resolved_tasks",
+    "skipped_tasks",
     "survivor_tasks",
     "visit_b",
     "visit_b_tasks",
 )
 
 FORBIDDEN_TASK_FIELDS = (
+    # A task cannot carry its own applicability: the bound rule states it once for the set, and
+    # a per-task copy could disagree with the rule the run was judged against. `skip` and
+    # `skipped` are named outright because an omitted conditional is an absence, not a verdict.
+    "applicability",
+    "applicability_mode",
     # One undifferentiated binding is what the handoff carries; a plan needs three, so a task
     # that names one has not said which of the three it means.
     "catalog_binding_ref",
+    "condition",
+    "conditional",
+    "mandatory",
     "qualification_layer",
+    "skip",
+    "skipped",
     "task_id",
     "visit",
 )
@@ -222,8 +264,8 @@ def validate_plan(value: object, label: str = "qualification plan") -> dict:
     block = _require_mapping(value, label)
     _reject_forbidden(
         block, FORBIDDEN_PLAN_FIELDS, label,
-        "the plan states what must be measured; identity, campaign coverage and derived "
-        "qualification state each belong to another owner",
+        "the plan states what must be measured; identity, campaign coverage, applicability "
+        "semantics and derived qualification state each belong to another owner",
     )
     _require_exact_fields(block, PLAN_FIELDS, label)
     version = block["plan_schema_version"]
@@ -236,6 +278,9 @@ def validate_plan(value: object, label: str = "qualification plan") -> dict:
     validate_version(block["qualification_plan_version"], f"{label}.qualification_plan_version")
     validate_version(block["assessment_contract_version"], f"{label}.assessment_contract_version")
     _require_choice(block["visit"], PLAN_VISITS, f"{label}.visit")
+    validate_binding_ref(
+        block["applicability_rule_binding_ref"], f"{label}.applicability_rule_binding_ref"
+    )
     validate_tasks(block["tasks"], f"{label}.tasks")
     canonical(block, label)
     return block

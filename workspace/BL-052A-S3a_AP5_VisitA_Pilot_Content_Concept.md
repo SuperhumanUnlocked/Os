@@ -2,7 +2,7 @@
 
 **Version:** v0.6 — AP-5a, AP-5b and AP-5c closed, 2026-08-03
 **Branch:** `feature/bl-052-campaign`
-**Status:** AP-5a, AP-5b and AP-5c CLOSED — 27 specifications productively authorized in the live ledger, integrity verified. All ten Visit-A tasks now exist as live catalog entries. AP-5d, the one concrete ordered plan over those bindings, is next. No runtime execution is authorized by this document.
+**Status:** AP-5a, AP-5b and AP-5c CLOSED — 27 specifications productively authorized in the live ledger, integrity verified. All ten Visit-A tasks now exist as live catalog entries. AP-5d is split: **AP-5d0** corrects `QualificationPlanV1` before its first use so a plan can bind the authorized conditional L1 set rule instead of copying it, and **AP-5d1** authors and authorizes the one concrete ordered plan over the live bindings. No runtime execution is authorized by this document.
 **Parent:** `workspace/BL-052A-S3a_Concept_Qualification_Runner.md` v1.3.
 **Normative frame:** Framework v1.6 · Integration Requirements v1.2 · `assessment-contract@v2` (`MEASUREMENT_LOGIC_V2.md`) over frozen `assessment-contract@v1` · `QualificationPlanV1`.
 **Preparation baseline:** `BL-052_W2_Runtime_Capability_Report.md` and `BL-052_W2_Runtime_Capability_Matrix_Spark.md`.
@@ -60,7 +60,7 @@ Every task uses `sampling_regime=canonical`. Each task binds one authorized eval
 | 9 | `qualification-l4-warm-prefill@v1` | L4 / Evaluation | `efficiency` | **Delivered** — deterministic warm prefill; warm-up excluded and retained, device chain gated, trial count plan-owned |
 | 10 | `qualification-l0-clean-restart@v1` | L0 / Boot | `technical-admission` | **Delivered** — clean stop, same-binding restart, readiness/identity, minimum streaming, final clean stop |
 
-The essential parser-dependent L1 set is tasks 3–6. Task 5 is applicability-gated: when the manifest does not declare a reasoning channel it is not bound and no result is recorded; when the condition holds it is mandatory. Set completeness is evaluated over the applicability-resolved authorized membership, never by treating an out-of-scope task as SKIP.
+The essential parser-dependent L1 set is tasks 3–6. Task 5 is applicability-gated: it always remains in the plan's ordered authorized task universe, but when the manifest does not declare a reasoning channel AP-6a omits it from the applicability-resolved effective task sequence and no result is recorded; when the condition holds it is mandatory. Set completeness is evaluated over the applicability-resolved authorized membership, never by treating an out-of-scope task as SKIP.
 
 The exact Pilot-1 trial counts remain plan/run-spec data and are not intrinsic task identity. D21's positive/negative pair is one task set. Tool-error recovery owns its exact deterministic interaction. Wider repetition is not silently embedded in the catalog body.
 
@@ -77,7 +77,7 @@ The versioned set rule authored in AP-5a3c names the authorized membership by ex
 - `qualification-l1-channel-separation@v1` — mandatory only when `DECLARED_REASONING_CHANNEL` is fulfilled;
 - `qualification-l1-tool-error-recovery@v1` — mandatory.
 
-An absent mandatory binding, unauthorized substitute, missing required result or any non-PASS member refuses bundle derivation. An out-of-scope channel-separation task is omitted from the plan and produces no result; it is not represented as SKIP. Constituent run validity and outcome remain immutable regardless of whether the bundle later derives the path.
+An absent mandatory binding, unauthorized substitute, missing required result or any non-PASS member refuses bundle derivation. An out-of-scope channel-separation task remains in the plan's ordered authorized task universe but is omitted by AP-6a from the applicability-resolved effective task sequence; it creates no run and no result and is not represented as SKIP. Constituent run validity and outcome remain immutable regardless of whether the bundle later derives the path.
 
 ## 6. Backend evidence ruling
 
@@ -119,7 +119,7 @@ Static `CANNOT_CONFIRM` means only that direct registration telemetry is unavail
 - EVALUATOR: `qualification-evaluator-l2-structured-output`, `qualification-evaluator-l2-grounded-evidence-de`;
 - RESULT_SCHEMA: `qualification-result-l2-structured-output`, `qualification-result-l2-grounded-evidence-de`.
 
-The two L2 families share no entry and no root: neither depends on the other, so each is authorized through its own evaluator. AP-5c adds the L4 surface; AP-5d adds the one concrete ordered plan over all required live binding references. Specification files and scratch-ledger tests are not live catalog authorization.
+The two L2 families share no entry and no root: neither depends on the other, so each is authorized through its own evaluator. AP-5c adds the L4 surface; AP-5d1 adds the one concrete ordered plan over all required live binding references. Specification files and scratch-ledger tests are not live catalog authorization.
 
 ## 9. Package split
 
@@ -134,7 +134,8 @@ The two L2 families share no entry and no root: neither depends on the other, so
 | AP-5a4 | **CLOSED.** All 18 AP-5a specs productively authorized in the live ledger, strict binding resolution proven. |
 | AP-5b | **CLOSED.** Compact common L2 content: guided structured output and German grounded evidence, each with its own evaluator and result schema, live on two independent evaluator-rooted chains. |
 | AP-5c | **CLOSED.** Warm/steady L4 content with explicit measurement-device identity and mismatch refusal: one deterministic warm-prefill task, its evaluator and its result schema, live on a third evaluator-rooted chain. |
-| AP-5d | Authorize the exact ordered Visit-A plan over live bindings and prove missing/divergent/unauthorized refusal. |
+| AP-5d0 | **DELIVERED — contract only; no catalog entry, no live write.** Pre-use correction of `QualificationPlanV1`: one required plan-level `applicability_rule_binding_ref` binding the authorized `qualification-l1-parser-dependent-set@v1`. `tasks` stays the ordered authorized universe; the plan restates no member, condition, mode or resolution. |
+| AP-5d1 | Author and authorize the exact ordered Visit-A plan over the live bindings, and prove missing/divergent/unauthorized refusal against the live catalog. |
 
 ## 10. Fences
 

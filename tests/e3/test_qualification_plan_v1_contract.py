@@ -65,12 +65,16 @@ def task(**overrides):
     return block
 
 
+RULE_REF = f"catalog:qualification-l1-parser-dependent-set/v1/{DIGEST_B}"
+
+
 def plan(**overrides):
     body = {
         "plan_schema_version": qp.PLAN_SCHEMA_VERSION,
         "qualification_plan_version": "visit-a-pilot@v1",
         "assessment_contract_version": "assessment-contract@v1",
         "visit": qp.VISIT_A,
+        "applicability_rule_binding_ref": RULE_REF,
         "tasks": [task()],
     }
     body.update(overrides)
@@ -128,6 +132,7 @@ class TestTheFieldSetsAreExact:
             "qualification_plan_version",
             "assessment_contract_version",
             "visit",
+            "applicability_rule_binding_ref",
             "tasks",
         )
 
@@ -333,6 +338,145 @@ class TestTheBindingGrammar:
         """Existence, authority and divergence stay the ledger's three refusals."""
         for name in ("resolve_binding", "read_body", "find_entry", "author_entry"):
             assert not hasattr(qp, name), name
+
+
+class TestTheApplicabilityRuleBinding:
+    """The plan binds the authorized set rule and restates nothing from it. Everything the rule
+    owns -- who is a member, under what condition, in what mode, resolved which way -- stays
+    there, because a copy could disagree with the rule a run was judged against."""
+
+    # Tokens the set rule owns. None may appear in the contract that binds it.
+    RULE_TOKENS = (
+        "DECLARED_REASONING_CHANNEL",
+        "L1_PARSER_DEPENDENT_SET",
+        "OUT_OF_SCOPE",
+        "BLOCKS_COMPLETENESS",
+        "qualification-l1-channel-separation",
+        "qualification-l1-nonexistent-tool",
+        "qualification-l1-tool-contract",
+        "qualification-l1-tool-error-recovery",
+    )
+
+    def test_the_field_is_declared_plan_level(self):
+        assert qp.PLAN_BINDING_FIELDS == ("applicability_rule_binding_ref",)
+        assert set(qp.PLAN_BINDING_FIELDS) <= set(qp.PLAN_FIELDS)
+        assert not set(qp.PLAN_BINDING_FIELDS) & set(qp.TASK_FIELDS)
+
+    def test_the_field_is_required(self):
+        body = plan()
+        del body["applicability_rule_binding_ref"]
+        with pytest.raises(
+            qp.QualificationPlanError, match="is missing applicability_rule_binding_ref"
+        ):
+            qp.validate_plan(body)
+
+    def test_a_well_formed_reference_is_accepted(self):
+        assert qp.validate_plan(plan())["applicability_rule_binding_ref"] == RULE_REF
+
+    def test_a_reference_produced_by_the_ledger_is_accepted(self):
+        produced = catalog.binding_ref("qualification-l1-parser-dependent-set", "v1", DIGEST_C)
+        assert qp.validate_plan(plan(applicability_rule_binding_ref=produced)) is not None
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "qualification-l1-parser-dependent-set@v1",
+            "catalog:qualification-l1-parser-dependent-set/v1/abc123",
+            "catalog:qualification-l1-parser-dependent-set/v1/" + "A" * 64,
+            "catalog:qualification-l1-parser-dependent-set/v1/" + "b" * 63,
+            "catalog:/v1/" + DIGEST_B,
+            "specification:rule/v1/" + DIGEST_B,
+            "catalog:../etc/v1/" + DIGEST_B,
+            "catalog:rule/v1/" + DIGEST_B + "; rm -rf /",
+            DIGEST_B,
+            "",
+            None,
+            1,
+            [f"catalog:rule/v1/{DIGEST_B}"],
+            {"ref": f"catalog:rule/v1/{DIGEST_B}"},
+        ],
+    )
+    def test_a_malformed_reference_refuses(self, value):
+        with pytest.raises(qp.QualificationPlanError, match="applicability_rule_binding_ref"):
+            qp.validate_plan(plan(applicability_rule_binding_ref=value))
+
+    def test_exactly_one_rule_is_bound(self):
+        """A list of refs would leave the consumer choosing which rule a run was judged against."""
+        with pytest.raises(qp.QualificationPlanError, match="applicability_rule_binding_ref"):
+            qp.validate_plan(plan(applicability_rule_binding_ref=[RULE_REF, RULE_REF]))
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "applicability",
+            "applicability_conditions",
+            "applicability_modes",
+            "applicability_resolution",
+            "applicability_rule",
+            "conditional_tasks",
+            "effective_tasks",
+            "mandatory_tasks",
+            "members",
+            "resolved_tasks",
+            "skipped_tasks",
+        ],
+    )
+    def test_restating_the_rule_at_plan_level_refuses_by_name(self, name):
+        assert name in qp.FORBIDDEN_PLAN_FIELDS
+        with pytest.raises(qp.QualificationPlanError, match=f"must not carry {name}"):
+            qp.validate_plan(plan(**{name: "x"}))
+
+    @pytest.mark.parametrize(
+        "name",
+        ["applicability", "applicability_mode", "condition", "conditional", "mandatory"],
+    )
+    def test_a_task_carrying_its_own_applicability_refuses_by_name(self, name):
+        assert name in qp.FORBIDDEN_TASK_FIELDS
+        with pytest.raises(qp.QualificationPlanError, match=f"must not carry {name}"):
+            qp.validate_plan(plan(tasks=[task(**{name: "x"})]))
+
+    @pytest.mark.parametrize("name", ["skip", "skipped"])
+    def test_a_task_cannot_represent_itself_as_skipped(self, name):
+        """An omitted conditional is an absence. A SKIP would be a result standing in for one."""
+        assert name in qp.FORBIDDEN_TASK_FIELDS
+        with pytest.raises(qp.QualificationPlanError, match=f"must not carry {name}"):
+            qp.validate_plan(plan(tasks=[task(**{name: True})]))
+
+    def test_the_binding_field_is_not_a_task_field(self):
+        with pytest.raises(qp.QualificationPlanError, match="unknown field"):
+            qp.validate_plan(plan(tasks=[task(applicability_rule_binding_ref=RULE_REF)]))
+
+    @pytest.mark.parametrize("token", RULE_TOKENS)
+    def test_the_contract_copies_no_condition_mode_or_member(self, token):
+        assert token not in CONTRACT_PATH.read_text(encoding="utf-8")
+
+    def test_the_contract_still_resolves_nothing(self):
+        reached = imported_modules(CONTRACT_PATH)
+        assert not {name for name in reached if name.startswith("Gepetto.E3.llmac.ledger")}
+        for name in ("resolve_binding", "read_body", "find_entry", "resolve_applicability"):
+            assert not hasattr(qp, name), name
+
+    def test_the_bound_ref_is_in_the_canonical_bytes(self):
+        moved = plan(
+            applicability_rule_binding_ref=(
+                f"catalog:qualification-l1-parser-dependent-set/v1/{DIGEST_C}"
+            )
+        )
+        qp.validate_plan(moved)
+        assert canonical_bytes(moved) != canonical_bytes(plan())
+        assert DIGEST_C.encode() in canonical_bytes(moved)
+
+    def test_the_task_universe_and_its_order_are_untouched_by_the_binding(self):
+        first = task(layer="L4")
+        second = task(layer="L0")
+        third = task(layer="L2")
+        validated = qp.validate_plan(plan(tasks=[first, second, third]))
+        assert validated["tasks"] == [first, second, third]
+        assert [entry["layer"] for entry in validated["tasks"]] == ["L4", "L0", "L2"]
+
+    def test_two_plans_differing_only_in_the_bound_rule_are_two_plans(self):
+        other = f"catalog:qualification-l1-parser-dependent-set/v2/{DIGEST_B}"
+        assert canonical_bytes(plan(applicability_rule_binding_ref=other)) != canonical_bytes(plan())
 
 
 class TestTheVersionAxes:
