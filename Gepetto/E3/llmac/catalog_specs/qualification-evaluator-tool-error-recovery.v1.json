@@ -1,0 +1,54 @@
+{
+  "catalog_entry_id": "qualification-evaluator-tool-error-recovery",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "EVALUATOR",
+    "evaluator_kind": "L1_TOOL_ERROR_RECOVERY",
+    "determinism": "DETERMINISTIC",
+    "runtime_neutral": true,
+    "judge_required": false,
+    "consumes": {
+      "observation_schema": "interaction_observation",
+      "observation_schema_versions": [
+        1
+      ],
+      "task_kinds": [
+        "L1_TOOL_ERROR_RECOVERY"
+      ],
+      "expectation_owner": "TASK",
+      "expectation_fields": [
+        "task_kind",
+        "expected_step_roles",
+        "expected_call_counts",
+        "expected_tool_name",
+        "expected_tool_arguments",
+        "injected_tool_payloads",
+        "expected_content",
+        "expected_call_finish_reason",
+        "expected_finish_reason",
+        "accepted_answer_channels"
+      ]
+    },
+    "emits": {
+      "outcome": [
+        "FAIL",
+        "PASS"
+      ],
+      "failure_class": [
+        "CHAIN_CONTROL",
+        "PARSER",
+        "SCHEMA",
+        "TOOL_ARGUMENT",
+        "TOOL_SELECTION"
+      ]
+    },
+    "never_emits": {
+      "failure_class": [
+        "TIMEOUT",
+        "TOOL_EXECUTION"
+      ],
+      "reason": "The retryable timeout is task-owned data the harness injects, not something the candidate did. Scoring it as a tool or timeout failure would charge the candidate for the fixture."
+    }
+  }
+}

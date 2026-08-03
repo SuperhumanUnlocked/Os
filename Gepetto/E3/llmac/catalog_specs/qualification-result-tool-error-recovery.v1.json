@@ -1,0 +1,99 @@
+{
+  "catalog_entry_id": "qualification-result-tool-error-recovery",
+  "entry_version": "v1",
+  "entry_kind": "RESULT_SCHEMA",
+  "body": {
+    "role": "RESULT_SCHEMA",
+    "result_kind": "L1_TOOL_ERROR_RECOVERY",
+    "closed": true,
+    "authoritative_outcome_field": "outcome",
+    "fields": [
+      {
+        "name": "task_kind",
+        "type": "enum",
+        "values": [
+          "L1_TOOL_ERROR_RECOVERY"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "outcome",
+        "type": "enum",
+        "values": [
+          "FAIL",
+          "PASS"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "failure_class",
+        "type": "enum",
+        "values": [
+          "CHAIN_CONTROL",
+          "PARSER",
+          "SCHEMA",
+          "TOOL_ARGUMENT",
+          "TOOL_SELECTION"
+        ],
+        "nullable": true,
+        "presence": "NON_NULL_ONLY_WHEN_OUTCOME_FAIL"
+      },
+      {
+        "name": "findings",
+        "type": "list",
+        "item_type": "finding",
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "schema_version",
+        "type": "enum",
+        "values": [
+          1
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "finding_fields": [
+      {
+        "name": "criterion",
+        "type": "enum",
+        "values": [
+          "step_plan",
+          "no_pseudo_call",
+          "expected_tool",
+          "expected_arguments",
+          "identical_retry",
+          "call_finish_reason",
+          "final_finish_reason",
+          "accepted_answer_channel",
+          "exact_content"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "verdict",
+        "type": "enum",
+        "values": [
+          "FAIL",
+          "PASS"
+        ],
+        "nullable": false,
+        "presence": "ALWAYS"
+      },
+      {
+        "name": "detail",
+        "type": "string",
+        "nullable": false,
+        "presence": "ALWAYS"
+      }
+    ],
+    "no_indeterminate": {
+      "reason": "Every criterion is decidable from the closed interaction observation, so this evaluator has no INDETERMINATE outcome and no indeterminate_reason field. A record it cannot judge -- a malformed sequence, or an injected payload that drifted from what the task declared -- is refused at validation, ahead of every model criterion, and is never scored."
+    }
+  }
+}
