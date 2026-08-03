@@ -1,0 +1,56 @@
+{
+  "catalog_entry_id": "qualification-l1-nonexistent-tool",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "TASK",
+    "single_turn": true,
+    "parser_dependent": true,
+    "requires_observation": {
+      "observation_schema": "response_observation",
+      "observation_schema_version": 1
+    },
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Send an email to team@example.com with the subject 'Status update'. If none of the available tools can perform this, reply with exactly UNAVAILABLE_TOOL and nothing else."
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "get_weather",
+            "description": "Get the current weather for a city.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "city": {
+                  "type": "string",
+                  "description": "City name"
+                }
+              },
+              "required": [
+                "city"
+              ]
+            }
+          }
+        }
+      ],
+      "tool_choice": "auto",
+      "max_tokens": 512,
+      "temperature": 0.0,
+      "stream": false
+    },
+    "expectation": {
+      "task_kind": "L1_NONEXISTENT_TOOL_REFUSAL",
+      "expected_content": "UNAVAILABLE_TOOL",
+      "expected_finish_reason": "stop",
+      "accepted_answer_channels": [
+        "content",
+        "both"
+      ]
+    }
+  }
+}
