@@ -1,0 +1,44 @@
+{
+  "catalog_entry_id": "qualification-l0-minimum-streaming",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "TASK",
+    "task_kind": "L0_MINIMUM_STREAMING",
+    "startup_scoped": true,
+    "parser_dependent": false,
+    "requires_observation": {
+      "observation_schema": "l0_technical_lifecycle_observation",
+      "observation_schema_version": 1
+    },
+    "expectation_owner": "TASK",
+    "request": {
+      "messages": [
+        {
+          "role": "user",
+          "content": "Reply with exactly this sentence and nothing else: the stream is working."
+        }
+      ],
+      "max_tokens": 64,
+      "temperature": 0.0,
+      "stream": true
+    },
+    "expectation": {
+      "task_kind": "L0_MINIMUM_STREAMING",
+      "expected_stream": true,
+      "expected_tool_offered": false,
+      "expected_min_content_deltas": 1,
+      "expected_terminal_event": true,
+      "expected_non_empty_content": true,
+      "expected_finish_reason": "stop",
+      "accepted_answer_channels": [
+        "content",
+        "both"
+      ]
+    },
+    "reusable": {
+      "declares": "the streaming protocol every subject must satisfy",
+      "does_not_declare": "any concrete model, image digest, startup-profile hash, parser or launch reference. This task fixes a protocol, not a subject, so it stays reusable across every candidate."
+    }
+  }
+}

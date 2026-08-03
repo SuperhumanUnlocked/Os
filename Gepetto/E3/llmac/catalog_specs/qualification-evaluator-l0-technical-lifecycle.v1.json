@@ -1,0 +1,161 @@
+{
+  "catalog_entry_id": "qualification-evaluator-l0-technical-lifecycle",
+  "entry_version": "v1",
+  "entry_kind": "CATALOG_ENTRY",
+  "body": {
+    "role": "EVALUATOR",
+    "evaluator_kind": "L0_TECHNICAL_LIFECYCLE",
+    "determinism": "DETERMINISTIC",
+    "runtime_neutral": true,
+    "judge_required": false,
+    "consumes": {
+      "observation_schema": "l0_technical_lifecycle_observation",
+      "observation_schema_versions": [
+        1
+      ],
+      "task_kinds": [
+        "L0_CLEAN_RESTART",
+        "L0_MINIMUM_STREAMING"
+      ],
+      "expectation_owner": "TASK",
+      "expectation_fields": [
+        "task_kind",
+        "expected_stream",
+        "expected_tool_offered",
+        "expected_min_content_deltas",
+        "expected_terminal_event",
+        "expected_non_empty_content",
+        "expected_finish_reason",
+        "accepted_answer_channels"
+      ],
+      "observation_fields_by_task": {
+        "L0_MINIMUM_STREAMING": [
+          "task_kind",
+          "streaming"
+        ],
+        "L0_CLEAN_RESTART": [
+          "task_kind",
+          "initial_stop",
+          "restart_startup_observation",
+          "restart_streaming",
+          "final_stop"
+        ]
+      },
+      "nested_contracts": {
+        "response": "response_observation_v1",
+        "restart_startup_observation": "l0_startup_binding_v1"
+      },
+      "manifest_expectation": {
+        "owner": "RUN_MANIFEST",
+        "applies_to_task_kinds": [
+          "L0_CLEAN_RESTART"
+        ],
+        "contract": "l0_startup_binding_v1",
+        "expectation_fields": [
+          "assessment_contract_version",
+          "run_kind",
+          "expected_model_id",
+          "expected_backend",
+          "expected_parser",
+          "expected_parser_mode",
+          "expected_plugin_artifact_digest",
+          "expected_plugin_load_path",
+          "image_digest",
+          "startup_profile_hash",
+          "rendered_launch_ref"
+        ]
+      }
+    },
+    "emits": {
+      "result_fields": [
+        "task_kind",
+        "outcome",
+        "failure_class",
+        "secondary_failure_classes",
+        "findings"
+      ],
+      "outcome": [
+        "FAIL",
+        "PASS"
+      ],
+      "failure_class": [
+        "API_PROTOCOL",
+        "RUNTIME_START",
+        "STREAMING",
+        "TIMEOUT"
+      ],
+      "criteria_by_task": {
+        "L0_MINIMUM_STREAMING": [
+          "stream_accepted",
+          "chunks_received",
+          "content_deltas",
+          "terminal_event",
+          "visible_content",
+          "finish_reason",
+          "no_tool_call"
+        ],
+        "L0_CLEAN_RESTART": [
+          "initial_stop",
+          "restart_startup",
+          "stream_accepted",
+          "chunks_received",
+          "content_deltas",
+          "terminal_event",
+          "visible_content",
+          "finish_reason",
+          "no_tool_call",
+          "final_stop"
+        ]
+      }
+    },
+    "never_emits": {
+      "fields": [
+        "run_validity",
+        "invalid_reason",
+        "invalid_reasons",
+        "parser_evidence_path",
+        "operational_binding_confirmed",
+        "qualification_evidence_complete",
+        "qualification_status",
+        "candidate_attribution"
+      ],
+      "reason": "This is a task outcome about what the candidate did. Whether the run counts as evidence is decided by the L0 startup evaluation, and no qualification claim is made anywhere here."
+    },
+    "outside_this_outcome": {
+      "defect_classes": [
+        "HARNESS_DEFECT",
+        "BINDING_DEFECT",
+        "IDENTITY_DEFECT",
+        "MALFORMED_EVIDENCE"
+      ],
+      "reason": "A harness, binding or identity defect, and a record that contradicts itself, are refusals or run invalidity. They never become a task failure class, because charging the candidate for them would attribute our defect to it."
+    },
+    "findings_order": {
+      "ordered_first_failure": true,
+      "sequence_source": "emits.criteria_by_task",
+      "reason": "Evaluation walks the criteria for the task in the declared order and stops at the first failing one. A result therefore records an ordered prefix of that sequence: a PASS walks all of them and every verdict passes, a FAIL ends on the one that failed and every earlier verdict passed. Nothing follows the failure that decided the outcome."
+    },
+    "restart_startup_dependency": {
+      "applies_to_task_kinds": [
+        "L0_CLEAN_RESTART"
+      ],
+      "producer_owner": "AP-6a",
+      "input": {
+        "observation": "restart_startup_observation",
+        "expectation_owner": "RUN_MANIFEST",
+        "expectation_contract": "l0_startup_binding_v1"
+      },
+      "produced_contract": "l0_startup_binding_v1.validate_result",
+      "requirement": "RESTART_STARTUP_RESULT_VALID",
+      "consumer_owner": "AP-6b",
+      "consumer_rule": "AP-6b consumes this decision and must not duplicate or reimplement startup validity.",
+      "reason": "The nested restart startup observation is evaluated by AP-6a against the manifest-owned l0_startup_binding_v1 expectation, producing an L0 startup result. Lifecycle scoring may proceed only once that result validates and its run_validity is VALID: until the runtime is known to have come back correctly, nothing streamed through it means anything. Startup validity has exactly one owner, and it is not this evaluator."
+    },
+    "decision_function": {
+      "implemented": false,
+      "owner": "AP-6b",
+      "lifecycle_execution_owner": "AP-7",
+      "reason": "This entry declares what a technical-lifecycle evaluation consumes and produces. The decision that turns an observation plus a task expectation into a result is AP-6b's; actually stopping and starting a runtime is AP-7's. Neither exists yet, and no module in this slice scores anything."
+    }
+  }
+}
