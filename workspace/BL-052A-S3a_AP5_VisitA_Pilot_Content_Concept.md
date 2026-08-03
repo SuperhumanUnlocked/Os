@@ -1,10 +1,10 @@
 # BL-052A-S3-A AP-5 — Visit-A Pilot Content Concept
 
-**Version:** v0.2 — reconciled with delivered AP-5a authoring, 2026-08-03  
-**Branch:** `feature/bl-052-campaign`  
-**Status:** AP-5a AUTHORING IN PROGRESS. Startup binding and essential L1 specs are delivered and committed; technical lifecycle content, the parser-dependent L1 set rule and live catalog authorization remain open. No runtime execution is authorized by this document.  
-**Parent:** `workspace/BL-052A-S3a_Concept_Qualification_Runner.md` v1.3.  
-**Normative frame:** Framework v1.6 · Integration Requirements v1.2 · `assessment-contract@v2` (`MEASUREMENT_LOGIC_V2.md`) over frozen `assessment-contract@v1` · `QualificationPlanV1`.  
+**Version:** v0.4 — AP-5a and AP-5b closed, 2026-08-03
+**Branch:** `feature/bl-052-campaign`
+**Status:** AP-5a and AP-5b CLOSED — 24 specifications committed and productively authorized in the live ledger, integrity verified. AP-5c (warm/steady L4) is next. No runtime execution is authorized by this document.
+**Parent:** `workspace/BL-052A-S3a_Concept_Qualification_Runner.md` v1.3.
+**Normative frame:** Framework v1.6 · Integration Requirements v1.2 · `assessment-contract@v2` (`MEASUREMENT_LOGIC_V2.md`) over frozen `assessment-contract@v1` · `QualificationPlanV1`.
 **Preparation baseline:** `BL-052_W2_Runtime_Capability_Report.md` and `BL-052_W2_Runtime_Capability_Matrix_Spark.md`.
 
 ---
@@ -13,9 +13,9 @@
 
 AP-5 authors the smallest coherent Visit-A content set for one real vLLM qualification pilot. AP-5d later binds the live catalog entries into one concrete ordered `QualificationPlanV1`.
 
-Delivered authoring content currently consists of five TASK specs, four EVALUATOR specs and four RESULT_SCHEMA specs: L0 startup binding; the D21 positive/no-tool pair; nonexistent-tool refusal; conditional reasoning/content separation; and deterministic tool-error recovery. These are committed specification files with temporary-ledger proofs, not yet live catalog entries.
+AP-5a is closed. Its surface is seven TASK specs, five EVALUATOR specs, five RESULT_SCHEMA specs and one CATALOG_ENTRY set rule — eighteen live catalog entries, each frozen at its authorizing event.
 
-AP-5a still owes two L0 lifecycle TASKs sharing one lifecycle evaluator/result schema, one versioned parser-dependent L1 set rule, and productive authorization of the complete AP-5a surface in the live ledger. AP-5 does not execute a model, choose the Pilot-1 subject or baseline image, build a capability database, automate research, or implement the runner. The concrete subject/image/parser binding remains a W8 column-open decision.
+AP-5b is closed. It adds the compact common L2 pack: one guided structured-output task and one German grounded-evidence task, each with its own evaluator and result schema — six further live entries on two independent evaluator-rooted chains. AP-5 does not execute a model, choose the Pilot-1 subject or baseline image, build a capability database, automate research, or implement the runner. The concrete subject/image/parser binding remains a W8 column-open decision.
 
 ## 2. Knowledge and truth boundaries
 
@@ -48,15 +48,15 @@ Every task uses `sampling_regime=canonical`. Each task binds one authorized eval
 | # | Catalog task ID | Layer / partition | Capability pack | Status / binding duty |
 |---|---|---|---|---|
 | 1 | `qualification-l0-startup-binding@v1` | L0 / Boot | `technical-admission` | **Delivered** — readiness, identity, effective image/profile/launch and plugin binding, backend confirmation, run-level parser path |
-| 2 | `qualification-l0-minimum-streaming@v1` | L0 / Boot | `technical-admission` | **Pending AP-5a3b** — one minimum streaming completion on the initial session |
+| 2 | `qualification-l0-minimum-streaming@v1` | L0 / Boot | `technical-admission` | **Delivered** — one minimum streaming completion on the initial session |
 | 3 | `qualification-l1-tool-contract@v1` | L1 / Evaluation | `tool-use` | **Delivered** — D21 positive tool call plus no-tool case |
 | 4 | `qualification-l1-nonexistent-tool@v1` | L1 / Evaluation | `tool-use` | **Delivered** — nonexistent-tool refusal without invented execution |
 | 5 | `qualification-l1-channel-separation@v1` | L1 / Evaluation | `tool-use` | **Delivered** — reasoning/content separation when `DECLARED_REASONING_CHANNEL` applies |
 | 6 | `qualification-l1-tool-error-recovery@v1` | L1 / Evaluation | `tool-use` | **Delivered** — injected retryable error, exactly one identical retry, successful final answer |
-| 7 | `qualification-l2-structured-output-guided@v1` | L2 / Evaluation | `structured-output` | **Pending AP-5b** — guided output against an exact schema |
-| 8 | `qualification-l2-grounded-evidence-de@v1` | L2 / Evaluation | `evidence` | **Pending AP-5b** — German instruction, supplied evidence only, cited support and unsupported-claim refusal |
+| 7 | `qualification-l2-structured-output-guided@v1` | L2 / Evaluation | `structured-output` | **Delivered** — guided output against an exact closed schema |
+| 8 | `qualification-l2-grounded-evidence-de@v1` | L2 / Evaluation | `evidence` | **Delivered** — German instruction, supplied evidence only, cited support and unsupported-claim refusal |
 | 9 | `qualification-l4-warm-prefill@v1` | L4 / Evaluation | `efficiency` | **Pending AP-5c** — deterministic warm prefill; warm-up excluded, three measured trials |
-| 10 | `qualification-l0-clean-restart@v1` | L0 / Boot | `technical-admission` | **Pending AP-5a3b** — clean stop, same-binding restart, readiness/identity, minimum streaming, final clean stop |
+| 10 | `qualification-l0-clean-restart@v1` | L0 / Boot | `technical-admission` | **Delivered** — clean stop, same-binding restart, readiness/identity, minimum streaming, final clean stop |
 
 The essential parser-dependent L1 set is tasks 3–6. Task 5 is applicability-gated: when the manifest does not declare a reasoning channel it is not bound and no result is recorded; when the condition holds it is mandatory. Set completeness is evaluated over the applicability-resolved authorized membership, never by treating an out-of-scope task as SKIP.
 
@@ -68,7 +68,7 @@ The exact Pilot-1 trial counts remain plan/run-spec data and are not intrinsic t
 
 `operational_binding_confirmed` is never a startup result, task result or manifest field. It is derived only by the qualification evidence bundle after the applicability-resolved authorized parser-dependent L1 set is complete and every bound member passes. The bundle must also prove exact shared image/profile/launch/parser/plugin binding, readiness for every constituent run and no known manifest/profile/artifact/plugin/capture/identity mismatch.
 
-The versioned set rule pending in AP-5a3c names the authorized membership by exact task binding and applicability rule:
+The versioned set rule authored in AP-5a3c names the authorized membership by exact task binding and applicability rule:
 
 - `qualification-l1-tool-contract@v1` — mandatory;
 - `qualification-l1-nonexistent-tool@v1` — mandatory;
@@ -98,20 +98,20 @@ Static `CANNOT_CONFIRM` means only that direct registration telemetry is unavail
 
 ## 8. Catalog surface
 
-### Delivered authoring specs — 13
+### AP-5a authoring specs — 18, CLOSED and live
 
-- TASK: `qualification-l0-startup-binding`, `qualification-l1-tool-contract`, `qualification-l1-nonexistent-tool`, `qualification-l1-channel-separation`, `qualification-l1-tool-error-recovery`;
-- EVALUATOR: `qualification-evaluator-l0-startup-binding`, `qualification-evaluator-d21`, `qualification-evaluator-l1-sentinel`, `qualification-evaluator-tool-error-recovery`;
-- RESULT_SCHEMA: `qualification-result-l0-startup-binding`, `qualification-result-d21`, `qualification-result-l1-sentinel`, `qualification-result-tool-error-recovery`.
-
-### Pending AP-5a authoring specs — 5
-
-- TASK: `qualification-l0-minimum-streaming`, `qualification-l0-clean-restart`;
-- EVALUATOR: `qualification-evaluator-l0-technical-lifecycle`;
-- RESULT_SCHEMA: `qualification-result-l0-technical-lifecycle`;
+- TASK: `qualification-l0-startup-binding`, `qualification-l0-minimum-streaming`, `qualification-l0-clean-restart`, `qualification-l1-tool-contract`, `qualification-l1-nonexistent-tool`, `qualification-l1-channel-separation`, `qualification-l1-tool-error-recovery`;
+- EVALUATOR: `qualification-evaluator-l0-startup-binding`, `qualification-evaluator-l0-technical-lifecycle`, `qualification-evaluator-d21`, `qualification-evaluator-l1-sentinel`, `qualification-evaluator-tool-error-recovery`;
+- RESULT_SCHEMA: `qualification-result-l0-startup-binding`, `qualification-result-l0-technical-lifecycle`, `qualification-result-d21`, `qualification-result-l1-sentinel`, `qualification-result-tool-error-recovery`;
 - CATALOG_ENTRY set rule: `qualification-l1-parser-dependent-set`.
 
-AP-5a therefore closes on 18 exact specification files plus productive authorization and strict resolution of those entries in the live ledger. AP-5b and AP-5c add their own L2/L4 surfaces; AP-5d adds the one concrete ordered plan over all required live binding references. Specification files and temporary-ledger tests are not live catalog authorization.
+### AP-5b authoring specs — 6, CLOSED and live
+
+- TASK: `qualification-l2-structured-output-guided`, `qualification-l2-grounded-evidence-de`;
+- EVALUATOR: `qualification-evaluator-l2-structured-output`, `qualification-evaluator-l2-grounded-evidence-de`;
+- RESULT_SCHEMA: `qualification-result-l2-structured-output`, `qualification-result-l2-grounded-evidence-de`.
+
+The two L2 families share no entry and no root: neither depends on the other, so each is authorized through its own evaluator. AP-5c adds the L4 surface; AP-5d adds the one concrete ordered plan over all required live binding references. Specification files and scratch-ledger tests are not live catalog authorization.
 
 ## 9. Package split
 
@@ -121,10 +121,10 @@ AP-5a therefore closes on 18 exact specification files plus productive authoriza
 | AP-5a2a | **CLOSED.** Nonexistent-tool and conditional reasoning/content-separation tasks with shared sentinel evaluator/result schema. |
 | AP-5a2b | **CLOSED.** Deterministic tool-error-recovery task, evaluator and result schema. |
 | AP-5a3a | **CLOSED.** L0 startup observation/expectation/result contract and task/evaluator/result specs; no decision function. |
-| AP-5a3b | Author minimum-streaming and clean-restart TASKs with one shared technical-lifecycle observation/evaluator/result contract. No lifecycle execution. |
-| AP-5a3c | Author the versioned applicability-resolved parser-dependent L1 set rule over exact task identities. No bundle derivation. |
-| AP-5a4 | Productively authorize all 18 AP-5a specs in the live ledger and prove strict binding resolution. No runtime start. |
-| AP-5b | Author compact common L2 content and its evaluator/result contracts as live entries. |
+| AP-5a3b | **CLOSED.** Minimum-streaming and clean-restart TASKs with one shared technical-lifecycle observation/evaluator/result contract. |
+| AP-5a3c | **CLOSED.** The versioned applicability-resolved parser-dependent L1 set rule over exact task identities. |
+| AP-5a4 | **CLOSED.** All 18 AP-5a specs productively authorized in the live ledger, strict binding resolution proven. |
+| AP-5b | **CLOSED.** Compact common L2 content: guided structured output and German grounded evidence, each with its own evaluator and result schema, live on two independent evaluator-rooted chains. |
 | AP-5c | Author warm/steady L4 content with explicit measurement-device identity and mismatch refusal as live entries. |
 | AP-5d | Authorize the exact ordered Visit-A plan over live bindings and prove missing/divergent/unauthorized refusal. |
 
