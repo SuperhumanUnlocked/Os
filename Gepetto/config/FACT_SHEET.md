@@ -58,7 +58,6 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 | `paths.data_dir` | Data directory | `var/data` |
 | `paths.caddy_bin` | Caddy executable | `EC/caddy/caddy.exe` |
 | `paths.caddyfile` | Caddyfile path | `EC/caddy/Caddyfile` |
-| `paths.python_bin` | Python venv path | `venv/Scripts/python.exe` |
 | `paths.ui_root` | UI files directory | `EC/ui` |
 | `services.access.{host,port}` | S1 endpoint | `127.0.0.1:8100` |
 | `services.router.{host,port}` | S2 endpoint | `127.0.0.1:8000` |

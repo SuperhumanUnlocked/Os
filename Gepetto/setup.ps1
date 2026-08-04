@@ -50,7 +50,7 @@ param(
 # ============================================================================
 
 $BundleRoot = $PSScriptRoot
-$RepoRoot = Split-Path $BundleRoot -Parent   # D:\Lab — uv project root (.venv + pyproject)
+$RepoRoot = Split-Path $BundleRoot -Parent   # repo root — uv project root (.venv + pyproject)
 $MarkerFile = Join-Path (Join-Path $BundleRoot "config") "runtime.json"
 
 if (-not (Test-Path $MarkerFile)) {
@@ -226,7 +226,7 @@ function Show-AvailableUpdates {
 # Section B — Pre-Flight Checks
 # ============================================================================
 
-$TotalSteps = 11
+$TotalSteps = 13
 
 # --- winget Availability (pre-step) ----------------------------------------
 
@@ -247,7 +247,7 @@ if ($WingetAvailable) {
     $script:Infos += "winget not found — running in Diagnostic Mode (no auto-install)"
 }
 
-# --- [1/11] Execution Policy ----------------------------------------------
+# --- [1/13] Execution Policy ----------------------------------------------
 
 Write-Host "[1/$TotalSteps] Checking Execution Policy..." -ForegroundColor White
 
@@ -264,7 +264,7 @@ if ($ExecPolicy -eq "Restricted") {
     Write-Host "  [OK] Execution Policy: $ExecPolicy" -ForegroundColor Green
 }
 
-# --- [2/11] Python --------------------------------------------------------
+# --- [2/13] Python --------------------------------------------------------
 
 Write-Host "[2/$TotalSteps] Checking Python..." -ForegroundColor White
 
@@ -329,7 +329,7 @@ if ($PythonCmd) {
     }
 }
 
-# --- [3/11] Node.js -------------------------------------------------------
+# --- [3/13] Node.js -------------------------------------------------------
 
 Write-Host "[3/$TotalSteps] Checking Node.js..." -ForegroundColor White
 
@@ -378,7 +378,7 @@ if ($NodeVersion -and (Test-MinVersion ($NodeVersion.Split(".")[0..1] -join ".")
     }
 }
 
-# --- [4/11] Git -----------------------------------------------------------
+# --- [4/13] Git -----------------------------------------------------------
 
 Write-Host "[4/$TotalSteps] Checking Git..." -ForegroundColor White
 
@@ -431,7 +431,7 @@ if ($GitVersion) {
     }
 }
 
-# --- [5/11] SSH Client ----------------------------------------------------
+# --- [5/13] SSH Client ----------------------------------------------------
 
 Write-Host "[5/$TotalSteps] Checking SSH Client..." -ForegroundColor White
 
@@ -486,7 +486,7 @@ if ($SshAvailable) {
     }
 }
 
-# --- [6/11] Windows Terminal -----------------------------------------------
+# --- [6/13] Windows Terminal -----------------------------------------------
 
 Write-Host "[6/$TotalSteps] Checking Windows Terminal..." -ForegroundColor White
 
@@ -520,7 +520,7 @@ if ($WtAvailable) {
     }
 }
 
-# --- [7/11] Long Paths Registry -------------------------------------------
+# --- [7/13] Long Paths Registry -------------------------------------------
 
 Write-Host "[7/$TotalSteps] Checking Long Paths..." -ForegroundColor White
 
@@ -577,7 +577,7 @@ if ($CheckUpdates -and $WingetAvailable) {
 # Section C — Workbench Setup
 # ============================================================================
 
-# --- [8/11] uv toolchain --------------------------------------------------
+# --- [8/13] uv toolchain --------------------------------------------------
 
 Write-Host "[8/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
@@ -624,9 +624,53 @@ Write-Host "  [OK] uv $UvVersion" -ForegroundColor Green
 Write-Log "uv: $UvVersion"
 $script:EnvReport["uv"] = $UvVersion
 
-# --- [9/11] Dependencies (uv sync) ----------------------------------------
+# --- [9/13] Project Files -------------------------------------------------
 
-Write-Host "[9/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
+Write-Host "[9/$TotalSteps] Checking project files..." -ForegroundColor White
+
+# Both dependency worlds must be complete BEFORE any sync: a missing lock or
+# interpreter pin makes `uv sync --locked` fail with a message that reads like
+# a network problem rather than a missing file.
+$DaRoot = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "device_agents") ""
+$RequiredProjectFiles = @(
+    (Join-Path $RepoRoot "pyproject.toml"),
+    (Join-Path $RepoRoot ".python-version"),
+    (Join-Path $DaRoot "pyproject.toml"),
+    (Join-Path $DaRoot ".python-version"),
+    (Join-Path $DaRoot "uv.lock")
+)
+
+$missingProject = @()
+foreach ($file in $RequiredProjectFiles) {
+    if (-not (Test-Path $file -PathType Leaf)) {
+        $missingProject += "missing: $file"
+        continue
+    }
+    try {
+        Get-Content -Path $file -TotalCount 1 -ErrorAction Stop | Out-Null
+    } catch {
+        $missingProject += "unreadable: $file"
+    }
+}
+
+if ($missingProject.Count -gt 0) {
+    Write-Host "  [FATAL] Project files incomplete:" -ForegroundColor Red
+    foreach ($m in $missingProject) {
+        Write-Host "     - $m" -ForegroundColor Red
+        Write-Log "FATAL: project file $m"
+    }
+    Write-Host "         The checkout is incomplete. Re-clone or restore before setup." -ForegroundColor Yellow
+    exit 1
+}
+
+$PinnedPython = (Get-Content -Path (Join-Path $RepoRoot ".python-version") -TotalCount 1).Trim()
+Write-Host "  [OK] Both dependency worlds present (pinned Python $PinnedPython)." -ForegroundColor Green
+Write-Log "Project files OK; .python-version = $PinnedPython"
+$script:EnvReport["PyPin"] = $PinnedPython
+
+# --- [10/13] Dependencies (root uv sync) -----------------------------------
+
+Write-Host "[10/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
 
 $syncLog = Join-Path $LogDir "uv_sync.log"
 Push-Location $RepoRoot
@@ -644,9 +688,65 @@ if ($syncExit -ne 0) {
 Write-Host "  [OK] Dependencies synced to .venv." -ForegroundColor Green
 Write-Log "uv sync completed successfully"
 
-# --- [10/11] Config Template ----------------------------------------------
+# The env must match the pin, not merely exist: a .venv left over from an older
+# pin still imports, then fails at runtime on version-specific behavior.
+$VenvCfg = Join-Path (Join-Path $RepoRoot ".venv") "pyvenv.cfg"
+if (-not (Test-Path $VenvCfg -PathType Leaf)) {
+    Write-Host "  [FATAL] uv sync reported success but $VenvCfg is missing." -ForegroundColor Red
+    Write-Log "FATAL: .venv/pyvenv.cfg missing after successful sync"
+    exit 1
+}
 
-Write-Host "[10/$TotalSteps] Config files..." -ForegroundColor White
+$VenvPyVersion = $null
+foreach ($line in Get-Content -Path $VenvCfg) {
+    if ($line -match '^\s*version_info\s*=\s*(\d+\.\d+\.\d+)') {
+        $VenvPyVersion = $Matches[1]
+        break
+    }
+}
+
+if (-not $VenvPyVersion) {
+    Write-Host "  [FATAL] Could not read version_info from $VenvCfg." -ForegroundColor Red
+    Write-Log "FATAL: version_info unreadable in pyvenv.cfg"
+    exit 1
+}
+
+if ($VenvPyVersion -ne $PinnedPython) {
+    Write-Host "  [FATAL] .venv Python $VenvPyVersion does not match .python-version $PinnedPython." -ForegroundColor Red
+    Write-Host "         Recreate: Remove-Item -Recurse -Force `"$RepoRoot\.venv`" then re-run setup.ps1" -ForegroundColor Gray
+    Write-Log "FATAL: .venv $VenvPyVersion != pin $PinnedPython"
+    exit 1
+}
+
+Write-Host "  [OK] .venv Python $VenvPyVersion matches the pin." -ForegroundColor Green
+Write-Log ".venv Python $VenvPyVersion matches .python-version"
+$script:EnvReport["Venv"] = $VenvPyVersion
+
+# --- [11/13] Device-Agent Dependencies -------------------------------------
+
+Write-Host "[11/$TotalSteps] Syncing Device-Agent dependencies (uv sync)..." -ForegroundColor White
+
+# Second canonical environment: the device-agent is its own uv project (own
+# pyproject + lock), never a workspace member of the root project.
+$daSyncLog = Join-Path $LogDir "uv_sync_device_agent.log"
+Push-Location $DaRoot
+& uv sync --locked 2>&1 | Out-File -FilePath $daSyncLog -Encoding UTF8
+$daSyncExit = $LASTEXITCODE
+Pop-Location
+
+if ($daSyncExit -ne 0) {
+    Write-Host "  [FATAL] Device-Agent uv sync failed. See: $daSyncLog" -ForegroundColor Red
+    Write-Host "         Or run manually from ${DaRoot}: uv sync --locked" -ForegroundColor Yellow
+    Write-Log "FATAL: device-agent uv sync failed (exit $daSyncExit) — details in $daSyncLog"
+    exit 1
+}
+
+Write-Host "  [OK] Device-Agent dependencies synced." -ForegroundColor Green
+Write-Log "device-agent uv sync completed successfully"
+
+# --- [12/13] Config Template ----------------------------------------------
+
+Write-Host "[12/$TotalSteps] Config files..." -ForegroundColor White
 
 $LocalConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.json"
 $TemplateConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.template.json"
@@ -687,9 +787,9 @@ if (Test-Path $LocalTopology) {
     $script:Warns += "client_topology.local.template.json not found"
 }
 
-# --- [11/11] Runtime Directories + Caddy + Ports --------------------------
+# --- [13/13] Runtime Directories + Caddy + Ports --------------------------
 
-Write-Host "[11/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
+Write-Host "[13/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
 
 # Runtime dirs
 $DirsToCreate = @(

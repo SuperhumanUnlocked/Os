@@ -38,7 +38,7 @@ from pathlib import Path
 
 import pytest
 
-# Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> D:\Lab.
+# Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
 _MK_ROOT = _REPO_ROOT / "Gepetto" / "MK"
 _S1_ROOT = _REPO_ROOT / "Gepetto" / "EC" / "file_service"

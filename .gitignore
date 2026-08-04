@@ -127,8 +127,6 @@ check_test_deps.ps1
 
 # Garbage/Typos
 
-# Spark deployment (separate sibling repo at D:\Lab\Spark)
-Spark/
 # S0 Service Registry (WP 3.4)
 Gepetto/EC/registry/data/*.db
 Gepetto/EC/registry/data/*.db-*

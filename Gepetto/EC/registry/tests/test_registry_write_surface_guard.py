@@ -66,7 +66,7 @@ import pytest
 
 from Gepetto.EC.registry.store import RAW_WRITE_METHODS
 
-# Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> D:\Lab.
+# Repo root: tests/ -> registry/ -> EC/ -> Gepetto/ -> repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent.parent
 _REGISTRY = _REPO_ROOT / "Gepetto" / "EC" / "registry"
 _ROUTER_API = _REPO_ROOT / "Gepetto" / "EC" / "router" / "api"
