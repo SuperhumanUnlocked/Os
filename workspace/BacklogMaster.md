@@ -140,7 +140,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
 | BL-118 | Deterministic Test Impact Gate (reconception required) | CROSS | impact | FEAT | CROSS | M | INSUFFICIENT | 2026-08-04 |
-| BL-119 | Parallel AI Development and Repository Decoupling (approved concept v1.2) | INFRA | — | OPS | CROSS | L | READY | 2026-08-04 |
+| BL-119 | Parallel AI Development and Repository Decoupling (approved concept v2.0, AP-0 complete) | INFRA | — | OPS | CROSS | L | ACTIVE | 2026-08-04 |
 
 ### Cluster G — Research & Spikes
 
@@ -598,10 +598,11 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 <!-- #BL-119 -->
 ### BL-119 — Parallel AI Development and Repository Decoupling
 
-**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-08-04
+**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `ACTIVE` | **Last verified:** 2026-08-04
 
-- **Concept:** APPROVED v1.2 at `workspace/BL-119_Parallel_AI_Development_and_Repository_Decoupling_Concept.md` — **sole implementation truth; supersedes this card entirely.**
-- **One-liner:** enable Claude Code and Codex to implement independent BLs concurrently through one engineering repo with two stable worktrees, private environments, one separate PM truth, serialized fail-closed integration, and relocation-driven removal of brittle path/start/test/adapter/Spark coupling.
+- **Concept:** APPROVED **v2.0** at `workspace/BL-119_Parallel_AI_Development_and_Repository_Decoupling_Concept.md` — **sole implementation truth; supersedes this card entirely.** (v2.0 replaces v1.2: Triangle-complete, operator corrections folded — `D:\Gepetto_Os` naming, central uv environments, PARALLEL/MAINTENANCE_STOPPAGE operating modes, two-axis backlog model, frozen IST with UNKNOWN = 0.)
+- **Progress:** AP-0 complete (activation, AP-0a #1–70, AP-0-rest r1–r48, AP-0d freeze). Next: AP-1 PM repository.
+- **One-liner:** enable Claude Code and Codex to implement independent BLs concurrently through one engineering repo with two stable worktrees, central canonical environments, one separate PM truth, serialized fail-closed integration, and relocation-driven removal of brittle path/start/test/adapter/Spark coupling.
 - **Strategic value:** approximately doubles available implementation capacity while converting repository relocation into a system-wide architecture and code-quality stress test.
 - **Activation:** BL-052 abort cleanup merged to `master`, clean baseline, and explicit operator authorization. AP-0a–0d own the read-only boundary/relocation IST; `UNKNOWN > 0` blocks transfer.
 - **Sequencing:** BL-119 precedes any BL-118 reconception or implementation. A later Documentation Refresh targets the final repository/process topology.

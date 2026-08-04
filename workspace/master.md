@@ -175,15 +175,17 @@ T3 remains the integration oracle. There is no automated impact selection: the A
 
 ## Current Status & Strategic Sequence
 
-**BL-052 implementation is ABORTED (2026-08-04).** Architecture and test growth became excessive relative to the delivered capability; the program was stopped rather than continued.
+**BL-119 is ACTIVE (2026-08-04)** — Parallel AI Development and Repository Decoupling. Concept **v2.0 APPROVED** (Triangle complete: ChatGPT R1–R3 + Gemini; operator sign-off 2026-08-04): `BL-119_Parallel_AI_Development_and_Repository_Decoupling_Concept.md`.
 
-**Removed from the tree:** the E³ domain implementation (LLMAC ledger, contracts, campaign, catalog, render), the Epoptis Assessment Center, the EC launch package, their test suites, both LLMAC operator scripts, and the BL-052 hooks in Persistence, the Config Layer, and the MK resilience policy. The external evidence store is deleted.
+**AP-0 complete:** IST frozen at AP-0d (AP-0a findings #1–70 + AP-0-rest r1–r48, UNKNOWN = 0). Baseline `master@4491c4b3`, T3 3,069 passed + 4 skipped. Activation is branchless; the feature branch `feature/bl-119-parallel-topology` is created in the NEW root at AP-2a.
 
-**Active WP:** none. Branch `feature/bl-052-campaign` now carries **cleanup and restoration only** — no new capability. It removes the aborted implementation and restores a bootable Workbench and a green suite.
+**Target topology:** engineering → `D:\Gepetto_Os` (clone, full history; two worktrees, two central uv environments) · PM truth → `D:\Gepetto_PM` (new repo, private GitHub remote) · `D:\Lab` = frozen rollback until BL-119 closure. After AP-1, this master.md's canonical home is `D:\Gepetto_PM`; this copy becomes frozen history.
 
-**Replacement BL-052 requires a new, narrow concept** before any implementation: a **manual Assessment Center** driven by the existing Device Agent. Explicitly out: LLMAC, the event ledger, autonomous runtime lifecycle, campaign/qualification machinery.
+**Active WP:** AP-1 (PM repository by copy + remote + proven recovery). Sequence: 1 → 2a → 2b → 3 → 4a → 4b → 5 → 6 → 7 → 8 → 9a → 9b → 9c → 10 → 11 → 12 per concept §8.
 
-**Next step is operator-owned:** merge the cleanup branch, then decide whether and when to open the replacement concept.
+**BL-052 abort is CLOSED (2026-08-04):** cleanup merged as `4491c4b3`. The replacement (manual Assessment Center, narrow concept) is deferred until after BL-119 — it is a first candidate for the parallel lanes.
+
+**Next step is operator-owned:** final PM commit in `D:\Lab` (concept v2.0 + this status), then AP-1 per the concept's cutover sequence.
 
 ### Last Completed (3)
 
