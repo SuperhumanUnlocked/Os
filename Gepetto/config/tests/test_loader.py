@@ -270,3 +270,48 @@ class TestPrintResolvedConfig:
         assert "super-secret-123" not in output
         assert "tok-abc" not in output
         assert "***REDACTED***" in output
+
+
+class TestServiceEnvOverrides:
+    """The ENV keys Start_Gepetto_Workbench.ps1 exports must all land in config."""
+
+    def test_m2_host_and_port(self, bundle_root, clean_env):
+        os.environ["GEPETTO_M2_HOST"] = "10.1.1.1"
+        os.environ["GEPETTO_M2_PORT"] = "9200"
+        config = load_config(bundle_root=bundle_root)
+        assert config["services"]["m2"]["host"] == "10.1.1.1"
+        assert config["services"]["m2"]["port"] == 9200
+
+    def test_workerbee_host_and_port(self, bundle_root, clean_env):
+        os.environ["GEPETTO_WORKERBEE_HOST"] = "10.2.2.2"
+        os.environ["GEPETTO_WORKERBEE_PORT"] = "9300"
+        config = load_config(bundle_root=bundle_root)
+        assert config["services"]["workerbee"]["host"] == "10.2.2.2"
+        assert config["services"]["workerbee"]["port"] == 9300
+
+    def test_port_must_be_int(self, bundle_root, clean_env):
+        os.environ["GEPETTO_M2_PORT"] = "not-a-port"
+        with pytest.raises(ValueError, match="GEPETTO_M2_PORT"):
+            load_config(bundle_root=bundle_root)
+
+    def test_spark_host(self, bundle_root, clean_env):
+        os.environ["GEPETTO_SPARK_HOST"] = "192.168.50.151"
+        config = load_config(bundle_root=bundle_root)
+        assert config["spark"]["host"] == "192.168.50.151"
+
+    def test_spark_host_empty_is_unset(self, bundle_root, clean_env):
+        """The launcher exports it unconditionally; "" must not overwrite config."""
+        (bundle_root / "config" / "runtime.local.json").write_text(
+            json.dumps({"spark": {"host": "10.9.9.9"}}), encoding="utf-8"
+        )
+        os.environ["GEPETTO_SPARK_HOST"] = ""
+        config = load_config(bundle_root=bundle_root)
+        assert config["spark"]["host"] == "10.9.9.9"
+
+    def test_env_beats_local_file(self, bundle_root, clean_env):
+        (bundle_root / "config" / "runtime.local.json").write_text(
+            json.dumps({"services": {"m2": {"port": 9111}}}), encoding="utf-8"
+        )
+        os.environ["GEPETTO_M2_PORT"] = "9222"
+        config = load_config(bundle_root=bundle_root)
+        assert config["services"]["m2"]["port"] == 9222

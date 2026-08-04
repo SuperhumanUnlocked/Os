@@ -51,7 +51,6 @@ import asyncio
 import json
 import logging
 import sqlite3
-import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -95,6 +94,7 @@ from Gepetto.M2.correlation_contract import (
     validate as validate_correlation,
 )
 from Gepetto.M2 import caller_gate
+from Gepetto.config.loader import load_config
 
 logging.basicConfig(
     level=logging.INFO,
@@ -143,53 +143,65 @@ def load_worker_instructions(policies_dir: Path | None = None) -> dict:
     return raw.get("worker_instructions", {})
 
 
-def _load_service_urls() -> tuple[str, str, str | None]:
-    """Load (s5_url, s2_url, agent_url) from runtime.json; agent_url is spark.endpoint or None."""
-    s5_url = DEFAULT_S5_URL
-    s2_url = DEFAULT_S2_URL
-    agent_url = None
+def _resolved_config() -> dict:
+    """Merged runtime config (runtime.json -> runtime.local.json -> ENV).
+
+    The single config surface for this service; an unreadable bundle yields {}
+    so every caller falls back to its module default rather than failing start.
+    """
     try:
-        config_path = Path(__file__).parent.parent / "config" / "runtime.json"
-        if config_path.exists():
-            with open(config_path, encoding="utf-8") as f:
-                cfg = json.load(f)
-            services = cfg.get("services", {})
-            wb = services.get("workerbee", {})
-            if wb:
-                s5_url = f"http://{wb['host']}:{wb['port']}"
-            router = services.get("router", {})
-            if router:
-                s2_url = f"http://{router['host']}:{router['port']}"
-            spark_ep = cfg.get("spark", {}).get("endpoint")
-            if spark_ep:
-                agent_url = spark_ep.rstrip("/")
+        return load_config()
     except Exception as e:
-        logger.warning("Could not load runtime.json, using defaults: %s", e)
-    return s5_url, s2_url, agent_url
+        logger.warning("Could not load runtime config, using defaults: %s", e)
+        return {}
+
+
+def _service_url(cfg: dict, name: str, default: str) -> str:
+    """``http://host:port`` for ``services.<name>``, or ``default`` if absent."""
+    svc = cfg.get("services", {}).get(name) or {}
+    if svc.get("host") and svc.get("port"):
+        return f"http://{svc['host']}:{svc['port']}"
+    return default
+
+
+def _listen_port() -> int:
+    """M²'s own listen port from ``services.m2.port``."""
+    port = (_resolved_config().get("services", {}).get("m2") or {}).get("port")
+    return int(port) if port else DEFAULT_PORT
+
+
+def _load_service_urls() -> tuple[str, str, str | None]:
+    """Resolve (s5_url, s2_url, agent_url); agent_url is spark.endpoint or None."""
+    cfg = _resolved_config()
+    agent_url = (cfg.get("spark", {}).get("endpoint") or "").rstrip("/") or None
+    return (
+        _service_url(cfg, "workerbee", DEFAULT_S5_URL),
+        _service_url(cfg, "router", DEFAULT_S2_URL),
+        agent_url,
+    )
 
 
 # ============================================================================
 # Dynamic LLM Endpoint Resolution
 # ============================================================================
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
 
 def _get_spark_host() -> str | None:
-    """Get Spark host. Priority: GEPETTO_SPARK_HOST env > runtime.json spark.endpoint > None."""
-    # ENV override set by Start_Gepetto_Workbench.ps1
-    env_host = os.environ.get("GEPETTO_SPARK_HOST")
-    if env_host:
-        return env_host
-    try:
-        config_path = Path(__file__).parent.parent / "config" / "runtime.json"
-        if config_path.exists():
-            with open(config_path, encoding="utf-8") as f:
-                cfg = json.load(f)
-            spark_ep = cfg.get("spark", {}).get("endpoint", "")
-            if spark_ep and "//" in spark_ep:
-                return spark_ep.split("//")[1].split(":")[0]
-    except Exception:
-        pass
-    return None
+    """Spark host from resolved config: ``spark.host`` (GEPETTO_SPARK_HOST lands
+    here via the ENV layer) or the ``spark.endpoint`` host.
+
+    A loopback value carries no substitution information — Registry already
+    stores 127.0.0.1 — so a real host from either key wins over it.
+    """
+    spark = _resolved_config().get("spark", {})
+    host = (spark.get("host") or "").strip()
+    endpoint_host = (urlsplit(spark.get("endpoint") or "").hostname or "").lower()
+    for candidate in (host, endpoint_host):
+        if candidate and candidate not in _LOOPBACK_HOSTS:
+            return candidate
+    return host or endpoint_host or None
 
 
 def _resolve_llm_endpoint(store: "RegistryStore | None") -> str | None:
@@ -414,7 +426,7 @@ async def lifespan(app: FastAPI):
         logger.error("FATAL: Registry DB init failed: %s", e)
         raise RuntimeError(f"Registry DB init failed: {e}") from e
 
-    logger.info("M2 Service ready on port %d", DEFAULT_PORT)
+    logger.info("M2 Service ready on port %d", _listen_port())
     yield
     logger.info("M2 Service shutting down...")
 
@@ -911,9 +923,10 @@ async def get_profiles() -> list[UnifiedProfileDTO]:
 # ============================================================================
 
 if __name__ == "__main__":
+    _cfg = _resolved_config()
     uvicorn.run(
         "Gepetto.M2.service:app",
-        host=DEFAULT_HOST,
-        port=DEFAULT_PORT,
+        host=(_cfg.get("services", {}).get("m2") or {}).get("host") or DEFAULT_HOST,
+        port=_listen_port(),
         log_level="info",
     )

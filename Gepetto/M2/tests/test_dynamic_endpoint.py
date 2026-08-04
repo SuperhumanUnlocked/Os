@@ -187,15 +187,15 @@ class TestGetSparkHost:
 
     def test_no_env_no_config_returns_none(self, monkeypatch, tmp_path):
         monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
-        # Point the runtime.json lookup at a non-existent path so the config
-        # fallback is skipped and the function returns None deterministically.
-        monkeypatch.setattr("Gepetto.M2.service.Path", lambda *a, **k: tmp_path / "runtime.json")
+        # Point the loader at a bundle root with no marker file so config
+        # resolution yields {} and the function returns None deterministically.
+        monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
         assert _get_spark_host() is None
 
     def test_env_empty_string_skipped(self, monkeypatch, tmp_path):
-        # Empty string is falsy → env override skipped → config fallback → None.
+        # Empty string is opt-in "unset" (ENV_EMPTY_AS_UNSET) → config fallback → None.
         monkeypatch.setenv("GEPETTO_SPARK_HOST", "")
-        monkeypatch.setattr("Gepetto.M2.service.Path", lambda *a, **k: tmp_path / "runtime.json")
+        monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
         assert _get_spark_host() is None
 
 

@@ -50,7 +50,12 @@ ENV_OVERRIDES = {
     "GEPETTO_ROUTER_PORT":     ("services.router.port",   int),
     "GEPETTO_CADDY_HOST":      ("services.caddy.host",    str),
     "GEPETTO_CADDY_PORT":      ("services.caddy.port",    int),
+    "GEPETTO_M2_HOST":         ("services.m2.host",       str),
+    "GEPETTO_M2_PORT":         ("services.m2.port",       int),
+    "GEPETTO_WORKERBEE_HOST":  ("services.workerbee.host", str),
+    "GEPETTO_WORKERBEE_PORT":  ("services.workerbee.port", int),
     "GEPETTO_SPARK_ENDPOINT":  ("spark.endpoint",         str),
+    "GEPETTO_SPARK_HOST":      ("spark.host",             str),
     "GEPETTO_UI_ROOT":         ("paths.ui_root",          str),
 }
 
@@ -59,7 +64,9 @@ ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT"}
 
 # ENV overrides where an empty value means "not set" rather than "set to empty".
 # Opt-in per key: the loader's default remains apply-if-not-None.
-ENV_EMPTY_AS_UNSET: set[str] = set()
+# GEPETTO_SPARK_HOST: the launcher exports it unconditionally, so an unresolvable
+# Spark endpoint would otherwise write "" over the configured host.
+ENV_EMPTY_AS_UNSET: set[str] = {"GEPETTO_SPARK_HOST"}
 
 # Keys whose values should be redacted in print_resolved_config()
 REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")

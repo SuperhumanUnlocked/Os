@@ -36,24 +36,25 @@ Port 8300 | Internal service (not Caddy-exposed).
   GET  /health — health check
   Start: python -m Gepetto.EC.workerbee.http_adapter
 
-Synchronous worker execution (Phase 3; async deferred). S1/vLLM base URLs come
-from config/runtime.json; llm_endpoint from M2 overrides vllm_base_url per-request.
+Synchronous worker execution (Phase 3; async deferred). Listen port and S1/vLLM
+base URLs come from the config loader; llm_endpoint from M2 overrides
+vllm_base_url per-request.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
-import time
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+
+from Gepetto.config.loader import load_config
 
 from .execution_profiles import load_execution_profiles
 from .result_envelope import (
@@ -80,27 +81,39 @@ DEFAULT_S1_URL = "http://127.0.0.1:8100"
 DEFAULT_VLLM_URL = "http://127.0.0.1:8001/v1"
 DEFAULT_PORT = 8300
 DEFAULT_HOST = "127.0.0.1"
+VLLM_PORT = 8001
+
+
+def _resolved_config() -> dict:
+    """Merged runtime config (runtime.json -> runtime.local.json -> ENV).
+
+    The single config surface for this service; an unreadable bundle yields {}
+    so every caller falls back to its module default rather than failing start.
+    """
+    try:
+        return load_config()
+    except Exception as e:
+        logger.warning("Could not load runtime config, using defaults: %s", e)
+        return {}
+
+
+def _listen_port() -> int:
+    """S5's own listen port from ``services.workerbee.port``."""
+    port = (_resolved_config().get("services", {}).get("workerbee") or {}).get("port")
+    return int(port) if port else DEFAULT_PORT
 
 
 def _load_urls_from_config() -> tuple[str, str]:
+    cfg = _resolved_config()
     s1_url = DEFAULT_S1_URL
     vllm_url = DEFAULT_VLLM_URL
-    try:
-        config_path = Path(__file__).parent.parent.parent / "config" / "runtime.json"
-        if config_path.exists():
-            with open(config_path, encoding="utf-8") as f:
-                cfg = json.load(f)
-            services = cfg.get("services", {})
-            access = services.get("access", {})
-            if access:
-                s1_url = f"http://{access['host']}:{access['port']}"
-            spark = cfg.get("spark", {})
-            if spark.get("endpoint"):
-                # Spark endpoint is the agent, vLLM is on port 8001
-                spark_host = spark["endpoint"].split("//")[1].split(":")[0]
-                vllm_url = f"http://{spark_host}:8001/v1"
-    except Exception as e:
-        logger.warning("Could not load runtime.json, using defaults: %s", e)
+    access = cfg.get("services", {}).get("access") or {}
+    if access.get("host") and access.get("port"):
+        s1_url = f"http://{access['host']}:{access['port']}"
+    # Spark endpoint is the agent; vLLM sits on its own port on the same host.
+    spark_host = (urlsplit(cfg.get("spark", {}).get("endpoint") or "").hostname or "")
+    if spark_host:
+        vllm_url = f"http://{spark_host}:{VLLM_PORT}/v1"
     return s1_url, vllm_url
 
 
@@ -226,7 +239,7 @@ async def lifespan(app: FastAPI):
     app.state.vllm_base_url = vllm_url
     logger.info("S1 URL: %s", s1_url)
     logger.info("vLLM URL: %s (default, overridable per-request via llm_endpoint)", vllm_url)
-    logger.info("S5 Worker Bee ready on port %d", DEFAULT_PORT)
+    logger.info("S5 Worker Bee ready on port %d", _listen_port())
 
     yield
 
@@ -294,9 +307,10 @@ async def run_task(req: RunRequest):
 
 
 if __name__ == "__main__":
+    _cfg = _resolved_config()
     uvicorn.run(
         "Gepetto.EC.workerbee.http_adapter:app",
-        host=DEFAULT_HOST,
-        port=DEFAULT_PORT,
+        host=(_cfg.get("services", {}).get("workerbee") or {}).get("host") or DEFAULT_HOST,
+        port=_listen_port(),
         log_level="info",
     )
