@@ -34,7 +34,7 @@ owning store's validated insert path (EC invariants).
 """
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -64,12 +64,30 @@ def _schema_version(conn) -> int | None:
     return row[0] if row else None
 
 
+@contextmanager
+def _reader(db_path, conn):
+    """Yield a read connection: the caller's if given, otherwise a scoped one.
+
+    A borrowed connection is never closed here -- its snapshot belongs to whoever
+    opened it.
+    """
+    if conn is not None:
+        yield conn
+        return
+    own = connect_read(db_path)
+    try:
+        yield own
+    finally:
+        own.close()
+
+
 def export_baseline(
     db_path: str | Path,
     manifest: DbClassificationManifest,
     policy: ResiliencePolicy,
     *,
     classes: frozenset[str],
+    conn=None,
 ) -> dict[str, Any]:
     """Export a DB's baseline for the given column classes.
 
@@ -86,9 +104,12 @@ def export_baseline(
     # Enforce before any row is read.
     validate_manifest(db_path, manifest, policy)
 
-    with closing(connect_read(db_path)) as conn:
+    if conn is None:
+        with closing(connect_read(db_path)) as own:
+            version = _schema_version(own)
+    else:
         version = _schema_version(conn)
-    tables_out = project_curated(db_path, manifest, classes=classes)
+    tables_out = project_curated(db_path, manifest, classes=classes, conn=conn)
 
     return {
         "db_role": manifest.db_role,
@@ -105,6 +126,7 @@ def project_curated(
     manifest: DbClassificationManifest,
     *,
     classes: frozenset[str],
+    conn=None,
 ) -> dict[str, Any]:
     """Project durable-curated tables to the given column classes.
 
@@ -117,7 +139,9 @@ def project_curated(
     by_table = {t.table: t for t in manifest.tables}
     tables_out: dict[str, Any] = {}
     schema = introspect_schema(db_path)
-    with closing(connect_read(db_path)) as conn:
+    # A caller that already holds an open read snapshot passes it in, so every row
+    # of an export comes from one transaction rather than from several opens.
+    with _reader(db_path, conn) as conn:
         for table in schema:
             mt = by_table.get(table)
             if mt is None or mt.table_class != _DURABLE_CURATED:

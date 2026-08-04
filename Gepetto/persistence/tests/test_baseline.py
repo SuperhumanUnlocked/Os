@@ -195,7 +195,9 @@ class TestExport:
         assert exc.value.code is ClassificationFault.IDENTITY_MISMATCH
 
 
-def _write_manifest_yaml(path: Path) -> Path:
+def _write_manifest_yaml(
+    path: Path, curated_class: str = "seedable-public"
+) -> Path:
     raw = {
         "classification_manifest": {
             "db_role": "registry",
@@ -205,8 +207,8 @@ def _write_manifest_yaml(path: Path) -> Path:
                     "table": "widgets",
                     "table_class": "durable-curated",
                     "columns": [
-                        {"column": "id", "column_class": "seedable-public"},
-                        {"column": "name", "column_class": "seedable-public"},
+                        {"column": "id", "column_class": curated_class},
+                        {"column": "name", "column_class": curated_class},
                         {"column": "secret_local",
                          "column_class": "seedable-local"},
                         {"column": "live_state",
@@ -239,7 +241,10 @@ def _write_migrations(mig_dir: Path, versions: tuple[int, ...] = (1, 2, 3)) -> P
     return mig_dir
 
 
-def _spec(tmp_path: Path, *, with_manifest: bool) -> DbSpec:
+def _spec(
+    tmp_path: Path, *, with_manifest: bool,
+    curated_class: str = "seedable-public",
+) -> DbSpec:
     return DbSpec(
         name="reg",
         db_path=_make_db(tmp_path),
@@ -248,7 +253,7 @@ def _spec(tmp_path: Path, *, with_manifest: bool) -> DbSpec:
         db_role="registry",
         schema_owner="EC",
         manifest_path=(
-            _write_manifest_yaml(tmp_path / "manifest.yaml")
+            _write_manifest_yaml(tmp_path / "manifest.yaml", curated_class)
             if with_manifest else None
         ),
         baseline_path=(tmp_path / "out" / "baseline.json"
@@ -266,6 +271,22 @@ class TestCli:
         assert spec.baseline_path.exists()
         data = json.loads(spec.baseline_path.read_text(encoding="utf-8"))
         assert set(data["tables"]) == {"widgets"}
+
+    def test_zero_selected_tables_refuses_and_writes_nothing(
+        self, tmp_path, capsys
+    ):
+        # A DB whose curated columns carry no exported class selects no table at
+        # all; the generic export must refuse rather than write an empty seed.
+        spec = _spec(tmp_path, with_manifest=True,
+                     curated_class="seedable-local")
+        rc = cmd_export_baseline(
+            argparse.Namespace(db="reg"), {"reg": spec}
+        )
+        assert rc == 1
+        assert not spec.baseline_path.exists()
+        err = capsys.readouterr().err
+        assert "selects zero tables under classes ['seedable-public']" in err
+        assert "use the DB-specific export tool" in err
 
     def test_no_manifest_exits_one(self, tmp_path):
         spec = _spec(tmp_path, with_manifest=False)

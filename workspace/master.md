@@ -1,9 +1,7 @@
 # Gepetto OS — Master Orientation
-
-**Version:** v2.2.0
-**Date:** 2026-07-13
+**Version:** v2.8.0
+**Date:** 2026-08-04
 **Maintainer:** Mirko Kubin
-
 ---
 
 ## 0. Document Rules
@@ -16,10 +14,9 @@
 - Every command = copy-paste runnable
 - No history, no "why", no tutorials
 - If it's not actionable → delete it
-- Section 6 is volatile (rewritten per phase). Sections 0–5 are stable.
+- Current Status and §6 are volatile; §§0–5 are otherwise stable.
 
-**Temporal Scope:**
-This document is a bootstrap artifact for manual + LLM-assisted operation. It will be superseded by automated system memory (Epoptis, CORDIS, Agent curation). Optimization target = immediate usefulness, not longevity.
+**Temporal Scope:** bootstrap artifact for manual + LLM-assisted operation; superseded later by Epoptis, CORDIS, and agent curation.
 
 ---
 
@@ -29,13 +26,13 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 **Components:** Worker Bees (local LLM instances), Queens (cloud AIs: ChatGPT, Claude), CORDIS (knowledge base), Gateway (auth/governance), Access Service (filesystem governance), Router vNext (LLM routing), UI (Gepetto Workbench).
 
-**Target Architecture:** See `Workspace/Target_Architecture.md` (v1.3) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
+**Target Architecture:** See `workspace/Target_Architecture.md` (v1.3) for the formal domain model (7 domains: CORDIS, M², MK, E³, Epoptis, Kalliope, EC). The Target Architecture is the system's constitution — every development concept must validate against it as a final quality gate.
 
-**Coding Invariants:** See `Workspace/Coding_Invariants.md` (v1.0) — ten code-level rules across every domain. Checked at Lifecycle Step 4b (see §2).
+**Coding Invariants:** See `workspace/Coding_Invariants.md` (v1.0) — ten code-level rules across every domain. Checked at Lifecycle Step 4b (see §2).
 
-**Governance Process:** See `Workspace/Governance_Process.md` (v3.0) — normative governance contract (SSOT, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Checked at Lifecycle Step 4c (see §2).
+**Governance Process:** See `workspace/Governance_Process.md` (v3.0) — normative governance contract (SSOT, UI as Intent Surface + Read-Only Consumer, Encapsulation Boundary + DTO Mandate, Lifecycle Discipline, Workflow Order by Client Type). Checked at Lifecycle Step 4c (see §2).
 
-**Phase 4 Strategic Framework:** See `Workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
+**Phase 4 Strategic Framework:** See `workspace/Phase4_Strategic_Framework.md` (v0.5) for the Cognitive Architecture — Dual-Node Context Separation strategy. Covers second compute node (ProArt P16), memory/context management, and Architect/Executor protocol.
 
 **Goal:** Autonomous, self-improving, locally anchored intelligences with controlled access to external models.
 
@@ -45,22 +42,24 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## 2. Work Process & Rules
 
+**Current role assignment (2026-07-29):** Operator = Mirko · Architecture Lead / PM ("Lead") = Claude (Chat) · Triangle Review = ChatGPT + Gemini + Operator · Executor = Claude Code (Windows-CC / Spark-CC; Codex available). The process below names roles only — every role is reassignable; a change edits this line, never the process.
+
 ### Development Lifecycle
 
 | Step | Activity | Who | Output |
 |------|----------|-----|--------|
-| **0. Handoff** | Previous chat creates handoff prompt with IST, decisions, open questions, relevant files | Claude + Mirko | Handoff artifact |
-| **1. Bootstrap** | New chat reads master.md (always first), then phase documents | Claude | Context established |
-| **2. Scope** | Scope discussion: What exactly are we building? What's in/out? Clarify open questions | Mirko + Claude | Scope agreement |
-| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Claude | Gate result |
-| **3. IST + Concept** | Claude analyzes codebase, creates development concept as **chat artifact** (NOT to repo!), structured per `DevelopmentconceptMaster.md`. | Claude | Concept artifact v0.1 |
-| **4. Triangle Review** | Concept sent to ChatGPT + Gemini. Integrate feedback. Iterate until all satisfied. | Mirko + all AIs | Concept vN (APPROVED) |
-| **4b. Coding Invariants Check** | Mental check of Triangle-approved concept against `Coding_Invariants.md`. Gaps trigger concept adjustments in the relevant AP; FAILs that aren't fixed become operator-accepted trade-offs noted in the AP. Quality optimization, not a pre-filter. No separate gate table in the concept — the concept itself reflects the result. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
-| **4c. Governance Process Check** | Mental check of Triangle-approved concept against `Governance_Process.md` (only if concept touches identity, trust, approval, workspace boundary, UI consumption of governance state, or code-element lifecycle). Gaps trigger concept adjustments in the relevant AP. Symmetric to 4b. No separate gate table in the concept. | Claude drafts, Mirko accepts | Concept adjustments (if any) |
-| **5. Persist** | Only the final approved version is written to `workspace/`. Feature branch opened. | Claude + Mirko | WP file in repo + branch |
-| **6. Execute** | Per AP: Architect work-order → Executor implements + tests → Architect review → Mirko commit. | Executor (Codex/Claude Code) + Claude (review) + Mirko (commits) | Commits on feature branch |
-| **7. Verify** | E2E smoke test on target environment | Mirko | Tests passed |
-| **8. Close** | Update docs (master.md), merge, tag, create handoff for next chat | Claude + Mirko | Merged + tagged + handoff |
+| **0. Handoff** | Architecture Lead maintains the active concept/handoff with IST, decisions, open questions, and relevant files | Lead + Operator | Handoff artifact |
+| **1. Bootstrap** | Architecture Lead reads master.md first, then phase documents and live status | Lead | Context established |
+| **2. Scope** | Decide what is built, what is excluded, and which decisions are operator-owned | Operator + Lead | Scope agreement |
+| **2b. Gate** | Concept Justification Gate (see below). ≥1 concrete, evidenced YES required. | Lead | Gate result |
+| **3. IST + Concept** | Executor performs repository/device IST under a bounded work-order; the Lead synthesizes the development concept per `DevelopmentconceptMaster.md`. Concept remains a chat artifact until approved. | Lead + Executor | Concept artifact v0.1 |
+| **4. Triangle Review** | The Lead owns the proposal; the Triangle Review (two AI reviewers + operator as HI) challenges it independently. The PM/Lead is never a Triangle reviewer of its own proposal. The operator decides. | Triangle Review | Concept vN (APPROVED) |
+| **4b. Coding Invariants Check** | Check the approved concept against `Coding_Invariants.md`; gaps are folded into the relevant AP, unresolved trade-offs require operator acceptance. | Lead drafts, Operator accepts | Concept adjustments (if any) |
+| **4c. Governance Process Check** | Check the approved concept against `Governance_Process.md` when identity, trust, approval, workspace boundary, UI governance state, or lifecycle is touched. | Lead drafts, Operator accepts | Concept adjustments (if any) |
+| **5. Persist** | The Lead writes the approved version to `workspace/`; the operator owns branch creation and every git operation. | Lead + Operator | WP file in repo + branch |
+| **6. Execute** | Per AP: Lead work-order → Executor IST/implementation/tests → Lead review → Operator commit. | Lead + Executor + Operator | Commits on feature branch |
+| **7. Verify** | E2E smoke test on target environment | Operator | Tests passed |
+| **8. Close** | The Lead updates docs/handoff and supplies commands; the operator merges and tags. | Lead + Operator | Merged + tagged + handoff |
 
 ### Justification Gate (Step 2b)
 
@@ -72,36 +71,45 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 | 4 | Does it **fix** a demonstrated problem? (cite evidence) |
 | 5 | Does it **resolve** a specific Target Architecture mismatch? (§ ref) |
 
-≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Self-assessed; Mirko intervenes if contested.
+≥1 strong YES (concrete, evidenced, falsifiable) → PASS. Otherwise → PARTIAL / WEAK / FAIL. Self-assessed; the operator intervenes if contested.
 
 **Lifecycle Rules:**
 
 - **Artifact-first:** Concepts live as chat artifacts until Triangle-approved. Only the final approved version (all open questions closed) is persisted to the repo — its §9 Handoff persists with it. **Work Orders and any standalone (session-to-session) handoff are chat `.md` artifacts only, never written to the repo** (they exist to be copied).
 - **Work Packages (APs):** Every concept is split into APs (AP-0 = branch, AP-1..n = implementation, AP-last = docs/merge). APs are token-safe — a chat can be interrupted after any completed AP.
-- **Commit Gate (per AP):** The full test-suite path (Golden Path §3) green is the commit gate for *every* AP, not just the AP's scoped tests. Scoped runs are inner-loop feedback only — they verify the unchecked hypothesis "I only touched X".
+- **Commit Gate (per AP):** T1 Impact Gate green. Every Work Order names the changed surface, direct/transitive consumers, semantic sentinels, and any T2/T3 trigger. New/scoped tests alone are never a commit gate; unclassified impact escalates to T3. A new or materially extended contract must name its production consumer; adding/removing/changing fields, states, refusal conditions, or hash inputs is material. Producer/fixture/contract tests alone never prove executable capability.
+
+| Gate | Content | Required |
+|---|---|---|
+| **T0 Focused** | changed/new tests | executor inner loop |
+| **T1 Impact** | all deterministically affected tests + explicit semantic sentinels | every AP commit |
+| **T2 Domain** | complete suite of the semantic owner | domain-contract changes and planned AP-block checkpoints |
+| **T3 Full** | Golden Path suite | cross-domain/global infrastructure; dependency, config, global-fixture, import/re-export changes; uncertain impact; conflict resolution; T1 ≥60% of full suite; WP merge/tag |
+
+T3 remains the integration oracle. There is no automated impact selection: the Architecture Lead declares T1/T2 explicitly in each Work Order, and selection must fail closed to T3. Automating it stays a future objective (BL-118, which requires reconception — see its concept).
+
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
-- **Scope Escalation:** During execution, Claude may fix syntax and mechanical errors independently. Conceptual changes → consult Mirko first.
-- **Closeout AP:** last AP before docs/merge; grab-bag for orphan bugs surfaced during the WP that no BL owns and are too small for their own BL. Deliberate exception to 'AP-scope follows the disease' — bundles *unrelated* finds by admin economy, not one disease; label it grab-bag, never a disease-AP. **Ceiling (critical):** a find exceeding one AP or needing design work → own BL, not closeout — else the slot magnets scope-creep and re-imports the overhead it avoids. Stray-find cascade: (1) existing BL owns → andock there; (2) in-flight AP touches the same file/disease → fix inline; (3) big enough → own BL; (4) else → closeout. Sequence: original APs → closeout → docs/merge; pairs with branch-end Live-Smoke (surfaces orphans → closeout fixes → re-smoke → merge).
-- **Git:** Claude provides ready-to-execute git commands. Mirko executes all commits. Feature branch for complex WPs. `--no-verify` standard — but test execution is explicitly covered in AP-N.
+- **Scope Escalation:** Executors may fix syntax and clearly mechanical errors within the work-order fence. Conceptual or cross-boundary changes return to the Lead; operator-impacting decisions require the operator.
+- **Closeout AP:** penultimate AP for orphan fixes that no BL owns and require neither design nor more than one AP. Route: existing BL → andock; same active disease/file → fix inline; larger/design work → own BL; otherwise closeout. Sequence: implementation → closeout → live smoke → docs/merge.
+- **Git:** The Lead provides ready-to-execute git commands. The operator executes all commits. Feature branch for complex WPs. `--no-verify` on working commits, **not on merges into `master`** — test execution is explicitly covered in AP-N. Message format per §Commit Conventions.
 
 ### Roles
 
 | Role | Function |
 |------|----------|
-| **Claude (Chat)** | Architect/Reviewer: IST, concept, AP cuts, work-orders, Triangle authoring, review of Executor output (implementation-correctness only). Direct edits ≤30 LOC / single function / clear pattern; larger → Executor. |
-| **Executor (Codex \| Claude Code)** | Implementation (*how*) + test execution + repo-scoped data analysis. IST-first. Swappable per task. |
-| **ChatGPT** | Triangle: ARCH/CROSS concept review, challenge assumptions. |
-| **Gemini** | Triangle: additional perspective. |
-| **Mirko** | Final authority; all git commits; Architect↔Executor copy-channel; production testing. |
+| **Operator** (HI) | Final authority; all git operations; operator decisions; target-environment testing; Architect↔Executor copy-channel where direct access is inefficient. |
+| **Architecture Lead / PM** | Scope, sequencing, concepts, cross-document consistency, AP cuts, work-orders, architecture decisions, Executor review, status/handoff maintenance, and ready-to-run git commands. May edit approved documentation through Gepetto Access; does not commit. |
+| **Triangle Review** | Two AI reviewers + operator (HI) over every PM proposal: independent architecture edge, assumption challenge, hard-to-reverse decisions, targeted dissent. The PM never reviews the PM's own proposal. |
+| **Executor** | Repository/device IST, implementation (*how*), tests, and evidence-backed report. IST-first; never commits. One default terminal executor; an independent read-only analyst/reviewer may be assigned in parallel. |
 
 ### Architect / Executor Protocol
 
-- **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). Mirko commits.
-- **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify`. Executor never commits. **Hard size cap ≤ 5 KiB** (Claude Code terminal limit) — over budget → split the AP, never shrink precision.
+- **Split:** Architect owns *what+why* (order + constraints + acceptance + scope fences) **and** review. Executor owns *how* (impl + tests). The operator commits.
+- **Work-order shape:** role+constraints fence → IST-first ("code wins over the brief") → home/scope → rules → acceptance → report-back incl. ready-to-run `git add` + `git commit --no-verify` (single-line message per §Commit Conventions). Executor never commits. **Hard size cap ≤ 5 KiB** (Claude Code terminal limit) — over budget → split the AP, never shrink precision.
 - **Review-placement invariant:** reviewing instance ≠ implementing instance. Claude Code implements → review sits in Chat (or Codex post-review); never self-review in the same session. Mechanical refactors may skip the second eye; behaviour-risk / ARCH-CROSS may not.
-- **Full-suite gate:** Admin-PowerShell (WinError-5 temp-cleanup); Mirko's elevated run is the per-AP commit gate, executor-independent.
+- **Test execution ownership:** Executors run T0/T1/T2 at standard privilege on `D:\Temp\pytest-scoped` / `D:\Temp\pytest-exec`. The operator runs T3 independently in elevated PowerShell and owns `D:\Temp\pytest-gepetto` exclusively. **Trailing-T3 rule (2026-07-29):** where an AP gate requires T3, a fully green T1 permits committing with T3 run trailing; the T3 result must be reported before the next AP starts; a red trailing T3 halts everything and is fixed forward. Executors get no admin rights (operator ruling 2026-07-25); privilege levels never share a basetemp (WinError 5).
 - **Executor deltas:**
 
 | | Codex | Claude Code |
@@ -115,10 +123,9 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 | What | Who | Rule |
 |------|-----|------|
-| Web research (best practices, specs, alternatives) | Perplexity, Gemini | Claude drafts a research brief, Mirko sends it |
-| IST / reasoning / concept / Triangle authoring | Claude (Chat) | Architect token budget |
-| Implementation + heavy repo/data analysis | Executor (Codex/Claude Code) | IST-first; Architect reviews |
-| Claude web_search / web_fetch | **Forbidden for research tasks** | Only allowed for quick factual lookups during implementation |
+| Web research (best practices, specs, alternatives) | Research AIs (any capable model) | Lead defines the question; primary sources first |
+| Repository/device IST · implementation · heavy repo/data analysis | Executor | IST-first; evidence and exact paths reported to the Lead; Lead reviews |
+| Reasoning, concept, sequencing, Triangle authoring | Lead | Architecture-lead responsibility |
 
 ### Git Workflow
 
@@ -130,9 +137,10 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ### Commit Conventions
 
-- Format: `type(scope): description` (Conventional Commits)
+- Format: `type(scope): description` (Conventional Commits) — **single-line, ≤72 chars**
 - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`
-- All commits: `--no-verify` (manual governance replaces pre-commit hooks)
+- **Body:** normally none. Never restate the diff, files, functions, or test totals. Allow 2–3 lines only for a diff-invisible ruling, overruled review point, or accepted trade-off not recorded elsewhere.
+- Working commits: `--no-verify` (manual governance replaces pre-commit hooks). **Not for merges into `master`** — the `--no-ff` merge commit runs with hooks active; the merge is the gate.
 - Tags: Semantic versioning per phase (e.g., `v2.9.4f`)
 
 ### Refactor Rule
@@ -149,8 +157,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 ### Concept & Runbook Rules
 
 - **One truth per document:** corrections during implementation overrule and fold IN-PLACE with dated markers; approval/interim states live in git history, never as parallel text. Append-only addenda retired (2026-07-20).
-- **Guidance before Authorization (assessment scope):** no subject snapshot hashed without per-combination harvest (model card / vendor playbook / container-docs scan / known-issues), each FOUND or ABSENT_VERIFIED. Divergence from vendor recipe = labeled out-of-vendor-spec at authoring. (Concept §3.2. Manual harvest = W2 output `BL-052_W2_Runtime_Capability_Matrix_Spark.md`, produced during BL-052A-S1 2026-07-21. Its automation — auto-crawl deployment-conditions on acquisition + W5-contract/W6-generator REFUSE profiles lacking a versioned harvest record (operator ruling 2026-07-21) — folds into W5/W6; auto-crawl-on-download deferred per Framework §5. BL-117 dissolved 2026-07-21 as a mis-numbered child BL; number stays burned, index deletion ≠ ID free.)
-- **BL IDs:** next-free = highest EVER used + 1 (closed IDs live on in git tags; index deletion ≠ ID free). Highest used: BL-117.
+- **BL IDs:** next-free = highest EVER used + 1; deletion never frees an ID. Highest used: BL-120.
 - **Runbook dry-run duty:** operator runbooks get one end-to-end dry cycle against the real CLI (fake endpoint ok) BEFORE a maintenance window.
 - **Config defaults need real smoke:** shim-tested logic ≠ tested configuration; every connection/path default fires once against reality before operator use.
 - **Terminal labels in runbooks:** never collide with project taxonomy (W#/S# reserved) — use WIN-CMD / WIN-TUNNEL / SPARK style.
@@ -160,7 +167,7 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 - All APs complete (implemented, committed, checks pass)
 - Smoke test on target environment
 - Section 6 of this doc updated
-- Git commands provided to Mirko for commit + tag
+- Git commands provided to the operator for commit + tag
 - Triangle Review sign-off
 - Handoff created for next chat
 
@@ -168,17 +175,23 @@ This document is a bootstrap artifact for manual + LLM-assisted operation. It wi
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** (umbrella). Framework SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (incl. W↔S crosswalk + amended I2/I4). **BL-052A-S1 CLOSED** (tag `bl-052a-s1`, merged `--no-ff` to `master`; suite 4437 green). Four launch-mechanism classes validated; identity hardening AP-12/13/13b/14 complete; W2 Spark matrix solved. **Current position — pre-W5 cleanup CLOSED (step 4):** doc triage, `gate`→`llmac` rename, evidence relocation out of the working tree, and the four pre-W5 rulings (4a/4b/4c/4d incl. **Catalog-before-Execution**) are all closed and consolidated into **Framework v1.1** (Triangle-passed, corrections incorporated; new invariants I9–I11 + §3b normative detail). **Current step = W5 ACTIVE (Spark only):** concept APPROVED + persisted (`workspace/BL-052_W5_Concept.md` v1.0; ChatGPT concept review incorporated; Contract Triangle fires at AP-3 per I7). Gate = **G3-Spark** (G3-ProArt explicitly open; W5 closes DONE-SPARK). AP-0 DONE (both IST halves + Spark housekeeping ~166 GB). Next: AP-1 vllm_init DHub hardening on `feature/bl-052-campaign` (ONE branch for the rest of BL-052, operator ruling; gate tags on branch). AP order: 1 → 2 → 3 → 4 → 6 → 5 → F → 7. **Vor-Kampagne (W2→W8 transition, before W8-matrix; NOT S1) — reconciled 2026-07-25 after v1.1:** ~~LLM-"personnel-file" doc/DB decision~~ CLOSED by ruling 4a/I10 (records-as-truth + DB as reconstructable projection) · vllm_init Docker-Hub hardening pass (5 NGC-assumption breaks: entrypoint, version-format, marker-guard, quant_algo-suffix, NVIDIA-Release line) — early W5 AP · FC carried_by=reasoning assessment semantics → ML-v1.2 agenda (framework §5; trigger pre-first-qualification) · P-3c prefill budget mechanism unproven (effect validated, max_num_batched_tokens value not evidenced; resolve opportunistically in campaign L0) · env-value hashing + launch_command_hash (W5 descriptor contract) · `content_digest` as a FUTURE subject_id axis — parked; payload digest proves transfer equality only (framework §5) · ~~evidence-root records versioning~~ CLOSED by I10 backup contract (record layer independently backed up; loss = accepted last catastrophe tier). **ProArt/PRP-4 deferred to a separate chapter AFTER the Spark half closes** (WSL2, real VRAM not UMA, own I4 verification — different problem class, do not interleave). Then W5 (guidance harvest mandatory, ceiling-first single-pass) → W6 → S2.
-**Sequence:** W0–W4 DONE. Merged order per framework crosswalk: W4 → S1 → W5 → W6 → S2 → W8-matrix → S3 → W9–W11. **All other BLs postponed until further notice** (operator ruling 2026-07-19) — incl. BL-112, BL-085, BL-084, BL-106, BL-036.
-**Last closed:** BL-115 (2026-07-14 — V1.4 DependsOn β+ header policy, tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`; two-tier grammar landed in Header_Template.md, 159 files swept, 215 stale `pip:<name>@version` tags stripped). Prior: BL-114 (Granian server adoption **WITHDRAWN after pilot**, tag `bl-114-withdrawn`).
+**BL-052 implementation is ABORTED (2026-08-04).** Architecture and test growth became excessive relative to the delivered capability; the program was stopped rather than continued.
+
+**Removed from the tree:** the E³ domain implementation (LLMAC ledger, contracts, campaign, catalog, render), the Epoptis Assessment Center, the EC launch package, their test suites, both LLMAC operator scripts, and the BL-052 hooks in Persistence, the Config Layer, and the MK resilience policy. The external evidence store is deleted.
+
+**Active WP:** none. Branch `feature/bl-052-campaign` now carries **cleanup and restoration only** — no new capability. It removes the aborted implementation and restores a bootable Workbench and a green suite.
+
+**Replacement BL-052 requires a new, narrow concept** before any implementation: a **manual Assessment Center** driven by the existing Device Agent. Explicitly out: LLMAC, the event ledger, autonomous runtime lifecycle, campaign/qualification machinery.
+
+**Next step is operator-owned:** merge the cleanup branch, then decide whether and when to open the replacement concept.
 
 ### Last Completed (3)
 
 | BL | Date | Summary |
 |----|------|---------|
-| BL-115 | 2026-07-14 | V1.4 DependsOn β+ header policy CLOSED (tag `bl-115-depends-on-beta`, branch `feature/bl-115-depends-on-beta`, `--no-ff`). Two-tier grammar in `workspace/Header_Template.md`: pip/npm/nuget versionless (pyproject.toml + uv.lock own truth); service `<name>[@<constraint>]` = functional runtime requirement, never observed version. Section rename `CI Validation → Normative Validation Rules` + honest enforcement-status paragraph (aspirational parser refs corrected — `build_structurizr_map.py` and companion tools are archived in `Z_Archiv/tools_legacy/`; reopen-trigger andocked at BL-001). Codebase sweep: 159 files (154 Gepetto `.py` headers + 5 workspace `.md` front-matter), 215 occurrences stripped across 11 distinct pip names (pytest 92, fastapi 35, pydantic 33, httpx 20, pyyaml 19, uvicorn 9, mcp/fastmcp 2 each, pytest-asyncio/packaging/gitpython 1 each), zero non-header hunks. Stale entries in `workspace/Finished/**` (fastmcp × 2, gitpython) + `KonzeptPhase2.1.md` body-prose examples left untouched — `Finished/` = time-capsule convention. IST insight: no active parser reads `DependsOn` today, so the sweep couldn't break CI — the enforcement claim in V1.4 spec was aspirational; corrected the spec, not the tooling. Suite 3070 (+1 skipped, Admin). Live-smoke green. Concept: `Finished/BL-115_Concept_DependsOn_Header_Policy.md`. |
-| BL-114 | 2026-07-14 | Granian server adoption **WITHDRAWN after pilot** (tag `bl-114-withdrawn`, branch `feature/bl-114-granian`, `--no-ff`). S1/file_service piloted on granian 2.7.9 end-to-end (13/13 compat smoke, full internal governance chain vLLM/Spark→M²→S5→S1 + external MCP path all green — #216 middleware risk did NOT bite, so granian is technically viable). AP-5 A/B (Windows, 3 configs × 4 routes × c1/4/8/16, err=0 everywhere) showed: latency a wash on the real profile (SQLite route + 50ms sleep near-identical uvicorn/granian-asyncio/granian-winloop), HTTP-layer edge invisible at c≤16, **winloop rejected** (no separation from asyncio, and installing it flips `--loop auto` fleet-wide), and **RSS +~40 MB/service constant** (over the 32 MB operator tolerance). Net: performance-neutral at a real RSS cost, no measured benefit; the strategic-substrate justification wasn't firm enough to pay it now, so operator reverted. **Kept on master** (independently valuable): canonical-cwd launcher fix (D-114-CWD, Triangle-ruled: python services launch from `D:\Lab`, Caddy stays on `$CaddyDir`), server-agnostic bench harness + instrument app + compat smoke (`scripts/`), psutil dev-dep. **Reverted:** `http_adapter.py`→uvicorn, granian removed (net-zero vs master). IST wins: granian's `prepare_import` doubles the package prefix when cwd is inside the package (`Gepetto.Gepetto`) — fix is launch-cwd, not `working_dir=`; version audit found zero Windows↔Spark drift (both all-latest, py3.14.6). Reactivation triggers recorded in concept. Spark never migrated (uvicorn/uvloop untouched). Concept: `Finished/BL-114_Concept_Granian_Adoption.md`. |
-| BL-111 | 2026-07-14 | Spark (World-2) interpreter → 3.14.6 + full uv migration CLOSED (tag `bl-111-spark-interpreter-uv`, branch `feature/bl-111`, `--no-ff`). Device-agent moved from pip/`requirements.lock.txt`/py3.12.3 to `pyproject.toml`+`uv.lock` (plain `uv lock` — universal, aarch64 cp314 wheels) + `.python-version=3.14.6`; deploy channel cut over to `uv sync --locked --no-build` with `UV_BIN` wired end-to-end (binding `uv_bin` → ops.py `--uv-bin` → activate.sh validation), `UV_PROJECT_ENVIRONMENT=venv` (rollback-safe), device-scoped `UV_CACHE_DIR`. Interim uvloop 0.22.1 kept, guarded: startup RuntimeError if uvloop+debug (uvloop#715 is debug-only), `UnsetEnvironment=PYTHONASYNCIODEBUG`, one-line asyncio fallback via `config/agent.env` (`GEPETTO_LOOP`). Live-smoke on spark-509a green: first real aarch64 `uv sync --no-build` (no source build), Python 3.14.6, uvloop active + debug off, fallback flip proven. IST wins: `uv lock --universal` doesn't exist (universal by default); braced `${GEPETTO_LOOP}` breaks unit.py format_map → unbraced `$GEPETTO_LOOP`; live fn is `bootstrap()`. Dev-lab scope: operator-accepted residual uvloop risk, recovery = one-line loop flip. Sets up BL-036. Suite 3070 (+1 skipped). Concept: `Finished/BL-111_Concept_Spark_Interpreter_uv.md`. |
+| BL-115 | 2026-07-14 | CLOSED: V1.4 `DependsOn` β+ policy and header sweep. Tag `bl-115-depends-on-beta`; concept `Finished/BL-115_Concept_DependsOn_Header_Policy.md`. |
+| BL-114 | 2026-07-14 | WITHDRAWN after pilot: Granian gave no latency gain and added ~40 MB/service; uvicorn retained. Kept launcher fix, benchmark harness, and psutil. Tag `bl-114-withdrawn`; concept `Finished/BL-114_Concept_Granian_Adoption.md`. |
+| BL-111 | 2026-07-14 | CLOSED: Spark moved to Python 3.14.6 and uv/`uv.lock`; deploy uses `uv sync --locked --no-build`, with guarded uvloop fallback. Tag `bl-111-spark-interpreter-uv`; concept `Finished/BL-111_Concept_Spark_Interpreter_uv.md`. |
 Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is parked until pulled. The strategic sequence lives only in master.md.
 
 ---
@@ -191,13 +204,12 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 |------|-----------|--------|--------|---------|
 | Main | `D:\Lab` | `origin/master` | `master` | Design docs, specs (`workspace/`), Gepetto application code (`Gepetto/`: EC, M2, MK, config) — incl. Device Agents (`Gepetto/EC/device_agents/`) |
 
-**Note:** `D:\Lab\Gepetto` is a subdirectory in the Main repo, NOT a separate repository. The former Spark repo (`gepetto-spark`) was folded in by BL-029 (2026-07-11) and is archived: GitHub repo archived (freeze tag `bl-029-fold-in-source` @ `7d3e366`), local copy in `Z_Archiv`.
+**Repo boundary:** `D:\Lab` is the repo root; `D:\Lab\Gepetto` is the package subtree. The former Spark repo is archived in `Z_Archiv`.
 
 ### Key Directories
 
 | Path | Purpose |
 |------|---------|
-| `D:\Lab\Gepetto\Epoptis\assessment\` | LLM Assessment Center (WP 4.1.1) — erster Epoptis-Bewohner |
 | `D:\Lab\workspace\` | Master.md, concepts, specs |
 | `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) |
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
@@ -320,12 +332,22 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 
 **Provisioning after a governance rebuild (post-BL-079, fully automatic):** `python -m Gepetto.MK.governance apply-topology` restores the complete roster — identity, bindings, workspace_root, display_name, description, visibility from `client_topology.local.json`; authz + approval grants from `authz_manifest.json`. Approval posture on rebuild: read/write revoked to 0/0 for ALL clients (deliberate fail-safe — re-grant via UI). No manual CLI recipe needed; the semantic export/boot gates (C1/C2/C3) verify live==reconstruction continuously.
 
-### Golden Path: Run Tests
+### Golden Path: Tests
+
+§2 owns test triggers; this section is the only command source. `pytest-xdist` is locked and canonical runs use `-n auto`.
 
 ```powershell
 cd D:\Lab
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -v --basetemp=C:\Temp\pytest-gepetto
+
+# Global T3 — elevated operator only
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -q -n auto --basetemp=D:\Temp\pytest-gepetto
 ```
+
+Scope a T0/T1/T2 run by narrowing the path list; the basetemp changes with the privilege level.
+
+- Basetemps: executor `pytest-scoped`/`pytest-exec`; elevated operator `pytest-gepetto`.
+- AP end: full suite once under xdist (ruling 2026-07-31).
+- Any parallel/serial count mismatch is a finding: report differing test IDs and fall back to serial.
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
 
@@ -359,22 +381,22 @@ git push origin master   # or feature branch
 
 ### Component Registry
 
-Component details live in each module's Fact Sheet. Active components:
+Versions and detailed status live only in Fact Sheets.
 
-| Component | Version | Status | Fact Sheet |
-|-----------|---------|--------|------------|
-| S0 Service Registry (EC/registry) | v0.1.0 | Production-Ready | `Gepetto/EC/registry/FACT_SHEET.md` |
-| S1 Access Service (EC/file_service) | v1.8.0 | Production-Ready | `Gepetto/EC/file_service/access-service-factsheet.md` |
-| S2 Router vNext (EC/router) | v1.2.0 | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
-| Device Agent (EC/device_agents) | v1.0.2 | Production (live on spark-509a, Python 3.14.6/uv) | `Gepetto/EC/device_agents/FACT_SHEET.md` |
-| S3 UI (EC/ui) | v0.12.0 | Active | `Gepetto/EC/ui/FACT_SHEET.md` |
-| M² Governance | v1.0.0 | Production-Ready | `Gepetto/M2/FACT_SHEET.md` |
-| S5 Worker Bee (EC/workerbee) | v0.1.0 | Production-Ready | `Gepetto/EC/workerbee/FACT_SHEET.md` |
-| Spark Agent | v0.5.0 | Active | `workspace/FACT_SHEET_SparkAgent.md` |
-| Config Layer | v1.0.0 | Stable | `Gepetto/config/FACT_SHEET.md` |
-| Persistence Framework | v1.0.0 | Stable | `Gepetto/persistence/FACT_SHEET.md` |
-| MK Governance | v1.0.0 | Stable | `Gepetto/MK/governance/FACT_SHEET.md` |
-| Ollama | v0.13.1 | Stable | — |
+| Component | State | Fact Sheet |
+|---|---|---|
+| S0 Service Registry | Production | `Gepetto/EC/registry/FACT_SHEET.md` |
+| S1 Access Service | Production | `Gepetto/EC/file_service/access-service-factsheet.md` |
+| S2 Router vNext | Stable | `Gepetto/EC/router/FACT_SHEET.md` |
+| Device Agent | Production | `Gepetto/EC/device_agents/FACT_SHEET.md` |
+| S3 UI | Active | `Gepetto/EC/ui/FACT_SHEET.md` |
+| M² Governance | Production | `Gepetto/M2/FACT_SHEET.md` |
+| S5 Worker Bee | Production | `Gepetto/EC/workerbee/FACT_SHEET.md` |
+| Spark Agent | Active | `workspace/FACT_SHEET_SparkAgent.md` |
+| Config Layer | Stable | `Gepetto/config/FACT_SHEET.md` |
+| Persistence | Stable | `Gepetto/persistence/FACT_SHEET.md` |
+| MK Governance | Stable | `Gepetto/MK/governance/FACT_SHEET.md` |
+| Ollama | External runtime | — |
 
 ### Services & Ports
 
@@ -387,11 +409,6 @@ Component details live in each module's Fact Sheet. Active components:
 | Caddy Proxy (S4) | Windows | 8080 | routes `/access/*`, `/router/*`, `/m2/*`, UI at `/` |
 | Spark Agent | Spark (192.168.50.151) | 8000 | `/health` |
 | Ollama | Spark | 11434 | `/api/tags` |
-
-### Target Architecture Reference
-
-**Document:** `workspace/Target_Architecture.md` (v1.3)
-**Rule:** Read Target Architecture ONLY at final concept validation (Quality Gate). Do NOT read during concept development — focus on functionality first, validate structure last.
 
 ### Portability & ENV Bridge
 
@@ -408,20 +425,16 @@ Machine-specific values live in `config/runtime.json` + `runtime.local.json` (gi
 
 ### Runtime Configuration
 
-Runtime profiles (vLLM, TensorRT) are defined in YAML specs under `Gepetto/EC/device_agents/targets/dgx_spark/specs/`. Profile details change frequently with container/runtime updates.
+Do not duplicate volatile image, version, or profile counts here.
 
-**Source of Truth for model/runtime data:** S0 Registry DB (`EC/registry/data/registry.db`). Agent Specs generated from Registry.
-**Source of Truth for Spark deployment scripts:** `Gepetto/EC/device_agents/targets/dgx_spark/scripts/*.sh` (deployed to device via the device-agent bundle channel, BL-029)
-**Source of Truth for runtime capabilities:** Capability Store (`~/.cache/gepetto/capabilities/capability_store.json`)
-**Source of Truth for tool declaration (what LLMs see):** Tool Capability Manifest (`Gepetto/EC/contracts/capability_manifest.py`) — neutral owner of tool name/description/param-schema; MCP + Worker projections read from it, HTTP parity-guarded (BL-090). Distinct from the runtime Capability Store above.
-**Source of Truth for runtime dependencies:** `Gepetto/requirements.txt`
-
-| Runtime | Current Container Image | Profiles | Notes |
-|---------|------------------------|----------|-------|
-| vLLM | `vllm:26.02-py3` (vLLM 0.15.1) | 9 profiles, 5 FC-enabled, all 32k (except GPT-OSS-120B: 16k) | Wave 1+2 complete |
-| TensorRT | `release:1.3.0rc7` | 6 profiles on rc7, 1 pinned to `1.3.0rc2`, all 32k | Wave 2 complete |
-| SGLang | `sglang:26.02-py3` | No profiles yet | Container downloaded |
-| Ollama | System service (always-on) | 6 engines (16B–72B) | Unchanged |
+| Concern | Source of truth |
+|---|---|
+| Model/runtime data | S0 Registry DB: `Gepetto/EC/registry/data/registry.db` |
+| Agent specs | `Gepetto/EC/device_agents/targets/dgx_spark/specs/` (generated from Registry) |
+| Spark deployment scripts | `Gepetto/EC/device_agents/targets/dgx_spark/scripts/*.sh` |
+| Runtime capabilities | `~/.cache/gepetto/capabilities/capability_store.json` |
+| LLM-visible tool declarations | `Gepetto/EC/contracts/capability_manifest.py` |
+| Python dependencies | root `pyproject.toml` + `uv.lock` |
 
 ---
 
@@ -442,7 +455,7 @@ Sections: Premises → Context → IST (frozen ground truth) → Design → Deci
 
 **Premises (mandatory):** AI-for-AI (token-efficient, extremely precise — no prose for human auditors); cold-start contract (a zero-memory chat implements from the doc alone — IST frozen in the doc, decisions closed in the doc); scope renegotiable (no rigid not-in-scope list). **No Risks/Fallback sections** — generic risk is understood; concrete safeguards live in the relevant AP.
 
-**Work Packages:** AP-0 = branch; **penultimate AP = Findings Collector** (triage finds during implementation — small fixes here, large → existing backlog item or new BL); last AP = docs + merge. Each AP = one commit (Conventional Commits), Golden-Path green before commit.
+**Work Packages:** AP-0 = branch; **penultimate AP = Findings Collector** (triage finds during implementation — small fixes here, large → existing backlog item or new BL); last AP = docs + merge. Each AP = one commit (Conventional Commits), T1 Impact green before commit; T2/T3 when §2 triggers.
 
 **Handoff = cold-start contract:** what's decided (don't reopen) · what's frozen (don't re-scan) · what's open · what's next · baseline · reference files.
 
@@ -461,14 +474,13 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 
 ---
 
-## 6. Others
-
+## 6. Live Baseline & Backlog
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test Baseline:** **4437 passed + 21 skipped standard-env** (nach 2b-0 Fixture-Freeze-Fix, 2026-07-24; davon 1370 in `tests/e3`) auf Full-Suite-Pfad `Gepetto/config/tests + Gepetto/EC + Gepetto/M2 + Gepetto/persistence/tests + Gepetto/MK + Gepetto/tests + tests/e3` (Pfad korrigiert 2026-07-24: `tests/e3` fehlte seit S1 im Golden-Path-Befehl — Läufe ohne diesen Teil liefern ~3070 und sind KEIN gültiges Commit-Gate). Durable principle: **Tests grün != Live-System grün** — maschinerie-berührende BLs brauchen Live-Smoke als echtes Merge-Gate. Hinweis: Full-Suite scheitert außerhalb Admin-Rechten am Temp-Cleanup von `C:\Temp\pytest-gepetto` (WinError 5); Workaround = Admin-PowerShell oder `C:\Temp\pytest-gepetto` vorher löschen.
+**Test baseline:** `2026-08-04: 3,069 passed + 4 skipped under xdist.` **Tests green != live system green.**
 
+**Parallel execution:** `pytest-xdist` is a locked dev dependency; §3 owns all runnable commands. T-OPT measured identical serial/parallel counts on a 2026-07-30 snapshot (`workspace/T-OPT_Report.md`).
 
-### Backlog
+**Test discipline:** run only the §2-required selection for the checkpoint; declare it in the Work Order and fail closed to T3.
 
-**Document:** `workspace/BacklogMaster.md`.
-**Rule:** Do NOT read BacklogMaster.md during bootstrap. Read ONLY when explicitly requested or when consulting Strategic Sequence.
+**Backlog:** `workspace/BacklogMaster.md`; do not read during bootstrap. Read only when explicitly requested or when consulting Strategic Sequence.

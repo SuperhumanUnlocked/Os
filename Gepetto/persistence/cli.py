@@ -578,6 +578,16 @@ def cmd_export_baseline(
         print(f"{spec.name}: {e.code.value}: {e}", file=sys.stderr)
         return 1
 
+    # A DB whose columns carry none of the generic classes is not this command's
+    # to export; refuse before the gate rather than write an empty seed.
+    if not data["tables"]:
+        print(
+            f"{spec.name}: export selects zero tables under classes "
+            f"{data['classes']}; use the DB-specific export tool",
+            file=sys.stderr,
+        )
+        return 1
+
     # Validate-before-overwrite: a broken or massively-shrunk DB must not
     # overwrite the committed seed (seed-poisoning). Structural floor only;
     # the min-row guard compares the *exported data* against the last seed.

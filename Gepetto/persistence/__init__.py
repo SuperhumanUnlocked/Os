@@ -22,4 +22,15 @@ Gepetto Persistence Framework.
 
 Scope: system databases only (see Charter KR-18). Not used for
 knowledge databases.
+
+The three connection helpers are re-exported here because they are the only part of
+``_db`` another package legitimately needs; consumers import them from the package, not
+the private module.
 """
+from Gepetto.persistence._db import (
+    applied_schema_version,
+    connect_read,
+    connect_write,
+)
+
+__all__ = ["applied_schema_version", "connect_read", "connect_write"]

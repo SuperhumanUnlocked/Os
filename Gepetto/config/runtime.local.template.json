@@ -1,9 +1,15 @@
 {
   "_comment": "Local overrides for runtime.json. Copy to runtime.local.json and adjust values. Only include keys you want to override.",
   "services": {
-    "access": { "port": 8100 },
-    "router": { "port": 8000 },
-    "caddy":  { "port": 8080 }
+    "access": {
+      "port": 8100
+    },
+    "router": {
+      "port": 8000
+    },
+    "caddy": {
+      "port": 8080
+    }
   },
   "spark": {
     "endpoint": "http://127.0.0.1:8000"

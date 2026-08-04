@@ -1,10 +1,10 @@
 # Gepetto OS — Backlog Master
 
-**Version:** v0.75.0  
-**Date:** 2026-07-13  
+**Version:** v0.83.0
+**Date:** 2026-08-04
 **Maintainer:** Mirko Kubin  
 **Ref:** Master.md → Section 6 (Deferred/Backlog replaced by this document)  
-**Last assigned BL-ID:** BL-115  
+**Last assigned BL-ID:** BL-120
 
 
 
@@ -121,7 +121,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-036 | Multi-device setup (second device, laptop workflow) | INFRA | — | NEW | ARCH | XL | IDEA | 2026-03-24 |
 | BL-041 | EC/Router streaming (reduced scope — discovery + direct connect absorbed by BL-046) | EC | S2 | RESEARCH | ARCH | L | IDEA | 2026-07-12 |
 | BL-050 | Profile Generator Infrastructure (DB → Script + Spec-YAML) | EC | S0 | NEW | CROSS | L | IDEA | 2026-04-29 |
-| BL-052 | Local Model Assessment & Runtime Renewal Program (umbrella, ACTIVE) | CROSS | — | OPS | CROSS | XL | ACTIVE | 2026-07-19 |
+| BL-052 | Local Model Assessment & Runtime Renewal (reconception required) | CROSS | — | OPS | CROSS | M | INSUFFICIENT | 2026-08-04 |
 | BL-078 | Governed multi-prompt set + per-channel resolution/delivery (MK/M2 → S2/S5) | MK+M2 | — | NEW | CROSS | L | IDEA | 2026-06-25 |
 | BL-106 | Client & Agent Registration (device model, client↔agent link, agents registry) | CROSS | — | NEW | ARCH | L | IDEA | 2026-07-11 |
 | BL-113 | Gepetto as containerized stack (full-system Docker/Compose operating model) | INFRA | — | RESEARCH | ARCH | XL | IDEA | 2026-07-13 |
@@ -139,11 +139,14 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 | BL-091 | Progressive Tool Disclosure (summary-first, schema-on-demand) | EC | S5 | FEAT | CROSS | L | IDEA | 2026-07-04 |
 | BL-094 | Tunnel UI start/stop control (ChatGPT external_2 in ClientLauncher tab) | EC | — | FEAT | CROSS | M | IDEA | 2026-07-05 |
 | BL-112 | ruff adoption (sole linter + formatter, minimal rule core) | INFRA | — | FEAT | LOCAL | S | READY | 2026-07-13 |
+| BL-118 | Deterministic Test Impact Gate (reconception required) | CROSS | impact | FEAT | CROSS | M | INSUFFICIENT | 2026-08-04 |
+| BL-119 | Parallel AI Development and Repository Decoupling (approved concept v1.2) | INFRA | — | OPS | CROSS | L | READY | 2026-08-04 |
 
 ### Cluster G — Research & Spikes
 
 | ID | Title | Module | Comp | Type | Scope | Size | Maturity | Date |
 |----|-------|--------|------|------|-------|------|----------|------|
+| BL-120 | Development Tooling Assessment & Capability Shortlist (draft concept v0.3) | CROSS | — | RESEARCH | CROSS | L | INSUFFICIENT | 2026-07-30 |
 
 ### Cluster H — Documentation
 
@@ -291,13 +294,13 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 
 **Type:** `NEW` | **Maturity:** `IDEA` | **Last verified:** 2026-04-29
 
-- **SUPERSEDED (2026-07-19):** BL-050 execution is now **W6 (Generator Slice)** of the BL-052 program — minimal slice built after the W5 parameter contract, used productively in the W8 campaign, hardened by campaign findings. SSOT: `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` (§4 W6, I7). The coupling paragraph below is kept as historical record only.
+- **STATUS RESET (2026-08-04):** The BL-052 W6/W11 integration decision is void because that umbrella implementation was aborted. BL-050 again stands as the independent future owner of Registry → script/spec generation and deployment automation. Re-concept against the current Device Agent, uv and repository state before implementation; the historical coupling paragraph below is evidence only.
 - **Strategic coupling (decided 2026-04-29, HISTORICAL):** BL-050 and BL-052 (Phase 4.1.1 Reactivation) are **executed as a coupled pair** at sequence position #6. The Generator is built and immediately deployed as the productive tool for the Profile + Runtime Refresh use case. This avoids two failure modes: (a) building the Generator on hypotheses without a real use case, then waiting weeks for first productive use, and (b) running 4.1.1 with three manual layers (per Slice-2-Übergangsklausel) and then having no productive trigger left to test the Generator on. The coupling makes the Generator's Round-trip-Verifikation a real Live-Smoke and gives 4.1.1 the tooling it would otherwise force into manual mode. BL-052 acts as fallback if the Generator design proves blocked: 4.1.1 can always retreat to the manual three-layer mode under the Slice-2-Übergangsklausel.
 - **Trigger:** Originally Charter §11 Slice 3, deferred during BL-046 Slice 2 planning (2026-04-26) to reduce Slice-2 complexity. Additional trigger: when profile count > ~50 OR Multi-Device (ProArt productive) OR drift incidents between Script/Spec and DB-Row become recurring. **Scope expanded 2026-04-27** to include Spec-YAML generation — see Charter v0.7.6 KR-14 transitional clause.
 - **Vision:** Strategy-Pattern-Generator per Runtime (vLLM, TensorRT, SGLang). Reads a `runtime_instances` row from `EC/registry.db`, produces **two outputs in a single pass**: (1) a runnable shell script on the target device, (2) a Spark-Agent spec-YAML for the resolver. Idempotent. Hand-edit detection (warns or overwrites — TBD).
 - **Why two outputs in one generator:** Both are derived artifacts from the same DB row, both consume the same runtime-specific configuration (`cli_flags`, `quirks`, KV-cache fields, context bounds). Splitting into two generators would duplicate the runtime-strategy dispatch and the DB-read path. Single Profile-Generator with two output emitters per runtime keeps the responsibility unified.
 - **Charter Reference:** KR-14 ("unidirectional data flow: Tooling → DB → Generator → Script + Spec-YAML"). Charter §3.2: "The shell script on the device and the Spark-Agent spec YAML are derived artifacts in the target state, generated from the DB row by BL-050's Profile-Generator."
-- **Slice-2-Übergangs-Klausel (refined v0.7.6):** Until BL-050 is executed, three layers coexist: (1) Spec YAML on Spark, **manually maintained**; (2) Shell script on device, **manually maintained**; (3) Registry DB row, single source of truth for reads. Value-level overrides (KV-cache, max-context, dtype) flow via UI → Spark-Agent Resolver → script argv — no script edit needed, no spec-YAML edit needed. Structural changes (new overridable, new constraint, new argv slot, new default) require operator to edit script + spec-YAML + DB row in parallel during the transitional period. BL-050 eliminates this remaining risk. **Coupling note:** BL-052 (Phase 4.1.1) explicitly tests both modes — Generator-driven path becomes primary, Slice-2-Übergangsklausel manual path remains as documented fallback.
+- **Slice-2-Übergangs-Klausel (refined v0.7.6):** Until BL-050 is executed, three layers coexist: (1) Spec YAML on Spark, **manually maintained**; (2) Shell script on device, **manually maintained**; (3) Registry DB row, single source of truth for reads. Value-level overrides (KV-cache, max-context, dtype) flow via UI → Spark-Agent Resolver → script argv — no script edit needed, no spec-YAML edit needed. Structural changes (new overridable, new constraint, new argv slot, new default) require operator to edit script + spec-YAML + DB row in parallel during the transitional period. BL-050 eliminates this remaining risk.
 - **Scope:**
   - Strategy-Handler per Runtime: `VllmGenerator`, `TrtGenerator`, `SGLangGenerator`. Each consumes the runtime-specific `cli_flags` JSON (validated via Pydantic schemas from BL-046 Slice 2 — already in `tooling.py`) and produces **both** the canonical `*.sh` script template **and** the canonical `*.yaml` spec template.
   - Generator-Library: `Gepetto/EC/registry/generator/` with `base.py` (abstract Strategy with two emit methods: `emit_script()` and `emit_spec()`), `vllm.py`, `trt.py`, `sglang.py`.
@@ -308,7 +311,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
   - Deployment mechanism: Decision Push (Windows-Host → Device via SSH/SCP) vs. Pull (Device polls/pulls from shared mount). Multi-Device-relevant.
   - Hand-edit detection: Hash-Compare. Operator-Warnung bei Drift. Optional: Force-Overwrite.
   - Round-trip-Test: existing manually-curated scripts + spec-YAMLs ↔ generator output. Initial 22 Profile als Verify-Set für beide Outputs.
-  - **Coupled-execution scope:** Concept + Implementation produce the Generator; BL-052 then uses it to refresh profiles + runtimes end-to-end. Generator pain points discovered during BL-052 are fixed in-line where small, otherwise documented as Catch-Up items.
+  - **Productive validation:** Concept + implementation must prove the Generator in a real profile/runtime refresh. A replacement BL-052 may consume it later, but is neither the implementation owner nor a dependency.
   - **Andock (BL-052A-S1 AP-2c, 2026-07-20) — KV-cap CHECK constraints:** the kv-cap column chain (`*_ui_min` ≤ `*_ui_value` ≤ `*_ui_max` ≤ `*_max_technical`) is enforced only by RegistryTooling, not by SQL — add CHECK constraints when this BL touches the `runtime_instances` schema anyway (endpoint SoT normalization above); until then any direct DB write can violate the chain silently.
   - **Endpoint SoT normalization (andock, BL-062 AP-3.5d origin — operator-driven):** today the Spark endpoint is redundant across three places: `config/runtime.json` (`spark.endpoint`, scrubbed to a `127.0.0.1` placeholder by AP-3.5d + `runtime.local.json`/ENV override), and `runtime_instances` itself, whose network columns are *internally* redundant — `endpoint TEXT` (full glued string e.g. `http://192.168.50.151:8001`), `health_url TEXT` (near-duplicate string), and `port INTEGER` (separate but redundant to the string). Target (operator intent, 2026-07): make `runtime_instances` the single endpoint SoT, normalized as **host + port fields** (not a glued string), so a client/device with multiple services (vLLM:8001, Ollama:11434, TRT:8002) is multiple rows sharing a host, and every consumer builds `http://{host}:{port}` from the two fields. The Generator (this BL) is the natural place: it already reads `runtime_instances` rows and emits derived artifacts, so endpoint construction from host+port is one more emit path; `runtime.json` then stops carrying endpoints. **Boundary (do NOT collapse):** the Governance `client_bindings` IP stays **port-free** (auth gate keys on source IP only, never port); the Registry holds host+port for routing and links to the client via the existing `runtime_instances.client_id` FK (added in migration 003). One linked truth (Governance = identity IP, Registry = service host+port), not a duplicated value — resolves the redundancy the operator flagged without merging auth and routing semantics.
 - **Affected Components:** `EC/registry/` (generator package + tests), `Spark/profiles/` (script deployment target), `Spark/agent/specs/` (spec-YAML deployment target), `ProArt/profiles/` (when multi-device active), `master.md` §3 (Golden Path: regenerate profile script + spec).
@@ -321,7 +324,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Dependencies:**
   - BL-046 Slice 2 fully merged (`v1.53.0`) ✅. Specifically: `cli_flags` JSON-Field + Pydantic-Schemas pro Runtime + `created_via` Provenance + helper functions in `spec_generator.py` (preserved during Phase 2.3 stub).
   - BL-051 fully merged (consumer migration done — Generator can assume UI consumes via DTOs, not raw fields).
-  - BL-052 executed in coupled mode (Generator's productive use case).
+  - A real profile/runtime refresh use case is available for productive validation; replacement BL-052 is an optional later consumer, not a dependency.
 - **Estimated Aufwand:** L. Vergleichbar zu Slice 1 oder Slice 2 (~2-3 Wochen wenn produktiv). Scope-Erweiterung von 2026-04-27 (Spec-YAML zusätzlich zu Script) addiert moderaten Aufwand — die Strategy-Skeletons existieren ohnehin pro Runtime, Spec-Emitter ist eine zusätzliche Methode pro Strategy.
 - **Not in Scope:**
   - UI-Edit-Workflow für Profile (eigenes FEAT)
@@ -331,19 +334,16 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 ---
 
 <!-- #BL-052 -->
-### BL-052 — Local Model Assessment and Runtime Renewal Program
+### BL-052 — Local Model Assessment and Runtime Renewal
 
-**Type:** `OPS` | **Maturity:** `ACTIVE` | **Last verified:** 2026-07-19
+**Type:** `OPS` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-08-04
 
-- **Framework (SSOT):** `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` — Triangle-approved + operator-activated 2026-07-19. Umbrella program: sequence W0–W11, invariants I1–I8, gates G0–G8. This card is pointer + andock collector only. The 2026-04-29 stub (Phase 4.1.1 Reactivation + BL-050 coupled-pair model) is superseded — fresh planning, live IST only. BL-050 execution = W6 (Generator Slice) inside the program.
-- **Status:** ACTIVE Strategic Sequence (operator ruling 2026-07-19); all other BLs postponed until further notice. Current step: W0 (W0-A Live Inventory + W0-B Role Synthesis).
-- **Andock findings carried into steps:**
-  - **Hardcoded Spark IP `Epoptis/assessment/config.py:32`** (`"host": "192.168.50.151"`, line verified 2026-07-19 by W0-A; `ACCESS_CLIENT_ID` at :98; also hardcoded ports 8001/8002/11434 + access-service URL + stale "vLLM 0.15.1" comment L64; BL-062 AP-3.5d origin) → **W7**: resolve during Assessment Center v1 rebuild via the runtime.local.json/ENV channel, not a mechanical scrub.
-  - **`assessment/config.py` `ACCESS_CLIENT_ID = "internal_2"` module constant** (BL-053 PIII-17) → **W7**: CLI flag or device profile.
-  - **Three unharmonized Epoptis description layers** (Phase-4.1.1 concept / Assessment Catalog / block comments in `Gepetto/Epoptis/assessment/assessments/`, PIII-17) → **W0-A** inventory, resolved in **W4/W7**.
-  - **Legacy Spark-repo references** (post-BL-029): `D:\Lab\Spark` is gone (folded into `Gepetto/EC/device_agents/`, archive in `Z_Archiv`), but stale references survive in live docs — confirmed: master.md carried 4 (fixed 2026-07-19); `FACT_SHEET_Spark_Runtime.md` §9 (`~/gepetto-spark/`, `/opt/gepetto/profiles/`, `D:\Lab\Spark\agent\specs\`), `FACT_SHEET_SparkAgent.md` double vs. `Gepetto/EC/device_agents/FACT_SHEET.md` (PIII-18) → **W0-A** T6 reference scan; fixes in W0 close-out. Original PIII-18 sediment (`tools/` ~240k, `docs/` ~182k, benchmark files) lives in the archived repo — resolved by archive.
-  - **FP4→NVFP4 residual references** (BL-047 leftover, tests/docstrings/model handles) → **W9/W11** catch-up.
-  - **DB-structure weaknesses under real refresh load** (operator value-driver from the original stub: stress-test of the BL-046 backend in actual use) → observed throughout **W6–W11**, schema deltas only via I7 (own concept + Triangle).
+- **Status:** `ABORTED — RECONCEPTION REQUIRED`. The 2026-07-19 umbrella implementation and its W0–W11/S1–S3 mechanics were retired on 2026-08-04 after architecture and test growth exceeded delivered capability.
+- **Removed implementation:** E³ code, Epoptis Assessment Center, LLMAC/event ledger, campaign/qualification machinery, EC launch package, operator scripts, Persistence/Config/MK integration and their test suites. Archived concepts are historical evidence, not implementation truth.
+- **Retained objective:** assess local model/runtime combinations through real runs and use the results to refresh productive profiles.
+- **Replacement scope:** create a new narrow concept first. The Assessment Center uses the existing Device Agent; the operator starts runtimes manually, assessment measures quality/capability, and selected winners are adopted manually into EC. Excluded: LLMAC, event ledger, autonomous runtime lifecycle, campaign and qualification frameworks.
+- **BL-050 boundary:** BL-050 independently owns future profile-generation and deployment automation; it is not a BL-052 slice.
+- **Activation:** explicit operator decision after the cleanup branch is merged and a new concept is approved.
 
 ---
 
@@ -522,6 +522,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Andock (BL-052A Discovery design, 2026-07-19) — registration consumes the Discovery library/snapshot, no second scanner:** BL-052A delivers the device-inventory **library** (agent-hosted scan) + **EC/Discovery (D1)** (on-demand aggregation; non-operative module class, not an S-service) with a versioned platform-neutral snapshot schema; empty-baseline delta (fresh device, nothing registered) is a designed-valid case. This BL's step (1) discovery MUST consume that snapshot as its base data — registration adds naming/creation/agent-assignment on top, never re-scans. Restart-scan UX (operator vision: on Gepetto start, Discovery detects changes and asks "register new client? send new LLMs to assessment?") is wiring on the same snapshot + E³ delta — belongs here/UI-BL, not in the scanner.
 - **Scope boundary:** registration process + data model + provisioning path. NOT: the deploy channel (BL-029), multi-device runtime orchestration (BL-036), automation triggers (later chain), assessment logic (E³ GATE).
 - **Consumers:** BL-036 (multi-device backend reads the client→agent resolution), later automation chain, E³ GATE Assessment Center (hardware base data).
+- **Andock (BL-052 W6-B, 2026-07-29) — downstream vision, no pre-build:** this device database becomes the authoritative source of the device-bound ResolvedLaunchV1 fields BL-052 introduced (bind_host/bind_port, mounts, gpu_request, ulimits, ipc/network mode, secrets_source_path) — a new supplier for existing fields, no schema rework (additive omit-absent hashing already guarantees cheap extension). A later scout-agent BL consumes these device facts for coarse HF/model candidate selection (hypothesis, harvest-source with provenance "scout@version"); fine assessment = the existing BL-052 path (does it fit, does it start, what performance) with the status ladder COMMAND_READY → SCRIPT_READY → EXECUTABLE_VERIFIED separating claim from observation. Explicitly NO pre-implementation inside BL-052 (σ-pivot); the seams (additive RL fields, per-parameter provenance, stage separation) are the entire preparation.
 - **Naming conventions (docked 2026-07-11, operator question at AP-7):** BL-106 owns the ID conventions for `device_id` (and revisits `agent_id`). Design space: opaque (UUID) vs. structured-readable (`<device>-d<seq>`, lean) vs. hybrid prefix+random. Iron rule regardless of choice: IDs are FORMED from context at assignment but never DERIVED/updated from context afterward — assigned once, frozen forever (hostname/IP changes never touch them). Also decide: assignment authority (operator now, registration process later), uniqueness enforcement (DB constraint), and whether `agent_id` stays identity-coupled (`agent_internal_N` has the same rename weakness) or derives from device_id. Pre-BL-106 assignments (e.g. `spark-509a-d001`) are grandfathered values, not the convention.
 - **Why IDEA:** discovery mechanics, provisioning UX (CLI vs. UI), and the exact schema are undesigned; Triangle-pflicht (ARCH — touches identity model).
 
@@ -554,7 +555,7 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Genesis:** Spin-off of **BL-081** (dissolved 2026-07-13; decisions D4 + D5). Last step of the sweep by operator sequence.
 - **Goal (D4):** ruff as the sole linter + formatter — no black, ever (mixing formats churns). Minimal low-noise core in pyproject.toml: `select = ["F", "E4", "E7", "E9", "I"]`, `ignore = ["E501"]` (line length stays the formatter's job), `target-version` = the live interpreter at execution time (py314 — BL-111 landed World-2 on 3.14.6, matching World-1; not the originally-assumed 3.13). Rule-family expansion (`B`, `UP`, `SIM`) later, separately, only on felt need.
 - **Rollout:** `ruff format` sweep over the whole repo as **one isolated commit** (zero logic mixed in — reviewability), then `ruff check --fix` in small reviewed batches. Deliberately a NEW quality gate, not a replacement of an existing one — the initial churn cost is accepted (operator decision 2026-07-13).
-- **ty decision (D5 — recorded here, deliberately NO own card):** type-checking is NOT introduced. ty is beta (~53% typing-conformance vs. ~98% pyright; no plugin system → cannot model Pydantic-v2 synthesized classes). If type-checking is ever wanted → **pyright first** (native PEP 681 = Pydantic v2 without a plugin); ty only when its plugin system + conformance mature. Own trigger required; no parked card.
+- **Historical type-checking decision (D5, 2026-07-13):** BL-112 itself introduces no type checker and remains Ruff-only. The former "pyright first / ty later" selection is reopened by the operator-directed comparative assessment in **BL-120** (Basedpyright vs Pyrefly vs ty; Pyright reserve). Any type-checker adoption remains outside BL-112 and requires BL-120 evidence plus a separate integration decision.
 - **Acceptance:** ruff config in pyproject.toml; format-sweep commit + lint-fix commits; full suite green after each; how-to line in master.md if ruff joins the routine loop.
 - **Dependencies:** **BL-109** (soft — config home is pyproject.toml).
 - **Why READY:** config decided by research; execution-only.
@@ -580,3 +581,45 @@ Protected items are reviewed manually during backlog triage, not auto-expired.
 - **Cross-links:** **BL-109** (hard dependency — uv/lock foundation the container build reads); **BL-029** (current native deploy channel this would replace/augment on the Spark side); **BL-111** (Spark activate.sh + World-2 pyproject — the deploy surface a container model reshapes); **BL-036** (multi-device — the likely σ-consumer); **BL-085** (Bootstrapper — a container `up` is an alternative to the engine-independent launcher, so the two must be reconciled, not built in parallel).
 - **Why IDEA:** operating-model shift with no active consumer; the package-vs-container axes + dev-loop-under-containers + Spark-container question are all genuinely concept-level. Triangle-Pflicht: YES (ARCH — touches the whole run/deploy model).
 
+---
+
+<!-- #BL-118 -->
+### BL-118 — Deterministic Test Impact Gate
+
+**Type:** `FEAT` | **Module:** `CROSS` | **Component:** `impact` | **Scope:** `CROSS` | **Size:** `M` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-08-04
+
+- **Status:** `RECONCEPTION REQUIRED`. The v1.0 implementation contract is invalid because BL-052 cleanup removed its E³ home, test tree, gate mapping, snapshots and LLMAC sentinels.
+- **Retained objective:** given a Git diff, deterministically select affected tests with evidence and fail closed to T3 when impact is unresolved.
+- **Concept stub:** `workspace/BL-118_Impact_Gate_Concept.md` records the invalidation. Do not implement its retired v1.0 paths, sentinels, APs or test plan.
+- **Sequencing:** after BL-119, perform new IST and author a new concept at an operator-selected activation point.
+
+---
+
+<!-- #BL-119 -->
+### BL-119 — Parallel AI Development and Repository Decoupling
+
+**Type:** `OPS` | **Module:** `INFRA` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `READY` | **Last verified:** 2026-08-04
+
+- **Concept:** APPROVED v1.2 at `workspace/BL-119_Parallel_AI_Development_and_Repository_Decoupling_Concept.md` — **sole implementation truth; supersedes this card entirely.**
+- **One-liner:** enable Claude Code and Codex to implement independent BLs concurrently through one engineering repo with two stable worktrees, private environments, one separate PM truth, serialized fail-closed integration, and relocation-driven removal of brittle path/start/test/adapter/Spark coupling.
+- **Strategic value:** approximately doubles available implementation capacity while converting repository relocation into a system-wide architecture and code-quality stress test.
+- **Activation:** BL-052 abort cleanup merged to `master`, clean baseline, and explicit operator authorization. AP-0a–0d own the read-only boundary/relocation IST; `UNKNOWN > 0` blocks transfer.
+- **Sequencing:** BL-119 precedes any BL-118 reconception or implementation. A later Documentation Refresh targets the final repository/process topology.
+- **Closed reversals:** the claims that the root must remain `D:\Lab`, one `.venv` must be shared, and Claude/Codex may use identical pointer stubs are obsolete; size `S` and Triangle exemption are also replaced by concept §4.
+- **Next:** after the cleanup merge and operator authorization, create `feature/bl-119-parallel-topology`; AP-0a starts the project-owned read-only Startup/Config/Test IST.
+
+
+---
+
+<!-- #BL-120 -->
+### BL-120 — Development Tooling Assessment & Capability Shortlist
+
+**Type:** `RESEARCH` | **Module:** `CROSS` | **Component:** `—` | **Scope:** `CROSS` | **Size:** `L` | **Maturity:** `INSUFFICIENT` | **Last verified:** 2026-07-30
+
+- **Concept:** DRAFT v0.3 at `workspace/BL-120_Development_Tooling_Assessment_Concept.md` — **sole evolving truth for scope, candidate classifications, comparison groups, deferred tools, AP structure, and the non-normative future-process appendix.** Persisted before Triangle approval by explicit operator ruling so this card can remain thin. No broad tooling campaign is authorized.
+- **Completed productivity result:** `pytest-xdist` was compared and integrated during BL-052 (`notOP` dev dependency, `uv.lock`, tests/config, commit); runs were substantially faster and Claude Code gains immediate test-loop productivity. Verdict = KEEP-NOW / EXISTING.
+- **Completed negative integration decision:** `pytest-timeout` 2.4.0 preserved full-suite results with no material overhead and worked well serially, but Windows+xdist surfaced a timed-out test as an opaque crashed/replaced worker without the useful timeout stack. Verdict = DIAGNOSTIC-ON-DEMAND only; no installation or canonical enablement.
+- **Activation rule:** productivity before diagnosis. Tools whose main output is a new finding/backlog list remain classified but unrun until the operator opens capacity to process their results.
+- **Boundaries:** BL-112 remains Ruff owner; BL-118 remains deterministic test-impact owner; no EC capability framework, E³/Epoptis implementation, mandatory new gates, automatic upgrades, or broad fixing of scan findings.
+- **Sequencing:** parked pending operator prioritization. Next action is Triangle review of concept v0.3; approval does not activate dormant quality/security/metrics pilots.
+- **Why INSUFFICIENT:** the structured draft exists, but Triangle review, live baseline capture, and operator approval remain open.
