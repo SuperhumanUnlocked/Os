@@ -69,7 +69,6 @@ class ExportGateFault(StrEnum):
     ROSTER_MEMBER_UNEXPECTED = "roster_member_unexpected"
     ROSTER_MEMBER_MISSING = "roster_member_missing"
     FIELD_DRIFT = "field_drift"
-    LEDGER_INTEGRITY_FAILED = "ledger_integrity_failed"
     SEMANTIC_VALIDATION_UNAVAILABLE = "semantic_validation_unavailable"
 
 

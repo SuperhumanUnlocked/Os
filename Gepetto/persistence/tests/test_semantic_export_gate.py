@@ -229,8 +229,8 @@ class TestGovernanceExportEndToEnd:
         assert gov_spec.baseline_path.exists()
 
     def test_governance_still_selects_seedable_public(self, tmp_path):
-        # The llmac reclassification must not have swept governance: it stays
-        # curated content and keeps exporting through the generic path.
+        # Governance stays curated content and keeps exporting through the
+        # generic path; a reclassification elsewhere must not sweep it.
         registry, gov_spec = self._registry_dict(tmp_path, "internal_0")
         rc = cmd_export_baseline(
             Namespace(db="governance", force_min_row_shrink=False), registry)

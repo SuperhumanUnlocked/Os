@@ -76,7 +76,6 @@ def _valid_raw() -> dict:
         "classification_vocabulary": {
             "table_classes": ["durable-curated", "transient-runtime"],
             "column_classes": [
-                "backup-authoritative",
                 "seedable-public",
                 "seedable-local",
                 "secret-never-seed",

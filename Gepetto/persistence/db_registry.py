@@ -116,29 +116,6 @@ _DEFAULT_DB_REGISTRY: dict[str, DbSpec] = {
             / "governance_baseline.json"
         ),
     ),
-    "llmac": DbSpec(
-        name="llmac",
-        db_path=(
-            _REPO_ROOT / "Gepetto" / "E3" / "llmac"
-            / "data" / "llmac.db"
-        ),
-        migrations_dir=(
-            _REPO_ROOT / "Gepetto" / "E3" / "llmac" / "migrations"
-        ),
-        seeds_dir=None,
-        db_role="llmac_ledger",
-        schema_owner="E3",
-        manifest_path=(
-            _REPO_ROOT / "Gepetto" / "E3" / "llmac"
-            / "classification_manifest.yaml"
-        ),
-        # backups/, never seeds/: the baseline is a backup artifact of an
-        # append-only ledger, not curated content to reseed a fresh DB from.
-        baseline_path=(
-            _REPO_ROOT / "Gepetto" / "E3" / "llmac" / "backups"
-            / "llmac_baseline.json"
-        ),
-    ),
     "access": DbSpec(
         name="access",
         db_path=(

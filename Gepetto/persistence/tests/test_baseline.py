@@ -275,10 +275,10 @@ class TestCli:
     def test_zero_selected_tables_refuses_and_writes_nothing(
         self, tmp_path, capsys
     ):
-        # The llmac shape: nothing is seedable-public, so the generic export
-        # selects no table at all and must point at the owning tool.
+        # A DB whose curated columns carry no exported class selects no table at
+        # all; the generic export must refuse rather than write an empty seed.
         spec = _spec(tmp_path, with_manifest=True,
-                     curated_class="backup-authoritative")
+                     curated_class="seedable-local")
         rc = cmd_export_baseline(
             argparse.Namespace(db="reg"), {"reg": spec}
         )
