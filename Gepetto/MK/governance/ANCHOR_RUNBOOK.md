@@ -17,11 +17,11 @@ copy. Nothing below writes the live DB until step 4.
 | `external_1` (Claude Desktop) | `claude-desktop-01` |
 | `external_2` (ChatGPT)        | `chatgpt-01` (DB-only; no adapter configured on this machine yet) |
 
-## Steps — run from `D:\Lab` in PowerShell (single-line; `;` chains)
+## Steps — run from `D:\Gepetto_Os` in PowerShell (single-line; `;` chains)
 
 **0. Set env once**
 ```powershell
-$env:PYTHONPATH = "D:\Lab"
+$env:PYTHONPATH = "D:\Gepetto_Os"
 ```
 
 **1. Confirm the authored topology file exists** (gitignored; Claude Code generated it from the live roster)

@@ -35,7 +35,7 @@ Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code ch
 
 ## Deploy channel (Golden Path: master.md §3)
 ```powershell
-cd D:\Lab; $env:PYTHONPATH="D:\Lab"
+cd D:\Gepetto_Os; $env:PYTHONPATH="D:\Gepetto_Os"
 uv run --locked python -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark --output bundle.tar.gz [--bundle-version YYYY.MM.DD.N]
 uv run --locked python -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle bundle.tar.gz
 curl http://192.168.50.151:8000/info

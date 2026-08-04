@@ -99,7 +99,7 @@ Status writes target only the named instance; no cross-instance side-effects. Si
 ## CLI
 
 ```powershell
-$env:PYTHONPATH = "D:\Lab"
+$env:PYTHONPATH = "D:\Gepetto_Os"
 uv run --locked python -m Gepetto.EC.registry.cli <subcommand>
 ```
 
@@ -154,8 +154,10 @@ Test-prep helper: `test_support.apply_registry_migrations(db_path)` runs all mig
 
 ## Tests
 
-Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Lab`:
+Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Gepetto_Os`:
 
 ```powershell
-uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-exec-lane-1
 ```
+Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+

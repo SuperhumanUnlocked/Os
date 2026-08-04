@@ -216,7 +216,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403
 - **Append requires existing file** → Append to non-existent file = denied
 - **Ops endpoints require `governance_authorized`** → Layer 3 check in `extract_and_validate_ops_client`; not all slots may access `/ops/*`
-- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Lab` and `ACCESS_CLIENT_ID=<slot_id>`
+- **MCP uses module invocation** → `python -m Gepetto.EC.file_service.adapters.mcp_adapter` with `PYTHONPATH=D:\Gepetto_Os` and `ACCESS_CLIENT_ID=<slot_id>`
 
 ---
 
@@ -224,17 +224,19 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 
 ```powershell
 # Module test suite (component-scoped)
-cd D:\Lab
+cd D:\Gepetto_Os
 uv run --locked python -m pytest Gepetto\EC\file_service -v
 
 # Full repo suite — baseline 1715 tests green (master.md §3)
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=C:\Temp\pytest-gepetto
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -v --basetemp=D:\Temp\pytest-exec-lane-1
 
 # HTTP smoke tests
 curl.exe -s http://127.0.0.1:8100/health | python -m json.tool
 curl.exe -s -H "X-Access-Client-Id: internal_0" http://127.0.0.1:8100/ops/clients | python -m json.tool
-curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "workspace"}' http://127.0.0.1:8100/access_list | python -m json.tool
+curl.exe -s -X POST -H "Content-Type: application/json" -H "X-Access-Client-Id: internal_0" -d '{"path": "Gepetto"}' http://127.0.0.1:8100/access_list | python -m json.tool
 ```
+Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+
 
 ---
 
