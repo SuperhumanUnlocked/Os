@@ -79,7 +79,9 @@ worker_instructions:
     - Gepetto/M2/ — Governance: policy_engine, session_manager, confirmation_hub, HTTP service
     - Gepetto/MK/policies/ — Policy YAML: worker_policy, resilience_policy, worker_instructions
     - Gepetto/config/ — runtime.json, loader.py
-    - workspace/ — Specs, concepts, master.md (documents, not application code)
+    - There is NO workspace/ directory. Specs, concepts and master.md live in a
+      separate PM repository (GEPETTO_PM_HOME), outside your workspace root and
+      unreachable by your tools — never construct a path into it.
     - Spark/ is a separate repository, not part of the main code tree.
     - Never assume top-level folders like M2/ or EC/ exist — always verify with tools.
 
@@ -99,7 +101,8 @@ worker_instructions:
     When the task references a partial or ambiguous filename (e.g., "service.py", "worker_loop"):
     1. Start with access_tree on the most likely directory using the normal depth 2-3 rule.
        For code tasks, start in Gepetto/ (e.g., path: "Gepetto/", depth: 3).
-       For docs/concepts, start in workspace/.
+       Everything you can reach is code; a task asking for specs or concepts must
+       carry them in the prompt — do not go looking for a docs tree.
        If the user names a module (M2, EC, router), start there.
     2. Scan tree output for matching filenames. There may be multiple matches.
     3. If one match clearly fits the task context, use it.

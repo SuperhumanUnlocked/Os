@@ -24,6 +24,7 @@ DependsOn:
 ---
 """
 
+import json
 import os
 import pytest
 from Gepetto.EC.router.config.loader import load_config
@@ -57,10 +58,32 @@ runtime:
 
 
 @pytest.fixture
-def clean_env(monkeypatch):
+def clean_env(monkeypatch, tmp_path):
     for key in list(os.environ.keys()):
-        if key.startswith("ROUTER_"):
+        if key.startswith("ROUTER_") or key.startswith("GEPETTO_"):
             monkeypatch.delenv(key, raising=False)
+    # The loader now sources runtime.port / the Access CORS origin from the
+    # Gepetto config layer; pin it to a bundle carrying the committed defaults
+    # so these tests never depend on the machine's runtime.local.json.
+    monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path)))
+
+
+def _gepetto_bundle(tmp_path, router_port=8000, access_port=8100, access_host="127.0.0.1"):
+    """Minimal Gepetto bundle root (config/runtime.json marker + services)."""
+    root = tmp_path / f"bundle-{router_port}-{access_host}-{access_port}"
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "config" / "runtime.json").write_text(
+        json.dumps({
+            "paths": {"ui_root": "EC/ui"},
+            "services": {
+                "access": {"host": access_host, "port": access_port},
+                "router": {"host": "127.0.0.1", "port": router_port},
+            },
+            "spark": {"endpoint": "http://127.0.0.1:8000"},
+        }),
+        encoding="utf-8",
+    )
+    return root
 
 
 # Env > YAML > Default precedence
@@ -230,3 +253,107 @@ def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):
     spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
     assert ":11434" in spark_backend.base_url
     assert spark_backend.base_url == "http://10.0.0.1:11434"
+
+
+# Port / CORS SSOT: config/runtime.json owns both, router.yaml carries neither.
+
+
+def test_port_comes_from_gepetto_config_not_yaml(tmp_path, clean_env, monkeypatch):
+    """A router.yaml port literal is ignored; the config layer decides."""
+    monkeypatch.setenv("GEPETTO_ROOT", str(_gepetto_bundle(tmp_path, router_port=9001)))
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra="  port: 8000\n"))
+    assert load_config(str(yaml_file)).runtime.port == 9001
+
+
+def test_port_falls_back_when_config_layer_unreachable(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.port == 8000
+
+
+def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
+    bundle = _gepetto_bundle(tmp_path)
+    (bundle / "config" / "runtime.local.json").write_text(
+        json.dumps({"services": {"router": {"port": 9002}}}), encoding="utf-8"
+    )
+    monkeypatch.setenv("GEPETTO_ROOT", str(bundle))
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.port == 9002
+
+
+def test_gepetto_env_override_moves_router_port(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv("GEPETTO_ROUTER_PORT", "9003")
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.port == 9003
+
+
+def test_router_env_still_wins_over_config_layer(tmp_path, clean_env, monkeypatch):
+    """Documented precedence: ROUTER_* env beats every config source."""
+    monkeypatch.setenv("GEPETTO_ROUTER_PORT", "9003")
+    monkeypatch.setenv("ROUTER_RUNTIME_PORT", "9004")
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.port == 9004
+
+
+def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatch):
+    monkeypatch.setenv(
+        "GEPETTO_ROOT",
+        str(_gepetto_bundle(tmp_path, access_host="10.0.0.5", access_port=9100)),
+    )
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.cors_origins == ["http://10.0.0.5:9100"]
+
+
+def test_cors_default_never_degrades_to_empty(tmp_path, clean_env, monkeypatch):
+    """UI must keep reaching Access even with no config layer."""
+    monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
+    assert load_config(str(yaml_file)).runtime.cors_origins == ["http://127.0.0.1:8100"]
+
+
+def test_yaml_cors_entries_kept_as_extras(tmp_path, clean_env):
+    """router.yaml may still list EXTRA origins; the derived one leads."""
+    yaml_file = tmp_path / "router.yaml"
+    yaml_file.write_text(
+        _MINIMAL_YAML.format(extra='  cors_origins: ["http://extra.test"]\n')
+    )
+    origins = load_config(str(yaml_file)).runtime.cors_origins
+    assert origins == ["http://127.0.0.1:8100", "http://extra.test"]
+
+
+def test_shipped_router_yaml_carries_no_port_or_cors_literal():
+    """The tracked YAML must not re-introduce a second port source."""
+    from pathlib import Path
+
+    shipped = (
+        Path(__file__).resolve().parent.parent / "config" / "router.yaml"
+    ).read_text(encoding="utf-8")
+    runtime_block = shipped.split("runtime:", 1)[1].split("\nhealth:", 1)[0]
+    assert "port:" not in runtime_block
+    assert "cors_origins" not in runtime_block
+
+
+_MINIMAL_YAML = """
+backends:
+  - id: test-backend
+    type: ollama
+    base_url: "http://127.0.0.1:11434"
+    health_endpoint: "/api/tags"
+
+engines:
+  - id: test-engine
+    display_name: "Test Engine"
+    backend: test-backend
+    model: "test-model:7b"
+
+runtime:
+  host: "127.0.0.1"
+  log_level: "info"
+{extra}"""

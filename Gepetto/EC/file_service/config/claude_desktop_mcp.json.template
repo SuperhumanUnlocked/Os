@@ -2,7 +2,7 @@
   "_comment": "Machine-specific reference. Copy this gepetto-access block into Claude Desktop's real config (%APPDATA%/Claude/claude_desktop_config.json) and adjust paths. BL-062 AP-4/AP-6: ACCESS_CLIENT_ID must be a valid client_id (external_1, NOT the legacy 'claude_desktop'); ACCESS_ADAPTER_ANCHOR must match the client's process_anchor binding_value in governance.db (set it per-machine, gitignored, never commit a real anchor).",
   "mcpServers": {
     "gepetto-access": {
-      "command": "<ABSOLUTE_PATH_TO_GEPETTO>/venv/Scripts/python.exe",
+      "command": "<ABSOLUTE_PATH_TO_REPO_ROOT>/.venv/Scripts/python.exe",
       "args": [
         "-m", "Gepetto.EC.file_service.adapters.mcp_adapter"
       ],
