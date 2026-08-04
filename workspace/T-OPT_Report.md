@@ -1,5 +1,18 @@
 # T-OPT — Test-runtime measurement spike
 
+> **HISTORICAL SNAPSHOT — 2026-07-30. Do not execute anything below.**
+> Every E3 and gate-runner command in this report targets surfaces removed by the BL-052
+> abort, and the JUnit-to-gate summarizer recommendation is retired with it. The
+> measurements are preserved unchanged as the record of what was measured, not as a
+> current procedure.
+>
+> **Still valid:** on that snapshot, `pytest-xdist -n auto` preserved passed/skipped
+> counts exactly against the serial baselines and reduced wall-clock runtime. That
+> finding is why `-n auto` is canonical today.
+>
+> **Current baseline and the canonical T3 command are owned by `workspace/master.md`**
+> (§3 "Golden Path: Tests", §6 test baseline) — never by this document.
+
 Snapshot: `781107a3` in isolated worktree `D:\Lab-topt`  
 Date: 2026-07-30  
 Result first: no count deviation occurred. Both serial baselines exactly matched the WO expectations, and both xdist runs preserved identical passed/skipped counts.

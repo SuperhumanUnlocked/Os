@@ -1,7 +1,7 @@
 # BL-119 — Parallel AI Development and Repository Decoupling — Concept
 
-**Version:** v1.1 · **Date:** 2026-08-02
-**Status:** APPROVED — activation seam amended by operator: not before BL-052 vLLM Pilot 1, confirmed corrections and the same-combination rerun; operator then decides whether BL-119 interrupts the campaign
+**Version:** v1.2 · **Date:** 2026-08-04
+**Status:** APPROVED — activation seam re-cut after the BL-052 abort (2026-08-04): activation requires the BL-052 abort cleanup merged to `master`, a clean baseline, and explicit operator authorization. The former precondition (BL-052 vLLM Pilot 1, corrections, same-combination rerun) is void — that campaign no longer exists.
 
 ## Premises (read first)
 
@@ -14,7 +14,7 @@
 - **Availability.** Gepetto may remain down during migration; no bridge or dual-active topology is required.
 - **Rollback.** `D:\Lab` remains frozen and intact until final acceptance.
 - **Scope is renegotiable.** §8 items reopen only on new evidence.
-- **Sequence.** BL-052 vLLM Pilot 1 → confirmed corrections → same-combination rerun → operator pause decision → BL-119 → BL-118 implementation.
+- **Sequence.** BL-052 abort cleanup merged to `master` → clean baseline → operator authorization → BL-119 → BL-118 reconception, then implementation.
 - **Gate policy.** Current `master.md` T0/T1/T2/T3 policy governs; T1 per AP commit, T3 on declared global triggers and merge/tag.
 
 **Operator rulings — 2026-07-31**
@@ -60,14 +60,14 @@ AP-0a–0d completes and freezes this section before implementation. Existing ve
 
 - Git root is `D:\Lab`; Python package is child `Gepetto\`; imports use `Gepetto.*`.
 - Root name is not part of the import contract; `[tool.uv] package = false`.
-- Root-aware startup/persistence/gate code derives root from script/module location, including `Gepetto/Start_Gepetto_Workbench.ps1`, `Gepetto/setup.ps1`, `Gepetto/config/loader.py`, `Gepetto/persistence/db_registry.py`, `tools/e3-gates.ps1`, `tools/llmac-run.ps1`, and `tests/e3/gates.py`.
+- Root-aware startup/persistence code derives root from script/module location, including `Gepetto/Start_Gepetto_Workbench.ps1`, `Gepetto/setup.ps1`, `Gepetto/config/loader.py`, and `Gepetto/persistence/db_registry.py`.
 - Current root `.venv` embeds `D:\Lab` and must be recreated.
 - Two dependency worlds exist: root and `Gepetto/EC/device_agents`.
 - `CLAUDE.md`, `AGENTS.md`, and `.claude/` are ignored/untracked and absent from new worktrees.
 - File-Service authorization is per-client `workspace_root`; `D:\` is accepted for development clients.
 - `workspace/Info_Transfer.md` is an atomic-overwrite report channel and cannot serve two lanes.
 - T1 is required per AP commit; T3 is serialized for global triggers and merge/tag.
-- Spark is a remote exclusive resource; `D:\Lab.evidence` is an external sibling path and remains unchanged.
+- Spark is a remote exclusive resource. `D:\Lab.evidence` was deleted with the BL-052 abort; it is not a migration input and no binding to it remains.
 
 AP-0 classifies every active binding as:
 
@@ -84,7 +84,7 @@ RECREATE | EXTERNAL_REBIND | RETIRE | ARCHITECTURAL_DECISION | UNKNOWN
 
 ### 3.1 Staged cutover
 
-1. BL-052 completes the corrected vLLM Pilot-1 rerun; operator authorizes the pause; clean canonical `master`; operator creates `feature/bl-119-parallel-topology`.
+1. BL-052 abort cleanup is merged to `master`; baseline is clean and green; operator authorizes activation; operator creates `feature/bl-119-parallel-topology`.
 2. AP-0 completes the read-only boundary analysis and frozen migration manifest.
 3. Create and secure `D:\Gepetto_PM`; prove remote recovery.
 4. Freeze `D:\Lab` as migration source and rollback state.
@@ -333,7 +333,7 @@ AP-0 freezes exact paths and estimates. Known minimum surfaces:
 
 ## 6. Work Packages
 
-Activation precondition: BL-052 corrected vLLM Pilot-1 rerun complete and pause authorized by the operator; clean canonical `master`; operator creates `feature/bl-119-parallel-topology`; baseline commit and gates recorded.
+Activation precondition: BL-052 abort cleanup merged to `master`; clean canonical `master` with a green baseline; explicit operator authorization; operator creates `feature/bl-119-parallel-topology`; baseline commit and gates recorded.
 
 | AP | Title | Content | Commit |
 |---|---|---|---|
@@ -375,11 +375,10 @@ No AP begins while a prior load-bearing acceptance is open.
 - `SYNC REQUIRED` blocks reassignment and own integration until cleared.
 - Spark deploy records source and final deploy uses verified master.
 - Device Agent health/command/return path remains green.
-- `D:\Lab.evidence` remains intentionally accessible.
 - PM remote recovery and old-root rollback are proven.
 - Final T3 is green from `D:\Gepetto`.
 
-Baseline commit, test count, and exact Golden-Path command are captured after the operator-authorized post-rerun pause in AP activation state.
+Baseline commit, test count, and exact Golden-Path command are taken from `workspace/master.md` §3/§6 at operator-authorized activation and recorded in AP activation state.
 
 ---
 
@@ -391,10 +390,9 @@ Baseline commit, test count, and exact Golden-Path command are captured after th
 | Concurrent full Gepetto stacks | concrete consumer |
 | Multi-root governance | `D:\` boundary becomes unacceptable |
 | Port namespace allocator | parallel port-using T1 becomes necessary |
-| Automated compatibility mapping | BL-118 productive |
+| Automated compatibility mapping | BL-118 reconceived and productive |
 | Automated lane scheduler | manual two-lane allocation becomes costly |
 | PM history extraction | concrete audit need |
-| Rename `D:\Lab.evidence` | evidence architecture redesign |
 | ACTIVE/STAGING/FALLBACK | autonomous E³ deployment lifecycle |
 | Automatic conflict resolution | explicit operator reversal only |
 
@@ -402,16 +400,16 @@ Baseline commit, test count, and exact Golden-Path command are captured after th
 
 ## 9. Handoff
 
-- **Status:** v1.1 APPROVED; implementation blocked until BL-052 completes Pilot 1, confirmed corrections and the same-combination rerun, followed by an explicit operator pause decision.
+- **Status:** v1.2 APPROVED; implementation blocked until the BL-052 abort cleanup is merged to `master` with a clean green baseline and the operator explicitly authorizes activation.
 - **Decided:** §4. Do not reopen worktrees vs. clones, private environments, accepted `D:\` boundary, or AP-0-as-IST absent new evidence.
 - **Ground truth:** §2 is provisional until AP-0d; named read-only outputs AP-0a–0c must be reproduced into §2 before hardening.
-- **Open blocking:** BL-052 corrected Pilot-1 rerun plus operator pause decision; AP-0 `UNKNOWN=0`; PM remote/recovery target before AP-1 cutover.
+- **Open blocking:** BL-052 abort cleanup merged plus operator activation authorization; AP-0 `UNKNOWN=0`; PM remote/recovery target before AP-1 cutover.
 - **Open non-blocking:** backup retention duration; final Codex contract mechanism selected in AP-7.
 - **Next:** after activation, AP-0a read-only WO.
 - **Careful APs:** AP-1 PM cutover, AP-2 source freeze/transfer, AP-10 cutover rehearsal.
 - **Sequencing:** AP-0a → 0b → 0c → 0d → AP-1…AP-12; Mirko performs Git operations and final smoke actions.
-- **Baseline:** captured after the operator-authorized post-rerun pause; target branch `feature/bl-119-parallel-topology`.
-- **References:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/DevelopmentconceptMaster.md`; `workspace/Target_Architecture.md`; `workspace/Coding_Invariants.md`; BL-118 concept.
+- **Baseline:** captured at operator-authorized activation from `master.md` §6; target branch `feature/bl-119-parallel-topology`.
+- **References:** this concept; `workspace/master.md`; `workspace/BacklogMaster.md`; `workspace/DevelopmentconceptMaster.md`; `workspace/Target_Architecture.md`; `workspace/Coding_Invariants.md`; the BL-118 concept (stub — downstream of BL-119 and requiring reconception before implementation).
 
 ### Breakout sessions
 

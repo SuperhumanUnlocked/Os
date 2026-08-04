@@ -23,9 +23,6 @@ ENV/
 # ============================================
 logs/
 *.log
-# Frozen measurement fixtures are evidence, not runtime logs: the E3 suite reads them
-# byte-exact and pins their hashes, so *.log above must not swallow them.
-!tests/e3/fixtures/**/*.log
 *.tmp
 *.temp
 *.bak
@@ -159,12 +156,7 @@ Knowledgebase/Medien/
 Knowledgebase/LIFM/Media/
 Knowledgebase/Social Media/
 
-# ============================================
-# Epoptis Assessment (WP 4.1.1)
-# ============================================
-# JSONL traces are local forensics, not versioned
-Gepetto/Epoptis/assessment/results/
-# Spark Playbooks (reference, not versioned)
+# Spark Playbooks (reference material, not versioned)
 workspace/Spark Playbooks/
 
 # ============================================
@@ -177,12 +169,3 @@ AGENTS.md
 # ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
 # tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.
 Gepetto/EC/Tools/OpenAITunnelclient/
-
-# Temporary BL-052 operator spreadsheet (delete file + this line at BL-052 close)
-workspace/Spark_LLM_Runtime_Overview.ods
-
-# LLMAC ledger backups: generated export bundles + the current baseline the DbSpec
-# names. Machine state that grows with the ledger, like the DB itself.
-Gepetto/E3/llmac/backups/*
-!Gepetto/E3/llmac/backups/.gitkeep
-Gepetto/E3/llmac/data/snapshots/

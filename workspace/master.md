@@ -1,6 +1,6 @@
 # Gepetto OS — Master Orientation
-**Version:** v2.7.2
-**Date:** 2026-08-02
+**Version:** v2.8.0
+**Date:** 2026-08-04
 **Maintainer:** Mirko Kubin
 ---
 
@@ -86,9 +86,8 @@
 | **T2 Domain** | complete suite of the semantic owner | domain-contract changes and planned AP-block checkpoints |
 | **T3 Full** | Golden Path suite | cross-domain/global infrastructure; dependency, config, global-fixture, import/re-export changes; uncertain impact; conflict resolution; T1 ≥60% of full suite; WP merge/tag |
 
-T3 remains the integration oracle. Until BL-118 automates selection, the Architecture Lead declares T1/T2 explicitly in each Work Order; selection must fail closed to T3.
+T3 remains the integration oracle. There is no automated impact selection: the Architecture Lead declares T1/T2 explicitly in each Work Order, and selection must fail closed to T3. Automating it stays a future objective (BL-118, which requires reconception — see its concept).
 
-**BL-052 W5 gate policy:** one versioned file-to-gate mapping for `CORE`, `RUNTIME`, `CONTRACT`, `LEGACY`, and `STAGE_CLOSE` (`WORKFLOW` retired 2026-07-31 in S2b AP-6c; its nine files moved to `CONTRACT`). Executor affected-gate selection is derived only from that mapping; every file carries a decided gate (R5 resolved the last two defaults — no unresolved default remains). **Actual selection economy:** a change touching only mapped test files narrows to their gates; **any** change under `Gepetto/E3/llmac/**` fails closed to all five — no file-level production narrowing exists, and building it is BL-118 work. During an uncommitted AP, run T0 plus mapped affected groups. `LEGACY` runs when touched and at W5 close; `STAGE_CLOSE` runs when the mapping or its runner changes, and at W5 close. **Elevated, non-duplicating:** at **slice close** run all five LLMAC groups on `D:\Temp\pytest-gepetto`; at **WP merge and tag** run the global T3 Golden Path only, which already collects `tests\e3`. Commands: §3 "Golden Path: Tests". No parallel handwritten selection list is allowed.
 - **AP granularity:** APs must be small enough to be implemented in 1–2 AI responses. If more, split further.
 - **Token limits:** If a chat approaches token limits, the current AP must be completed and a handoff created before starting a new chat.
 - **Breakout Sessions:** If an AP is blocked by a side question requiring its own analysis cycle, open a breakout session in a separate chat. Naming: parent WP + `x` suffix (3.3ax, 3.3bx). Closed only when result is integrated back.
@@ -158,7 +157,6 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 ### Concept & Runbook Rules
 
 - **One truth per document:** corrections during implementation overrule and fold IN-PLACE with dated markers; approval/interim states live in git history, never as parallel text. Append-only addenda retired (2026-07-20).
-- **Guidance before Authorization (assessment):** before hashing a subject snapshot, each model/runtime combination needs a versioned harvest covering model card, vendor playbook, container docs, and known issues; each source = FOUND or ABSENT_VERIFIED. Runtime-wide harvest precedes column opening; model-specific harvest precedes its maintenance window. JIT changes timing, never duty. Label vendor-recipe divergence OUT_OF_VENDOR_SPEC. Governing detail: framework §5, concept §3.2, and `workspace/BL-052_W2_Runtime_Capability_Matrix_Spark.md`.
 - **BL IDs:** next-free = highest EVER used + 1; deletion never frees an ID. Highest used: BL-120.
 - **Runbook dry-run duty:** operator runbooks get one end-to-end dry cycle against the real CLI (fake endpoint ok) BEFORE a maintenance window.
 - **Config defaults need real smoke:** shim-tested logic ≠ tested configuration; every connection/path default fires once against reality before operator use.
@@ -177,18 +175,15 @@ T3 remains the integration oracle. Until BL-118 automates selection, the Archite
 
 ## Current Status & Strategic Sequence
 
-**Active WP:** **BL-052 — Local Model Assessment and Runtime Renewal Program** · branch `feature/bl-052-campaign` · framework SSOT `workspace/BL-052_Framework_Assessment_Runtime_Renewal.md` v1.6 (I1–I13).
+**BL-052 implementation is ABORTED (2026-08-04).** Architecture and test growth became excessive relative to the delivered capability; the program was stopped rather than continued.
 
-| Slice | Current truth |
-|---|---|
-| W5 | DONE-SPARK; G3-Spark HELD; no W5 live start permitted. `assess-replay` is the read-only consumer over real S1 evidence. |
-| W6 | DONE (`bl-052-w6-done`): `generate-launch` → render → `project-launch` → `verify-launch`. `EXECUTABLE_VERIFIED` and real-record compatibility remain W8 gates. Concepts: `workspace/BL-052_W6-A_Concept.md`, `workspace/BL-052_W6-B_Concept.md`. |
-| S2a | CLOSED (`bl-052a-s2a-done`): append-only LLMAC ledger, projections/effective views, ingestion, catalog, pre-launch gate, backup, read cutover. Live: 310 events; 8/8 parity; both evidence roots ZERO UNACCOUNTED; watermark 310/310 CLEAN. G4 remains open. |
-| S2b | CLOSED (`bl-052a-s2b-done`): campaign command lifecycle in the ledger, seven record classes + projections, launch admission with dual admissibility, full window saga with orphan trichotomy, strict catalog admission, chaos suite. **G4 CLOSED** — admission COMPUTATION and fail-closed handover are proven; start ENFORCEMENT stays `DUE_W8`. Live: ledger 318 events, watermark CLEAN; the acceptance sealed one `BLOCKED_EVIDENCE` column, admitted one operator-authorized candidate, and REFUSED a well-formed cell with zero domain events. `WORKFLOW` gate retired (six→five). Concept: `workspace/BL-052A-S2b_Concept_Consumer_Slice.md`. |
-| Baseline collapse | CLOSED: corrective slice between S2b and S3-A. Migrations 001–008 replaced by one baseline; `PRAGMA writable_schema` gone from the codebase, not just from future migrations. Admitted event classes moved from an enumerating CHECK into a table with a foreign key that is proven to fire; 17 → 15 classes, the two producerless ones retired outright — neither the code registry nor the baseline seed declares them. Silent projection drop closed (an event could commit with no projection row and no error); ledger error taxonomy split from business refusals across writer, window saga and runner; one owner for command termination. Restore now gates on schema lineage — epoch, migration version, projection version — with a zero-byte guarantee on refusal. Pre-collapse ledger, backups and `llmac-evidence/` retired; `harvest/` preserved. Concept: `workspace/BL-052A_Concept_Ledger_Baseline_Collapse.md`. |
-| Next | S3-A concept v1.2 follows the iterative vLLM pilot. **Phase 0/1 and AP-4 CLOSED**; AP-3 deferred. `QualificationPlanV1` now binds ordered task/evaluator/result-schema references and is consumer-pending until AP-5d. **AP-5a is active:** author the real L0 and essential L1 pilot tasks, evaluators and result schemas as live catalog entries, reusing D21 for the existing function-calling core. AP-5b adds L2, AP-5c device-bound L4, AP-5d the concrete live-resolved plan; AP-6a/b make it executable. Harvest authoring stays MANUAL. |
+**Removed from the tree:** the E³ domain implementation (LLMAC ledger, contracts, campaign, catalog, render), the Epoptis Assessment Center, the EC launch package, their test suites, both LLMAC operator scripts, and the BL-052 hooks in Persistence, the Config Layer, and the MK resilience policy. The external evidence store is deleted.
 
-**Sequence:** W0–W4 → S1 → W5 (G3-Spark HELD) → W6 → S2a/S2b (G4 computation closed) → baseline collapse → **S3-A AP-4–AP-7 minimal vertical pilot build** → **W8 vLLM Pilot 1** → inspect → bounded corrections → **same-combination rerun** → operator expansion decision → later Visit-A expansion/Visit B → W8 TRT → W8 SGLang → W9 → W10 → W11. No next model/runtime and no BL-119 interruption before the corrected pilot rerun unless the operator explicitly changes the seam. **Spark (`internal_2`) only; ProArt P16 (`internal_1`) out of scope, prerequisite BL-036** — built hardware-open.
+**Active WP:** none. Branch `feature/bl-052-campaign` now carries **cleanup and restoration only** — no new capability. It removes the aborted implementation and restores a bootable Workbench and a green suite.
+
+**Replacement BL-052 requires a new, narrow concept** before any implementation: a **manual Assessment Center** driven by the existing Device Agent. Explicitly out: LLMAC, the event ledger, autonomous runtime lifecycle, campaign/qualification machinery.
+
+**Next step is operator-owned:** merge the cleanup branch, then decide whether and when to open the replacement concept.
 
 ### Last Completed (3)
 
@@ -215,7 +210,6 @@ Reference: `BacklogMaster.md` (Cluster + Detail Cards) — everything there is p
 
 | Path | Purpose |
 |------|---------|
-| `D:\Lab\Gepetto\Epoptis\assessment\` | LLM Assessment Center — first Epoptis resident |
 | `D:\Lab\workspace\` | Master.md, concepts, specs |
 | `D:\Lab\Gepetto\EC\file_service\` | Access/File Service (S1) |
 | `D:\Lab\Gepetto\EC\router\` | Router vNext (S2) |
@@ -346,20 +340,13 @@ ChatGPT reaches Gepetto's stdio MCP adapter over OpenAI's Secure MCP Tunnel as `
 cd D:\Lab
 
 # Global T3 — elevated operator only
-uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests tests\e3 -q -n auto --basetemp=D:\Temp\pytest-gepetto
-
-# LLMAC mapping validation
-uv run --locked python tests\e3\gates.py --check
-
-# LLMAC selections — executor examples
-.\tools\e3-gates.ps1 -Gate CONTRACT -PytestArgs '-q','-n','auto'
-.\tools\e3-gates.ps1 -Gate CONTRACT,RUNTIME -PytestArgs '-q','-n','auto'
-.\tools\e3-gates.ps1 -Changed path1,path2 -PytestArgs '-q','-n','auto'
-.\tools\e3-gates.ps1 -All -BaseTemp D:\Temp\pytest-exec -PytestArgs '-q','-n','auto'
+uv run --locked python -m pytest Gepetto\config\tests Gepetto\EC Gepetto\M2 Gepetto\persistence\tests Gepetto\MK Gepetto\tests -q -n auto --basetemp=D:\Temp\pytest-gepetto
 ```
 
+Scope a T0/T1/T2 run by narrowing the path list; the basetemp changes with the privilege level.
+
 - Basetemps: executor `pytest-scoped`/`pytest-exec`; elevated operator `pytest-gepetto`.
-- AP end: full suite once under xdist (ruling 2026-07-31). Slice close: all five LLMAC gates grouped, elevated. WP merge/tag: global T3 only; do not rerun all five because T3 already collects `tests\e3`.
+- AP end: full suite once under xdist (ruling 2026-07-31).
 - Any parallel/serial count mismatch is a finding: report differing test IDs and fall back to serial.
 
 ### Golden Path: Deploy to Spark (Device-Agent Channel, BL-029)
@@ -408,7 +395,6 @@ Versions and detailed status live only in Fact Sheets.
 | Spark Agent | Active | `workspace/FACT_SHEET_SparkAgent.md` |
 | Config Layer | Stable | `Gepetto/config/FACT_SHEET.md` |
 | Persistence | Stable | `Gepetto/persistence/FACT_SHEET.md` |
-| E³ LLMAC Ledger | Active; G4 CLOSED (computation) — start ENFORCEMENT DUE_W8 | `Gepetto/E3/llmac/FACT_SHEET.md` |
 | MK Governance | Stable | `Gepetto/MK/governance/FACT_SHEET.md` |
 | Ollama | External runtime | — |
 
@@ -491,10 +477,10 @@ Required for all Code/Config/Spec/Test files. Key fields: `Header_Standard`, `Co
 ## 6. Live Baseline & Backlog
 **Machine:** ASUS ProArt P16 (RTX 5090, 24GB, CUDA 13.2) + DGX Spark (dual-node target).
 
-**Test baseline (2026-08-02, S3-A AP-4):** E3 = **84 mapped files**; all five E3 gates = **7,957 passed + 6 skipped**. Global full suite remains **11,272 passed + 10 skipped** from AP-2c and was not rerun by AP-4. CONTRACT = **5,128 passed + 6 skipped**. **Tests green != live system green.**
+**Test baseline:** `2026-08-04: 3,069 passed + 4 skipped under xdist.` **Tests green != live system green.**
 
-**Parallel execution:** `pytest-xdist` is a locked dev dependency; §3 owns all runnable commands. T-OPT proved identical serial/parallel counts (`workspace/T-OPT_Report.md`).
+**Parallel execution:** `pytest-xdist` is a locked dev dependency; §3 owns all runnable commands. T-OPT measured identical serial/parallel counts on a 2026-07-30 snapshot (`workspace/T-OPT_Report.md`).
 
-**Test discipline:** run only the §2-required selection for the checkpoint. During iteration use T0/T1 and mapped affected gates; never run all five plus T3 merely to duplicate `tests\e3`.
+**Test discipline:** run only the §2-required selection for the checkpoint; declare it in the Work Order and fail closed to T3.
 
 **Backlog:** `workspace/BacklogMaster.md`; do not read during bootstrap. Read only when explicitly requested or when consulting Strategic Sequence.
