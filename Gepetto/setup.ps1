@@ -581,7 +581,7 @@ if ($CheckUpdates -and $WingetAvailable) {
 
 Write-Host "[8/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
-$UvRequired = "0.11.28"
+$UvRequiredMin = "0.11.28"
 $UvVersion = $null
 try {
     $uvOut = & uv --version 2>$null
@@ -594,7 +594,7 @@ if (-not $UvVersion) {
     Write-Host "  [!!] uv not found." -ForegroundColor Red
     Write-Log "uv: not found"
     if ($WingetAvailable) {
-        if (Request-UserApproval "Install uv $UvRequired via winget?") {
+        if (Request-UserApproval "Install uv (minimum $UvRequiredMin) via winget?") {
             $installed = Invoke-WingetInstall "astral-sh.uv"
             if ($installed) {
                 try {
@@ -613,10 +613,10 @@ if (-not $UvVersion) {
     }
 }
 
-if ($UvVersion -ne $UvRequired) {
-    Write-Host "  [FATAL] uv $UvVersion found, but $UvRequired is required." -ForegroundColor Red
-    Write-Host "         Pin: winget install --id astral-sh.uv --version $UvRequired" -ForegroundColor Gray
-    Write-Log "FATAL: uv version mismatch (found $UvVersion, need $UvRequired)"
+if ([version]$UvVersion -lt [version]$UvRequiredMin) {
+    Write-Host "  [FATAL] uv $UvVersion found, but minimum $UvRequiredMin is required." -ForegroundColor Red
+    Write-Host "         Update: winget upgrade --id astral-sh.uv" -ForegroundColor Gray
+    Write-Log "FATAL: uv version too old (found $UvVersion, need >= $UvRequiredMin)"
     exit 1
 }
 
