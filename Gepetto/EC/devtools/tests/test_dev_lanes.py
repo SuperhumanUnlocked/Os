@@ -1,0 +1,373 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Integration Guard Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.DevTools.Tests.DevLanes"
+# FilePath: "Gepetto/EC/devtools/tests/test_dev_lanes.py"
+# Layer: "Test"
+# Owner: "Mirko Kubin"
+# Status: "Active"
+# Summary: >
+#   State-machine and precondition matrix for tools/dev-lanes.ps1, driven against
+#   throwaway git repositories built under tmp_path. The real repositories are
+#   never touched; every git mutation happens inside a disposable clone.
+# DocID: "devtools-tests-dev-lanes-001"
+# Visibility: "Visible"
+# ---
+
+"""Integration-guard matrix against disposable git repositories."""
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
+_POWERSHELL = shutil.which("powershell") or shutil.which("pwsh")
+
+pytestmark = [
+    pytest.mark.skipif(_POWERSHELL is None, reason="PowerShell not available"),
+    pytest.mark.skipif(shutil.which("git") is None, reason="git not available"),
+    pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
+]
+
+# The guard shells out to `python -m Gepetto.EC.devtools.*`; a disposable repo
+# therefore needs a real (tiny) copy of that package to be a genuine lane root.
+_MIRRORED = (
+    "Gepetto/__init__.py",
+    "Gepetto/EC/__init__.py",
+    "Gepetto/EC/devtools/__init__.py",
+    "Gepetto/EC/devtools/dep_surface.py",
+    "Gepetto/EC/devtools/provenance.py",
+    "Gepetto/EC/devtools/env_guard.py",
+)
+
+EXIT_OK, EXIT_BLOCKED, EXIT_ILLEGAL, EXIT_CONFLICT = 0, 1, 2, 3
+
+
+def _git(cwd, *args, check=True):
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True, text=True, check=check,
+    )
+
+
+class Lanes:
+    """A disposable origin + clone, plus a driver for the guard."""
+
+    def __init__(self, tmp_path):
+        self.origin = tmp_path / "origin.git"
+        self.repo = tmp_path / "work"
+        self.lane_state = tmp_path / "Active_Development_Lanes.md"
+        self.branch = "feature/lane-a"
+
+    def build(self):
+        _git(".", "init", "--bare", "-b", "master", str(self.origin))
+        _git(".", "clone", str(self.origin), str(self.repo))
+        _git(self.repo, "config", "user.email", "test@example.invalid")
+        _git(self.repo, "config", "user.name", "Disposable Test")
+
+        for rel in _MIRRORED:
+            dst = self.repo / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(_REPO_ROOT / rel, dst)
+        (self.repo / "pyproject.toml").write_text("[project]\nname='disposable'\n", encoding="utf-8")
+        # The guard runs python inside this repo; without this the bytecode cache
+        # would show up as an uncommitted change (as it correctly did once).
+        (self.repo / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+        (self.repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+        self.commit("seed")
+        _git(self.repo, "push", "-u", "origin", "master")
+
+        _git(self.repo, "switch", "-c", self.branch)
+        self.write("feature.txt", "lane work\n")
+        self.commit("lane commit")
+        _git(self.repo, "push", "-u", "origin", self.branch)
+        return self
+
+    # --- repo helpers ---
+    def write(self, rel, text):
+        p = self.repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+
+    def commit(self, message):
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-m", message)
+
+    def commit_on_master(self, rel, text, message, push=True):
+        """Add a commit directly on origin's master (simulates another lane)."""
+        side = self.repo.parent / "side"
+        if not side.exists():
+            _git(".", "clone", str(self.origin), str(side))
+            _git(side, "config", "user.email", "side@example.invalid")
+            _git(side, "config", "user.name", "Side Lane")
+        (side / rel).write_text(text, encoding="utf-8")
+        _git(side, "add", "-A")
+        _git(side, "commit", "-m", message)
+        if push:
+            _git(side, "push", "origin", "master")
+
+    def sha(self, ref):
+        return _git(self.repo, "rev-parse", ref).stdout.strip()
+
+    def current_branch(self):
+        return _git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+
+    # --- lock helpers ---
+    @property
+    def lock_path(self):
+        common = _git(self.repo, "rev-parse", "--git-common-dir").stdout.strip()
+        p = Path(common)
+        if not p.is_absolute():
+            p = self.repo / p
+        return p / "gepetto-integration.lock"
+
+    def lock(self):
+        if not self.lock_path.is_file():
+            return None
+        return json.loads(self.lock_path.read_text(encoding="utf-8"))
+
+    def phase(self):
+        lock = self.lock()
+        return "IDLE" if lock is None else lock["phase"]
+
+    # --- driver ---
+    def run(self, command, *extra):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(self.repo)
+        return subprocess.run(
+            [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
+             command, "-RepoRoot", str(self.repo), "-LaneState", str(self.lane_state), *extra],
+            capture_output=True, text=True, cwd=str(self.repo), env=env,
+        )
+
+
+@pytest.fixture
+def lanes(tmp_path):
+    return Lanes(tmp_path).build()
+
+
+class TestHappyPath:
+    def test_preflight_ok_on_a_clean_pushed_branch(self, lanes):
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        assert "PREFLIGHT OK" in r.stdout
+
+    def test_prepare_stages_a_candidate_and_locks(self, lanes):
+        r = lanes.run("prepare")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        lock = lanes.lock()
+        assert lock["phase"] == "INTEGRATING"
+        assert lock["branch"] == lanes.branch
+        assert lock["tested_master_sha"] == lanes.sha("master")
+        assert len(lock["candidate"]) == 64
+        assert lanes.current_branch() == "master"
+
+    def test_verify_promotes_to_verified(self, lanes):
+        lanes.run("prepare")
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        assert lanes.phase() == "VERIFIED"
+
+    def test_release_after_operator_commit_clears_the_lock(self, lanes):
+        lanes.run("prepare")
+        lanes.run("verify")
+        _git(lanes.repo, "commit", "--no-edit")  # the operator's step, not the tool's
+        r = lanes.run("release")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        assert lanes.phase() == "IDLE"
+        assert not lanes.lock_path.exists()
+
+    def test_status_reports_each_phase(self, lanes):
+        assert "IDLE" in lanes.run("status").stdout
+        lanes.run("prepare")
+        assert "INTEGRATING" in lanes.run("status").stdout
+        lanes.run("verify")
+        assert "VERIFIED" in lanes.run("status").stdout
+
+
+class TestPreconditions:
+    def test_dirty_worktree_is_blocked(self, lanes):
+        lanes.write("feature.txt", "uncommitted edit\n")
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "uncommitted changes" in r.stdout
+
+    def test_unpushed_commits_are_blocked(self, lanes):
+        lanes.write("more.txt", "not pushed\n")
+        lanes.commit("unpushed")
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "unpushed commit" in r.stdout
+
+    def test_prepare_refuses_when_preflight_blocks(self, lanes):
+        lanes.write("feature.txt", "dirty\n")
+        r = lanes.run("prepare")
+        assert r.returncode == EXIT_BLOCKED
+        assert lanes.phase() == "IDLE"
+        assert lanes.current_branch() == lanes.branch
+
+    def test_undeclared_dependency_change_is_blocked(self, lanes):
+        lanes.write("uv.lock", "version = 1\n")
+        lanes.commit("touch the dependency contract")
+        _git(lanes.repo, "push")
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "UNDECLARED_DEPENDENCY_MAINTENANCE" in r.stdout
+
+    def test_missing_lane_state_warns_and_keeps_the_block(self, lanes):
+        lanes.write("uv.lock", "version = 1\n")
+        lanes.commit("touch the dependency contract")
+        _git(lanes.repo, "push")
+        r = lanes.run("preflight")
+        assert "no lane state" in r.stdout
+        assert r.returncode == EXIT_BLOCKED
+
+    def test_declared_dependency_maintenance_is_allowed(self, lanes):
+        lanes.write("uv.lock", "version = 1\n")
+        lanes.commit("touch the dependency contract")
+        _git(lanes.repo, "push")
+        lanes.lane_state.write_text(
+            f"| lane 1 | {lanes.branch} | execution_mode: DEPENDENCY_MAINTENANCE |\n",
+            encoding="utf-8",
+        )
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_OK, r.stdout + r.stderr
+        assert "declared DEPENDENCY_MAINTENANCE" in r.stdout
+
+    def test_declaration_for_another_branch_does_not_help(self, lanes):
+        lanes.write("uv.lock", "version = 1\n")
+        lanes.commit("touch the dependency contract")
+        _git(lanes.repo, "push")
+        lanes.lane_state.write_text(
+            "| lane 2 | feature/someone-else | execution_mode: DEPENDENCY_MAINTENANCE |\n",
+            encoding="utf-8",
+        )
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "not for branch" in r.stdout
+
+
+class TestLockContention:
+    def test_second_prepare_is_blocked_and_first_lock_survives(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        before = lanes.lock()
+        r = lanes.run("prepare")
+        assert r.returncode == EXIT_ILLEGAL
+        assert lanes.lock() == before
+
+    def test_preflight_reports_an_existing_lock(self, lanes):
+        lanes.run("prepare")
+        lanes.run("abort")
+        lanes.lock_path.write_text(json.dumps({
+            "schema_version": 1, "lane": "other", "branch": "feature/other",
+            "tested_master_sha": "deadbeef", "phase": "INTEGRATING",
+            "timestamp_utc": "2026-08-05T00:00:00Z", "candidate": None,
+        }), encoding="utf-8")
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "lock held by lane 'other'" in r.stdout
+
+
+class TestVerifyGuards:
+    def test_fingerprint_tamper_fails_verify(self, lanes):
+        lanes.run("prepare")
+        (lanes.repo / "smuggled.txt").write_text("snuck in\n", encoding="utf-8")
+        _git(lanes.repo, "add", "smuggled.txt")
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_BLOCKED
+        assert "candidate fingerprint changed" in r.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+    def test_unstaged_tracked_change_fails_verify(self, lanes):
+        lanes.run("prepare")
+        (lanes.repo / "seed.txt").write_text("edited after prepare\n", encoding="utf-8")
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_BLOCKED
+        assert "unstaged changes" in r.stdout
+
+    def test_new_untracked_file_fails_verify(self, lanes):
+        lanes.run("prepare")
+        (lanes.repo / "stray.txt").write_text("stray\n", encoding="utf-8")
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_BLOCKED
+        assert "untracked" in r.stdout
+
+    def test_origin_master_moving_fails_verify(self, lanes):
+        lanes.run("prepare")
+        lanes.commit_on_master("other-lane.txt", "raced\n", "another lane released first")
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_BLOCKED
+        assert "moved since prepare" in r.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+
+class TestConflict:
+    def test_conflict_auto_aborts_back_to_idle(self, lanes):
+        lanes.commit_on_master("feature.txt", "master's version\n", "conflicting master change")
+        r = lanes.run("prepare")
+        assert r.returncode == EXIT_CONFLICT, r.stdout + r.stderr
+        assert "merge conflict" in r.stdout
+        assert lanes.phase() == "IDLE"
+        assert not lanes.lock_path.exists()
+        assert lanes.current_branch() == lanes.branch
+
+
+class TestIllegalPhase:
+    def test_verify_without_prepare(self, lanes):
+        r = lanes.run("verify")
+        assert r.returncode == EXIT_ILLEGAL
+        assert "illegal phase" in r.stdout
+
+    def test_release_without_verify(self, lanes):
+        lanes.run("prepare")
+        r = lanes.run("release")
+        assert r.returncode == EXIT_ILLEGAL
+        assert lanes.phase() == "INTEGRATING"
+
+    def test_abort_without_a_lock(self, lanes):
+        r = lanes.run("abort")
+        assert r.returncode == EXIT_ILLEGAL
+
+    def test_release_without_the_operator_commit_is_blocked(self, lanes):
+        lanes.run("prepare")
+        lanes.run("verify")
+        r = lanes.run("release")
+        assert r.returncode == EXIT_BLOCKED
+        assert "not a merge commit" in r.stdout
+        assert lanes.phase() == "VERIFIED"
+
+
+class TestAbort:
+    def test_abort_from_integrating_restores_the_branch(self, lanes):
+        lanes.run("prepare")
+        r = lanes.run("abort")
+        assert r.returncode == EXIT_OK
+        assert lanes.phase() == "IDLE"
+        assert lanes.current_branch() == lanes.branch
+
+    def test_abort_from_verified_also_works(self, lanes):
+        lanes.run("prepare")
+        lanes.run("verify")
+        assert lanes.run("abort").returncode == EXIT_OK
+        assert lanes.phase() == "IDLE"
+
+
+class TestForbiddenVerbs:
+    def test_tool_never_issues_a_mutating_verb(self):
+        """The operator commits and pushes; the tool only prints those lines."""
+        text = _TOOL.read_text(encoding="utf-8")
+        code = "\n".join(
+            line for line in text.split("\n")
+            if not line.strip().startswith("#") and "Write-Host" not in line
+        )
+        for verb in ("'commit'", "'push'", "'reset'", "'clean'", "'stash'",
+                     "'--force'", "'-D'", "'cherry-pick'", "'rebase'"):
+            assert verb not in code, f"dev-lanes.ps1 must never issue git {verb}"

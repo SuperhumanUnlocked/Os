@@ -40,7 +40,10 @@ Requires: PowerShell 7.4+.
 #Requires -Version 7.4
 
 param(
-    [switch]$CheckUpdates
+    [switch]$CheckUpdates,
+    # Linked (lane-2) worktrees own no .venv and must never run uv (D23). This
+    # skips every prerequisite/sync step and does only config templates + dirs.
+    [switch]$ConfigOnly
 )
 
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -227,6 +230,15 @@ function Show-AvailableUpdates {
 # ============================================================================
 
 $TotalSteps = 13
+
+if ($ConfigOnly) {
+    Write-Host "  [MODE] -ConfigOnly: steps 1-11 skipped (no prerequisite checks, no uv sync)." -ForegroundColor Yellow
+    Write-Host "         Use this in a linked worktree - it owns no .venv (D23)." -ForegroundColor Gray
+    Write-Log "MODE: -ConfigOnly (steps 1-11 skipped)"
+    $script:EnvReport["Mode"] = "ConfigOnly"
+}
+
+if (-not $ConfigOnly) {
 
 # --- winget Availability (pre-step) ----------------------------------------
 
@@ -743,6 +755,8 @@ if ($daSyncExit -ne 0) {
 
 Write-Host "  [OK] Device-Agent dependencies synced." -ForegroundColor Green
 Write-Log "device-agent uv sync completed successfully"
+
+}  # end if (-not $ConfigOnly)
 
 # --- [12/13] Config Template ----------------------------------------------
 

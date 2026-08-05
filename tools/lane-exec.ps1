@@ -75,6 +75,12 @@ if ($provenanceExit -ne 0) {
     exit $provenanceExit
 }
 
+# A bare "python" in -Command must never resolve to whatever PATH happens to
+# offer: lane 2 owns no .venv, so the system interpreter would silently run the
+# command without the project's dependencies (D23).
+$CanonicalScripts = Split-Path -Parent $CanonicalPython
+$env:PATH = $CanonicalScripts + ';' + $env:PATH
+
 Write-Host "[*] Running: $Command" -ForegroundColor Cyan
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $Command
 exit $LASTEXITCODE

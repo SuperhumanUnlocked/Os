@@ -127,8 +127,12 @@ def check(
     except ValueError:
         lane_index = len(resolved)
         reasons.append(f"lane root is not on sys.path: {root}")
-    for i, entry in enumerate(resolved[:lane_index]):
-        if entry != root and is_repo_root(entry):
+    # De-duplicated: one repo root commonly appears twice (cwd entry + PYTHONPATH
+    # entry) and repeating it adds noise, not information.
+    seen_foreign: set[Path] = set()
+    for entry in resolved[:lane_index]:
+        if entry != root and entry not in seen_foreign and is_repo_root(entry):
+            seen_foreign.add(entry)
             reasons.append(f"foreign repository root precedes the lane root on sys.path: {entry}")
 
     # 4 — no lane-local .venv for a non-primary lane (D23: lane 2 uses the central env)
