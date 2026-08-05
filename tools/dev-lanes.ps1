@@ -25,10 +25,6 @@
 .PARAMETER Branch
     Lane branch. Default: the branch currently checked out in -RepoRoot.
 
-.PARAMETER LaneState
-    Lane-state document consulted for an execution_mode declaration.
-    Default: D:\Gepetto_PM\Active_Development_Lanes.md
-
 .PARAMETER CanonicalPython
     Interpreter used for dep_surface / provenance. Default:
     <RepoRoot>\.venv\Scripts\python.exe, falling back to D:\Gepetto_Os's.
@@ -49,7 +45,6 @@ param(
 
     [string]$RepoRoot = '.',
     [string]$Branch,
-    [string]$LaneState = 'D:\Gepetto_PM\Active_Development_Lanes.md',
     [string]$CanonicalPython,
     [string]$MasterRef = 'master',
     [string]$Remote = 'origin'
@@ -196,23 +191,14 @@ function Resolve-CanonicalPython {
     return 'D:\Gepetto_Os\.venv\Scripts\python.exe'
 }
 
-function Get-DependencyModeDeclaration {
-    <# $true only if the lane-state file declares DEPENDENCY_MAINTENANCE for
-       this branch. Absent file -> $false plus a WARN (D29: no CLI bypass). #>
+function Test-MaintenanceBranch {
+    <# Branch naming: Lane<n>_<Type>_BL<number>_<BL_name>. Authorization comes
+       from the <Type> segment only, so a BL whose name happens to contain
+       "Maintenance" cannot self-authorize. #>
     param([string]$branch)
-    if (-not (Test-Path -LiteralPath $LaneState)) {
-        Write-Warn "no lane state at $LaneState - UNDECLARED stays BLOCK"
-        return $false
-    }
-    $text = Get-Content -LiteralPath $LaneState -Raw
-    if ($text -notmatch 'DEPENDENCY_MAINTENANCE') { return $false }
-    foreach ($line in ($text -split "`n")) {
-        if ($line -match 'DEPENDENCY_MAINTENANCE' -and $line -match [regex]::Escape($branch)) {
-            return $true
-        }
-    }
-    Write-Warn "lane state mentions DEPENDENCY_MAINTENANCE but not for branch '$branch'"
-    return $false
+    $segments = $branch -split '_'
+    if ($segments.Count -lt 2) { return $false }
+    return ($segments[1] -ceq 'Maintenance')
 }
 
 function Invoke-DepSurface {
@@ -297,11 +283,11 @@ function Invoke-Preflight {
     if ($verdict -eq 'CLEAN') {
         Write-Ok 'dependency surface CLEAN'
     } elseif ($verdict -eq 'UNDECLARED') {
-        if (Get-DependencyModeDeclaration -branch $branch) {
-            Write-Ok 'dependency surface UNDECLARED but declared DEPENDENCY_MAINTENANCE in lane state'
+        if (Test-MaintenanceBranch -branch $branch) {
+            Write-Ok 'dependency surface UNDECLARED but branch is a Maintenance lane'
         } else {
             $problems += 'UNDECLARED_DEPENDENCY_MAINTENANCE'
-            Write-Bad 'UNDECLARED_DEPENDENCY_MAINTENANCE (declare execution_mode in the lane state)'
+            Write-Bad 'UNDECLARED_DEPENDENCY_MAINTENANCE (use a Lane<n>_Maintenance_... branch)'
         }
     } else {
         $problems += 'dependency surface could not be determined'

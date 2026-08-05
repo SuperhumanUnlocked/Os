@@ -64,7 +64,6 @@ class Lanes:
     def __init__(self, tmp_path):
         self.origin = tmp_path / "origin.git"
         self.repo = tmp_path / "work"
-        self.lane_state = tmp_path / "Active_Development_Lanes.md"
         self.branch = "feature/lane-a"
 
     def build(self):
@@ -120,6 +119,13 @@ class Lanes:
     def current_branch(self):
         return _git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
+    def rename_branch(self, new_name):
+        """Maintenance authorization lives in the branch name, so tests that
+        exercise it have to move the lane onto a differently-named branch."""
+        _git(self.repo, "branch", "-m", new_name)
+        _git(self.repo, "push", "-u", "origin", new_name)
+        self.branch = new_name
+
     # --- lock helpers ---
     @property
     def lock_path(self):
@@ -144,7 +150,7 @@ class Lanes:
         env["PYTHONPATH"] = str(self.repo)
         return subprocess.run(
             [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
-             command, "-RepoRoot", str(self.repo), "-LaneState", str(self.lane_state), *extra],
+             command, "-RepoRoot", str(self.repo), *extra],
             capture_output=True, text=True, cwd=str(self.repo), env=env,
         )
 
@@ -222,37 +228,23 @@ class TestPreconditions:
         assert r.returncode == EXIT_BLOCKED
         assert "UNDECLARED_DEPENDENCY_MAINTENANCE" in r.stdout
 
-    def test_missing_lane_state_warns_and_keeps_the_block(self, lanes):
-        lanes.write("uv.lock", "version = 1\n")
-        lanes.commit("touch the dependency contract")
-        _git(lanes.repo, "push")
-        r = lanes.run("preflight")
-        assert "no lane state" in r.stdout
-        assert r.returncode == EXIT_BLOCKED
-
     def test_declared_dependency_maintenance_is_allowed(self, lanes):
+        lanes.rename_branch("Lane1_Maintenance_BL120_Dependency_Refresh")
         lanes.write("uv.lock", "version = 1\n")
         lanes.commit("touch the dependency contract")
         _git(lanes.repo, "push")
-        lanes.lane_state.write_text(
-            f"| lane 1 | {lanes.branch} | execution_mode: DEPENDENCY_MAINTENANCE |\n",
-            encoding="utf-8",
-        )
         r = lanes.run("preflight")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
-        assert "declared DEPENDENCY_MAINTENANCE" in r.stdout
+        assert "branch is a Maintenance lane" in r.stdout
 
-    def test_declaration_for_another_branch_does_not_help(self, lanes):
+    def test_maintenance_word_in_bl_name_does_not_authorize(self, lanes):
+        lanes.rename_branch("Lane1_Feature_BL121_Maintenance_Window_UI")
         lanes.write("uv.lock", "version = 1\n")
         lanes.commit("touch the dependency contract")
         _git(lanes.repo, "push")
-        lanes.lane_state.write_text(
-            "| lane 2 | feature/someone-else | execution_mode: DEPENDENCY_MAINTENANCE |\n",
-            encoding="utf-8",
-        )
         r = lanes.run("preflight")
         assert r.returncode == EXIT_BLOCKED
-        assert "not for branch" in r.stdout
+        assert "UNDECLARED_DEPENDENCY_MAINTENANCE" in r.stdout
 
 
 class TestLockContention:
