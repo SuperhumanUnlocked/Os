@@ -1,1 +1,0 @@
-This is a small demo document for Phase 1. It will be sliced into chunks and passed through the pipeline.

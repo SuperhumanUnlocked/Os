@@ -1,1 +1,0 @@
-﻿Second demo document about the pipeline mechanics. It mentions chunks, indexing and retrieval.
