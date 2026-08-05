@@ -92,6 +92,9 @@ Gepetto/tools/caddy/caddy.exe
 # ============================================
 Gepetto/config/runtime.local.json
 Gepetto/var/
+# Device-agent bundles default into Gepetto/var/dist/; this covers an explicit
+# --output somewhere else.
+*.tar.gz
 *.key
 *_secret.*
 *_token.*

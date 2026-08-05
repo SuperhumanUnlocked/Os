@@ -36,10 +36,13 @@ Agent: SemVer `__version__` in `app/__init__.py` — **bump on any agent-code ch
 ## Deploy channel (Golden Path: master.md §3)
 ```powershell
 cd D:\Gepetto_Os; $env:PYTHONPATH="D:\Gepetto_Os"
-uv run --locked python -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark --output bundle.tar.gz [--bundle-version YYYY.MM.DD.N]
-uv run --locked python -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle bundle.tar.gz
+uv run --locked python -m Gepetto.EC.device_agents.deploy build --target-type dgx_spark [--output <path>] [--bundle-version YYYY.MM.DD.N]
+uv run --locked python -m Gepetto.EC.device_agents.deploy deploy --target spark --bundle <path>
 curl http://192.168.50.151:8000/info
 ```
+- **Bundle output:** `--output` defaults to `Gepetto/var/dist/bundle-<release_id>.tar.gz`. `Gepetto/var/` is gitignored, so a build never dirties the worktree; `*.tar.gz` is ignored too for explicit outputs elsewhere.
+- **Source provenance (AP-6):** every bundle records `source` in `release-manifest.json` — `branch`, full `commit`, `dirty`, `built_at` (UTC ISO). **Final deploys originate from verified `master`.** A build from a feature branch is a TEST deploy and is self-identifying through that block; a dirty worktree is allowed but sets `dirty=true` and prints a WARN. The field is additive-optional — bundles built before AP-6 carry no `source` and stay valid.
+- **`~/.gepetto-deploy` is a machine-wide singleton** on the device: one deploy at a time, `SERIAL_GLOBAL`. Two lanes must not deploy concurrently — the staging directory is shared and would be overwritten mid-flight (registry entry lands in AP-9c).
 - **Binding loader search path:** `deploy/binding.py` resolves `deployment_targets.local.yaml` at the **device_agents package root** (`parents[1]` of `deploy/`) — NOT inside `deploy/`, where only the template lives.
 - `deploy` is non-interactive (ssh BatchMode); precondition on device: 3 NOPASSWD rules `systemctl stop|start|restart gepetto-device-agent` (set at bootstrap time via `sudoers.d/gepetto-device-agent`).
 - `bootstrap --target <n> --bundle <b>`: one-time interactive provisioning (layout+chown, identity.json, unit install, first deploy). Port 8000 must be free first. **sudo over ssh needs `-t`.**

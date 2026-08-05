@@ -80,8 +80,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_build = subs.add_parser("build", help="Build a versioned profile bundle (tar.gz).")
     p_build.add_argument("--target-type", dest="target_type", required=True,
                          help="Target class (e.g. dgx_spark).")
-    p_build.add_argument("--output", required=True,
-                         help="Output bundle path (.tar.gz).")
+    p_build.add_argument("--output", default=None,
+                         help="Output bundle path (.tar.gz). Default: "
+                              "Gepetto/var/dist/bundle-<release_id>.tar.gz.")
     p_build.add_argument("--bundle-version", dest="bundle_version", default=None,
                          help="Override bundle_version (default: UTC YYYY.MM.DD.1).")
     p_build.add_argument("--min-agent-version", dest="min_agent_version", default=None,
