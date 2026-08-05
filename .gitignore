@@ -60,6 +60,8 @@ coverage.xml
 .DS_Store
 Thumbs.db
 desktop.ini
+# Office lock/temp files
+~$*
 
 # ============================================
 # Node/NPM
@@ -107,7 +109,6 @@ runtime/
 # ============================================
 # Product Subfolder (separate repo)
 # ============================================
-# /gepetto_os/  # DISABLED - Gepetto_OS/ is now part of main repo
 Z_Archiv/
 Knowledgebase/
 ProjectJanitor_reports/
@@ -145,11 +146,6 @@ Gepetto/MK/governance/config/client_topology.local.json
 Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/service.yaml
 Gepetto/EC/file_service/config/claude_desktop_mcp.json
-
-Knowledgebase/Medien/
-~$*
-Knowledgebase/LIFM/Media/
-Knowledgebase/Social Media/
 
 # ============================================
 # BL-119: PM truth lives in D:\Gepetto_PM
