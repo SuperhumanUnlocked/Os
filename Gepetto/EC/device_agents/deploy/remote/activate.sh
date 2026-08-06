@@ -67,8 +67,13 @@ for req in BUNDLE AGENT_ROOT PROFILES_ROOT RELEASE_ID BUNDLE_ID SERVICE PORT UV_
   fi
 done
 
-# uv interpreter fully vetted BEFORE any on-disk mutation (Step 1): absolute,
-# present, executable, pinned version. A bad uv must never leave a half-staged tree.
+VERIFY="$BUNDLE/bundle_verify.py"          # verifier shipped at bundle root
+
+# uv interpreter fully vetted BEFORE any mutation of the managed agent/profile
+# release roots (Step 1): absolute, present, executable, and satisfying the
+# dependency policy. A bad uv must never leave a half-staged tree. (The caller
+# has already extracted this bundle into staging by the time we run; nothing
+# under AGENT_ROOT / PROFILES_ROOT has been touched yet.)
 if [[ "$UV_BIN" != /* ]]; then
   echo "uv-bin must be an absolute path: $UV_BIN" >&2
   exit "$E_VALIDATION"
@@ -77,13 +82,14 @@ if [[ ! -f "$UV_BIN" || ! -x "$UV_BIN" ]]; then
   echo "uv-bin not an executable file: $UV_BIN" >&2
   exit "$E_VALIDATION"
 fi
-UV_VERSION_LINE="$("$UV_BIN" --version 2>/dev/null || true)"
-if [[ "$UV_VERSION_LINE" != "uv 0.11.28"* ]]; then
-  echo "uv-bin version must be uv 0.11.28, got: ${UV_VERSION_LINE:-<none>}" >&2
+# The floor is read from the pyproject THIS bundle carries -- never a literal
+# here, so the policy has exactly one home. The verifier names the cause on
+# stderr; let it through instead of swallowing it.
+if ! "$PYTHON_BIN" "$VERIFY" check-uv-version \
+      --pyproject "$BUNDLE/agent/pyproject.toml" --uv-bin "$UV_BIN"; then
   exit "$E_VALIDATION"
 fi
 
-VERIFY="$BUNDLE/bundle_verify.py"          # verifier shipped at bundle root
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:${PORT}/info}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}"
 

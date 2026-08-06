@@ -14,7 +14,8 @@ Maturity: "3 - Review"
 Status: "Active"
 Summary: >
   On-target verifier: sha256 check of a bundle (or a single part) against its
-  manifest, minimal-SemVer min-agent gate, and health polling. Stdlib only.
+  manifest, minimal-SemVer min-agent gate, uv-version gate read from the
+  bundle's own dependency policy, and health polling. Stdlib only.
 DocID: "da-bundle-verify-001"
 Visibility: "Visible"
 Calls: []
@@ -31,8 +32,10 @@ manifests.py does with those libraries. The two must agree on the hash scheme
 import argparse
 import hashlib
 import json
+import re
 import sys
 import time
+import tomllib
 from pathlib import Path
 
 RELEASE_MANIFEST_NAME = "release-manifest.json"
@@ -104,6 +107,78 @@ def check_version(bundle_dir, agent_version: str) -> bool:
     return version_ge(agent_version, pm["min_agent_version"])
 
 
+# === uv version gate ===
+#
+# The uv floor has ONE home: [tool.uv] required-version in the pyproject the
+# bundle carries. Nothing here (or in activate.sh) may hold a literal version --
+# a bundle is gated by its own policy, not by whatever the gate was built with.
+# tomllib is stdlib from 3.11; the device python3 is 3.12.3, so this stays
+# inside the stdlib-only rule that governs this module.
+
+# Only a lower bound is interpretable as "minimum". Any other operator states a
+# policy this gate cannot honour, so it is refused rather than guessed at.
+_REQUIRED_VERSION_RE = re.compile(r">=\s*(\d+\.\d+\.\d+)")
+_UV_VERSION_RE = re.compile(r"uv\s+(\d+\.\d+\.\d+)(?:\s|$)")
+
+
+def parse_required_version(pyproject_path) -> str:
+    """Minimum uv version from [tool.uv] required-version. Accepts exactly the
+    form ">=MAJOR.MINOR.PATCH". Raises ValueError naming the reason for a
+    missing file, a missing key, or any other operator (fail-closed)."""
+    path = Path(pyproject_path)
+    try:
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except OSError as e:
+        raise ValueError("cannot read dependency policy at %s: %s" % (path, e))
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError("malformed TOML at %s: %s" % (path, e))
+    spec = data.get("tool", {}).get("uv", {}).get("required-version")
+    if spec is None:
+        raise ValueError("no [tool.uv] required-version in %s" % (path,))
+    if not isinstance(spec, str):
+        raise ValueError(
+            "[tool.uv] required-version in %s is not a string: %r" % (path, spec)
+        )
+    match = _REQUIRED_VERSION_RE.fullmatch(spec.strip())
+    if match is None:
+        raise ValueError(
+            'unsupported [tool.uv] required-version %r in %s: this gate accepts '
+            'only ">=MAJOR.MINOR.PATCH"' % (spec, path)
+        )
+    return match.group(1)
+
+
+def parse_uv_version(output: str) -> str:
+    """Version out of a `uv --version` line ("uv 0.12.1 (hash date)")."""
+    match = _UV_VERSION_RE.match((output or "").strip())
+    if match is None:
+        raise ValueError("unreadable uv --version output: %r" % (output,))
+    return match.group(1)
+
+
+def read_uv_version(uv_bin, runner=None) -> str:
+    """Version reported by `<uv_bin> --version`. `runner` is injectable
+    (defaults to subprocess.run) so tests never spawn a real uv. Raises
+    ValueError naming the reason when uv cannot be run or read."""
+    if runner is None:
+        import subprocess
+
+        def runner(argv):
+            return subprocess.run(argv, capture_output=True, text=True, timeout=30)
+
+    try:
+        proc = runner([str(uv_bin), "--version"])
+    except Exception as e:  # OSError, timeout, anything the runner raises
+        raise ValueError("cannot execute %s --version: %s" % (uv_bin, e))
+    if proc.returncode != 0:
+        raise ValueError(
+            "%s --version failed (exit %s): %s"
+            % (uv_bin, proc.returncode, (proc.stderr or "").strip())
+        )
+    return parse_uv_version(proc.stdout)
+
+
 # === health polling ===
 
 def wait_health(url: str, timeout: float, interval: float = 2.0, opener=None) -> bool:
@@ -153,6 +228,26 @@ def _cmd_check_version(args) -> int:
     return 0 if ok else 1
 
 
+def _cmd_check_uv_version(args) -> int:
+    # Fail-closed: an unreadable policy or an unreadable uv is exit 2, a real
+    # version shortfall is exit 1. activate.sh treats both as E_VALIDATION; the
+    # split matches check-version and keeps the two causes distinguishable.
+    try:
+        minimum = parse_required_version(args.pyproject)
+        installed = read_uv_version(args.uv_bin)
+    except ValueError as e:
+        print("uv version gate: %s" % e, file=sys.stderr)
+        return 2
+    if not version_ge(installed, minimum):
+        print(
+            "uv version gate: %s is uv %s, below the bundle policy >=%s"
+            % (args.uv_bin, installed, minimum),
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
 def _cmd_wait_health(args) -> int:
     return 0 if wait_health(args.url, args.timeout) else 1
 
@@ -174,6 +269,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--bundle", required=True)
     p_ver.add_argument("--agent-version", dest="agent_version", required=True)
     p_ver.set_defaults(func=_cmd_check_version)
+
+    p_uv = subs.add_parser(
+        "check-uv-version",
+        help="Gate: installed uv >= the pyproject's [tool.uv] required-version.",
+    )
+    p_uv.add_argument("--pyproject", required=True, help="Path to the bundle's pyproject.toml.")
+    p_uv.add_argument("--uv-bin", dest="uv_bin", required=True)
+    p_uv.set_defaults(func=_cmd_check_uv_version)
 
     p_health = subs.add_parser("wait-health", help="Poll a URL until HTTP 200 or timeout.")
     p_health.add_argument("--url", required=True)
