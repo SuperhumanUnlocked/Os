@@ -12,6 +12,12 @@
     primary lane. A non-primary lane owns no .venv (D23), so pass
     -CanonicalPython pointing at the primary lane's interpreter.
 
+    -Command always runs in a PowerShell 7 child, resolved once to an absolute
+    path and reported before the child starts. The caller's own edition is never
+    inherited and there is no fallback to Windows PowerShell: an executor run has
+    to be reproducible from any shell, and the shell it used has to be a stated
+    fact in the output.
+
 .PARAMETER LaneRoot
     Assigned lane root (worktree). Required.
 
@@ -25,6 +31,10 @@
 .PARAMETER NonPrimary
     Lane 2+: additionally assert the lane owns no local .venv.
 
+.PARAMETER PowerShellPath
+    Absolute path to the PowerShell 7 executable that runs -Command. Defaults to
+    the resolved `pwsh`. Anything reporting a major version below 7 is refused.
+
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Command "python -m pytest Gepetto\M2 -q"
 
@@ -37,7 +47,8 @@ param(
     [Parameter(Mandatory = $true)][string]$LaneRoot,
     [Parameter(Mandatory = $true)][string]$Command,
     [string]$CanonicalPython,
-    [switch]$NonPrimary
+    [switch]$NonPrimary,
+    [string]$PowerShellPath
 )
 
 Set-StrictMode -Version 2.0
@@ -81,6 +92,52 @@ if ($provenanceExit -ne 0) {
 $CanonicalScripts = Split-Path -Parent $CanonicalPython
 $env:PATH = $CanonicalScripts + ';' + $env:PATH
 
+# PowerShell 7 is the canonical automation shell (operator ruling 2026-08-06).
+# Resolve it ONCE to an absolute path: PATH resolution at spawn time, or the
+# caller's own edition, would make the same work order run differently depending
+# on who launched it. There is deliberately NO fallback to Windows PowerShell -
+# a missing 7 blocks the command rather than silently downgrading it.
+$Pwsh = ''
+if ($PowerShellPath) {
+    if (-not (Test-Path -LiteralPath $PowerShellPath -PathType Leaf)) {
+        Write-Host "[FATAL] -PowerShellPath not found: $PowerShellPath" -ForegroundColor Red
+        Write-Host "        Command NOT executed." -ForegroundColor Red
+        exit 2
+    }
+    $Pwsh = (Resolve-Path -LiteralPath $PowerShellPath).Path
+} else {
+    $found = Get-Command -Name 'pwsh' -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $found) {
+        Write-Host "[FATAL] PowerShell 7 (pwsh) not found - command NOT executed." -ForegroundColor Red
+        Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Yellow
+        Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Yellow
+        Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Yellow
+        exit 2
+    }
+    $Pwsh = @($found)[0].Source
+}
+
+# Asking the executable for its own version proves three things at once: the path
+# is runnable, it really is 7+, and the number we print is measured rather than
+# assumed. An override aimed at powershell.exe fails here, as it should.
+$PwshVersion = ''
+try {
+    $PwshVersion = (& $Pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()' | Select-Object -Last 1)
+} catch {
+    $PwshVersion = ''
+}
+$PwshMajor = 0
+if ($PwshVersion) {
+    try { $PwshMajor = ([version](([string]$PwshVersion).Trim())).Major } catch { $PwshMajor = 0 }
+}
+if ($PwshMajor -lt 7) {
+    Write-Host "[FATAL] Not a usable PowerShell 7 executable: $Pwsh" -ForegroundColor Red
+    Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Red
+    Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Yellow
+    exit 2
+}
+
+Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
 Write-Host "[*] Running: $Command" -ForegroundColor Cyan
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -Command $Command
+& $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
 exit $LASTEXITCODE

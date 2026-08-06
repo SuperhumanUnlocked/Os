@@ -12,7 +12,8 @@
 # Summary: >
 #   State-machine and precondition matrix for tools/dev-lanes.ps1, driven against
 #   throwaway git repositories built under tmp_path. The real repositories are
-#   never touched; every git mutation happens inside a disposable clone.
+#   never touched; every git mutation happens inside a disposable clone. The whole
+#   matrix runs once per installed PowerShell edition (5.1 and 7).
 # DocID: "devtools-tests-dev-lanes-001"
 # Visibility: "Visible"
 # ---
@@ -24,15 +25,68 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
-_POWERSHELL = shutil.which("powershell") or shutil.which("pwsh")
+
+# PowerShell 7 is the canonical automation shell; Windows PowerShell 5.1 stays a
+# tested compatibility platform (operator ruling 2026-08-06). Both get the whole
+# matrix, so a guard that works by hand under one edition cannot be silently
+# broken under the other.
+_EDITIONS = ("powershell", "pwsh")   # exactly these two -- never a broader scan,
+                                     # or a future preview install would quietly
+                                     # become a mandatory platform.
+
+
+class Shell(NamedTuple):
+    name: str      # the command as invoked: "powershell" (5.1) or "pwsh" (7+)
+    path: str      # resolved absolute path, what subprocess actually runs
+    version: str   # $PSVersionTable.PSVersion, so a failure names the edition
+
+
+def _shell_version(path: str) -> str:
+    try:
+        proc = subprocess.run(
+            [path, "-NoProfile", "-NonInteractive", "-Command",
+             "$PSVersionTable.PSVersion.ToString()"],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    if proc.returncode != 0:
+        return "unknown"
+    lines = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+    return lines[-1] if lines else "unknown"
+
+
+def _installed_shells():
+    """Every installed edition, deduplicated by resolved path (one binary reached
+    under two names is one platform, not two)."""
+    shells, seen = [], set()
+    for name in _EDITIONS:
+        found = shutil.which(name)
+        if found is None:
+            continue
+        path = str(Path(found).resolve())
+        key = os.path.normcase(path)
+        if key in seen:
+            continue
+        seen.add(key)
+        shells.append(Shell(name, path, _shell_version(path)))
+    return shells
+
+
+_SHELLS = _installed_shells()
+# A placeholder keeps collection well-formed when nothing is installed; the
+# module-level skipif below is what actually skips those cases.
+_SHELL_PARAMS = [pytest.param(s, id="%s-%s" % (s.name, s.version)) for s in _SHELLS] \
+    or [pytest.param(None, id="no-powershell")]
 
 pytestmark = [
-    pytest.mark.skipif(_POWERSHELL is None, reason="PowerShell not available"),
+    pytest.mark.skipif(not _SHELLS, reason="no PowerShell edition available"),
     pytest.mark.skipif(shutil.which("git") is None, reason="git not available"),
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
@@ -61,10 +115,11 @@ def _git(cwd, *args, check=True):
 class Lanes:
     """A disposable origin + clone, plus a driver for the guard."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, shell):
         self.origin = tmp_path / "origin.git"
         self.repo = tmp_path / "work"
         self.branch = "feature/lane-a"
+        self.shell = shell
 
     def build(self):
         _git(".", "init", "--bare", "-b", "master", str(self.origin))
@@ -149,15 +204,20 @@ class Lanes:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(self.repo)
         return subprocess.run(
-            [_POWERSHELL, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
+            [self.shell.path, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
              command, "-RepoRoot", str(self.repo), *extra],
             capture_output=True, text=True, cwd=str(self.repo), env=env,
         )
 
 
+@pytest.fixture(params=_SHELL_PARAMS)
+def shell(request):
+    return request.param
+
+
 @pytest.fixture
-def lanes(tmp_path):
-    return Lanes(tmp_path).build()
+def lanes(tmp_path, shell):
+    return Lanes(tmp_path, shell).build()
 
 
 class TestHappyPath:
