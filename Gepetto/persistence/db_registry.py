@@ -37,7 +37,7 @@ from pathlib import Path
 
 from Gepetto.persistence.runner import MigrationError, MigrationRunner
 
-# db_registry.py -> persistence -> Gepetto -> D:\Lab (= repo root).
+# db_registry.py -> persistence -> Gepetto -> repo root.
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 

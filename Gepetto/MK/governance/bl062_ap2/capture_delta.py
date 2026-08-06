@@ -63,7 +63,7 @@ from Gepetto.MK.governance.identity import (
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
 
-# bl062_ap2/ -> governance/ ; parents[4] -> D:\Lab
+# bl062_ap2/ -> governance/ ; parents[4] -> repo root
 _GOV_DIR = Path(__file__).resolve().parents[1]
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 
