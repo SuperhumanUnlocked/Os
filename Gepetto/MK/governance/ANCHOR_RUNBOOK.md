@@ -44,10 +44,22 @@ uv run --locked python -m Gepetto.persistence snapshot --db governance
 uv run --locked python -m Gepetto.MK.governance apply-topology
 ```
 
-**5. Verify the live DB (read-only; must print `VERIFY: GREEN`)**
+**5. Verify the live DB (read-only)**
 ```powershell
 uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse verify
 ```
+> **Historical BL-062 cutover oracle — NOT valid for current topology verification.**
+> Its embedded expectation still encodes the original cutover state, including
+> `internal_2 = 192.168.50.197`. That address was corrected to `192.168.50.151`
+> on 2026-08-06 (BL-119 F8: the Spark's wifi interface was named where its
+> ethernet source address belongs), so this command now reports RED by design.
+> **Do not use its verdict to assess a current `apply-topology` result.** Read the
+> per-client lines it prints — they show the live DB and are still useful — but
+> ignore the summary. Replacement is owned by BL-106.
+>
+> To confirm a topology change today, compare directly and read-only: the client's
+> bindings in `client_topology.local.json`, the same client's bindings in the live
+> DB, and the absence of the superseded value.
 
 **6. Update Claude Desktop's REAL config** — the load-bearing edit. Open
 `%APPDATA%\Claude\claude_desktop_config.json` and, in the `gepetto-access` server's `env`,
@@ -69,11 +81,9 @@ The cutover **cannot** lock out the operator: `internal_0` (Workbench UI, loopba
 
 1. **Workbench still works** — use it to inspect; you are not locked out of governance.
 2. **Re-check the anchor match** — the Desktop `ACCESS_ADAPTER_ANCHOR` must equal the DB
-   `process_anchor` value. Print the DB side:
-   ```powershell
-   uv run --locked python -m Gepetto.MK.governance.bl062_ap6_rehearse verify
-   ```
-   Compare its `external_1` value against `ACCESS_ADAPTER_ANCHOR` in
+   `process_anchor` value. Read it directly from the live DB rather than from the
+   historical oracle in step 5 — its `external_1` line is still accurate, its overall
+   verdict is not. Compare against `ACCESS_ADAPTER_ANCHOR` in
    `%APPDATA%\Claude\claude_desktop_config.json`. They must be **identical**
    (`claude-desktop-01`). Also confirm `ACCESS_CLIENT_ID` is `external_1`, not `claude_desktop`.
 3. **Fix + re-apply** — if the DB value is wrong, edit
