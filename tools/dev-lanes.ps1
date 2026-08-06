@@ -208,7 +208,9 @@ function Invoke-DepSurface {
         Write-Warn "canonical python not found ($py) - dependency surface NOT checked"
         return 'UNKNOWN'
     }
-    $out = & $py -m Gepetto.EC.devtools.dep_surface --repo-root $script:Root --base-ref $MasterRef 2>&1
+    <# Diff the branch under integration, never the worktree HEAD - the primary
+       worktree usually holds a different branch while integrating a foreign lane. #>
+    $out = & $py -m Gepetto.EC.devtools.dep_surface --repo-root $script:Root --ref-range "$MasterRef..$branch" 2>&1
     $code = $LASTEXITCODE
     foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
     if ($code -eq 0) { return 'CLEAN' }
