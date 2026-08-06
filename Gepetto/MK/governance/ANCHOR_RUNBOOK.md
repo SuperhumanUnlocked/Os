@@ -15,7 +15,7 @@ copy. Nothing below writes the live DB until step 4.
 | client | anchor (`process_anchor` binding_value == `ACCESS_ADAPTER_ANCHOR`) |
 |--------|--------|
 | `external_1` (Claude Desktop) | `claude-desktop-01` |
-| `external_2` (ChatGPT)        | `chatgpt-01` (DB-only; no adapter configured on this machine yet) |
+| `external_2` (ChatGPT Desktop) | `chatgpt-01` — reaches the MCP adapter through the OpenAI tunnel; the adapter runs from `D:\Gepetto_Os` (BL-119 D31). The former "DB-only, no adapter configured" note described the BL-062 state and was corrected 2026-08-06 |
 
 ## Steps — run from `D:\Gepetto_Os` in PowerShell (single-line; `;` chains)
 
