@@ -170,18 +170,20 @@ Gepetto/M2/
 ## Start
 
 ```powershell
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
+cd D:\Gepetto_Os\Gepetto
+$env:PYTHONPATH = "D:\Gepetto_Os"
 uv run --locked python -m Gepetto.M2.service
 ```
 
 ## Test / Smoke
 
 ```powershell
-cd D:\Lab
-uv run --locked python -m pytest Gepetto\M2 -v --basetemp=C:\Temp\pytest-gepetto
+cd D:\Gepetto_Os
+uv run --locked python -m pytest Gepetto\M2 -v --basetemp=D:\Temp\pytest-exec-lane-1
 
 curl http://127.0.0.1:8200/health
 curl http://127.0.0.1:8200/api/profiles
 curl http://127.0.0.1:8200/api/worker/models
 ```
+Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
+

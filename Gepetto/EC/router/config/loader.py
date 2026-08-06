@@ -25,13 +25,19 @@ DependsOn:
 ---
 """
 
+import logging
 import os
 import json
 import yaml
 from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
+
+from Gepetto.config.loader import load_config as gepetto_load_config
+
 from .schema import RouterConfig
+
+logger = logging.getLogger(__name__)
 
 
 # Only these keys are JSON-parsed from env; all else stays literal.
@@ -40,26 +46,33 @@ JSON_PARSE_WHITELIST = {"cors_origins"}
 # Explicit backend ID for Spark host override (no heuristic matching)
 SPARK_BACKEND_ID = "spark-ollama"
 
+# Fallbacks when the Gepetto config layer is unreachable. They mirror
+# config/runtime.json services.router.port / services.access.{host,port}; the
+# CORS default must never degrade to empty or the Workbench UI loses Access.
+DEFAULT_RUNTIME_PORT = 8000
+DEFAULT_ACCESS_ORIGIN = "http://127.0.0.1:8100"
+
 
 def load_config(config_path: str = "router.yaml") -> RouterConfig:
     """
-    Load router config with precedence: env > YAML > default.
+    Load router config with precedence: env > Gepetto config layer > YAML > default.
     Env pattern ROUTER_<SECTION>_<KEY> (e.g. ROUTER_RUNTIME_PORT=8001).
     JSON parsing only for whitelisted keys (cors_origins); all else literal.
     """
     config_file = Path(config_path)
     if not config_file.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
-    
+
     with open(config_file, 'r') as f:
         try:
             config_dict = yaml.safe_load(f)
         except yaml.YAMLError as e:
             raise ValueError(f"Invalid YAML syntax in {config_path}: {e}")
-    
+
     if not isinstance(config_dict, dict):
         raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
-    
+
+    config_dict = _apply_gepetto_config(config_dict)
     config_dict = _apply_env_overrides(config_dict)
     config_dict = _apply_spark_host_override(config_dict)
 
@@ -67,6 +80,42 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
         return RouterConfig(**config_dict)
     except Exception as e:
         raise ValueError(f"Invalid configuration: {e}")
+
+
+def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Source the listen port and the Access CORS origin from the Gepetto config
+    layer (runtime.json -> runtime.local.json -> ENV), which owns every port.
+
+    router.yaml carries neither literal; any cors_origins it does list are kept
+    as extras after the derived Access origin. Applied before the ROUTER_* env
+    pass so an explicit ROUTER_RUNTIME_PORT still wins. A config without a
+    ``runtime`` section is left untouched so schema validation still rejects it.
+    """
+    runtime = config_dict.get("runtime")
+    if not isinstance(runtime, dict):
+        return config_dict
+
+    try:
+        gepetto = gepetto_load_config()
+    except Exception as e:
+        logger.warning("Gepetto config layer unavailable, using defaults: %s", e)
+        gepetto = {}
+
+    services = gepetto.get("services", {})
+    router_svc = services.get("router") or {}
+    access_svc = services.get("access") or {}
+
+    runtime["port"] = int(router_svc.get("port") or DEFAULT_RUNTIME_PORT)
+
+    if access_svc.get("host") and access_svc.get("port"):
+        access_origin = f"http://{access_svc['host']}:{access_svc['port']}"
+    else:
+        access_origin = DEFAULT_ACCESS_ORIGIN
+    extras = [o for o in runtime.get("cors_origins", []) if o != access_origin]
+    runtime["cors_origins"] = [access_origin, *extras]
+
+    return config_dict
 
 
 def _apply_env_overrides(config_dict: Dict[str, Any]) -> Dict[str, Any]:

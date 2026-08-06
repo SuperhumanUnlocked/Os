@@ -67,7 +67,7 @@ from pathlib import Path
 
 import pytest
 
-# Repo root: tests/ -> governance/ -> MK/ -> Gepetto/ -> D:\Lab.
+# Repo root: tests/ -> governance/ -> MK/ -> Gepetto/ -> repo root.
 # Five parent hops from this test file land on the actual repo root.
 # (cli.py uses three parent hops from the governance/ module, which is
 # two levels shallower than this test file.)

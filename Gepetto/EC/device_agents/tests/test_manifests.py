@@ -63,7 +63,8 @@ def test_release_manifest_roundtrip():
         "agent": {"version": "1.2.0", "platform": "linux", "target_type": "dgx_spark"},
         "files": [{"path": "app/main.py", "sha256": "ab" * 32}],
     }
-    assert ReleaseManifest(**d).model_dump() == d
+    # source is additive-optional (AP-6): absent in the input, None in the model.
+    assert ReleaseManifest(**d).model_dump() == {**d, "source": None}
 
 
 def test_profile_manifest_roundtrip():

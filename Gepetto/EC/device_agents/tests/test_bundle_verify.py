@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "3 - Review"
 # Status: "Active"
-# Summary: "Windows-runnable tests for the stdlib-only bundle verifier: sha256 pass/tamper/missing, minimal-SemVer compare (incl. 1.10.0>1.9.0) + malformed, and mocked health polling."
+# Summary: "Windows-runnable tests for the stdlib-only bundle verifier: sha256 pass/tamper/missing, minimal-SemVer compare (incl. 1.10.0>1.9.0) + malformed, the uv-version gate read from [tool.uv] required-version, and mocked health polling."
 # DocID: "da-test-bundle-verify-001"
 # Visibility: "Visible"
 # Calls:
@@ -20,6 +20,8 @@
 # ---
 import hashlib
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -103,6 +105,119 @@ def test_cli_check_version_exit_codes(tmp_path):
     assert bv.main(["check-version", "--bundle", str(b), "--agent-version", "1.0.0"]) == 0
     assert bv.main(["check-version", "--bundle", str(b), "--agent-version", "0.1.0"]) == 1
     assert bv.main(["check-version", "--bundle", str(b), "--agent-version", "bad"]) == 2
+
+
+# === uv version gate (policy read from pyproject; uv never actually spawned) ===
+
+class _Proc:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = stderr
+
+
+def _fake_uv(stdout="uv 0.12.1\n", returncode=0, stderr=""):
+    def run(argv, **kwargs):
+        return _Proc(returncode, stdout, stderr)
+    return run
+
+
+def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.11.28"\n'):
+    p = tmp_path / "pyproject.toml"
+    p.write_text(
+        '[project]\nname = "gepetto-device-agent"\nversion = "0.0.0"\n' + tool_uv,
+        encoding="utf-8",
+    )
+    return p
+
+
+def _gate(tmp_path, monkeypatch, installed, tool_uv=None, returncode=0):
+    kwargs = {} if tool_uv is None else {"tool_uv": tool_uv}
+    py = _pyproject(tmp_path, **kwargs)
+    monkeypatch.setattr(subprocess, "run", _fake_uv(installed, returncode))
+    return bv.main(["check-uv-version", "--pyproject", str(py), "--uv-bin", "/usr/bin/uv"])
+
+
+# 0.11.9 and 0.11.28 are the pair a string compare gets wrong; 0.12.1 is what
+# the device actually reports and what this gate exists to let through.
+@pytest.mark.parametrize("installed, expected", [
+    ("uv 0.11.9\n", 1),
+    ("uv 0.11.27\n", 1),
+    ("uv 0.11.28\n", 0),
+    ("uv 0.11.29\n", 0),
+    ("uv 0.12.1\n", 0),
+    ("uv 1.0.0\n", 0),
+])
+def test_check_uv_version_floor(tmp_path, monkeypatch, capsys, installed, expected):
+    assert _gate(tmp_path, monkeypatch, installed) == expected
+    if expected:
+        assert "below the bundle policy >=0.11.28" in capsys.readouterr().err
+
+
+def test_check_uv_version_accepts_version_with_build_suffix(tmp_path, monkeypatch):
+    assert _gate(tmp_path, monkeypatch, "uv 0.12.1 (a1b2c3d4 2026-08-01)\n") == 0
+
+
+def test_check_uv_version_policy_file_missing(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(subprocess, "run", _fake_uv())
+    code = bv.main(["check-uv-version",
+                    "--pyproject", str(tmp_path / "nope" / "pyproject.toml"),
+                    "--uv-bin", "/usr/bin/uv"])
+    assert code == 2
+    assert "cannot read dependency policy" in capsys.readouterr().err
+
+
+def test_check_uv_version_policy_key_missing(tmp_path, monkeypatch, capsys):
+    assert _gate(tmp_path, monkeypatch, "uv 1.0.0\n", tool_uv="[tool.uv]\npackage = false\n") == 2
+    assert "no [tool.uv] required-version" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("spec", ['"==0.11.28"', '"<0.12"', '"~=0.11.28"', '">=0.11"'])
+def test_check_uv_version_rejects_non_minimum_operator(tmp_path, monkeypatch, capsys, spec):
+    tool_uv = "[tool.uv]\nrequired-version = %s\n" % spec
+    # Fail-closed even though the installed uv is far above any of these.
+    assert _gate(tmp_path, monkeypatch, "uv 1.0.0\n", tool_uv=tool_uv) == 2
+    assert "unsupported [tool.uv] required-version" in capsys.readouterr().err
+
+
+def test_check_uv_version_unreadable_uv_output(tmp_path, monkeypatch, capsys):
+    assert _gate(tmp_path, monkeypatch, "not a version line\n") == 2
+    assert "unreadable uv --version output" in capsys.readouterr().err
+
+
+def test_check_uv_version_uv_exits_nonzero(tmp_path, monkeypatch, capsys):
+    assert _gate(tmp_path, monkeypatch, "", returncode=127) == 2
+    assert "--version failed (exit 127)" in capsys.readouterr().err
+
+
+def test_read_uv_version_runner_is_injectable():
+    assert bv.read_uv_version("/usr/bin/uv", runner=lambda argv: _Proc(0, "uv 0.12.1\n")) == "0.12.1"
+
+
+def test_read_uv_version_reports_unrunnable_binary():
+    def runner(argv):
+        raise OSError("Permission denied")
+
+    with pytest.raises(ValueError, match="cannot execute"):
+        bv.read_uv_version("/usr/bin/uv", runner=runner)
+
+
+def test_parse_required_version_reads_the_shipped_policy():
+    # The real device-agent pyproject must stay in the form the gate accepts,
+    # whatever the floor is bumped to.
+    shipped = Path(bv.__file__).resolve().parents[2] / "pyproject.toml"
+    minimum = bv.parse_required_version(shipped)
+    assert bv.version_ge(minimum, "0.0.0") is True
+    assert '">=%s"' % minimum in shipped.read_text(encoding="utf-8")
+
+
+# === activate.sh holds no version literal ===
+
+def test_activate_sh_delegates_the_uv_gate():
+    text = (Path(bv.__file__).parent / "activate.sh").read_text(encoding="utf-8")
+    assert "check-uv-version" in text
+    assert "--pyproject" in text
+    assert "0.11.28" not in text, "activate.sh must read the floor from pyproject, not pin it"
 
 
 # === health polling (mocked opener; zero real I/O) ===

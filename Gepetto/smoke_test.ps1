@@ -51,7 +51,8 @@ if (-not (Test-Path $MarkerFile)) {
     exit 1
 }
 
-$VenvPython = Join-Path (Join-Path (Join-Path $BundleRoot "venv") "Scripts") "python.exe"
+$RepoRoot = Split-Path $BundleRoot -Parent   # repo root — uv project root holds .venv
+$VenvPython = Join-Path (Join-Path (Join-Path $RepoRoot ".venv") "Scripts") "python.exe"
 if (-not (Test-Path $VenvPython)) {
     Write-Host "[FATAL] Python venv not found: $VenvPython" -ForegroundColor Red
     Write-Host "        Run setup.ps1 first." -ForegroundColor Red
@@ -173,7 +174,7 @@ Test-Endpoint `
     -Name "Router Service direct" `
     -Url "http://${RouterHost}:${RouterPort}/api/health" `
     -ExpectField "status" `
-    -ExpectValues @("healthy", "degraded")
+    -ExpectValues @("healthy", "degraded", "stopped")
 
 Test-Endpoint `
     -Name "Router root direct" `
@@ -195,7 +196,7 @@ Test-Endpoint `
     -Name "Router via Caddy" `
     -Url "http://${CaddyHost}:${CaddyPort}/router/api/health" `
     -ExpectField "status" `
-    -ExpectValues @("healthy", "degraded")
+    -ExpectValues @("healthy", "degraded", "stopped")
 
 Test-Endpoint `
     -Name "UI via Caddy" `

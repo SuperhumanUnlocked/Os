@@ -187,6 +187,6 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 ## Test
 
 ```powershell
-cd D:\Lab
+cd D:\Gepetto_Os
 uv run --locked python -m pytest Gepetto\persistence\tests -v
 ```

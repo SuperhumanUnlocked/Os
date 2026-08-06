@@ -164,7 +164,7 @@ Gepetto/EC/ui/
 ## Smoke Test
 
 ```powershell
-cd D:\Lab\Gepetto
+cd D:\Gepetto_Os\Gepetto
 .\Start_Gepetto_Workbench.ps1
 ```
 

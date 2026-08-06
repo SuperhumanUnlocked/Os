@@ -89,10 +89,9 @@ engines:
     enabled: true
 
 runtime:
+  # port + the Access CORS origin come from the Gepetto config layer
+  # (config/runtime.json owns every port); list only EXTRA origins here.
   host: "127.0.0.1"
-  port: 8000
-  cors_origins:
-    - "http://127.0.0.1:8100"  # Access Service UI
   log_level: "info"
 
 health:

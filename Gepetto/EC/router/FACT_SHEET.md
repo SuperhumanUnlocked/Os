@@ -169,7 +169,7 @@ Gepetto/EC/router/
 ## Test/Smoke
 
 ```powershell
-cd D:\Lab
+cd D:\Gepetto_Os
 uv run --locked python -m pytest Gepetto\EC\router\tests\ -v
 
 curl http://127.0.0.1:8000/api/health
@@ -183,11 +183,11 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ```powershell
 # Via Workbench (recommended)
-cd D:\Lab\Gepetto
+cd D:\Gepetto_Os\Gepetto
 .\Start_Gepetto_Workbench.ps1
 
 # Standalone
-cd D:\Lab\Gepetto
-$env:PYTHONPATH = "D:\Lab"
+cd D:\Gepetto_Os\Gepetto
+$env:PYTHONPATH = "D:\Gepetto_Os"
 uv run --locked python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
 ```

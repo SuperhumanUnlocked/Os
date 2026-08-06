@@ -29,12 +29,6 @@ logs/
 **/.tmp.driveupload/
 
 # ============================================
-# Workspace Outputs (large test files)
-# ============================================
-workspace/*.txt
-workspace/*.jsonll
-
-# ============================================
 # CORDIS Data (SQLite DB + Backups)
 # ============================================
 CORDIS/data/*.db
@@ -66,6 +60,8 @@ coverage.xml
 .DS_Store
 Thumbs.db
 desktop.ini
+# Office lock/temp files
+~$*
 
 # ============================================
 # Node/NPM
@@ -98,6 +94,9 @@ Gepetto/tools/caddy/caddy.exe
 # ============================================
 Gepetto/config/runtime.local.json
 Gepetto/var/
+# Device-agent bundles default into Gepetto/var/dist/; this covers an explicit
+# --output somewhere else.
+*.tar.gz
 *.key
 *_secret.*
 *_token.*
@@ -110,7 +109,6 @@ runtime/
 # ============================================
 # Product Subfolder (separate repo)
 # ============================================
-# /gepetto_os/  # DISABLED - Gepetto_OS/ is now part of main repo
 Z_Archiv/
 Knowledgebase/
 ProjectJanitor_reports/
@@ -133,8 +131,6 @@ check_test_deps.ps1
 
 # Garbage/Typos
 
-# Spark deployment (separate sibling repo at D:\Lab\Spark)
-Spark/
 # S0 Service Registry (WP 3.4)
 Gepetto/EC/registry/data/*.db
 Gepetto/EC/registry/data/*.db-*
@@ -151,13 +147,10 @@ Gepetto/EC/file_service/data/
 Gepetto/EC/file_service/config/service.yaml
 Gepetto/EC/file_service/config/claude_desktop_mcp.json
 
-Knowledgebase/Medien/
-~$*
-Knowledgebase/LIFM/Media/
-Knowledgebase/Social Media/
-
-# Spark Playbooks (reference material, not versioned)
-workspace/Spark Playbooks/
+# ============================================
+# BL-119: PM truth lives in D:\Gepetto_PM
+# ============================================
+workspace/
 
 # ============================================
 # AI Tool Scaffolding (Claude Code, Codex) - local, per-tool, not versioned
@@ -165,6 +158,10 @@ workspace/Spark Playbooks/
 .claude/
 CLAUDE.md
 AGENTS.md
+# BL-119 §4.5: the repo-root bootstraps ARE tracked (pointers to the PM
+# contracts); nested per-tool copies stay machine-local.
+!/CLAUDE.md
+!/AGENTS.md
 
 # ChatGPT Secure MCP Tunnel interface (BL-087) - machine-local blackbox:
 # tunnel-client.exe (fetched+SHA), tunnel.env (credentials), wrappers, start files, log.

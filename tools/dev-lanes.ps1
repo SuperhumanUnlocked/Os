@@ -1,0 +1,529 @@
+<#
+.SYNOPSIS
+    Fail-closed integration guard for parallel development lanes.
+
+.DESCRIPTION
+    Serialises integration through a lock shared by every worktree of one
+    repository. The tool checks state and prepares a merge candidate; it never
+    commits, pushes, resets, cleans, stashes, forces, or resolves conflicts.
+    Commit and push lines are PRINTED for the operator to run.
+
+    States: IDLE -> INTEGRATING -> VERIFIED -> RELEASED
+            INTEGRATING/VERIFIED -> ABORTED -> IDLE
+    A command invoked in an illegal phase is a hard error and leaves the lock
+    untouched.
+
+    Gates (pytest) are run by the operator or executor BETWEEN prepare and
+    verify. This tool does not run tests.
+
+.PARAMETER Command
+    status | preflight | prepare | verify | abort | release
+
+.PARAMETER RepoRoot
+    Worktree to act on. Default: current directory.
+
+.PARAMETER Branch
+    Lane branch. Default: the branch currently checked out in -RepoRoot.
+
+.PARAMETER CanonicalPython
+    Interpreter used for dep_surface / provenance. Default:
+    <RepoRoot>\.venv\Scripts\python.exe, falling back to D:\Gepetto_Os's.
+
+.NOTES
+    Canonical-version rule: from the BL-119 merge onward this script is run
+    from the current master version. DURING BL-119 the feature-branch copy is
+    authoritative - a documented bootstrap exception, because the guard does
+    not yet exist on master.
+
+    PowerShell 5.1 compatible: no ternary, no ?? operator, no && chaining.
+#>
+
+param(
+    [Parameter(Mandatory = $true, Position = 0)]
+    [ValidateSet('status', 'preflight', 'prepare', 'verify', 'abort', 'release')]
+    [string]$Command,
+
+    [string]$RepoRoot = '.',
+    [string]$Branch,
+    [string]$CanonicalPython,
+    [string]$MasterRef = 'master',
+    [string]$Remote = 'origin'
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+$SCHEMA_VERSION = 1
+$LOCK_NAME = 'gepetto-integration.lock'
+$PHASE_IDLE = 'IDLE'
+$PHASE_INTEGRATING = 'INTEGRATING'
+$PHASE_VERIFIED = 'VERIFIED'
+$PHASE_RELEASED = 'RELEASED'
+$PHASE_ABORTED = 'ABORTED'
+
+# --- exit codes -------------------------------------------------------------
+$EXIT_OK = 0
+$EXIT_BLOCKED = 1     # a precondition said no
+$EXIT_ILLEGAL = 2     # wrong phase / bad invocation
+$EXIT_CONFLICT = 3    # merge conflict, auto-aborted
+
+# ============================================================================
+# helpers
+# ============================================================================
+
+function Write-Step($msg) { Write-Host "[*] $msg" -ForegroundColor Cyan }
+function Write-Ok($msg) { Write-Host "  [OK] $msg" -ForegroundColor Green }
+function Write-Warn($msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
+function Write-Bad($msg) { Write-Host "  [BLOCK] $msg" -ForegroundColor Red }
+
+function Invoke-Git {
+    <# Read or write git in $script:Root. Returns stdout; throws on failure
+       unless -AllowFail. Never called with a forbidden verb. #>
+    param([string[]]$GitArgs, [switch]$AllowFail)
+    # git reports progress on stderr ("Switched to branch ..."); with
+    # ErrorActionPreference=Stop PowerShell would promote that to a terminating
+    # error. Only the exit code decides success here.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & git -C $script:Root @GitArgs 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    $text = ($out | Out-String)
+    if ($code -ne 0 -and -not $AllowFail) {
+        throw ("git " + ($GitArgs -join ' ') + " failed (exit $code): " + $text.Trim())
+    }
+    $script:LastGitExit = $code
+    return $text.Trim()
+}
+
+function Get-LockPath {
+    $common = Invoke-Git @('rev-parse', '--git-common-dir')
+    if (-not [System.IO.Path]::IsPathRooted($common)) {
+        $common = Join-Path $script:Root $common
+    }
+    return (Join-Path ((Resolve-Path -LiteralPath $common).Path) $LOCK_NAME)
+}
+
+function Read-Lock {
+    if (-not (Test-Path -LiteralPath $script:LockPath)) { return $null }
+    try {
+        return (Get-Content -LiteralPath $script:LockPath -Raw | ConvertFrom-Json)
+    } catch {
+        throw "Integration lock is unreadable/corrupt: $script:LockPath"
+    }
+}
+
+function Write-Lock($lock) {
+    $lock | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:LockPath -Encoding ASCII
+}
+
+function Clear-Lock {
+    if (Test-Path -LiteralPath $script:LockPath) {
+        Remove-Item -LiteralPath $script:LockPath -Force
+    }
+}
+
+function New-Lock($lane, $branch, $masterSha, $phase) {
+    return [pscustomobject]@{
+        schema_version    = $SCHEMA_VERSION
+        lane              = $lane
+        branch            = $branch
+        tested_master_sha = $masterSha
+        phase             = $phase
+        timestamp_utc     = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        candidate         = $null
+    }
+}
+
+function Assert-Phase($lock, [string[]]$Allowed) {
+    $current = $PHASE_IDLE
+    if ($null -ne $lock) { $current = $lock.phase }
+    if ($Allowed -notcontains $current) {
+        Write-Bad "illegal phase: '$Command' requires $($Allowed -join '/'), current phase is '$current'"
+        Write-Host "        Lock untouched: $script:LockPath" -ForegroundColor Gray
+        exit $EXIT_ILLEGAL
+    }
+    return $current
+}
+
+function Get-CandidateFingerprint {
+    <# Sorted "<mode> <sha> <path>" of the staged index - the merge candidate. #>
+    $raw = Invoke-Git @('ls-files', '--stage')
+    if (-not $raw) { return '' }
+    $lines = @()
+    foreach ($line in ($raw -split "`n")) {
+        $t = $line.Trim()
+        if ($t) {
+            $parts = $t -split "\s+", 4
+            $lines += ($parts[0] + ' ' + $parts[1] + ' ' + $parts[3])
+        }
+    }
+    $joined = (($lines | Sort-Object) -join "`n")
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($joined))
+    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+}
+
+function Test-CleanWorktree {
+    $porcelain = Invoke-Git @('status', '--porcelain')
+    return [string]::IsNullOrWhiteSpace($porcelain)
+}
+
+function Get-MasterOccupant {
+    <# Path of any worktree that has $MasterRef checked out, else $null. #>
+    $raw = Invoke-Git @('worktree', 'list', '--porcelain')
+    $current = $null
+    foreach ($line in ($raw -split "`n")) {
+        $t = $line.Trim()
+        if ($t.StartsWith('worktree ')) { $current = $t.Substring(9) }
+        if ($t -eq ('branch refs/heads/' + $MasterRef)) { return $current }
+    }
+    return $null
+}
+
+function Resolve-CanonicalPython {
+    if ($CanonicalPython) { return $CanonicalPython }
+    $local = Join-Path (Join-Path (Join-Path $script:Root '.venv') 'Scripts') 'python.exe'
+    if (Test-Path -LiteralPath $local) { return $local }
+    return 'D:\Gepetto_Os\.venv\Scripts\python.exe'
+}
+
+function Test-MaintenanceBranch {
+    <# Branch naming: Lane<n>_<Type>_BL<number>_<BL_name>. Authorization comes
+       from the <Type> segment only, so a BL whose name happens to contain
+       "Maintenance" cannot self-authorize. #>
+    param([string]$branch)
+    $segments = $branch -split '_'
+    if ($segments.Count -lt 2) { return $false }
+    return ($segments[1] -ceq 'Maintenance')
+}
+
+function Invoke-DepSurface {
+    param([string]$branch)
+    $py = Resolve-CanonicalPython
+    if (-not (Test-Path -LiteralPath $py)) {
+        Write-Warn "canonical python not found ($py) - dependency surface NOT checked"
+        return 'UNKNOWN'
+    }
+    <# Diff the branch under integration, never the worktree HEAD - the primary
+       worktree usually holds a different branch while integrating a foreign lane. #>
+    $out = & $py -m Gepetto.EC.devtools.dep_surface --repo-root $script:Root --ref-range "$MasterRef..$branch" 2>&1
+    $code = $LASTEXITCODE
+    foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
+    if ($code -eq 0) { return 'CLEAN' }
+    if ($code -eq 1) { return 'UNDECLARED' }
+    return 'UNKNOWN'
+}
+
+function Invoke-Provenance {
+    $py = Resolve-CanonicalPython
+    if (-not (Test-Path -LiteralPath $py)) {
+        Write-Warn "canonical python not found ($py) - provenance NOT checked"
+        return $false
+    }
+    $out = & $py -m Gepetto.EC.devtools.provenance --lane-root $script:Root 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray } }
+    return ($code -eq 0)
+}
+
+# ============================================================================
+# preflight
+# ============================================================================
+
+function Invoke-Preflight {
+    param([string]$branch, [switch]$Quiet)
+    $problems = @()
+
+    Write-Step "preflight ($branch)"
+
+    if (Test-CleanWorktree) { Write-Ok 'worktree clean' }
+    else { $problems += 'worktree has uncommitted changes'; Write-Bad 'worktree has uncommitted changes' }
+
+    $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', ($branch + '@{upstream}')) -AllowFail
+    if ($script:LastGitExit -ne 0 -or -not $upstream) {
+        $problems += "branch '$branch' has no upstream"
+        Write-Bad "branch '$branch' has no upstream"
+    } else {
+        Write-Ok "upstream: $upstream"
+        $ahead = Invoke-Git @('rev-list', '--count', ($upstream + '..' + $branch))
+        if ([int]$ahead -gt 0) {
+            $problems += "$ahead unpushed commit(s) on '$branch'"
+            Write-Bad "$ahead unpushed commit(s) on '$branch'"
+        } else {
+            Write-Ok 'no unpushed commits'
+        }
+    }
+
+    $occupant = Get-MasterOccupant
+    if ($occupant) {
+        $occResolved = (Resolve-Path -LiteralPath $occupant -ErrorAction SilentlyContinue)
+        $isSelf = $false
+        if ($occResolved) { $isSelf = ($occResolved.Path -eq $script:Root) }
+        if (-not $isSelf) {
+            $problems += "$MasterRef is checked out in $occupant"
+            Write-Bad "$MasterRef is checked out in $occupant"
+        } else {
+            Write-Ok "$MasterRef occupied by this worktree only"
+        }
+    } else {
+        Write-Ok "$MasterRef unoccupied"
+    }
+
+    $existing = Read-Lock
+    if ($null -ne $existing) {
+        $problems += "integration lock held by lane '$($existing.lane)' (phase $($existing.phase))"
+        Write-Bad "integration lock held by lane '$($existing.lane)' (phase $($existing.phase))"
+    } else {
+        Write-Ok 'no integration lock'
+    }
+
+    $verdict = Invoke-DepSurface -branch $branch
+    if ($verdict -eq 'CLEAN') {
+        Write-Ok 'dependency surface CLEAN'
+    } elseif ($verdict -eq 'UNDECLARED') {
+        if (Test-MaintenanceBranch -branch $branch) {
+            Write-Ok 'dependency surface UNDECLARED but branch is a Maintenance lane'
+        } else {
+            $problems += 'UNDECLARED_DEPENDENCY_MAINTENANCE'
+            Write-Bad 'UNDECLARED_DEPENDENCY_MAINTENANCE (use a Lane<n>_Maintenance_... branch)'
+        }
+    } else {
+        $problems += 'dependency surface could not be determined'
+        Write-Bad 'dependency surface could not be determined'
+    }
+
+    if (Invoke-Provenance) { Write-Ok 'provenance PASS' }
+    else { $problems += 'provenance FAIL'; Write-Bad 'provenance FAIL' }
+
+    if ($problems.Count -gt 0) {
+        Write-Host ""
+        Write-Host "PREFLIGHT BLOCKED ($($problems.Count)):" -ForegroundColor Red
+        foreach ($p in $problems) { Write-Host "  - $p" -ForegroundColor Red }
+        return $false
+    }
+    Write-Host "PREFLIGHT OK" -ForegroundColor Green
+    return $true
+}
+
+# ============================================================================
+# commands
+# ============================================================================
+
+function Cmd-Status {
+    $lock = Read-Lock
+    Write-Host "lock file : $script:LockPath"
+    if ($null -eq $lock) {
+        Write-Host "phase     : $PHASE_IDLE (no lock)"
+        return $EXIT_OK
+    }
+    Write-Host "phase     : $($lock.phase)"
+    Write-Host "lane      : $($lock.lane)"
+    Write-Host "branch    : $($lock.branch)"
+    Write-Host "master sha: $($lock.tested_master_sha)"
+    Write-Host "since     : $($lock.timestamp_utc)"
+    if ($lock.candidate) { Write-Host "candidate : $($lock.candidate)" }
+    return $EXIT_OK
+}
+
+function Cmd-Prepare {
+    param([string]$branch)
+    $lock = Read-Lock
+    Assert-Phase $lock @($PHASE_IDLE) | Out-Null
+
+    if (-not (Invoke-Preflight -branch $branch)) { return $EXIT_BLOCKED }
+
+    Write-Step "fetch $Remote"
+    Invoke-Git @('fetch', $Remote) | Out-Null
+
+    Write-Step "switch to $MasterRef"
+    Invoke-Git @('switch', $MasterRef) | Out-Null
+
+    Write-Step "fast-forward $MasterRef"
+    Invoke-Git @('merge', '--ff-only', ($Remote + '/' + $MasterRef)) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "$MasterRef could not be fast-forwarded - diverged from $Remote"
+        Invoke-Git @('switch', $branch) | Out-Null
+        return $EXIT_BLOCKED
+    }
+    $masterSha = Invoke-Git @('rev-parse', $MasterRef)
+    Write-Ok "$MasterRef at $masterSha"
+
+    Write-Step "merge $branch --no-ff --no-commit"
+    Invoke-Git @('merge', '--no-ff', '--no-commit', $branch) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad 'merge conflict - aborting and restoring the lane branch'
+        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        Invoke-Git @('switch', $branch) -AllowFail | Out-Null
+        Clear-Lock
+        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+        return $EXIT_CONFLICT
+    }
+
+    $lock = New-Lock $script:Root $branch $masterSha $PHASE_INTEGRATING
+    $lock.candidate = Get-CandidateFingerprint
+    Write-Lock $lock
+    Write-Ok "candidate fingerprint $($lock.candidate.Substring(0,12))"
+    Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "Next: run the declared gates, then '.\tools\dev-lanes.ps1 verify'." -ForegroundColor Gray
+    return $EXIT_OK
+}
+
+function Cmd-Verify {
+    $lock = Read-Lock
+    Assert-Phase $lock @($PHASE_INTEGRATING) | Out-Null
+    $problems = @()
+
+    Write-Step 'verify staged candidate'
+
+    $current = Get-CandidateFingerprint
+    if ($current -ne $lock.candidate) {
+        $problems += 'candidate fingerprint changed since prepare'
+        Write-Bad 'candidate fingerprint changed since prepare'
+    } else {
+        Write-Ok 'candidate fingerprint unchanged'
+    }
+
+    $unmerged = Invoke-Git @('diff', '--name-only', '--diff-filter=U')
+    if ($unmerged) {
+        $problems += 'unresolved index entries'
+        Write-Bad 'unresolved index entries'
+    } else {
+        Write-Ok 'index fully resolved'
+    }
+
+    $unstaged = Invoke-Git @('diff', '--name-only')
+    if ($unstaged) {
+        $problems += 'unstaged changes to tracked files'
+        Write-Bad 'unstaged changes to tracked files'
+    } else {
+        Write-Ok 'no unstaged tracked changes'
+    }
+
+    $untracked = Invoke-Git @('ls-files', '--others', '--exclude-standard')
+    if ($untracked) {
+        $problems += 'new non-ignored untracked file(s)'
+        Write-Bad 'new non-ignored untracked file(s)'
+    } else {
+        Write-Ok 'no new untracked files'
+    }
+
+    Write-Step "fetch $Remote (origin/$MasterRef race check)"
+    Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
+    $originSha = Invoke-Git @('rev-parse', ($Remote + '/' + $MasterRef)) -AllowFail
+    if ($script:LastGitExit -eq 0 -and $originSha -ne $lock.tested_master_sha) {
+        $problems += "$Remote/$MasterRef moved since prepare ($($lock.tested_master_sha) -> $originSha)"
+        Write-Bad "$Remote/$MasterRef moved since prepare"
+    } else {
+        Write-Ok "$Remote/$MasterRef unchanged"
+    }
+
+    if ($problems.Count -gt 0) {
+        Write-Host ""
+        Write-Host "VERIFY FAILED ($($problems.Count)):" -ForegroundColor Red
+        foreach ($p in $problems) { Write-Host "  - $p" -ForegroundColor Red }
+        Write-Host "Lock stays at $PHASE_INTEGRATING. Fix, or run 'abort'." -ForegroundColor Gray
+        return $EXIT_BLOCKED
+    }
+
+    $lock.phase = $PHASE_VERIFIED
+    $lock.timestamp_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    Write-Lock $lock
+    Write-Host "phase: $PHASE_VERIFIED" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "Operator commands (this tool never runs them):" -ForegroundColor Gray
+    Write-Host "  git -C $script:Root commit --no-edit" -ForegroundColor White
+    Write-Host "  git -C $script:Root push $Remote $MasterRef" -ForegroundColor White
+    Write-Host "  .\tools\dev-lanes.ps1 release -Branch $($lock.branch)" -ForegroundColor White
+    return $EXIT_OK
+}
+
+function Cmd-Abort {
+    $lock = Read-Lock
+    Assert-Phase $lock @($PHASE_INTEGRATING, $PHASE_VERIFIED) | Out-Null
+
+    Write-Step 'abort integration'
+    $mergeHead = Join-Path (Split-Path -Parent $script:LockPath) 'MERGE_HEAD'
+    if (Test-Path -LiteralPath $mergeHead) {
+        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        Write-Ok 'merge aborted'
+    } else {
+        Write-Ok 'no merge in progress'
+    }
+
+    Invoke-Git @('switch', $lock.branch) -AllowFail | Out-Null
+    if ($script:LastGitExit -eq 0) { Write-Ok "back on $($lock.branch)" }
+    else { Write-Warn "could not switch back to $($lock.branch) - do it manually" }
+
+    Clear-Lock
+    Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+    return $EXIT_OK
+}
+
+function Cmd-Release {
+    $lock = Read-Lock
+    Assert-Phase $lock @($PHASE_VERIFIED) | Out-Null
+
+    Write-Step 'release'
+    $head = Invoke-Git @('rev-parse', 'HEAD')
+    $parents = (Invoke-Git @('rev-list', '--parents', '-n', '1', 'HEAD')) -split "\s+"
+    if ($parents.Count -lt 3) {
+        Write-Bad "HEAD is not a merge commit - the operator's merge commit is missing"
+        Write-Host "        Run 'git commit --no-edit' first, then release." -ForegroundColor Gray
+        return $EXIT_BLOCKED
+    }
+    if ($parents[1] -ne $lock.tested_master_sha) {
+        Write-Bad "merge commit's first parent $($parents[1]) != tested master $($lock.tested_master_sha)"
+        return $EXIT_BLOCKED
+    }
+    Write-Ok "merge commit $head on top of tested master"
+
+    $current = Get-CandidateFingerprint
+    if ($current -ne $lock.candidate) {
+        Write-Bad 'released tree does not match the verified candidate fingerprint'
+        return $EXIT_BLOCKED
+    }
+    Write-Ok 'candidate fingerprint matches'
+
+    Clear-Lock
+    Write-Host "phase: $PHASE_RELEASED (lock cleared)" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "Leave master:" -ForegroundColor Gray
+    Write-Host "  git -C $script:Root switch $($lock.branch)" -ForegroundColor White
+    return $EXIT_OK
+}
+
+# ============================================================================
+# main
+# ============================================================================
+
+if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    Write-Bad "repo root not found: $RepoRoot"
+    exit $EXIT_ILLEGAL
+}
+$script:Root = (Resolve-Path -LiteralPath $RepoRoot).Path
+$script:LastGitExit = 0
+
+try {
+    $script:LockPath = Get-LockPath
+} catch {
+    Write-Bad "not a git repository: $script:Root"
+    exit $EXIT_ILLEGAL
+}
+
+if (-not $Branch) {
+    $Branch = Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD')
+}
+
+switch ($Command) {
+    'status'    { exit (Cmd-Status) }
+    'preflight' { if (Invoke-Preflight -branch $Branch) { exit $EXIT_OK } else { exit $EXIT_BLOCKED } }
+    'prepare'   { exit (Cmd-Prepare -branch $Branch) }
+    'verify'    { exit (Cmd-Verify) }
+    'abort'     { exit (Cmd-Abort) }
+    'release'   { exit (Cmd-Release) }
+}

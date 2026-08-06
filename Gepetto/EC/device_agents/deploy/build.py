@@ -32,18 +32,25 @@ from pathlib import Path
 
 import yaml
 
+from Gepetto.EC.devtools.dep_surface import GitError, make_git_runner
+
 from ..app import __version__ as AGENT_VERSION
 from .manifests import (
     AgentInfo,
     ProfileEntry,
     ProfileManifest,
     ReleaseManifest,
+    SourceProvenance,
     compute_hashes,
     validate_pairing,
 )
 
 # device_agents package root (deploy/ -> device_agents)
 _DA_ROOT = Path(__file__).resolve().parents[1]
+# device_agents -> EC -> Gepetto; var/ is gitignored, so a build never dirties
+# the worktree.
+_DIST_DIR = _DA_ROOT.parents[1] / "var" / "dist"
+_REPO_ROOT = _DA_ROOT.parents[2]
 
 RELEASE_MANIFEST_NAME = "release-manifest.json"
 PROFILE_MANIFEST_NAME = "profile-manifest.json"
@@ -60,6 +67,33 @@ class BuildError(Exception):
 def _default_bundle_version(today: datetime.date) -> str:
     # Date-based bundle version; the trailing .1 is the intra-day build ordinal.
     return today.strftime("%Y.%m.%d") + ".1"
+
+
+def default_output_path(release_id: str) -> Path:
+    """Bundle destination when --output is omitted."""
+    return _DIST_DIR / f"bundle-{release_id}.tar.gz"
+
+
+def source_provenance(runner=None, *, now: datetime.datetime | None = None) -> SourceProvenance | None:
+    """Record branch/commit/dirty for the tree being built.
+
+    Returns None outside a git checkout — the field is additive-optional, so a
+    build from an exported tree still produces a valid manifest.
+    """
+    run = runner or make_git_runner(_REPO_ROOT)
+    try:
+        branch = run(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+        commit = run(["rev-parse", "HEAD"]).strip()
+        dirty = bool(run(["status", "--porcelain"]).strip())
+    except (GitError, OSError):
+        return None
+    stamp = now or datetime.datetime.now(datetime.timezone.utc)
+    return SourceProvenance(
+        branch=branch,
+        commit=commit,
+        dirty=dirty,
+        built_at=stamp.isoformat(),
+    )
 
 
 def _profile_entries(specs_dir: Path, scripts_dir: Path) -> list[ProfileEntry]:
@@ -101,18 +135,19 @@ def _tar_deterministic(staging: Path, output: Path) -> None:
 
 def build_bundle(
     target_type: str,
-    output: Path,
+    output: Path | str | None = None,
     *,
     bundle_version: str | None = None,
     min_agent_version: str | None = None,
     agent_version: str = AGENT_VERSION,
     today: datetime.date | None = None,
+    git_runner=None,
 ) -> dict:
     """Build a versioned bundle to `output` (tar.gz). Returns a summary dict.
 
-    Raises BuildError if spec/script pairing is invalid (build refused).
+    `output` defaults to Gepetto/var/dist/bundle-<release_id>.tar.gz. Raises
+    BuildError if spec/script pairing is invalid (build refused).
     """
-    output = Path(output)
     targets = _DA_ROOT / "targets" / target_type
     specs_dir = targets / "specs"
     scripts_dir = targets / "scripts"
@@ -129,6 +164,13 @@ def build_bundle(
     # against exactly this agent version.
     min_agent_version = min_agent_version or agent_version
     release_id = f"agent-{agent_version}_profiles-{bundle_version}"
+    output = Path(output) if output is not None else default_output_path(release_id)
+
+    source = source_provenance(git_runner)
+    if source is None:
+        print("  [WARN] no git provenance recorded (not a checkout) - source block omitted")
+    elif source.dirty:
+        print(f"  [WARN] building from a DIRTY worktree ({source.branch}) - source.dirty=true")
 
     manifest = yaml.safe_load((targets / "manifest.yaml").read_text(encoding="utf-8"))
 
@@ -168,6 +210,7 @@ def build_bundle(
                 target_type=manifest["target_type"],
             ),
             files=compute_hashes(agent_dir),
+            source=source,
         )
         (agent_dir / RELEASE_MANIFEST_NAME).write_text(
             release.model_dump_json(indent=2), encoding="utf-8"
@@ -191,6 +234,7 @@ def build_bundle(
             "agent_version": agent_version,
             "bundle_version": bundle_version,
             "min_agent_version": min_agent_version,
+            "source": source.model_dump() if source else None,
             "file_counts": {
                 "agent": len(release.files),
                 "profiles": len(profile_manifest.files),

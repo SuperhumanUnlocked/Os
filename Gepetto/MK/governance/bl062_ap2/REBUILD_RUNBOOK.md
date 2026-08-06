@@ -22,11 +22,11 @@ authz flags, `workspace_root`, everything) and creates an empty `client_bindings
 - Live `governance.db` is at schema **v5** (pre-006). Confirm: `... persistence status`.
 - Gepetto Workbench is **stopped** (nothing may write `governance.db` during the rebuild).
 
-## Steps — run from `D:\Lab` in PowerShell
+## Steps — run from `D:\Gepetto_Os` in PowerShell
 
 Set the environment once:
 ```powershell
-$env:PYTHONPATH = "D:\Lab"
+$env:PYTHONPATH = "D:\Gepetto_Os"
 ```
 
 **1. Rehearse (must print `REHEARSAL: GREEN`, exit 0). Read-only — builds temp DBs only.**

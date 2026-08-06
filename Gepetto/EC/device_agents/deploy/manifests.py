@@ -56,10 +56,22 @@ class AgentInfo(BaseModel):
     target_type: str
 
 
+class SourceProvenance(BaseModel):
+    """Where a bundle came from. Metadata only — never part of file hashing."""
+
+    branch: str
+    commit: str
+    dirty: bool
+    built_at: str
+
+
 class ReleaseManifest(BaseModel):
     release_id: str
     agent: AgentInfo
     files: list[FileEntry]
+    # Additive-optional: bundles built before AP-6 carry no source block and
+    # must keep parsing. None also covers a build outside a git checkout.
+    source: SourceProvenance | None = None
 
 
 class ProfileEntry(BaseModel):
