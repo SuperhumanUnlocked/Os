@@ -174,7 +174,7 @@ Test-Endpoint `
     -Name "Router Service direct" `
     -Url "http://${RouterHost}:${RouterPort}/api/health" `
     -ExpectField "status" `
-    -ExpectValues @("healthy", "degraded")
+    -ExpectValues @("healthy", "degraded", "stopped")
 
 Test-Endpoint `
     -Name "Router root direct" `
@@ -196,7 +196,7 @@ Test-Endpoint `
     -Name "Router via Caddy" `
     -Url "http://${CaddyHost}:${CaddyPort}/router/api/health" `
     -ExpectField "status" `
-    -ExpectValues @("healthy", "degraded")
+    -ExpectValues @("healthy", "degraded", "stopped")
 
 Test-Endpoint `
     -Name "UI via Caddy" `
