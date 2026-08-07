@@ -38,6 +38,9 @@ import sys
 import os
 import time
 import inspect
+import hashlib
+import json
+import logging
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
@@ -86,6 +89,8 @@ from Gepetto.M2.flow.routed_results import (
 from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
 from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
+
+_logger = logging.getLogger(__name__)
 
 
 # hint->ToolAnnotations mapping lives here (not the catalog leaf) to keep
@@ -990,6 +995,38 @@ def _make_dispatch(handler):
     return lambda **kwargs: handler(**kwargs)
 
 
+def tools_list_projection(mcp: FastMCP) -> list[dict]:
+    """The registered tools as a canonically ordered, JSON-ready structure.
+
+    Tool order and every mapping are sorted, and nothing time- or
+    environment-dependent is included, so two builds of the same declared
+    state produce byte-identical output.
+    """
+    return [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "inputSchema": tool.parameters,
+        }
+        for tool in sorted(mcp._tool_manager.list_tools(), key=lambda t: t.name)
+    ]
+
+
+def schema_fingerprint(mcp: FastMCP) -> str:
+    """sha256 over the canonically serialized tools/list projection.
+
+    Identifies WHICH projection this server build is serving -- a stable
+    handle for "the schema I am exposing" in logs and incident triage
+    (concept section 3). It is a server build/projection identity ONLY: it
+    makes no claim about client caching, carries no freshness semantics, and
+    nothing may treat it as a cache key or an invalidation signal.
+    """
+    blob = json.dumps(
+        tools_list_projection(mcp), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     """Register Gepetto access tools on a FastMCP server. All tools register
     through the one manifest-driven seam (_mcp_signature_tool_fn); text/
@@ -1000,6 +1037,13 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
             _mcp_signature_tool_fn(cap, _make_dispatch(handler))
         )
     apply_schema_policy(mcp)
+    # One line, at the point the projection is complete: which schema this
+    # build serves. Never a cache key -- see schema_fingerprint.
+    _logger.info(
+        "MCP schema fingerprint: sha256=%s tools=%d",
+        schema_fingerprint(mcp),
+        len(MANIFEST),
+    )
 
 
 def main():
