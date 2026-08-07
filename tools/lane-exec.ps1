@@ -19,25 +19,30 @@
     fact in the output.
 
     EXECUTION CONTEXT (master.md section 3). Every run declares a gate, and for a
-    test gate a lane. From those two labels the wrapper derives the basetemp
-    itself and OWNS it: it removes it before the run and hands it to the child as
-    PYTEST_ADDOPTS. The basetemp map below is executable policy carried in this
-    file - it is never parsed out of master.md, and there is no parameter, no
-    environment variable and no test hook that can redirect it.
+    test gate a lane. From those labels AND the caller's privilege level the
+    wrapper derives the basetemp itself and OWNS it: it removes it before the run
+    and hands it to the child as PYTEST_ADDOPTS. The basetemp map below is
+    executable policy carried in this file - it is never parsed out of master.md,
+    and there is no parameter, no environment variable and no test hook that can
+    redirect it.
 
         -Gate T0     -> D:\Temp\pytest-scoped-lane-<Lane>
         -Gate T1     -> D:\Temp\pytest-exec-lane-<Lane>
         -Gate T2     -> D:\Temp\pytest-exec-lane-<Lane>
         -Gate NoTest -> no basetemp, PYTEST_ADDOPTS left untouched
 
-    A test gate demands standard (non-elevated) privilege. An elevated run leaves
-    a directory the executor can neither read nor delete, which blocks its next
-    gate - so an elevated caller asking for T0/T1/T2 is refused before anything
-    else happens, including before the basetemp is removed. There is deliberately
-    NO override: no parameter, no environment escape, no hook the tests could use.
-    Elevation cannot be simulated, and building the means to simulate it would be
-    building the bypass itself. -Gate NoTest owns no basetemp and is therefore not
-    privilege-checked.
+    An ELEVATED caller gets the same name with "-elevated" appended, and the
+    printed basetemp line always states which one was chosen.
+
+    PRIVILEGE SEPARATION, not prohibition. What master.md section 3 requires is
+    that privilege levels and lanes never SHARE a basetemp: an elevated run
+    otherwise leaves a directory the executor can neither read nor delete, which
+    blocks its next gate (F31). Separated names enforce that by construction, so
+    an elevated caller needs no refusal - it gets its own directory and runs. The
+    difference matters for the gates themselves: a refusal would have to be
+    skipped over by every test that exercises it, and the canonical elevated T3
+    runs at every integration. Separation costs that gate no coverage. -Gate
+    NoTest owns no basetemp and is therefore privilege-independent.
 
     A CLI --basetemp beats PYTEST_ADDOPTS, and a merged PYTEST_ADDOPTS is just a
     slower bypass, so for a test gate both are refused outright rather than
@@ -61,8 +66,7 @@
 
 .PARAMETER Gate
     Execution gate: T0, T1, T2 or NoTest. Required - there is no default, because
-    a defaulted gate is a silently chosen basetemp and a silently skipped
-    privilege check.
+    a defaulted gate is a silently chosen basetemp.
 
 .PARAMETER Lane
     Lane number, 1 or 2. Required for T0/T1/T2, ignored for NoTest. Lane 3+ is
@@ -128,20 +132,14 @@ $LaneGiven = ''
 if ($Lane) { $LaneGiven = $Lane.Trim() }
 
 # === 1. privilege ===
-# First, and unconditionally first: an elevated call must never get as far as
-# deleting an executor's basetemp. Determining the privilege level is itself
-# fail-closed - if the identity cannot be read at all, $ErrorActionPreference
-# terminates the script here, which is a refusal too.
+# Read before anything can name a directory: the privilege level is an INPUT to
+# the basetemp, not a veto over it. Determining it is fail-closed - if the
+# identity cannot be read at all, $ErrorActionPreference terminates the script
+# here rather than letting the run pick a directory it cannot justify.
 $IsElevated = (New-Object Security.Principal.WindowsPrincipal(
     [Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
-
-if ($IsElevated -and ($TestGates -contains $GateGiven)) {
-    # Exactly this token, alone, so it stays machine-checkable. The reason is in
-    # the help text; there is nothing to configure here.
-    Write-Host 'ELEVATED_EXECUTOR_BLOCKED'
-    exit 2
-}
+$PrivilegeLabel = if ($IsElevated) { 'elevated' } else { 'standard' }
 
 # === 2. gate and lane ===
 $GateName = ''
@@ -226,9 +224,13 @@ $env:PYTHONPATH = $LaneRoot
 $Basetemp = ''
 if ($TestGates -contains $GateName) {
     $leaf = if ($GateName -eq 'T0') { "pytest-scoped-lane-$LaneGiven" } else { "pytest-exec-lane-$LaneGiven" }
+    # The privilege level is part of the NAME, which is what keeps an elevated
+    # run from ever leaving a directory in the executor's path (F31). Nothing
+    # downstream has to check privilege again.
+    if ($IsElevated) { $leaf = $leaf + '-elevated' }
     $Basetemp = Join-Path $BasetempRoot $leaf
 
-    Write-Host "[*] Gate: $GateName lane $LaneGiven" -ForegroundColor Cyan
+    Write-Host "[*] Gate: $GateName lane $LaneGiven ($PrivilegeLabel)" -ForegroundColor Cyan
     Write-Host "[*] Basetemp: $Basetemp" -ForegroundColor Cyan
 
     # What has to hold afterwards is that the directory is gone; whether the
@@ -246,8 +248,9 @@ if ($TestGates -contains $GateName) {
         if (Test-Path -LiteralPath $Basetemp) {
             Write-Host "[FATAL] Basetemp removal failed: $Basetemp" -ForegroundColor Red
             if ($removalError) { Write-Host "        $removalError" -ForegroundColor Yellow }
-            Write-Host "        A basetemp that cannot be removed is a leftover from a run at" -ForegroundColor Yellow
-            Write-Host "        another privilege level (F31). Command NOT executed." -ForegroundColor Red
+            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Yellow
+            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Yellow
+            Write-Host "        Command NOT executed." -ForegroundColor Red
             exit 2
         }
     }
@@ -258,7 +261,7 @@ if ($TestGates -contains $GateName) {
     $env:PYTEST_ADDOPTS = '--basetemp="' + $Basetemp + '"'
     Write-Host "[*] PYTEST_ADDOPTS: $env:PYTEST_ADDOPTS" -ForegroundColor Cyan
 } else {
-    Write-Host "[*] Gate: NoTest (no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan
+    Write-Host "[*] Gate: NoTest ($PrivilegeLabel; no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan
 }
 
 # === 6. provenance ===

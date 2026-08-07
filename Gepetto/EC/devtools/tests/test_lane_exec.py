@@ -14,9 +14,11 @@
 #   PowerShell 7, identically whatever edition launched the wrapper, blocks
 #   fail-closed when no 7 is available, and leaves the canonical-Python PATH
 #   binding and child exit codes intact. Also proves the execution-context
-#   guard: a declared gate and lane, the basetemp map the wrapper owns, both
+#   guard: a declared gate and lane, the basetemp map the wrapper owns -
+#   separated per lane AND privilege level so no two contexts share one - both
 #   directions of the lane/-NonPrimary consistency rule, and the refusal of
-#   every route that would let the caller choose the basetemp instead.
+#   every route that would let the caller choose the basetemp instead. Every
+#   case runs at whatever privilege the suite was launched with.
 #   Driven against disposable lane roots.
 # DocID: "devtools-tests-lane-exec-001"
 # Visibility: "Visible"
@@ -27,7 +29,6 @@
 import contextlib
 import ctypes
 import os
-import re
 import shlex
 import shutil
 import subprocess
@@ -70,6 +71,10 @@ _LAUNCHER_PARAMS = [pytest.param(p, id=n) for n, p in _LAUNCHERS] \
     or [pytest.param(None, id="no-powershell")]
 
 
+# The gate cases run at WHATEVER privilege the suite was launched with, and
+# assert the basetemp that privilege is entitled to. That is the point of the
+# separation: nothing has to be skipped, so the canonical elevated T3 exercises
+# these paths exactly as the standard executor run does.
 def _elevated():
     """True when this process runs elevated, False when that cannot be decided."""
     try:
@@ -80,26 +85,27 @@ def _elevated():
 
 _ELEVATED = _elevated()
 
-# The gate cases assert what a STANDARD-privilege caller gets. Under elevation
-# the wrapper refuses T0/T1/T2 before any of it, which is the whole point, so
-# these skip instead of asserting a contradiction. Elevation is deliberately not
-# simulable: a switch or environment variable that faked it would be exactly the
-# override the wrapper is not allowed to have.
-requires_standard_privilege = pytest.mark.skipif(
-    _ELEVATED,
-    reason="gate/basetemp cases need standard privilege; elevation cannot be "
-           "simulated without building the bypass the wrapper forbids",
-)
-
 # The basetemp map is machine-global policy (master.md section 3), restated here
 # rather than imported from the wrapper - a test that read the map out of the
 # tool would agree with it by construction.
 _BASETEMP_ROOT = Path(r"D:\Temp")
 
+# One launcher is enough for the execution-context cases: the wrapper's gate,
+# lane and basetemp logic does not branch on the edition that started it. The
+# 5.1-vs-7 axis is kept where it is actually a rule - shell resolution, and one
+# case proving both editions BIND the new parameters the same way.
+_CANONICAL_LAUNCHER = _PWSH or (_LAUNCHERS[0][1] if _LAUNCHERS else None)
 
-def expected_basetemp(gate, lane_no):
+
+def expected_basetemp(gate, lane_no, elevated=None):
+    """The directory policy entitles this gate, lane and privilege level to."""
+    if elevated is None:
+        elevated = _ELEVATED
     stem = "pytest-scoped-lane-" if gate == "T0" else "pytest-exec-lane-"
-    return _BASETEMP_ROOT / (stem + str(lane_no))
+    name = stem + str(lane_no)
+    if elevated:
+        name += "-elevated"
+    return _BASETEMP_ROOT / name
 
 
 pytestmark = [
@@ -391,6 +397,9 @@ class TestWrapperContract:
 
 class TestGateDeclaration:
     def test_missing_gate_blocks(self, launcher, lane, tmp_path):
+        """Kept on BOTH launcher editions: the new parameters are bound by the
+        edition that starts the wrapper, and an omitted one must refuse rather
+        than prompt, identically from 5.1 and from 7."""
         sentinel = tmp_path / "ran.txt"
         r = run_tool(launcher, lane, sentinel_command(sentinel), gate=None)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
@@ -399,33 +408,33 @@ class TestGateDeclaration:
         assert basetemp_reported(r) is None
         assert not provenance_ran(r)
 
-    # A gate is matched case-insensitively and trimmed, so "notest " IS NoTest;
-    # these are the values that name no gate at all.
-    @pytest.mark.parametrize("gate", ["T3", "t", "full", "T1 T2", ""])
-    def test_unknown_gate_blocks(self, launcher, lane, gate, tmp_path):
+    # A gate is matched case-insensitively and trimmed, so "notest " IS NoTest.
+    # "T3" is the gate that exists in master.md but not here; "" is the empty
+    # string a caller can pass, which is not the same as omitting the parameter.
+    @pytest.mark.parametrize("gate", ["T3", ""])
+    def test_unknown_gate_blocks(self, lane, gate, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel), gate=gate)
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate=gate)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Gate" in r.stdout
         assert basetemp_reported(r) is None
 
-    @pytest.mark.parametrize("gate", ["T0", "T1", "T2"])
-    @requires_standard_privilege
-    def test_lane_is_mandatory_for_a_test_gate(self, launcher, lane, gate, tmp_path):
+    def test_lane_is_mandatory_for_a_test_gate(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel), gate=gate)
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate="T1")
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Lane is mandatory" in r.stdout
         assert basetemp_reported(r) is None, "a basetemp was owned without a lane"
 
-    @pytest.mark.parametrize("lane_no", [3, 4, 0, "one"])
-    @requires_standard_privilege
-    def test_lane_beyond_two_is_rejected(self, launcher, lane, lane_no, tmp_path):
+    # 3 is the deferred lane the rule is actually about; "one" proves a
+    # non-numeric value is refused rather than crashing the parameter binding.
+    @pytest.mark.parametrize("lane_no", [3, "one"])
+    def test_lane_beyond_two_is_rejected(self, lane, lane_no, tmp_path):
         """Lane 3+ is deferred: it owns no basetemp, so it cannot be run."""
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel),
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
                      gate="T1", lane_no=lane_no)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
@@ -436,20 +445,21 @@ class TestGateDeclaration:
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===
 
 class TestLaneConsistency:
-    @requires_standard_privilege
-    def test_lane_one_with_nonprimary_blocks(self, launcher, lane, tmp_path):
+    """Both directions, because the rule is fail-closed both ways: a mislabelled
+    run writes into the wrong lane's basetemp, which is the defect itself."""
+
+    def test_lane_one_with_nonprimary_blocks(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel),
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
                      "-NonPrimary", gate="T1", lane_no=1)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Lane 1 with -NonPrimary" in r.stdout
         assert basetemp_reported(r) is None, "lane 1's basetemp was touched"
 
-    @requires_standard_privilege
-    def test_lane_two_without_nonprimary_blocks(self, launcher, lane, tmp_path):
+    def test_lane_two_without_nonprimary_blocks(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel),
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
                      gate="T1", lane_no=2)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
@@ -457,37 +467,42 @@ class TestLaneConsistency:
         assert basetemp_reported(r) is None, "lane 2's basetemp was touched"
 
 
-# === the wrapper owns the basetemp ===
+# === the wrapper owns the basetemp, separated per lane and privilege level ===
 
 class TestBasetempOwnership:
+    # T0 differs from T1; T2 deliberately SHARES T1's directory; lane 2 differs
+    # from lane 1. Four combinations state all three rules; the rest repeat them.
     @pytest.mark.parametrize("gate,lane_no", [
-        ("T0", 1), ("T1", 1), ("T2", 1),
-        ("T0", 2), ("T1", 2), ("T2", 2),
+        ("T0", 1), ("T1", 1), ("T2", 1), ("T1", 2),
     ])
-    @requires_standard_privilege
-    def test_map_is_applied_and_reaches_the_child(self, launcher, lane, gate,
-                                                  lane_no, owned_basetemps):
-        """Gate and lane decide the basetemp, and the child is TOLD which one.
+    def test_map_is_applied_and_reaches_the_child(self, lane, gate, lane_no,
+                                                  owned_basetemps):
+        """Gate, lane and privilege level decide the basetemp, and the child is
+        TOLD which one.
 
         The child's PYTEST_ADDOPTS is read back through shlex the way pytest
         itself reads it: pytest splits that variable in POSIX mode, where an
         unquoted D:\\Temp\\... would lose its separators entirely.
         """
         expected = owned_basetemps(expected_basetemp(gate, lane_no))
+        other_privilege = expected_basetemp(gate, lane_no, elevated=not _ELEVATED)
         extra = ("-NonPrimary",) if lane_no == 2 else ()
-        r = run_tool(launcher, lane, "$env:PYTEST_ADDOPTS", *extra,
+        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS", *extra,
                      gate=gate, lane_no=lane_no)
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
 
         assert basetemp_reported(r) == str(expected), r.stdout
+        # The separation itself: the other privilege level's run of this very
+        # case cannot land in the directory this one just claimed.
+        assert str(other_privilege) != str(expected)
+        assert basetemp_reported(r) != str(other_privilege)
+
         child = [ln.strip() for ln in r.stdout.splitlines()
                  if ln.strip().startswith("--basetemp=")]
         assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
         assert shlex.split(child[-1]) == ["--basetemp=" + str(expected)]
 
-    @requires_standard_privilege
-    def test_the_owned_addopts_does_not_outlive_the_run(self, launcher, lane,
-                                                        owned_basetemps):
+    def test_the_owned_addopts_does_not_outlive_the_run(self, lane, owned_basetemps):
         """Invoked in-process the wrapper writes into the CALLER's environment,
         so a value left behind would make the caller's next run look like a
         bypass and be refused. Two runs from one shell have to work."""
@@ -503,18 +518,20 @@ class TestBasetempOwnership:
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
         r = subprocess.run(
-            [launcher, "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+            [_CANONICAL_LAUNCHER, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-Command", script],
             capture_output=True, text=True, env=env,
         )
         assert "LEFTOVER=[]" in r.stdout, r.stdout + r.stderr
         assert "SECOND=0" in r.stdout, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" not in r.stdout
 
-    @requires_standard_privilege
-    def test_a_basetemp_that_cannot_be_removed_stops_the_run(self, launcher, lane,
-                                                             tmp_path, owned_basetemps):
-        """An open handle stands in for the real failure mode: a directory left
-        by a run at another privilege level, which this caller cannot delete."""
+    def test_a_basetemp_that_cannot_be_removed_stops_the_run(self, lane, tmp_path,
+                                                             owned_basetemps):
+        """Removal is a precondition, not a courtesy: if the directory survives,
+        the run stops before provenance rather than inheriting somebody's state.
+        An open handle is the reproducible stand-in for a directory this caller
+        cannot delete."""
         target = owned_basetemps(expected_basetemp("T0", 2))
         target.mkdir(parents=True, exist_ok=True)
         sentinel = tmp_path / "ran.txt"
@@ -522,7 +539,7 @@ class TestBasetempOwnership:
         try:
             held.write("in use")
             held.flush()
-            r = run_tool(launcher, lane, sentinel_command(sentinel),
+            r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
                          "-NonPrimary", gate="T0", lane_no=2)
             assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
             assert not sentinel.exists()
@@ -537,40 +554,33 @@ class TestBasetempOwnership:
 # === no route lets the caller choose the basetemp ===
 
 class TestBasetempCollisions:
-    @pytest.mark.parametrize("command", [
-        "python -m pytest Gepetto\\M2 -q --basetemp=D:\\Temp\\elsewhere",
-        "python -m pytest --basetemp D:\\Temp\\elsewhere",
-    ])
-    @requires_standard_privilege
-    def test_basetemp_in_command_is_rejected(self, launcher, lane, command):
+    def test_basetemp_in_command_is_rejected(self, lane):
         """A CLI --basetemp beats PYTEST_ADDOPTS, so it is refused, not merged."""
-        r = run_tool(launcher, lane, command, gate="T1", lane_no=1)
+        r = run_tool(_CANONICAL_LAUNCHER, lane,
+                     "python -m pytest Gepetto\\M2 -q --basetemp=D:\\Temp\\elsewhere",
+                     gate="T1", lane_no=1)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "--basetemp in -Command" in r.stdout
         assert basetemp_reported(r) is None, "rejected too late - the basetemp was touched"
         assert not provenance_ran(r)
 
-    @pytest.mark.parametrize("inherited", [
-        '--basetemp="D:\\Temp\\elsewhere"',
-        "-q",
-        "   -p no:cacheprovider",
-    ])
-    @requires_standard_privilege
-    def test_inherited_pytest_addopts_is_rejected(self, launcher, lane, inherited):
-        """There is no merge: any inherited value is a bypass of the owned
-        basetemp, whether or not it happens to mention one."""
-        r = run_tool(launcher, lane, "$env:PYTEST_ADDOPTS",
+    # One value that names a basetemp and one that does not: the rule is that
+    # ANY inherited value is refused, and only the second param can prove it.
+    @pytest.mark.parametrize("inherited", ['--basetemp="D:\\Temp\\elsewhere"', "-q"])
+    def test_inherited_pytest_addopts_is_rejected(self, lane, inherited):
+        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS",
                      gate="T1", lane_no=1, addopts=inherited)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" in r.stdout
         assert basetemp_reported(r) is None
         assert not provenance_ran(r)
 
-    @requires_standard_privilege
-    def test_empty_inherited_pytest_addopts_is_not_a_collision(self, launcher, lane,
-                                                               owned_basetemps):
+    def test_whitespace_inherited_pytest_addopts_is_not_a_collision(self, lane,
+                                                                    owned_basetemps):
+        """The mirror image of the rule above: over-blocking here would refuse
+        runs that carry nothing at all."""
         expected = owned_basetemps(expected_basetemp("T0", 1))
-        r = run_tool(launcher, lane, "$env:PYTEST_ADDOPTS",
+        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS",
                      gate="T0", lane_no=1, addopts="   ")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert basetemp_reported(r) == str(expected)
@@ -579,53 +589,31 @@ class TestBasetempCollisions:
 # === NoTest is a declaration, and it is guarded only against obvious misuse ===
 
 class TestNoTestDeclaration:
+    # Three distinct shapes the detection has to recognise: the token mid-string,
+    # a path-qualified executable at the start, and the token at end-of-string.
     @pytest.mark.parametrize("command", [
         "python -m pytest Gepetto\\M2 -q",
-        "pytest -q",
         ".venv\\Scripts\\pytest.exe Gepetto\\EC",
         "python -m pytest",
     ])
-    def test_obvious_pytest_invocations_are_refused(self, launcher, lane, command):
-        r = run_tool(launcher, lane, command, gate="NoTest")
+    def test_obvious_pytest_invocations_are_refused(self, lane, command):
+        r = run_tool(_CANONICAL_LAUNCHER, lane, command, gate="NoTest")
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "looks like a pytest invocation" in r.stdout
         assert not provenance_ran(r)
 
-    def test_a_path_that_merely_contains_pytest_is_not_an_invocation(self, launcher,
-                                                                     lane, tmp_path):
+    def test_a_path_that_merely_contains_pytest_is_not_an_invocation(self, lane,
+                                                                     tmp_path):
         """The misuse check must not fire on basetemp-shaped paths - every run
         of this suite writes to one."""
         sentinel = tmp_path / "pytest-exec-lane-9" / "ran.txt"
         sentinel.parent.mkdir(parents=True, exist_ok=True)
-        r = run_tool(launcher, lane, sentinel_command(sentinel), gate="NoTest")
+        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate="NoTest")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert sentinel.exists()
 
-    def test_notest_owns_no_basetemp(self, launcher, lane):
-        r = run_tool(launcher, lane, "$env:PYTEST_ADDOPTS", gate="NoTest")
+    def test_notest_owns_no_basetemp(self, lane):
+        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS", gate="NoTest")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert basetemp_reported(r) is None
         assert addopts_reported(r) is None
-
-
-# === the elevation guard has no way around it ===
-
-def test_the_elevation_guard_offers_no_override():
-    """Point of the guard: there is no parameter, environment variable or test
-    hook that turns it off. This reads the tool rather than running it, because
-    the only honest way to exercise the other branch is to BE elevated - and a
-    switch that faked it would be the bypass itself."""
-    text = _TOOL.read_text(encoding="utf-8")
-    assert text.count("ELEVATED_EXECUTOR_BLOCKED") == 1
-
-    block = re.search(r"^param\(\n(.*?)^\)", text, re.S | re.M)
-    assert block is not None, "no param block found"
-    declared = {name.lower() for name in
-                re.findall(r"\$(\w+)\s*(?:,|$)", block.group(1), re.M)}
-    assert declared == {"laneroot", "command", "gate", "lane",
-                        "canonicalpython", "nonprimary", "powershellpath"}, declared
-
-    guard = text.split("ELEVATED_EXECUTOR_BLOCKED")[0]
-    for escape in ("LANE_EXEC_", "GEPETTO_ALLOW", "AllowElevated", "SkipPrivilege"):
-        assert escape not in text, escape
-    assert "IsInRole" in guard
