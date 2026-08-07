@@ -61,12 +61,22 @@ binds cross-module agreement in tests (as ``capability_manifest`` does against
 the M2 action registry). ``test_domain_fileops`` asserts every name here
 resolves in ``facet_model``.
 
-``PATHS_LEN`` is the one constraint with NO v1.1 facet: it bounds the LENGTH
-OF A LIST (``paths``), and the meta-model's length facet
-(``string_length_bounds`` / ``minLength``/``maxLength``) is a string facet.
-JSON Schema spells array length ``minItems``/``maxItems``. It is recorded with
-``UNMAPPED_FACET`` rather than mis-filed under a string facet; adding an
-``array_length_bounds`` facet is an AP-3 decision, not one this module makes.
+Every constraint maps to a facet as of model v1.2: ``PATHS_LEN`` bounds the
+LENGTH OF A LIST and now carries ``array_length_bounds``
+(``minItems``/``maxItems``), the facet added for it in AP-3. AP-2 had recorded
+it as ``UNMAPPED_FACET`` rather than mis-file it under the string-length
+facet. The sentinel and ``unmapped_constraints()`` stay as the mechanism that
+keeps the next such gap queryable instead of silent; they are simply empty
+today, which the tests assert.
+
+Value sets
+----------
+``FIND_TYPE`` declares the closed value domain for ``access_find.type``. Like
+the constraints it is authoritative here and imported by the catalog, so the
+enum has exactly one source. Its runtime counterpart (an imperative tuple in
+``mcp_adapter.handle_find`` and a pydantic ``Literal`` in the HTTP model) is
+NOT yet sourced from here -- AP-5 aligns it; the values are verified equal by
+test in the meantime.
 """
 
 from __future__ import annotations
@@ -147,8 +157,7 @@ CONSTRAINTS: tuple[InputConstraint, ...] = (
     InputConstraint(
         name="PATHS_LEN",
         parameter="paths",
-        # No v1.1 facet covers array length -- see the module docstring.
-        facet=UNMAPPED_FACET,
+        facet="array_length_bounds",
         subject=COLLECTION_LENGTH,
         minimum=1,
         maximum=50,
@@ -211,9 +220,71 @@ def unmapped_constraints() -> tuple[InputConstraint, ...]:
     return tuple(c for c in CONSTRAINTS if c.facet == UNMAPPED_FACET)
 
 
+@dataclass(frozen=True, slots=True)
+class ValueSet:
+    """One closed value domain -- the declaration behind an `enum` facet.
+
+    `values` is ordered and is the exact object the catalog embeds, so there
+    is one source for the set and no re-typed copy to drift.
+    """
+
+    name: str
+    parameter: str
+    facet: str
+    values: tuple[str, ...]
+    summary: str
+
+
+FIND_TYPE = ValueSet(
+    name="FIND_TYPE",
+    parameter="type",
+    facet="enum",
+    values=("any", "file", "directory"),
+    summary="Entry kinds access_find may filter its results to.",
+)
+
+VALUE_SETS: tuple[ValueSet, ...] = (FIND_TYPE,)
+
+
+def _check_value_sets() -> dict[str, ValueSet]:
+    """Index VALUE_SETS by name, asserting well-formedness at import."""
+    index: dict[str, ValueSet] = {}
+    for vs in VALUE_SETS:
+        if not vs.name or not vs.name.strip():
+            raise ValueError(f"fileops domain: blank value-set name in {vs!r}")
+        if vs.name in index:
+            raise ValueError(f"fileops domain: duplicate value set {vs.name!r}")
+        if not vs.values:
+            raise ValueError(f"fileops domain: value set {vs.name!r} is empty")
+        if len(set(vs.values)) != len(vs.values):
+            raise ValueError(f"fileops domain: value set {vs.name!r} repeats a value")
+        for v in vs.values:
+            if not v or not v.strip():
+                raise ValueError(f"fileops domain: blank value in {vs.name!r}")
+        index[vs.name] = vs
+    return index
+
+
+VALUE_SET_BY_NAME: dict[str, ValueSet] = _check_value_sets()
+
+
+def value_set(name: str) -> ValueSet:
+    """The ValueSet by name. Unknown name -> ValueError."""
+    try:
+        return VALUE_SET_BY_NAME[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown value set {name!r}; the {TOOLSET} domain declares "
+            f"{list(VALUE_SET_BY_NAME)}"
+        ) from None
+
+
 def facet_names() -> frozenset[str]:
     """Every facet name referenced here -- the set the tests resolve."""
-    return frozenset(c.facet for c in CONSTRAINTS if c.facet != UNMAPPED_FACET)
+    return frozenset(
+        [c.facet for c in CONSTRAINTS if c.facet != UNMAPPED_FACET]
+        + [vs.facet for vs in VALUE_SETS]
+    )
 
 
 # --- re-export surface ------------------------------------------------------
@@ -223,6 +294,8 @@ def facet_names() -> frozenset[str]:
 # bounds.py re-exports exactly these, so every existing consumer
 # (BOUNDS.LINES[0], `low, high = BOUNDS.MAX_DEPTH`, ...) keeps working
 # unchanged and resolves an identical value.
+FIND_TYPE_VALUES: tuple[str, ...] = FIND_TYPE.values
+
 MAX_DEPTH: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_DEPTH"].as_range
 MAX_RESULTS: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_RESULTS"].as_range
 CONTEXT_LINES: tuple[int, int] = CONSTRAINT_BY_NAME["CONTEXT_LINES"].as_range

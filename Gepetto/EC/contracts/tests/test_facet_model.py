@@ -44,9 +44,11 @@ from Gepetto.EC.contracts.facet_model import (
     ProjectionRule,
 )
 
-# The closed v1 facet set, restated independently of FACETS so a silent
-# addition/removal has to be made twice (and thus deliberately).
-EXPECTED_V1_FACETS = {
+# The closed facet set at the current MODEL_VERSION, restated independently of
+# FACETS so a silent addition/removal has to be made twice (and thus
+# deliberately). array_length_bounds arrived in v1.2 (BL-122 AP-3).
+EXPECTED_FACETS = {
+    "array_length_bounds",
     "description",
     "required",
     "default",
@@ -70,9 +72,9 @@ def test_model_is_versioned() -> None:
     assert MODEL_VERSION.strip() == MODEL_VERSION
 
 
-def test_facet_set_is_closed_at_v1() -> None:
-    assert set(FACET_NAMES) == EXPECTED_V1_FACETS
-    assert len(FACET_NAMES) == len(FACETS) == len(EXPECTED_V1_FACETS)
+def test_facet_set_is_closed_at_model_version() -> None:
+    assert set(FACET_NAMES) == EXPECTED_FACETS
+    assert len(FACET_NAMES) == len(FACETS) == len(EXPECTED_FACETS)
 
 
 def test_facet_names_are_semantic_not_dialect_spellings() -> None:
@@ -93,6 +95,7 @@ EXPECTED_ENFORCED = {
     "const",
     "numeric_bounds",
     "string_length_bounds",
+    "array_length_bounds",  # v1.2 (BL-122 AP-3)
     "pattern",
     "allows_null",
 }
@@ -114,7 +117,7 @@ def test_facet_classes_match_the_contract_classification() -> None:
 
 def test_class_partition_is_total_and_disjoint() -> None:
     assert not EXPECTED_ENFORCED & EXPECTED_DECLARATIVE_ONLY
-    assert EXPECTED_ENFORCED | EXPECTED_DECLARATIVE_ONLY == EXPECTED_V1_FACETS
+    assert EXPECTED_ENFORCED | EXPECTED_DECLARATIVE_ONLY == EXPECTED_FACETS
 
 
 def test_every_facet_declares_keywords_and_a_class() -> None:
@@ -134,6 +137,14 @@ def test_keywords_are_unique_across_facets() -> None:
     assert set(seen) == set(facet_model.KEYWORD_TO_FACET)
 
 
+def test_length_facets_are_distinct_by_what_they_bound() -> None:
+    """String length and array length are separate facets, separate spellings."""
+    assert facet_model.facet("string_length_bounds").keywords == ("minLength", "maxLength")
+    assert facet_model.facet("array_length_bounds").keywords == ("minItems", "maxItems")
+    assert facet_model.facet_for_keyword("maxItems").name == "array_length_bounds"
+    assert facet_model.facet_for_keyword("maxLength").name == "string_length_bounds"
+
+
 def test_structural_keys_are_disjoint_from_facet_keywords() -> None:
     assert not STRUCTURAL_KEYWORDS & set(facet_model.KEYWORD_TO_FACET)
     # `properties` recurses but says nothing about a value; `items` does both,
@@ -146,6 +157,7 @@ def test_profile_keywords_is_facets_plus_structure() -> None:
     assert PROFILE_KEYWORDS == set(facet_model.KEYWORD_TO_FACET) | STRUCTURAL_KEYWORDS
     # A multi-keyword facet contributes every spelling.
     assert {"minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"} <= PROFILE_KEYWORDS
+    assert {"minItems", "maxItems"} <= PROFILE_KEYWORDS
     # Composition/reference keywords stay outside the profile.
     assert not {"$ref", "anyOf", "oneOf", "allOf", "additionalProperties"} & PROFILE_KEYWORDS
 

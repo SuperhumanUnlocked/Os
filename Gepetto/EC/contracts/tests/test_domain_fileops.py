@@ -33,10 +33,11 @@ from __future__ import annotations
 
 import ast
 import pathlib
+import typing
 
 import pytest
 
-from Gepetto.EC.contracts import capability_manifest, facet_model
+from Gepetto.EC.contracts import capability_manifest, facet_model, tool_catalog
 from Gepetto.EC.contracts.domains import fileops
 
 CONTRACTS_DIR = pathlib.Path(facet_model.__file__).parent
@@ -89,15 +90,22 @@ def test_every_referenced_facet_name_resolves_in_the_meta_model() -> None:
         assert facet_model.facet(name).name == name
 
 
-def test_paths_len_is_the_sole_facet_unmapped_constraint() -> None:
-    """v1.1 has no array-length facet; PATHS_LEN bounds a list length.
+def test_paths_len_maps_to_the_array_length_facet() -> None:
+    """The gap AP-2 recorded is closed: v1.2 added array_length_bounds.
 
-    When AP-3 adds `array_length_bounds`, map PATHS_LEN onto it and this
-    test must be updated deliberately -- that is the point of asserting it.
+    PATHS_LEN bounds a LIST length, so it must carry the array facet and not
+    the string-length one -- mis-filing it there was the error AP-2 avoided.
     """
-    assert [c.name for c in fileops.unmapped_constraints()] == ["PATHS_LEN"]
-    assert fileops.constraint("PATHS_LEN").subject == fileops.COLLECTION_LENGTH
-    assert "array_length_bounds" not in facet_model.FACET_NAMES
+    paths_len = fileops.constraint("PATHS_LEN")
+    assert paths_len.facet == "array_length_bounds"
+    assert paths_len.subject == fileops.COLLECTION_LENGTH
+    assert facet_model.facet("array_length_bounds").keywords == ("minItems", "maxItems")
+
+
+def test_no_constraint_is_facet_unmapped() -> None:
+    """Every declared constraint now maps. The sentinel machinery stays as the
+    guard that keeps the NEXT such gap queryable rather than silent."""
+    assert fileops.unmapped_constraints() == ()
 
 
 def test_value_range_constraints_all_map_to_numeric_bounds() -> None:
@@ -110,6 +118,94 @@ def test_constraint_facets_are_enforced_facets() -> None:
     """An input limit the runtime rejects on must be an ENFORCED facet."""
     for name in fileops.facet_names():
         assert facet_model.facet(name).facet_class is facet_model.FacetClass.ENFORCED
+
+
+# Value sets (enum declarations)
+
+
+def test_find_type_value_set_is_declared_here() -> None:
+    assert fileops.FIND_TYPE.values == ("any", "file", "directory")
+    assert fileops.FIND_TYPE_VALUES is fileops.FIND_TYPE.values
+    assert fileops.value_set("FIND_TYPE") is fileops.FIND_TYPE
+
+
+def test_value_set_lookup_is_fail_closed() -> None:
+    with pytest.raises(ValueError, match="unknown value set"):
+        fileops.value_set("TREE_TYPE")
+
+
+def test_find_type_matches_both_runtime_checks() -> None:
+    """AP-3 declares the set; the runtimes keep their own copies until AP-5.
+
+    Until that alignment lands, equality is a test obligation -- so a drift
+    between contract and either runtime fails here rather than in production.
+    """
+    from Gepetto.EC.file_service.adapters import http_endpoints_fileops
+
+    http_literal = http_endpoints_fileops.FindRequest.model_fields["type"].annotation
+    assert set(typing.get_args(http_literal)) == set(fileops.FIND_TYPE.values)
+
+
+# Catalog enrichment: values are imported, never re-typed
+
+
+CATALOG_CONSTRAINT_SITES = [
+    # (tool, param_dict_key, param, constraint, low_keyword, high_keyword)
+    ("access_tree", "parameters", "max_depth", "MAX_DEPTH", "minimum", "maximum"),
+    ("access_find", "parameters", "max_results", "MAX_RESULTS", "minimum", "maximum"),
+    ("access_search_content", "parameters", "max_results", "MAX_RESULTS", "minimum", "maximum"),
+    ("access_read_preview", "parameters", "lines", "LINES", "minimum", "maximum"),
+    ("access_read_tail", "parameters", "lines", "LINES", "minimum", "maximum"),
+    ("access_read_multi", "parameters", "lines", "LINES", "minimum", "maximum"),
+    ("access_read_multi", "parameters", "paths", "PATHS_LEN", "minItems", "maxItems"),
+    (
+        "access_search_content",
+        "mcp_extra_params",
+        "context_lines",
+        "CONTEXT_LINES",
+        "minimum",
+        "maximum",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_CONSTRAINT_SITES
+)
+def test_catalog_constraint_resolves_same_object_as_the_declaration(
+    tool, bucket, param, constraint, low_kw, high_kw
+) -> None:
+    schema = tool_catalog._CATALOG[tool][bucket][param]
+    declared = fileops.constraint(constraint)
+    assert schema[low_kw] is declared.minimum
+    assert schema[high_kw] is declared.maximum
+
+
+def test_catalog_enum_resolves_same_object_as_the_declaration() -> None:
+    schema = tool_catalog._CATALOG["access_find"]["parameters"]["type"]
+    assert schema["enum"] is fileops.FIND_TYPE.values
+
+
+def test_every_declared_constraint_is_referenced_by_the_catalog() -> None:
+    """No constraint is declared and then left unused by the catalog."""
+    referenced = {site[3] for site in CATALOG_CONSTRAINT_SITES}
+    assert referenced == set(fileops.CONSTRAINT_NAMES)
+
+
+def test_catalog_carries_no_retyped_constraint_literal() -> None:
+    """The bound values appear via import only -- never as a literal in the
+    catalog's own source (prose in descriptions is excluded: that is D9)."""
+    tree = ast.parse((CONTRACTS_DIR / "tool_catalog.py").read_text(encoding="utf-8"))
+    bound_values = {
+        v for c in fileops.CONSTRAINTS for v in (c.minimum, c.maximum) if v > 256
+    }
+    assert bound_values, "expected at least one non-interned bound to check"
+    literals = {
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, int)
+    }
+    assert not literals & bound_values, f"re-typed bound literal(s): {literals & bound_values}"
 
 
 # Toolset scoping + manifest agreement
@@ -190,7 +286,23 @@ def test_domain_module_is_a_stdlib_only_leaf() -> None:
 
 
 def test_meta_model_core_carries_no_domain_values() -> None:
-    """A bare domain constant in facet_model is a defect (WO Part B)."""
-    source = (CONTRACTS_DIR / "facet_model.py").read_text(encoding="utf-8")
+    """A bare domain constant in facet_model is a defect (AP-2 WO Part B).
+
+    Checks for a DEFINITION, not a mention: facet_model's changelog comments
+    legitimately name a constraint (e.g. which facet PATHS_LEN needed), and
+    that is documentation, not a value living in the wrong module.
+    """
+    assert not hasattr(facet_model, "CONSTRAINTS")
     for name in PRE_RELOCATION_VALUES:
-        assert name not in source, f"facet_model must not carry the domain value {name}"
+        assert not hasattr(facet_model, name), f"facet_model defines {name}"
+
+    tree = ast.parse((CONTRACTS_DIR / "facet_model.py").read_text(encoding="utf-8"))
+    assigned: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            assigned.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assigned.add(node.target.id)
+    assert not assigned & set(PRE_RELOCATION_VALUES), (
+        f"facet_model assigns domain constant(s) {assigned & set(PRE_RELOCATION_VALUES)}"
+    )

@@ -66,8 +66,12 @@ Per-facet rationale:
   parameter; catalog and runtime disagreeing changes observed behaviour.
 - ``enum`` / ``const`` -- ENFORCED. Closed value sets; a runtime accepting a
   value the catalog excluded (or vice versa) is a contract breach.
-- ``numeric_bounds`` / ``string_length_bounds`` -- ENFORCED. Per-call input
-  limits; the reject/accept boundary must be one number, declared once.
+- ``numeric_bounds`` / ``string_length_bounds`` / ``array_length_bounds`` --
+  ENFORCED. Per-call input limits; the reject/accept boundary must be one
+  number, declared once. The three are separate facets because they bound
+  different things (a value, a string's length, an array's element count) and
+  the dialect spells each differently -- collapsing them would make a
+  declaration ambiguous about what it constrains.
 - ``pattern`` -- ENFORCED. A value-admissibility rule like the bounds facets.
 - ``allows_null`` -- ENFORCED. Null-admissibility is a typing decision the
   runtime acts on; a projection dropping it changes what calls succeed.
@@ -122,7 +126,9 @@ from enum import Enum
 # Filling a projection slot (AP-7) is additive and does not require a bump.
 # 1.1 (BL-122 AP-2): facet classes restated as CONTRACT classifications
 # (ENFORCED = conformance must prove C=P=R). Facet set and keywords unchanged.
-MODEL_VERSION = "1.1"
+# 1.2 (BL-122 AP-3): + array_length_bounds (minItems/maxItems, ENFORCED), the
+# facet AP-2 recorded PATHS_LEN as needing. Closed set is now 13.
+MODEL_VERSION = "1.2"
 
 # Empty projection slot. Distinct from a filled rule; never None, so callers
 # iterating the table always get a string.
@@ -240,6 +246,14 @@ FACETS: tuple[Facet, ...] = (
         keywords=("minLength", "maxLength"),
         facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on a string value's length.",
+    ),
+    Facet(
+        # Distinct from string_length_bounds: JSON Schema spells array length
+        # minItems/maxItems, and both target dialects carry it natively.
+        name="array_length_bounds",
+        keywords=("minItems", "maxItems"),
+        facet_class=FacetClass.ENFORCED,
+        summary="Lower/upper limits on how many elements an array carries.",
     ),
     Facet(
         name="pattern",

@@ -15,13 +15,17 @@
 #   Single neutral source of model-facing tool semantics + per-channel text.
 #   One entry per tool carries channel membership (worker/mcp), the worker
 #   schema description + parameters, and the MCP docstring. The two adapters
-#   PROJECT from here; the catalog is never sent to a model. stdlib-only leaf
-#   (BL-026), no domain imports. The worker tool-schema consumes it now; the
-#   MCP adapter consumes it in AP-B1.
+#   PROJECT from here; the catalog is never sent to a model. Parameter schemas
+#   additionally declare machine-readable constraints (numeric/array-length
+#   bounds, enum) whose VALUES are imported from the contracts domain module
+#   -- never re-typed here (BL-122 AP-3). Imports only that sibling contract
+#   leaf; no domain-layer import (BL-026 leaf discipline preserved). The
+#   worker tool-schema consumes it now; the MCP adapter consumes it in AP-B1.
 # DocID: "bl026-tool-catalog-001"
 # Visibility: "Visible"
 # Calls: []
-# DependsOn: []
+# DependsOn:
+#   - "Gepetto.EC.Contracts.Domains.FileOps"
 # ---
 
 """Tool catalog -- one semantics, two channel projections.
@@ -41,8 +45,35 @@ from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.contracts.domains import fileops
+
 WORKER = "worker"
 MCP = "mcp"
+
+
+# --- facet payloads: constraint VALUES are imported, never re-typed ---------
+#
+# Each helper renders one declared constraint into its facet_model dialect
+# spelling. The ints below are the SAME objects as the domain declaration, so
+# the catalog cannot drift from the value the runtime rejects on. Change a
+# limit in contracts/domains/fileops.py; never here.
+
+
+def _numeric_bounds(name: str) -> dict[str, int]:
+    """`numeric_bounds` facet payload for a declared constraint."""
+    c = fileops.constraint(name)
+    return {"minimum": c.minimum, "maximum": c.maximum}
+
+
+def _array_length_bounds(name: str) -> dict[str, int]:
+    """`array_length_bounds` facet payload for a declared constraint."""
+    c = fileops.constraint(name)
+    return {"minItems": c.minimum, "maxItems": c.maximum}
+
+
+def _enum(name: str) -> dict[str, tuple[str, ...]]:
+    """`enum` facet payload for a declared value set."""
+    return {"enum": fileops.value_set(name).values}
 
 # One entry per tool. Keys:
 #   channels            tuple of WORKER / MCP -- which channels expose the tool
@@ -91,7 +122,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
         "mcp_docstring": "Read the first N lines of a file for a quick preview. Path is relative.",
@@ -105,7 +136,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Read last N lines of a file (default 80). Useful for log tails or file endings.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
         "mcp_docstring": "Read the last N lines of a file. Useful for logs and recent entries.",
@@ -134,7 +165,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Recursive directory tree. Start here to understand structure before reading files. Default depth: 3. Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative workspace path (default: '.')", "default": "."},
-            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)", "default": 3},
+            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)", "default": 3, **_numeric_bounds("MAX_DEPTH")},
         },
         "required": [],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -160,7 +191,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
             "query": {"type": "string", "description": "Text to search for (min 1 char)"},
             "path": {"type": "string", "description": "Directory to search in (default: '.')", "default": "."},
             "file_pattern": {"type": "string", "description": "Glob pattern for files (default: '*', e.g. '*.py')", "default": "*"},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": ["query"],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -168,7 +199,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         # (the worker set) so the worker projection is unchanged; sourced here so
         # the MCP signature can be regenerated byte-identically.
         "mcp_extra_params": {
-            "context_lines": {"type": "integer", "description": "Lines of context around each match", "default": 2},
+            "context_lines": {"type": "integer", "description": "Lines of context around each match", "default": 2, **_numeric_bounds("CONTEXT_LINES")},
         },
         "mcp_docstring": "Search for text within files (grep-like). Skips binary files.",
         "mcp_hint": "read_only",
@@ -180,8 +211,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files. Set full=true to read complete files instead of the first N lines (the whole batch is rejected if its total size is too large).",
         "parameters": {
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)"},
-            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)", "default": 80},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)", **_array_length_bounds("PATHS_LEN")},
+            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
             "full": {"type": "boolean", "description": "Read complete files instead of the first N lines (default: false)", "default": False},
         },
         "required": ["paths"],
@@ -197,8 +228,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "parameters": {
             "path": {"type": "string", "description": "Directory to search under, i.e. the search root (default: '.')", "default": "."},
             "pattern": {"type": "string", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')", "default": "*"},
-            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "default": "any"},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20},
+            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "default": "any", **_enum("FIND_TYPE")},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": [],
         "mcp_docstring": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.",
