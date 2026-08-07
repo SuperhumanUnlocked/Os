@@ -272,6 +272,32 @@ FIND_TYPE = ValueSet(
 VALUE_SETS: tuple[ValueSet, ...] = (FIND_TYPE,)
 
 
+# --- entry-type vocabulary: the two roles, stated ---------------------------
+#
+# The file_access ToolSet uses one entry-type vocabulary in TWO roles, and the
+# roles do NOT cover the same words:
+#
+#   INPUT (filter)  -- FIND_TYPE above. The closed enum access_find.type
+#                      accepts: any | file | directory. `any` is a wildcard,
+#                      meaningful only as a filter -- no entry is ever
+#                      LABELLED "any".
+#   OUTPUT (label)  -- what list/stat/tree put in an entry's `type` field:
+#                      file | directory | ENTRY_TYPE_OTHER.
+#
+# ENTRY_TYPE_OTHER is therefore OUTPUT-ONLY and deliberately NOT a member of
+# FIND_TYPE: stat emits it for an entry that is neither a regular file nor a
+# directory (socket, device, dangling symlink), and no caller can filter for
+# it -- access_find accepts only the three words above. It lives here, beside
+# the enum, so the whole vocabulary has one home and file_ops holds no
+# literal; it is kept OUT of FIND_TYPE.values so it can never leak into the
+# projected `enum` facet and become falsely filterable.
+#
+# Promoting it to a filterable value would be a contract change: a new
+# FIND_TYPE member, a MODEL_VERSION-visible enum widening, and matching
+# runtime/HTTP acceptance. It is not one today.
+ENTRY_TYPE_OTHER = "other"
+
+
 def _check_value_sets() -> dict[str, ValueSet]:
     """Index VALUE_SETS by name, asserting well-formedness at import."""
     index: dict[str, ValueSet] = {}

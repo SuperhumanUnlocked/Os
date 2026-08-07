@@ -150,6 +150,36 @@ def test_value_set_lookup_is_fail_closed() -> None:
         fileops.value_set("TREE_TYPE")
 
 
+# Entry-type vocabulary: one home, two roles (BL-122 AP-9 addendum)
+
+
+def test_entry_type_other_is_output_only_and_not_filterable() -> None:
+    """`other` is a label stat may emit, never a value find may filter on."""
+    assert fileops.ENTRY_TYPE_OTHER == "other"
+    assert fileops.ENTRY_TYPE_OTHER not in fileops.FIND_TYPE.values
+
+
+def test_entry_type_other_never_reaches_the_projected_enum() -> None:
+    """Keeping it out of FIND_TYPE.values is what stops it becoming falsely
+    filterable -- the catalog embeds that tuple verbatim as the enum facet."""
+    from Gepetto.EC.contracts import tool_catalog
+
+    emitted = tool_catalog._CATALOG["access_find"]["parameters"]["type"]["enum"]
+    assert fileops.ENTRY_TYPE_OTHER not in emitted
+    assert emitted is fileops.FIND_TYPE.values
+
+
+def test_file_ops_binds_the_whole_vocabulary_by_identity() -> None:
+    """No entry-type word is re-typed in the runtime -- input or output."""
+    from Gepetto.EC.file_service import file_ops
+
+    any_, file_, dir_ = fileops.FIND_TYPE.values
+    assert file_ops._TYPE_ANY is any_
+    assert file_ops._TYPE_FILE is file_
+    assert file_ops._TYPE_DIRECTORY is dir_
+    assert file_ops._TYPE_OTHER is fileops.ENTRY_TYPE_OTHER
+
+
 def test_find_type_matches_both_runtime_checks() -> None:
     """AP-3 declares the set; the runtimes keep their own copies until AP-5.
 

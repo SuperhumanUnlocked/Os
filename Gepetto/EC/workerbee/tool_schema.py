@@ -33,8 +33,6 @@ Layer 1 canonical defs projected from the Tool Catalog; Layer 2 OpenAI formatter
 Rules:
   - Governance fields (client_id, session_id) are NEVER exposed to the LLM;
     the worker loop injects them at execution time.
-  - Minimal descriptions — spike proved Qwen3 understands tools from
-    name + params alone.
   - Tool subset filtering is caller-controlled (M2 permissions drive it).
 """
 

@@ -19,8 +19,7 @@
 #   additionally declare machine-readable constraints (numeric/array-length
 #   bounds, enum) whose VALUES are imported from the contracts domain module
 #   -- never re-typed here (BL-122 AP-3). Imports only that sibling contract
-#   leaf; no domain-layer import (BL-026 leaf discipline preserved). The
-#   worker tool-schema consumes it now; the MCP adapter consumes it in AP-B1.
+#   leaf; no domain-layer import (BL-026 leaf discipline preserved).
 # DocID: "bl026-tool-catalog-001"
 # Visibility: "Visible"
 # Calls: []
@@ -37,8 +36,7 @@ two adapters can no longer drift on tool text.
 
 Scope note: path-policy phrasing is still inline in the
 descriptions (behaviour-preserving). AP-A2 factors the path policy into a
-single phrasing source. The MCP docstrings are consumed by the MCP adapter in
-AP-B1; until then they are the staged single source, not yet wired.
+single phrasing source.
 """
 
 from __future__ import annotations
@@ -469,13 +467,3 @@ def mcp_hint(name: str) -> str:
 def is_mcp_brevity_exempt(name: str) -> bool:
     """True for MCP tools whose docstring intentionally documents a protocol."""
     return bool(_CATALOG[name].get("mcp_brevity_exempt", False))
-
-
-def mcp_extra_params(name: str) -> dict[str, dict[str, Any]]:
-    """MCP-channel-only params, appended after `parameters` in the MCP signature.
-
-    Action-only params the MCP tool exposes but the worker channel does not
-    (context_lines, exclude_patterns). Empty for every other tool -- kept nailed
-    to the two demonstrated cases, not a speculative per-tool structure.
-    """
-    return _CATALOG[name].get("mcp_extra_params", {})

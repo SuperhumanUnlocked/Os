@@ -53,8 +53,19 @@ import difflib
 import hashlib
 import os
 
+from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 from Gepetto.EC.file_service import bounds
+
+# Entry-type vocabulary: ONE canonical set, two roles (PM ruling, BL-122 AP-9).
+# `find` FILTERS on these words; list/stat/tree LABEL entries with them. Every
+# word is bound by identity from the contract -- this module holds no literal.
+# The unpack doubles as a structural guard: if FIND_TYPE ever changes arity it
+# raises at import rather than silently mis-binding.
+_TYPE_ANY, _TYPE_FILE, _TYPE_DIRECTORY = _fileops.FIND_TYPE.values
+# Output-only label, declared beside the enum but deliberately outside it --
+# see contracts/domains/fileops.py for why it is not filterable.
+_TYPE_OTHER = _fileops.ENTRY_TYPE_OTHER
 from Gepetto.EC.file_service.path_resolver import ResolvedPath
 
 
@@ -181,13 +192,13 @@ class FileOperations:
                 directories.append({
                     "name": item.name,
                     "path": item_rel,
-                    "type": "directory"
+                    "type": _TYPE_DIRECTORY
                 })
             else:
                 files.append({
                     "name": item.name,
                     "path": item_rel,
-                    "type": "file",
+                    "type": _TYPE_FILE,
                     "size": item.stat().st_size
                 })
         
@@ -271,13 +282,13 @@ class FileOperations:
 
         st = abs_path.stat()
         if abs_path.is_dir():
-            file_type: Optional[str] = "directory"
+            file_type: Optional[str] = _TYPE_DIRECTORY
             size_bytes: Optional[int] = None
         elif abs_path.is_file():
-            file_type = "file"
+            file_type = _TYPE_FILE
             size_bytes = st.st_size
         else:
-            file_type = "other"
+            file_type = _TYPE_OTHER
             size_bytes = None
 
         modified_at = datetime.fromtimestamp(
@@ -673,7 +684,7 @@ class FileOperations:
                     node = {
                         "name": item.name,
                         "path": item_rel,
-                        "type": "directory",
+                        "type": _TYPE_DIRECTORY,
                     }
                     if current_depth < max_depth:
                         node["children"] = walk(item, current_depth + 1)
@@ -686,7 +697,7 @@ class FileOperations:
                     result.append({
                         "name": item.name,
                         "path": item_rel,
-                        "type": "file",
+                        "type": _TYPE_FILE,
                         "size": size,
                     })
             
@@ -757,11 +768,11 @@ class FileOperations:
         }
 
         def _type_matches(is_dir: bool, is_file: bool) -> bool:
-            if type_filter == "file":
+            if type_filter == _TYPE_FILE:
                 return is_file
-            if type_filter == "directory":
+            if type_filter == _TYPE_DIRECTORY:
                 return is_dir
-            return is_dir or is_file  # "any"
+            return is_dir or is_file  # _TYPE_ANY
 
         def walk(dir_path: str, depth: int) -> None:
             if state["stop"]:

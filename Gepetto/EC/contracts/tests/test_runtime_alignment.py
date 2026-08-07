@@ -254,17 +254,19 @@ def test_no_declared_value_survives_in_a_declaration_position(name) -> None:
     )
 
 
-def test_find_type_values_are_not_re_typed_where_the_wo_named_them() -> None:
-    """The two transports the AP-5 WO names must consume the canonical set.
+def test_find_type_values_are_not_re_typed_in_any_seam_file() -> None:
+    """Every seam consumes the canonical entry-type words, none re-types them.
 
-    file_ops is deliberately NOT swept here: it compares `type_filter` against
-    the members inside its walk (file_ops.py:759-761) AND uses the same words
-    as OUTPUT labels for result entries. Collapsing the input comparison is a
-    third enum site the WO does not name and its fence scopes file_ops to
-    defaults only -- reported, not silently widened into.
+    AP-5 scoped this to the two transports it named and explicitly excluded
+    file_ops, which compared `type_filter` against the members inside its walk
+    AND used the same words as OUTPUT labels -- one vocabulary in two roles,
+    which needed a ruling before it could be collapsed. BL-122 AP-9 got that
+    ruling and collapsed it (input comparisons and output labels both bind
+    from the contract), so the exclusion is retired and file_ops is swept too.
     """
     members = set(fileops.FIND_TYPE.values) - {"any"}  # 'any' is a common word
-    for name in ("mcp_adapter", "http_endpoints_fileops"):
+    members |= {fileops.ENTRY_TYPE_OTHER}
+    for name in sorted(SEAM_FILES):
         tree = ast.parse(SEAM_FILES[name].read_text(encoding="utf-8"))
         literals = {
             n.value
@@ -272,4 +274,4 @@ def test_find_type_values_are_not_re_typed_where_the_wo_named_them() -> None:
             if isinstance(n, ast.Constant) and isinstance(n.value, str)
         }
         found = members & literals
-        assert not found, f"{name}: re-typed enum member(s) {sorted(found)}"
+        assert not found, f"{name}: re-typed entry-type word(s) {sorted(found)}"

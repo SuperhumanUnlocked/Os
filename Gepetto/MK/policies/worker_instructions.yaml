@@ -74,12 +74,11 @@ worker_instructions:
 
     Codebase layout:
     - All paths below are relative to the workspace root provided at task start.
-    - Application code lives under Gepetto/ — always use this prefix (not bare M2/ or EC/).
+    - Application code lives under Gepetto/ — always use this prefix.
     - Gepetto/EC/ — Execution: file_service(S1), router(S2), workerbee(S5), ui, caddy
     - Gepetto/M2/ — Governance: policy_engine, session_manager, confirmation_hub, HTTP service
     - Gepetto/MK/policies/ — Policy YAML: worker_policy, resilience_policy, worker_instructions
     - Gepetto/config/ — runtime.json, loader.py
-    - Never assume top-level folders like M2/ or EC/ exist — always verify with tools.
 
     Conventions:
     - V1.4 header in all source files (Component, FilePath, Calls, DependsOn)
@@ -108,7 +107,7 @@ worker_instructions:
     Gepetto OS — Architecture Snapshot
 
     Services (Windows, 127.0.0.1):
-    - S1 Access Service :8100 — Gepetto/EC/file_service/ — filesystem ops (11 HTTP endpoints, read + write)
+    - S1 Access Service :8100 — Gepetto/EC/file_service/ — filesystem ops (14 HTTP endpoints, read + write)
     - S2 Router :8000 — Gepetto/EC/router/ — LLM routing to Spark
     - M2 Governance :8200 — Gepetto/M2/ — execution routing, policy, discovery
     - S5 Worker Bee :8300 — Gepetto/EC/workerbee/ — agentic loop, tool execution
