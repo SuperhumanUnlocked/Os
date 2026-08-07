@@ -17,8 +17,9 @@
 #   tool: catalog-sourced declaration (name, channels, HTTP binding, param
 #   schema, MCP/worker text, mcp_hint) plus the thin `toolset` namespace and
 #   leaf-derived action-name strings. Builder validates every record on
-#   construction (JSON-Schema Phase-1 profile + non-blank action names +
-#   toolset present). stdlib-only leaf: imports ONLY tool_catalog; the M2-side
+#   construction (param schemas against the facet_model meta-model + non-blank
+#   action names + toolset present). stdlib-only leaf: imports ONLY the sibling
+#   contract leaves tool_catalog and facet_model; the M2-side
 #   category/params_type agreement stays TEST-asserted (a contracts leaf must
 #   not import M2). First live consumer: worker WRITE_TOOL_NAMES via
 #   write_tool_names().
@@ -27,6 +28,7 @@
 # Calls: []
 # DependsOn:
 #   - "Gepetto.EC.Contracts.ToolCatalog"
+#   - "Gepetto.EC.Contracts.FacetModel"
 # ---
 
 """Tool capability manifest -- one typed record per tool, built from the catalog.
@@ -46,19 +48,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts import facet_model, tool_catalog
 
 # Thin capability-group namespace. One value in Phase 1; projections/grants may
 # filter by it. No lifecycle machinery.
 TOOLSET_FILE_ACCESS = "file_access"
 
-# Phase-1 JSON-Schema profile: the param subset every live Axis-A
-# format can express AND the hand-written Pydantic (Axis B) can validate.
-# Composition/reference keywords ($ref, anyOf, ...) are forbidden until the
-# git/SQL ToolSet BL defines the richer subset + a static meta-model.
-_ALLOWED_SCHEMA_KEYWORDS = frozenset(
-    {"type", "description", "properties", "required", "items", "enum", "default"}
-)
+# The JSON-Schema profile a catalog param schema must stay inside is no longer
+# a keyword list here: it is the static, versioned facet meta-model in
+# facet_model.py (facet_model.PROFILE_KEYWORDS = facet spellings + structural
+# keys). Composition/reference keywords ($ref, anyOf, ...) are outside it and
+# still raise. Widening the profile = a new Facet record + a MODEL_VERSION
+# bump there, never a tolerated keyword here.
 
 # Leaf-side tool -> action-name derivation. Rule: strip the "access_" prefix;
 # the two exceptions below are the only non-1:1 tools. These action-name STRINGS
@@ -306,19 +307,22 @@ def _poll_binding_for(spec: dict[str, Any]) -> PollBinding | None:
 
 
 def _assert_schema_profile(node: Any, ctx: str) -> None:
-    """Recursively assert a param schema uses only Phase-1 profile keywords.
+    """Recursively assert a param schema stays inside the facet meta-model.
 
-    A schema node's KEYS must be a subset of the allowed keywords. Recurse into
-    `properties` values and `items` -- but property NAMES (the keys under
-    `properties`) are identifiers, not keywords, so they are not checked.
+    A schema node's KEYS must each be a facet spelling or a structural key
+    declared in facet_model. Recurse into `properties` values and `items` --
+    but property NAMES (the keys under `properties`) are identifiers, not
+    keywords, so they are not checked. Fail-closed at import: a misspelled
+    keyword and an undeclared extension are indistinguishable here, and both
+    raise.
     """
     if not isinstance(node, dict):
         return
-    forbidden = set(node) - _ALLOWED_SCHEMA_KEYWORDS
+    forbidden = facet_model.unknown_keywords(node)
     if forbidden:
         raise ValueError(
-            f"{ctx}: forbidden JSON-Schema keyword(s) {sorted(forbidden)} "
-            f"outside the Phase-1 profile {sorted(_ALLOWED_SCHEMA_KEYWORDS)}"
+            f"{ctx}: keyword(s) {list(forbidden)} are outside the "
+            f"{facet_model.profile_description()}"
         )
     props = node.get("properties")
     if isinstance(props, dict):
