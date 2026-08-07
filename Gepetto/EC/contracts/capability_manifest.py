@@ -45,7 +45,7 @@ AP-2; MCP store-driven param registration in AP-3.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from Gepetto.EC.contracts import facet_model, tool_catalog
@@ -127,6 +127,23 @@ _TYPE_TO_KIND: dict[str, str] = {"string": "str", "integer": "int", "boolean": "
 _ITEMS_TYPE_TO_KIND: dict[str, str] = {"string": "list[str]", "object": "list[object]"}
 
 
+# Facet keywords the MCP projection carries onto the wire, by facet name.
+# Conservative rule (concept section 3): a projection emits only facets some
+# catalog schema actually declares, so an unexercised facet cannot silently
+# ship a wrong wire form. const/pattern/format/allows_null/examples are
+# modelled but NOT sourced here -- facet_model records that omission per
+# projection, and a test asserts this set agrees with those slots.
+_EMITTED_CONSTRAINT_KEYWORDS: tuple[str, ...] = (
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class McpParam:
     """One MCP-signature parameter: name, annotation kind, required/default.
@@ -144,6 +161,11 @@ class McpParam:
     # (catalog-sourced: {type:object, properties, required}). None otherwise.
     # The MCP seam emits it inline via pydantic WithJsonSchema.
     item_schema: dict[str, Any] | None = None
+    # catalog-sourced param prose; None when the schema declares none.
+    description: str | None = None
+    # catalog-sourced constraint facets, already in dialect spelling and
+    # restricted to _EMITTED_CONSTRAINT_KEYWORDS. Empty when unconstrained.
+    constraints: dict[str, Any] = field(default_factory=dict)
 
 
 def _param_kind(name: str, schema: dict[str, Any]) -> str:
@@ -184,19 +206,29 @@ def _mcp_signature_for(name: str, spec: dict[str, Any]) -> tuple[McpParam, ...]:
     return tuple(params)
 
 
+def _constraints_for(schema: dict[str, Any]) -> dict[str, Any]:
+    """The emitted constraint facets a param schema declares, in model order."""
+    return {k: schema[k] for k in _EMITTED_CONSTRAINT_KEYWORDS if k in schema}
+
+
 def _mcp_param(tool: str, pname: str, schema: dict[str, Any], required: bool) -> McpParam:
     kind = _param_kind(pname, schema)
     # a list[object] param carries its explicit item object schema
     # (catalog-sourced), which the MCP seam emits inline.
     item_schema = dict(schema["items"]) if kind == "list[object]" else None
+    common = {
+        "item_schema": item_schema,
+        "description": schema.get("description"),
+        "constraints": _constraints_for(schema),
+    }
     if required:
-        return McpParam(name=pname, kind=kind, required=True, item_schema=item_schema)
+        return McpParam(name=pname, kind=kind, required=True, **common)
     # Optional -> the signature default must be sourced (guard: a sourcing gap
     # is a hard failure, not a silent None).
     if "default" not in schema:
         raise ValueError(f"{tool}.{pname}: optional param missing a sourced default")
     return McpParam(
-        name=pname, kind=kind, required=False, default=schema["default"], item_schema=item_schema
+        name=pname, kind=kind, required=False, default=schema["default"], **common
     )
 
 
@@ -400,6 +432,13 @@ def _validate(cap: ToolCapability) -> None:
 def build_manifest() -> dict[str, ToolCapability]:
     manifest: dict[str, ToolCapability] = {}
     for name, spec in tool_catalog._CATALOG.items():
+        # mcp_extra_params are NOT carried on ToolCapability (they are
+        # MCP-signature source only), so _validate never sees them. Validate
+        # them here against the same profile -- without this they would be the
+        # one catalog region where a typo or an out-of-profile keyword could
+        # reach a projection unchecked (the AP-1 gap).
+        for pname, schema in spec.get("mcp_extra_params", {}).items():
+            _assert_schema_profile(schema, f"{name}.mcp_extra_params.{pname}")
         cap = ToolCapability(
             name=name,
             toolset=TOOLSET_FILE_ACCESS,

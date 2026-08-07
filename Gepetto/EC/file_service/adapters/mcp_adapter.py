@@ -39,9 +39,9 @@ import os
 import time
 import inspect
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import WithJsonSchema
+from pydantic import Field, WithJsonSchema
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
@@ -752,22 +752,105 @@ _KIND_TO_ANNOTATION: dict[str, object] = {
     "list[str]": list[str],
 }
 
+# D6: pydantic injects a `title` on every property and on the schema root
+# ("access_readArguments"). Neither is declared truth -- both are generated
+# from identifier spelling -- so they are suppressed from the wire.
+# REVERSIBLE: flip this one flag to False to restore pydantic's titles if
+# AP-8 finds a client (MCP Desktop) whose rendering degrades without them.
+_SUPPRESS_TITLES = True
 
-def _field_title(name: str) -> str:
-    """Pydantic's default field title for a param name (verified: edits->Edits)."""
-    return name.replace("_", " ").title()
+# Constraint keyword -> pydantic Field kwarg, per annotated type. pydantic
+# spells COLLECTION length with the same min_length/max_length kwargs it uses
+# for strings, and picks minItems/maxItems vs minLength/maxLength in the
+# emitted JSON Schema from the annotated type -- so the mapping is by kind.
+_NUMERIC_FIELD_KWARGS = {"minimum": "ge", "maximum": "le"}
+_LENGTH_FIELD_KWARGS = {
+    "minLength": "min_length",
+    "maxLength": "max_length",
+    "minItems": "min_length",
+    "maxItems": "max_length",
+}
+
+
+def _field_kwargs(mp) -> dict:
+    """pydantic Field kwargs expressing one param's description + constraints."""
+    kwargs: dict = {}
+    if mp.description:
+        kwargs["description"] = mp.description
+    for keyword, value in mp.constraints.items():
+        if keyword == "enum":
+            continue  # carried by the Literal annotation, not by Field
+        target = _NUMERIC_FIELD_KWARGS.get(keyword) or _LENGTH_FIELD_KWARGS.get(keyword)
+        if target is None:
+            raise ValueError(f"{mp.name}: no Field mapping for constraint {keyword!r}")
+        kwargs[target] = value
+    return kwargs
+
+
+def _base_annotation(mp) -> object:
+    """The un-annotated Python type for a param, honouring a declared enum."""
+    enum_values = mp.constraints.get("enum")
+    if enum_values is not None:
+        # Literal[...] is how pydantic emits `enum`; the tuple spreads into
+        # multiple Literal args.
+        return Literal[tuple(enum_values)]
+    return _KIND_TO_ANNOTATION[mp.kind]
 
 
 def _annotation_for(mp) -> object:
-    """Python annotation for one manifest param (drives pydantic's schema)."""
+    """Python annotation for one manifest param (drives pydantic's schema).
+
+    Facets ride on the annotation: Field(...) for description and the bounds
+    facets, Literal[...] for enum. WithJsonSchema is used ONLY for the object
+    array, where Field cannot express per-element properties.
+    """
     if mp.kind == "list[object]":
-        field_schema = {
-            "type": "array",
-            "title": _field_title(mp.name),
-            "items": mp.item_schema,
-        }
+        field_schema: dict = {"type": "array", "items": mp.item_schema}
+        if mp.description:
+            field_schema["description"] = mp.description
+        # Array-length bounds are plain JSON Schema keywords; carry them
+        # through the explicit schema since Field is bypassed here.
+        for keyword in ("minItems", "maxItems"):
+            if keyword in mp.constraints:
+                field_schema[keyword] = mp.constraints[keyword]
+        if not _SUPPRESS_TITLES:
+            field_schema["title"] = mp.name.replace("_", " ").title()
         return Annotated[list[dict], WithJsonSchema(field_schema)]
-    return _KIND_TO_ANNOTATION[mp.kind]
+
+    base = _base_annotation(mp)
+    kwargs = _field_kwargs(mp)
+    return Annotated[base, Field(**kwargs)] if kwargs else base
+
+
+def _strip_titles(node: object) -> None:
+    """Recursively drop generated `title` keys from a JSON-Schema node.
+
+    Recurses the same shape the contract profile allows (`properties` values
+    and `items`). No catalog schema can declare a title -- `title` is not a
+    profile keyword -- so nothing declared is ever removed.
+    """
+    if not isinstance(node, dict):
+        return
+    node.pop("title", None)
+    props = node.get("properties")
+    if isinstance(props, dict):
+        for prop_node in props.values():
+            _strip_titles(prop_node)
+    _strip_titles(node.get("items"))
+
+
+def apply_schema_policy(mcp: FastMCP) -> None:
+    """Apply wire-shaping policy to every registered tool's inputSchema.
+
+    The single site where the emitted schema is shaped after pydantic builds
+    it. Today that is D6 title suppression; it runs post-registration because
+    the root title comes from the generated arg model, which neither Field nor
+    WithJsonSchema can reach.
+    """
+    if not _SUPPRESS_TITLES:
+        return
+    for tool in mcp._tool_manager.list_tools():
+        _strip_titles(tool.parameters)
 
 
 def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
@@ -836,6 +919,7 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
         mcp.tool(**_catalog_meta(name))(
             _mcp_signature_tool_fn(cap, _make_dispatch(handler))
         )
+    apply_schema_policy(mcp)
 
 
 def main():

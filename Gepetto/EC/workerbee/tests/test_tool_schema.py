@@ -32,6 +32,7 @@ from Gepetto.EC.workerbee.tool_schema import (
     ALL_TOOL_NAMES,
     CANONICAL_TOOLS,
     WRITE_TOOL_NAMES,
+    _PROJECTED_FACET_KEYWORDS,
     format_openai_tools,
     get_http_endpoint,
 )
@@ -258,29 +259,64 @@ class TestEnhancedDescriptions:
 
 
 class TestWorkerProjectionByteIdentical:
-    """STOP guard: the worker OpenAI projection is byte-identical
-    to the pre-AP-3b baseline. AP-3b added `default` keys to catalog params for
-    MCP signature regeneration; format_openai_tools reads only type/description/
-    items (NOT default), so the worker wire must not change. If a future change
-    ever made the worker read `default`, this fails -> a finding, never a silent
-    worker-schema change."""
+    """STOP guard: the worker OpenAI projection cannot drift silently.
 
-    # sha256 of json.dumps(format_openai_tools(), sort_keys=True). The hash was
-    # frozen (defaults are worker-invisible), then moved by exactly the declared
-    # access_read_tail text fix (stale "default 50" -> operative "default 80",
-    # in worker_description + the lines param description). A diff beyond that is
-    # a finding, not a re-baseline.
-    _BASELINE_SHA256 = "b94982a50e0ee3f5abdb2595cb3a95e6cd4f63b4749eee87a1654ecc9a972dc4"
+    The hash is frozen against the CURRENT declared truth; a diff is a finding
+    unless it is a declared projection change, in which case rebase it here
+    with the reason.
+
+    BL-122 AP-4 REVERSED this class's original premise. It previously asserted
+    `default` must NEVER reach the worker wire ("defaults are worker-invisible",
+    AP-3b): defaults existed only to regenerate the MCP signature. AP-4 makes
+    both projections lossless -- the worker now carries every canonical facet
+    the catalog declares, `default` included -- so the old guard was inverted
+    into test_declared_facets_reach_the_worker_wire below. This was a WO-level
+    decision, not a test that had gone stale.
+    """
+
+    # sha256 of json.dumps(format_openai_tools(), sort_keys=True).
+    # Rebased at BL-122 AP-4: the projection now also copies default, enum,
+    # minimum/maximum and minItems/maxItems from the catalog.
+    _BASELINE_SHA256 = "a59156399b3406e5f0fb227a551d09c0ce25fa34028a94dffe2637408305eb08"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)
         assert hashlib.sha256(blob.encode()).hexdigest() == self._BASELINE_SHA256
 
-    def test_no_default_leaks_into_worker_wire(self):
-        # The specific regression channel: a sourced `default` must never appear
-        # in the worker OpenAI output (it belongs to MCP signature reproduction).
+    def test_declared_facets_reach_the_worker_wire(self):
+        """Inverse of the retired no-default guard: every facet the catalog
+        declares for a worker-visible param must appear, with the same value."""
+        emitted = {t["function"]["name"]: t["function"]["parameters"]["properties"]
+                   for t in format_openai_tools()}
+        checked = 0
+        for name, defn in CANONICAL_TOOLS.items():
+            for param, detail in defn["parameters"].items():
+                prop = emitted[name][param]
+                for keyword in _PROJECTED_FACET_KEYWORDS:
+                    if keyword in detail:
+                        assert prop[keyword] == detail[keyword], f"{name}.{param}.{keyword}"
+                        checked += 1
+        assert checked > 20, f"suspiciously few facets checked ({checked})"
+
+    def test_named_facet_sites_on_the_worker_wire(self):
+        emitted = {t["function"]["name"]: t["function"]["parameters"]["properties"]
+                   for t in format_openai_tools()}
+        lines = emitted["access_read_preview"]["lines"]
+        assert lines["default"] == 80 and lines["minimum"] == 1 and lines["maximum"] == 500
+        paths = emitted["access_read_multi"]["paths"]
+        assert paths["minItems"] == 1 and paths["maxItems"] == 50
+        assert emitted["access_find"]["type"]["enum"] == ("any", "file", "directory")
+
+    def test_worker_never_sees_mcp_only_params(self):
+        """Losslessness must not widen the worker's parameter set."""
+        emitted = {t["function"]["name"]: t["function"]["parameters"]["properties"]
+                   for t in format_openai_tools()}
+        assert "context_lines" not in emitted["access_search_content"]
+        assert "exclude_patterns" not in emitted["access_tree"]
+
+    def test_governance_fields_still_absent(self):
         blob = json.dumps(format_openai_tools())
-        assert '"default"' not in blob
+        assert "client_id" not in blob and "session_id" not in blob
 
 
 class TestAllToolNames:

@@ -97,10 +97,22 @@ Projection slots
 Each facet carries one ``ProjectionRule`` per projection in ``PROJECTIONS``
 (``mcp``, ``worker``): ``representation`` (how that projection renders the
 facet) and ``intentional_omission`` (why that projection deliberately drops
-it). Both are ``UNSPECIFIED`` across the board at v1 -- the slots are the
-deliverable here, the rules are AP-7's, which iterates ``FACETS`` x
-``PROJECTIONS`` table-driven. An empty ``intentional_omission`` means "no
-omission recorded", NOT "represented"; the two slots are independent.
+it). The two slots are independent -- an empty ``intentional_omission`` means
+"no omission recorded", NOT "represented".
+
+The slots are FILLED as of BL-122 AP-4 and are the DECLARED TRUTH about the
+projections: ``emitted_facets(p)`` and ``omitted_facets(p)`` read them, and
+conformance tests assert the code matches. Editing a slot is a claim about
+behaviour -- change the projection first, then the slot.
+
+Every facet is now accounted for on both projections: seven carry a
+``representation`` and five record an ``intentional_omission``. The omissions
+all cite the same conservative rule (concept section 3): a projection emits
+only facets some catalog schema actually declares, so an unexercised facet
+cannot silently ship a wrong wire form. ``string_length_bounds`` is the
+boundary case -- its mechanism is implemented and generic but no catalog
+schema declares one, so it holds a ``representation`` describing a path that
+is real but currently unexercised.
 
 Structural keys
 ---------------
@@ -202,6 +214,13 @@ FACETS: tuple[Facet, ...] = (
         keywords=("description",),
         facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Human/model-facing prose for the parameter.",
+        mcp=ProjectionRule(
+            representation="Field(description=...) on the param annotation; "
+            "pydantic emits it as the property's `description`."
+        ),
+        worker=ProjectionRule(
+            representation="copied verbatim to the property's `description`."
+        ),
     ),
     Facet(
         name="required",
@@ -209,24 +228,52 @@ FACETS: tuple[Facet, ...] = (
         # Structural: required-ness IS the presence of a signature parameter.
         facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Names of the sibling properties that must be present.",
+        mcp=ProjectionRule(
+            representation="the signature parameter carries no default; pydantic "
+            "lists it in the schema root's `required` array (omitted entirely "
+            "when every param is optional)."
+        ),
+        worker=ProjectionRule(
+            representation="the catalog's `required` list is copied to "
+            "parameters.required."
+        ),
     ),
     Facet(
         name="default",
         keywords=("default",),
         facet_class=FacetClass.ENFORCED,
         summary="Value applied when an optional parameter is omitted.",
+        mcp=ProjectionRule(
+            representation="bound as the signature parameter's default; pydantic "
+            "emits it as the property's `default`."
+        ),
+        worker=ProjectionRule(representation="copied to the property's `default`."),
     ),
     Facet(
         name="enum",
         keywords=("enum",),
         facet_class=FacetClass.ENFORCED,
         summary="Closed set of permitted values.",
+        mcp=ProjectionRule(
+            representation="Literal[...] annotation built from the declared "
+            "values; pydantic emits `enum` alongside the inferred `type`."
+        ),
+        worker=ProjectionRule(representation="copied to the property's `enum`."),
     ),
     Facet(
         name="const",
         keywords=("const",),
         facet_class=FacetClass.ENFORCED,
         summary="The single permitted value.",
+        mcp=ProjectionRule(
+            intentional_omission="not emitted: no catalog schema declares it "
+            "(C=0). Conservative rule, concept section 3 -- a projection emits "
+            "only facets in live use, so an unused facet cannot silently ship a "
+            "wrong wire form."
+        ),
+        worker=ProjectionRule(
+            intentional_omission="not emitted: C=0, same conservative rule."
+        ),
     ),
     Facet(
         name="items",
@@ -234,18 +281,44 @@ FACETS: tuple[Facet, ...] = (
         # Structural: the element type IS the annotation pydantic builds from.
         facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Element schema of an array-typed value.",
+        mcp=ProjectionRule(
+            representation="list[str] annotation for scalar arrays (pydantic "
+            "derives `items`); for the one object array (access_edit.edits) an "
+            "explicit WithJsonSchema carries the catalog item schema inline, "
+            "because Field cannot express per-element properties."
+        ),
+        worker=ProjectionRule(
+            representation="copied verbatim to the property's `items`."
+        ),
     ),
     Facet(
         name="numeric_bounds",
         keywords=("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"),
         facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on a numeric value (inclusive or exclusive).",
+        mcp=ProjectionRule(
+            representation="Field(ge=, le=) -> `minimum`/`maximum`. The exclusive "
+            "spellings are unused (C=0): no catalog schema declares one.",
+        ),
+        worker=ProjectionRule(
+            representation="`minimum`/`maximum` copied. Exclusive spellings "
+            "unused (C=0)."
+        ),
     ),
     Facet(
         name="string_length_bounds",
         keywords=("minLength", "maxLength"),
         facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on a string value's length.",
+        mcp=ProjectionRule(
+            representation="Field(min_length=, max_length=) on a str param -> "
+            "`minLength`/`maxLength`. Mechanism implemented and generic, but "
+            "unexercised: no catalog schema declares one today (C=0)."
+        ),
+        worker=ProjectionRule(
+            representation="`minLength`/`maxLength` copied. Implemented but "
+            "unexercised (C=0)."
+        ),
     ),
     Facet(
         # Distinct from string_length_bounds: JSON Schema spells array length
@@ -254,18 +327,38 @@ FACETS: tuple[Facet, ...] = (
         keywords=("minItems", "maxItems"),
         facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on how many elements an array carries.",
+        mcp=ProjectionRule(
+            representation="Field(min_length=, max_length=) on a list param -- "
+            "pydantic spells collection length `minItems`/`maxItems` in JSON "
+            "Schema even though the Field kwargs are named *_length."
+        ),
+        worker=ProjectionRule(
+            representation="`minItems`/`maxItems` copied."
+        ),
     ),
     Facet(
         name="pattern",
         keywords=("pattern",),
         facet_class=FacetClass.ENFORCED,
         summary="Regular expression a string value must match.",
+        mcp=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
+        worker=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
     ),
     Facet(
         name="format",
         keywords=("format",),
         facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Named value format (date-time, uri, ...).",
+        mcp=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
+        worker=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
     ),
     Facet(
         # SEMANTIC name; `nullable` is merely this dialect's spelling.
@@ -273,14 +366,50 @@ FACETS: tuple[Facet, ...] = (
         keywords=("nullable",),
         facet_class=FacetClass.ENFORCED,
         summary="Whether null is a permitted value.",
+        mcp=ProjectionRule(
+            intentional_omission="not emitted: C=0. Also dialect-divergent -- "
+            "JSON Schema 2020-12 spells nullability as a type union, not a "
+            "`nullable` key, so emitting it needs a deliberate mapping decision "
+            "rather than a copy."
+        ),
+        worker=ProjectionRule(
+            intentional_omission="not emitted: C=0, and Draft-07 has the same "
+            "type-union divergence."
+        ),
     ),
     Facet(
         name="examples",
         keywords=("examples",),
         facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Sample values, illustrative only.",
+        mcp=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
+        worker=ProjectionRule(
+            intentional_omission="not emitted: C=0, conservative rule."
+        ),
     ),
 )
+
+
+def emitted_facets(projection: str) -> tuple[str, ...]:
+    """Facet names this projection represents, in model order.
+
+    Derived from the slots, so the declared truth and any consumer stay in
+    step: a facet is emitted iff its rule slot carries a representation.
+    """
+    return tuple(
+        f.name for f in FACETS if f.projection(projection).representation != UNSPECIFIED
+    )
+
+
+def omitted_facets(projection: str) -> tuple[str, ...]:
+    """Facet names this projection deliberately does not represent."""
+    return tuple(
+        f.name
+        for f in FACETS
+        if f.projection(projection).intentional_omission != UNSPECIFIED
+    )
 
 
 def _build_indexes() -> tuple[dict[str, Facet], dict[str, Facet]]:

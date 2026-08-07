@@ -172,11 +172,52 @@ def test_every_facet_has_a_slot_for_every_projection() -> None:
             assert isinstance(f.projection(projection), ProjectionRule)
 
 
-def test_intentional_omission_slots_are_empty_at_v1() -> None:
-    """No omission is recorded yet -- AP-7 fills these; empty != represented."""
+# Slot truth as of BL-122 AP-4. Restated independently of the slots so a
+# change to what a projection emits must be made deliberately, in two places.
+EXPECTED_EMITTED = (
+    "description",
+    "required",
+    "default",
+    "enum",
+    "items",
+    "numeric_bounds",
+    "string_length_bounds",
+    "array_length_bounds",
+)
+EXPECTED_OMITTED = ("const", "pattern", "format", "allows_null", "examples")
+
+
+def test_every_facet_is_accounted_for_on_every_projection() -> None:
+    """No slot is silently blank: each facet is either represented or its
+    omission is recorded, on BOTH projections."""
     for f in FACETS:
         for projection in PROJECTIONS:
-            assert f.projection(projection).intentional_omission == facet_model.UNSPECIFIED
+            rule = f.projection(projection)
+            represented = rule.representation != facet_model.UNSPECIFIED
+            omitted = rule.intentional_omission != facet_model.UNSPECIFIED
+            assert represented or omitted, f"{f.name}/{projection}: slot unfilled"
+            assert not (represented and omitted), (
+                f"{f.name}/{projection}: claims both a representation and an omission"
+            )
+
+
+@pytest.mark.parametrize("projection", PROJECTIONS)
+def test_emitted_and_omitted_facets_match_the_declared_split(projection) -> None:
+    assert facet_model.emitted_facets(projection) == EXPECTED_EMITTED
+    assert facet_model.omitted_facets(projection) == EXPECTED_OMITTED
+
+
+def test_the_two_projections_agree_on_what_they_emit() -> None:
+    """MCP and worker carry the same facet set -- losslessness is symmetric."""
+    assert facet_model.emitted_facets("mcp") == facet_model.emitted_facets("worker")
+
+
+def test_every_omission_states_a_reason() -> None:
+    for f in FACETS:
+        for projection in PROJECTIONS:
+            omission = f.projection(projection).intentional_omission
+            if omission:
+                assert len(omission) > 20, f"{f.name}/{projection}: reason too thin"
 
 
 def test_projection_lookup_is_fail_closed() -> None:

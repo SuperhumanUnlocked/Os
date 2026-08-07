@@ -57,6 +57,25 @@ ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())
 WRITE_TOOL_NAMES: frozenset[str] = write_tool_names()
 
 
+# Canonical facet keywords this projection copies onto the wire, beyond the
+# always-present type/description. Draft-07 spells each identically to the
+# catalog, so the projection is a copy, not a translation. Conservative rule
+# (concept section 3): only facets a catalog schema actually declares are
+# listed -- const/pattern/format/nullable/examples are modelled in
+# facet_model but deliberately not emitted, which its slots record.
+_PROJECTED_FACET_KEYWORDS: tuple[str, ...] = (
+    "items",
+    "default",
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+)
+
+
 def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, Any]]:
     """Convert canonical tools to OpenAI Function Calling format. tool_names
     filters to a subset (None = all); governance fields are excluded — only
@@ -73,8 +92,12 @@ def format_openai_tools(tool_names: list[str] | None = None) -> list[dict[str, A
                 "type": param_detail["type"],
                 "description": param_detail["description"],
             }
-            if "items" in param_detail:
-                prop["items"] = param_detail["items"]
+            # Canonical facets carried through verbatim. COPY ONLY -- no text
+            # or value is authored here; the catalog is the single source and
+            # every one of these keywords is spelled the same in Draft-07.
+            for keyword in _PROJECTED_FACET_KEYWORDS:
+                if keyword in param_detail:
+                    prop[keyword] = param_detail[keyword]
             properties[param_name] = prop
 
         result.append({
