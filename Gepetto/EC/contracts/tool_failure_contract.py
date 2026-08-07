@@ -34,6 +34,7 @@ remediation), and the denied-reason map. NOT envelope factories,
 loop-control budgets, RetryPolicy, or M2's domain/integrity recovery-hint
 literal.
 """
+from dataclasses import dataclass
 from enum import Enum
 
 
@@ -210,6 +211,10 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.FILE_NOT_FOUND.value:
         "No file exists at that path. Verify the path or list the directory "
         "before reading.",
+    # Directory-target sibling of FILE_NOT_FOUND. Written to the D7 constraint:
+    # corrects THIS call's path argument, names no tool, requests no follow-up.
+    FailureClass.PATH_NOT_FOUND.value:
+        "Nothing exists at that path. Correct the path argument, then retry.",
     # Error family -- terminal_scope=call: fix the cause, then retry.
     FailureClass.PATH_VALIDATION_ERROR.value:
         "The path could not be validated. Check that it is well-formed, then "
@@ -222,6 +227,17 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.IS_DIRECTORY.value:
         "The target is a directory, not a file. Use a directory tool or point "
         "at a file.",
+    # File-target sibling of NOT_A_DIRECTORY. D7-compliant: unlike the older
+    # IS_DIRECTORY/NOT_A_DIRECTORY strings beside it, this one corrects the
+    # path argument without pointing at another tool.
+    FailureClass.NOT_A_FILE.value:
+        "The path points at a directory, not a file. Give this call a file "
+        "path, then retry.",
+    # Automatic cooldown after a prior denial -- nothing in the call can be
+    # corrected, so the D7-compliant form states that without redirecting.
+    FailureClass.SESSION_RECENTLY_DENIED.value:
+        "A recent request for this access was denied and its cooldown has not "
+        "elapsed. Repeating it now will fail again.",
     FailureClass.UNSUPPORTED_ACTION.value:
         "This tool does not support that action. Use a tool that supports the "
         "operation.",
@@ -380,3 +396,161 @@ def issue_code_and_class(token: str) -> tuple[str, str]:
     canonical_remediation's UNKNOWN fallback). Covers the router non-enum edit_*
     classes and the Hub domain/integrity leak explicitly."""
     return _ISSUE_TAXONOMY.get(token, (f"system.{token}", "system"))
+
+
+# ---------------------------------------------------------------------------
+# Per-projection failure EMISSION POLICY (BL-122 AP-6)
+# ---------------------------------------------------------------------------
+#
+# What each model-facing projection puts in a failure body. Before AP-6 this
+# was a wiring accident rather than a decision: the worker imported
+# canonical_remediation and the MCP adapter never did, so the two channels
+# disagreed with nothing recording that they should. The policy makes the
+# difference explicit and the renderers read it, so changing what a channel
+# emits is an edit to a declaration, not to a render path.
+#
+# Deliberately NOT in facet_model: that meta-model owns INPUT schemas (what a
+# caller may send). Failure emission is an OUTPUT concern and belongs to the
+# failure contract (D4 ownership ruling).
+#
+# The machine layer is two-tier and stays that way:
+#   failure_class -- coarse, closed, every channel, budget/control-flow key.
+#   issue.code    -- fine, dot-namespaced, where a projection opts in.
+# `reason` is neither: it is variable diagnostic detail (free-form, sometimes
+# "<token>: <detail>"), and NOTHING may treat it as normative. Consumers key on
+# failure_class or issue.code; reason is for humans and logs.
+
+MCP_PROJECTION = "mcp"
+WORKER_PROJECTION = "worker"
+FAILURE_PROJECTIONS: tuple[str, ...] = (MCP_PROJECTION, WORKER_PROJECTION)
+
+# D7 constraint on every remediation string, old and new. The model reads these
+# on a failed turn; a string that points elsewhere invites a speculative call
+# the failure gives it no basis for.
+D7_REMEDIATION_CONSTRAINT = (
+    "Short, ASCII, model-safe. Describes ONLY how to correct THIS call's own "
+    "arguments (or that it cannot be corrected). Never names another tool and "
+    "never suggests a follow-up call."
+)
+
+# The remediation strings that do NOT satisfy D7: each names another tool or
+# asks for a follow-up call. Audited in AP-6; the constraint is newer than the
+# strings, which is why they exist at all.
+#
+# PL ruling (AP-6 addendum, option C): rather than ship them to a new channel
+# or reword them under time pressure, MCP emits NO remediation for these
+# classes -- failure_class and issue.code only. The model gets the machine
+# layer and no off-call prose. The worker is unaffected: these strings already
+# ship there and its wire must not move.
+#
+# This set is BOTH the audit result and the suppression list, deliberately:
+# reword a string to comply, delete it from here, and its MCP remediation
+# switches on with no other edit. The ratchet in the tests holds the two
+# meanings together -- it fails if a listed string starts complying (the list
+# must shrink) or if an unlisted one stops (the list must not grow).
+D7_NONCOMPLIANT_CLASSES: frozenset[str] = frozenset({
+    FailureClass.FILE_NOT_FOUND.value,          # "list the directory before reading"
+    FailureClass.NOT_A_DIRECTORY.value,         # "the matching file tool"
+    FailureClass.IS_DIRECTORY.value,            # "Use a directory tool"
+    FailureClass.UNSUPPORTED_ACTION.value,      # "Use a tool that supports..."
+    FailureClass.UNKNOWN_TOOL.value,            # "Use one of the available tools"
+    FailureClass.WRITE_FAILED.value,            # "Verify the target before retrying"
+    FailureClass.WRITE_INTEGRITY_ERROR.value,   # "Re-read the file, then retry"
+})
+
+
+@dataclass(frozen=True, slots=True)
+class FailureEmissionPolicy:
+    """What one projection emits in a failure body.
+
+    `emit_failure_class` is True everywhere -- the coarse class is the control
+    -flow key every channel needs -- but it is declared rather than assumed so
+    the policy is a complete statement of the body, not a diff against one.
+    """
+
+    projection: str
+    emit_failure_class: bool
+    emit_issue_code: bool
+    emit_remediation: bool
+    remediation_constraint: str
+    note: str
+    # Classes for which this projection emits NO remediation even though
+    # emit_remediation is True. A per-class carve-out, not a second switch:
+    # `emit_remediation` says whether the channel carries remediation at all;
+    # this says which classes are held back from it.
+    remediation_suppressed_classes: frozenset[str] = frozenset()
+
+
+_FAILURE_EMISSION_POLICY: dict[str, FailureEmissionPolicy] = {
+    MCP_PROJECTION: FailureEmissionPolicy(
+        projection=MCP_PROJECTION,
+        emit_failure_class=True,
+        emit_issue_code=True,
+        emit_remediation=True,
+        remediation_constraint=D7_REMEDIATION_CONSTRAINT,
+        note=(
+            "D7 = YES, constrained. Remediation is new on this channel (AP-6); "
+            "issue.code is new on ANY channel -- it was computed and then "
+            "dropped at the surface projection, so MCP is its first emitter. "
+            "The 7 D7-noncompliant strings are suppressed here (PL option C): "
+            "this channel gets failure_class + issue.code for them and no "
+            "off-call prose."
+        ),
+        remediation_suppressed_classes=D7_NONCOMPLIANT_CLASSES,
+    ),
+    WORKER_PROJECTION: FailureEmissionPolicy(
+        projection=WORKER_PROJECTION,
+        emit_failure_class=True,
+        emit_issue_code=False,
+        emit_remediation=True,
+        remediation_constraint=D7_REMEDIATION_CONSTRAINT,
+        note=(
+            "Unchanged behaviour, now declared: the worker already emitted "
+            "remediation via canonical_remediation. issue.code stays off -- the "
+            "worker keys its budgets on failure_class, and adding a second "
+            "identifier it does not consume would be surface without a "
+            "consumer. No class is suppressed: the D7-noncompliant strings "
+            "already ship here, and withholding them now would move a wire "
+            "that has consumers, trading a prose defect for a behaviour change."
+        ),
+        remediation_suppressed_classes=frozenset(),
+    ),
+}
+
+
+def failure_emission_policy(projection: str) -> FailureEmissionPolicy:
+    """The emission policy for one projection. Unknown -> ValueError.
+
+    Fail-closed: a renderer naming a projection that has no declared policy is
+    a wiring bug, and must not silently fall back to emitting everything (or
+    nothing).
+    """
+    try:
+        return _FAILURE_EMISSION_POLICY[projection]
+    except KeyError:
+        raise ValueError(
+            f"unknown failure projection {projection!r}; declared: "
+            f"{list(_FAILURE_EMISSION_POLICY)}"
+        ) from None
+
+
+def remediation_for(projection: str, failure_class: str) -> str | None:
+    """The remediation this projection emits for a class, or None when it emits
+    none -- either because the channel carries no remediation at all, or
+    because this class is suppressed on it (see
+    `remediation_suppressed_classes`). Read at call time so the policy is live,
+    not baked in at import."""
+    policy = failure_emission_policy(projection)
+    if not policy.emit_remediation:
+        return None
+    if failure_class in policy.remediation_suppressed_classes:
+        return None
+    return canonical_remediation(failure_class)
+
+
+def issue_code_for(projection: str, token: str) -> str | None:
+    """The issue.code this projection emits for a wire token, or None if its
+    policy says it emits none."""
+    if not failure_emission_policy(projection).emit_issue_code:
+        return None
+    return issue_code_and_class(token)[0]

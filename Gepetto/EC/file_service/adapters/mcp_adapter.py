@@ -55,6 +55,7 @@ from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 # Tool text+hints from shared catalog (single source with worker schema).
 from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts import tool_failure_contract as _failure
 from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
 # Capability manifest: source for regenerated MCP param signatures.
@@ -249,8 +250,45 @@ class MCPAdapter:
 
     def _project_status(self, wire) -> dict:
         """project_status_body with this adapter's audit flag; read+poll paths
-        route through here for uniform diagnostics suppression."""
-        return project_status_body(wire, include_audit=self._include_audit)
+        route through here for uniform diagnostics suppression.
+
+        Also the single MCP-local seam where the AP-6 failure emission policy
+        is applied. Deliberately here and not in project_status_body: that is
+        an M2 renderer shared with the HTTP surface (and therefore with the
+        worker's input), so enriching it would change every channel rather
+        than this one.
+        """
+        body = project_status_body(wire, include_audit=self._include_audit)
+        return self._apply_failure_policy(body, getattr(wire, "issue", None))
+
+    def _apply_failure_policy(self, body: dict, issue=None) -> dict:
+        """Add the fields the MCP emission policy declares, in place.
+
+        `issue` is the wire Issue when one exists -- its `code` is already the
+        taxonomy projection, so it is reused rather than recomputed. Bodies
+        without an issue (write/poll paths build their dict directly) fall back
+        to projecting the raw failure_class token.
+        """
+        failure_class = body.get("failure_class")
+        token = failure_class or (issue.code if issue is not None else None)
+        if token is None:
+            return body
+        code = (
+            issue.code
+            if issue is not None
+            else _failure.issue_code_for(_failure.MCP_PROJECTION, str(token))
+        )
+        if code is not None and _failure.failure_emission_policy(
+            _failure.MCP_PROJECTION
+        ).emit_issue_code:
+            body["issue_code"] = code
+        if failure_class is not None:
+            remediation = _failure.remediation_for(
+                _failure.MCP_PROJECTION, str(failure_class)
+            )
+            if remediation is not None:
+                body["remediation"] = remediation
+        return body
 
     # Polling in two places: (1) server-side fast-path (in-call, bounded by
     # FAST_PATH_MAX_SECONDS, resolves transparently or hands off on timeout);
@@ -332,7 +370,7 @@ class MCPAdapter:
         if routed.reason is not None:
             response["reason"] = routed.reason
         response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        return response
+        return self._apply_failure_policy(response)
 
     def _build_success_response(
         self,
@@ -370,7 +408,7 @@ class MCPAdapter:
             routed.reason or routed.failure_class or "operation_failed"
         )
         response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        return response
+        return self._apply_failure_policy(response)
 
     def _routed_write_to_mcp_response(self, routed) -> dict:
         """Central mapper from RoutedWriteResult to MCP-tool-response shape.
