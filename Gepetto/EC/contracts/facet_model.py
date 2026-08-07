@@ -45,15 +45,48 @@ renaming the concept, and so a facet may be spelled by SEVERAL keywords
 
 Facet class
 -----------
-``ENFORCED`` = some live projection turns the facet into runtime behaviour.
-``DECLARATIVE_ONLY`` = the facet reaches the model as prose/schema text and
-nothing validates against it. This is a statement about the SCHEMA path only.
-Numeric bounds are the sharp case: per-call numeric limits ARE enforced today,
-but by the adapter against ``bounds.py`` constants -- NOT derived from a schema
-``minimum``/``maximum``, which no catalog schema even carries (the live limits
-sit in ``description`` prose, e.g. "max: 500"). Schema-wise the facet is
-therefore ``DECLARATIVE_ONLY``. Relocating those constraint VALUES onto the
-facet is AP-2's job, not this model's.
+Facet class is a CONTRACT classification, not a description of current wiring.
+``ENFORCED`` = conformance must PROVE C=P=R for this facet: the constraint the
+Catalog declares, the Projection emits, and the Runtime rejects on must be the
+same constraint. A projection that silently drops an enforced facet, or a
+runtime that enforces a different value than the catalog declares, is a
+conformance failure -- not a gap to be documented. ``DECLARATIVE_ONLY`` = the
+facet informs the model but nothing is required to prove agreement on it.
+
+That an enforced facet is not yet wired end-to-end is a BACKLOG item, never a
+reason to reclassify it. Numeric bounds are the case in point: the per-call
+limits are enforced today by the adapter against the values in
+``contracts.domains.fileops``, while the catalog still carries them as
+``description`` prose ("max: 500"). The facet is ``ENFORCED`` because C=P=R is
+what the contract owes; closing the remaining catalog-side leg is AP-3's job.
+
+Per-facet rationale:
+
+- ``default`` -- ENFORCED. The value a caller gets when they omit the
+  parameter; catalog and runtime disagreeing changes observed behaviour.
+- ``enum`` / ``const`` -- ENFORCED. Closed value sets; a runtime accepting a
+  value the catalog excluded (or vice versa) is a contract breach.
+- ``numeric_bounds`` / ``string_length_bounds`` -- ENFORCED. Per-call input
+  limits; the reject/accept boundary must be one number, declared once.
+- ``pattern`` -- ENFORCED. A value-admissibility rule like the bounds facets.
+- ``allows_null`` -- ENFORCED. Null-admissibility is a typing decision the
+  runtime acts on; a projection dropping it changes what calls succeed.
+- ``description`` / ``examples`` -- DECLARATIVE_ONLY. Prose and illustration.
+  They steer the model; nothing rejects a call over them.
+- ``format`` -- DECLARATIVE_ONLY. A named annotation (``uri``, ``date-time``)
+  this profile does not attach validation to. Promote it the day a runtime
+  rejects on it.
+- ``required`` / ``items`` -- DECLARATIVE_ONLY as FACETS, because they are
+  structural: required-ness is the presence/absence of a signature parameter
+  and ``items`` is the element type, so pydantic and the function signature
+  enforce them inherently, ahead of any facet-level conformance check. They
+  need no C=P=R proof of their own -- a projection cannot emit them wrongly
+  and still produce a callable signature. This is a statement about WHERE
+  enforcement lives, not a claim that they are unenforced.
+
+``STRUCTURAL_KEYWORDS`` (``type``, ``properties``) is a different axis: those
+are not facets at all. ``required``/``items`` ARE facets whose enforcement
+happens to be structural.
 
 Projection slots
 ----------------
@@ -87,7 +120,9 @@ from enum import Enum
 
 # Bump on ANY change to the facet set, a facet's keywords, or its class.
 # Filling a projection slot (AP-7) is additive and does not require a bump.
-MODEL_VERSION = "1.0"
+# 1.1 (BL-122 AP-2): facet classes restated as CONTRACT classifications
+# (ENFORCED = conformance must prove C=P=R). Facet set and keywords unchanged.
+MODEL_VERSION = "1.1"
 
 # Empty projection slot. Distinct from a filled rule; never None, so callers
 # iterating the table always get a string.
@@ -98,12 +133,15 @@ PROJECTIONS: tuple[str, ...] = ("mcp", "worker")
 
 
 class FacetClass(Enum):
-    """Whether a facet drives runtime behaviour or is declaration only."""
+    """Contract classification of a facet -- see the module docstring.
 
-    # Reaches the model as schema/prose text; nothing validates against it.
+    A CONTRACT statement, not a report on current wiring: an ENFORCED facet
+    that is not yet wired end-to-end is a backlog item, not a reclassification.
+    """
+
+    # Informs the model; no C=P=R agreement is owed on it.
     DECLARATIVE_ONLY = "declarative_only"
-    # A live projection turns it into runtime behaviour (signature shape,
-    # required-ness, element typing).
+    # Conformance must prove Catalog = Projection = Runtime for this facet.
     ENFORCED = "enforced"
 
 
@@ -149,8 +187,9 @@ STRUCTURAL_KEYWORDS: frozenset[str] = frozenset({"type", "properties"})
 
 # --- the closed facet set (v1) ---------------------------------------------
 #
-# Order is presentation order for AP-7's table. Classes reflect the SCHEMA path
-# only (see module docstring on numeric_bounds).
+# Order is presentation order for AP-7's table. Classes are CONTRACT
+# classifications (ENFORCED = conformance must prove C=P=R) -- see the
+# module docstring for the per-facet rationale.
 FACETS: tuple[Facet, ...] = (
     Facet(
         name="description",
@@ -161,7 +200,8 @@ FACETS: tuple[Facet, ...] = (
     Facet(
         name="required",
         keywords=("required",),
-        facet_class=FacetClass.ENFORCED,
+        # Structural: required-ness IS the presence of a signature parameter.
+        facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Names of the sibling properties that must be present.",
     ),
     Facet(
@@ -173,37 +213,38 @@ FACETS: tuple[Facet, ...] = (
     Facet(
         name="enum",
         keywords=("enum",),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="Closed set of permitted values.",
     ),
     Facet(
         name="const",
         keywords=("const",),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="The single permitted value.",
     ),
     Facet(
         name="items",
         keywords=("items",),
-        facet_class=FacetClass.ENFORCED,
+        # Structural: the element type IS the annotation pydantic builds from.
+        facet_class=FacetClass.DECLARATIVE_ONLY,
         summary="Element schema of an array-typed value.",
     ),
     Facet(
         name="numeric_bounds",
         keywords=("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on a numeric value (inclusive or exclusive).",
     ),
     Facet(
         name="string_length_bounds",
         keywords=("minLength", "maxLength"),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="Lower/upper limits on a string value's length.",
     ),
     Facet(
         name="pattern",
         keywords=("pattern",),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="Regular expression a string value must match.",
     ),
     Facet(
@@ -216,7 +257,7 @@ FACETS: tuple[Facet, ...] = (
         # SEMANTIC name; `nullable` is merely this dialect's spelling.
         name="allows_null",
         keywords=("nullable",),
-        facet_class=FacetClass.DECLARATIVE_ONLY,
+        facet_class=FacetClass.ENFORCED,
         summary="Whether null is a permitted value.",
     ),
     Facet(

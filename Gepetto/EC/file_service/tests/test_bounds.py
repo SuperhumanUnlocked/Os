@@ -105,6 +105,11 @@ def http_client():
 class TestBoundsConstants:
     """Guard: the bounds constants equal the values the HTTP models were
     built with. A change here is a deliberate contract change, not a typo.
+
+    These five are now DECLARED in Gepetto.EC.contracts.domains.fileops and
+    re-exported by bounds.py (BL-122 AP-2, D5). The assertions below are
+    unchanged from before the relocation on purpose: they are the pre/post
+    equality proof for every consumer that reads `bounds.<NAME>`.
     """
 
     def test_max_depth(self):
@@ -121,6 +126,22 @@ class TestBoundsConstants:
 
     def test_lines(self):
         assert BOUNDS.LINES == (1, 500)
+
+    def test_input_limits_are_the_contract_declarations(self):
+        """bounds.py re-exports; it does not carry a second copy of the value."""
+        from Gepetto.EC.contracts.domains import fileops
+
+        for name in ("MAX_DEPTH", "MAX_RESULTS", "CONTEXT_LINES", "PATHS_LEN", "LINES"):
+            assert getattr(BOUNDS, name) is getattr(fileops, name)
+            assert getattr(BOUNDS, name) == fileops.constraint(name).as_range
+
+    def test_output_safety_caps_stay_defined_in_bounds(self):
+        """The non-model-facing caps did NOT move to the contracts layer."""
+        from Gepetto.EC.contracts.domains import fileops
+
+        for name in ("DEFAULT_BYTE_CEILING", "BATCH_BYTE_CEILING", "MAX_SCANNED_ENTRIES"):
+            assert isinstance(getattr(BOUNDS, name), int)
+            assert not hasattr(fileops, name)
 
 
 class TestMCPBounds:

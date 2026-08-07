@@ -85,6 +85,38 @@ def test_facet_names_are_semantic_not_dialect_spellings() -> None:
 # Self-consistency (the import-time _build_indexes invariants, restated)
 
 
+# Facet class = CONTRACT classification (BL-122 AP-2 ruling).
+# ENFORCED means conformance must prove C=P=R, NOT that it is wired today.
+EXPECTED_ENFORCED = {
+    "default",
+    "enum",
+    "const",
+    "numeric_bounds",
+    "string_length_bounds",
+    "pattern",
+    "allows_null",
+}
+EXPECTED_DECLARATIVE_ONLY = {
+    "description",
+    "required",  # structural: presence of a signature parameter
+    "items",     # structural: the element annotation itself
+    "format",
+    "examples",
+}
+
+
+def test_facet_classes_match_the_contract_classification() -> None:
+    enforced = {f.name for f in FACETS if f.facet_class is FacetClass.ENFORCED}
+    declarative = {f.name for f in FACETS if f.facet_class is FacetClass.DECLARATIVE_ONLY}
+    assert enforced == EXPECTED_ENFORCED
+    assert declarative == EXPECTED_DECLARATIVE_ONLY
+
+
+def test_class_partition_is_total_and_disjoint() -> None:
+    assert not EXPECTED_ENFORCED & EXPECTED_DECLARATIVE_ONLY
+    assert EXPECTED_ENFORCED | EXPECTED_DECLARATIVE_ONLY == EXPECTED_V1_FACETS
+
+
 def test_every_facet_declares_keywords_and_a_class() -> None:
     for f in FACETS:
         assert isinstance(f, Facet)
