@@ -42,11 +42,12 @@ from enum import Enum
 from typing import Any
 
 from Gepetto.EC.contracts.tool_failure_contract import (
+    WORKER_PROJECTION,
     FailureClass,
     Outcome,
     TerminalScope,
     canonical_outcome,
-    canonical_remediation,
+    remediation_for,
     _REJECTED_CLASSES,
 )
 
@@ -285,7 +286,7 @@ def make_rejected_envelope(
         outcome=Outcome.REJECTED.value,
         failure_class=failure_class,
         terminal_scope=TerminalScope.TASK.value,
-        remediation=canonical_remediation(failure_class),
+        remediation=remediation_for(WORKER_PROJECTION, failure_class),
     )
 
 

@@ -39,6 +39,16 @@ from .http_common import (
 )
 from .http_deps import get_operation_router
 from .. import bounds as BOUNDS
+from Gepetto.EC.contracts.domains import fileops as _FILEOPS
+from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
+
+# Canonical declarations consumed by the request models (BL-122 AP-5, C=P=R).
+# `_DEF(tool, param)` returns the catalog's declared default object itself, so
+# an HTTP default can never drift from the value the catalog declares and the
+# projections emit. Bounds already resolve through BOUNDS, which re-exports
+# the same contract declarations (AP-2).
+FIND_TYPE_VALUES = _FILEOPS.FIND_TYPE.values
+_QUERY_MIN_LEN = _FILEOPS.constraint("QUERY_LEN").minimum
 from ..file_ops import EditOperation
 from Gepetto.M2.flow.routed_results import batch_preflight_body
 from Gepetto.M2.flow.operation_params import (
@@ -76,7 +86,13 @@ class ListRequest(BaseModel):
 class ReadRequest(BaseModel):
     client_id: Optional[str] = None
     path: str
-    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
+    # ReadRequest backs BOTH /access_read_preview and /access_read_tail; the
+    # catalog declares the same default for each, asserted in the tests.
+    lines: int = Field(
+        default=_DEF("access_read_preview", "lines"),
+        ge=BOUNDS.LINES[0],
+        le=BOUNDS.LINES[1],
+    )
 
 class ReadRangeRequest(BaseModel):
     client_id: Optional[str] = None
@@ -94,11 +110,15 @@ class StatRequest(BaseModel):
 
 class FindRequest(BaseModel):
     client_id: Optional[str] = None
-    path: str = "."
-    pattern: str = "*"
-    type: Literal["any", "file", "directory"] = "any"
+    path: str = _DEF("access_find", "path")
+    pattern: str = _DEF("access_find", "pattern")
+    # Literal built from the canonical value set, not a re-typed tuple, so the
+    # HTTP validator and the declared enum cannot diverge.
+    type: Literal[FIND_TYPE_VALUES] = _DEF("access_find", "type")
     max_results: int = Field(
-        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+        default=_DEF("access_find", "max_results"),
+        ge=BOUNDS.MAX_RESULTS[0],
+        le=BOUNDS.MAX_RESULTS[1],
     )
 
 class WriteRequest(BaseModel):
@@ -126,23 +146,31 @@ class DeleteRequest(BaseModel):
 
 class TreeRequest(BaseModel):
     client_id: Optional[str] = None
-    path: str = "."
+    path: str = _DEF("access_tree", "path")
     max_depth: int = Field(
-        default=3, ge=BOUNDS.MAX_DEPTH[0], le=BOUNDS.MAX_DEPTH[1]
+        default=_DEF("access_tree", "max_depth"),
+        ge=BOUNDS.MAX_DEPTH[0],
+        le=BOUNDS.MAX_DEPTH[1],
     )
-    exclude_patterns: list[str] = ["__pycache__", ".git", "node_modules", "venv"]
+    # MCP-only param on the catalog side; the HTTP model has always carried it,
+    # so it is sourced from the same declaration rather than re-typed.
+    exclude_patterns: list[str] = _DEF("access_tree", "exclude_patterns")
 
 
 class SearchContentRequest(BaseModel):
     client_id: Optional[str] = None
-    query: str = Field(..., min_length=1)
-    path: str = "."
-    file_pattern: str = "*"
+    query: str = Field(..., min_length=_QUERY_MIN_LEN)
+    path: str = _DEF("access_search_content", "path")
+    file_pattern: str = _DEF("access_search_content", "file_pattern")
     max_results: int = Field(
-        default=20, ge=BOUNDS.MAX_RESULTS[0], le=BOUNDS.MAX_RESULTS[1]
+        default=_DEF("access_search_content", "max_results"),
+        ge=BOUNDS.MAX_RESULTS[0],
+        le=BOUNDS.MAX_RESULTS[1],
     )
     context_lines: int = Field(
-        default=2, ge=BOUNDS.CONTEXT_LINES[0], le=BOUNDS.CONTEXT_LINES[1]
+        default=_DEF("access_search_content", "context_lines"),
+        ge=BOUNDS.CONTEXT_LINES[0],
+        le=BOUNDS.CONTEXT_LINES[1],
     )
 
 
@@ -151,8 +179,12 @@ class ReadMultiRequest(BaseModel):
     paths: list[str] = Field(
         ..., min_length=BOUNDS.PATHS_LEN[0], max_length=BOUNDS.PATHS_LEN[1]
     )
-    lines: int = Field(default=80, ge=BOUNDS.LINES[0], le=BOUNDS.LINES[1])
-    full: bool = False  # whole-file mode; ignores `lines`
+    lines: int = Field(
+        default=_DEF("access_read_multi", "lines"),
+        ge=BOUNDS.LINES[0],
+        le=BOUNDS.LINES[1],
+    )
+    full: bool = _DEF("access_read_multi", "full")  # whole-file mode; ignores `lines`
 
 
 # ============================================

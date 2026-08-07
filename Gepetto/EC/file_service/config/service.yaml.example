@@ -23,9 +23,6 @@ http:
   ops:
     enabled: true
 
-mcp:
-  enabled: false
-
 sessions:
   timeout_minutes: 240
   cleanup_interval_minutes: 60

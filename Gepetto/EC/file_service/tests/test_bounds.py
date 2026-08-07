@@ -105,6 +105,11 @@ def http_client():
 class TestBoundsConstants:
     """Guard: the bounds constants equal the values the HTTP models were
     built with. A change here is a deliberate contract change, not a typo.
+
+    These five are now DECLARED in Gepetto.EC.contracts.domains.fileops and
+    re-exported by bounds.py (BL-122 AP-2, D5). The assertions below are
+    unchanged from before the relocation on purpose: they are the pre/post
+    equality proof for every consumer that reads `bounds.<NAME>`.
     """
 
     def test_max_depth(self):
@@ -121,6 +126,22 @@ class TestBoundsConstants:
 
     def test_lines(self):
         assert BOUNDS.LINES == (1, 500)
+
+    def test_input_limits_are_the_contract_declarations(self):
+        """bounds.py re-exports; it does not carry a second copy of the value."""
+        from Gepetto.EC.contracts.domains import fileops
+
+        for name in ("MAX_DEPTH", "MAX_RESULTS", "CONTEXT_LINES", "PATHS_LEN", "LINES"):
+            assert getattr(BOUNDS, name) is getattr(fileops, name)
+            assert getattr(BOUNDS, name) == fileops.constraint(name).as_range
+
+    def test_output_safety_caps_stay_defined_in_bounds(self):
+        """The non-model-facing caps did NOT move to the contracts layer."""
+        from Gepetto.EC.contracts.domains import fileops
+
+        for name in ("DEFAULT_BYTE_CEILING", "BATCH_BYTE_CEILING", "MAX_SCANNED_ENTRIES"):
+            assert isinstance(getattr(BOUNDS, name), int)
+            assert not hasattr(fileops, name)
 
 
 class TestMCPBounds:
@@ -220,6 +241,48 @@ class TestMCPBounds:
         )
         assert result['status'] == 'error'
         assert 'context_lines' in result['message']
+
+
+class TestQueryMinLength:
+    """BL-122 AP-5 / T3: the min-1 query rule is contract truth (QUERY_LEN),
+    enforced on BOTH transports.
+
+    Before AP-5 only HTTP enforced it -- MCP accepted an empty query and ran a
+    match-everything search. Each transport rejects in its own canonical
+    bound-rejection shape (see the report: adapter-level bound rejections
+    carry no failure_class on either side, MCP answering in-band and HTTP with
+    a 422); what AP-5 guarantees is that both REJECT, from one declaration.
+    """
+
+    def test_mcp_rejects_empty_query(self, mcp_adapter):
+        result = mcp_adapter.handle_search_content("")
+        assert result["status"] == "error"
+        assert "query" in result["message"]
+
+    def test_mcp_accepts_the_minimum_length_query(self, mcp_adapter):
+        result = mcp_adapter.handle_search_content("q")
+        assert result["status"] != "error" or "query" not in result.get("message", "")
+
+    def test_http_rejects_empty_query_422(self, http_client):
+        resp = http_client.post(
+            "/access_search_content",
+            json={"client_id": "internal_2", "query": "", "path": "."},
+        )
+        assert resp.status_code == 422
+
+    def test_both_transports_reject_the_same_input(self, mcp_adapter, http_client):
+        """The point of T3: one declaration, no transport-specific hole."""
+        assert mcp_adapter.handle_search_content("")["status"] == "error"
+        resp = http_client.post(
+            "/access_search_content",
+            json={"client_id": "internal_2", "query": "", "path": "."},
+        )
+        assert resp.status_code == 422
+
+    def test_rejection_boundary_is_the_declared_value(self):
+        from Gepetto.EC.contracts.domains import fileops
+
+        assert fileops.constraint("QUERY_LEN").minimum == 1
 
 
 CLIENT = "internal_2"

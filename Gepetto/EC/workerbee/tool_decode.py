@@ -59,12 +59,13 @@ from dataclasses import dataclass
 
 from Gepetto.EC.contracts.tool_failure_contract import (
     BASE_DENIED_REASON_FAILURE_CLASS_MAP as _REASON_MAP,
+    WORKER_PROJECTION,
     FailureClass,
     Outcome,
     TerminalScope,
     canonical_outcome,
-    canonical_remediation,
     canonical_terminal_scope,
+    remediation_for,
 )
 
 logger = logging.getLogger(__name__)
@@ -217,7 +218,7 @@ def decode_tool_failure(
             failure_class=fc,
             outcome=canonical_outcome(fc),
             terminal_scope=canonical_terminal_scope(fc),
-            remediation=canonical_remediation(fc),
+            remediation=remediation_for(WORKER_PROJECTION, fc),
             classification=_classification_for_wire(body, fc),
             detail=_message_from_422_detail(body),
         )
@@ -229,7 +230,7 @@ def decode_tool_failure(
         failure_class=failure_class,
         outcome=canonical_outcome(failure_class),
         terminal_scope=canonical_terminal_scope(failure_class),
-        remediation=canonical_remediation(failure_class),
+        remediation=remediation_for(WORKER_PROJECTION, failure_class),
         classification=_classification_for_wire(body, failure_class),
     )
 
@@ -247,7 +248,7 @@ def decoded_from_class(failure_class: str) -> DecodedFailure:
         failure_class=fc,
         outcome=canonical_outcome(fc),
         terminal_scope=canonical_terminal_scope(fc),
-        remediation=canonical_remediation(fc),
+        remediation=remediation_for(WORKER_PROJECTION, fc),
         # Body-less path: no wire issue.code/reason, so classification == the
         # named failure_class.
         classification=_classification_for_wire(None, fc),

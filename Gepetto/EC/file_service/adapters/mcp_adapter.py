@@ -38,10 +38,13 @@ import sys
 import os
 import time
 import inspect
+import hashlib
+import json
+import logging
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
-from pydantic import WithJsonSchema
+from pydantic import Field, WithJsonSchema
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
@@ -54,6 +57,9 @@ from ..identity_resolver import resolve_identity
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 # Tool text+hints from shared catalog (single source with worker schema).
+from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts import tool_failure_contract as _failure
+from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
 # Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
@@ -84,6 +90,8 @@ from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
 from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
+_logger = logging.getLogger(__name__)
+
 
 # hint->ToolAnnotations mapping lives here (not the catalog leaf) to keep
 # the leaf stdlib-only.
@@ -98,6 +106,35 @@ _DESTRUCTIVE_ANNOTATION = ToolAnnotations(
 )
 
 
+# --- canonical declarations consumed by the handlers (BL-122 AP-5, C=P=R) ---
+#
+# Handler signature defaults are DEAD on the MCP path: register_tools builds a
+# synthetic signature from cap.mcp_signature, which carries the catalog default
+# and shadows these. They stay live for direct in-process calls (tests, the
+# operator surface), so they are sourced rather than deleted -- and sourcing
+# means the two can never disagree. Same for the bound/enum checks below: the
+# values are the objects the catalog declares, not local copies.
+_DEF_PREVIEW_LINES = tool_catalog.param_default("access_read_preview", "lines")
+_DEF_TAIL_LINES = tool_catalog.param_default("access_read_tail", "lines")
+_DEF_MULTI_LINES = tool_catalog.param_default("access_read_multi", "lines")
+_DEF_MULTI_FULL = tool_catalog.param_default("access_read_multi", "full")
+_DEF_SEARCH_PATH = tool_catalog.param_default("access_search_content", "path")
+_DEF_SEARCH_PATTERN = tool_catalog.param_default("access_search_content", "file_pattern")
+_DEF_SEARCH_MAX_RESULTS = tool_catalog.param_default("access_search_content", "max_results")
+_DEF_CONTEXT_LINES = tool_catalog.param_default("access_search_content", "context_lines")
+_DEF_FIND_PATH = tool_catalog.param_default("access_find", "path")
+_DEF_FIND_PATTERN = tool_catalog.param_default("access_find", "pattern")
+_DEF_FIND_TYPE = tool_catalog.param_default("access_find", "type")
+_DEF_FIND_MAX_RESULTS = tool_catalog.param_default("access_find", "max_results")
+_DEF_TREE_PATH = tool_catalog.param_default("access_tree", "path")
+_DEF_TREE_MAX_DEPTH = tool_catalog.param_default("access_tree", "max_depth")
+
+# Closed value set for access_find.type -- the same object the catalog emits
+# as the `enum` facet, so the wire declaration and this check cannot diverge.
+_FIND_TYPE_VALUES = fileops.FIND_TYPE.values
+_QUERY_MIN_LEN = fileops.constraint("QUERY_LEN").minimum
+
+
 def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
     low, high = bounds
     return {
@@ -106,11 +143,14 @@ def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
     }
 
 
-def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+def _len_bound_error(name: str, value: int, bounds: tuple[int, int | None]) -> dict:
     low, high = bounds
+    # An open-ended constraint (QUERY_LEN has no ceiling) must not report a
+    # fabricated upper bound.
+    span = f"between {low} and {high}" if high is not None else f"at least {low}"
     return {
         "status": "error",
-        "message": f"{name} length must be between {low} and {high}; got {value}",
+        "message": f"{name} length must be {span}; got {value}",
     }
 
 
@@ -215,8 +255,45 @@ class MCPAdapter:
 
     def _project_status(self, wire) -> dict:
         """project_status_body with this adapter's audit flag; read+poll paths
-        route through here for uniform diagnostics suppression."""
-        return project_status_body(wire, include_audit=self._include_audit)
+        route through here for uniform diagnostics suppression.
+
+        Also the single MCP-local seam where the AP-6 failure emission policy
+        is applied. Deliberately here and not in project_status_body: that is
+        an M2 renderer shared with the HTTP surface (and therefore with the
+        worker's input), so enriching it would change every channel rather
+        than this one.
+        """
+        body = project_status_body(wire, include_audit=self._include_audit)
+        return self._apply_failure_policy(body, getattr(wire, "issue", None))
+
+    def _apply_failure_policy(self, body: dict, issue=None) -> dict:
+        """Add the fields the MCP emission policy declares, in place.
+
+        `issue` is the wire Issue when one exists -- its `code` is already the
+        taxonomy projection, so it is reused rather than recomputed. Bodies
+        without an issue (write/poll paths build their dict directly) fall back
+        to projecting the raw failure_class token.
+        """
+        failure_class = body.get("failure_class")
+        token = failure_class or (issue.code if issue is not None else None)
+        if token is None:
+            return body
+        code = (
+            issue.code
+            if issue is not None
+            else _failure.issue_code_for(_failure.MCP_PROJECTION, str(token))
+        )
+        if code is not None and _failure.failure_emission_policy(
+            _failure.MCP_PROJECTION
+        ).emit_issue_code:
+            body["issue_code"] = code
+        if failure_class is not None:
+            remediation = _failure.remediation_for(
+                _failure.MCP_PROJECTION, str(failure_class)
+            )
+            if remediation is not None:
+                body["remediation"] = remediation
+        return body
 
     # Polling in two places: (1) server-side fast-path (in-call, bounded by
     # FAST_PATH_MAX_SECONDS, resolves transparently or hands off on timeout);
@@ -298,7 +375,7 @@ class MCPAdapter:
         if routed.reason is not None:
             response["reason"] = routed.reason
         response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        return response
+        return self._apply_failure_policy(response)
 
     def _build_success_response(
         self,
@@ -336,7 +413,7 @@ class MCPAdapter:
             routed.reason or routed.failure_class or "operation_failed"
         )
         response.update(filter_diagnostics(routed.diagnostics, self._include_audit))
-        return response
+        return self._apply_failure_policy(response)
 
     def _routed_write_to_mcp_response(self, routed) -> dict:
         """Central mapper from RoutedWriteResult to MCP-tool-response shape.
@@ -545,7 +622,7 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "stat", params)
         return self._routed_read_to_mcp_response(routed, "stat", params)
 
-    def handle_read_preview(self, path: str, lines: int = 80) -> dict:
+    def handle_read_preview(self, path: str, lines: int = _DEF_PREVIEW_LINES) -> dict:
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -553,7 +630,7 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read_preview", params)
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
-    def handle_read_tail(self, path: str, lines: int = 80) -> dict:
+    def handle_read_tail(self, path: str, lines: int = _DEF_TAIL_LINES) -> dict:
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -566,9 +643,15 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read_range", params)
         return self._routed_read_to_mcp_response(routed, "read_range", params)
 
-    def handle_search_content(self, query: str, path: str = ".",
-                              file_pattern: str = "*", max_results: int = 20,
-                              context_lines: int = 2) -> dict:
+    def handle_search_content(self, query: str, path: str = _DEF_SEARCH_PATH,
+                              file_pattern: str = _DEF_SEARCH_PATTERN,
+                              max_results: int = _DEF_SEARCH_MAX_RESULTS,
+                              context_lines: int = _DEF_CONTEXT_LINES) -> dict:
+        # AP-5/T3: the min-length rule HTTP already enforced is contract truth
+        # (QUERY_LEN). Same failure_class as every other bound rejection, so
+        # the two transports answer an empty query identically.
+        if len(query) < _QUERY_MIN_LEN:
+            return _len_bound_error("query", len(query), (_QUERY_MIN_LEN, None))
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
@@ -585,8 +668,8 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "search_content", params)
         return self._routed_read_to_mcp_response(routed, "search_content", params)
 
-    def handle_read_multi(self, paths: list[str], lines: int = 80,
-                          full: bool = False) -> dict:
+    def handle_read_multi(self, paths: list[str], lines: int = _DEF_MULTI_LINES,
+                          full: bool = _DEF_MULTI_FULL) -> dict:
         """Handle access_read_multi: aggregator over paths.
 
         Preview mode routes each as read_preview; full=True applies a fail-fast
@@ -644,15 +727,16 @@ class MCPAdapter:
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
 
-    def handle_find(self, path: str = ".", pattern: str = "*",
-                    type: str = "any", max_results: int = 20) -> dict:
+    def handle_find(self, path: str = _DEF_FIND_PATH, pattern: str = _DEF_FIND_PATTERN,
+                    type: str = _DEF_FIND_TYPE,
+                    max_results: int = _DEF_FIND_MAX_RESULTS) -> dict:
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
-        if type not in ("any", "file", "directory"):
+        if type not in _FIND_TYPE_VALUES:
             return {
                 "status": "error",
-                "message": "type must be one of: any, file, directory",
+                "message": f"type must be one of: {', '.join(_FIND_TYPE_VALUES)}",
             }
         params = FindParams(
             path=path, pattern=pattern, type=type, max_results=max_results,
@@ -660,7 +744,8 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "find", params)
         return self._routed_read_to_mcp_response(routed, "find", params)
 
-    def handle_tree(self, path: str = ".", max_depth: int = 3,
+    def handle_tree(self, path: str = _DEF_TREE_PATH,
+                     max_depth: int = _DEF_TREE_MAX_DEPTH,
                      exclude_patterns: list[str] = None) -> dict:
         md_low, md_high = BOUNDS.MAX_DEPTH
         if max_depth < md_low or max_depth > md_high:
@@ -752,22 +837,105 @@ _KIND_TO_ANNOTATION: dict[str, object] = {
     "list[str]": list[str],
 }
 
+# D6: pydantic injects a `title` on every property and on the schema root
+# ("access_readArguments"). Neither is declared truth -- both are generated
+# from identifier spelling -- so they are suppressed from the wire.
+# REVERSIBLE: flip this one flag to False to restore pydantic's titles if
+# AP-8 finds a client (MCP Desktop) whose rendering degrades without them.
+_SUPPRESS_TITLES = True
 
-def _field_title(name: str) -> str:
-    """Pydantic's default field title for a param name (verified: edits->Edits)."""
-    return name.replace("_", " ").title()
+# Constraint keyword -> pydantic Field kwarg, per annotated type. pydantic
+# spells COLLECTION length with the same min_length/max_length kwargs it uses
+# for strings, and picks minItems/maxItems vs minLength/maxLength in the
+# emitted JSON Schema from the annotated type -- so the mapping is by kind.
+_NUMERIC_FIELD_KWARGS = {"minimum": "ge", "maximum": "le"}
+_LENGTH_FIELD_KWARGS = {
+    "minLength": "min_length",
+    "maxLength": "max_length",
+    "minItems": "min_length",
+    "maxItems": "max_length",
+}
+
+
+def _field_kwargs(mp) -> dict:
+    """pydantic Field kwargs expressing one param's description + constraints."""
+    kwargs: dict = {}
+    if mp.description:
+        kwargs["description"] = mp.description
+    for keyword, value in mp.constraints.items():
+        if keyword == "enum":
+            continue  # carried by the Literal annotation, not by Field
+        target = _NUMERIC_FIELD_KWARGS.get(keyword) or _LENGTH_FIELD_KWARGS.get(keyword)
+        if target is None:
+            raise ValueError(f"{mp.name}: no Field mapping for constraint {keyword!r}")
+        kwargs[target] = value
+    return kwargs
+
+
+def _base_annotation(mp) -> object:
+    """The un-annotated Python type for a param, honouring a declared enum."""
+    enum_values = mp.constraints.get("enum")
+    if enum_values is not None:
+        # Literal[...] is how pydantic emits `enum`; the tuple spreads into
+        # multiple Literal args.
+        return Literal[tuple(enum_values)]
+    return _KIND_TO_ANNOTATION[mp.kind]
 
 
 def _annotation_for(mp) -> object:
-    """Python annotation for one manifest param (drives pydantic's schema)."""
+    """Python annotation for one manifest param (drives pydantic's schema).
+
+    Facets ride on the annotation: Field(...) for description and the bounds
+    facets, Literal[...] for enum. WithJsonSchema is used ONLY for the object
+    array, where Field cannot express per-element properties.
+    """
     if mp.kind == "list[object]":
-        field_schema = {
-            "type": "array",
-            "title": _field_title(mp.name),
-            "items": mp.item_schema,
-        }
+        field_schema: dict = {"type": "array", "items": mp.item_schema}
+        if mp.description:
+            field_schema["description"] = mp.description
+        # Array-length bounds are plain JSON Schema keywords; carry them
+        # through the explicit schema since Field is bypassed here.
+        for keyword in ("minItems", "maxItems"):
+            if keyword in mp.constraints:
+                field_schema[keyword] = mp.constraints[keyword]
+        if not _SUPPRESS_TITLES:
+            field_schema["title"] = mp.name.replace("_", " ").title()
         return Annotated[list[dict], WithJsonSchema(field_schema)]
-    return _KIND_TO_ANNOTATION[mp.kind]
+
+    base = _base_annotation(mp)
+    kwargs = _field_kwargs(mp)
+    return Annotated[base, Field(**kwargs)] if kwargs else base
+
+
+def _strip_titles(node: object) -> None:
+    """Recursively drop generated `title` keys from a JSON-Schema node.
+
+    Recurses the same shape the contract profile allows (`properties` values
+    and `items`). No catalog schema can declare a title -- `title` is not a
+    profile keyword -- so nothing declared is ever removed.
+    """
+    if not isinstance(node, dict):
+        return
+    node.pop("title", None)
+    props = node.get("properties")
+    if isinstance(props, dict):
+        for prop_node in props.values():
+            _strip_titles(prop_node)
+    _strip_titles(node.get("items"))
+
+
+def apply_schema_policy(mcp: FastMCP) -> None:
+    """Apply wire-shaping policy to every registered tool's inputSchema.
+
+    The single site where the emitted schema is shaped after pydantic builds
+    it. Today that is D6 title suppression; it runs post-registration because
+    the root title comes from the generated arg model, which neither Field nor
+    WithJsonSchema can reach.
+    """
+    if not _SUPPRESS_TITLES:
+        return
+    for tool in mcp._tool_manager.list_tools():
+        _strip_titles(tool.parameters)
 
 
 def _mcp_signature_tool_fn(cap, dispatch) -> "callable":
@@ -827,6 +995,38 @@ def _make_dispatch(handler):
     return lambda **kwargs: handler(**kwargs)
 
 
+def tools_list_projection(mcp: FastMCP) -> list[dict]:
+    """The registered tools as a canonically ordered, JSON-ready structure.
+
+    Tool order and every mapping are sorted, and nothing time- or
+    environment-dependent is included, so two builds of the same declared
+    state produce byte-identical output.
+    """
+    return [
+        {
+            "name": tool.name,
+            "description": tool.description,
+            "inputSchema": tool.parameters,
+        }
+        for tool in sorted(mcp._tool_manager.list_tools(), key=lambda t: t.name)
+    ]
+
+
+def schema_fingerprint(mcp: FastMCP) -> str:
+    """sha256 over the canonically serialized tools/list projection.
+
+    Identifies WHICH projection this server build is serving -- a stable
+    handle for "the schema I am exposing" in logs and incident triage
+    (concept section 3). It is a server build/projection identity ONLY: it
+    makes no claim about client caching, carries no freshness semantics, and
+    nothing may treat it as a cache key or an invalidation signal.
+    """
+    blob = json.dumps(
+        tools_list_projection(mcp), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
 def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
     """Register Gepetto access tools on a FastMCP server. All tools register
     through the one manifest-driven seam (_mcp_signature_tool_fn); text/
@@ -836,6 +1036,14 @@ def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
         mcp.tool(**_catalog_meta(name))(
             _mcp_signature_tool_fn(cap, _make_dispatch(handler))
         )
+    apply_schema_policy(mcp)
+    # One line, at the point the projection is complete: which schema this
+    # build serves. Never a cache key -- see schema_fingerprint.
+    _logger.info(
+        "MCP schema fingerprint: sha256=%s tools=%d",
+        schema_fingerprint(mcp),
+        len(MANIFEST),
+    )
 
 
 def main():

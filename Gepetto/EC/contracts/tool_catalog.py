@@ -15,13 +15,16 @@
 #   Single neutral source of model-facing tool semantics + per-channel text.
 #   One entry per tool carries channel membership (worker/mcp), the worker
 #   schema description + parameters, and the MCP docstring. The two adapters
-#   PROJECT from here; the catalog is never sent to a model. stdlib-only leaf
-#   (BL-026), no domain imports. The worker tool-schema consumes it now; the
-#   MCP adapter consumes it in AP-B1.
+#   PROJECT from here; the catalog is never sent to a model. Parameter schemas
+#   additionally declare machine-readable constraints (numeric/array-length
+#   bounds, enum) whose VALUES are imported from the contracts domain module
+#   -- never re-typed here (BL-122 AP-3). Imports only that sibling contract
+#   leaf; no domain-layer import (BL-026 leaf discipline preserved).
 # DocID: "bl026-tool-catalog-001"
 # Visibility: "Visible"
 # Calls: []
-# DependsOn: []
+# DependsOn:
+#   - "Gepetto.EC.Contracts.Domains.FileOps"
 # ---
 
 """Tool catalog -- one semantics, two channel projections.
@@ -33,16 +36,57 @@ two adapters can no longer drift on tool text.
 
 Scope note: path-policy phrasing is still inline in the
 descriptions (behaviour-preserving). AP-A2 factors the path policy into a
-single phrasing source. The MCP docstrings are consumed by the MCP adapter in
-AP-B1; until then they are the staged single source, not yet wired.
+single phrasing source.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from Gepetto.EC.contracts.domains import fileops
+
 WORKER = "worker"
 MCP = "mcp"
+
+
+# --- facet payloads: constraint VALUES are imported, never re-typed ---------
+#
+# Each helper renders one declared constraint into its facet_model dialect
+# spelling. The ints below are the SAME objects as the domain declaration, so
+# the catalog cannot drift from the value the runtime rejects on. Change a
+# limit in contracts/domains/fileops.py; never here.
+
+
+def _numeric_bounds(name: str) -> dict[str, int]:
+    """`numeric_bounds` facet payload for a declared constraint."""
+    c = fileops.constraint(name)
+    return {"minimum": c.minimum, "maximum": c.maximum}
+
+
+def _array_length_bounds(name: str) -> dict[str, int]:
+    """`array_length_bounds` facet payload for a declared constraint."""
+    c = fileops.constraint(name)
+    return {"minItems": c.minimum, "maxItems": c.maximum}
+
+
+def _string_length_bounds(name: str) -> dict[str, int]:
+    """`string_length_bounds` facet payload for a declared constraint.
+
+    Emits only the bounds the constraint actually declares -- an open-ended
+    constraint (QUERY_LEN has no ceiling) must not fabricate the other side.
+    """
+    c = fileops.constraint(name)
+    payload: dict[str, int] = {}
+    if c.minimum is not None:
+        payload["minLength"] = c.minimum
+    if c.maximum is not None:
+        payload["maxLength"] = c.maximum
+    return payload
+
+
+def _enum(name: str) -> dict[str, tuple[str, ...]]:
+    """`enum` facet payload for a declared value set."""
+    return {"enum": fileops.value_set(name).values}
 
 # One entry per tool. Keys:
 #   channels            tuple of WORKER / MCP -- which channels expose the tool
@@ -91,7 +135,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
         "mcp_docstring": "Read the first N lines of a file for a quick preview. Path is relative.",
@@ -105,7 +149,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Read last N lines of a file (default 80). Useful for log tails or file endings.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80},
+            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
         "mcp_docstring": "Read the last N lines of a file. Useful for logs and recent entries.",
@@ -134,7 +178,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "worker_description": "Recursive directory tree. Start here to understand structure before reading files. Default depth: 3. Paths relative to workspace root.",
         "parameters": {
             "path": {"type": "string", "description": "Relative workspace path (default: '.')", "default": "."},
-            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)", "default": 3},
+            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)", "default": 3, **_numeric_bounds("MAX_DEPTH")},
         },
         "required": [],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -157,10 +201,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "Search text patterns across files (grep-like). Returns matching lines with context. Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root.",
         "parameters": {
-            "query": {"type": "string", "description": "Text to search for (min 1 char)"},
+            "query": {"type": "string", "description": "Text to search for (min 1 char)", **_string_length_bounds("QUERY_LEN")},
             "path": {"type": "string", "description": "Directory to search in (default: '.')", "default": "."},
             "file_pattern": {"type": "string", "description": "Glob pattern for files (default: '*', e.g. '*.py')", "default": "*"},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": ["query"],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -168,7 +212,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         # (the worker set) so the worker projection is unchanged; sourced here so
         # the MCP signature can be regenerated byte-identically.
         "mcp_extra_params": {
-            "context_lines": {"type": "integer", "description": "Lines of context around each match", "default": 2},
+            "context_lines": {"type": "integer", "description": "Lines of context around each match", "default": 2, **_numeric_bounds("CONTEXT_LINES")},
         },
         "mcp_docstring": "Search for text within files (grep-like). Skips binary files.",
         "mcp_hint": "read_only",
@@ -180,8 +224,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files. Set full=true to read complete files instead of the first N lines (the whole batch is rejected if its total size is too large).",
         "parameters": {
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)"},
-            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)", "default": 80},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)", **_array_length_bounds("PATHS_LEN")},
+            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
             "full": {"type": "boolean", "description": "Read complete files instead of the first N lines (default: false)", "default": False},
         },
         "required": ["paths"],
@@ -197,8 +241,8 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "parameters": {
             "path": {"type": "string", "description": "Directory to search under, i.e. the search root (default: '.')", "default": "."},
             "pattern": {"type": "string", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')", "default": "*"},
-            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "default": "any"},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20},
+            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "default": "any", **_enum("FIND_TYPE")},
+            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": [],
         "mcp_docstring": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.",
@@ -338,6 +382,47 @@ _WORKER_KEYS = (
 )
 
 
+def _param_schema(tool: str, param: str) -> dict[str, Any]:
+    """The declared schema for one tool parameter, worker set or MCP-only."""
+    spec = _CATALOG.get(tool)
+    if spec is None:
+        raise ValueError(f"unknown tool {tool!r}")
+    for bucket in ("parameters", "mcp_extra_params"):
+        schema = spec.get(bucket, {}).get(param)
+        if schema is not None:
+            return schema
+    raise ValueError(f"{tool}: unknown parameter {param!r}")
+
+
+def param_default(tool: str, param: str) -> Any:
+    """The declared `default` for one tool parameter. Fail-closed.
+
+    The single read path for runtime code that needs a parameter's default:
+    HTTP request models, M2 param dataclasses, file_ops and the MCP handler
+    signatures all source from here rather than re-typing the value, so the
+    default has exactly one authoritative site (BL-122 AP-5, C=P=R).
+
+    Returns the declared object itself -- callers get the same object the
+    projections emit, which is what the alignment tests assert.
+    """
+    schema = _param_schema(tool, param)
+    if "default" not in schema:
+        raise ValueError(f"{tool}.{param}: no declared default (it is required)")
+    return schema["default"]
+
+
+def param_constraint(tool: str, param: str, keyword: str) -> Any:
+    """One declared constraint value (e.g. `minimum`) for a parameter.
+
+    Fail-closed: asking for a constraint the catalog does not declare raises,
+    so a runtime check can never silently fall back to a local literal.
+    """
+    schema = _param_schema(tool, param)
+    if keyword not in schema:
+        raise ValueError(f"{tool}.{param}: no declared {keyword!r}")
+    return schema[keyword]
+
+
 def worker_canonical() -> dict[str, dict[str, Any]]:
     """Project the catalog into the worker tool-schema shape: exactly the
     WORKER-channel tools, in the legacy CANONICAL_TOOLS dict shape the worker
@@ -382,13 +467,3 @@ def mcp_hint(name: str) -> str:
 def is_mcp_brevity_exempt(name: str) -> bool:
     """True for MCP tools whose docstring intentionally documents a protocol."""
     return bool(_CATALOG[name].get("mcp_brevity_exempt", False))
-
-
-def mcp_extra_params(name: str) -> dict[str, dict[str, Any]]:
-    """MCP-channel-only params, appended after `parameters` in the MCP signature.
-
-    Action-only params the MCP tool exposes but the worker channel does not
-    (context_lines, exclude_patterns). Empty for every other tool -- kept nailed
-    to the two demonstrated cases, not a speculative per-tool structure.
-    """
-    return _CATALOG[name].get("mcp_extra_params", {})

@@ -28,16 +28,27 @@
 
 from __future__ import annotations
 
+import pytest
+
 from Gepetto.EC.contracts.tool_failure_contract import (
+    D7_NONCOMPLIANT_CLASSES,
+    D7_REMEDIATION_CONSTRAINT,
+    FAILURE_PROJECTIONS,
+    MCP_PROJECTION,
+    WORKER_PROJECTION,
     FailureClass,
     Outcome,
     TerminalScope,
+    _REMEDIATION,
     canonical_outcome,
     canonical_remediation,
     canonical_terminal_scope,
     failure_class_for_denied_reason,
+    failure_emission_policy,
     issue_code_and_class,
+    issue_code_for,
     reason_key,
+    remediation_for,
 )
 
 
@@ -145,6 +156,200 @@ def test_canonical_remediation_total_over_taxonomy() -> None:
         text = canonical_remediation(fc.value)
         assert text, f"no remediation for {fc.value}"
         assert text.isascii(), f"non-ASCII remediation for {fc.value}"
+
+
+def test_every_failure_class_has_a_specific_remediation() -> None:
+    """AP-6 acceptance: the UNKNOWN sentinel is unreachable for a KNOWN class.
+
+    Before AP-6, path_not_found / not_a_file / session_recently_denied were
+    absent from the map and silently served the UNKNOWN text -- three real
+    causes wearing a "something unexpected happened" label.
+    """
+    sentinel = _REMEDIATION[FailureClass.UNKNOWN.value]
+    for fc in FailureClass:
+        assert fc.value in _REMEDIATION, f"{fc.value}: no specific remediation"
+        if fc is not FailureClass.UNKNOWN:
+            assert canonical_remediation(fc.value) != sentinel, (
+                f"{fc.value} serves the UNKNOWN sentinel text"
+            )
+
+
+def test_the_three_ap6_additions_are_specific() -> None:
+    for fc in (
+        FailureClass.PATH_NOT_FOUND,
+        FailureClass.NOT_A_FILE,
+        FailureClass.SESSION_RECENTLY_DENIED,
+    ):
+        text = canonical_remediation(fc.value)
+        assert text and text.isascii()
+        assert text != _REMEDIATION[FailureClass.UNKNOWN.value]
+
+
+# --- D7 constraint: never name another tool, never request a follow-up call --
+#
+# Phrases that point the model AWAY from correcting this call. "the tool
+# arguments" / "the tool call" are deliberately absent: they refer to THIS
+# call and are compliant.
+_D7_OFF_CALL_PHRASES = (
+    "another tool", "directory tool", "file tool", "available tools",
+    "a tool that", "use one of",
+    "list the directory", "re-read", "reread", "read the file",
+    "verify the target", "before reading",
+)
+
+# PRE-EXISTING violations, quarantined not fixed. The D7 constraint is NEW in
+# AP-6; these seven strings predate it and already ship to the worker today.
+#
+# The list lives in the CONTRACT, not here: per the PL addendum (option C) it
+# is also the MCP no-remediation list, so it drives behaviour and cannot be a
+# test-local opinion. The ratchet below holds its two meanings together.
+_D7_KNOWN_VIOLATIONS = D7_NONCOMPLIANT_CLASSES
+
+
+def test_no_new_remediation_violates_d7() -> None:
+    """Ratchet: any string outside the quarantine must satisfy D7."""
+    for fc in FailureClass:
+        if fc.value in _D7_KNOWN_VIOLATIONS:
+            continue
+        text = canonical_remediation(fc.value).lower()
+        for phrase in _D7_OFF_CALL_PHRASES:
+            assert phrase not in text, (
+                f"{fc.value} violates D7 ({phrase!r}): remediation must describe "
+                "only correcting this call, never another tool or a follow-up"
+            )
+
+
+def test_d7_quarantine_is_exactly_the_known_set() -> None:
+    """The quarantine must not silently outlive the strings it covers -- if a
+    listed string is reworded to comply, this fails and the list shrinks."""
+    still_violating = set()
+    for fc in FailureClass:
+        text = canonical_remediation(fc.value).lower()
+        if any(p in text for p in _D7_OFF_CALL_PHRASES):
+            still_violating.add(fc.value)
+    assert still_violating == set(_D7_KNOWN_VIOLATIONS)
+
+
+# --- per-projection emission policy (AP-6 T1) -------------------------------
+
+
+def test_policy_declared_for_every_projection() -> None:
+    for projection in FAILURE_PROJECTIONS:
+        policy = failure_emission_policy(projection)
+        assert policy.projection == projection
+        assert policy.emit_failure_class, "failure_class is the universal key"
+        assert policy.remediation_constraint == D7_REMEDIATION_CONSTRAINT
+        assert policy.note.strip()
+
+
+def test_policy_lookup_is_fail_closed() -> None:
+    with pytest.raises(ValueError, match="unknown failure projection"):
+        failure_emission_policy("http")
+
+
+def test_declared_split_matches_the_ap6_ruling() -> None:
+    mcp = failure_emission_policy(MCP_PROJECTION)
+    worker = failure_emission_policy(WORKER_PROJECTION)
+    assert mcp.emit_issue_code and mcp.emit_remediation
+    assert worker.emit_remediation and not worker.emit_issue_code
+
+
+def test_remediation_for_follows_policy() -> None:
+    """A clean class: both channels emit it."""
+    fc = FailureClass.PATH_NOT_FOUND.value
+    assert fc not in D7_NONCOMPLIANT_CLASSES
+    assert remediation_for(WORKER_PROJECTION, fc) == canonical_remediation(fc)
+    assert remediation_for(MCP_PROJECTION, fc) == canonical_remediation(fc)
+
+
+# --- PL addendum, option C: the quarantine IS the MCP no-remediation list ----
+
+
+def test_mcp_suppresses_remediation_for_noncompliant_classes() -> None:
+    """MCP gets failure_class + issue.code for these, and no off-call prose."""
+    for fc in D7_NONCOMPLIANT_CLASSES:
+        assert remediation_for(MCP_PROJECTION, fc) is None, fc
+        # The machine layer is unaffected -- suppression is prose-only.
+        assert issue_code_for(MCP_PROJECTION, fc) is not None, fc
+
+
+def test_mcp_emits_remediation_for_every_compliant_class() -> None:
+    for fc in FailureClass:
+        if fc.value in D7_NONCOMPLIANT_CLASSES:
+            continue
+        assert remediation_for(MCP_PROJECTION, fc.value) == canonical_remediation(
+            fc.value
+        ), fc.value
+
+
+def test_the_split_is_seven_and_twenty() -> None:
+    emitted = [
+        fc.value
+        for fc in FailureClass
+        if remediation_for(MCP_PROJECTION, fc.value) is not None
+    ]
+    suppressed = [
+        fc.value
+        for fc in FailureClass
+        if remediation_for(MCP_PROJECTION, fc.value) is None
+    ]
+    assert len(suppressed) == 7 and len(emitted) == 20
+    assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES)
+
+
+def test_worker_suppresses_nothing() -> None:
+    """The worker wire must not move: it already ships all 27 strings."""
+    assert failure_emission_policy(WORKER_PROJECTION).remediation_suppressed_classes == frozenset()
+    for fc in FailureClass:
+        assert remediation_for(WORKER_PROJECTION, fc.value) == canonical_remediation(
+            fc.value
+        ), fc.value
+
+
+def test_suppression_list_tracks_the_audit() -> None:
+    """The list is both the audit result and the suppression list. Rewording a
+    string to comply and removing it here switches its MCP remediation on with
+    no other edit -- this pins that correspondence."""
+    assert failure_emission_policy(
+        MCP_PROJECTION
+    ).remediation_suppressed_classes is D7_NONCOMPLIANT_CLASSES
+
+
+def test_issue_code_for_follows_policy() -> None:
+    """issue.code is never suppressed -- option C withholds prose, not the
+    machine layer."""
+    fc = FailureClass.FILE_NOT_FOUND.value
+    assert fc in D7_NONCOMPLIANT_CLASSES
+    assert issue_code_for(MCP_PROJECTION, fc) == "file.not_found"
+    # The worker keys budgets on failure_class and consumes no code.
+    assert issue_code_for(WORKER_PROJECTION, fc) is None
+
+
+def test_flipping_the_policy_changes_emission(monkeypatch) -> None:
+    """AP-6 acceptance: emission is policy-DRIVEN, not policy-shaped.
+
+    Flip both switches off and the helpers stop emitting -- proving the
+    renderers read the declaration rather than merely agreeing with it.
+    """
+    import dataclasses
+
+    from Gepetto.EC.contracts import tool_failure_contract as tfc
+
+    fc = FailureClass.PATH_NOT_FOUND.value  # D7-compliant, so normally emitted
+    assert remediation_for(MCP_PROJECTION, fc) is not None
+    assert issue_code_for(MCP_PROJECTION, fc) is not None
+
+    off = dataclasses.replace(
+        failure_emission_policy(MCP_PROJECTION),
+        emit_issue_code=False,
+        emit_remediation=False,
+    )
+    monkeypatch.setitem(tfc._FAILURE_EMISSION_POLICY, MCP_PROJECTION, off)
+
+    assert remediation_for(MCP_PROJECTION, fc) is None
+    assert issue_code_for(MCP_PROJECTION, fc) is None
+    # The other projection is unaffected -- policies are independent.
+    assert remediation_for(WORKER_PROJECTION, fc) is not None
 
 
 def test_canonical_remediation_unknown_fallback() -> None:

@@ -36,7 +36,7 @@ from dataclasses import fields
 
 import pytest
 
-from Gepetto.EC.contracts import capability_manifest
+from Gepetto.EC.contracts import capability_manifest, facet_model
 from Gepetto.EC.contracts.capability_manifest import (
     MANIFEST,
     TOOLSET_FILE_ACCESS,
@@ -110,7 +110,7 @@ def test_meta_tool_has_no_http_route() -> None:
     assert poll.http_method is None
 
 
-# JSON-Schema Phase-1 profile conformance (repo-wide)
+# Facet meta-model profile conformance (repo-wide)
 
 
 def _walk_keywords(node):
@@ -127,12 +127,22 @@ def _walk_keywords(node):
         yield from _walk_keywords(items)
 
 
-def test_all_param_schemas_within_phase1_profile() -> None:
+def test_all_param_schemas_within_facet_model_profile() -> None:
     for name, cap in MANIFEST.items():
         for param, schema in cap.parameters.items():
-            used = set(_walk_keywords(schema))
-            forbidden = used - capability_manifest._ALLOWED_SCHEMA_KEYWORDS
+            forbidden = facet_model.unknown_keywords(_walk_keywords(schema))
             assert not forbidden, f"{name}.{param} uses forbidden keyword(s): {forbidden}"
+
+
+def test_every_live_catalog_keyword_maps_to_a_facet_or_structure() -> None:
+    """The keywords the catalog actually uses are all modelled (no accidents)."""
+    used: set[str] = set()
+    for cap in MANIFEST.values():
+        for schema in cap.parameters.values():
+            used.update(_walk_keywords(schema))
+    assert used <= facet_model.PROFILE_KEYWORDS
+    for keyword in used - facet_model.STRUCTURAL_KEYWORDS:
+        assert facet_model.facet_for_keyword(keyword) is not None
 
 
 # Builder validation (malformed record -> ValueError at construction)
@@ -165,6 +175,34 @@ def _cap(**overrides) -> ToolCapability:
 def test_validate_rejects_forbidden_schema_keyword() -> None:
     with pytest.raises(ValueError):
         _validate(_cap(parameters={"path": {"anyOf": [{"type": "string"}]}}))
+
+
+def test_validate_rejects_misspelled_keyword() -> None:
+    """The typo guard the meta-model swap had to preserve: `descriptoin`."""
+    with pytest.raises(ValueError, match="descriptoin"):
+        _validate(_cap(parameters={"path": {"type": "string", "descriptoin": "p"}}))
+
+
+def test_validate_rejects_semantic_facet_name_used_as_a_keyword() -> None:
+    """Facet NAMES are not dialect spellings -- `allows_null` is not a keyword."""
+    with pytest.raises(ValueError, match="allows_null"):
+        _validate(_cap(parameters={"path": {"type": "string", "allows_null": True}}))
+
+
+def test_validate_rejects_misspelled_keyword_nested_in_items() -> None:
+    """Recursion into `items` still carries the guard after the swap."""
+    bad = {
+        "type": "array",
+        "description": "edits",
+        "items": {"type": "object", "properties": {"old_text": {"tpye": "string"}}},
+    }
+    with pytest.raises(ValueError, match="tpye"):
+        _validate(_cap(parameters={"edits": bad}))
+
+
+def test_validate_accepts_a_declared_but_unused_facet_keyword() -> None:
+    """A modelled facet the catalog doesn't use yet is still in-profile."""
+    _validate(_cap(parameters={"path": {"type": "string", "pattern": "^a", "nullable": True}}))
 
 
 def test_validate_rejects_blank_action_name() -> None:

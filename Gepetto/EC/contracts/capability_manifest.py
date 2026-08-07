@@ -17,8 +17,9 @@
 #   tool: catalog-sourced declaration (name, channels, HTTP binding, param
 #   schema, MCP/worker text, mcp_hint) plus the thin `toolset` namespace and
 #   leaf-derived action-name strings. Builder validates every record on
-#   construction (JSON-Schema Phase-1 profile + non-blank action names +
-#   toolset present). stdlib-only leaf: imports ONLY tool_catalog; the M2-side
+#   construction (param schemas against the facet_model meta-model + non-blank
+#   action names + toolset present). stdlib-only leaf: imports ONLY the sibling
+#   contract leaves tool_catalog and facet_model; the M2-side
 #   category/params_type agreement stays TEST-asserted (a contracts leaf must
 #   not import M2). First live consumer: worker WRITE_TOOL_NAMES via
 #   write_tool_names().
@@ -27,6 +28,7 @@
 # Calls: []
 # DependsOn:
 #   - "Gepetto.EC.Contracts.ToolCatalog"
+#   - "Gepetto.EC.Contracts.FacetModel"
 # ---
 
 """Tool capability manifest -- one typed record per tool, built from the catalog.
@@ -43,22 +45,21 @@ AP-2; MCP store-driven param registration in AP-3.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts import facet_model, tool_catalog
 
 # Thin capability-group namespace. One value in Phase 1; projections/grants may
 # filter by it. No lifecycle machinery.
 TOOLSET_FILE_ACCESS = "file_access"
 
-# Phase-1 JSON-Schema profile: the param subset every live Axis-A
-# format can express AND the hand-written Pydantic (Axis B) can validate.
-# Composition/reference keywords ($ref, anyOf, ...) are forbidden until the
-# git/SQL ToolSet BL defines the richer subset + a static meta-model.
-_ALLOWED_SCHEMA_KEYWORDS = frozenset(
-    {"type", "description", "properties", "required", "items", "enum", "default"}
-)
+# The JSON-Schema profile a catalog param schema must stay inside is no longer
+# a keyword list here: it is the static, versioned facet meta-model in
+# facet_model.py (facet_model.PROFILE_KEYWORDS = facet spellings + structural
+# keys). Composition/reference keywords ($ref, anyOf, ...) are outside it and
+# still raise. Widening the profile = a new Facet record + a MODEL_VERSION
+# bump there, never a tolerated keyword here.
 
 # Leaf-side tool -> action-name derivation. Rule: strip the "access_" prefix;
 # the two exceptions below are the only non-1:1 tools. These action-name STRINGS
@@ -126,6 +127,23 @@ _TYPE_TO_KIND: dict[str, str] = {"string": "str", "integer": "int", "boolean": "
 _ITEMS_TYPE_TO_KIND: dict[str, str] = {"string": "list[str]", "object": "list[object]"}
 
 
+# Facet keywords the MCP projection carries onto the wire, by facet name.
+# Conservative rule (concept section 3): a projection emits only facets some
+# catalog schema actually declares, so an unexercised facet cannot silently
+# ship a wrong wire form. const/pattern/format/allows_null/examples are
+# modelled but NOT sourced here -- facet_model records that omission per
+# projection, and a test asserts this set agrees with those slots.
+_EMITTED_CONSTRAINT_KEYWORDS: tuple[str, ...] = (
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+)
+
+
 @dataclass(frozen=True, slots=True)
 class McpParam:
     """One MCP-signature parameter: name, annotation kind, required/default.
@@ -143,6 +161,11 @@ class McpParam:
     # (catalog-sourced: {type:object, properties, required}). None otherwise.
     # The MCP seam emits it inline via pydantic WithJsonSchema.
     item_schema: dict[str, Any] | None = None
+    # catalog-sourced param prose; None when the schema declares none.
+    description: str | None = None
+    # catalog-sourced constraint facets, already in dialect spelling and
+    # restricted to _EMITTED_CONSTRAINT_KEYWORDS. Empty when unconstrained.
+    constraints: dict[str, Any] = field(default_factory=dict)
 
 
 def _param_kind(name: str, schema: dict[str, Any]) -> str:
@@ -183,19 +206,29 @@ def _mcp_signature_for(name: str, spec: dict[str, Any]) -> tuple[McpParam, ...]:
     return tuple(params)
 
 
+def _constraints_for(schema: dict[str, Any]) -> dict[str, Any]:
+    """The emitted constraint facets a param schema declares, in model order."""
+    return {k: schema[k] for k in _EMITTED_CONSTRAINT_KEYWORDS if k in schema}
+
+
 def _mcp_param(tool: str, pname: str, schema: dict[str, Any], required: bool) -> McpParam:
     kind = _param_kind(pname, schema)
     # a list[object] param carries its explicit item object schema
     # (catalog-sourced), which the MCP seam emits inline.
     item_schema = dict(schema["items"]) if kind == "list[object]" else None
+    common = {
+        "item_schema": item_schema,
+        "description": schema.get("description"),
+        "constraints": _constraints_for(schema),
+    }
     if required:
-        return McpParam(name=pname, kind=kind, required=True, item_schema=item_schema)
+        return McpParam(name=pname, kind=kind, required=True, **common)
     # Optional -> the signature default must be sourced (guard: a sourcing gap
     # is a hard failure, not a silent None).
     if "default" not in schema:
         raise ValueError(f"{tool}.{pname}: optional param missing a sourced default")
     return McpParam(
-        name=pname, kind=kind, required=False, default=schema["default"], item_schema=item_schema
+        name=pname, kind=kind, required=False, default=schema["default"], **common
     )
 
 
@@ -306,19 +339,22 @@ def _poll_binding_for(spec: dict[str, Any]) -> PollBinding | None:
 
 
 def _assert_schema_profile(node: Any, ctx: str) -> None:
-    """Recursively assert a param schema uses only Phase-1 profile keywords.
+    """Recursively assert a param schema stays inside the facet meta-model.
 
-    A schema node's KEYS must be a subset of the allowed keywords. Recurse into
-    `properties` values and `items` -- but property NAMES (the keys under
-    `properties`) are identifiers, not keywords, so they are not checked.
+    A schema node's KEYS must each be a facet spelling or a structural key
+    declared in facet_model. Recurse into `properties` values and `items` --
+    but property NAMES (the keys under `properties`) are identifiers, not
+    keywords, so they are not checked. Fail-closed at import: a misspelled
+    keyword and an undeclared extension are indistinguishable here, and both
+    raise.
     """
     if not isinstance(node, dict):
         return
-    forbidden = set(node) - _ALLOWED_SCHEMA_KEYWORDS
+    forbidden = facet_model.unknown_keywords(node)
     if forbidden:
         raise ValueError(
-            f"{ctx}: forbidden JSON-Schema keyword(s) {sorted(forbidden)} "
-            f"outside the Phase-1 profile {sorted(_ALLOWED_SCHEMA_KEYWORDS)}"
+            f"{ctx}: keyword(s) {list(forbidden)} are outside the "
+            f"{facet_model.profile_description()}"
         )
     props = node.get("properties")
     if isinstance(props, dict):
@@ -396,6 +432,13 @@ def _validate(cap: ToolCapability) -> None:
 def build_manifest() -> dict[str, ToolCapability]:
     manifest: dict[str, ToolCapability] = {}
     for name, spec in tool_catalog._CATALOG.items():
+        # mcp_extra_params are NOT carried on ToolCapability (they are
+        # MCP-signature source only), so _validate never sees them. Validate
+        # them here against the same profile -- without this they would be the
+        # one catalog region where a typo or an out-of-profile keyword could
+        # reach a projection unchecked (the AP-1 gap).
+        for pname, schema in spec.get("mcp_extra_params", {}).items():
+            _assert_schema_profile(schema, f"{name}.mcp_extra_params.{pname}")
         cap = ToolCapability(
             name=name,
             toolset=TOOLSET_FILE_ACCESS,

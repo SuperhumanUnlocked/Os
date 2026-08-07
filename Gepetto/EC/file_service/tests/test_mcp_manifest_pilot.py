@@ -35,45 +35,66 @@ from __future__ import annotations
 
 import inspect
 import json
+import typing
+from typing import Annotated
 from unittest.mock import Mock, patch
 
+import pydantic
+import pytest
 from mcp.server.fastmcp import FastMCP
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
+from Gepetto.EC.contracts.tool_catalog import _CATALOG as CATALOG
 from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
     _DISPATCH,
     MCPAdapter,
     _catalog_meta,
     _mcp_signature_tool_fn,
+    apply_schema_policy,
     register_tools,
 )
 
-# Canonical MCP registration yardstick, captured from the live registration
-# Preserves pydantic specifics verbatim -- absent param descriptions,
-# injected per-property + top-level titles, and default entries. This is the
-# byte-identical baseline the manifest-driven seam must reproduce for every
-# tool. Do NOT edit to make a test pass: a diff here is a real declaration
-# change (a finding). One DECLARED change lives here: access_edit.edits.items
-# was enriched (list[dict] additionalProperties flattening -> explicit
-# old_text/new_text object schema); every other tool stays frozen.
+# Canonical MCP registration yardstick, captured from the live registration.
+# This is the byte-identical baseline the manifest-driven seam must reproduce
+# for every tool. Do NOT edit to make a test pass: a diff here is a real
+# declaration change (a finding).
+#
+# BL-122 AP-4 rebased this baseline to the lossless-projection truth. The
+# DECLARED changes, all sourced from the catalog:
+#   + every param carries its catalog `description` (previously absent)
+#   + numeric bounds (`minimum`/`maximum`) on lines / max_depth / max_results
+#     / context_lines
+#   + array bounds (`minItems`/`maxItems`) on access_read_multi.paths
+#   + `enum` on access_find.type (first enum on the wire)
+#   - ALL pydantic-injected `title` keys, per-property AND schema root (D6).
+#     `annotations.title` is a different MCP field and is untouched (still
+#     null on all 15).
+# Earlier declared change, retained: access_edit.edits.items is the explicit
+# old_text/new_text object schema, not the list[dict] flattening.
+#
+# BL-122 AP-5 added exactly ONE further declared change: access_search_content
+# .query gains "minLength": 1. The min-1 rule HTTP had been enforcing locally
+# became contract truth (QUERY_LEN, PM ruling 2026-08-07), and AP-4's emission
+# path projected it with no projection-code change. No maxLength is emitted --
+# the constraint is open-ended and must not fabricate a ceiling.
 _BASELINE_JSON = r"""
 {
-  "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to an existing file.", "inputSchema": {"properties": {"content": {"title": "Content", "type": "string"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "content"], "title": "access_appendArguments", "type": "object"}},
-  "access_delete": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Delete a file (directories not supported).", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_deleteArguments", "type": "object"}},
-  "access_edit": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.", "inputSchema": {"properties": {"dry_run": {"default": false, "title": "Dry Run", "type": "boolean"}, "edits": {"items": {"properties": {"new_text": {"type": "string"}, "old_text": {"type": "string"}}, "required": ["old_text", "new_text"], "type": "object"}, "title": "Edits", "type": "array"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "edits"], "title": "access_editArguments", "type": "object"}},
-  "access_find": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.", "inputSchema": {"properties": {"max_results": {"default": 20, "title": "Max Results", "type": "integer"}, "path": {"default": ".", "title": "Path", "type": "string"}, "pattern": {"default": "*", "title": "Pattern", "type": "string"}, "type": {"default": "any", "title": "Type", "type": "string"}}, "title": "access_findArguments", "type": "object"}},
-  "access_list": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "List directory contents for a relative workspace path.", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_listArguments", "type": "object"}},
-  "access_poll": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Poll the status of a pending operation by request_id.\n\nUse this when a previous tool call returned status='pending_confirmation'\nor status='session_required' with a request_id in meta. Returns the\ncurrent state of the operation.\n\nOn approved (read-session): meta.repeat_original_call=True signals\nthat you should repeat the original read tool call with the same\nparameters; the now-active session will deliver the file content.\n\nOn success (write): the executed operation result is in data.\nOn pending: meta.retry_after_seconds suggests when to poll again.\nOn denied/rejected/expired/error: terminal, do not retry.", "inputSchema": {"properties": {"request_id": {"title": "Request Id", "type": "string"}}, "required": ["request_id"], "title": "access_pollArguments", "type": "object"}},
-  "access_read": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the complete contents of a file. Path is relative.", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_readArguments", "type": "object"}},
-  "access_read_multi": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read multiple files at once (first N lines, or complete files when full=true). Returns partial results on per-file errors.", "inputSchema": {"properties": {"full": {"default": false, "title": "Full", "type": "boolean"}, "lines": {"default": 80, "title": "Lines", "type": "integer"}, "paths": {"items": {"type": "string"}, "title": "Paths", "type": "array"}}, "required": ["paths"], "title": "access_read_multiArguments", "type": "object"}},
-  "access_read_preview": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the first N lines of a file for a quick preview. Path is relative.", "inputSchema": {"properties": {"lines": {"default": 80, "title": "Lines", "type": "integer"}, "path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_read_previewArguments", "type": "object"}},
-  "access_read_range": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read a line range from a file. Lines are 1-based and inclusive.", "inputSchema": {"properties": {"end": {"title": "End", "type": "integer"}, "path": {"title": "Path", "type": "string"}, "start": {"title": "Start", "type": "integer"}}, "required": ["path", "start", "end"], "title": "access_read_rangeArguments", "type": "object"}},
-  "access_read_tail": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the last N lines of a file. Useful for logs and recent entries.", "inputSchema": {"properties": {"lines": {"default": 80, "title": "Lines", "type": "integer"}, "path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_read_tailArguments", "type": "object"}},
-  "access_search_content": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Search for text within files (grep-like). Skips binary files.", "inputSchema": {"properties": {"context_lines": {"default": 2, "title": "Context Lines", "type": "integer"}, "file_pattern": {"default": "*", "title": "File Pattern", "type": "string"}, "max_results": {"default": 20, "title": "Max Results", "type": "integer"}, "path": {"default": ".", "title": "Path", "type": "string"}, "query": {"title": "Query", "type": "string"}}, "required": ["query"], "title": "access_search_contentArguments", "type": "object"}},
-  "access_stat": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Return metadata (existence, type, size, mtime) for a path without reading it. Path is relative.", "inputSchema": {"properties": {"path": {"title": "Path", "type": "string"}}, "required": ["path"], "title": "access_statArguments", "type": "object"}},
-  "access_tree": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Recursive directory tree. Set max_depth to limit traversal.", "inputSchema": {"properties": {"exclude_patterns": {"default": ["__pycache__", ".git", "node_modules", "venv"], "items": {"type": "string"}, "title": "Exclude Patterns", "type": "array"}, "max_depth": {"default": 3, "title": "Max Depth", "type": "integer"}, "path": {"default": ".", "title": "Path", "type": "string"}}, "title": "access_treeArguments", "type": "object"}},
-  "access_write": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Overwrite a file completely.", "inputSchema": {"properties": {"content": {"title": "Content", "type": "string"}, "path": {"title": "Path", "type": "string"}}, "required": ["path", "content"], "title": "access_writeArguments", "type": "object"}}
+  "access_append": {"annotations": {"destructiveHint": false, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Append content to an existing file.", "inputSchema": {"properties": {"content": {"description": "Content to append", "type": "string"}, "path": {"description": "Relative path of the file to append to", "type": "string"}}, "required": ["path", "content"], "type": "object"}},
+  "access_delete": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Delete a file (directories not supported).", "inputSchema": {"properties": {"path": {"description": "Relative path to the file to delete", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_edit": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.", "inputSchema": {"properties": {"dry_run": {"default": false, "description": "If true, returns preview/diff without writing (default: false)", "type": "boolean"}, "edits": {"description": "List of edits, each with old_text and new_text", "items": {"properties": {"new_text": {"type": "string"}, "old_text": {"type": "string"}}, "required": ["old_text", "new_text"], "type": "object"}, "type": "array"}, "path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path", "edits"], "type": "object"}},
+  "access_find": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.", "inputSchema": {"properties": {"max_results": {"default": 20, "description": "Maximum matches to return (default: 20, max: 100)", "maximum": 100, "minimum": 1, "type": "integer"}, "path": {"default": ".", "description": "Directory to search under, i.e. the search root (default: '.')", "type": "string"}, "pattern": {"default": "*", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')", "type": "string"}, "type": {"default": "any", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "enum": ["any", "file", "directory"], "type": "string"}}, "type": "object"}},
+  "access_list": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "List directory contents for a relative workspace path.", "inputSchema": {"properties": {"path": {"description": "Relative workspace path (e.g. 'Gepetto/' or 'Gepetto/EC/')", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_poll": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Poll the status of a pending operation by request_id.\n\nUse this when a previous tool call returned status='pending_confirmation'\nor status='session_required' with a request_id in meta. Returns the\ncurrent state of the operation.\n\nOn approved (read-session): meta.repeat_original_call=True signals\nthat you should repeat the original read tool call with the same\nparameters; the now-active session will deliver the file content.\n\nOn success (write): the executed operation result is in data.\nOn pending: meta.retry_after_seconds suggests when to poll again.\nOn denied/rejected/expired/error: terminal, do not retry.", "inputSchema": {"properties": {"request_id": {"description": "request_id of the pending operation to poll", "type": "string"}}, "required": ["request_id"], "type": "object"}},
+  "access_read": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the complete contents of a file. Path is relative.", "inputSchema": {"properties": {"path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_read_multi": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read multiple files at once (first N lines, or complete files when full=true). Returns partial results on per-file errors.", "inputSchema": {"properties": {"full": {"default": false, "description": "Read complete files instead of the first N lines (default: false)", "type": "boolean"}, "lines": {"default": 80, "description": "Lines to read per file (default: 80, max: 500)", "maximum": 500, "minimum": 1, "type": "integer"}, "paths": {"description": "List of relative file paths (max 50)", "items": {"type": "string"}, "maxItems": 50, "minItems": 1, "type": "array"}}, "required": ["paths"], "type": "object"}},
+  "access_read_preview": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the first N lines of a file for a quick preview. Path is relative.", "inputSchema": {"properties": {"lines": {"default": 80, "description": "Number of lines to read (default: 80, max: 500)", "maximum": 500, "minimum": 1, "type": "integer"}, "path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_read_range": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read a line range from a file. Lines are 1-based and inclusive.", "inputSchema": {"properties": {"end": {"description": "Last line to read (inclusive)", "type": "integer"}, "path": {"description": "Relative path to the file", "type": "string"}, "start": {"description": "First line to read (1-based)", "type": "integer"}}, "required": ["path", "start", "end"], "type": "object"}},
+  "access_read_tail": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Read the last N lines of a file. Useful for logs and recent entries.", "inputSchema": {"properties": {"lines": {"default": 80, "description": "Number of lines to read (default: 80, max: 500)", "maximum": 500, "minimum": 1, "type": "integer"}, "path": {"description": "Relative path to the file", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_search_content": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Search for text within files (grep-like). Skips binary files.", "inputSchema": {"properties": {"context_lines": {"default": 2, "description": "Lines of context around each match", "maximum": 10, "minimum": 0, "type": "integer"}, "file_pattern": {"default": "*", "description": "Glob pattern for files (default: '*', e.g. '*.py')", "type": "string"}, "max_results": {"default": 20, "description": "Maximum matches to return (default: 20, max: 100)", "maximum": 100, "minimum": 1, "type": "integer"}, "path": {"default": ".", "description": "Directory to search in (default: '.')", "type": "string"}, "query": {"description": "Text to search for (min 1 char)", "minLength": 1, "type": "string"}}, "required": ["query"], "type": "object"}},
+  "access_stat": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Return metadata (existence, type, size, mtime) for a path without reading it. Path is relative.", "inputSchema": {"properties": {"path": {"description": "Relative path to stat", "type": "string"}}, "required": ["path"], "type": "object"}},
+  "access_tree": {"annotations": {"destructiveHint": null, "idempotentHint": null, "openWorldHint": false, "readOnlyHint": true, "title": null}, "description": "Recursive directory tree. Set max_depth to limit traversal.", "inputSchema": {"properties": {"exclude_patterns": {"default": ["__pycache__", ".git", "node_modules", "venv"], "description": "Directory names to skip during traversal", "items": {"type": "string"}, "type": "array"}, "max_depth": {"default": 3, "description": "Maximum recursion depth (default: 3, max: 10)", "maximum": 10, "minimum": 0, "type": "integer"}, "path": {"default": ".", "description": "Relative workspace path (default: '.')", "type": "string"}}, "type": "object"}},
+  "access_write": {"annotations": {"destructiveHint": true, "idempotentHint": false, "openWorldHint": false, "readOnlyHint": false, "title": null}, "description": "Overwrite a file completely.", "inputSchema": {"properties": {"content": {"description": "Full file content to write", "type": "string"}, "path": {"description": "Relative path for the file to write", "type": "string"}}, "required": ["path", "content"], "type": "object"}}
 }
 """
 BASELINE = json.loads(_BASELINE_JSON)
@@ -245,10 +266,29 @@ def test_mcp_signature_tool_fn_regenerates_access_read_signature() -> None:
     assert fn.__name__ == "access_read"
     sig = inspect.signature(fn)
     assert list(sig.parameters) == ["path"]
-    assert sig.parameters["path"].annotation is str
+    # AP-4: facets ride on the annotation, so it is Annotated[str, Field(...)]
+    # rather than bare `str`. The underlying type is unchanged.
+    annotation = sig.parameters["path"].annotation
+    assert typing.get_origin(annotation) is Annotated
+    assert typing.get_args(annotation)[0] is str
     assert sig.parameters["path"].default is inspect.Parameter.empty
     assert fn(path="x") == {"ok": True}
     assert calls == [{"path": "x"}]
+
+
+def test_params_without_facets_stay_bare_annotations() -> None:
+    """No Annotated wrapper is added where there is nothing to carry.
+
+    access_poll.request_id has a description, so it IS wrapped; the guard here
+    is that the wrapper is driven by content, not applied blanketly.
+    """
+    from Gepetto.EC.contracts.capability_manifest import McpParam
+    from Gepetto.EC.file_service.adapters.mcp_adapter import _annotation_for
+
+    bare = McpParam(name="x", kind="str", required=True)
+    assert _annotation_for(bare) is str
+    described = McpParam(name="x", kind="str", required=True, description="d")
+    assert typing.get_origin(_annotation_for(described)) is Annotated
 
 
 # ============================================================================
@@ -274,10 +314,16 @@ def test_dispatch_map_has_no_orphan_entries() -> None:
 
 
 def _regenerated_tools():
-    """Register all 15 tools from cap.mcp_signature via the seam."""
+    """Register all 15 tools from cap.mcp_signature via the seam.
+
+    Applies the same wire-shaping policy register_tools does, so this path
+    compares against the same truth: the D6 title suppression is a property of
+    the emitted schema, not of the dispatch wiring this helper bypasses.
+    """
     mcp = FastMCP("Gepetto Access Service")
     for name, cap in MANIFEST.items():
         mcp.tool(**_catalog_meta(name))(_mcp_signature_tool_fn(cap, lambda **kw: {}))
+    apply_schema_policy(mcp)
     return {t.name: t for t in mcp._tool_manager.list_tools()}
 
 
@@ -337,6 +383,103 @@ def test_mcp_only_params_present_and_never_in_worker() -> None:
 
 
 # ============================================================================
+# AP-4 lossless projection: every declared facet reaches the wire
+# ============================================================================
+
+
+def _live_property(tools, tool, param):
+    return tools[tool].parameters["properties"][param]
+
+
+def test_no_title_key_anywhere_in_tools_list() -> None:
+    """D6: neither the schema root nor any property carries a generated title.
+
+    `annotations.title` is a DIFFERENT MCP field (tool display name) and is
+    deliberately untouched -- so this walks inputSchema only.
+    """
+    tools = _registered_tools()
+    for name, tool in tools.items():
+        blob = json.dumps(tool.parameters)
+        assert '"title"' not in blob, f"{name}: title key survives in inputSchema"
+
+
+def test_every_catalog_declared_facet_reaches_the_mcp_wire() -> None:
+    """Presence check, per declaration: for every param the catalog declares a
+    facet on, the emitted schema carries that facet with the same value."""
+    tools = _registered_tools()
+    checked = 0
+    for name, cap in MANIFEST.items():
+        for mp in cap.mcp_signature:
+            prop = _live_property(tools, name, mp.name)
+            if mp.description is not None:
+                assert prop["description"] == mp.description, f"{name}.{mp.name}"
+                checked += 1
+            for keyword, value in mp.constraints.items():
+                assert keyword in prop, f"{name}.{mp.name}: {keyword} not emitted"
+                assert prop[keyword] == list(value) if keyword == "enum" else (
+                    prop[keyword] == value
+                ), f"{name}.{mp.name}.{keyword}"
+                checked += 1
+            if not mp.required:
+                assert prop["default"] == mp.default, f"{name}.{mp.name}: default"
+                checked += 1
+    assert checked > 40, f"suspiciously few facet emissions checked ({checked})"
+
+
+def test_constraint_facets_present_on_every_bounded_param() -> None:
+    """Named-site spot checks: the four constraint kinds each reach the wire."""
+    tools = _registered_tools()
+    lines = _live_property(tools, "access_read_preview", "lines")
+    assert lines["minimum"] == 1 and lines["maximum"] == 500
+
+    paths = _live_property(tools, "access_read_multi", "paths")
+    assert paths["minItems"] == 1 and paths["maxItems"] == 50
+
+    find_type = _live_property(tools, "access_find", "type")
+    assert find_type["enum"] == ["any", "file", "directory"]
+    assert find_type["type"] == "string"
+
+    # mcp_extra_params reach the wire with their constraints too.
+    ctx = _live_property(tools, "access_search_content", "context_lines")
+    assert ctx["minimum"] == 0 and ctx["maximum"] == 10
+
+
+def test_emitted_facets_agree_with_the_declared_slots() -> None:
+    """The projection code and facet_model's declared truth cannot drift."""
+    from Gepetto.EC.contracts import facet_model
+    from Gepetto.EC.contracts.capability_manifest import _EMITTED_CONSTRAINT_KEYWORDS
+
+    emitted = set(facet_model.emitted_facets("mcp"))
+    for keyword in _EMITTED_CONSTRAINT_KEYWORDS:
+        facet = facet_model.facet_for_keyword(keyword)
+        assert facet is not None, keyword
+        assert facet.name in emitted, f"{keyword} sourced but its facet is not emitted"
+    # And nothing facet_model calls omitted is sourced.
+    for name in facet_model.omitted_facets("mcp"):
+        for keyword in facet_model.facet(name).keywords:
+            assert keyword not in _EMITTED_CONSTRAINT_KEYWORDS
+
+
+def test_enum_param_still_validates_and_rejects() -> None:
+    """The Literal annotation is real validation, not just schema decoration."""
+    import pydantic
+
+    tools = _registered_tools()
+    meta = tools["access_find"].fn_metadata
+    meta.arg_model.model_validate({"type": "file"})
+    with pytest.raises(pydantic.ValidationError):
+        meta.arg_model.model_validate({"type": "nonesuch"})
+
+
+def test_bounds_are_enforced_by_the_generated_model() -> None:
+    tools = _registered_tools()
+    meta = tools["access_read_preview"].fn_metadata
+    meta.arg_model.model_validate({"path": "a.txt", "lines": 500})
+    with pytest.raises(pydantic.ValidationError):
+        meta.arg_model.model_validate({"path": "a.txt", "lines": 501})
+
+
+# ============================================================================
 # declared MCP array-item enrichment (access_edit only)
 # ============================================================================
 
@@ -344,24 +487,15 @@ def test_mcp_only_params_present_and_never_in_worker() -> None:
 _AP3C_EDIT_ITEMS_BEFORE = {"additionalProperties": True, "type": "object"}
 
 
-def test_only_access_edit_changed_vs_ap3c() -> None:
-    # Exactly ONE tool changes. Every other tool is byte-identical to the
-    # frozen baseline, and access_edit differs ONLY in edits.items.
-    tools = _registered_tools()
-    for name in BASELINE:
-        if name == "access_edit":
-            continue
-        assert json.dumps(_snapshot(tools[name]), sort_keys=True) == json.dumps(
-            BASELINE[name], sort_keys=True
-        ), f"{name}: unexpectedly changed"
-
-    live = tools["access_edit"].parameters["properties"]
-    base = BASELINE["access_edit"]["inputSchema"]["properties"]
-    # Only `edits` differs; path/dry_run identical.
-    for p in ("path", "dry_run"):
-        assert json.dumps(live[p], sort_keys=True) == json.dumps(base[p], sort_keys=True)
-    # edits wrapper (title/type) unchanged; only items enriched.
-    assert live["edits"]["title"] == "Edits" and live["edits"]["type"] == "array"
+def test_access_edit_wrapper_shape() -> None:
+    # The edits wrapper stays a plain array carrying the enriched items; the
+    # generated title is gone (D6) and the description is catalog-sourced.
+    live = _registered_tools()["access_edit"].parameters["properties"]["edits"]
+    assert live["type"] == "array"
+    assert "title" not in live
+    assert live["description"] == (
+        CATALOG["access_edit"]["parameters"]["edits"]["description"]
+    )
 
 
 def test_access_edit_items_enriched_not_flattened() -> None:

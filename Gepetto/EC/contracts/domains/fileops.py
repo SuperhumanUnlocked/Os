@@ -1,0 +1,355 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "File-Access ToolSet Input Constraints"
+# DocType: "Code"
+# CodeType: "Contract"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Contracts.Domains.FileOps"
+# FilePath: "Gepetto/EC/contracts/domains/fileops.py"
+# Layer: "Contract"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "1 - Emerging"
+# Status: "Active"
+# Summary: >
+#   Single authoritative declaration of the model-facing INPUT constraint
+#   VALUES for the file_access ToolSet: MAX_DEPTH, MAX_RESULTS, CONTEXT_LINES,
+#   PATHS_LEN, LINES. Relocated from file_service/bounds.py:35-39 (D5) --
+#   bounds.py now re-exports these, so every existing consumer resolves the
+#   identical value and S1 keeps enforcing them. Each constraint is declared in
+#   facet-model terms (facet name + subject + inclusive min/max) so AP-3 can
+#   reference it from the catalog. Values ONLY: the meta-model lives in
+#   facet_model, which stays free of domain constants. stdlib-only leaf:
+#   imports no Gepetto module -- contracts -> file_service is forbidden.
+#   S1 OUTPUT/safety caps (byte ceilings, scan guards) are NOT here; they are
+#   not model-facing input constraints and stay in bounds.py.
+# DocID: "bl122-domain-fileops-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""Model-facing input constraints for the file_access ToolSet.
+
+What belongs here
+-----------------
+A value is an INPUT CONSTRAINT if a caller can violate it by choosing a
+parameter value, and the system answers by REJECTING the call. Those are
+model-facing: the model needs them declared to stay inside them, so they are
+contract truth and live here.
+
+A value is an OUTPUT / SAFETY cap if it bounds what the system produces or
+how much work it does, regardless of what the caller asked for. Those are
+not model-facing and stay in ``file_service/bounds.py``:
+``DEFAULT_BYTE_CEILING`` and ``BATCH_BYTE_CEILING`` (read-output budgets) and
+``MAX_SCANNED_ENTRIES`` (an internal scan-explosion guard, not a request
+parameter). Do not migrate them here.
+
+Direction of dependency (D5)
+----------------------------
+``bounds.py`` imports from this module; this module imports nothing from
+Gepetto at all. The declaration is the contract, the runtime consumes it --
+never the reverse. Keeping this a stdlib-only leaf is what makes that
+mechanical rather than a matter of discipline.
+
+Facet association
+-----------------
+Each constraint names the ``facet_model`` facet that expresses it, as a
+STRING. This module deliberately does not import ``facet_model``: the leaf
+property above is worth more than a symbol reference, and the repo already
+binds cross-module agreement in tests (as ``capability_manifest`` does against
+the M2 action registry). ``test_domain_fileops`` asserts every name here
+resolves in ``facet_model``.
+
+Every constraint maps to a facet as of model v1.2: ``PATHS_LEN`` bounds the
+LENGTH OF A LIST and now carries ``array_length_bounds``
+(``minItems``/``maxItems``), the facet added for it in AP-3. AP-2 had recorded
+it as ``UNMAPPED_FACET`` rather than mis-file it under the string-length
+facet. The sentinel and ``unmapped_constraints()`` stay as the mechanism that
+keeps the next such gap queryable instead of silent; they are simply empty
+today, which the tests assert.
+
+Value sets
+----------
+``FIND_TYPE`` declares the closed value domain for ``access_find.type``. Like
+the constraints it is authoritative here and imported by the catalog, so the
+enum has exactly one source. Its runtime counterpart (an imperative tuple in
+``mcp_adapter.handle_find`` and a pydantic ``Literal`` in the HTTP model) is
+NOT yet sourced from here -- AP-5 aligns it; the values are verified equal by
+test in the meantime.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# The ToolSet these constraints scope to (matches
+# capability_manifest.TOOLSET_FILE_ACCESS; agreement is test-asserted, not
+# imported -- this module stays a leaf).
+TOOLSET = "file_access"
+
+# What the min/max apply TO. Each maps to a different facet, because the
+# dialect spells each differently (minimum / minLength / minItems).
+VALUE_RANGE = "value_range"              # bounds the parameter's own value
+STRING_LENGTH = "string_length"          # bounds a string's character count
+COLLECTION_LENGTH = "collection_length"  # bounds how many elements it carries
+SUBJECTS: frozenset[str] = frozenset({VALUE_RANGE, STRING_LENGTH, COLLECTION_LENGTH})
+
+# An open-ended bound: declared on one side only. NOT the same as "no
+# constraint" -- QUERY_LEN has a real, enforced lower bound and genuinely no
+# upper one, and inventing a ceiling to fill the slot would be authoring a
+# limit no runtime enforces.
+UNBOUNDED: None = None
+
+# No facet in the current meta-model expresses this constraint. Explicit, so
+# the gap is queryable (see unmapped_constraints()) rather than silent.
+UNMAPPED_FACET = ""
+
+
+@dataclass(frozen=True, slots=True)
+class InputConstraint:
+    """One model-facing input constraint: inclusive [minimum, maximum].
+
+    `name` is the constraint's contract name -- the same token
+    capability_manifest._BOUNDS_KEYS references and bounds.py re-exports.
+    `facet` is the facet_model facet name expressing it, or UNMAPPED_FACET.
+
+    Either bound may be UNBOUNDED (None) for an open-ended constraint; a
+    consumer must then emit/enforce only the side that is declared.
+    """
+
+    name: str
+    parameter: str
+    facet: str
+    subject: str
+    minimum: int | None
+    maximum: int | None
+    summary: str
+
+    @property
+    def as_range(self) -> tuple[int | None, int | None]:
+        """The (low, high) pair, the shape every current consumer reads."""
+        return (self.minimum, self.maximum)
+
+
+# --- the declarations (single authoritative source) -------------------------
+#
+# Values relocated verbatim from file_service/bounds.py:35-39. Changing a
+# number here is a deliberate contract change: it moves the reject/accept
+# boundary the adapters enforce AND (from AP-3) the limit the catalog declares.
+CONSTRAINTS: tuple[InputConstraint, ...] = (
+    InputConstraint(
+        name="MAX_DEPTH",
+        parameter="max_depth",
+        facet="numeric_bounds",
+        subject=VALUE_RANGE,
+        minimum=0,
+        maximum=10,
+        summary="Directory-tree recursion depth for access_tree.",
+    ),
+    InputConstraint(
+        name="MAX_RESULTS",
+        parameter="max_results",
+        facet="numeric_bounds",
+        subject=VALUE_RANGE,
+        minimum=1,
+        maximum=100,
+        summary="Result cap for access_search_content and access_find.",
+    ),
+    InputConstraint(
+        name="CONTEXT_LINES",
+        parameter="context_lines",
+        facet="numeric_bounds",
+        subject=VALUE_RANGE,
+        minimum=0,
+        maximum=10,
+        summary="Lines of context around each access_search_content hit.",
+    ),
+    InputConstraint(
+        name="PATHS_LEN",
+        parameter="paths",
+        facet="array_length_bounds",
+        subject=COLLECTION_LENGTH,
+        minimum=1,
+        maximum=50,
+        summary="How many paths one access_read_multi batch may request.",
+    ),
+    InputConstraint(
+        # PM ruling 2026-08-07 on the AP-3 finding: the min-1 rule HTTP was
+        # enforcing locally is contract truth, so it is declared here and both
+        # transports now enforce it. Open-ended above: no runtime caps query
+        # length, and declaring a ceiling would invent an unenforced limit.
+        name="QUERY_LEN",
+        parameter="query",
+        facet="string_length_bounds",
+        subject=STRING_LENGTH,
+        minimum=1,
+        maximum=UNBOUNDED,
+        summary="Length of the access_search_content query string.",
+    ),
+    InputConstraint(
+        name="LINES",
+        parameter="lines",
+        facet="numeric_bounds",
+        subject=VALUE_RANGE,
+        minimum=1,
+        maximum=500,
+        summary="Line count for the preview/tail/read_multi read families.",
+    ),
+)
+
+
+def _build_index() -> dict[str, InputConstraint]:
+    """Index CONSTRAINTS by name, asserting well-formedness at import."""
+    index: dict[str, InputConstraint] = {}
+    for c in CONSTRAINTS:
+        if not c.name or not c.name.strip():
+            raise ValueError(f"fileops domain: blank constraint name in {c!r}")
+        if c.name in index:
+            raise ValueError(f"fileops domain: duplicate constraint {c.name!r}")
+        if not c.parameter or not c.parameter.strip():
+            raise ValueError(f"fileops domain: {c.name!r} names no parameter")
+        if c.subject not in SUBJECTS:
+            raise ValueError(
+                f"fileops domain: {c.name!r} subject {c.subject!r} not in {sorted(SUBJECTS)}"
+            )
+        if c.minimum is None and c.maximum is None:
+            raise ValueError(f"fileops domain: {c.name!r} declares neither bound")
+        if c.minimum is not None and c.maximum is not None and c.minimum > c.maximum:
+            raise ValueError(
+                f"fileops domain: {c.name!r} has an inverted range "
+                f"({c.minimum} > {c.maximum})"
+            )
+        if not c.summary.strip():
+            raise ValueError(f"fileops domain: {c.name!r} has no summary")
+        index[c.name] = c
+    return index
+
+
+CONSTRAINT_BY_NAME: dict[str, InputConstraint] = _build_index()
+CONSTRAINT_NAMES: tuple[str, ...] = tuple(c.name for c in CONSTRAINTS)
+
+
+def constraint(name: str) -> InputConstraint:
+    """The InputConstraint by contract name. Unknown name -> ValueError."""
+    try:
+        return CONSTRAINT_BY_NAME[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown input constraint {name!r}; the {TOOLSET} domain declares "
+            f"{list(CONSTRAINT_NAMES)}"
+        ) from None
+
+
+def unmapped_constraints() -> tuple[InputConstraint, ...]:
+    """Constraints with no facet in the current meta-model (AP-3 input)."""
+    return tuple(c for c in CONSTRAINTS if c.facet == UNMAPPED_FACET)
+
+
+@dataclass(frozen=True, slots=True)
+class ValueSet:
+    """One closed value domain -- the declaration behind an `enum` facet.
+
+    `values` is ordered and is the exact object the catalog embeds, so there
+    is one source for the set and no re-typed copy to drift.
+    """
+
+    name: str
+    parameter: str
+    facet: str
+    values: tuple[str, ...]
+    summary: str
+
+
+FIND_TYPE = ValueSet(
+    name="FIND_TYPE",
+    parameter="type",
+    facet="enum",
+    values=("any", "file", "directory"),
+    summary="Entry kinds access_find may filter its results to.",
+)
+
+VALUE_SETS: tuple[ValueSet, ...] = (FIND_TYPE,)
+
+
+# --- entry-type vocabulary: the two roles, stated ---------------------------
+#
+# The file_access ToolSet uses one entry-type vocabulary in TWO roles, and the
+# roles do NOT cover the same words:
+#
+#   INPUT (filter)  -- FIND_TYPE above. The closed enum access_find.type
+#                      accepts: any | file | directory. `any` is a wildcard,
+#                      meaningful only as a filter -- no entry is ever
+#                      LABELLED "any".
+#   OUTPUT (label)  -- what list/stat/tree put in an entry's `type` field:
+#                      file | directory | ENTRY_TYPE_OTHER.
+#
+# ENTRY_TYPE_OTHER is therefore OUTPUT-ONLY and deliberately NOT a member of
+# FIND_TYPE: stat emits it for an entry that is neither a regular file nor a
+# directory (socket, device, dangling symlink), and no caller can filter for
+# it -- access_find accepts only the three words above. It lives here, beside
+# the enum, so the whole vocabulary has one home and file_ops holds no
+# literal; it is kept OUT of FIND_TYPE.values so it can never leak into the
+# projected `enum` facet and become falsely filterable.
+#
+# Promoting it to a filterable value would be a contract change: a new
+# FIND_TYPE member, a MODEL_VERSION-visible enum widening, and matching
+# runtime/HTTP acceptance. It is not one today.
+ENTRY_TYPE_OTHER = "other"
+
+
+def _check_value_sets() -> dict[str, ValueSet]:
+    """Index VALUE_SETS by name, asserting well-formedness at import."""
+    index: dict[str, ValueSet] = {}
+    for vs in VALUE_SETS:
+        if not vs.name or not vs.name.strip():
+            raise ValueError(f"fileops domain: blank value-set name in {vs!r}")
+        if vs.name in index:
+            raise ValueError(f"fileops domain: duplicate value set {vs.name!r}")
+        if not vs.values:
+            raise ValueError(f"fileops domain: value set {vs.name!r} is empty")
+        if len(set(vs.values)) != len(vs.values):
+            raise ValueError(f"fileops domain: value set {vs.name!r} repeats a value")
+        for v in vs.values:
+            if not v or not v.strip():
+                raise ValueError(f"fileops domain: blank value in {vs.name!r}")
+        index[vs.name] = vs
+    return index
+
+
+VALUE_SET_BY_NAME: dict[str, ValueSet] = _check_value_sets()
+
+
+def value_set(name: str) -> ValueSet:
+    """The ValueSet by name. Unknown name -> ValueError."""
+    try:
+        return VALUE_SET_BY_NAME[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown value set {name!r}; the {TOOLSET} domain declares "
+            f"{list(VALUE_SET_BY_NAME)}"
+        ) from None
+
+
+def facet_names() -> frozenset[str]:
+    """Every facet name referenced here -- the set the tests resolve."""
+    return frozenset(
+        [c.facet for c in CONSTRAINTS if c.facet != UNMAPPED_FACET]
+        + [vs.facet for vs in VALUE_SETS]
+    )
+
+
+# --- re-export surface ------------------------------------------------------
+#
+# Plain (low, high) tuples under the contract names, derived from the
+# declarations above -- NOT independently written literals. file_service/
+# bounds.py re-exports exactly these, so every existing consumer
+# (BOUNDS.LINES[0], `low, high = BOUNDS.MAX_DEPTH`, ...) keeps working
+# unchanged and resolves an identical value.
+FIND_TYPE_VALUES: tuple[str, ...] = FIND_TYPE.values
+
+MAX_DEPTH: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_DEPTH"].as_range
+MAX_RESULTS: tuple[int, int] = CONSTRAINT_BY_NAME["MAX_RESULTS"].as_range
+CONTEXT_LINES: tuple[int, int] = CONSTRAINT_BY_NAME["CONTEXT_LINES"].as_range
+PATHS_LEN: tuple[int, int] = CONSTRAINT_BY_NAME["PATHS_LEN"].as_range
+LINES: tuple[int, int] = CONSTRAINT_BY_NAME["LINES"].as_range
