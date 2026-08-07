@@ -71,6 +71,21 @@ def _array_length_bounds(name: str) -> dict[str, int]:
     return {"minItems": c.minimum, "maxItems": c.maximum}
 
 
+def _string_length_bounds(name: str) -> dict[str, int]:
+    """`string_length_bounds` facet payload for a declared constraint.
+
+    Emits only the bounds the constraint actually declares -- an open-ended
+    constraint (QUERY_LEN has no ceiling) must not fabricate the other side.
+    """
+    c = fileops.constraint(name)
+    payload: dict[str, int] = {}
+    if c.minimum is not None:
+        payload["minLength"] = c.minimum
+    if c.maximum is not None:
+        payload["maxLength"] = c.maximum
+    return payload
+
+
 def _enum(name: str) -> dict[str, tuple[str, ...]]:
     """`enum` facet payload for a declared value set."""
     return {"enum": fileops.value_set(name).values}
@@ -188,7 +203,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "Search text patterns across files (grep-like). Returns matching lines with context. Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root.",
         "parameters": {
-            "query": {"type": "string", "description": "Text to search for (min 1 char)"},
+            "query": {"type": "string", "description": "Text to search for (min 1 char)", **_string_length_bounds("QUERY_LEN")},
             "path": {"type": "string", "description": "Directory to search in (default: '.')", "default": "."},
             "file_pattern": {"type": "string", "description": "Glob pattern for files (default: '*', e.g. '*.py')", "default": "*"},
             "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
@@ -367,6 +382,47 @@ _WORKER_KEYS = (
     "http_method",
     "governance_fields",
 )
+
+
+def _param_schema(tool: str, param: str) -> dict[str, Any]:
+    """The declared schema for one tool parameter, worker set or MCP-only."""
+    spec = _CATALOG.get(tool)
+    if spec is None:
+        raise ValueError(f"unknown tool {tool!r}")
+    for bucket in ("parameters", "mcp_extra_params"):
+        schema = spec.get(bucket, {}).get(param)
+        if schema is not None:
+            return schema
+    raise ValueError(f"{tool}: unknown parameter {param!r}")
+
+
+def param_default(tool: str, param: str) -> Any:
+    """The declared `default` for one tool parameter. Fail-closed.
+
+    The single read path for runtime code that needs a parameter's default:
+    HTTP request models, M2 param dataclasses, file_ops and the MCP handler
+    signatures all source from here rather than re-typing the value, so the
+    default has exactly one authoritative site (BL-122 AP-5, C=P=R).
+
+    Returns the declared object itself -- callers get the same object the
+    projections emit, which is what the alignment tests assert.
+    """
+    schema = _param_schema(tool, param)
+    if "default" not in schema:
+        raise ValueError(f"{tool}.{param}: no declared default (it is required)")
+    return schema["default"]
+
+
+def param_constraint(tool: str, param: str, keyword: str) -> Any:
+    """One declared constraint value (e.g. `minimum`) for a parameter.
+
+    Fail-closed: asking for a constraint the catalog does not declare raises,
+    so a runtime check can never silently fall back to a local literal.
+    """
+    schema = _param_schema(tool, param)
+    if keyword not in schema:
+        raise ValueError(f"{tool}.{param}: no declared {keyword!r}")
+    return schema[keyword]
 
 
 def worker_canonical() -> dict[str, dict[str, Any]]:

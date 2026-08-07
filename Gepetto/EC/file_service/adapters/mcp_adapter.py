@@ -54,6 +54,8 @@ from ..identity_resolver import resolve_identity
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 # Tool text+hints from shared catalog (single source with worker schema).
+from Gepetto.EC.contracts import tool_catalog
+from Gepetto.EC.contracts.domains import fileops
 from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
 # Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
@@ -98,6 +100,35 @@ _DESTRUCTIVE_ANNOTATION = ToolAnnotations(
 )
 
 
+# --- canonical declarations consumed by the handlers (BL-122 AP-5, C=P=R) ---
+#
+# Handler signature defaults are DEAD on the MCP path: register_tools builds a
+# synthetic signature from cap.mcp_signature, which carries the catalog default
+# and shadows these. They stay live for direct in-process calls (tests, the
+# operator surface), so they are sourced rather than deleted -- and sourcing
+# means the two can never disagree. Same for the bound/enum checks below: the
+# values are the objects the catalog declares, not local copies.
+_DEF_PREVIEW_LINES = tool_catalog.param_default("access_read_preview", "lines")
+_DEF_TAIL_LINES = tool_catalog.param_default("access_read_tail", "lines")
+_DEF_MULTI_LINES = tool_catalog.param_default("access_read_multi", "lines")
+_DEF_MULTI_FULL = tool_catalog.param_default("access_read_multi", "full")
+_DEF_SEARCH_PATH = tool_catalog.param_default("access_search_content", "path")
+_DEF_SEARCH_PATTERN = tool_catalog.param_default("access_search_content", "file_pattern")
+_DEF_SEARCH_MAX_RESULTS = tool_catalog.param_default("access_search_content", "max_results")
+_DEF_CONTEXT_LINES = tool_catalog.param_default("access_search_content", "context_lines")
+_DEF_FIND_PATH = tool_catalog.param_default("access_find", "path")
+_DEF_FIND_PATTERN = tool_catalog.param_default("access_find", "pattern")
+_DEF_FIND_TYPE = tool_catalog.param_default("access_find", "type")
+_DEF_FIND_MAX_RESULTS = tool_catalog.param_default("access_find", "max_results")
+_DEF_TREE_PATH = tool_catalog.param_default("access_tree", "path")
+_DEF_TREE_MAX_DEPTH = tool_catalog.param_default("access_tree", "max_depth")
+
+# Closed value set for access_find.type -- the same object the catalog emits
+# as the `enum` facet, so the wire declaration and this check cannot diverge.
+_FIND_TYPE_VALUES = fileops.FIND_TYPE.values
+_QUERY_MIN_LEN = fileops.constraint("QUERY_LEN").minimum
+
+
 def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
     low, high = bounds
     return {
@@ -106,11 +137,14 @@ def _bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
     }
 
 
-def _len_bound_error(name: str, value: int, bounds: tuple[int, int]) -> dict:
+def _len_bound_error(name: str, value: int, bounds: tuple[int, int | None]) -> dict:
     low, high = bounds
+    # An open-ended constraint (QUERY_LEN has no ceiling) must not report a
+    # fabricated upper bound.
+    span = f"between {low} and {high}" if high is not None else f"at least {low}"
     return {
         "status": "error",
-        "message": f"{name} length must be between {low} and {high}; got {value}",
+        "message": f"{name} length must be {span}; got {value}",
     }
 
 
@@ -545,7 +579,7 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "stat", params)
         return self._routed_read_to_mcp_response(routed, "stat", params)
 
-    def handle_read_preview(self, path: str, lines: int = 80) -> dict:
+    def handle_read_preview(self, path: str, lines: int = _DEF_PREVIEW_LINES) -> dict:
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -553,7 +587,7 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read_preview", params)
         return self._routed_read_to_mcp_response(routed, "read_preview", params)
 
-    def handle_read_tail(self, path: str, lines: int = 80) -> dict:
+    def handle_read_tail(self, path: str, lines: int = _DEF_TAIL_LINES) -> dict:
         low, high = BOUNDS.LINES
         if lines < low or lines > high:
             return _bound_error("lines", lines, BOUNDS.LINES)
@@ -566,9 +600,15 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "read_range", params)
         return self._routed_read_to_mcp_response(routed, "read_range", params)
 
-    def handle_search_content(self, query: str, path: str = ".",
-                              file_pattern: str = "*", max_results: int = 20,
-                              context_lines: int = 2) -> dict:
+    def handle_search_content(self, query: str, path: str = _DEF_SEARCH_PATH,
+                              file_pattern: str = _DEF_SEARCH_PATTERN,
+                              max_results: int = _DEF_SEARCH_MAX_RESULTS,
+                              context_lines: int = _DEF_CONTEXT_LINES) -> dict:
+        # AP-5/T3: the min-length rule HTTP already enforced is contract truth
+        # (QUERY_LEN). Same failure_class as every other bound rejection, so
+        # the two transports answer an empty query identically.
+        if len(query) < _QUERY_MIN_LEN:
+            return _len_bound_error("query", len(query), (_QUERY_MIN_LEN, None))
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
@@ -585,8 +625,8 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "search_content", params)
         return self._routed_read_to_mcp_response(routed, "search_content", params)
 
-    def handle_read_multi(self, paths: list[str], lines: int = 80,
-                          full: bool = False) -> dict:
+    def handle_read_multi(self, paths: list[str], lines: int = _DEF_MULTI_LINES,
+                          full: bool = _DEF_MULTI_FULL) -> dict:
         """Handle access_read_multi: aggregator over paths.
 
         Preview mode routes each as read_preview; full=True applies a fail-fast
@@ -644,15 +684,16 @@ class MCPAdapter:
             "total_success": sum(1 for r in results if r["status"] == "success"),
         }
 
-    def handle_find(self, path: str = ".", pattern: str = "*",
-                    type: str = "any", max_results: int = 20) -> dict:
+    def handle_find(self, path: str = _DEF_FIND_PATH, pattern: str = _DEF_FIND_PATTERN,
+                    type: str = _DEF_FIND_TYPE,
+                    max_results: int = _DEF_FIND_MAX_RESULTS) -> dict:
         mr_low, mr_high = BOUNDS.MAX_RESULTS
         if max_results < mr_low or max_results > mr_high:
             return _bound_error("max_results", max_results, BOUNDS.MAX_RESULTS)
-        if type not in ("any", "file", "directory"):
+        if type not in _FIND_TYPE_VALUES:
             return {
                 "status": "error",
-                "message": "type must be one of: any, file, directory",
+                "message": f"type must be one of: {', '.join(_FIND_TYPE_VALUES)}",
             }
         params = FindParams(
             path=path, pattern=pattern, type=type, max_results=max_results,
@@ -660,7 +701,8 @@ class MCPAdapter:
         routed = self.router.route_read(self.client_id, "find", params)
         return self._routed_read_to_mcp_response(routed, "find", params)
 
-    def handle_tree(self, path: str = ".", max_depth: int = 3,
+    def handle_tree(self, path: str = _DEF_TREE_PATH,
+                     max_depth: int = _DEF_TREE_MAX_DEPTH,
                      exclude_patterns: list[str] = None) -> dict:
         md_low, md_high = BOUNDS.MAX_DEPTH
         if max_depth < md_low or max_depth > md_high:

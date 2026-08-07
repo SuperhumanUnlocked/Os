@@ -277,7 +277,10 @@ class TestWorkerProjectionByteIdentical:
     # sha256 of json.dumps(format_openai_tools(), sort_keys=True).
     # Rebased at BL-122 AP-4: the projection now also copies default, enum,
     # minimum/maximum and minItems/maxItems from the catalog.
-    _BASELINE_SHA256 = "a59156399b3406e5f0fb227a551d09c0ce25fa34028a94dffe2637408305eb08"
+    # Rebased again at AP-5 by exactly one declared change: the catalog now
+    # declares QUERY_LEN on access_search_content.query, so the worker wire
+    # carries "minLength": 1 (no maxLength -- the constraint is open-ended).
+    _BASELINE_SHA256 = "7afe64451b49338f8f8aa9fc36c09f91bbbd6df96a3420c763fa51e7c735a997"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

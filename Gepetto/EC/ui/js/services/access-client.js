@@ -143,6 +143,15 @@ class AccessClient extends GepettoApiClient {
 
   /**
    * Read file preview (first N lines)
+   *
+   * INTENTIONAL UI-LOCAL DEVIATION (BL-122 AP-5, T4). The canonical
+   * access_read_preview.lines default is 80 (contracts/tool_catalog.py); this
+   * client asks for 50 because the value sizes the preview MODAL viewport,
+   * not the protocol. It is a presentation choice, deliberately not the
+   * contract default, and it stays inside the canonical LINES bounds (1-500)
+   * so it is always a legal request. Do NOT "fix" this to 80 to match the
+   * contract -- change it only if the modal's sizing changes.
+   *
    * @param {string} path - File path (workspace-relative)
    * @param {number} lines - Number of lines to read (default 50, UI preference)
    * @returns {Promise<object>} { status: "success", path, content, lines_returned }

@@ -53,6 +53,7 @@ import difflib
 import hashlib
 import os
 
+from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.path_resolver import ResolvedPath
 
@@ -489,9 +490,9 @@ class FileOperations:
         self,
         resolved: ResolvedPath,
         query: str,
-        file_pattern: str = "*",
-        max_results: int = 20,
-        context_lines: int = 2,
+        file_pattern: str = _DEF("access_search_content", "file_pattern"),
+        max_results: int = _DEF("access_search_content", "max_results"),
+        context_lines: int = _DEF("access_search_content", "context_lines"),
         max_file_size_bytes: int = 1_048_576,
     ) -> dict:
         """Recursive case-insensitive text search (grep-like) under the resolved
@@ -705,9 +706,9 @@ class FileOperations:
     def find(
         self,
         resolved: ResolvedPath,
-        pattern: str = "*",
-        type_filter: str = "any",
-        max_results: int = 20,
+        pattern: str = _DEF("access_find", "pattern"),
+        type_filter: str = _DEF("access_find", "type"),
+        max_results: int = _DEF("access_find", "max_results"),
     ) -> dict:
         """Name/glob file search under ``resolved`` -- iterative, jailed, bounded.
 

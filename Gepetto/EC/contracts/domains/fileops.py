@@ -88,10 +88,18 @@ from dataclasses import dataclass
 # imported -- this module stays a leaf).
 TOOLSET = "file_access"
 
-# What the min/max apply TO.
+# What the min/max apply TO. Each maps to a different facet, because the
+# dialect spells each differently (minimum / minLength / minItems).
 VALUE_RANGE = "value_range"              # bounds the parameter's own value
+STRING_LENGTH = "string_length"          # bounds a string's character count
 COLLECTION_LENGTH = "collection_length"  # bounds how many elements it carries
-SUBJECTS: frozenset[str] = frozenset({VALUE_RANGE, COLLECTION_LENGTH})
+SUBJECTS: frozenset[str] = frozenset({VALUE_RANGE, STRING_LENGTH, COLLECTION_LENGTH})
+
+# An open-ended bound: declared on one side only. NOT the same as "no
+# constraint" -- QUERY_LEN has a real, enforced lower bound and genuinely no
+# upper one, and inventing a ceiling to fill the slot would be authoring a
+# limit no runtime enforces.
+UNBOUNDED: None = None
 
 # No facet in the current meta-model expresses this constraint. Explicit, so
 # the gap is queryable (see unmapped_constraints()) rather than silent.
@@ -105,18 +113,21 @@ class InputConstraint:
     `name` is the constraint's contract name -- the same token
     capability_manifest._BOUNDS_KEYS references and bounds.py re-exports.
     `facet` is the facet_model facet name expressing it, or UNMAPPED_FACET.
+
+    Either bound may be UNBOUNDED (None) for an open-ended constraint; a
+    consumer must then emit/enforce only the side that is declared.
     """
 
     name: str
     parameter: str
     facet: str
     subject: str
-    minimum: int
-    maximum: int
+    minimum: int | None
+    maximum: int | None
     summary: str
 
     @property
-    def as_range(self) -> tuple[int, int]:
+    def as_range(self) -> tuple[int | None, int | None]:
         """The (low, high) pair, the shape every current consumer reads."""
         return (self.minimum, self.maximum)
 
@@ -164,6 +175,19 @@ CONSTRAINTS: tuple[InputConstraint, ...] = (
         summary="How many paths one access_read_multi batch may request.",
     ),
     InputConstraint(
+        # PM ruling 2026-08-07 on the AP-3 finding: the min-1 rule HTTP was
+        # enforcing locally is contract truth, so it is declared here and both
+        # transports now enforce it. Open-ended above: no runtime caps query
+        # length, and declaring a ceiling would invent an unenforced limit.
+        name="QUERY_LEN",
+        parameter="query",
+        facet="string_length_bounds",
+        subject=STRING_LENGTH,
+        minimum=1,
+        maximum=UNBOUNDED,
+        summary="Length of the access_search_content query string.",
+    ),
+    InputConstraint(
         name="LINES",
         parameter="lines",
         facet="numeric_bounds",
@@ -189,7 +213,9 @@ def _build_index() -> dict[str, InputConstraint]:
             raise ValueError(
                 f"fileops domain: {c.name!r} subject {c.subject!r} not in {sorted(SUBJECTS)}"
             )
-        if c.minimum > c.maximum:
+        if c.minimum is None and c.maximum is None:
+            raise ValueError(f"fileops domain: {c.name!r} declares neither bound")
+        if c.minimum is not None and c.maximum is not None and c.minimum > c.maximum:
             raise ValueError(
                 f"fileops domain: {c.name!r} has an inverted range "
                 f"({c.minimum} > {c.maximum})"

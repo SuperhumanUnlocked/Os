@@ -78,8 +78,24 @@ def test_bounds_reexports_resolve_identical_values() -> None:
         assert getattr(bounds, name) is getattr(fileops, name)
 
 
-def test_domain_declares_exactly_the_five_input_constraints() -> None:
-    assert set(fileops.CONSTRAINT_NAMES) == set(PRE_RELOCATION_VALUES)
+def test_domain_declares_the_relocated_constraints_plus_query_len() -> None:
+    """The five relocated in AP-2, plus QUERY_LEN added in AP-5 (PM ruling)."""
+    assert set(fileops.CONSTRAINT_NAMES) == set(PRE_RELOCATION_VALUES) | {"QUERY_LEN"}
+
+
+def test_query_len_is_declared_open_ended() -> None:
+    """Min 1, no ceiling -- a fabricated maximum would be an unenforced limit."""
+    q = fileops.constraint("QUERY_LEN")
+    assert q.minimum == 1
+    assert q.maximum is fileops.UNBOUNDED
+    assert q.facet == "string_length_bounds"
+    assert q.subject == fileops.STRING_LENGTH
+
+
+def test_only_query_len_is_open_ended() -> None:
+    for c in fileops.CONSTRAINTS:
+        if c.name != "QUERY_LEN":
+            assert c.minimum is not None and c.maximum is not None, c.name
 
 
 # Facet association (the facet_model agreement, bound in tests by design)
@@ -168,6 +184,12 @@ CATALOG_CONSTRAINT_SITES = [
     ),
 ]
 
+# Open-ended constraints declare one side only, so they cannot use the
+# two-keyword table above.
+CATALOG_ONE_SIDED_SITES = [
+    ("access_search_content", "parameters", "query", "QUERY_LEN", "minLength", "maxLength"),
+]
+
 
 @pytest.mark.parametrize(
     "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_CONSTRAINT_SITES
@@ -186,9 +208,21 @@ def test_catalog_enum_resolves_same_object_as_the_declaration() -> None:
     assert schema["enum"] is fileops.FIND_TYPE.values
 
 
+@pytest.mark.parametrize(
+    "tool,bucket,param,constraint,low_kw,high_kw", CATALOG_ONE_SIDED_SITES
+)
+def test_open_ended_constraint_emits_only_the_declared_side(
+    tool, bucket, param, constraint, low_kw, high_kw
+) -> None:
+    schema = tool_catalog._CATALOG[tool][bucket][param]
+    declared = fileops.constraint(constraint)
+    assert schema[low_kw] is declared.minimum
+    assert high_kw not in schema, f"{tool}.{param}: fabricated an undeclared bound"
+
+
 def test_every_declared_constraint_is_referenced_by_the_catalog() -> None:
     """No constraint is declared and then left unused by the catalog."""
-    referenced = {site[3] for site in CATALOG_CONSTRAINT_SITES}
+    referenced = {site[3] for site in CATALOG_CONSTRAINT_SITES + CATALOG_ONE_SIDED_SITES}
     assert referenced == set(fileops.CONSTRAINT_NAMES)
 
 
@@ -197,7 +231,10 @@ def test_catalog_carries_no_retyped_constraint_literal() -> None:
     catalog's own source (prose in descriptions is excluded: that is D9)."""
     tree = ast.parse((CONTRACTS_DIR / "tool_catalog.py").read_text(encoding="utf-8"))
     bound_values = {
-        v for c in fileops.CONSTRAINTS for v in (c.minimum, c.maximum) if v > 256
+        v
+        for c in fileops.CONSTRAINTS
+        for v in (c.minimum, c.maximum)
+        if v is not None and v > 256
     }
     assert bound_values, "expected at least one non-interned bound to check"
     literals = {
@@ -217,11 +254,18 @@ def test_toolset_agrees_with_the_manifest_namespace() -> None:
 
 def test_manifest_bounds_keys_split_into_domain_and_safety_caps() -> None:
     """Every _BOUNDS_KEYS token is either a domain input constraint or a
-    known file_service OUTPUT/safety cap -- nothing unaccounted for."""
+    known file_service OUTPUT/safety cap -- nothing unaccounted for.
+
+    _BOUNDS_KEYS names bounds.py attributes (asserted in test_adapter_parity),
+    so it covers exactly the constraints bounds.py re-exports. QUERY_LEN is
+    declared but NOT re-exported there -- it is enforced directly from the
+    contract by both adapters -- so it is legitimately absent.
+    """
     referenced = {k for keys in capability_manifest._BOUNDS_KEYS.values() for k in keys}
     safety_caps = {"BATCH_BYTE_CEILING", "MAX_SCANNED_ENTRIES"}
-    assert referenced - safety_caps == set(fileops.CONSTRAINT_NAMES)
+    assert referenced - safety_caps <= set(fileops.CONSTRAINT_NAMES)
     assert not safety_caps & set(fileops.CONSTRAINT_NAMES)
+    assert set(fileops.CONSTRAINT_NAMES) - (referenced - safety_caps) == {"QUERY_LEN"}
 
 
 # Self-validation
@@ -234,7 +278,9 @@ def test_constraint_lookup_is_fail_closed() -> None:
 
 def test_every_constraint_is_well_formed() -> None:
     for c in fileops.CONSTRAINTS:
-        assert c.minimum <= c.maximum
+        assert not (c.minimum is None and c.maximum is None), c.name
+        if c.minimum is not None and c.maximum is not None:
+            assert c.minimum <= c.maximum, c.name
         assert c.subject in fileops.SUBJECTS
         assert c.parameter.strip()
         assert c.summary.strip()

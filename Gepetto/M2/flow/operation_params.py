@@ -34,7 +34,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Optional
 
+from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 from Gepetto.EC.file_service.file_ops import EditOperation
+
+# Parameter defaults are sourced from the canonical catalog declaration
+# (BL-122 AP-5, C=P=R) rather than re-typed here, so a default has exactly one
+# authoritative site across catalog, both adapters and this routing layer.
+# Every value below is an immutable scalar, so sharing the declared object is
+# safe for frozen dataclass defaults.
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,13 +80,13 @@ class StatParams(ReadParams):
 @dataclass(frozen=True, slots=True)
 class ReadPreviewParams(ReadParams):
     path: str
-    lines: int = 80
+    lines: int = _DEF("access_read_preview", "lines")
 
 
 @dataclass(frozen=True, slots=True)
 class ReadTailParams(ReadParams):
     path: str
-    lines: int = 80
+    lines: int = _DEF("access_read_tail", "lines")
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,15 +100,15 @@ class ReadRangeParams(ReadParams):
 class SearchContentParams(ReadParams):
     path: str
     query: str
-    file_pattern: str = "*"
-    max_results: int = 20
-    context_lines: int = 2
+    file_pattern: str = _DEF("access_search_content", "file_pattern")
+    max_results: int = _DEF("access_search_content", "max_results")
+    context_lines: int = _DEF("access_search_content", "context_lines")
 
 
 @dataclass(frozen=True, slots=True)
 class ReadMultiParams(ReadParams):
     paths: tuple[str, ...]
-    lines: int = 80
+    lines: int = _DEF("access_read_multi", "lines")
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,16 +116,21 @@ class FindParams(ReadParams):
     """Name/glob file search. ``path`` is the search root
     (relative). Name/glob only -- no content match. Iterative, jailed, bounded;
     the scan/depth ceilings live in file_ops (bounds.py), not here."""
-    path: str = "."
-    pattern: str = "*"
-    type: str = "any"
-    max_results: int = 20
+    path: str = _DEF("access_find", "path")
+    pattern: str = _DEF("access_find", "pattern")
+    type: str = _DEF("access_find", "type")
+    max_results: int = _DEF("access_find", "max_results")
 
 
 @dataclass(frozen=True, slots=True)
 class TreeParams(ReadParams):
     path: str
-    max_depth: int = 5
+    # Was a local literal 5 while catalog/MCP/HTTP all declared 3 -- a sixth
+    # divergent site, found by this AP's sweep and not in the AP-2/AP-3
+    # residual tables. Unreachable in production (both adapters always pass
+    # max_depth explicitly), so collapsing it to the canonical value changes
+    # no live behaviour.
+    max_depth: int = _DEF("access_tree", "max_depth")
     # None => use file_ops default exclude list (__pycache__, .git, ...).
     # Empty tuple => explicit "no excludes". Distinct semantics; the
     # adapter is responsible for choosing between them based on whether
