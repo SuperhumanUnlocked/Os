@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs a command inside a development lane, fail-closed on provenance.
+    Runs a command inside a development lane, fail-closed on execution context.
 
 .DESCRIPTION
     Sets the working directory and PYTHONPATH to -LaneRoot, proves the lane
@@ -18,11 +18,61 @@
     to be reproducible from any shell, and the shell it used has to be a stated
     fact in the output.
 
+    EXECUTION CONTEXT (master.md section 3). Every run declares a gate, and for a
+    test gate a lane. From those labels AND the caller's privilege level the
+    wrapper derives the basetemp itself and OWNS it: it removes it before the run
+    and hands it to the child as PYTEST_ADDOPTS. The basetemp map below is
+    executable policy carried in this file - it is never parsed out of master.md,
+    and there is no parameter, no environment variable and no test hook that can
+    redirect it.
+
+        -Gate T0     -> D:\Temp\pytest-scoped-lane-<Lane>
+        -Gate T1     -> D:\Temp\pytest-exec-lane-<Lane>
+        -Gate T2     -> D:\Temp\pytest-exec-lane-<Lane>
+        -Gate NoTest -> no basetemp, PYTEST_ADDOPTS left untouched
+
+    An ELEVATED caller gets the same name with "-elevated" appended, and the
+    printed basetemp line always states which one was chosen.
+
+    PRIVILEGE SEPARATION, not prohibition. What master.md section 3 requires is
+    that privilege levels and lanes never SHARE a basetemp: an elevated run
+    otherwise leaves a directory the executor can neither read nor delete, which
+    blocks its next gate (F31). Separated names enforce that by construction, so
+    an elevated caller needs no refusal - it gets its own directory and runs. The
+    difference matters for the gates themselves: a refusal would have to be
+    skipped over by every test that exercises it, and the canonical elevated T3
+    runs at every integration. Separation costs that gate no coverage. -Gate
+    NoTest owns no basetemp and is therefore privilege-independent.
+
+    A CLI --basetemp beats PYTEST_ADDOPTS, and a merged PYTEST_ADDOPTS is just a
+    slower bypass, so for a test gate both are refused outright rather than
+    reconciled: --basetemp anywhere in -Command, and any non-empty inherited
+    PYTEST_ADDOPTS. -Command is never parsed, rewritten or appended to. The
+    variable belongs to one run: it is cleared again once the child exits, so
+    running the wrapper twice from the same shell does not trip its own guard.
+
+    -Gate NoTest is a CALLER DECLARATION, not a proof. -Command is a free
+    PowerShell string; deciding whether such a string will end up invoking pytest
+    is NOT decidable here and is NOT guaranteed. The NoTest check rejects obvious
+    pytest tokens as misuse protection only. Declaring NoTest for a run that does
+    invoke pytest gets a run with no owned basetemp - the caller owns that
+    mistake.
+
 .PARAMETER LaneRoot
     Assigned lane root (worktree). Required.
 
 .PARAMETER Command
     Command line to execute after provenance passes. Required.
+
+.PARAMETER Gate
+    Execution gate: T0, T1, T2 or NoTest. Required - there is no default, because
+    a defaulted gate is a silently chosen basetemp.
+
+.PARAMETER Lane
+    Lane number, 1 or 2. Required for T0/T1/T2, ignored for NoTest. Lane 3+ is
+    deferred and rejected. -Lane is a LABEL used to build the basetemp; the
+    checked property of the lane stays -NonPrimary, and the two must agree:
+    -Lane 1 with -NonPrimary and -Lane 2 without -NonPrimary are both refused.
 
 .PARAMETER CanonicalPython
     Interpreter used for the provenance check and inherited by -Command.
@@ -36,16 +86,23 @@
     the resolved `pwsh`. Anything reporting a major version below 7 is refused.
 
 .EXAMPLE
-    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Command "python -m pytest Gepetto\M2 -q"
+    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T1 -Lane 1 `
+        -Command "python -m pytest Gepetto\M2 -q -n auto"
 
 .EXAMPLE
-    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto-Worktrees\lane-2 -NonPrimary `
-        -CanonicalPython D:\Gepetto_Os\.venv\Scripts\python.exe -Command "python -V"
+    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os_Worktrees\lane-2 -NonPrimary `
+        -Gate T1 -Lane 2 -CanonicalPython D:\Gepetto_Os\.venv\Scripts\python.exe `
+        -Command "python -m pytest Gepetto\M2 -q -n auto"
+
+.EXAMPLE
+    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate NoTest -Command "python -V"
 #>
 
 param(
     [Parameter(Mandatory = $true)][string]$LaneRoot,
     [Parameter(Mandatory = $true)][string]$Command,
+    [string]$Gate,
+    [string]$Lane,
     [string]$CanonicalPython,
     [switch]$NonPrimary,
     [string]$PowerShellPath
@@ -54,6 +111,95 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+$ValidGates = @('T0', 'T1', 'T2', 'NoTest')
+$TestGates = @('T0', 'T1', 'T2')
+$ValidLanes = @('1', '2')
+$BasetempRoot = 'D:\Temp'
+
+function Block {
+    param([Parameter(Mandatory = $true)][string[]]$Reason)
+    Write-Host "[BLOCKED] $($Reason[0])" -ForegroundColor Red
+    for ($i = 1; $i -lt $Reason.Count; $i++) {
+        Write-Host "          $($Reason[$i])" -ForegroundColor Yellow
+    }
+    Write-Host "          Command NOT executed." -ForegroundColor Red
+    exit 2
+}
+
+$GateGiven = ''
+if ($Gate) { $GateGiven = $Gate.Trim() }
+$LaneGiven = ''
+if ($Lane) { $LaneGiven = $Lane.Trim() }
+
+# === 1. privilege ===
+# Read before anything can name a directory: the privilege level is an INPUT to
+# the basetemp, not a veto over it. Determining it is fail-closed - if the
+# identity cannot be read at all, $ErrorActionPreference terminates the script
+# here rather than letting the run pick a directory it cannot justify.
+$IsElevated = (New-Object Security.Principal.WindowsPrincipal(
+    [Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole(
+    [Security.Principal.WindowsBuiltInRole]::Administrator)
+$PrivilegeLabel = if ($IsElevated) { 'elevated' } else { 'standard' }
+
+# === 2. gate and lane ===
+$GateName = ''
+foreach ($candidate in $ValidGates) { if ($candidate -eq $GateGiven) { $GateName = $candidate } }
+
+if (-not $GateGiven) {
+    Block @("-Gate is mandatory: T0 | T1 | T2 | NoTest.",
+            "A run without a declared gate has no basetemp and no privilege",
+            "level - both are execution context, not defaults.")
+}
+if (-not $GateName) {
+    Block @("Unknown -Gate '$GateGiven'. Allowed: T0 | T1 | T2 | NoTest.")
+}
+
+if ($LaneGiven -and ($ValidLanes -notcontains $LaneGiven)) {
+    Block @("Unknown -Lane '$LaneGiven'. Allowed: 1 | 2.",
+            "Lane 3+ is deferred; it owns no basetemp in master.md section 3.")
+}
+if (($TestGates -contains $GateName) -and (-not $LaneGiven)) {
+    Block @("-Lane is mandatory for -Gate $GateName. Allowed: 1 | 2.",
+            "The basetemp is per lane; there is no lane-agnostic test run.")
+}
+# -Lane is the label, -NonPrimary is the checked property. Disagreement is a
+# mislabelled run, and a mislabelled run writes into the wrong lane's basetemp.
+if (($LaneGiven -eq '1') -and $NonPrimary) {
+    Block @("-Lane 1 with -NonPrimary: lane 1 IS the primary lane.")
+}
+if (($LaneGiven -eq '2') -and (-not $NonPrimary)) {
+    Block @("-Lane 2 without -NonPrimary: lane 2 owns no .venv (D23) and must",
+            "be proven non-primary by the provenance preflight.")
+}
+
+# === 3. basetemp collisions ===
+$InheritedAddopts = ''
+if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
+    $InheritedAddopts = ([string]$env:PYTEST_ADDOPTS).Trim()
+}
+
+if ($TestGates -contains $GateName) {
+    if ($Command -match '--basetemp') {
+        Block @("--basetemp in -Command. The wrapper owns the basetemp for $GateName.",
+                "A CLI --basetemp beats PYTEST_ADDOPTS, so this is not merged and",
+                "not rewritten - remove it from -Command.")
+    }
+    if ($InheritedAddopts) {
+        Block @("Inherited PYTEST_ADDOPTS is not empty: '$InheritedAddopts'.",
+                "Any inherited value is a bypass of the owned basetemp; there is",
+                "no merge. Clear PYTEST_ADDOPTS and re-run.")
+    }
+} else {
+    # Misuse protection only - see the NoTest paragraph in .DESCRIPTION.
+    if (($Command -match '(?i)(?:^|\s)(?:[^\s]*[\\/])?pytest(?:\.exe)?(?=\s|$)') -or
+        ($Command -match '--basetemp')) {
+        Block @("-Gate NoTest but -Command looks like a pytest invocation.",
+                "NoTest owns no basetemp, so such a run would inherit whatever",
+                "the environment offers. Declare T0, T1 or T2 instead.")
+    }
+}
+
+# === 4. lane binding ===
 if (-not (Test-Path -LiteralPath $LaneRoot -PathType Container)) {
     Write-Host "[FATAL] Lane root not found: $LaneRoot" -ForegroundColor Red
     exit 2
@@ -74,6 +220,51 @@ $CanonicalPython = (Resolve-Path -LiteralPath $CanonicalPython).Path
 Set-Location -LiteralPath $LaneRoot
 $env:PYTHONPATH = $LaneRoot
 
+# === 5. own the basetemp ===
+$Basetemp = ''
+if ($TestGates -contains $GateName) {
+    $leaf = if ($GateName -eq 'T0') { "pytest-scoped-lane-$LaneGiven" } else { "pytest-exec-lane-$LaneGiven" }
+    # The privilege level is part of the NAME, which is what keeps an elevated
+    # run from ever leaving a directory in the executor's path (F31). Nothing
+    # downstream has to check privilege again.
+    if ($IsElevated) { $leaf = $leaf + '-elevated' }
+    $Basetemp = Join-Path $BasetempRoot $leaf
+
+    Write-Host "[*] Gate: $GateName lane $LaneGiven ($PrivilegeLabel)" -ForegroundColor Cyan
+    Write-Host "[*] Basetemp: $Basetemp" -ForegroundColor Cyan
+
+    # What has to hold afterwards is that the directory is gone; whether the
+    # cmdlet also raised is secondary. Judging the postcondition instead of the
+    # error keeps a concurrent remover from being reported as a failure, while
+    # still stopping dead on the case that matters - a directory this privilege
+    # level cannot delete.
+    if (Test-Path -LiteralPath $Basetemp) {
+        $removalError = ''
+        try {
+            Remove-Item -LiteralPath $Basetemp -Recurse -Force -ErrorAction Stop
+        } catch {
+            $removalError = $_.Exception.Message
+        }
+        if (Test-Path -LiteralPath $Basetemp) {
+            Write-Host "[FATAL] Basetemp removal failed: $Basetemp" -ForegroundColor Red
+            if ($removalError) { Write-Host "        $removalError" -ForegroundColor Yellow }
+            Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Yellow
+            Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Yellow
+            Write-Host "        Command NOT executed." -ForegroundColor Red
+            exit 2
+        }
+    }
+
+    # pytest reads PYTEST_ADDOPTS through shlex.split in POSIX mode, where a
+    # backslash escapes the next character - an unquoted D:\Temp\... arrives as
+    # D:Temp... The quotes are load-bearing, not decoration.
+    $env:PYTEST_ADDOPTS = '--basetemp="' + $Basetemp + '"'
+    Write-Host "[*] PYTEST_ADDOPTS: $env:PYTEST_ADDOPTS" -ForegroundColor Cyan
+} else {
+    Write-Host "[*] Gate: NoTest ($PrivilegeLabel; no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan
+}
+
+# === 6. provenance ===
 $provenanceArgs = @('-m', 'Gepetto.EC.devtools.provenance', '--lane-root', $LaneRoot)
 if ($NonPrimary) { $provenanceArgs += '--non-primary' }
 
@@ -140,4 +331,12 @@ if ($PwshMajor -lt 7) {
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
 Write-Host "[*] Running: $Command" -ForegroundColor Cyan
 & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
-exit $LASTEXITCODE
+$ChildExit = $LASTEXITCODE
+
+# The child needed the value; the caller must not keep it. Invoked in-process
+# (`.\lane-exec.ps1 ...` rather than `pwsh -File`), the assignment above outlives
+# the run, and the next run from that same shell would then see an inherited
+# PYTEST_ADDOPTS and refuse itself. The variable belongs to one run only.
+if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
+
+exit $ChildExit
