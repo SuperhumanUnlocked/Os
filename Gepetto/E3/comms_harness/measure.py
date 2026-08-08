@@ -73,9 +73,9 @@ MEASUREMENT_SCHEMA_VERSION = 1
 # unification). Rebase this table ONLY with a WO that changes model-facing
 # text, and record the reason.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
-    (CHANNEL_MCP, "repo_projection"): 6627,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8376,
-    (CHANNEL_WORKER, "tools_block"): 6658,
+    (CHANNEL_MCP, "repo_projection"): 6641,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8390,
+    (CHANNEL_WORKER, "tools_block"): 6626,
 }
 
 # Concept section 2.5, live-verified 2026-08-08. Frozen: the BL byte ceiling.

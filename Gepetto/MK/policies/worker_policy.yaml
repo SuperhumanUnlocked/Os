@@ -32,6 +32,7 @@ worker_policy:
   # >15 turns = probably wrong task or model
   safety_limits:
     max_turns: 15
+    # provisional until BL-052 per-profile calibration; a profile-supplied bundle value wins once it exists.
     max_single_tool_result_chars: 12000
 
   # Governed loop policy (BL-075 §3.4): one governed surface, three sections. S5 reads via governance bundle.

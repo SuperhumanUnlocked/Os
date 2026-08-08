@@ -299,7 +299,12 @@ class TestWorkerProjectionByteIdentical:
     # texts rewritten so the MCP docstring is a verbatim sentence subset of the
     # worker text, and root-assuming phrasing removed (path form is taught once
     # in the system prompt, not repeated per tool). Prose only, again.
-    _BASELINE_SHA256 = "6193449b05d1c25de4705ba0d83f7e3f906006f941ad9c46367b80ef423b515e"
+    # Rebased at BL-123 AP-4 addendum v4.1: cross-tool selection clause removed
+    # from access_read, access_write reduced to mechanics (the rule is a prompt
+    # invariant), access_stat gained the exists:false trap, and two path params
+    # dropped the origin word 'workspace' (origin is the prompt's, form is the
+    # schema's). Prose only.
+    _BASELINE_SHA256 = "b9254f01ace882bbd02a19fc018e131ea48fa7a428416be0f5277ef37a1a0477"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

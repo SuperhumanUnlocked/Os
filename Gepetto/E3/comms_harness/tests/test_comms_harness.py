@@ -54,9 +54,9 @@ WORKER_LOOP_PATH = (
 
 # What this tree serves today, rebased at BL-123 AP-4a (prompt correction +
 # D10 unification). Exact-match: an undeclared payload move still fails the gate.
-ANCHOR_MCP_REPO_PROJECTION = 6627
-ANCHOR_MCP_FULL_WIRE = 8376
-ANCHOR_WORKER_TOOLS_BLOCK = 6658
+ANCHOR_MCP_REPO_PROJECTION = 6641
+ANCHOR_MCP_FULL_WIRE = 8390
+ANCHOR_WORKER_TOOLS_BLOCK = 6626
 
 # Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
 # move, so an AP-5 measurement stays comparable to the AP-2 baseline.

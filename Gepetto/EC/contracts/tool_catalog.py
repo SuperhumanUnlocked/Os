@@ -115,7 +115,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "List directory contents for a relative path. Returns names, types and sizes.",
         "parameters": {
-            "path": {"type": "string", "description": "Relative workspace path"},
+            "path": {"type": "string", "description": "Relative path to the directory"},
         },
         "required": ["path"],
         "mcp_docstring": "List directory contents for a relative path.",
@@ -126,7 +126,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read the complete contents of a file. Output is truncated at the client byte budget (32 MiB default). Use this to obtain content; access_stat returns metadata only.",
+        "worker_description": "Read the complete contents of a file. Output is truncated at the client byte budget (32 MiB default).",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
         },
@@ -184,7 +184,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "governance_fields": ["client_id"],
         "worker_description": "Recursive directory tree under a relative path. Use it when the structure is genuinely unknown, not as a first step before every read.",
         "parameters": {
-            "path": {"type": "string", "description": "Relative workspace path", "default": "."},
+            "path": {"type": "string", "description": "Relative path to the directory", "default": "."},
             "max_depth": {"type": "integer", "description": "Maximum recursion depth", "default": 3, **_numeric_bounds("MAX_DEPTH")},
         },
         "required": [],
@@ -260,7 +260,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_stat",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Metadata for a path without reading it: existence, type, size and last-modified time. It never returns file content; use a read tool for that.",
+        "worker_description": "Metadata for a path without reading it: existence, type, size and last-modified time. It never returns file content; use a read tool for that. A missing path still returns success with exists:false, so read that field, not the status.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to stat"},
         },
@@ -273,7 +273,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_write",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Create or overwrite a file with the full content given. The whole file is replaced, so send content you have actually read, never content rebuilt from memory.",
+        "worker_description": "Create or overwrite a file with the full content given. The whole file is replaced.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path for the file to write"},
             "content": {"type": "string", "description": "Full file content to write"},
