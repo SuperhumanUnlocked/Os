@@ -1,6 +1,6 @@
 # ---
 # Header_Standard: "V1.4"
-# Title: "E3 Evidence Evaluation Engine"
+# Title: "E3 Operative Improvement"
 # DocType: "Code"
 # CodeType: "Library"
 # System: "Gepetto"
@@ -11,11 +11,11 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "E3 package root for development evidence and quality evaluation contracts."
-# DocID: "bl118-e3-package-v1"
+# Summary: "Package root for E3 operative improvement capabilities."
+# DocID: "gepetto-e3-package-v1"
 # Visibility: "Visible"
 # Calls: []
 # DependsOn: []
 # ---
 
-"""E³ evidence evaluation engine."""
+"""E3 operative improvement domain."""

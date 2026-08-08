@@ -11,14 +11,14 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Validated deterministic planner catalog containing the frozen S1 and M2 evidence mappings plus the retained E3 execution-process seed."
+# Summary: "Validated deterministic Stage-2 catalog composing frozen S1, M2, E3 Development-Infrastructure, and Cross-Domain evidence mappings."
 # DocID: "bl118-quality-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
 # DependsOn: []
 # ---
 
-"""Frozen S1 and M2 evidence catalogs plus the retained E3 process seed."""
+"""Complete Stage-2 S1, M2, E3 DevInfra, and Cross-Domain evidence catalog."""
 
 from __future__ import annotations
 
@@ -40,6 +40,11 @@ from .catalog_devinfra import (
     DEV_INFRA_FAMILY_IDS,
     ELEVATED_PYTEST_PROVIDER,
     devinfra_families,
+)
+from .catalog_shared import (
+    CROSS_DOMAIN_FAMILY_IDS,
+    POWERSHELL_SMOKE_PROVIDER,
+    cross_domain_families,
 )
 from .identity import ContractError, require_schema, require_text, strict_object
 
@@ -894,9 +899,10 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
         ),
     )
     m2_families = _m2_families()
-    s1_blocking = tuple(family.id for family in families if family.owner == "S1")
     dev_families = devinfra_families()
-    all_families = families + m2_families + dev_families
+    shared_families = cross_domain_families()
+    all_families = families + m2_families + dev_families + shared_families
+    s1_blocking = tuple(family.id for family in all_families if family.owner == "S1")
     m2_blocking = tuple(family.id for family in all_families if family.owner == "M2")
     e3_blocking = tuple(family.id for family in all_families if family.owner == "E3")
     return EvidenceCatalog(
@@ -909,6 +915,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 ELEVATED_PYTEST_PROVIDER,
                 replace(required_context, privilege=PrivilegeLevel.ELEVATED),
             ),
+            ProviderContext(POWERSHELL_SMOKE_PROVIDER, required_context),
         ),
         owner_boundaries=(
             OwnerBoundary(

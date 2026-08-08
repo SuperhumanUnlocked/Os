@@ -124,7 +124,7 @@ class TestRelocation:
             (ReasonCode.CATALOG_CHANGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "powershell_smoke", "pytest_elevated"
         }
 
 
@@ -168,12 +168,11 @@ class TestFrozenFamilies:
     def test_s1_boundary_is_incomplete_and_names_every_s1_owned_family(self, catalog):
         boundary = catalog.boundary("S1")
         expected = tuple(sorted(
-            family_id for family_id in S1_FAMILY_IDS
-            if catalog.family(family_id).owner == "S1"
+            family.id for family in catalog.families if family.owner == "S1"
         ))
         assert boundary.complete is False
         assert boundary.blocking_family_ids == expected
-        assert len(boundary.blocking_family_ids) == 10
+        assert len(boundary.blocking_family_ids) == 13
         assert not {
             family_id for family_id in S1_FAMILY_IDS
             if catalog.family(family_id).owner == "M2"
@@ -202,7 +201,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "powershell_smoke", "pytest_elevated"
         }
 
     def test_bounded_s1_change_selects_only_complete_family(self, catalog):
@@ -232,7 +231,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "powershell_smoke", "pytest_elevated"
         }
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
