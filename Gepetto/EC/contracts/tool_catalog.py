@@ -93,11 +93,18 @@ def _enum(name: str) -> dict[str, tuple[str, ...]]:
 #   http_endpoint       S1 endpoint (None for MCP-only meta tools)
 #   http_method         "POST" or None
 #   governance_fields   adapter-injected, never shown to the model
-#   worker_description  verbose worker-schema description (None if not WORKER)
+#   worker_description  THE canonical tool text (None if not WORKER). Since
+#                       BL-123 AP-4a this is the single authored source for the
+#                       tool's semantics; the MCP docstring is a reduction of
+#                       it, never a second authoring (D10).
 #   parameters          worker-schema parameter specs (type + description [+ items])
 #   required            required parameter names
-#   mcp_docstring       MCP-channel description (<=2 sentences / ASCII, except
-#                       mcp_brevity_exempt tools)
+#   mcp_docstring       MCP-channel description. REDUCTION-ONLY projection of
+#                       worker_description: every sentence must appear in it
+#                       verbatim and in order, so the channels can differ in
+#                       length but never in claim (D5/D10). <=2 sentences /
+#                       ASCII, except mcp_brevity_exempt tools. Enforced by
+#                       tests/test_d10_canonical_text.py.
 #   mcp_hint            "read_only" | "write" | "destructive"
 #   mcp_brevity_exempt  True for the poll tool whose docstring documents a protocol
 _CATALOG: dict[str, dict[str, Any]] = {
@@ -106,12 +113,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_list",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "List directory contents. Paths relative to workspace root (e.g., 'Gepetto/EC/'). Returns names, types, sizes.",
+        "worker_description": "List directory contents for a relative path. Returns names, types and sizes.",
         "parameters": {
-            "path": {"type": "string", "description": "Relative workspace path (e.g. 'Gepetto/' or 'Gepetto/EC/')"},
+            "path": {"type": "string", "description": "Relative path to the directory"},
         },
         "required": ["path"],
-        "mcp_docstring": "List directory contents for a relative workspace path.",
+        "mcp_docstring": "List directory contents for a relative path.",
         "mcp_hint": "read_only",
     },
     "access_read": {
@@ -119,12 +126,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read the complete contents of a file. Output is capped at the client's byte budget. Paths relative to workspace root.",
+        "worker_description": "Read the complete contents of a file. Output is truncated at the client byte budget (32 MiB default).",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
         },
         "required": ["path"],
-        "mcp_docstring": "Read the complete contents of a file. Path is relative.",
+        "mcp_docstring": "Read the complete contents of a file. Output is truncated at the client byte budget (32 MiB default).",
         "mcp_hint": "read_only",
     },
     "access_read_preview": {
@@ -132,13 +139,13 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_preview",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read first N lines of a file (default 80 — enough for header + imports). Paths relative to workspace root.",
+        "worker_description": "Read the first N lines of a file (default 80, enough for header and imports). Prefer it over a whole-file read when only the top matters.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
+            "lines": {"type": "integer", "description": "Number of lines to read", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
-        "mcp_docstring": "Read the first N lines of a file for a quick preview. Path is relative.",
+        "mcp_docstring": "Read the first N lines of a file (default 80, enough for header and imports).",
         "mcp_hint": "read_only",
     },
     "access_read_tail": {
@@ -146,13 +153,13 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_tail",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read last N lines of a file (default 80). Useful for log tails or file endings.",
+        "worker_description": "Read the last N lines of a file (default 80). Useful for log tails and file endings.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
-            "lines": {"type": "integer", "description": "Number of lines to read (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
+            "lines": {"type": "integer", "description": "Number of lines to read", "default": 80, **_numeric_bounds("LINES")},
         },
         "required": ["path"],
-        "mcp_docstring": "Read the last N lines of a file. Useful for logs and recent entries.",
+        "mcp_docstring": "Read the last N lines of a file (default 80).",
         "mcp_hint": "read_only",
     },
     "access_read_range": {
@@ -160,14 +167,14 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_range",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read line range from a file (1-based, inclusive). Use after preview to go deeper without re-reading header.",
+        "worker_description": "Read a line range from a file; lines are 1-based and inclusive. Use it to go deeper after a preview instead of re-reading the whole file.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
             "start": {"type": "integer", "description": "First line to read (1-based)"},
             "end": {"type": "integer", "description": "Last line to read (inclusive)"},
         },
         "required": ["path", "start", "end"],
-        "mcp_docstring": "Read a line range from a file. Lines are 1-based and inclusive.",
+        "mcp_docstring": "Read a line range from a file; lines are 1-based and inclusive.",
         "mcp_hint": "read_only",
     },
     "access_tree": {
@@ -175,10 +182,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_tree",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Recursive directory tree. Start here to understand structure before reading files. Default depth: 3. Paths relative to workspace root.",
+        "worker_description": "Recursive directory tree under a relative path. Use it when the structure is genuinely unknown, not as a first step before every read.",
         "parameters": {
-            "path": {"type": "string", "description": "Relative workspace path (default: '.')", "default": "."},
-            "max_depth": {"type": "integer", "description": "Maximum recursion depth (default: 3, max: 10)", "default": 3, **_numeric_bounds("MAX_DEPTH")},
+            "path": {"type": "string", "description": "Relative path to the directory", "default": "."},
+            "max_depth": {"type": "integer", "description": "Maximum recursion depth", "default": 3, **_numeric_bounds("MAX_DEPTH")},
         },
         "required": [],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -191,7 +198,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
                 "default": ["__pycache__", ".git", "node_modules", "venv"],
             },
         },
-        "mcp_docstring": "Recursive directory tree. Set max_depth to limit traversal.",
+        "mcp_docstring": "Recursive directory tree under a relative path.",
         "mcp_hint": "read_only",
     },
     "access_search_content": {
@@ -199,12 +206,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_search_content",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Search text patterns across files (grep-like). Returns matching lines with context. Use file_pattern to scope (e.g., '*.py'). Paths relative to workspace root.",
+        "worker_description": "Search file contents for a text pattern (grep-like); binary files are skipped. Returns matching lines with context; scope it with file_pattern.",
         "parameters": {
-            "query": {"type": "string", "description": "Text to search for (min 1 char)", **_string_length_bounds("QUERY_LEN")},
-            "path": {"type": "string", "description": "Directory to search in (default: '.')", "default": "."},
-            "file_pattern": {"type": "string", "description": "Glob pattern for files (default: '*', e.g. '*.py')", "default": "*"},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
+            "query": {"type": "string", "description": "Text to search for", **_string_length_bounds("QUERY_LEN")},
+            "path": {"type": "string", "description": "Directory to search in", "default": "."},
+            "file_pattern": {"type": "string", "description": "Glob pattern for files, e.g. '*.py'", "default": "*"},
+            "max_results": {"type": "integer", "description": "Maximum matches to return", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": ["query"],
         # MCP-channel-only param: the MCP tool signature exposes
@@ -214,7 +221,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "mcp_extra_params": {
             "context_lines": {"type": "integer", "description": "Lines of context around each match", "default": 2, **_numeric_bounds("CONTEXT_LINES")},
         },
-        "mcp_docstring": "Search for text within files (grep-like). Skips binary files.",
+        "mcp_docstring": "Search file contents for a text pattern (grep-like); binary files are skipped.",
         "mcp_hint": "read_only",
     },
     "access_read_multi": {
@@ -222,14 +229,14 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_read_multi",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Read first N lines of multiple files in one call. Efficient for comparing related files. Max 50 files. Set full=true to read complete files instead of the first N lines (the whole batch is rejected if its total size is too large).",
+        "worker_description": "Read several files in one call, first N lines each or complete files when full=true. Returns partial results on per-file errors; a full batch over 64 MiB is rejected whole.",
         "parameters": {
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths (max 50)", **_array_length_bounds("PATHS_LEN")},
-            "lines": {"type": "integer", "description": "Lines to read per file (default: 80, max: 500)", "default": 80, **_numeric_bounds("LINES")},
-            "full": {"type": "boolean", "description": "Read complete files instead of the first N lines (default: false)", "default": False},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "List of relative file paths", **_array_length_bounds("PATHS_LEN")},
+            "lines": {"type": "integer", "description": "Lines to read per file", "default": 80, **_numeric_bounds("LINES")},
+            "full": {"type": "boolean", "description": "Read complete files instead of the first N lines", "default": False},
         },
         "required": ["paths"],
-        "mcp_docstring": "Read multiple files at once (first N lines, or complete files when full=true). Returns partial results on per-file errors.",
+        "mcp_docstring": "Read several files in one call, first N lines each or complete files when full=true. Returns partial results on per-file errors; a full batch over 64 MiB is rejected whole.",
         "mcp_hint": "read_only",
     },
     "access_find": {
@@ -237,15 +244,15 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_find",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Find files/directories by name using a glob pattern (e.g. '*.py'). Name match only, not content. Searches recursively under a relative root; returns matching paths. Paths relative to workspace root.",
+        "worker_description": "Find files or directories by glob pattern on the name, not the content. Returns matching relative paths. Use it when part of a filename is known.",
         "parameters": {
-            "path": {"type": "string", "description": "Directory to search under, i.e. the search root (default: '.')", "default": "."},
-            "pattern": {"type": "string", "description": "Glob pattern matched against entry names (default: '*', e.g. '*.py')", "default": "*"},
-            "type": {"type": "string", "description": "Filter by entry type: 'any', 'file', or 'directory' (default: 'any')", "default": "any", **_enum("FIND_TYPE")},
-            "max_results": {"type": "integer", "description": "Maximum matches to return (default: 20, max: 100)", "default": 20, **_numeric_bounds("MAX_RESULTS")},
+            "path": {"type": "string", "description": "Directory to search under, i.e. the search root", "default": "."},
+            "pattern": {"type": "string", "description": "Glob pattern matched against entry names, e.g. '*.py'", "default": "*"},
+            "type": {"type": "string", "description": "Filter by entry type", "default": "any", **_enum("FIND_TYPE")},
+            "max_results": {"type": "integer", "description": "Maximum matches to return", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": [],
-        "mcp_docstring": "Find files or directories by glob pattern (name match, not content). Returns matching relative paths.",
+        "mcp_docstring": "Find files or directories by glob pattern on the name, not the content. Returns matching relative paths.",
         "mcp_hint": "read_only",
     },
     "access_stat": {
@@ -253,12 +260,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_stat",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Get metadata for a path without reading it: existence, type (file/directory/other), size in bytes (null for directories), and last-modified time. Paths relative to workspace root.",
+        "worker_description": "Metadata for a path without reading it: existence, type, size and last-modified time. It never returns file content; use a read tool for that. A missing path still returns success with exists:false, so read that field, not the status.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to stat"},
         },
         "required": ["path"],
-        "mcp_docstring": "Return metadata (existence, type, size, mtime) for a path without reading it. Path is relative.",
+        "mcp_docstring": "Metadata for a path without reading it: existence, type, size and last-modified time.",
         "mcp_hint": "read_only",
     },
     "access_write": {
@@ -266,13 +273,13 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_write",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Create or overwrite a file with full content. Paths relative to workspace root.",
+        "worker_description": "Create or overwrite a file with the full content given. The whole file is replaced.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path for the file to write"},
             "content": {"type": "string", "description": "Full file content to write"},
         },
         "required": ["path", "content"],
-        "mcp_docstring": "Overwrite a file completely.",
+        "mcp_docstring": "Create or overwrite a file with the full content given.",
         "mcp_hint": "destructive",
     },
     "access_append": {
@@ -280,13 +287,13 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_append",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Append content to an existing file. Paths relative to workspace root.",
+        "worker_description": "Append content to the end of an existing file.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path of the file to append to"},
             "content": {"type": "string", "description": "Content to append"},
         },
         "required": ["path", "content"],
-        "mcp_docstring": "Append content to an existing file.",
+        "mcp_docstring": "Append content to the end of an existing file.",
         "mcp_hint": "write",
     },
     "access_edit": {
@@ -294,7 +301,7 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_edit",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Apply search-and-replace edits to a file. Each edit specifies old_text to find and new_text to replace it with. If dry_run is true, returns preview/diff without writing. Paths relative to workspace root.",
+        "worker_description": "Apply search-and-replace edits to a file; each edit gives old_text to find and new_text to put in its place. old_text must match exactly once, so include enough surrounding lines to make it unique. Set dry_run=true to preview without writing.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file"},
             "edits": {
@@ -309,10 +316,10 @@ _CATALOG: dict[str, dict[str, Any]] = {
                 },
                 "description": "List of edits, each with old_text and new_text",
             },
-            "dry_run": {"type": "boolean", "description": "If true, returns preview/diff without writing (default: false)", "default": False},
+            "dry_run": {"type": "boolean", "description": "If true, returns preview/diff without writing", "default": False},
         },
         "required": ["path", "edits"],
-        "mcp_docstring": "Apply search-and-replace edits. Set dry_run=True to preview changes without writing.",
+        "mcp_docstring": "Apply search-and-replace edits to a file; each edit gives old_text to find and new_text to put in its place. Set dry_run=true to preview without writing.",
         "mcp_hint": "destructive",
     },
     "access_delete": {
@@ -320,12 +327,12 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_delete",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Delete a file. Directories not supported. Paths relative to workspace root.",
+        "worker_description": "Delete a file. Directories are not supported.",
         "parameters": {
             "path": {"type": "string", "description": "Relative path to the file to delete"},
         },
         "required": ["path"],
-        "mcp_docstring": "Delete a file (directories not supported).",
+        "mcp_docstring": "Delete a file. Directories are not supported.",
         "mcp_hint": "destructive",
     },
     "access_poll": {

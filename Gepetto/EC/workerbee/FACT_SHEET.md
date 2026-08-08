@@ -48,7 +48,6 @@
   },
   "bootstrap": {
     "system_prompt": "You are a Gepetto Worker Bee.",
-    "tool_descriptions": null,
     "pre_task_context": null
   },
   "llm_endpoint": "http://192.168.50.151:8001/v1"

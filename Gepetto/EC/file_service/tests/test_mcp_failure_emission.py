@@ -71,28 +71,34 @@ def test_denied_body_carries_class_code_and_remediation() -> None:
     assert body["remediation"] == canonical_remediation(fc)
 
 
-def test_not_found_body_carries_class_and_code_but_no_remediation() -> None:
-    """file_not_found is D7-noncompliant ("list the directory before reading"),
-    so under the PL option-C ruling MCP carries the machine layer only."""
+def test_not_found_body_now_carries_remediation_too() -> None:
+    """Was the option-C showcase: file_not_found said "list the directory
+    before reading", so MCP carried the machine layer only. BL-123 AP-3 rewrote
+    the string to correct this call's own path argument, the quarantine emptied,
+    and the prose layer switched on here with no render-path edit."""
     fc = FailureClass.FILE_NOT_FOUND.value
-    assert fc in D7_NONCOMPLIANT_CLASSES
+    assert fc not in D7_NONCOMPLIANT_CLASSES
     body = _apply({"status": "error", "failure_class": fc, "reason": "file_not_found: x.py"})
 
     assert body["failure_class"] == fc
     assert body["reason"] == "file_not_found: x.py"
     assert body["issue_code"] == "file.not_found"
-    assert "remediation" not in body
+    assert body["remediation"] == canonical_remediation(fc)
+    # The AP-3/R3b root-discovery cue is the reason this rewrite exists.
+    assert "workspace root" in body["remediation"]
 
 
-# --- PL addendum option C: one quarantined class, one clean class ------------
+# --- post-AP-3: no class is quarantined; every class carries both layers -----
 
 
-def test_quarantined_class_omits_remediation_on_mcp() -> None:
-    fc = FailureClass.WRITE_INTEGRITY_ERROR.value      # "Re-read the file..."
+def test_formerly_quarantined_class_carries_remediation_on_mcp() -> None:
+    # Was quarantined for "Re-read the file..."; AP-3 rewrote it to rebuild the
+    # call against current content, which corrects THIS call.
+    fc = FailureClass.WRITE_INTEGRITY_ERROR.value
     body = _apply({"status": "error", "failure_class": fc})
     assert body["failure_class"] == fc
     assert body["issue_code"] == "file.write_integrity"
-    assert "remediation" not in body
+    assert body["remediation"] == canonical_remediation(fc)
 
 
 def test_clean_class_carries_remediation_on_mcp() -> None:
@@ -103,7 +109,9 @@ def test_clean_class_carries_remediation_on_mcp() -> None:
     assert body["remediation"] == canonical_remediation(fc)
 
 
-def test_mcp_split_is_seven_suppressed_twenty_emitted() -> None:
+def test_mcp_emits_remediation_for_every_class() -> None:
+    # Was 7 suppressed / 20 emitted. AP-3 (D6) rewrote all seven, so MCP now
+    # carries prose for the full taxonomy.
     emitted, suppressed = [], []
     for fc in FailureClass:
         body = _apply({"status": "error", "failure_class": fc.value})
@@ -111,8 +119,8 @@ def test_mcp_split_is_seven_suppressed_twenty_emitted() -> None:
         # Every class keeps the machine layer regardless.
         assert body["failure_class"] == fc.value
         assert body["issue_code"]
-    assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES)
-    assert len(suppressed) == 7 and len(emitted) == 20
+    assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES) == set()
+    assert len(suppressed) == 0 and len(emitted) == 27
 
 
 def test_no_off_call_prose_reaches_the_mcp_wire() -> None:
@@ -213,17 +221,26 @@ def test_flipping_only_the_code_switch_keeps_remediation(monkeypatch) -> None:
     assert body["remediation"] == canonical_remediation(fc)
 
 
-def test_clearing_the_suppression_list_restores_remediation(monkeypatch) -> None:
-    """The coupling that makes rewording cheap: drop a class from the list and
-    its MCP remediation switches on, with no render-path edit."""
-    fc = FailureClass.FILE_NOT_FOUND.value
-    assert "remediation" not in _apply({"status": "error", "failure_class": fc})
+def test_the_suppression_list_still_drives_emission(monkeypatch) -> None:
+    """The coupling that makes rewording cheap, exercised from the live state.
 
-    unsuppressed = dataclasses.replace(
-        failure_emission_policy(MCP_PROJECTION),
-        remediation_suppressed_classes=frozenset(),
+    The list is empty since AP-3, so the old direction (drop a class -> prose
+    appears) has nothing to drop. Driving it the other way proves the same
+    thing and is the direction a future quarantine would actually use: the
+    render path reads the declaration, it does not merely agree with it.
+    """
+    fc = FailureClass.FILE_NOT_FOUND.value
+    assert _apply({"status": "error", "failure_class": fc})["remediation"] == (
+        canonical_remediation(fc)
     )
-    monkeypatch.setitem(tfc._FAILURE_EMISSION_POLICY, MCP_PROJECTION, unsuppressed)
+
+    suppressed = dataclasses.replace(
+        failure_emission_policy(MCP_PROJECTION),
+        remediation_suppressed_classes=frozenset({fc}),
+    )
+    monkeypatch.setitem(tfc._FAILURE_EMISSION_POLICY, MCP_PROJECTION, suppressed)
 
     body = _apply({"status": "error", "failure_class": fc})
-    assert body["remediation"] == canonical_remediation(fc)
+    assert "remediation" not in body
+    # The machine layer is never what suppression withholds.
+    assert body["failure_class"] == fc and body["issue_code"] == "file.not_found"

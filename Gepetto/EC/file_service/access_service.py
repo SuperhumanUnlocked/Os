@@ -675,7 +675,18 @@ class AccessService:
         # Uses the canonicalised resolved_path from Step 0b — no re-resolve.
         # file_not_found -> denied, not 404: a 404 leaks existence (anti-enumeration).
         # write_executor returns `error` for the same miss, but only post-auth (gate passed) -> no leak; asymmetry is intentional, don't unify.
-        if action in ("read_preview", "read_tail", "read_range", "edit_dry_run"):
+        # "read" joined this tuple in BL-123 AP-3 (R3c). It was the only
+        # file-target read action missing from the pre-check, so a directory
+        # target slipped past here and failed deeper in file_ops as a bare
+        # ValueError("Not a file"), which the router funnels to edit_invalid ->
+        # PATH_VALIDATION_ERROR -- the model was told "the path could not be
+        # validated" for a wrong-type path, while read_preview on the same
+        # target correctly said not_a_file (observed 32B-B11). The stale
+        # "edit_dry_run only" comment on that ValueError branch
+        # (operation_router.py) records that reaching it from read was never
+        # intended. Missing-file behaviour is unchanged: FileNotFoundError
+        # already decoded to file_not_found on both paths.
+        if action in ("read", "read_preview", "read_tail", "read_range", "edit_dry_run"):
             if not resolved_path.exists():
                 return AccessDecision(
                     status="denied",

@@ -38,12 +38,20 @@ Checks:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import httpx
 
+# The one governance identity S5 acts as, owned by approval_polling (the same
+# constant the tool executor and the approval pollers send on every S1 call).
+# Imported, never redeclared -- the workspace root must be resolved for exactly
+# the client whose boundary the tool calls will be checked against.
+from .approval_polling import ACCESS_CLIENT_ID
 from .execution_profiles import ExecutionProfile, get_execution_profile
 from .result_envelope import GovernanceBundle
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,10 +86,22 @@ PREFLIGHT_TIMEOUT = 10  # seconds
 def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
     """Check S1 Access Service is reachable and healthy. Returns (check,
     workspace_root); workspace_root is lifted from S1 /health for bootstrap
-    injection."""
+    injection.
+
+    The client-id header is what makes that lift resolve: S1 answers with a
+    `workspace_root` key only for an authenticated worker-self caller, and the
+    root it returns is that client's own governance boundary (MK governance,
+    the same value the Governance panel shows). Anonymous /health carries no
+    such key -- so before this header was sent the lift was structurally always
+    None and the workspace-root line was never injected.
+    """
     url = f"{s1_base_url}/health"
     try:
-        resp = httpx.get(url, timeout=PREFLIGHT_TIMEOUT)
+        resp = httpx.get(
+            url,
+            timeout=PREFLIGHT_TIMEOUT,
+            headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
+        )
         if resp.status_code == 200:
             data = resp.json()
             if data.get("status") == "healthy":
@@ -212,6 +232,16 @@ def run_preflight(
 
     s1_check, workspace_root = check_s1_health(s1_base_url)
     checks.append(s1_check)
+    if s1_check.passed and workspace_root is None:
+        # Healthy S1, but it would not name this client's root. The task still
+        # runs -- the root line is orientation, not a gate -- but the system
+        # prompt promises a root "provided at task start", so a silent absence
+        # is worth a line in the S5 window.
+        logger.warning(
+            "S1 healthy but returned no workspace_root for client '%s' — "
+            "the workspace-root line will NOT be injected",
+            ACCESS_CLIENT_ID,
+        )
 
     checks.append(check_vllm_health(vllm_base_url, bundle.profile.model_id))
 

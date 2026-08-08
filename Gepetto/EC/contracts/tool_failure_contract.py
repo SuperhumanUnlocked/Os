@@ -207,29 +207,50 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.WORKSPACE_BOUNDARY_VIOLATION.value:
         "The path escapes the workspace root. Retry with a path inside the "
         "workspace; the escaping path will keep failing.",
-    # Not-found -- error, terminal_scope=call.
+    # Not-found -- error, terminal_scope=call. The root-resolution clause is
+    # AP-3/R3b: both gate models rewrote or stripped operator-given paths and
+    # then read the miss as proof of nonexistence. Stating where a relative path
+    # resolves, and that an operator path is passed through, corrects THIS
+    # call's argument -- so it stays inside D7 while carrying the cue.
     FailureClass.FILE_NOT_FOUND.value:
-        "No file exists at that path. Verify the path or list the directory "
-        "before reading.",
-    # Directory-target sibling of FILE_NOT_FOUND. Written to the D7 constraint:
-    # corrects THIS call's path argument, names no tool, requests no follow-up.
+        "No file exists at that path. Relative paths resolve against the "
+        "workspace root given at task start, and an operator-given path must "
+        "be passed through verbatim. Correct the path argument, then retry.",
+    # Directory-target sibling of FILE_NOT_FOUND, same cue.
     FailureClass.PATH_NOT_FOUND.value:
-        "Nothing exists at that path. Correct the path argument, then retry.",
+        "Nothing exists at that path. Relative paths resolve against the "
+        "workspace root given at task start, and an operator-given path must "
+        "be passed through verbatim. Correct the path argument, then retry.",
     # Error family -- terminal_scope=call: fix the cause, then retry.
+    #
+    # AP-3/R3a. This class is a grab-bag: the denied-branch path_validation_error
+    # AND the edit tokens edit_invalid / edit_validation_failed both decode here
+    # (tool_decode._FAILURE_CLASS_MAP). The old string spoke only of paths, so a
+    # `multiple_matches` edit failure was answered with "the path could not be
+    # validated" -- which derailed BOTH gate models at the designed B9 trap
+    # (32B retried the old wrong path; 30B fell back to a full rewrite and
+    # corrupted the file). One string must therefore serve both senses, edit
+    # first: it is the sense that actually reaches a model. Per-subcode strings
+    # would need a new FailureClass member, which the closed taxonomy requires
+    # MK's worker_policy.yaml to cover -- out of this WO's fence.
     FailureClass.PATH_VALIDATION_ERROR.value:
-        "The path could not be validated. Check that it is well-formed, then "
-        "retry.",
+        "The arguments did not validate against the target. If an edit failed, "
+        "old_text did not match exactly once: extend old_text with more "
+        "surrounding lines until it is unique. Otherwise correct the path "
+        "argument. Then retry.",
     FailureClass.INVALID_PATH.value:
         "The path is malformed. Provide a well-formed path, then retry.",
+    # AP-3/D6: rewritten to the NOT_A_FILE house style below -- named cause,
+    # then the one argument change that fixes this call. 30B-B11 followed that
+    # string exactly, which is why it is the anchor.
     FailureClass.NOT_A_DIRECTORY.value:
-        "The target is a file, not a directory. Use a directory path or the "
-        "matching file tool.",
+        "The path points at a file, not a directory. Give this call a "
+        "directory path, then retry.",
     FailureClass.IS_DIRECTORY.value:
-        "The target is a directory, not a file. Use a directory tool or point "
-        "at a file.",
-    # File-target sibling of NOT_A_DIRECTORY. D7-compliant: unlike the older
-    # IS_DIRECTORY/NOT_A_DIRECTORY strings beside it, this one corrects the
-    # path argument without pointing at another tool.
+        "The path points at a directory, not a file. Give this call a file "
+        "path, then retry.",
+    # File-target sibling of NOT_A_DIRECTORY -- the house style the AP-3
+    # rewrites above and below were written to match.
     FailureClass.NOT_A_FILE.value:
         "The path points at a directory, not a file. Give this call a file "
         "path, then retry.",
@@ -238,23 +259,33 @@ _REMEDIATION: dict[str, str] = {
     FailureClass.SESSION_RECENTLY_DENIED.value:
         "A recent request for this access was denied and its cooldown has not "
         "elapsed. Repeating it now will fail again.",
+    # AP-3/D6: selection failures ARE remediation-correctable -- the fix is to
+    # re-issue THIS call with a name/action from what was already offered, which
+    # is argument correction, not a redirect to somewhere the model must guess.
     FailureClass.UNSUPPORTED_ACTION.value:
-        "This tool does not support that action. Use a tool that supports the "
-        "operation.",
+        "This tool does not support that action. Re-issue the call with an "
+        "action this tool declares, then retry.",
     FailureClass.UNKNOWN_TOOL.value:
-        "No such tool exists. Use one of the available tools.",
+        "No tool has that name. Re-issue the call with a tool name spelled "
+        "exactly as in the provided tool list, then retry.",
     FailureClass.INVALID_JSON.value:
         "The tool arguments were not valid JSON. Re-emit the call with "
         "well-formed JSON.",
     FailureClass.INVALID_TOOL_ARGS.value:
         "The tool arguments failed validation. Check the parameter names and "
         "types, then retry with corrected arguments.",
+    # AP-3/D6. Both previously pointed off-call ("verify the target",
+    # "re-read the file"). Rewritten to say what must change in the call
+    # itself; SYS-2 (30B-B9 rebuilt a file from memory and reported success) is
+    # why "do not re-submit unchanged" is stated explicitly rather than implied.
     FailureClass.WRITE_FAILED.value:
-        "The write failed and the file state is uncertain. Verify the target "
-        "before retrying; do not blindly re-submit.",
+        "The write failed and the resulting file state is uncertain. Do not "
+        "re-submit the same call unchanged; establish the file's current "
+        "content first, then send a corrected write.",
     FailureClass.WRITE_INTEGRITY_ERROR.value:
-        "The target changed since the request was made. Re-read the file, then "
-        "retry with a fresh request.",
+        "The file changed after this request was prepared, so it was not "
+        "applied. Rebuild the call against the file's current content, then "
+        "retry.",
     # Transient -- terminal_scope=none: a plain retry may succeed.
     FailureClass.S1_UNAVAILABLE.value:
         "The file service is temporarily unavailable; retry.",
@@ -434,29 +465,23 @@ D7_REMEDIATION_CONSTRAINT = (
 )
 
 # The remediation strings that do NOT satisfy D7: each names another tool or
-# asks for a follow-up call. Audited in AP-6; the constraint is newer than the
-# strings, which is why they exist at all.
+# asks for a follow-up call.
 #
-# PL ruling (AP-6 addendum, option C): rather than ship them to a new channel
-# or reword them under time pressure, MCP emits NO remediation for these
-# classes -- failure_class and issue.code only. The model gets the machine
-# layer and no off-call prose. The worker is unaffected: these strings already
-# ship there and its wire must not move.
+# EMPTY since AP-3 (BL-123 D6). It held seven strings audited in AP-6 and
+# quarantined rather than reworded under time pressure -- file_not_found,
+# not_a_directory, is_directory, unsupported_action, unknown_tool,
+# write_failed, write_integrity_error. All seven were rewritten to the
+# not_a_file house style (named cause + the one argument change that fixes
+# THIS call), so all seven left the list in one step. D6 makes this ratchet
+# shrink-only: a string may leave by being fixed, none may be added.
 #
-# This set is BOTH the audit result and the suppression list, deliberately:
-# reword a string to comply, delete it from here, and its MCP remediation
-# switches on with no other edit. The ratchet in the tests holds the two
-# meanings together -- it fails if a listed string starts complying (the list
-# must shrink) or if an unlisted one stops (the list must not grow).
-D7_NONCOMPLIANT_CLASSES: frozenset[str] = frozenset({
-    FailureClass.FILE_NOT_FOUND.value,          # "list the directory before reading"
-    FailureClass.NOT_A_DIRECTORY.value,         # "the matching file tool"
-    FailureClass.IS_DIRECTORY.value,            # "Use a directory tool"
-    FailureClass.UNSUPPORTED_ACTION.value,      # "Use a tool that supports..."
-    FailureClass.UNKNOWN_TOOL.value,            # "Use one of the available tools"
-    FailureClass.WRITE_FAILED.value,            # "Verify the target before retrying"
-    FailureClass.WRITE_INTEGRITY_ERROR.value,   # "Re-read the file, then retry"
-})
+# This set is BOTH the audit result and the MCP suppression list (PL ruling,
+# AP-6 addendum option C), deliberately: reword a string to comply, delete it
+# from here, and its MCP remediation switches on with no other edit. Emptying
+# it therefore RESTORES remediation on the MCP channel for all seven classes --
+# the "restored MCP remediation guidance" the BL-123 concept names as an
+# expected effect. The ratchet in the tests holds the two meanings together.
+D7_NONCOMPLIANT_CLASSES: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -492,9 +517,9 @@ _FAILURE_EMISSION_POLICY: dict[str, FailureEmissionPolicy] = {
             "D7 = YES, constrained. Remediation is new on this channel (AP-6); "
             "issue.code is new on ANY channel -- it was computed and then "
             "dropped at the surface projection, so MCP is its first emitter. "
-            "The 7 D7-noncompliant strings are suppressed here (PL option C): "
-            "this channel gets failure_class + issue.code for them and no "
-            "off-call prose."
+            "The 7-class suppression (PL option C) is GONE as of BL-123 AP-3: "
+            "all seven were rewritten to comply, D7_NONCOMPLIANT_CLASSES is "
+            "empty, and this channel now emits remediation for every class."
         ),
         remediation_suppressed_classes=D7_NONCOMPLIANT_CLASSES,
     ),
