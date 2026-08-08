@@ -280,7 +280,12 @@ class TestWorkerProjectionByteIdentical:
     # Rebased again at AP-5 by exactly one declared change: the catalog now
     # declares QUERY_LEN on access_search_content.query, so the worker wire
     # carries "minLength": 1 (no maxLength -- the constraint is open-ended).
-    _BASELINE_SHA256 = "7afe64451b49338f8f8aa9fc36c09f91bbbd6df96a3420c763fa51e7c735a997"
+    # Rebased at BL-123 AP-3, the deletion wave: 12 parameter descriptions
+    # dropped the parenthetical that hand-repeated an EMITTED facet
+    # (default/minimum/maximum/minLength/minItems/maxItems/enum), and two tool
+    # texts gained a real missing fact (access_read byte budget, read_multi
+    # batch cap). Prose only -- no facet, name, type or required list moved.
+    _BASELINE_SHA256 = "49ef61606bb3b0ddfe7281a585267a2644163e0becc8641821a243417f4d10d4"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

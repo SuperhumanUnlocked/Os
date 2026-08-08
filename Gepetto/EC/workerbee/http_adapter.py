@@ -156,8 +156,10 @@ class GovernanceBundleModel(BaseModel):
 
 
 class BootstrapModel(BaseModel):
+    # `tool_descriptions` was removed in BL-123 AP-3 (D10-h): it was accepted at
+    # this boundary and never read -- the tools array is projected from the
+    # catalog in tool_schema, never from the bootstrap. M2 never populated it.
     system_prompt: str = "You are a Gepetto Worker Bee."
-    tool_descriptions: str | None = None
     pre_task_context: str | None = None
 
 
@@ -204,7 +206,6 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
     )
     bootstrap = BootstrapSlots(
         system_prompt=req.bootstrap.system_prompt,
-        tool_descriptions=req.bootstrap.tool_descriptions,
         pre_task_context=req.bootstrap.pre_task_context,
     )
     return WorkerTaskRequest(

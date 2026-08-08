@@ -59,8 +59,27 @@ from Gepetto.E3.comms_harness.capture import (
 
 MEASUREMENT_SCHEMA_VERSION = 1
 
-# Concept section 2.5, live-verified 2026-08-08. Three figures, exact.
+# The CURRENT declared figures the harness verifies itself against, and the
+# historical section 2.5 ceiling it must never exceed. Two tables, deliberately:
+#
+#   BASELINE_ANCHORS  what this tree serves today. Exact-match, so a payload
+#                     change that nobody declared, or a harness that stopped
+#                     mirroring the assembly, still stops the run.
+#   SECTION_2_5_CEILING  the frozen pre-condensation figures. D1 makes these a
+#                     ceiling for the whole BL; they never move, so AP-5 stays
+#                     comparable to AP-2.
+#
+# Rebased at BL-123 AP-3 (deletion wave + missing facts), the first declared
+# content change since section 2.5 was measured. Rebase this table ONLY with a
+# WO that changes catalog text, and record the reason.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
+    (CHANNEL_MCP, "repo_projection"): 6593,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8342,
+    (CHANNEL_WORKER, "tools_block"): 6718,
+}
+
+# Concept section 2.5, live-verified 2026-08-08. Frozen: the BL byte ceiling.
+SECTION_2_5_CEILING: dict[tuple[str, str], int] = {
     (CHANNEL_MCP, "repo_projection"): 6806,
     (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8555,
     (CHANNEL_WORKER, "tools_block"): 7038,

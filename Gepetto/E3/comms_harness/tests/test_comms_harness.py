@@ -52,10 +52,17 @@ WORKER_LOOP_PATH = (
     capture_mod.REPO_ROOT / "Gepetto" / "EC" / "workerbee" / "worker_loop.py"
 )
 
-# Concept section 2.5, live-verified 2026-08-08.
-ANCHOR_MCP_REPO_PROJECTION = 6806
-ANCHOR_MCP_FULL_WIRE = 8555
-ANCHOR_WORKER_TOOLS_BLOCK = 7038
+# What this tree serves today, rebased at BL-123 AP-3 (deletion wave + missing
+# facts). Exact-match: an undeclared payload move still fails the gate.
+ANCHOR_MCP_REPO_PROJECTION = 6593
+ANCHOR_MCP_FULL_WIRE = 8342
+ANCHOR_WORKER_TOOLS_BLOCK = 6718
+
+# Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
+# move, so an AP-5 measurement stays comparable to the AP-2 baseline.
+CEILING_MCP_REPO_PROJECTION = 6806
+CEILING_MCP_FULL_WIRE = 8555
+CEILING_WORKER_TOOLS_BLOCK = 7038
 
 
 @pytest.fixture(scope="module")
@@ -110,6 +117,27 @@ class TestSerializationAnchors:
             ("mcp", "full_wire"): ANCHOR_MCP_FULL_WIRE,
             ("worker", "tools_block"): ANCHOR_WORKER_TOOLS_BLOCK,
         }
+
+    def test_section_2_5_ceiling_is_frozen(self) -> None:
+        # D1: the pre-condensation figures are the BL ceiling and must not be
+        # rebased with the anchors — AP-5 compares against these, not against
+        # whatever the tree happened to serve last.
+        assert measure_mod.SECTION_2_5_CEILING == {
+            ("mcp", "repo_projection"): 6806,
+            ("mcp", "full_wire"): 8555,
+            ("worker", "tools_block"): 7038,
+        }
+
+    def test_every_static_channel_is_at_or_under_the_ceiling(
+        self, measured: dict
+    ) -> None:
+        """The D1 acceptance test, run on every gate."""
+        for (channel, segment), ceiling in measure_mod.SECTION_2_5_CEILING.items():
+            actual = _segment(measured, channel, segment)["bytes"]
+            assert actual <= ceiling, (
+                f"{channel}.{segment} = {actual} B exceeds the section 2.5 "
+                f"ceiling of {ceiling} B"
+            )
 
 
 class TestFrozenMethod:

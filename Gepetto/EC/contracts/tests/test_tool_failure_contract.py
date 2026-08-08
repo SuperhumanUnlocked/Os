@@ -197,13 +197,26 @@ _D7_OFF_CALL_PHRASES = (
     "verify the target", "before reading",
 )
 
-# PRE-EXISTING violations, quarantined not fixed. The D7 constraint is NEW in
-# AP-6; these seven strings predate it and already ship to the worker today.
+# The quarantine, now EMPTY: AP-6 listed seven pre-existing violations rather
+# than reword them under time pressure; BL-123 AP-3 rewrote all seven, so every
+# string in the taxonomy now satisfies D7 and the two ratchets below cover the
+# whole set with no exemptions left.
 #
 # The list lives in the CONTRACT, not here: per the PL addendum (option C) it
 # is also the MCP no-remediation list, so it drives behaviour and cannot be a
 # test-local opinion. The ratchet below holds its two meanings together.
 _D7_KNOWN_VIOLATIONS = D7_NONCOMPLIANT_CLASSES
+
+
+def test_d7_quarantine_is_empty_and_shrink_only() -> None:
+    """D6 ratchet: the quarantine may lose members, never gain them.
+
+    It is empty as of AP-3. Pinning the value (not just "is a subset") is what
+    makes a re-added exemption a test failure rather than a quiet regression:
+    a future string that needs quarantining is a contract decision, not an
+    edit someone can slip in beside the string it excuses.
+    """
+    assert D7_NONCOMPLIANT_CLASSES == frozenset()
 
 
 def test_no_new_remediation_violates_d7() -> None:
@@ -293,7 +306,11 @@ def test_the_split_is_seven_and_twenty() -> None:
         for fc in FailureClass
         if remediation_for(MCP_PROJECTION, fc.value) is None
     ]
-    assert len(suppressed) == 7 and len(emitted) == 20
+    # Was 7 suppressed / 20 emitted under the AP-6 quarantine. BL-123 AP-3 (D6)
+    # rewrote all seven strings to comply, so the quarantine emptied and MCP now
+    # emits remediation for every class -- the "restored MCP remediation
+    # guidance" the concept names as an expected effect.
+    assert len(suppressed) == 0 and len(emitted) == 27
     assert set(suppressed) == set(D7_NONCOMPLIANT_CLASSES)
 
 
@@ -319,7 +336,11 @@ def test_issue_code_for_follows_policy() -> None:
     """issue.code is never suppressed -- option C withholds prose, not the
     machine layer."""
     fc = FailureClass.FILE_NOT_FOUND.value
-    assert fc in D7_NONCOMPLIANT_CLASSES
+    # Since AP-3 file_not_found is no longer suppressed, so this now also pins
+    # the stronger property: code and prose are independent switches, and the
+    # code was never the thing option C withheld.
+    assert fc not in D7_NONCOMPLIANT_CLASSES
+    assert remediation_for(MCP_PROJECTION, fc) is not None
     assert issue_code_for(MCP_PROJECTION, fc) == "file.not_found"
     # The worker keys budgets on failure_class and consumes no code.
     assert issue_code_for(WORKER_PROJECTION, fc) is None

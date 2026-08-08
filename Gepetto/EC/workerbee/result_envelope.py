@@ -363,8 +363,10 @@ class GovernanceBundle:
 
 @dataclass(frozen=True)
 class BootstrapSlots:
+    # `tool_descriptions` was removed in BL-123 AP-3 (D10-h) -- accepted at the
+    # boundary, never read by worker_loop. The tools array is projected from the
+    # catalog (tool_schema.format_openai_tools), never from the bootstrap.
     system_prompt: str = "You are a Gepetto Worker Bee."
-    tool_descriptions: str | None = None
     pre_task_context: str | None = None
 
 
