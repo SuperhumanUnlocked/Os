@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.DevLanes"
-# FilePath: "Gepetto/EC/devtools/tests/test_dev_lanes.py"
+# Component: "Gepetto.E3.DevTools.Tests.DevLanes"
+# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -101,16 +101,15 @@ pytestmark = [
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
 
-# The guard shells out to `python -m Gepetto.EC.devtools.*`; a disposable repo
+# The guard shells out to `python -m Gepetto.E3.devtools.*`; a disposable repo
 # therefore needs a real (tiny) copy of that package to be a genuine lane root.
 _MIRRORED = (
     "Gepetto/__init__.py",
-    "Gepetto/EC/__init__.py",
-    "Gepetto/EC/devtools/__init__.py",
-    "Gepetto/EC/devtools/dep_surface.py",
-    "Gepetto/EC/devtools/provenance.py",
-    "Gepetto/EC/devtools/env_guard.py",
     "Gepetto/E3/__init__.py",
+    "Gepetto/E3/devtools/__init__.py",
+    "Gepetto/E3/devtools/dep_surface.py",
+    "Gepetto/E3/devtools/provenance.py",
+    "Gepetto/E3/devtools/env_guard.py",
     "Gepetto/E3/quality/__init__.py",
     "Gepetto/E3/quality/identity.py",
     "Gepetto/E3/quality/contracts.py",

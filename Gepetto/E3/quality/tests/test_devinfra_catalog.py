@@ -139,7 +139,7 @@ class TestDevInfraFamilies:
         ]
         assert [(family_id, member.id) for family_id, member in elevated] == [(
             "dev.basetemp_privilege_isolation",
-            "pytest-elevated:Gepetto/EC/devtools/tests/test_lane_exec.py::TestBasetempOwnership",
+            "pytest-elevated:Gepetto/E3/devtools/tests/test_lane_exec.py::TestBasetempOwnership",
         )]
         assert catalog.provider_context("pytest_elevated").privilege is PrivilegeLevel.ELEVATED
         assert catalog.provider_context("pytest").privilege is PrivilegeLevel.STANDARD
@@ -167,14 +167,14 @@ class TestDevInfraFamilies:
         assert family.owner == "E3"
         assert "after evidence invalidates verification" in family.property
         assert family.triggers == (
-            "Gepetto/EC/devtools/tests/test_dev_lanes.py", "tools/dev-lanes.ps1"
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py", "tools/dev-lanes.ps1"
         )
         assert family.members[0].id.endswith("test_dev_lanes.py::TestVerifyGuards")
 
 
 class TestDevInfraPlanning:
     def test_bounded_complete_change_selects_exact_family(self, catalog):
-        path = "Gepetto/EC/devtools/provenance.py"
+        path = "Gepetto/E3/devtools/provenance.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == ("dev.lane_provenance",)
@@ -192,12 +192,12 @@ class TestDevInfraPlanning:
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
 
     def test_incomplete_unknown_and_structural_impact_broaden_safely(self, catalog):
-        incomplete_path = "Gepetto/EC/devtools/dep_surface.py"
+        incomplete_path = "Gepetto/E3/devtools/dep_surface.py"
         incomplete = plan_development(changeset(catalog, entry(incomplete_path)), catalog)
         assert incomplete.requested_gate is GateLevel.T2
         assert tuple(reason.code for reason in incomplete.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
 
-        unknown_path = "Gepetto/EC/devtools/new_guard.py"
+        unknown_path = "Gepetto/E3/devtools/new_guard.py"
         unknown = plan_development(changeset(catalog, entry(unknown_path)), catalog)
         assert unknown.requested_gate is GateLevel.T2
         assert tuple(reason.code for reason in unknown.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
@@ -235,7 +235,7 @@ class TestDevInfraCatalogInvariants:
     def test_e3_boundary_is_incomplete_and_s1_m2_boundaries_do_not_regress(self, catalog):
         e3 = catalog.boundary("E3")
         assert e3.complete is False
-        assert e3.path_prefixes == ("Gepetto/EC/devtools/", "tools/")
+        assert e3.path_prefixes == ("Gepetto/E3/devtools/", "tools/")
         assert e3.blocking_family_ids == tuple(sorted(DEV_INFRA_FAMILY_IDS))
         assert catalog.boundary("S1").complete is False
         assert len(catalog.boundary("S1").blocking_family_ids) == 13
@@ -246,8 +246,8 @@ class TestDevInfraCatalogInvariants:
         provenance = catalog.family("dev.lane_provenance")
         assert provenance.category == "execution_process_integrity"
         assert provenance.triggers == (
-            "Gepetto/EC/devtools/provenance.py",
-            "Gepetto/EC/devtools/tests/test_provenance.py",
+            "Gepetto/E3/devtools/provenance.py",
+            "Gepetto/E3/devtools/tests/test_provenance.py",
         )
         assert len(Path("Gepetto/E3/quality/catalog.py").read_text(encoding="utf-8").splitlines()) < 1000
 
@@ -260,7 +260,7 @@ class TestDevInfraCatalogInvariants:
             tuple(reversed(catalog.irrelevant_surfaces)),
         )
         assert serialize(reordered) == serialize(catalog)
-        path = "Gepetto/EC/devtools/provenance.py"
+        path = "Gepetto/E3/devtools/provenance.py"
         forward = plan_development(changeset(catalog, entry(path)), catalog)
         reverse = plan_development(changeset(reordered, entry(path)), reordered)
         assert serialize(forward) == serialize(reverse)

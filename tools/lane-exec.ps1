@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     Sets the working directory and PYTHONPATH to -LaneRoot, proves the lane
-    binding with Gepetto.EC.devtools.provenance via the CANONICAL interpreter.
+    binding with Gepetto.E3.devtools.provenance via the CANONICAL interpreter.
     During the BL-118 bootstrap, T1/T2 preserve their existing -Command behavior
     unless -EvidencePlanPath is supplied. That explicit replacement mode forbids
     -Command and derives execution only from the named authorized ProviderBatch.
@@ -23,7 +23,10 @@
     EXECUTION CONTEXT (master.md section 3). Every run declares a gate, and for a
     test gate a lane. From those labels AND the caller's privilege level the
     wrapper derives the basetemp itself and OWNS it: it removes it before the run
-    and hands it to the child as PYTEST_ADDOPTS. The basetemp map below is
+    and hands it to the child as PYTEST_ADDOPTS. T1/T2 also receive the controlled
+    `-n auto` xdist default from this same wrapper-owned variable; T0 does not.
+    A replacement batch is serial only when its validated execution context sets
+    `serialized=true`. The basetemp map below is
     executable policy carried in this file - it is never parsed out of master.md,
     and there is no parameter, no environment variable and no test hook that can
     redirect it.
@@ -49,7 +52,8 @@
     A CLI --basetemp beats PYTEST_ADDOPTS, and a merged PYTEST_ADDOPTS is just a
     slower bypass, so for a test gate both are refused outright rather than
     reconciled: --basetemp anywhere in -Command, and any non-empty inherited
-    PYTEST_ADDOPTS. -Command is never parsed, rewritten or appended to. The
+    PYTEST_ADDOPTS. Caller-owned xdist flags are likewise refused for T1/T2 so
+    there is one parallelism authority. -Command is never rewritten or appended to. The
     variable belongs to one run: it is cleared again once the child exits, so
     running the wrapper twice from the same shell does not trip its own guard.
 
@@ -99,12 +103,12 @@
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T1 -Lane 1 `
-        -Command "python -m pytest Gepetto\M2 -q -n auto"
+        -Command "python -m pytest Gepetto\M2 -q"
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os_Worktrees\lane-2 -NonPrimary `
         -Gate T1 -Lane 2 -CanonicalPython D:\Gepetto_Os\.venv\Scripts\python.exe `
-        -Command "python -m pytest Gepetto\M2 -q -n auto"
+        -Command "python -m pytest Gepetto\M2 -q"
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate NoTest -Command "python -V"
@@ -219,6 +223,8 @@ if ($ReplacementMode) {
         Block @("Plan-bound parameters require -EvidencePlanPath.")
     }
 }
+$ParallelPytest = (($GateName -eq 'T1') -or ($GateName -eq 'T2')) -and
+    (-not ($ReplacementMode -and $Serialized))
 
 # === 3. basetemp collisions ===
 $InheritedAddopts = ''
@@ -231,6 +237,11 @@ if ($TestGates -contains $GateName) {
         Block @("--basetemp in -Command. The wrapper owns the basetemp for $GateName.",
                 "A CLI --basetemp beats PYTEST_ADDOPTS, so this is not merged and",
                 "not rewritten - remove it from -Command.")
+    }
+    if ($ParallelPytest -and (-not $ReplacementMode) -and
+        ($Command -match '(?i)(?:^|[\s''"])(?:-n(?=$|[\s=''"0-9]|auto)|--numprocesses(?=$|[\s=''"]))')) {
+        Block @("xdist worker selection in -Command. The wrapper owns '-n auto' for $GateName.",
+                "Remove caller-owned -n/--numprocesses flags; parallelism is controlled gate policy.")
     }
     if ($InheritedAddopts) {
         Block @("Inherited PYTEST_ADDOPTS is not empty: '$InheritedAddopts'.",
@@ -307,13 +318,14 @@ if ($TestGates -contains $GateName) {
     # backslash escapes the next character - an unquoted D:\Temp\... arrives as
     # D:Temp... The quotes are load-bearing, not decoration.
     $env:PYTEST_ADDOPTS = '--basetemp="' + $Basetemp + '"'
+    if ($ParallelPytest) { $env:PYTEST_ADDOPTS += ' -n auto' }
     Write-Host "[*] PYTEST_ADDOPTS: $env:PYTEST_ADDOPTS" -ForegroundColor Cyan
 } else {
     Write-Host "[*] Gate: NoTest ($PrivilegeLabel; no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan
 }
 
 # === 6. provenance ===
-$provenanceArgs = @('-m', 'Gepetto.EC.devtools.provenance', '--lane-root', $LaneRoot)
+$provenanceArgs = @('-m', 'Gepetto.E3.devtools.provenance', '--lane-root', $LaneRoot)
 if ($NonPrimary) { $provenanceArgs += '--non-primary' }
 
 Write-Host "[*] Provenance: $LaneRoot" -ForegroundColor Cyan

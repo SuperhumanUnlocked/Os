@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.Provenance"
-# FilePath: "Gepetto/EC/devtools/tests/test_provenance.py"
+# Component: "Gepetto.E3.DevTools.Tests.Provenance"
+# FilePath: "Gepetto/E3/devtools/tests/test_provenance.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -23,7 +23,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from Gepetto.EC.devtools.provenance import FAIL, PASS, check, is_repo_root
+from Gepetto.E3.devtools.provenance import FAIL, PASS, check, is_repo_root
 
 
 def make_lane(tmp_path, name, *, with_venv=False, as_repo=True):

@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Adversarial AP-2a tests for deterministic T1 selection, owner/global T2 fallback, structural expansion, catalog binding, and lossless batching."
+# Summary: "Adversarial deterministic T1 selection, owner/global T2 fallback, structural expansion, catalog binding, and lossless batching proofs."
 # DocID: "bl118-quality-planner-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -136,7 +136,7 @@ class TestBoundedSelection:
         change = changeset(
             catalog,
             snapshot_entry("Gepetto/EC/file_service/path_resolver.py"),
-            snapshot_entry("Gepetto/EC/devtools/provenance.py"),
+            snapshot_entry("Gepetto/E3/devtools/provenance.py"),
             snapshot_entry("Gepetto/EC/file_service/tests/test_path_resolver.py"),
         )
         plan = plan_development(change, catalog)
@@ -150,7 +150,7 @@ class TestBoundedSelection:
         assert references == [
             (
                 "dev.lane_provenance",
-                "pytest:Gepetto/EC/devtools/tests/test_provenance.py",
+                "pytest:Gepetto/E3/devtools/tests/test_provenance.py",
             ),
             (
                 "s1.workspace_path_containment",
@@ -395,7 +395,7 @@ class TestDeterminismAndValidation:
 
     def test_catalog_digest_mismatch_fails_closed(self, catalog):
         foreign = representative_catalog(replace(execution_context(), execution_owner="other"))
-        change = changeset(catalog, snapshot_entry("Gepetto/EC/devtools/provenance.py"))
+        change = changeset(catalog, snapshot_entry("Gepetto/E3/devtools/provenance.py"))
         with pytest.raises(ContractError, match="does not match"):
             plan_development(change, foreign)
 

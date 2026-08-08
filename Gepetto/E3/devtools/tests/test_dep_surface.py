@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.DepSurface"
-# FilePath: "Gepetto/EC/devtools/tests/test_dep_surface.py"
+# Component: "Gepetto.E3.DevTools.Tests.DepSurface"
+# FilePath: "Gepetto/E3/devtools/tests/test_dep_surface.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -20,7 +20,7 @@
 
 import pytest
 
-from Gepetto.EC.devtools.dep_surface import (
+from Gepetto.E3.devtools.dep_surface import (
     CLEAN,
     DEPENDENCY_CONTRACT_FILES,
     UNDECLARED,
@@ -79,7 +79,7 @@ class TestClassify:
 
     def test_similarly_named_files_do_not_trip(self):
         assert classify([
-            "Gepetto/EC/devtools/pyproject.toml.template",
+            "Gepetto/E3/devtools/pyproject.toml.template",
             "docs/uv.lock.md",
             "Spike/pyproject.toml",
         ])[0] == CLEAN

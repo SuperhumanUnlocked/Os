@@ -113,6 +113,15 @@ class TestRelocation:
     def test_old_ec_quality_package_and_import_are_absent(self):
         old_parts = ("Gepetto", "EC", "devtools", "quality")
         assert not Path(*old_parts).exists()
+        try:
+            old_spec = importlib.util.find_spec(".".join(old_parts))
+        except ModuleNotFoundError:
+            old_spec = None
+        assert old_spec is None
+
+    def test_old_ec_devtools_parent_package_is_absent(self):
+        old_parts = ("Gepetto", "EC", "devtools")
+        assert not Path(*old_parts).exists()
         assert importlib.util.find_spec(".".join(old_parts)) is None
         assert Path("Gepetto", "E3", "quality", "contracts.py").is_file()
 
@@ -186,14 +195,14 @@ class TestFrozenFamilies:
 class TestS1Planning:
     def test_exact_lane_provenance_trigger_remains_bounded_t1(self, catalog):
         plan = plan_development(changeset(
-            catalog, entry("Gepetto/EC/devtools/provenance.py")
+            catalog, entry("Gepetto/E3/devtools/provenance.py")
         ), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.family_ids == ("dev.lane_provenance",)
         assert plan.reasons == ()
 
     def test_unknown_devtools_surface_fails_closed_to_global_t2(self, catalog):
-        path = "Gepetto/EC/devtools/new_quality_helper.py"
+        path = "Gepetto/E3/devtools/new_quality_helper.py"
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}

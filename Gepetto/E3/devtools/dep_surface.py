@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Library"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.DepSurface"
-# FilePath: "Gepetto/EC/devtools/dep_surface.py"
+# Component: "Gepetto.E3.DevTools.DepSurface"
+# FilePath: "Gepetto/E3/devtools/dep_surface.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
@@ -138,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        prog="python -m Gepetto.EC.devtools.dep_surface",
+        prog="python -m Gepetto.E3.devtools.dep_surface",
         description="Report whether a ref range touches a tracked dependency contract.",
     )
     parser.add_argument("--repo-root", default=".", help="Repository to inspect (default: cwd).")

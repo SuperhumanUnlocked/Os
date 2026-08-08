@@ -104,7 +104,7 @@ def catalog():
             ),
             family(
                 "test.elevated", "elevated.py",
-                "pytest-elevated:Gepetto/EC/devtools/tests/test_lane_exec.py::TestBasetempOwnership",
+                "pytest-elevated:Gepetto/E3/devtools/tests/test_lane_exec.py::TestBasetempOwnership",
                 ELEVATED_PYTEST_PROVIDER,
             ),
             family(
@@ -227,6 +227,17 @@ class TestAuthorizationAndProviders:
             "pytest:Gepetto/E3/quality/tests/test_quality_contracts.py"
         )
         assert POWERSHELL_SMOKE_PROVIDER not in invocation.argv
+
+    def test_development_invocation_defers_xdist_to_lane_wrapper(self, catalog):
+        plan = plan_for(catalog)
+        batch = plan.batches[0]
+        invocation = build_provider_invocation(
+            plan=plan, batch=batch, actual_context=batch.required_context,
+            lane_root=Path("."), canonical_python=Path("python"),
+            powershell_path=Path("pwsh"),
+        )
+        assert "-n" not in invocation.argv
+        assert "--numprocesses" not in invocation.argv
 
     def test_invocation_identity_is_deterministic(self, catalog):
         plan = plan_for(catalog)

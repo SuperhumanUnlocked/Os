@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Library"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.EnvGuard"
-# FilePath: "Gepetto/EC/devtools/env_guard.py"
+# Component: "Gepetto.E3.DevTools.EnvGuard"
+# FilePath: "Gepetto/E3/devtools/env_guard.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
@@ -150,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        prog="python -m Gepetto.EC.devtools.env_guard",
+        prog="python -m Gepetto.E3.devtools.env_guard",
         description="Capture or compare central-environment fingerprints (read-only).",
     )
     sub = parser.add_subparsers(dest="command", required=True)

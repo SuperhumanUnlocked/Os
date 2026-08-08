@@ -32,9 +32,8 @@ from pathlib import Path
 
 import yaml
 
-from Gepetto.EC.devtools.dep_surface import GitError, make_git_runner
-
 from ..app import __version__ as AGENT_VERSION
+from .git_read import GitError, make_git_runner
 from .manifests import (
     AgentInfo,
     ProfileEntry,

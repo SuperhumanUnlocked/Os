@@ -379,6 +379,7 @@ def execute_integration_batch(
         lane_root=lane_root,
         canonical_python=canonical_python,
         powershell_path=powershell_path,
+        parallel_pytest=True,
     )
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"

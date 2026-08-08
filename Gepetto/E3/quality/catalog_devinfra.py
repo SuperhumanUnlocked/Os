@@ -88,19 +88,19 @@ def _family(
 
 def devinfra_families() -> tuple[EvidenceFamily, ...]:
     """Build the frozen AP-2d Families without filesystem-dependent state."""
-    lane_exec = "Gepetto/EC/devtools/tests/test_lane_exec.py"
-    dev_lanes = "Gepetto/EC/devtools/tests/test_dev_lanes.py"
+    lane_exec = "Gepetto/E3/devtools/tests/test_lane_exec.py"
+    dev_lanes = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
     return (
         _family(
             "dev.lane_provenance",
             "Development commands execute from the assigned lane and canonical package origin.",
             "execution_process_integrity",
             (
-                "Gepetto/EC/devtools/provenance.py",
-                "Gepetto/EC/devtools/tests/test_provenance.py",
+                "Gepetto/E3/devtools/provenance.py",
+                "Gepetto/E3/devtools/tests/test_provenance.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
-            (_member("Gepetto/EC/devtools/tests/test_provenance.py"),),
+            (_member("Gepetto/E3/devtools/tests/test_provenance.py"),),
         ),
         _family(
             "dev.shell_python_identity",
@@ -155,14 +155,14 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "Dependency-contract changes are detected from the intended branch and require declared maintenance authority.",
             "dependency_surface_preflight",
             (
-                "Gepetto/EC/devtools/dep_surface.py",
-                "Gepetto/EC/devtools/tests/test_dep_surface.py",
+                "Gepetto/E3/devtools/dep_surface.py",
+                "Gepetto/E3/devtools/tests/test_dep_surface.py",
                 "tools/dev-lanes.ps1",
                 dev_lanes,
             ),
             EdgeQuality.INCOMPLETE,
             (
-                _member("Gepetto/EC/devtools/tests/test_dep_surface.py"),
+                _member("Gepetto/E3/devtools/tests/test_dep_surface.py"),
                 _member(f"{dev_lanes}::TestPreconditions"),
             ),
         ),
@@ -171,11 +171,11 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "Central environment fingerprints detect lock, interpreter configuration, and installed-surface mutation without mutating state.",
             "environment_mutation",
             (
-                "Gepetto/EC/devtools/env_guard.py",
-                "Gepetto/EC/devtools/tests/test_env_guard.py",
+                "Gepetto/E3/devtools/env_guard.py",
+                "Gepetto/E3/devtools/tests/test_env_guard.py",
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
-            (_member("Gepetto/EC/devtools/tests/test_env_guard.py"),),
+            (_member("Gepetto/E3/devtools/tests/test_env_guard.py"),),
         ),
         _family(
             "dev.integration_candidate_state_machine",

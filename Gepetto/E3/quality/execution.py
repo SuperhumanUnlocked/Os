@@ -331,12 +331,16 @@ def build_provider_invocation(
     lane_root: Path,
     canonical_python: Path,
     powershell_path: Path,
+    parallel_pytest: bool = False,
 ) -> ProviderInvocation:
     """Build a provider command without accepting caller command text."""
+    if type(parallel_pytest) is not bool:
+        raise ContractError("parallel_pytest must be a boolean")
+    pytest_policy = ("-q", "-n", "auto") if parallel_pytest else ("-q",)
     if batch.provider in _PYTEST_PROVIDERS:
         prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))
-        argv = (str(canonical_python), "-m", "pytest", *selectors, "-q", "-n", "auto")
+        argv = (str(canonical_python), "-m", "pytest", *selectors, *pytest_policy)
     elif batch.provider == FULL_PYTEST_PROVIDER:
         selectors = tuple(_selector(item.member_id, "pytest") for item in batch.members)
         uncovered = sorted(
@@ -353,7 +357,7 @@ def build_provider_invocation(
             )
         argv = (
             str(canonical_python), "-m", "pytest", *_FULL_PYTEST_SCOPE,
-            "-q", "-n", "auto",
+            *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
         if len(batch.members) != 1:
@@ -426,6 +430,7 @@ def execute_plan_batch(
         lane_root=lane_root,
         canonical_python=canonical_python,
         powershell_path=powershell_path,
+        parallel_pytest=False,
     )
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"

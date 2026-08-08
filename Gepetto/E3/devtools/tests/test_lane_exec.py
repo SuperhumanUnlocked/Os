@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.LaneExec"
-# FilePath: "Gepetto/EC/devtools/tests/test_lane_exec.py"
+# Component: "Gepetto.E3.DevTools.Tests.LaneExec"
+# FilePath: "Gepetto/E3/devtools/tests/test_lane_exec.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -113,16 +113,16 @@ pytestmark = [
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/lane-exec.ps1 missing"),
 ]
 
-# The wrapper shells out to `python -m Gepetto.EC.devtools.provenance` with
+# The wrapper shells out to `python -m Gepetto.E3.devtools.provenance` with
 # PYTHONPATH pinned to the lane root, so a disposable lane needs a real (tiny)
 # copy of that package to be a genuine lane at all.
 _MIRRORED = (
     "Gepetto/__init__.py",
-    "Gepetto/EC/__init__.py",
-    "Gepetto/EC/devtools/__init__.py",
-    "Gepetto/EC/devtools/dep_surface.py",
-    "Gepetto/EC/devtools/provenance.py",
-    "Gepetto/EC/devtools/env_guard.py",
+    "Gepetto/E3/__init__.py",
+    "Gepetto/E3/devtools/__init__.py",
+    "Gepetto/E3/devtools/dep_surface.py",
+    "Gepetto/E3/devtools/provenance.py",
+    "Gepetto/E3/devtools/env_guard.py",
 )
 
 EXIT_OK, EXIT_PROVENANCE, EXIT_FATAL = 0, 1, 2
@@ -534,7 +534,10 @@ class TestBasetempOwnership:
         child = [ln.strip() for ln in r.stdout.splitlines()
                  if ln.strip().startswith("--basetemp=")]
         assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
-        assert shlex.split(child[-1]) == ["--basetemp=" + str(expected)]
+        expected_addopts = ["--basetemp=" + str(expected)]
+        if gate in ("T1", "T2"):
+            expected_addopts += ["-n", "auto"]
+        assert shlex.split(child[-1]) == expected_addopts
 
     def test_the_owned_addopts_does_not_outlive_the_run(self, lane, owned_basetemps):
         """Invoked in-process the wrapper writes into the CALLER's environment,
@@ -596,6 +599,20 @@ class TestBasetempCollisions:
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "--basetemp in -Command" in r.stdout
         assert basetemp_reported(r) is None, "rejected too late - the basetemp was touched"
+        assert not provenance_ran(r)
+
+    @pytest.mark.parametrize("option", ["-n auto", "--numprocesses=2"])
+    def test_t1_t2_reject_caller_owned_xdist_options(self, lane, option):
+        r = run_tool(
+            _CANONICAL_LAUNCHER,
+            lane,
+            f"python -m pytest Gepetto\\M2 -q {option}",
+            gate="T1",
+            lane_no=1,
+        )
+        assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+        assert "wrapper owns '-n auto'" in r.stdout
+        assert basetemp_reported(r) is None
         assert not provenance_ran(r)
 
     # One value that names a basetemp and one that does not: the rule is that

@@ -230,6 +230,26 @@ class TestIntegrationPlanning:
             bounded, catalog, CANDIDATE, policy=IntegrationPolicy.OFF
         )
 
+    def test_t3_pytest_provider_keeps_explicit_xdist(self, catalog):
+        plan = t3(catalog)
+        calls = []
+        execute_integration_batch(
+            plan=plan,
+            catalog=catalog,
+            candidate_fingerprint=CANDIDATE,
+            policy=IntegrationPolicy.OFF,
+            batch_id=plan.batches[0].id,
+            actual_context=plan.batches[0].required_context,
+            lane_root=Path(r"D:\integration"),
+            canonical_python=Path(r"D:\python.exe"),
+            powershell_path=Path("pwsh.exe"),
+            candidate_probe=lambda: CANDIDATE,
+            runner=lambda argv, cwd: calls.append(argv) or SimpleNamespace(
+                returncode=0, stdout="ok", stderr=""
+            ),
+        )
+        assert calls[0][-3:] == ("-q", "-n", "auto")
+
     def test_diagnostic_only_family_has_no_batch_and_does_not_block(self, catalog):
         plan = t3(catalog, "diagnostic.py")
         assert plan.family_ids == ("optional.diagnostic",)

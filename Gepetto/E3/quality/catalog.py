@@ -667,7 +667,7 @@ def _m2_families() -> tuple[EvidenceFamily, ...]:
 
 
 def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalog:
-    """Return the retained E3 seed plus the frozen S1 and M2 families."""
+    """Return the complete Stage-2 S1, M2, E3, and cross-domain catalog."""
     families = (
         _family(
             "s1.workspace_path_containment",
@@ -940,7 +940,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 m2_blocking, (), False,
             ),
             OwnerBoundary(
-                "E3", ("Gepetto/EC/devtools/", "tools/"),
+                "E3", ("Gepetto/E3/devtools/", "tools/"),
                 e3_blocking, (), False,
             ),
         ),

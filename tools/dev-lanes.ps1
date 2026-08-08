@@ -338,7 +338,7 @@ function Invoke-DepSurface {
     }
     <# Diff the branch under integration, never the worktree HEAD - the primary
        worktree usually holds a different branch while integrating a foreign lane. #>
-    $out = & $py -m Gepetto.EC.devtools.dep_surface --repo-root $script:Root --ref-range "$MasterRef..$branch" 2>&1
+    $out = & $py -m Gepetto.E3.devtools.dep_surface --repo-root $script:Root --ref-range "$MasterRef..$branch" 2>&1
     $code = $LASTEXITCODE
     foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
     if ($code -eq 0) { return 'CLEAN' }
@@ -352,7 +352,7 @@ function Invoke-Provenance {
         Write-Warn "canonical python not found ($py) - provenance NOT checked"
         return $false
     }
-    $out = & $py -m Gepetto.EC.devtools.provenance --lane-root $script:Root 2>&1
+    $out = & $py -m Gepetto.E3.devtools.provenance --lane-root $script:Root 2>&1
     $code = $LASTEXITCODE
     if ($code -ne 0) { foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray } }
     return ($code -eq 0)
