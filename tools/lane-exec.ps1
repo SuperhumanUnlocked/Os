@@ -1,12 +1,14 @@
 <#
 .SYNOPSIS
-    Runs a command inside a development lane, fail-closed on execution context.
+    Runs a legacy command or one plan-authorized development evidence batch.
 
 .DESCRIPTION
     Sets the working directory and PYTHONPATH to -LaneRoot, proves the lane
-    binding with Gepetto.EC.devtools.provenance via the CANONICAL interpreter,
-    and only then executes -Command. On a provenance FAIL the command is never
-    run and the script exits non-zero.
+    binding with Gepetto.EC.devtools.provenance via the CANONICAL interpreter.
+    During the BL-118 bootstrap, T1/T2 preserve their existing -Command behavior
+    unless -EvidencePlanPath is supplied. That explicit replacement mode forbids
+    -Command and derives execution only from the named authorized ProviderBatch.
+    AP-7 removes the temporary legacy T1/T2 branch when plan binding activates.
 
     The canonical interpreter is <LaneRoot>\.venv\Scripts\python.exe for the
     primary lane. A non-primary lane owns no .venv (D23), so pass
@@ -62,7 +64,17 @@
     Assigned lane root (worktree). Required.
 
 .PARAMETER Command
-    Command line to execute after provenance passes. Required.
+    Legacy command line to execute after provenance passes. Required for T0,
+    NoTest, and pre-activation T1/T2. Forbidden with -EvidencePlanPath.
+
+.PARAMETER EvidencePlanPath
+    Explicitly activates the BL-118 replacement path for T1/T2.
+
+.PARAMETER BatchId
+    ProviderBatch identity to execute from the EvidencePlan.
+
+.PARAMETER AttestationOutput
+    Outside-worktree destination for the transient execution receipt.
 
 .PARAMETER Gate
     Execution gate: T0, T1, T2 or NoTest. Required - there is no default, because
@@ -100,12 +112,18 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$LaneRoot,
-    [Parameter(Mandatory = $true)][string]$Command,
+    [string]$Command,
     [string]$Gate,
     [string]$Lane,
     [string]$CanonicalPython,
     [switch]$NonPrimary,
-    [string]$PowerShellPath
+    [string]$PowerShellPath,
+    [string]$EvidencePlanPath,
+    [string]$BatchId,
+    [string]$AttestationOutput,
+    [string]$ExecutionOwner,
+    [switch]$Serialized,
+    [string]$TargetIdentity
 )
 
 Set-StrictMode -Version 2.0
@@ -115,6 +133,7 @@ $ValidGates = @('T0', 'T1', 'T2', 'NoTest')
 $TestGates = @('T0', 'T1', 'T2')
 $ValidLanes = @('1', '2')
 $BasetempRoot = 'D:\Temp'
+$ReplacementMode = [bool]$EvidencePlanPath
 
 function Block {
     param([Parameter(Mandatory = $true)][string[]]$Reason)
@@ -172,6 +191,35 @@ if (($LaneGiven -eq '2') -and (-not $NonPrimary)) {
             "be proven non-primary by the provenance preflight.")
 }
 
+# Bootstrap transition: the explicit plan parameter selects the replacement
+# branch. There is no mixed mode and therefore no free-form evidence substitute.
+if ($ReplacementMode) {
+    if ($GateName -notin @('T1', 'T2')) {
+        Block @("-EvidencePlanPath is valid only for replacement-mode T1/T2.")
+    }
+    if ($Command) {
+        Block @("-Command is forbidden with -EvidencePlanPath.",
+                "Replacement evidence is derived only from the authorized ProviderBatch.")
+    }
+    if (-not $BatchId) { Block @("-BatchId is mandatory with -EvidencePlanPath.") }
+    if (-not $AttestationOutput) {
+        Block @("-AttestationOutput is mandatory with -EvidencePlanPath.")
+    }
+    if (-not $ExecutionOwner) {
+        Block @("-ExecutionOwner is mandatory with -EvidencePlanPath.")
+    }
+    if (-not (Test-Path -LiteralPath $EvidencePlanPath -PathType Leaf)) {
+        Block @("-EvidencePlanPath not found: $EvidencePlanPath")
+    }
+} else {
+    if (-not $Command) {
+        Block @("-Command is mandatory unless -EvidencePlanPath activates replacement T1/T2.")
+    }
+    if ($BatchId -or $AttestationOutput -or $ExecutionOwner -or $Serialized -or $TargetIdentity) {
+        Block @("Plan-bound parameters require -EvidencePlanPath.")
+    }
+}
+
 # === 3. basetemp collisions ===
 $InheritedAddopts = ''
 if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
@@ -179,7 +227,7 @@ if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
 }
 
 if ($TestGates -contains $GateName) {
-    if ($Command -match '--basetemp') {
+    if ((-not $ReplacementMode) -and ($Command -match '--basetemp')) {
         Block @("--basetemp in -Command. The wrapper owns the basetemp for $GateName.",
                 "A CLI --basetemp beats PYTEST_ADDOPTS, so this is not merged and",
                 "not rewritten - remove it from -Command.")
@@ -329,9 +377,32 @@ if ($PwshMajor -lt 7) {
 }
 
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
-Write-Host "[*] Running: $Command" -ForegroundColor Cyan
-& $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
-$ChildExit = $LASTEXITCODE
+if ($ReplacementMode) {
+    $planPath = (Resolve-Path -LiteralPath $EvidencePlanPath).Path
+    $serializedValue = if ($Serialized) { 'true' } else { 'false' }
+    $executionArgs = @(
+        '-m', 'Gepetto.E3.quality.execution',
+        '--plan', $planPath,
+        '--gate', $GateName,
+        '--batch', $BatchId,
+        '--lane-root', $LaneRoot,
+        '--lane', $LaneGiven,
+        '--canonical-python', $CanonicalPython,
+        '--powershell', $Pwsh,
+        '--privilege', $PrivilegeLabel,
+        '--execution-owner', $ExecutionOwner,
+        '--serialized', $serializedValue,
+        '--output', $AttestationOutput
+    )
+    if ($TargetIdentity) { $executionArgs += @('--target-identity', $TargetIdentity) }
+    Write-Host "[*] Running authorized ProviderBatch: $BatchId" -ForegroundColor Cyan
+    & $CanonicalPython @executionArgs
+    $ChildExit = $LASTEXITCODE
+} else {
+    Write-Host "[*] Running: $Command" -ForegroundColor Cyan
+    & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
+    $ChildExit = $LASTEXITCODE
+}
 
 # The child needed the value; the caller must not keep it. Invoked in-process
 # (`.\lane-exec.ps1 ...` rather than `pwsh -File`), the assignment above outlives

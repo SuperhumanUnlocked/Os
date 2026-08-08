@@ -442,6 +442,40 @@ class TestGateDeclaration:
         assert basetemp_reported(r) is None
 
 
+class TestEvidencePlanBootstrap:
+    def test_free_form_command_cannot_mix_with_replacement_t1(self, lane, tmp_path):
+        sentinel = tmp_path / "ran.txt"
+        r = run_tool(
+            _CANONICAL_LAUNCHER,
+            lane,
+            sentinel_command(sentinel),
+            "-EvidencePlanPath", str(tmp_path / "plan.json"),
+            "-BatchId", "batch:test",
+            "-AttestationOutput", str(tmp_path / "receipt.json"),
+            "-ExecutionOwner", "EX2/Codex",
+            gate="T1",
+            lane_no=1,
+        )
+        assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+        assert not sentinel.exists()
+        assert "-Command is forbidden with -EvidencePlanPath" in r.stdout
+        assert not provenance_ran(r)
+
+    def test_t0_and_notest_cannot_claim_plan_bound_evidence(self, lane, tmp_path):
+        for gate, lane_no in (("T0", 1), ("NoTest", None)):
+            r = run_tool(
+                _CANONICAL_LAUNCHER,
+                lane,
+                "exit 0",
+                "-EvidencePlanPath", str(tmp_path / "plan.json"),
+                gate=gate,
+                lane_no=lane_no,
+            )
+            assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+            assert "-EvidencePlanPath is valid only" in r.stdout
+            assert not provenance_ran(r)
+
+
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===
 
 class TestLaneConsistency:
