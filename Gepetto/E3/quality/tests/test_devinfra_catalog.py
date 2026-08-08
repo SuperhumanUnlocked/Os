@@ -212,7 +212,7 @@ class TestDevInfraPlanning:
         )
         for plan in (incomplete, unknown, structural):
             assert {batch.provider for batch in plan.batches} == {
-                "full_pytest", "powershell_smoke", "pytest_elevated"
+                "full_pytest", "pytest_elevated"
             }
 
     def test_owner_containment_requires_complete_e3_boundary(self, catalog):
@@ -226,7 +226,7 @@ class TestDevInfraPlanning:
         assert contained.requested_gate is GateLevel.T2
         assert set(contained.family_ids) == set(complete.boundary("E3").blocking_family_ids)
         assert {batch.provider for batch in contained.batches} == {
-            "powershell_smoke", "pytest", "pytest_elevated"
+            "pytest", "pytest_elevated"
         }
         assert not any(batch.provider == "full_pytest" for batch in contained.batches)
 
@@ -236,9 +236,7 @@ class TestDevInfraCatalogInvariants:
         e3 = catalog.boundary("E3")
         assert e3.complete is False
         assert e3.path_prefixes == ("Gepetto/EC/devtools/", "tools/")
-        assert e3.blocking_family_ids == tuple(sorted(
-            DEV_INFRA_FAMILY_IDS + ("cross.target_smoke",)
-        ))
+        assert e3.blocking_family_ids == tuple(sorted(DEV_INFRA_FAMILY_IDS))
         assert catalog.boundary("S1").complete is False
         assert len(catalog.boundary("S1").blocking_family_ids) == 13
         assert catalog.boundary("M2").complete is False

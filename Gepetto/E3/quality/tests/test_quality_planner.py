@@ -421,7 +421,7 @@ class TestDeterminismAndValidation:
         validator = EvidenceMember(
             "python:workspace_validator",
             "python_validator",
-            MemberRole.DIAGNOSTIC,
+            MemberRole.ORACLE,
             MemberDerivation.INDEPENDENT,
         )
         changed_s1 = replace(s1, members=s1.members + (validator,))
@@ -438,7 +438,7 @@ class TestDeterminismAndValidation:
             changeset(custom, snapshot_entry("Gepetto/unmapped.py")), custom
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated", "python_validator"
+            "full_pytest", "pytest_elevated", "python_validator"
         }
         validator_batch = batches_for(plan, "python_validator")[0]
         assert tuple(

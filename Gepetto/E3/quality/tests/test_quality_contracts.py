@@ -144,8 +144,12 @@ class TestFamilyValidity:
         with pytest.raises(ContractError, match="required independent oracle"):
             family((
                 member("wire", MemberRole.WIRING),
-                member("info", MemberRole.DIAGNOSTIC),
+                member("info", MemberRole.DIAGNOSTIC, required=False),
             ))
+
+    def test_required_diagnostic_member_is_rejected(self):
+        with pytest.raises(ContractError, match="diagnostic member cannot be required"):
+            member("diagnostic", MemberRole.DIAGNOSTIC)
 
     def test_self_derived_member_cannot_be_oracle(self):
         with pytest.raises(ContractError, match="self-derived"):
@@ -171,7 +175,7 @@ class TestFamilyValidity:
             ("fallback", "GLOBAL"),
             ("members", [
                 member("oracle", MemberRole.ORACLE).to_dict(),
-                member("diagnostic", MemberRole.DIAGNOSTIC).to_dict(),
+                member("diagnostic", MemberRole.DIAGNOSTIC, required=False).to_dict(),
             ]),
         ],
     )

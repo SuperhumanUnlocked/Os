@@ -11,14 +11,14 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Public E3 contracts, catalog, identity, and deterministic development evidence planner."
+# Summary: "Public E3 contracts, catalog, development and integration planners, source identities, provider execution, and evidence validation."
 # DocID: "bl118-e3-quality-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityContracts", "Gepetto.E3.QualityIdentity", "Gepetto.E3.QualityPlanner"]
 # DependsOn: []
 # ---
 
-"""Development-only evidence contract and identity foundation."""
+"""Development and integration evidence contracts, planning, and validation."""
 
 from .contracts import (
     SCHEMA_VERSION,
@@ -58,15 +58,39 @@ from .catalog import (
     representative_catalog,
 )
 from .planner import plan_development
+from .execution import (
+    ExecutionReceipt,
+    ProviderInvocation,
+    build_provider_invocation,
+    execute_plan_batch,
+    validate_development_plan,
+    validate_plan_satisfaction,
+)
+from .source import collect_development_changeset, parse_raw_diff
+from .integration import (
+    IntegrationBundle,
+    IntegrationPolicy,
+    candidate_fingerprint,
+    execute_integration_batch,
+    integration_identity,
+    plan_integration,
+    validate_integration_bundle,
+    validate_integration_plan,
+)
 
 __all__ = [
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
     "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
-    "ExecutionContext",
+    "ExecutionContext", "ExecutionReceipt", "IntegrationBundle", "IntegrationPolicy",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
-    "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderOutcome", "ProviderResult",
+    "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderInvocation", "ProviderOutcome", "ProviderResult",
     "M2_FAMILY_IDS", "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS", "SnapshotArea",
     "SnapshotEntry",
-    "catalog_digest", "digest_content", "plan_development", "representative_catalog",
-    "serialize",
+    "build_provider_invocation", "candidate_fingerprint", "catalog_digest",
+    "collect_development_changeset", "digest_content", "execute_integration_batch",
+    "execute_plan_batch", "integration_identity", "parse_raw_diff", "plan_development",
+    "plan_integration",
+    "representative_catalog", "serialize", "validate_development_plan",
+    "validate_integration_bundle", "validate_integration_plan",
+    "validate_plan_satisfaction",
 ]

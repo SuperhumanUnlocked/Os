@@ -357,6 +357,7 @@ def cross_domain_families() -> tuple[EvidenceFamily, ...]:
                 POWERSHELL_SMOKE_PROVIDER,
                 MemberRole.DIAGNOSTIC,
                 MemberDerivation.INDEPENDENT,
+                required=False,
             ),),
             semantic_proof_required=False,
         ),

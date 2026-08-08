@@ -159,6 +159,8 @@ class EvidenceMember:
         if not isinstance(self.derivation, MemberDerivation):
             raise ContractError("member.derivation must be a MemberDerivation")
         _bool(self.required, field="member.required")
+        if self.role is MemberRole.DIAGNOSTIC and self.required:
+            raise ContractError("a diagnostic member cannot be required evidence")
         if self.role is MemberRole.ORACLE and self.derivation is MemberDerivation.SELF_DERIVED:
             raise ContractError("a self-derived member cannot be declared as an oracle")
 

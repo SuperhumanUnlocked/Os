@@ -210,6 +210,15 @@ class EvidenceCatalog:
                 raise ContractError(
                     f"owner boundary {boundary.owner!r} blocks foreign Families {wrong_owner}"
                 )
+            nonblocking = sorted(
+                family_id for family_id in boundary.blocking_family_ids
+                if not any(member.required for member in self.family(family_id).members)
+            )
+            if nonblocking:
+                raise ContractError(
+                    f"owner boundary {boundary.owner!r} blocks Families without "
+                    f"required evidence {nonblocking}"
+                )
 
         if not isinstance(self.irrelevant_surfaces, tuple) or not all(
             isinstance(path, str) and path for path in self.irrelevant_surfaces
@@ -902,9 +911,13 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     dev_families = devinfra_families()
     shared_families = cross_domain_families()
     all_families = families + m2_families + dev_families + shared_families
-    s1_blocking = tuple(family.id for family in all_families if family.owner == "S1")
-    m2_blocking = tuple(family.id for family in all_families if family.owner == "M2")
-    e3_blocking = tuple(family.id for family in all_families if family.owner == "E3")
+    blocking_families = tuple(
+        family for family in all_families
+        if any(member.required for member in family.members)
+    )
+    s1_blocking = tuple(family.id for family in blocking_families if family.owner == "S1")
+    m2_blocking = tuple(family.id for family in blocking_families if family.owner == "M2")
+    e3_blocking = tuple(family.id for family in blocking_families if family.owner == "E3")
     return EvidenceCatalog(
         schema_version=SCHEMA_VERSION,
         families=all_families,

@@ -1,0 +1,570 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Candidate-Bound Integration Evidence"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.E3.QualityIntegration"
+# FilePath: "Gepetto/E3/quality/integration.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Fresh T3 planning, candidate-bound provider receipts, policy-separated Full pytest, and complete integration bundle validation."
+# DocID: "bl118-quality-integration-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityExecution", "Gepetto.E3.QualityPlanner"]
+# DependsOn: []
+# ---
+
+"""Plan and validate transient evidence for one prepared integration candidate."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from dataclasses import dataclass, replace
+from enum import Enum
+from pathlib import Path
+from typing import Any, Mapping, Sequence, Self
+
+from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog, representative_catalog
+from .contracts import (
+    SCHEMA_VERSION,
+    Attestation,
+    ChangeSet,
+    EvidencePlan,
+    ExecutionContext,
+    GateLevel,
+    MemberRef,
+    PlanLifecycle,
+    PrivilegeLevel,
+    ProviderBatch,
+    ProviderOutcome,
+    ProviderResult,
+)
+from .execution import (
+    ExecutionReceipt,
+    ProviderInvocation,
+    _batch_identity,
+    _default_runner,
+    _result_detail,
+    _write_atomic,
+    build_provider_invocation,
+)
+from .identity import (
+    ContractError,
+    canonical_json,
+    digest_payload,
+    require_schema,
+    strict_object,
+    validate_digest,
+)
+from .planner import plan_development
+from .source import collect_development_changeset
+
+
+class IntegrationPolicy(str, Enum):
+    OFF = "off"
+    REQUIRE_FULL_PYTEST = "require_full_pytest"
+
+    @classmethod
+    def parse(cls, value: Any) -> Self:
+        try:
+            return cls(value)
+        except (TypeError, ValueError) as error:
+            raise ContractError(
+                f"unknown integration policy {value!r}; expected {[item.value for item in cls]}"
+            ) from error
+
+
+def _candidate(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or len(value) != 64
+        or any(character not in "0123456789abcdef" for character in value)
+    ):
+        raise ContractError("candidate fingerprint must be 64 lowercase hex characters")
+    return value
+
+
+def integration_identity(candidate_fingerprint: str, catalog_digest: str) -> str:
+    """Bind the exact prepared candidate to the current semantic catalog."""
+    return digest_payload(
+        "integration-identity-v1",
+        {
+            "candidate_fingerprint": _candidate(candidate_fingerprint),
+            "catalog_digest": validate_digest(catalog_digest, field="integration catalog digest"),
+            "schema_version": SCHEMA_VERSION,
+        },
+    )
+
+
+def candidate_fingerprint(root: Path) -> str:
+    """Recompute the staged candidate with the same canonical form as dev-lanes."""
+    completed = subprocess.run(
+        ("git", "-C", str(root.resolve()), "ls-files", "--stage"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise ContractError(f"cannot read prepared candidate index: {completed.stderr.strip()}")
+    lines = []
+    for raw in completed.stdout.splitlines():
+        text = raw.strip()
+        if text:
+            parts = text.split(maxsplit=3)
+            if len(parts) != 4:
+                raise ContractError(f"malformed staged candidate entry {text!r}")
+            lines.append(f"{parts[0]} {parts[1]} {parts[3]}")
+    material = "\n".join(sorted(lines)).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()
+
+
+def _all_pytest_references(catalog: EvidenceCatalog) -> tuple[MemberRef, ...]:
+    return tuple(sorted(
+        {
+            MemberRef(family.id, member.id)
+            for family in catalog.families
+            for member in family.members
+            if member.required and member.provider == PYTEST_PROVIDER
+        },
+        key=lambda item: (item.family_id, item.member_id),
+    ))
+
+
+def _full_batch(catalog: EvidenceCatalog) -> ProviderBatch:
+    references = _all_pytest_references(catalog)
+    if not references:
+        raise ContractError("Full-pytest policy has no ordinary pytest evidence to bind")
+    pending = ProviderBatch(
+        SCHEMA_VERSION,
+        "batch:pending",
+        FULL_PYTEST_PROVIDER,
+        references,
+        catalog.provider_context(FULL_PYTEST_PROVIDER),
+    )
+    return replace(pending, id=_batch_identity(pending))
+
+
+def plan_integration(
+    changeset: ChangeSet,
+    catalog: EvidenceCatalog,
+    candidate_fingerprint: str,
+    *,
+    policy: IntegrationPolicy = IntegrationPolicy.OFF,
+) -> EvidencePlan:
+    """Translate existing impact semantics into a fresh candidate-bound T3 plan."""
+    if not isinstance(policy, IntegrationPolicy):
+        raise ContractError("policy must be an IntegrationPolicy")
+    architecture = plan_development(changeset, catalog)
+    batches = list(architecture.batches)
+    if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
+        batches = [
+            batch for batch in batches
+            if batch.provider not in (PYTEST_PROVIDER, FULL_PYTEST_PROVIDER)
+        ]
+        batches.append(_full_batch(catalog))
+    return EvidencePlan.create(
+        requested_gate=GateLevel.T3,
+        lifecycle=PlanLifecycle.INTEGRATION,
+        source_identity=integration_identity(candidate_fingerprint, catalog.digest),
+        catalog_digest=catalog.digest,
+        family_ids=architecture.family_ids,
+        reasons=architecture.reasons,
+        batches=tuple(batches),
+    )
+
+
+def validate_integration_plan(
+    plan: EvidencePlan,
+    catalog: EvidenceCatalog,
+    candidate_fingerprint: str,
+    *,
+    policy: IntegrationPolicy,
+) -> None:
+    """Validate T3 architecture and the independently selected acceptance policy."""
+    if not isinstance(policy, IntegrationPolicy):
+        raise ContractError("policy must be an IntegrationPolicy")
+    if not isinstance(plan, EvidencePlan):
+        raise ContractError("integration validation requires an EvidencePlan")
+    if plan.lifecycle is not PlanLifecycle.INTEGRATION or plan.requested_gate is not GateLevel.T3:
+        raise ContractError("integration validation requires an INTEGRATION/T3 EvidencePlan")
+    if plan.catalog_digest != catalog.digest:
+        raise ContractError("integration plan catalog digest does not match live catalog")
+    expected_identity = integration_identity(candidate_fingerprint, catalog.digest)
+    if plan.source_identity != expected_identity:
+        raise ContractError("integration plan is stale or foreign to the prepared candidate")
+    selected = set(plan.family_ids)
+    for family_id in selected:
+        catalog.family(family_id)
+    expected = {
+        (family_id, member.id): member.provider
+        for family_id in selected
+        for member in catalog.family(family_id).members
+        if member.required
+    }
+    covered: dict[tuple[str, str], str] = {}
+    full_batches = tuple(batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER)
+    if len(full_batches) > 1:
+        raise ContractError("integration plan contains multiple Full-pytest batches")
+    all_pytest = {
+        (item.family_id, item.member_id) for item in _all_pytest_references(catalog)
+    }
+    for batch in plan.batches:
+        if batch.id != _batch_identity(batch):
+            raise ContractError(f"integration batch {batch.id!r} has invalid identity")
+        if batch.required_context != catalog.provider_context(batch.provider):
+            raise ContractError(f"integration batch {batch.id!r} has a foreign context")
+        for reference in batch.members:
+            key = (reference.family_id, reference.member_id)
+            if batch.provider == FULL_PYTEST_PROVIDER:
+                if key not in all_pytest:
+                    raise ContractError("Full pytest may bind only catalogued ordinary pytest evidence")
+                if key in expected and expected[key] != PYTEST_PROVIDER:
+                    raise ContractError("Full pytest cannot satisfy non-pytest evidence")
+            else:
+                if key not in expected or expected[key] != batch.provider:
+                    raise ContractError(f"integration batch has unauthorized member {key!r}")
+            if key in covered:
+                raise ContractError(f"integration member {key!r} is covered more than once")
+            covered[key] = batch.provider
+    missing = {
+        key for key, provider in expected.items()
+        if key not in covered
+        or (covered[key] == FULL_PYTEST_PROVIDER and provider != PYTEST_PROVIDER)
+    }
+    if missing:
+        raise ContractError(f"integration plan is missing required evidence {sorted(missing)}")
+    if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
+        if not full_batches:
+            raise ContractError("integration acceptance policy requires Full pytest")
+        actual_full = {
+            (item.family_id, item.member_id) for item in full_batches[0].members
+        }
+        if actual_full != all_pytest:
+            raise ContractError("policy Full-pytest batch does not bind complete catalog coverage")
+
+
+@dataclass(frozen=True, slots=True)
+class IntegrationBundle:
+    """Transient exact-once receipts for one candidate-bound T3 plan."""
+
+    schema_version: int
+    policy: IntegrationPolicy
+    plan_digest: str
+    catalog_digest: str
+    candidate_identity: str
+    receipts: tuple[ExecutionReceipt, ...]
+    bundle_digest: str
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="IntegrationBundle")
+        if not isinstance(self.policy, IntegrationPolicy):
+            raise ContractError("integration_bundle.policy must be IntegrationPolicy")
+        for field in ("plan_digest", "catalog_digest", "candidate_identity"):
+            validate_digest(getattr(self, field), field=f"integration_bundle.{field}")
+        if not isinstance(self.receipts, tuple) or not all(
+            isinstance(item, ExecutionReceipt) for item in self.receipts
+        ):
+            raise ContractError("integration_bundle.receipts must be ExecutionReceipt values")
+        batch_ids = tuple(item.batch_id for item in self.receipts)
+        if len(batch_ids) != len(set(batch_ids)):
+            raise ContractError("integration bundle contains duplicate batch receipts")
+        validate_digest(self.bundle_digest, field="integration_bundle.bundle_digest")
+        if self.bundle_digest != digest_payload("integration-bundle-v1", self._payload()):
+            raise ContractError("bundle_digest does not match integration bundle content")
+
+    def _payload(self) -> dict[str, Any]:
+        return {
+            "candidate_identity": self.candidate_identity,
+            "catalog_digest": self.catalog_digest,
+            "plan_digest": self.plan_digest,
+            "policy": self.policy.value,
+            "receipts": [item.to_dict() for item in sorted(
+                self.receipts, key=lambda value: value.batch_id
+            )],
+            "schema_version": self.schema_version,
+        }
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        plan: EvidencePlan,
+        policy: IntegrationPolicy,
+        receipts: tuple[ExecutionReceipt, ...],
+    ) -> Self:
+        ordered = tuple(sorted(receipts, key=lambda value: value.batch_id))
+        payload = {
+            "candidate_identity": plan.source_identity,
+            "catalog_digest": plan.catalog_digest,
+            "plan_digest": plan.plan_digest,
+            "policy": policy.value,
+            "receipts": [item.to_dict() for item in ordered],
+            "schema_version": SCHEMA_VERSION,
+        }
+        return cls(
+            SCHEMA_VERSION,
+            policy,
+            plan.plan_digest,
+            plan.catalog_digest,
+            plan.source_identity,
+            ordered,
+            digest_payload("integration-bundle-v1", payload),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._payload() | {"bundle_digest": self.bundle_digest}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "policy", "plan_digest", "catalog_digest",
+                "candidate_identity", "receipts", "bundle_digest",
+            ),
+            contract="IntegrationBundle",
+        )
+        if not isinstance(item["receipts"], list):
+            raise ContractError("integration_bundle.receipts must be an array")
+        return cls(
+            require_schema(item["schema_version"], contract="IntegrationBundle"),
+            IntegrationPolicy.parse(item["policy"]),
+            validate_digest(item["plan_digest"], field="integration_bundle.plan_digest"),
+            validate_digest(item["catalog_digest"], field="integration_bundle.catalog_digest"),
+            validate_digest(item["candidate_identity"], field="integration_bundle.candidate_identity"),
+            tuple(ExecutionReceipt.from_dict(value) for value in item["receipts"]),
+            validate_digest(item["bundle_digest"], field="integration_bundle.bundle_digest"),
+        )
+
+
+def execute_integration_batch(
+    *,
+    plan: EvidencePlan,
+    catalog: EvidenceCatalog,
+    candidate_fingerprint: str,
+    policy: IntegrationPolicy,
+    batch_id: str,
+    actual_context: ExecutionContext,
+    lane_root: Path,
+    canonical_python: Path,
+    powershell_path: Path,
+    candidate_probe=None,
+    runner=_default_runner,
+) -> ExecutionReceipt:
+    """Execute one T3 batch and invalidate it on any candidate mutation."""
+    validate_integration_plan(
+        plan, catalog, candidate_fingerprint, policy=policy
+    )
+    batch = next((item for item in plan.batches if item.id == batch_id), None)
+    if batch is None:
+        raise ContractError(f"batch {batch_id!r} is not authorized by the T3 plan")
+    if actual_context != batch.required_context:
+        raise ContractError("actual execution context does not match T3 batch context")
+    probe = candidate_probe or (lambda: globals()["candidate_fingerprint"](lane_root))
+    before = _candidate(probe())
+    if integration_identity(before, catalog.digest) != plan.source_identity:
+        raise ContractError("T3 plan is stale before provider execution")
+    invocation = build_provider_invocation(
+        plan=plan,
+        batch=batch,
+        actual_context=actual_context,
+        lane_root=lane_root,
+        canonical_python=canonical_python,
+        powershell_path=powershell_path,
+    )
+    outcome = ProviderOutcome.EXECUTION_ERROR
+    detail = "provider did not execute"
+    try:
+        completed = runner(invocation.argv, lane_root)
+        returncode = getattr(completed, "returncode", None)
+        if type(returncode) is not int:
+            detail = "provider returned a malformed result without an integer return code"
+        else:
+            outcome = ProviderOutcome.PASS if returncode == 0 else ProviderOutcome.FAIL
+            detail = _result_detail(completed)
+    except Exception as error:
+        detail = f"provider execution error: {type(error).__name__}: {error}"
+    try:
+        after = _candidate(probe())
+    except Exception as error:
+        after = ""
+        outcome = ProviderOutcome.EXECUTION_ERROR
+        detail = f"post-execution candidate validation error: {type(error).__name__}: {error}"
+    if not after or integration_identity(after, catalog.digest) != plan.source_identity:
+        outcome = ProviderOutcome.EXECUTION_ERROR
+        detail = "prepared candidate changed during provider execution"
+    result = ProviderResult(
+        SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
+    )
+    attestations = tuple(
+        Attestation.create(
+            plan_digest=plan.plan_digest,
+            catalog_digest=plan.catalog_digest,
+            source_identity=plan.source_identity,
+            family_id=reference.family_id,
+            member_id=reference.member_id,
+            batch_id=batch.id,
+            provider=batch.provider,
+            invocation_identity=invocation.identity,
+            execution_context=actual_context,
+            outcome=outcome,
+        )
+        for reference in batch.members
+    )
+    return ExecutionReceipt.create(
+        plan=plan,
+        batch=batch,
+        invocation=invocation,
+        execution_context=actual_context,
+        provider_result=result,
+        attestations=attestations,
+    )
+
+
+def validate_integration_bundle(
+    *,
+    plan: EvidencePlan,
+    catalog: EvidenceCatalog,
+    candidate_fingerprint: str,
+    policy: IntegrationPolicy,
+    bundle: IntegrationBundle,
+) -> tuple[Attestation, ...]:
+    """Require fresh exact-once PASS evidence for every T3 ProviderBatch."""
+    validate_integration_plan(plan, catalog, candidate_fingerprint, policy=policy)
+    if not isinstance(bundle, IntegrationBundle):
+        raise ContractError("integration evidence must be an IntegrationBundle")
+    if (
+        bundle.policy is not policy
+        or bundle.plan_digest != plan.plan_digest
+        or bundle.catalog_digest != catalog.digest
+        or bundle.candidate_identity != plan.source_identity
+    ):
+        raise ContractError("integration bundle is stale or foreign to plan/catalog/candidate/policy")
+    batches = {batch.id: batch for batch in plan.batches}
+    receipts = {receipt.batch_id: receipt for receipt in bundle.receipts}
+    if set(receipts) != set(batches):
+        raise ContractError(
+            "integration bundle batch coverage mismatch: "
+            f"missing={sorted(set(batches) - set(receipts))}, "
+            f"extra={sorted(set(receipts) - set(batches))}"
+        )
+    accepted: list[Attestation] = []
+    for batch_id in sorted(batches):
+        batch = batches[batch_id]
+        receipt = receipts[batch_id]
+        if (
+            receipt.plan_digest != plan.plan_digest
+            or receipt.catalog_digest != catalog.digest
+            or receipt.source_identity != plan.source_identity
+            or receipt.provider != batch.provider
+            or receipt.execution_context != batch.required_context
+        ):
+            raise ContractError(f"receipt for batch {batch_id!r} has a foreign binding")
+        if receipt.provider_result.outcome is not ProviderOutcome.PASS:
+            raise ContractError(f"integration batch {batch_id!r} did not PASS")
+        expected_members = {(item.family_id, item.member_id) for item in batch.members}
+        actual_members = {
+            (item.family_id, item.member_id) for item in receipt.attestations
+        }
+        if actual_members != expected_members:
+            raise ContractError(f"receipt for batch {batch_id!r} has missing/fabricated members")
+        if any(item.outcome is not ProviderOutcome.PASS for item in receipt.attestations):
+            raise ContractError("only PASS attestations satisfy integration evidence")
+        accepted.extend(receipt.attestations)
+    return tuple(sorted(accepted, key=lambda item: (item.family_id, item.member_id)))
+
+
+def _json_object(path: Path) -> Mapping[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ContractError(f"cannot load integration contract {path}: {error}") from error
+    if not isinstance(value, Mapping):
+        raise ContractError(f"integration contract {path} must contain an object")
+    return value
+
+
+def _catalog(root: Path, execution_owner: str) -> EvidenceCatalog:
+    canonical = Path(sys.executable).resolve()
+    context = ExecutionContext(
+        lane_id="integration",
+        worktree_identity=str(root.resolve()),
+        privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity=(
+            f"{canonical}|{sys.version_info.major}.{sys.version_info.minor}"
+        ),
+        execution_owner=execution_owner,
+        serialized=True,
+        target_identity=None,
+    )
+    return representative_catalog(context)
+
+
+def _cli(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    for name in ("plan", "validate"):
+        command = subparsers.add_parser(name)
+        command.add_argument("--repo-root", required=True, type=Path)
+        command.add_argument("--candidate", required=True)
+        command.add_argument("--execution-owner", required=True)
+        command.add_argument(
+            "--policy",
+            required=True,
+            choices=tuple(item.value for item in IntegrationPolicy),
+        )
+    planning = subparsers.choices["plan"]
+    planning.add_argument("--master-ref", required=True)
+    planning.add_argument("--output", required=True, type=Path)
+    validation = subparsers.choices["validate"]
+    validation.add_argument("--plan", required=True, type=Path)
+    validation.add_argument("--bundle", required=True, type=Path)
+    arguments = parser.parse_args(argv)
+    try:
+        root = arguments.repo_root.resolve()
+        supplied_candidate = _candidate(arguments.candidate)
+        live_candidate = candidate_fingerprint(root)
+        if supplied_candidate != live_candidate:
+            raise ContractError("prepared candidate fingerprint changed before T3 operation")
+        policy = IntegrationPolicy.parse(arguments.policy)
+        catalog = _catalog(root, arguments.execution_owner)
+        if arguments.command == "plan":
+            changeset = collect_development_changeset(
+                root, catalog.digest, base_ref=arguments.master_ref
+            )
+            plan = plan_integration(
+                changeset, catalog, live_candidate, policy=policy
+            )
+            _write_atomic(
+                arguments.output, canonical_json(plan.to_dict()) + b"\n", root
+            )
+            print(f"PLAN_DIGEST={plan.plan_digest}")
+            print(f"CATALOG_DIGEST={plan.catalog_digest}")
+            print(f"CANDIDATE_IDENTITY={plan.source_identity}")
+        else:
+            plan = EvidencePlan.from_dict(_json_object(arguments.plan))
+            bundle = IntegrationBundle.from_dict(_json_object(arguments.bundle))
+            attestations = validate_integration_bundle(
+                plan=plan,
+                catalog=catalog,
+                candidate_fingerprint=live_candidate,
+                policy=policy,
+                bundle=bundle,
+            )
+            print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
+        return 0
+    except (ContractError, OSError) as error:
+        print(f"[BLOCKED] {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli())

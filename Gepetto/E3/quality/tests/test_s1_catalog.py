@@ -124,7 +124,7 @@ class TestRelocation:
             (ReasonCode.CATALOG_CHANGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
 
 
@@ -201,7 +201,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
 
     def test_bounded_s1_change_selects_only_complete_family(self, catalog):
@@ -231,7 +231,7 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):

@@ -179,6 +179,9 @@ class TestCrossDomainFamilies:
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
             family = catalog.family(family_id)
             required = tuple(member for member in family.members if member.required)
+            if family_id == "cross.target_smoke":
+                assert required == ()
+                continue
             assert required
             for member in required:
                 selector = member.id.split(":", 1)[1]
@@ -239,6 +242,7 @@ class TestCrossDomainFamilies:
         assert family.edge_quality is EdgeQuality.INCOMPLETE
         assert family.semantic_proof_required is False
         assert tuple(member.role for member in family.members) == (MemberRole.DIAGNOSTIC,)
+        assert family.members[0].required is False
         assert family.members[0].provider == "powershell_smoke"
 
 
@@ -249,8 +253,9 @@ class TestCrossDomainPlanning:
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
+        assert "cross.target_smoke" in plan.family_ids
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
         path = "Gepetto/EC/contracts/tool_failure_contract.py"
@@ -288,7 +293,7 @@ class TestCrossDomainPlanning:
             ReasonCode.STRUCTURAL_EXPANSION,
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "powershell_smoke", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
 
 
@@ -299,14 +304,30 @@ class TestCrossDomainCatalogInvariants:
         e3 = catalog.boundary("E3")
         assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
         assert (len(m2.blocking_family_ids), m2.complete) == (27, False)
-        assert (len(e3.blocking_family_ids), e3.complete) == (11, False)
+        assert (len(e3.blocking_family_ids), e3.complete) == (10, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "M2"
         }.issubset(m2.blocking_family_ids)
-        assert "cross.target_smoke" in e3.blocking_family_ids
+        assert "cross.target_smoke" not in e3.blocking_family_ids
+        assert "cross.target_smoke" in {family.id for family in catalog.families}
+
+    def test_owner_boundary_rejects_optional_diagnostic_family_as_blocker(self, catalog):
+        e3 = catalog.boundary("E3")
+        invalid = replace(
+            e3,
+            blocking_family_ids=e3.blocking_family_ids + ("cross.target_smoke",),
+        )
+        with pytest.raises(ContractError, match="without required evidence"):
+            EvidenceCatalog(
+                catalog.schema_version,
+                catalog.families,
+                catalog.provider_contexts,
+                tuple(invalid if item.owner == "E3" else item for item in catalog.owner_boundaries),
+                catalog.irrelevant_surfaces,
+            )
 
     def test_catalog_ordering_digest_and_plan_identity_are_deterministic(self, catalog):
         reordered = EvidenceCatalog(
