@@ -99,10 +99,23 @@ The two prose worker segments reach S5 through the bootstrap key M2 fills from
 `codebase_overview` → `bootstrap.pre_task_context`.
 
 `workspace_root` is the one runtime-dependent input. The live worker lifts it
-from the S1 `/health` response (`preflight.py:78-92`) — a running service and a
-per-client governance value. The harness takes it as `--workspace-root` and
-records it in `meta`, so the figure stays reproducible without starting
-anything. It defaults to the repo root.
+from the S1 `/health` response (`preflight.check_s1_health`), which since AP-2f
+answers an authenticated worker-self caller with that client's **MK-governance
+root** (`http_adapter._worker_self_workspace_root`).
+
+The harness resolves the same value from the same store, so the captured line
+matches what a live run receives:
+
+| `meta.workspace_root_source` | Meaning |
+|---|---|
+| `mk_governance` | read from `governance.db` for `meta.client_id` — the live value |
+| `repo_root_fallback` | no provisioned governance DB; the repo root stood in |
+| `explicit` | `--workspace-root` was passed |
+
+Always check `workspace_root_source` before comparing this segment across
+captures: a `repo_root_fallback` figure is not comparable to a `mk_governance`
+one. For `internal_2` the governance root is `d:\` (28 B for the line); the
+repo-root fallback is `D:\Gepetto_Os` (38 B).
 
 The `catalog` channel is a *content source*, not a wire: it exists so a byte
 delta can be attributed to the text that moved. It has no payload total.

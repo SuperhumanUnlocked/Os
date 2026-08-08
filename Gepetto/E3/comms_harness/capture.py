@@ -95,6 +95,11 @@ DEFAULT_CLIENT_ID = "internal_2"
 # gate rather than silently mis-measuring.
 _WORKSPACE_ROOT_TEMPLATE = "The workspace root is: {workspace_root}\n\n"
 
+# MK governance, the single source for a client's workspace root -- the same
+# store S1 reads to answer /health for a worker-self caller (AP-2f) and the
+# same value the Governance panel shows.
+_GOVERNANCE_DB = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
+
 # MCP ToolAnnotations fields carried on the wire, in the MCP field order.
 _ANNOTATION_KEYS: tuple[str, ...] = (
     "title",
@@ -167,11 +172,12 @@ def worker_segments(
     """The four static worker segments, assembled as `worker_loop.py` assembles
     them.
 
-    `workspace_root` is the one runtime-dependent input: the live worker lifts
-    it from the S1 `/health` response (`preflight.py:78-92`), which is a running
-    service and a per-client governance value. The harness takes it as an
-    explicit parameter and records it in the capture meta, so the figure stays
-    reproducible without starting anything.
+    `workspace_root` is the one runtime-dependent input. The live worker lifts
+    it from S1 `/health`, which since AP-2f answers a worker-self caller with
+    that client's MK-governance root (`preflight.check_s1_health` ->
+    `http_adapter._worker_self_workspace_root`). The harness takes it as an
+    explicit parameter -- resolved by default from the same governance store --
+    so the figure is reproducible without starting a service.
     """
     instructions = load_worker_instructions()
     policy = load_worker_policy()
@@ -303,6 +309,29 @@ def catalog_segments() -> list[dict[str, Any]]:
 # ============================================================================
 
 
+def governance_workspace_root(client_id: str) -> str | None:
+    """The client's workspace root from MK governance, or None if unreadable.
+
+    Since AP-2f this is the value a live run actually receives: S1 answers
+    /health with exactly this for an authenticated worker-self caller and S5
+    preflight lifts it (`preflight.check_s1_health`). Reading the same store
+    keeps the harness mirroring live assembly instead of guessing a root.
+
+    None (no DB, no client, no root) rather than a raise: capture must still
+    work on a machine without a provisioned governance DB, and the caller then
+    falls back to the repo root and records that it did.
+    """
+    if not _GOVERNANCE_DB.exists():
+        return None
+    try:
+        from Gepetto.MK.governance.store import MKStore
+
+        client = MKStore(_GOVERNANCE_DB).get_client(client_id)
+    except Exception:
+        return None
+    return getattr(client, "workspace_root", None) if client is not None else None
+
+
 def _git_sha() -> str | None:
     """HEAD of the capture worktree, or None if git cannot answer.
 
@@ -325,10 +354,25 @@ def _git_sha() -> str | None:
     return completed.stdout.strip() or None
 
 
+def resolve_workspace_root(client_id: str) -> tuple[str, str]:
+    """The root to capture with, and where it came from.
+
+    Governance first -- that is what a live run receives. The repo root is only
+    a fallback for a machine without a provisioned governance DB, and the source
+    is recorded in the capture meta so a measurement can never silently claim a
+    root the live path would not have used.
+    """
+    root = governance_workspace_root(client_id)
+    if root is not None:
+        return root, "mk_governance"
+    return str(REPO_ROOT), "repo_root_fallback"
+
+
 def capture(
     workspace_root: str,
     client_id: str = DEFAULT_CLIENT_ID,
     capture_date: str | None = None,
+    workspace_root_source: str = "explicit",
 ) -> dict[str, Any]:
     """The full capture: every segment plus the provenance to reproduce it.
 
@@ -346,6 +390,7 @@ def capture(
             "capture_date": capture_date or date.today().isoformat(),
             "client_id": client_id,
             "workspace_root": workspace_root,
+            "workspace_root_source": workspace_root_source,
         },
         "segments": worker_segments(workspace_root, client_id)
         + mcp_segments()
@@ -366,10 +411,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--workspace-root",
-        default=str(REPO_ROOT),
+        default=None,
         help=(
-            "workspace root the live worker would have been given by S1 /health; "
-            "recorded in meta (default: this repo root)"
+            "workspace root the live worker is given by S1 /health; recorded in "
+            "meta (default: the client's MK-governance root, else this repo root)"
         ),
     )
     parser.add_argument(
@@ -383,10 +428,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.workspace_root is None:
+        workspace_root, source = resolve_workspace_root(args.client_id)
+    else:
+        workspace_root, source = args.workspace_root, "explicit"
+
     payload = capture(
-        workspace_root=args.workspace_root,
+        workspace_root=workspace_root,
         client_id=args.client_id,
         capture_date=args.capture_date,
+        workspace_root_source=source,
     )
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     if args.out:

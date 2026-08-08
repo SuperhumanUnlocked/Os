@@ -202,6 +202,7 @@ class TestCaptureCompleteness:
         assert meta["capture_date"] == "2026-08-08"
         assert meta["client_id"] == capture_mod.DEFAULT_CLIENT_ID
         assert meta["workspace_root"] == str(capture_mod.REPO_ROOT)
+        assert meta["workspace_root_source"] == "explicit"
         assert "git_sha" in meta
 
     def test_capture_is_deterministic(self) -> None:
@@ -222,6 +223,41 @@ class TestCaptureMirrorsLiveCodePaths:
         assert match, "worker_loop.py no longer assembles workspace_info as an f-string"
         live = match.group(1).encode("utf-8").decode("unicode_escape")
         assert live == capture_mod._WORKSPACE_ROOT_TEMPLATE
+
+    def test_workspace_root_default_comes_from_governance_not_a_constant(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AP-2f: the captured root must be the one a live run receives.
+
+        S1 answers a worker-self /health with the client's MK-governance root,
+        so the harness resolves the same value from the same store. The repo
+        root survives only as a fallback for an unprovisioned machine.
+        """
+        monkeypatch.setattr(
+            capture_mod, "governance_workspace_root", lambda _cid: r"D:\Gov_Root"
+        )
+        assert capture_mod.resolve_workspace_root("internal_2") == (
+            r"D:\Gov_Root",
+            "mk_governance",
+        )
+
+    def test_workspace_root_falls_back_to_the_repo_root(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            capture_mod, "governance_workspace_root", lambda _cid: None
+        )
+        assert capture_mod.resolve_workspace_root("internal_2") == (
+            str(capture_mod.REPO_ROOT),
+            "repo_root_fallback",
+        )
+
+    def test_governance_read_is_soft_when_the_db_is_absent(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # No provisioned governance DB must not break a capture.
+        monkeypatch.setattr(capture_mod, "_GOVERNANCE_DB", tmp_path / "nope.db")
+        assert capture_mod.governance_workspace_root("internal_2") is None
 
     def test_tools_block_uses_the_live_whitelist_not_a_hardcode(
         self, captured: dict
