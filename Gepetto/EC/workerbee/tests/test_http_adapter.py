@@ -202,7 +202,9 @@ class TestBootstrapDefaults:
         call_args = mock_run.call_args
         domain_req = call_args.kwargs.get("request") or call_args[0][0]
         assert domain_req.bootstrap.system_prompt == "You are a Gepetto Worker Bee."
-        assert domain_req.bootstrap.tool_descriptions is None
+        # tool_descriptions removed in BL-123 AP-3 (D10-h): the boundary must no
+        # longer carry a slot nothing reads.
+        assert not hasattr(domain_req.bootstrap, "tool_descriptions")
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
     def test_custom_bootstrap(self, mock_run, client):

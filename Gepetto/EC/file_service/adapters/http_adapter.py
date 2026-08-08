@@ -48,6 +48,7 @@ from ..identity_resolver import ip_allowlisted
 
 from Gepetto.M2.flow.operation_router import OperationRouter
 
+from .http_common import extract_and_validate_worker_self
 from .http_deps import get_config
 # Note: check_actor_non_identity is imported directly by the M2/flow
 # router that needs it; http_adapter does not call it.
@@ -138,6 +139,47 @@ async def request_id_middleware(request: Request, call_next):
     return response
 
 
+def _worker_self_workspace_root(request: Request) -> str | None:
+    """The CALLER'S OWN governance workspace root, or None if it cannot claim one.
+
+    /health stays unauthenticated and its anonymous body is unchanged — this
+    key appears only for a caller that authenticates as itself through the
+    worker-self gate (header -> IP binding -> worker_authorized), the same gate
+    /ops/sessions/self/poll uses. 'self' is structural: the root is read for the
+    *authenticated* client_id, never for a wire-supplied target, so there is
+    nothing to spoof and no roster is exposed.
+
+    Fail-soft by design: a denial returns None rather than a non-200. /health is
+    a liveness probe first, and a bad or absent client header must not make S1
+    look unhealthy to M2 or to the workbench.
+
+    Consumer: S5 preflight (``preflight.check_s1_health``) lifts this to inject
+    the workspace-root line at task start. MK governance stays the single
+    source — the value is read per request, never cached or mirrored.
+    """
+    if not (
+        request.headers.get("X-Access-Client-Id")
+        or request.headers.get("X-Client-Id")
+    ):
+        return None
+
+    # The IP-allowlist middleware skips /health, so the peer host that
+    # validate_client_id_for_ip reads is set here exactly as the middleware sets
+    # it. Only the coarse pre-filter is skipped; Layer 2 (resolve_identity)
+    # still runs and is the strictly stronger check.
+    peer = getattr(request.client, "host", None)
+    if peer is None:
+        return None
+    request.state.client_ip = peer
+
+    client_id, error_resp = extract_and_validate_worker_self(request)
+    if error_resp is not None:
+        return None
+
+    client = request.app.state.access_service.mk_store.get_client(client_id)
+    return client.workspace_root if client is not None else None
+
+
 @app.get("/health")
 async def health(
     request: Request,
@@ -149,13 +191,19 @@ async def health(
         1 for b in mk_store.list_all_active_bindings()
         if b.binding_kind == "ip_allowlist"
     )
-    return {
+    payload = {
         "status": "healthy",
         "service": "Gepetto Access Service",
         "version": "1.0.0",
         "http_enabled": config["http"]["enabled"],
         "ip_allowlist_count": ip_allowlist_count,
     }
+    # Present ONLY for an authenticated worker-self caller; absent otherwise,
+    # so the anonymous health body is byte-identical to before.
+    workspace_root = _worker_self_workspace_root(request)
+    if workspace_root is not None:
+        payload["workspace_root"] = workspace_root
+    return payload
 
 
 

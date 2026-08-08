@@ -413,7 +413,8 @@ class TestWorkerTaskRequest:
     def test_default_bootstrap(self):
         req = _sample_request()
         assert req.bootstrap.system_prompt is not None
-        assert req.bootstrap.tool_descriptions is None
+        # tool_descriptions removed in BL-123 AP-3 (D10-h).
+        assert not hasattr(req.bootstrap, "tool_descriptions")
         assert req.bootstrap.pre_task_context is None
 
     def test_request_frozen(self):

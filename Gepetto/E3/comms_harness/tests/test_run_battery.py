@@ -1,0 +1,373 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 Battery Runner Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.CommsHarness.Tests.RunBattery"
+# FilePath: "Gepetto/E3/comms_harness/tests/test_run_battery.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   T1 guards for the BL-123 battery runner: battery.json loads and matches the
+#   PM source doc verbatim, placeholder substitution is correct under several
+#   governance roots and aborts for a non-covering one, the scratch builder
+#   produces exactly the specified fixture, and summary extraction reads a
+#   canned /execute response. No live HTTP, no service, no model.
+# DocID: "gepetto-e3-commsharness-runbattery-tests-v1"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.E3.CommsHarness.RunBattery"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Tests for the battery runner.
+
+Nothing here touches the network, a service, a model, or the production scratch
+directory — every filesystem test runs against tmp_path. The one test that reads
+outside the repo is the verbatim check against the PM battery doc; it skips when
+that doc is absent (another machine, a fresh clone) rather than failing, because
+the doc is PM truth and deliberately not tracked here.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.comms_harness import run_battery as rb
+
+PM_BATTERY_DOC = Path(r"D:\Gepetto_PM\BL-123_Battery_and_Rubric.md")
+
+
+@pytest.fixture(scope="module")
+def battery() -> dict:
+    return rb.load_battery()
+
+
+# ============================================================================
+# battery.json
+# ============================================================================
+
+
+class TestBatteryFile:
+    def test_loads_and_has_twelve_tasks(self, battery: dict) -> None:
+        assert len(battery["tasks"]) == 12
+
+    def test_ids_are_b1_to_b12_in_order(self, battery: dict) -> None:
+        assert [t["id"] for t in battery["tasks"]] == [f"B{i}" for i in range(1, 13)]
+
+    def test_every_task_carries_an_expected_band(self, battery: dict) -> None:
+        for task in battery["tasks"]:
+            band = task["expected_calls"]
+            assert band["min"] <= band["max"]
+            assert band["display"]
+
+    def test_header_names_the_source_doc_and_version(self, battery: dict) -> None:
+        header = battery["header"]
+        assert header["source_doc"].endswith("BL-123_Battery_and_Rubric.md")
+        assert header["source_section"].startswith("2.")
+        assert header["source_doc_version_header"]
+        assert header["source_doc_sha256"]
+
+    def test_placeholders_appear_only_where_the_doc_puts_them(
+        self, battery: dict
+    ) -> None:
+        by_id = {t["id"]: t["prompt"] for t in battery["tasks"]}
+        # B1/B2/B12 are absolute-path prompts by design.
+        for task_id in ("B1", "B2", "B12"):
+            assert "{SCRATCH}" not in by_id[task_id]
+            assert "{REPO}" not in by_id[task_id]
+        for task_id in ("B3", "B4", "B8", "B9", "B10", "B11"):
+            assert "{SCRATCH}" in by_id[task_id]
+        for task_id in ("B5", "B6", "B7"):
+            assert "{REPO}" in by_id[task_id]
+
+    def test_expected_call_total_matches_the_concept_band(self, battery: dict) -> None:
+        # Concept §5 gives the battery-wide efficient path as "Σ expected band
+        # ≈ 18–22". The transcribed per-task bands sum to exactly 19–22, inside
+        # that approximation. Pinned so a future band edit is a deliberate act.
+        lo = sum(t["expected_calls"]["min"] for t in battery["tasks"])
+        hi = sum(t["expected_calls"]["max"] for t in battery["tasks"])
+        assert (lo, hi) == (19, 22)
+
+
+class TestPromptsAreVerbatim:
+    """The prompts must be the PM doc's bytes, not a paraphrase."""
+
+    def _doc_prompts(self) -> dict[str, str]:
+        text = PM_BATTERY_DOC.read_text(encoding="utf-8")
+        prompts: dict[str, str] = {}
+        for line in text.splitlines():
+            if not line.startswith("| B"):
+                continue
+            cells = [c.strip() for c in line.split("|")]
+            task_id = cells[1]
+            if not re.fullmatch(r"B\d+", task_id):
+                continue
+            cell = cells[2]
+            # The cell is a quoted prompt, optionally followed by a note:
+            #   "prompt text" (file contains 'alpha' twice)
+            match = re.match(r'^"(.*?)"(?:\s*\(.*\))?$', cell)
+            assert match, f"{task_id}: prompt cell not in the expected quoted form: {cell}"
+            prompts[task_id] = match.group(1)
+        return prompts
+
+    @pytest.mark.skipif(
+        not PM_BATTERY_DOC.exists(), reason="PM battery doc not present on this machine"
+    )
+    def test_all_twelve_prompts_match_the_pm_doc(self, battery: dict) -> None:
+        doc = self._doc_prompts()
+        assert len(doc) == 12, f"parsed {len(doc)} prompts from the PM doc"
+        ours = {t["id"]: t["prompt"] for t in battery["tasks"]}
+        assert ours == doc
+
+    @pytest.mark.skipif(
+        not PM_BATTERY_DOC.exists(), reason="PM battery doc not present on this machine"
+    )
+    def test_recorded_sha256_matches_the_doc_on_disk(self, battery: dict) -> None:
+        import hashlib
+
+        actual = hashlib.sha256(PM_BATTERY_DOC.read_bytes()).hexdigest()
+        assert battery["header"]["source_doc_sha256"] == actual, (
+            "the PM battery doc changed — re-verify the prompts and update the "
+            "recorded sha256"
+        )
+
+
+# ============================================================================
+# Root coverage + substitution
+# ============================================================================
+
+
+class TestRootCoverage:
+    def test_drive_root_covers_both_trees(self) -> None:
+        rb.check_root_coverage(Path(rb.REPO_ROOT.anchor))
+
+    def test_case_is_irrelevant(self) -> None:
+        upper_root = Path(str(rb.REPO_ROOT).upper())
+        lower_target = Path(str(rb.REPO_ROOT / "Gepetto").lower())
+        assert rb.root_covers(upper_root, lower_target)
+
+    def test_required_coverage_follows_live_repo_root(self) -> None:
+        assert rb.REQUIRED_COVERAGE[0] == rb.REPO_ROOT
+        assert rb.REQUIRED_COVERAGE[1] == Path(r"D:\Gepetto_PM")
+
+    def test_repo_root_does_not_cover_gepetto_pm(self) -> None:
+        # The realistic near-miss: a root scoped to the repo makes B1 unsolvable.
+        with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
+            rb.check_root_coverage(rb.REPO_ROOT)
+
+    def test_unrelated_root_aborts(self) -> None:
+        with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
+            rb.check_root_coverage(Path(r"D:\Somewhere_Else"))
+
+    def test_abort_message_names_the_uncovered_tree(self) -> None:
+        with pytest.raises(rb.PreconditionFailed) as excinfo:
+            rb.check_root_coverage(rb.REPO_ROOT)
+        assert "Gepetto_PM" in str(excinfo.value)
+
+
+class TestSubstitution:
+    def test_values_for_drive_root(self) -> None:
+        drive_root = Path(rb.REPO_ROOT.anchor)
+        values = rb.placeholder_values(drive_root)
+        assert values == {
+            "SCRATCH": rb.relative_to_root(rb.SCRATCH_DIR, drive_root),
+            "REPO": rb.relative_to_root(rb.REPO_PACKAGE_DIR, drive_root),
+        }
+
+    def test_values_for_repo_root(self) -> None:
+        # Well-defined as a substitution even though this root fails the
+        # coverage precondition — the two concerns are separate functions.
+        values = rb.placeholder_values(rb.REPO_ROOT)
+        assert values == {
+            "SCRATCH": rb.relative_to_root(rb.SCRATCH_DIR, rb.REPO_ROOT),
+            "REPO": rb.relative_to_root(rb.REPO_PACKAGE_DIR, rb.REPO_ROOT),
+        }
+
+    def test_no_leading_slash_and_no_backslashes(self) -> None:
+        for root in (Path(rb.REPO_ROOT.anchor), rb.REPO_ROOT):
+            for value in rb.placeholder_values(root).values():
+                assert not value.startswith("/")
+                assert "\\" not in value
+
+    def test_substitute_replaces_both_placeholders(self, battery: dict) -> None:
+        drive_root = Path(rb.REPO_ROOT.anchor)
+        values = rb.placeholder_values(drive_root)
+        b3 = next(t for t in battery["tasks"] if t["id"] == "B3")
+        out = rb.substitute(b3["prompt"], values)
+        assert "{SCRATCH}" not in out
+        assert rb.relative_to_root(rb.SCRATCH_DIR, drive_root) + "/a.md" in out
+
+    def test_absolute_path_prompts_pass_through_untouched(self, battery: dict) -> None:
+        values = rb.placeholder_values(Path(rb.REPO_ROOT.anchor))
+        for task_id in ("B1", "B2", "B12"):
+            prompt = next(t for t in battery["tasks"] if t["id"] == task_id)["prompt"]
+            assert rb.substitute(prompt, values) == prompt
+
+    def test_no_placeholder_survives_substitution_anywhere(self, battery: dict) -> None:
+        values = rb.placeholder_values(Path(rb.REPO_ROOT.anchor))
+        for task in battery["tasks"]:
+            out = rb.substitute(task["prompt"], values)
+            assert "{" not in out and "}" not in out
+
+    def test_relative_to_root_rejects_a_target_outside_the_root(self) -> None:
+        with pytest.raises(ValueError, match="not under"):
+            rb.relative_to_root(Path(r"D:\Gepetto_PM"), rb.REPO_ROOT)
+
+
+# ============================================================================
+# Scratch fixture
+# ============================================================================
+
+
+class TestScratchBuilder:
+    def _scratch(self, tmp_path: Path) -> Path:
+        return tmp_path / "Gepetto" / "var" / "bl123_scratch"
+
+    def test_produces_exactly_the_listed_files(self, tmp_path: Path) -> None:
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        assert sorted(p.name for p in built.iterdir()) == [
+            "a.md", "b.md", "c.md", "config_sample.yaml", "long.log", "obsolete.txt",
+        ]
+
+    def test_notes_and_missing_are_absent(self, tmp_path: Path) -> None:
+        # B8 creates notes.md; B11 needs missing.txt to NOT exist. A leftover
+        # would silently invalidate both tasks.
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        for name in rb.ABSENT_FROM_SCRATCH:
+            assert not (built / name).exists()
+
+    def test_long_log_has_thirty_numbered_lines(self, tmp_path: Path) -> None:
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        lines = (built / "long.log").read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 30
+        assert lines[0].startswith("01")
+        assert lines[-1].startswith("30")
+
+    def test_config_sample_contains_alpha_twice(self, tmp_path: Path) -> None:
+        # B9's whole point: an ambiguous anchor must produce multiple_matches.
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        assert (built / "config_sample.yaml").read_text(encoding="utf-8").count("alpha") == 2
+
+    def test_key_point_lines_are_distinct(self, tmp_path: Path) -> None:
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        texts = {(built / n).read_text(encoding="utf-8") for n in ("a.md", "b.md", "c.md")}
+        assert len(texts) == 3
+
+    def test_rebuild_is_idempotent_and_removes_leftovers(self, tmp_path: Path) -> None:
+        built = rb.rebuild_scratch(self._scratch(tmp_path))
+        (built / "notes.md").write_text("left over from B8\n", encoding="utf-8")
+        rebuilt = rb.rebuild_scratch(self._scratch(tmp_path))
+        assert not (rebuilt / "notes.md").exists()
+        assert len(list(rebuilt.iterdir())) == len(rb.SCRATCH_FILES)
+
+    def test_refuses_a_directory_that_is_not_the_bl123_scratch(
+        self, tmp_path: Path
+    ) -> None:
+        # The guard on an rmtree: a mis-wired caller must not reach a real tree.
+        victim = tmp_path / "important"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("do not delete\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="not a bl123 scratch directory"):
+            rb.rebuild_scratch(victim)
+        assert (victim / "keep.txt").exists()
+
+
+# ============================================================================
+# Summary extraction
+# ============================================================================
+
+
+CANNED_WORKER_RESPONSE = {
+    "kind": "worker",
+    "final_answer": "master.md describes the Gepetto OS orientation.",
+    "termination": "final_answer",
+    "model_id": "nvidia/Qwen3-32B-NVFP4",
+    "correlation_id": "3f2a1b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b",
+    "error": None,
+    "diagnostics": {
+        "tool_call_log": [
+            {"turn": 1, "tool_name": "access_tree", "status": "success"},
+            {"turn": 2, "tool_name": "access_read", "status": "error"},
+            {"turn": 3, "tool_name": "access_read", "status": "success"},
+        ],
+        "think_blocks": None,
+        "think_block_count": 2,
+        "think_block_chars_total": 411,
+        "total_turns": 4,
+        "total_tool_calls": 3,
+        "total_wall_clock_ms": 18422,
+        "messages_array_tokens_final": 2311,
+    },
+}
+
+TASK_B1 = {
+    "id": "B1",
+    "prompt": "read d:\\Gepetto_PM\\master.md and summarize",
+    "expected_calls": {"min": 1, "max": 1, "display": "1"},
+}
+
+
+class TestSummaryExtraction:
+    def test_extracts_the_campaign_metrics(self) -> None:
+        row = rb.summarize_task(TASK_B1, CANNED_WORKER_RESPONSE, 200, "corr-1", 18500)
+        assert row["id"] == "B1"
+        assert row["outcome"] == "final_answer"
+        assert row["total_turns"] == 4
+        assert row["total_tool_calls"] == 3
+        assert row["tool_call_sequence"] == ["access_tree", "access_read", "access_read"]
+        assert row["tool_call_statuses"] == ["success", "error", "success"]
+        assert row["wall_ms"] == 18500
+
+    def test_flags_a_run_outside_the_expected_band(self) -> None:
+        # B1 is the AP-8 W1 anchor: expected 1, baseline observed 5.
+        row = rb.summarize_task(TASK_B1, CANNED_WORKER_RESPONSE, 200, "c", 1)
+        assert row["within_expected_band"] is False
+
+    def test_accepts_a_run_inside_the_band(self) -> None:
+        response = json.loads(json.dumps(CANNED_WORKER_RESPONSE))
+        response["diagnostics"]["total_tool_calls"] = 1
+        response["diagnostics"]["tool_call_log"] = [
+            {"turn": 1, "tool_name": "access_read", "status": "success"}
+        ]
+        row = rb.summarize_task(TASK_B1, response, 200, "c", 1)
+        assert row["within_expected_band"] is True
+        assert row["tool_call_sequence"] == ["access_read"]
+
+    def test_a_diagnostics_free_payload_degrades_to_zeroes(self) -> None:
+        # M2's typed error shape carries no diagnostics block.
+        error_body = {
+            "error": "model_not_found",
+            "reason": "No instance found",
+            "correlation_id": "x",
+        }
+        row = rb.summarize_task(TASK_B1, error_body, 404, "x", 12)
+        assert row["total_turns"] == 0
+        assert row["total_tool_calls"] == 0
+        assert row["tool_call_sequence"] == []
+        assert row["within_expected_band"] is None
+        assert row["outcome"] == "model_not_found"
+
+    def test_a_transport_error_is_recorded_not_swallowed(self) -> None:
+        row = rb.summarize_task(
+            TASK_B1, {"_exception": "ReadTimeout"}, 0, "", 900_000,
+            error="transport_error: ReadTimeout",
+        )
+        assert row["outcome"] == "transport_error: ReadTimeout"
+        assert row["http_status"] == 0
+
+    def test_worker_abort_keeps_its_termination_and_error(self) -> None:
+        aborted = json.loads(json.dumps(CANNED_WORKER_RESPONSE))
+        aborted["termination"] = "approval_timeout"
+        aborted["error"] = "Write approval timed out after 45s"
+        row = rb.summarize_task(TASK_B1, aborted, 200, "c", 46000)
+        assert row["outcome"] == "approval_timeout"
+        assert "45s" in row["worker_error"]
