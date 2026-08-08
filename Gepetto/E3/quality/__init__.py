@@ -20,6 +20,8 @@
 
 """Development and integration evidence contracts, planning, and validation."""
 
+from importlib import import_module
+
 from .contracts import (
     SCHEMA_VERSION,
     Attestation,
@@ -58,25 +60,33 @@ from .catalog import (
     representative_catalog,
 )
 from .planner import plan_development
-from .execution import (
-    ExecutionReceipt,
-    ProviderInvocation,
-    build_provider_invocation,
-    execute_plan_batch,
-    validate_development_plan,
-    validate_plan_satisfaction,
-)
 from .source import collect_development_changeset, parse_raw_diff
-from .integration import (
-    IntegrationBundle,
-    IntegrationPolicy,
-    candidate_fingerprint,
-    execute_integration_batch,
-    integration_identity,
-    plan_integration,
-    validate_integration_bundle,
-    validate_integration_plan,
-)
+
+_LAZY_EXPORTS = {
+    "ExecutionReceipt": (".execution", "ExecutionReceipt"),
+    "ProviderInvocation": (".execution", "ProviderInvocation"),
+    "build_provider_invocation": (".execution", "build_provider_invocation"),
+    "execute_plan_batch": (".execution", "execute_plan_batch"),
+    "validate_development_plan": (".execution", "validate_development_plan"),
+    "validate_plan_satisfaction": (".execution", "validate_plan_satisfaction"),
+    "IntegrationBundle": (".integration", "IntegrationBundle"),
+    "IntegrationPolicy": (".integration", "IntegrationPolicy"),
+    "candidate_fingerprint": (".integration", "candidate_fingerprint"),
+    "execute_integration_batch": (".integration", "execute_integration_batch"),
+    "integration_identity": (".integration", "integration_identity"),
+    "plan_integration": (".integration", "plan_integration"),
+    "validate_integration_bundle": (".integration", "validate_integration_bundle"),
+    "validate_integration_plan": (".integration", "validate_integration_plan"),
+}
+
+
+def __getattr__(name):
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(target[0], __name__), target[1])
+    globals()[name] = value
+    return value
 
 __all__ = [
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",

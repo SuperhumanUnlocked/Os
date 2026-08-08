@@ -267,9 +267,9 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
     if not isinstance(catalog, EvidenceCatalog):
         raise ContractError("execution requires a validated EvidenceCatalog")
     if plan.lifecycle is not PlanLifecycle.DEVELOPMENT:
-        raise ContractError("replacement execution accepts DEVELOPMENT plans only")
+        raise ContractError("development execution accepts DEVELOPMENT plans only")
     if plan.requested_gate not in (GateLevel.T1, GateLevel.T2):
-        raise ContractError("replacement execution accepts T1/T2 plans only")
+        raise ContractError("development execution accepts T1/T2 plans only")
     if plan.catalog_digest != catalog.digest:
         raise ContractError("plan catalog digest does not match live catalog content")
     selected = set(plan.family_ids)
@@ -332,11 +332,18 @@ def build_provider_invocation(
     canonical_python: Path,
     powershell_path: Path,
     parallel_pytest: bool = False,
+    pytest_basetemp: Path | None = None,
 ) -> ProviderInvocation:
     """Build a provider command without accepting caller command text."""
     if type(parallel_pytest) is not bool:
         raise ContractError("parallel_pytest must be a boolean")
-    pytest_policy = ("-q", "-n", "auto") if parallel_pytest else ("-q",)
+    basetemp_policy = (
+        (f"--basetemp={pytest_basetemp.resolve()}",)
+        if pytest_basetemp is not None else ()
+    )
+    pytest_policy = basetemp_policy + (
+        ("-q", "-n", "auto") if parallel_pytest else ("-q",)
+    )
     if batch.provider in _PYTEST_PROVIDERS:
         prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))

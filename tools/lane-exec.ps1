@@ -1,14 +1,13 @@
 <#
 .SYNOPSIS
-    Runs a legacy command or one plan-authorized development evidence batch.
+    Runs focused T0/NoTest commands or one plan-authorized T1/T2 evidence batch.
 
 .DESCRIPTION
     Sets the working directory and PYTHONPATH to -LaneRoot, proves the lane
     binding with Gepetto.E3.devtools.provenance via the CANONICAL interpreter.
-    During the BL-118 bootstrap, T1/T2 preserve their existing -Command behavior
-    unless -EvidencePlanPath is supplied. That explicit replacement mode forbids
-    -Command and derives execution only from the named authorized ProviderBatch.
-    AP-7 removes the temporary legacy T1/T2 branch when plan binding activates.
+    T1/T2 are intrinsically plan-bound: they forbid -Command and derive execution
+    only from the named authorized ProviderBatch. T0 and NoTest retain the
+    caller-selected command path and cannot accept evidence parameters.
 
     The canonical interpreter is <LaneRoot>\.venv\Scripts\python.exe for the
     primary lane. A non-primary lane owns no .venv (D23), so pass
@@ -25,8 +24,8 @@
     wrapper derives the basetemp itself and OWNS it: it removes it before the run
     and hands it to the child as PYTEST_ADDOPTS. T1/T2 also receive the controlled
     `-n auto` xdist default from this same wrapper-owned variable; T0 does not.
-    A replacement batch is serial only when its validated execution context sets
-    `serialized=true`. The basetemp map below is
+    A plan-authorized batch is serial only when its validated execution context
+    sets `serialized=true`. The basetemp map below is
     executable policy carried in this file - it is never parsed out of master.md,
     and there is no parameter, no environment variable and no test hook that can
     redirect it.
@@ -51,10 +50,10 @@
 
     A CLI --basetemp beats PYTEST_ADDOPTS, and a merged PYTEST_ADDOPTS is just a
     slower bypass, so for a test gate both are refused outright rather than
-    reconciled: --basetemp anywhere in -Command, and any non-empty inherited
-    PYTEST_ADDOPTS. Caller-owned xdist flags are likewise refused for T1/T2 so
-    there is one parallelism authority. -Command is never rewritten or appended to. The
-    variable belongs to one run: it is cleared again once the child exits, so
+    reconciled: --basetemp in a T0 command, and any non-empty inherited
+    PYTEST_ADDOPTS. T1/T2 never accept a caller command, so their xdist policy
+    has one authority. -Command is never rewritten or appended to. The variable
+    belongs to one run: it is cleared again once the child exits, so
     running the wrapper twice from the same shell does not trip its own guard.
 
     -Gate NoTest is a CALLER DECLARATION, not a proof. -Command is a free
@@ -68,11 +67,12 @@
     Assigned lane root (worktree). Required.
 
 .PARAMETER Command
-    Legacy command line to execute after provenance passes. Required for T0,
-    NoTest, and pre-activation T1/T2. Forbidden with -EvidencePlanPath.
+    Caller-selected command executed after provenance passes. Required only for
+    T0 and NoTest; forbidden for T1/T2.
 
 .PARAMETER EvidencePlanPath
-    Explicitly activates the BL-118 replacement path for T1/T2.
+    Validated DEVELOPMENT EvidencePlan. Mandatory for T1/T2 and forbidden for
+    T0/NoTest.
 
 .PARAMETER BatchId
     ProviderBatch identity to execute from the EvidencePlan.
@@ -102,13 +102,14 @@
     the resolved `pwsh`. Anything reporting a major version below 7 is refused.
 
 .EXAMPLE
-    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T1 -Lane 1 `
-        -Command "python -m pytest Gepetto\M2 -q"
+    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T0 -Lane 1 `
+        -Command "python -m pytest Gepetto\M2\tests\test_profiles.py -q"
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os_Worktrees\lane-2 -NonPrimary `
         -Gate T1 -Lane 2 -CanonicalPython D:\Gepetto_Os\.venv\Scripts\python.exe `
-        -Command "python -m pytest Gepetto\M2 -q"
+        -EvidencePlanPath D:\Temp\t1-plan.json -BatchId batch:abc `
+        -AttestationOutput D:\Temp\t1-receipt.json -ExecutionOwner EX2
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate NoTest -Command "python -V"
@@ -137,7 +138,6 @@ $ValidGates = @('T0', 'T1', 'T2', 'NoTest')
 $TestGates = @('T0', 'T1', 'T2')
 $ValidLanes = @('1', '2')
 $BasetempRoot = 'D:\Temp'
-$ReplacementMode = [bool]$EvidencePlanPath
 
 function Block {
     param([Parameter(Mandatory = $true)][string[]]$Reason)
@@ -195,36 +195,34 @@ if (($LaneGiven -eq '2') -and (-not $NonPrimary)) {
             "be proven non-primary by the provenance preflight.")
 }
 
-# Bootstrap transition: the explicit plan parameter selects the replacement
-# branch. There is no mixed mode and therefore no free-form evidence substitute.
-if ($ReplacementMode) {
-    if ($GateName -notin @('T1', 'T2')) {
-        Block @("-EvidencePlanPath is valid only for replacement-mode T1/T2.")
-    }
+$PlanBoundExecution = $GateName -in @('T1', 'T2')
+if ($PlanBoundExecution) {
     if ($Command) {
-        Block @("-Command is forbidden with -EvidencePlanPath.",
-                "Replacement evidence is derived only from the authorized ProviderBatch.")
+        Block @("-Command is forbidden for plan-bound $GateName.",
+                "Evidence is derived only from the authorized ProviderBatch.")
     }
-    if (-not $BatchId) { Block @("-BatchId is mandatory with -EvidencePlanPath.") }
+    if (-not $EvidencePlanPath) { Block @("-EvidencePlanPath is mandatory for $GateName.") }
+    if (-not $BatchId) { Block @("-BatchId is mandatory for $GateName.") }
     if (-not $AttestationOutput) {
-        Block @("-AttestationOutput is mandatory with -EvidencePlanPath.")
+        Block @("-AttestationOutput is mandatory for $GateName.")
     }
     if (-not $ExecutionOwner) {
-        Block @("-ExecutionOwner is mandatory with -EvidencePlanPath.")
+        Block @("-ExecutionOwner is mandatory for $GateName.")
     }
     if (-not (Test-Path -LiteralPath $EvidencePlanPath -PathType Leaf)) {
         Block @("-EvidencePlanPath not found: $EvidencePlanPath")
     }
 } else {
     if (-not $Command) {
-        Block @("-Command is mandatory unless -EvidencePlanPath activates replacement T1/T2.")
+        Block @("-Command is mandatory for $GateName.")
     }
-    if ($BatchId -or $AttestationOutput -or $ExecutionOwner -or $Serialized -or $TargetIdentity) {
-        Block @("Plan-bound parameters require -EvidencePlanPath.")
+    if ($EvidencePlanPath -or $BatchId -or $AttestationOutput -or $ExecutionOwner -or
+        $Serialized -or $TargetIdentity) {
+        Block @("Evidence parameters are forbidden for $GateName.")
     }
 }
 $ParallelPytest = (($GateName -eq 'T1') -or ($GateName -eq 'T2')) -and
-    (-not ($ReplacementMode -and $Serialized))
+    (-not $Serialized)
 
 # === 3. basetemp collisions ===
 $InheritedAddopts = ''
@@ -233,15 +231,10 @@ if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
 }
 
 if ($TestGates -contains $GateName) {
-    if ((-not $ReplacementMode) -and ($Command -match '--basetemp')) {
+    if ((-not $PlanBoundExecution) -and ($Command -match '--basetemp')) {
         Block @("--basetemp in -Command. The wrapper owns the basetemp for $GateName.",
                 "A CLI --basetemp beats PYTEST_ADDOPTS, so this is not merged and",
                 "not rewritten - remove it from -Command.")
-    }
-    if ($ParallelPytest -and (-not $ReplacementMode) -and
-        ($Command -match '(?i)(?:^|[\s''"])(?:-n(?=$|[\s=''"0-9]|auto)|--numprocesses(?=$|[\s=''"]))')) {
-        Block @("xdist worker selection in -Command. The wrapper owns '-n auto' for $GateName.",
-                "Remove caller-owned -n/--numprocesses flags; parallelism is controlled gate policy.")
     }
     if ($InheritedAddopts) {
         Block @("Inherited PYTEST_ADDOPTS is not empty: '$InheritedAddopts'.",
@@ -389,7 +382,7 @@ if ($PwshMajor -lt 7) {
 }
 
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
-if ($ReplacementMode) {
+if ($PlanBoundExecution) {
     $planPath = (Resolve-Path -LiteralPath $EvidencePlanPath).Path
     $serializedValue = if ($Serialized) { 'true' } else { 'false' }
     $executionArgs = @(

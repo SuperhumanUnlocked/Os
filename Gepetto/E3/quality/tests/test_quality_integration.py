@@ -519,6 +519,10 @@ class TestIntegrationPlanning:
                 returncode=0, stdout="ok", stderr=""
             ),
         )
+        assert any(item.startswith("--basetemp=") for item in calls[0])
+        assert plan.plan_digest[-16:] in next(
+            item for item in calls[0] if item.startswith("--basetemp=")
+        )
         assert calls[0][-3:] == ("-q", "-n", "auto")
 
     def test_diagnostic_only_family_has_no_batch_and_does_not_block(self, catalog):

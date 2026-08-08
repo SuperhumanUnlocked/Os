@@ -13,11 +13,10 @@
     A command invoked in an illegal phase is a hard error and leaves the lock
     untouched.
 
-    Gates are run by the operator or executor BETWEEN prepare and verify.
-    During the BL-118 bootstrap, supplying -EvidencePlanPath to prepare creates
-    and locks a candidate-bound T3 plan. Such a lock can be verified only with
-    that plan and -EvidenceBundlePath; legacy-prepared locks retain the current
-    pre-activation verification route until AP-7.
+    Prepare always creates and locks a fresh candidate-bound T3 EvidencePlan.
+    Authorized batches are executed and assembled between prepare and verify.
+    Verify independently validates the exact complete IntegrationBundle before
+    the candidate can enter VERIFIED.
 
 .PARAMETER Command
     status | preflight | prepare | verify | abort | release
@@ -33,24 +32,15 @@
     <RepoRoot>\.venv\Scripts\python.exe, falling back to D:\Gepetto_Os's.
 
 .PARAMETER EvidencePlanPath
-    Explicitly activates candidate-bound replacement preparation/verification.
+    Required destination for prepare and exact locked plan for verify.
 
 .PARAMETER EvidenceBundlePath
-    Transient T3 bundle required when verifying a replacement-prepared lock.
-
-.PARAMETER EvidencePolicy
-    Off or RequireFullPytest. The prepare value is recorded in the lock and
-    cannot be downgraded during verify.
+    Transient exact T3 bundle required by verify.
 
 .PARAMETER ExecutionOwner
     Explicit execution-owner identity used by the live E3 catalog context.
 
 .NOTES
-    Canonical-version rule: from the BL-119 merge onward this script is run
-    from the current master version. DURING BL-119 the feature-branch copy is
-    authoritative - a documented bootstrap exception, because the guard does
-    not yet exist on master.
-
     PowerShell 5.1 compatible: no ternary, no ?? operator, no && chaining.
 #>
 
@@ -66,8 +56,6 @@ param(
     [string]$Remote = 'origin',
     [string]$EvidencePlanPath,
     [string]$EvidenceBundlePath,
-    [ValidateSet('Off', 'RequireFullPytest')]
-    [string]$EvidencePolicy,
     [string]$ExecutionOwner
 )
 
@@ -81,6 +69,7 @@ $PHASE_INTEGRATING = 'INTEGRATING'
 $PHASE_VERIFIED = 'VERIFIED'
 $PHASE_RELEASED = 'RELEASED'
 $PHASE_ABORTED = 'ABORTED'
+$PRODUCTION_T3_POLICY = 'require_full_pytest'
 
 # --- exit codes -------------------------------------------------------------
 $EXIT_OK = 0
@@ -215,25 +204,19 @@ function Resolve-CanonicalPython {
     return 'D:\Gepetto_Os\.venv\Scripts\python.exe'
 }
 
-function Get-EvidencePolicyValue {
-    if ($EvidencePolicy -eq 'RequireFullPytest') { return 'require_full_pytest' }
-    return 'off'
-}
-
 function Invoke-T3Plan($lock) {
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
         Write-Bad "canonical python not found ($py) - T3 plan NOT created"
         return $false
     }
-    $policy = Get-EvidencePolicyValue
     $entry = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
     $t3Args = @(
         '-c', $entry, 'plan',
         '--repo-root', $script:Root,
         '--candidate', $lock.candidate,
         '--execution-owner', $ExecutionOwner,
-        '--policy', $policy,
+        '--policy', $PRODUCTION_T3_POLICY,
         '--master-ref', $MasterRef,
         '--output', $EvidencePlanPath
     )
@@ -254,7 +237,7 @@ function Invoke-T3Plan($lock) {
         $plan = Get-Content -LiteralPath $EvidencePlanPath -Raw | ConvertFrom-Json
         $lock.t3_plan_digest = $plan.plan_digest
         $lock.t3_catalog_digest = $plan.catalog_digest
-        $lock.t3_policy = $policy
+        $lock.t3_policy = $PRODUCTION_T3_POLICY
         Write-Lock $lock
     } catch {
         Write-Bad "created T3 plan is unreadable: $($_.Exception.Message)"
@@ -462,18 +445,12 @@ function Cmd-Prepare {
     $lock = Read-Lock
     Assert-Phase $lock @($PHASE_IDLE) | Out-Null
 
-    $replacementPrepare = [bool]$EvidencePlanPath
-    if ($replacementPrepare) {
-        if (-not $ExecutionOwner) {
-            Write-Bad '-ExecutionOwner is mandatory for replacement-mode prepare'
-            return $EXIT_ILLEGAL
-        }
-        if ($EvidenceBundlePath) {
-            Write-Bad '-EvidenceBundlePath is valid only for replacement-mode verify'
-            return $EXIT_ILLEGAL
-        }
-    } elseif ($EvidenceBundlePath -or $EvidencePolicy -or $ExecutionOwner) {
-        Write-Bad 'T3 evidence parameters require -EvidencePlanPath'
+    if (-not $EvidencePlanPath -or -not $ExecutionOwner) {
+        Write-Bad 'prepare requires -EvidencePlanPath and -ExecutionOwner'
+        return $EXIT_ILLEGAL
+    }
+    if ($EvidenceBundlePath) {
+        Write-Bad '-EvidenceBundlePath is valid only for verify'
         return $EXIT_ILLEGAL
     }
 
@@ -510,24 +487,18 @@ function Cmd-Prepare {
     $lock.candidate = Get-CandidateFingerprint
     Write-Lock $lock
     Write-Ok "candidate fingerprint $($lock.candidate.Substring(0,12))"
-    if ($replacementPrepare) {
-        Write-Step 'create fresh candidate-bound T3 EvidencePlan'
-        if (-not (Invoke-T3Plan $lock)) {
-            Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-            Invoke-Git @('switch', $branch) -AllowFail | Out-Null
-            Clear-Lock
-            Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
-            return $EXIT_BLOCKED
-        }
+    Write-Step 'create fresh candidate-bound T3 EvidencePlan'
+    if (-not (Invoke-T3Plan $lock)) {
+        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        Invoke-Git @('switch', $branch) -AllowFail | Out-Null
+        Clear-Lock
+        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+        return $EXIT_BLOCKED
     }
     Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
     Write-Host ""
-    if ($replacementPrepare) {
-        Write-Host "Next: execute each printed T3 batch with 'python -m Gepetto.E3.quality.integration execute'," -ForegroundColor Gray
-        Write-Host "      assemble receipts with the integration 'assemble' command, then verify the bundle." -ForegroundColor Gray
-    } else {
-        Write-Host "Next: run the declared gates, then '.\tools\dev-lanes.ps1 verify'." -ForegroundColor Gray
-    }
+    Write-Host "Next: execute each printed T3 batch with 'python -m Gepetto.E3.quality.integration execute'," -ForegroundColor Gray
+    Write-Host "      assemble receipts with the integration 'assemble' command, then verify the bundle." -ForegroundColor Gray
     return $EXIT_OK
 }
 
@@ -535,18 +506,16 @@ function Cmd-Verify {
     $lock = Read-Lock
     Assert-Phase $lock @($PHASE_INTEGRATING) | Out-Null
     $problems = @()
-    $replacementPrepared = [bool]$lock.t3_plan_digest
-    if ($replacementPrepared) {
-        if (-not $EvidencePlanPath -or -not $EvidenceBundlePath -or -not $ExecutionOwner) {
-            Write-Bad 'replacement-mode verify requires -EvidencePlanPath, -EvidenceBundlePath, and -ExecutionOwner'
-            return $EXIT_ILLEGAL
-        }
-        if ($EvidencePolicy -and (Get-EvidencePolicyValue) -ne $lock.t3_policy) {
-            Write-Bad 'verify evidence policy does not match the policy locked at prepare'
-            return $EXIT_ILLEGAL
-        }
-    } elseif ($EvidencePlanPath -or $EvidenceBundlePath -or $EvidencePolicy -or $ExecutionOwner) {
-        Write-Bad 'legacy-prepared candidate has no locked T3 plan; evidence substitution is forbidden'
+    if (-not $lock.t3_plan_digest -or -not $lock.t3_catalog_digest) {
+        Write-Bad 'integration lock has no candidate-bound T3 EvidencePlan'
+        return $EXIT_ILLEGAL
+    }
+    if ($lock.t3_policy -ne $PRODUCTION_T3_POLICY) {
+        Write-Bad 'integration lock does not carry the mandatory production T3 policy'
+        return $EXIT_ILLEGAL
+    }
+    if (-not $EvidencePlanPath -or -not $EvidenceBundlePath -or -not $ExecutionOwner) {
+        Write-Bad 'verify requires -EvidencePlanPath, -EvidenceBundlePath, and -ExecutionOwner'
         return $EXIT_ILLEGAL
     }
 
@@ -602,12 +571,10 @@ function Cmd-Verify {
         return $EXIT_BLOCKED
     }
 
-    if ($replacementPrepared) {
-        Write-Step 'validate candidate-bound T3 evidence bundle'
-        if (-not (Invoke-T3Validation $lock $current)) {
-            Write-Host "Lock stays at $PHASE_INTEGRATING. Fix evidence, or run 'abort'." -ForegroundColor Gray
-            return $EXIT_BLOCKED
-        }
+    Write-Step 'validate candidate-bound T3 evidence bundle'
+    if (-not (Invoke-T3Validation $lock $current)) {
+        Write-Host "Lock stays at $PHASE_INTEGRATING. Fix evidence, or run 'abort'." -ForegroundColor Gray
+        return $EXIT_BLOCKED
     }
 
     $lock.phase = $PHASE_VERIFIED
@@ -697,6 +664,12 @@ try {
 
 if (-not $Branch) {
     $Branch = Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD')
+}
+
+if (($Command -notin @('prepare', 'verify')) -and
+    ($EvidencePlanPath -or $EvidenceBundlePath -or $ExecutionOwner)) {
+    Write-Bad "T3 evidence parameters are not valid for '$Command'"
+    exit $EXIT_ILLEGAL
 }
 
 switch ($Command) {

@@ -28,6 +28,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -387,6 +388,12 @@ def execute_integration_batch(
     before = _candidate(probe())
     if integration_identity(before, catalog.digest) != plan.source_identity:
         raise ContractError("T3 plan is stale before provider execution")
+    pytest_basetemp = (
+        Path(tempfile.gettempdir())
+        / "gepetto-t3"
+        / f"{plan.plan_digest[-16:]}-{batch.id.partition(':')[2]}"
+    )
+    pytest_basetemp.parent.mkdir(parents=True, exist_ok=True)
     invocation = build_provider_invocation(
         plan=plan,
         batch=batch,
@@ -395,6 +402,7 @@ def execute_integration_batch(
         canonical_python=canonical_python,
         powershell_path=powershell_path,
         parallel_pytest=True,
+        pytest_basetemp=pytest_basetemp,
     )
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"

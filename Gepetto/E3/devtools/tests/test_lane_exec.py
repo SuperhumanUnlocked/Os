@@ -28,6 +28,7 @@
 
 import contextlib
 import ctypes
+import json
 import os
 import shlex
 import shutil
@@ -37,6 +38,14 @@ import time
 from pathlib import Path
 
 import pytest
+
+from Gepetto.E3.quality import (
+    ExecutionContext,
+    PrivilegeLevel,
+    collect_development_changeset,
+    plan_development,
+    representative_catalog,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "lane-exec.ps1"
@@ -123,6 +132,17 @@ _MIRRORED = (
     "Gepetto/E3/devtools/dep_surface.py",
     "Gepetto/E3/devtools/provenance.py",
     "Gepetto/E3/devtools/env_guard.py",
+    "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/quality/__init__.py",
+    "Gepetto/E3/quality/identity.py",
+    "Gepetto/E3/quality/contracts.py",
+    "Gepetto/E3/quality/catalog.py",
+    "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_shared.py",
+    "Gepetto/E3/quality/planner.py",
+    "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/source.py",
+    "Gepetto/E3/quality/integration.py",
 )
 
 EXIT_OK, EXIT_PROVENANCE, EXIT_FATAL = 0, 1, 2
@@ -138,6 +158,63 @@ def lane(tmp_path):
         shutil.copy2(_REPO_ROOT / rel, dst)
     (root / "pyproject.toml").write_text("[project]\nname='disposable'\n", encoding="utf-8")
     return root
+
+
+def _git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        capture_output=True, text=True, check=True,
+    )
+
+
+def make_plan(lane, tmp_path, *, serialized=False):
+    """Create a real bounded T1 plan for a disposable dirty repository."""
+    (lane / ".gitignore").write_text(
+        "__pycache__/\n*.pyc\n.pytest_cache/\n", encoding="utf-8"
+    )
+    _git(lane, "init", "-b", "master")
+    _git(lane, "config", "user.email", "test@example.invalid")
+    _git(lane, "config", "user.name", "Disposable Test")
+    _git(lane, "add", "-A")
+    _git(lane, "commit", "-m", "baseline")
+    provenance = lane / "Gepetto/E3/devtools/provenance.py"
+    provenance.write_text(
+        provenance.read_text(encoding="utf-8") + "\n# planned test mutation\n",
+        encoding="utf-8",
+    )
+    context = ExecutionContext(
+        lane_id="1",
+        worktree_identity=str(lane.resolve()),
+        privilege=(
+            PrivilegeLevel.ELEVATED if _ELEVATED else PrivilegeLevel.STANDARD
+        ),
+        interpreter_identity=(
+            f"{Path(sys.executable).resolve()}|"
+            f"{sys.version_info.major}.{sys.version_info.minor}"
+        ),
+        execution_owner="EX2/Codex",
+        serialized=serialized,
+        target_identity=None,
+    )
+    catalog_context = ExecutionContext(
+        lane_id=context.lane_id,
+        worktree_identity=context.worktree_identity,
+        privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity=context.interpreter_identity,
+        execution_owner=context.execution_owner,
+        serialized=context.serialized,
+        target_identity=None,
+    )
+    catalog = representative_catalog(catalog_context)
+    change_set = collect_development_changeset(lane, catalog.digest)
+    plan = plan_development(change_set, catalog)
+    assert plan.requested_gate.value == "T1"
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(
+        json.dumps(plan.to_dict(), sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+    return plan, plan_path
 
 
 @pytest.fixture(params=_LAUNCHER_PARAMS)
@@ -173,6 +250,22 @@ def run_tool(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
         child_env["PYTEST_ADDOPTS"] = addopts
 
     return subprocess.run(args, capture_output=True, text=True, env=child_env)
+
+
+def run_plan_tool(launcher, lane, plan_path, batch_id, output, *extra, gate="T1"):
+    args = [
+        launcher, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_TOOL),
+        "-LaneRoot", str(lane), "-CanonicalPython", sys.executable,
+        "-Gate", gate, "-Lane", "1",
+        "-EvidencePlanPath", str(plan_path),
+        "-BatchId", batch_id,
+        "-AttestationOutput", str(output),
+        "-ExecutionOwner", "EX2/Codex",
+        *extra,
+    ]
+    env = dict(os.environ)
+    env.pop("PYTEST_ADDOPTS", None)
+    return subprocess.run(args, capture_output=True, text=True, env=env)
 
 
 def _reported(result, prefix):
@@ -442,8 +535,23 @@ class TestGateDeclaration:
         assert basetemp_reported(r) is None
 
 
-class TestEvidencePlanBootstrap:
-    def test_free_form_command_cannot_mix_with_replacement_t1(self, lane, tmp_path):
+class TestEvidencePlanCutover:
+    @pytest.mark.parametrize("gate", ["T1", "T2"])
+    def test_t1_t2_without_plan_fail_closed(self, lane, gate):
+        args = [
+            _CANONICAL_LAUNCHER, "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-File", str(_TOOL), "-LaneRoot", str(lane),
+            "-CanonicalPython", sys.executable, "-Gate", gate, "-Lane", "1",
+        ]
+        env = dict(os.environ)
+        env.pop("PYTEST_ADDOPTS", None)
+        r = subprocess.run(args, capture_output=True, text=True, env=env)
+        assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+        assert "-EvidencePlanPath is mandatory" in r.stdout
+        assert not provenance_ran(r)
+
+    @pytest.mark.parametrize("gate", ["T1", "T2"])
+    def test_free_form_command_is_forbidden_for_t1_t2(self, lane, tmp_path, gate):
         sentinel = tmp_path / "ran.txt"
         r = run_tool(
             _CANONICAL_LAUNCHER,
@@ -453,12 +561,12 @@ class TestEvidencePlanBootstrap:
             "-BatchId", "batch:test",
             "-AttestationOutput", str(tmp_path / "receipt.json"),
             "-ExecutionOwner", "EX2/Codex",
-            gate="T1",
+            gate=gate,
             lane_no=1,
         )
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
-        assert "-Command is forbidden with -EvidencePlanPath" in r.stdout
+        assert f"-Command is forbidden for plan-bound {gate}" in r.stdout
         assert not provenance_ran(r)
 
     def test_t0_and_notest_cannot_claim_plan_bound_evidence(self, lane, tmp_path):
@@ -472,8 +580,33 @@ class TestEvidencePlanBootstrap:
                 lane_no=lane_no,
             )
             assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
-            assert "-EvidencePlanPath is valid only" in r.stdout
+            assert "Evidence parameters are forbidden" in r.stdout
             assert not provenance_ran(r)
+
+    @pytest.mark.parametrize("serialized", [False, True])
+    def test_standard_t1_executes_and_elevated_t1_refuses_standard_batch(
+        self, lane, tmp_path, owned_basetemps, serialized
+    ):
+        expected = owned_basetemps(expected_basetemp("T1", 1))
+        plan, plan_path = make_plan(lane, tmp_path, serialized=serialized)
+        output = tmp_path / "receipt.json"
+        extra = ("-Serialized",) if serialized else ()
+        r = run_plan_tool(
+            _CANONICAL_LAUNCHER, lane, plan_path, plan.batches[0].id, output, *extra
+        )
+        assert "found in sys.modules" not in r.stderr
+        assert basetemp_reported(r) == str(expected)
+        expected_addopts = ["--basetemp=" + str(expected)]
+        if not serialized:
+            expected_addopts += ["-n", "auto"]
+        assert shlex.split(addopts_reported(r)) == expected_addopts
+        if _ELEVATED:
+            assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
+            assert "actual execution context does not match required batch context" in r.stderr
+            assert not output.exists()
+        else:
+            assert r.returncode == EXIT_OK, r.stdout + r.stderr
+            assert output.is_file()
 
 
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===
@@ -504,10 +637,10 @@ class TestLaneConsistency:
 # === the wrapper owns the basetemp, separated per lane and privilege level ===
 
 class TestBasetempOwnership:
-    # T0 differs from T1; T2 deliberately SHARES T1's directory; lane 2 differs
-    # from lane 1. Four combinations state all three rules; the rest repeat them.
+    # Raw caller-selected execution belongs only to T0. Plan-bound tests above
+    # prove the T1/T2 execution basetemp and xdist/serial policy.
     @pytest.mark.parametrize("gate,lane_no", [
-        ("T0", 1), ("T1", 1), ("T2", 1), ("T1", 2),
+        ("T0", 1), ("T0", 2),
     ])
     def test_map_is_applied_and_reaches_the_child(self, lane, gate, lane_no,
                                                   owned_basetemps):
@@ -535,8 +668,6 @@ class TestBasetempOwnership:
                  if ln.strip().startswith("--basetemp=")]
         assert child, "the child never saw PYTEST_ADDOPTS:\n" + r.stdout
         expected_addopts = ["--basetemp=" + str(expected)]
-        if gate in ("T1", "T2"):
-            expected_addopts += ["-n", "auto"]
         assert shlex.split(child[-1]) == expected_addopts
 
     def test_the_owned_addopts_does_not_outlive_the_run(self, lane, owned_basetemps):
@@ -595,14 +726,14 @@ class TestBasetempCollisions:
         """A CLI --basetemp beats PYTEST_ADDOPTS, so it is refused, not merged."""
         r = run_tool(_CANONICAL_LAUNCHER, lane,
                      "python -m pytest Gepetto\\M2 -q --basetemp=D:\\Temp\\elsewhere",
-                     gate="T1", lane_no=1)
+                     gate="T0", lane_no=1)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "--basetemp in -Command" in r.stdout
         assert basetemp_reported(r) is None, "rejected too late - the basetemp was touched"
         assert not provenance_ran(r)
 
     @pytest.mark.parametrize("option", ["-n auto", "--numprocesses=2"])
-    def test_t1_t2_reject_caller_owned_xdist_options(self, lane, option):
+    def test_t1_rejects_commands_even_when_they_name_xdist(self, lane, option):
         r = run_tool(
             _CANONICAL_LAUNCHER,
             lane,
@@ -611,7 +742,7 @@ class TestBasetempCollisions:
             lane_no=1,
         )
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
-        assert "wrapper owns '-n auto'" in r.stdout
+        assert "-Command is forbidden for plan-bound T1" in r.stdout
         assert basetemp_reported(r) is None
         assert not provenance_ran(r)
 
@@ -620,7 +751,7 @@ class TestBasetempCollisions:
     @pytest.mark.parametrize("inherited", ['--basetemp="D:\\Temp\\elsewhere"', "-q"])
     def test_inherited_pytest_addopts_is_rejected(self, lane, inherited):
         r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS",
-                     gate="T1", lane_no=1, addopts=inherited)
+                     gate="T0", lane_no=1, addopts=inherited)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" in r.stdout
         assert basetemp_reported(r) is None
