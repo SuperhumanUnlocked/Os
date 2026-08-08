@@ -49,6 +49,7 @@ from .contracts import (
 from .identity import ContractError, digest_content
 from .catalog import (
     EvidenceCatalog,
+    M2_FAMILY_IDS,
     OwnerBoundary,
     ProviderContext,
     S1_FAMILY_IDS,
@@ -62,7 +63,7 @@ __all__ = [
     "ExecutionContext",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderOutcome", "ProviderResult",
-    "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS", "SnapshotArea",
+    "M2_FAMILY_IDS", "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS", "SnapshotArea",
     "SnapshotEntry",
     "catalog_digest", "digest_content", "plan_development", "representative_catalog",
     "serialize",
