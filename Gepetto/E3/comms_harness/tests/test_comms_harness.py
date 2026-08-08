@@ -28,10 +28,10 @@
 
 """Tests for the E3 comms harness.
 
-The anchors are the point of the suite. They are the BL-123 baseline figures
-(concept section 2.5) reproduced end-to-end through the live code paths; if one
-moves, either the payload changed or the harness stopped mirroring it, and both
-are findings that must surface before a condensation commit relies on them.
+The anchors are the point of the suite: the figures this tree serves, reproduced
+end-to-end through the live code paths. If one moves without a WO declaring it,
+either the payload changed or the harness stopped mirroring it -- both findings.
+The frozen section 2.5 ceiling is asserted separately and never rebased.
 """
 
 from __future__ import annotations
@@ -52,11 +52,11 @@ WORKER_LOOP_PATH = (
     capture_mod.REPO_ROOT / "Gepetto" / "EC" / "workerbee" / "worker_loop.py"
 )
 
-# What this tree serves today, rebased at BL-123 AP-3 (deletion wave + missing
-# facts). Exact-match: an undeclared payload move still fails the gate.
-ANCHOR_MCP_REPO_PROJECTION = 6593
-ANCHOR_MCP_FULL_WIRE = 8342
-ANCHOR_WORKER_TOOLS_BLOCK = 6718
+# What this tree serves today, rebased at BL-123 AP-4a (prompt correction +
+# D10 unification). Exact-match: an undeclared payload move still fails the gate.
+ANCHOR_MCP_REPO_PROJECTION = 6627
+ANCHOR_MCP_FULL_WIRE = 8376
+ANCHOR_WORKER_TOOLS_BLOCK = 6658
 
 # Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
 # move, so an AP-5 measurement stays comparable to the AP-2 baseline.
@@ -92,15 +92,15 @@ def _segment(measurement: dict, channel: str, segment: str) -> dict:
 
 
 class TestSerializationAnchors:
-    def test_mcp_repo_projection_is_6806_bytes(self, measured: dict) -> None:
+    def test_mcp_repo_projection_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "mcp", "repo_projection")["bytes"] == (
             ANCHOR_MCP_REPO_PROJECTION
         )
 
-    def test_mcp_full_wire_is_8555_bytes(self, measured: dict) -> None:
+    def test_mcp_full_wire_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "mcp", "full_wire")["bytes"] == ANCHOR_MCP_FULL_WIRE
 
-    def test_worker_tools_block_is_7038_bytes(self, measured: dict) -> None:
+    def test_worker_tools_block_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "worker", "tools_block")["bytes"] == (
             ANCHOR_WORKER_TOOLS_BLOCK
         )

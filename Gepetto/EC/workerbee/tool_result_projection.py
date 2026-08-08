@@ -51,11 +51,14 @@ re-acquire a cycle with the loop that consumes it.
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 from typing import Any
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from .result_envelope import (
+    ProcessingStage,
     ToolErrorType,
     make_error_envelope,
     make_success_envelope,
@@ -190,6 +193,86 @@ def is_single_read_result(payload: object) -> bool:
     )
 
 
+# Rendered FROM the structured fields, never stored beside them: the numbers
+# are the source of truth and this is their projection (AP-4t). Action-only --
+# what "incomplete" implies about absence is the system prompt's job, so no
+# epistemic clause appears here.
+_INCOMPLETE_NOTICE = (
+    "Result incomplete: {delivered} of {original} chars delivered. "
+    "Narrow the scope and fetch again."
+)
+
+
+def render_incomplete_notice(delivered_chars: int, original_chars: int) -> str:
+    """The model-facing sentence for a structurally cut result."""
+    return _INCOMPLETE_NOTICE.format(delivered=delivered_chars, original=original_chars)
+
+
+# Resolution of the keep-fraction bisect. Permille rather than a float so the
+# search is exact and terminates in ~10 serializations regardless of payload size.
+_KEEP_RESOLUTION = 1000
+
+
+def fit_payload_to_budget(data: str, budget: int) -> str:
+    """Shrink a tool body's PAYLOAD until the serialized whole fits `budget`.
+
+    The defect this replaces (BL-123 IST-4 F2/F3): the old path cut the
+    serialized JSON string at `budget` chars. Every tool that returns a list
+    puts its completeness metadata AFTER that list -- `truncated`,
+    `truncated_reason`, `entry_count`, `match_count` -- so a char cut deleted
+    precisely the fields saying the result was incomplete, and left a payload
+    prefix that reads as complete. 30B-B1 is that failure.
+
+    Here the body is shrunk structurally: list-valued fields lose elements from
+    the end, largest list first, until the re-serialized object fits. Every
+    scalar survives by construction, so the tool's own counts remain -- and now
+    disagree with the shortened list, which is itself an honest signal.
+
+    Returns the serialized, budget-respecting body. Non-dict or unparseable
+    bodies are returned unchanged: there is no structure to shrink, and cutting
+    the string is exactly what this function exists to stop.
+    """
+    try:
+        body = json.loads(data)
+    except (json.JSONDecodeError, ValueError):
+        return data
+    if not isinstance(body, dict):
+        return data
+
+    lists = [k for k, v in body.items() if isinstance(v, list) and v]
+    if not lists:
+        # Scalars alone exceed the budget. Returning a valid, complete envelope
+        # slightly over budget beats returning a broken one -- validity is the
+        # harder guarantee and the one the model actually depends on.
+        return data
+
+    work = copy.deepcopy(body)
+
+    def apply(permille: int) -> str:
+        for key in lists:
+            # Floor of 1 while anything is kept at all: a small list beside a
+            # large one would otherwise round to zero and read as "this field is
+            # empty" rather than "this field was shortened".
+            keep = len(body[key]) * permille // _KEEP_RESOLUTION
+            work[key] = body[key][:max(1, keep) if permille > 0 else 0]
+        return json.dumps(work, ensure_ascii=False)
+
+    # One keep-fraction across ALL payload lists, bisected. Shrinking the widest
+    # list alone would be simpler but lopsided: access_list carries `files` AND
+    # `directories`, and a widest-first rule empties one while leaving the other
+    # untouched. Every list losing the same fraction keeps the delivered sample
+    # representative of the whole result.
+    low, high, best = 0, _KEEP_RESOLUTION, 0
+    while low <= high:
+        mid = (low + high) // 2
+        if len(apply(mid)) <= budget:
+            best, low = mid, mid + 1
+        else:
+            high = mid - 1
+
+    return apply(best)
+
+
 def success_envelope_from_200(
     body_text: str,
     tool_name: str,
@@ -230,11 +313,15 @@ def success_envelope_from_200(
                 )
         else:
             hint = payload.get("truncation_marker")
-        return make_success_envelope(
+        # File content is the payload here, so cutting it IS the structural cut
+        # -- but it is cut HERE, and the envelope is built with truncated=False,
+        # so make_success_envelope cannot append its own "[NOTICE: ...]" string
+        # into the content. One notice, rendered once, from the numbers.
+        envelope = make_success_envelope(
             trace_ref=trace_ref,
-            data=content,
+            data=content[:max_result_chars] if char_cut else content,
             original_chars=original_chars,
-            truncated=char_cut,
+            truncated=False,
             max_chars=max_result_chars,
             lines_returned=payload["lines_returned"],
             total_lines=payload["total_lines"],
@@ -242,24 +329,54 @@ def success_envelope_from_200(
             continuation_hint=hint,
             content_char_truncated=char_cut,
         )
+        if char_cut:
+            envelope = dataclasses.replace(
+                envelope, processing_stage=ProcessingStage.RAW_TRUNCATED.value,
+            )
+        return envelope
 
     data = strip_governance_fields(body_text) if isinstance(payload, dict) else body_text
     original_chars = len(data)
-    return make_success_envelope(
+    if original_chars <= max_result_chars:
+        return make_success_envelope(
+            trace_ref=trace_ref,
+            data=data,
+            original_chars=original_chars,
+            truncated=False,
+            max_chars=max_result_chars,
+        )
+
+    # Over budget: shrink the PAYLOAD inside the body, never the serialized
+    # string. `truncated=False` is passed deliberately -- the data handed over is
+    # already within budget, so make_success_envelope's char-cut branch must not
+    # fire. The RAW_TRUNCATED stage is then set explicitly, because the cut did
+    # happen; it was just structural.
+    fitted = fit_payload_to_budget(data, max_result_chars)
+    envelope = make_success_envelope(
         trace_ref=trace_ref,
-        data=data,
+        data=fitted,
         original_chars=original_chars,
-        truncated=original_chars > max_result_chars,
+        truncated=False,
         max_chars=max_result_chars,
+    )
+    return dataclasses.replace(
+        envelope, processing_stage=ProcessingStage.RAW_TRUNCATED.value,
     )
 
 
 def llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     """Lean projection of a tool result for the LLM messages array. The model
-    sees only decision-relevant fields: status, payload (success), and a compact
-    error/reject signal with a structured ``retryable`` hint. Telemetry
-    (trace_ref, processing_stage, char counts) and the S1 governance wrapper stay
-    in the full result for the log, not re-sent to the model each turn."""
+    sees only decision-relevant fields: status, payload (success), a compact
+    error/reject signal with a structured ``retryable`` hint, and -- when the
+    payload was cut -- the completeness fields plus their rendered notice.
+
+    Truncation is decision-relevant, not telemetry (AP-4t, reversing an AP-3.3
+    judgement). `raw_truncated` / `original_chars` / `delivered_chars` were
+    computed at every layer and then dropped here, leaving the model to infer a
+    cut from prose embedded in a broken payload. They are now projected, and the
+    notice is rendered FROM them at this seam so the numbers stay the single
+    truth. trace_ref and the S1 governance wrapper remain log-only.
+    """
     status = result["status"]
     lean: dict[str, Any] = {"status": status}
     if "data" in result:
@@ -270,6 +387,14 @@ def llm_tool_content(result: dict[str, Any]) -> dict[str, Any]:
     ):
         if result.get(_read_field) is not None:
             lean[_read_field] = result[_read_field]
+    if result.get("processing_stage") == ProcessingStage.RAW_TRUNCATED.value:
+        delivered = result.get("delivered_chars")
+        original = result.get("original_chars")
+        lean["raw_truncated"] = True
+        lean["original_chars"] = original
+        lean["delivered_chars"] = delivered
+        if delivered is not None and original is not None:
+            lean["notice"] = render_incomplete_notice(delivered, original)
     if "error_type" in result:
         lean["error_type"] = result["error_type"]
     if "message" in result:

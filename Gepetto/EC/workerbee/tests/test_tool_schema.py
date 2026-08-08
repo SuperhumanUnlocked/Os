@@ -222,35 +222,45 @@ class TestEnhancedDescriptions:
         for name, defn in CANONICAL_TOOLS.items():
             assert len(defn["description"]) > 20, f"{name} description too short"
 
-    def test_read_tools_mention_workspace_root(self):
-        """Read tools reference workspace root for path clarity."""
-        workspace_tools = [
-            "access_list", "access_read_preview", "access_tree",
-            "access_search_content",
-        ]
-        for name in workspace_tools:
-            desc = CANONICAL_TOOLS[name]["description"]
-            assert "workspace root" in desc.lower(), (
-                f"{name} description should mention workspace root"
+    # The three tests below were INVERTED at BL-123 AP-4a. They previously
+    # required every tool description to repeat "workspace root" and required
+    # access_tree to advertise itself as the first step. Both requirements are
+    # now defects, not guarantees:
+    #
+    #   - the root repetition cost 14 copies on every turn of a fact the system
+    #     prompt states once, and it went stale the moment the governance root
+    #     stopped being the repo (it is `d:\`), which is R1/R2 in the baseline
+    #     classification -- both gate models rewrote operator paths;
+    #   - "start here" taught the tree-first habit that produced the measured
+    #     exploration waste (R6, 30B: 5 of 12 tasks in band).
+    #
+    # They are kept as guards in the reversed direction so the old world cannot
+    # return quietly.
+
+    def test_no_tool_description_repeats_the_workspace_root(self):
+        """Path form is taught once in the system prompt, not 14 times here."""
+        for name, defn in CANONICAL_TOOLS.items():
+            assert "workspace root" not in defn["description"].lower(), (
+                f"{name} repeats the path-form rule; it belongs in the prompt"
             )
 
-    def test_write_tools_mention_workspace_root(self):
-        """Write tools reference workspace root for path clarity."""
-        for name in ["access_write", "access_append", "access_edit", "access_delete"]:
-            desc = CANONICAL_TOOLS[name]["description"]
-            assert "workspace root" in desc.lower(), (
-                f"{name} description should mention workspace root"
-            )
+    def test_access_tree_does_not_advertise_itself_as_the_first_step(self):
+        """Direct-call-first: tree is for a genuinely unknown structure."""
+        desc = CANONICAL_TOOLS["access_tree"]["description"].lower()
+        assert "start here" not in desc
+        assert "genuinely unknown" in desc
 
-    def test_access_tree_mentions_start_here(self):
-        """access_tree description guides worker to use it first."""
-        desc = CANONICAL_TOOLS["access_tree"]["description"]
-        assert "start here" in desc.lower() or "first" in desc.lower()
+    def test_access_read_multi_file_cap_is_carried_by_the_facet(self):
+        """The 50-file cap is DECLARED, so the prose must not restate it.
 
-    def test_access_read_multi_mentions_max_files(self):
-        """access_read_multi states the 50-file limit."""
-        desc = CANONICAL_TOOLS["access_read_multi"]["description"]
-        assert "50" in desc
+        maxItems reaches both wires (BL-122 AP-4 lossless projection), so the
+        model gets the number from the schema; repeating it in prose was the
+        same duplication the AP-3 deletion wave removed from the params, left
+        for this WO because it sat in a tool-level text.
+        """
+        defn = CANONICAL_TOOLS["access_read_multi"]
+        assert defn["parameters"]["paths"]["maxItems"] == 50
+        assert "50" not in defn["description"]
 
 
 # ============================================================================
@@ -285,7 +295,11 @@ class TestWorkerProjectionByteIdentical:
     # (default/minimum/maximum/minLength/minItems/maxItems/enum), and two tool
     # texts gained a real missing fact (access_read byte budget, read_multi
     # batch cap). Prose only -- no facet, name, type or required list moved.
-    _BASELINE_SHA256 = "49ef61606bb3b0ddfe7281a585267a2644163e0becc8641821a243417f4d10d4"
+    # Rebased at BL-123 AP-4a: D10 source unification. All 14 canonical tool
+    # texts rewritten so the MCP docstring is a verbatim sentence subset of the
+    # worker text, and root-assuming phrasing removed (path form is taught once
+    # in the system prompt, not repeated per tool). Prose only, again.
+    _BASELINE_SHA256 = "6193449b05d1c25de4705ba0d83f7e3f906006f941ad9c46367b80ef423b515e"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)
