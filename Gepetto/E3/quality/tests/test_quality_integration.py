@@ -22,11 +22,15 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+import Gepetto.E3.quality.integration as integration_module
 
 from Gepetto.E3.quality import (
     ChangeKind,
@@ -60,6 +64,7 @@ from Gepetto.E3.quality import (
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
 from Gepetto.E3.quality.execution import execute_plan_batch
+from Gepetto.E3.quality.execution import ExecutionReceipt
 
 
 CANDIDATE = "a" * 64
@@ -189,6 +194,272 @@ def complete_bundle(plan, catalog, policy=IntegrationPolicy.OFF):
         receipt(plan, catalog, batch, policy=policy) for batch in plan.batches
     )
     return IntegrationBundle.create(plan=plan, policy=policy, receipts=receipts)
+
+
+def production_catalog(
+    root: Path, execution_owner: str = "PL/Operator"
+) -> EvidenceCatalog:
+    canonical = Path(sys.executable).resolve()
+    standard = ExecutionContext(
+        lane_id="integration",
+        worktree_identity=str(root.resolve()),
+        privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity=f"{canonical}|{sys.version_info.major}.{sys.version_info.minor}",
+        execution_owner=execution_owner,
+        serialized=True,
+    )
+    evidence = family(
+        "bounded.pytest",
+        "bounded.py",
+        "pytest:Gepetto/E3/tests/test_cli_evidence.py",
+    )
+    return EvidenceCatalog(
+        1,
+        (evidence,),
+        (
+            ProviderContext(PYTEST_PROVIDER, standard),
+            ProviderContext(FULL_PYTEST_PROVIDER, standard),
+        ),
+        (OwnerBoundary("E3", ("owned/",), (evidence.id,), (), False),),
+    )
+
+
+def write_plan(path: Path, plan) -> None:
+    path.write_text(
+        json.dumps(plan.to_dict(), sort_keys=True, separators=(",", ":")) + "\n",
+        encoding="utf-8",
+    )
+
+
+def cli_base(root: Path, policy=IntegrationPolicy.OFF) -> list[str]:
+    return [
+        "--repo-root", str(root),
+        "--candidate", CANDIDATE,
+        "--execution-owner", "PL/Operator",
+        "--policy", policy.value,
+    ]
+
+
+class TestProductionBundleCLI:
+    @staticmethod
+    def prepare(tmp_path, monkeypatch, policy=IntegrationPolicy.OFF):
+        root = tmp_path / "candidate"
+        evidence = root / "Gepetto" / "E3" / "tests" / "test_cli_evidence.py"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text("def test_cli_evidence():\n    assert True\n", encoding="utf-8")
+        catalog = production_catalog(root)
+        plan = plan_integration(
+            changeset(catalog), catalog, CANDIDATE, policy=policy
+        )
+        plan_path = tmp_path / "plan.json"
+        write_plan(plan_path, plan)
+        monkeypatch.setattr(
+            integration_module,
+            "_catalog",
+            lambda current_root, owner: production_catalog(current_root, owner),
+        )
+        monkeypatch.setattr(
+            integration_module, "_actual_privilege",
+            lambda: PrivilegeLevel.STANDARD,
+        )
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda current_root: CANDIDATE
+        )
+        monkeypatch.setattr(
+            integration_module, "_require_locked_plan",
+            lambda root, plan, candidate, policy: None,
+        )
+        return root, catalog, plan, plan_path
+
+    def test_real_cli_executes_assembles_and_independently_validates(
+        self, tmp_path, monkeypatch
+    ):
+        root, catalog, plan, plan_path = self.prepare(tmp_path, monkeypatch)
+        receipt_path = tmp_path / "receipt.json"
+        bundle_path = tmp_path / "bundle.json"
+        batch = plan.batches[0]
+        execute_args = [
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", batch.id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ]
+        assert integration_module._cli(execute_args) == 0
+        receipt_value = ExecutionReceipt.from_dict(
+            json.loads(receipt_path.read_text(encoding="utf-8"))
+        )
+        assert receipt_value.batch_id == batch.id
+        assert receipt_value.provider_result.outcome is ProviderOutcome.PASS
+        assert receipt_value.execution_context == batch.required_context
+
+        assemble_args = [
+            "assemble", *cli_base(root), "--plan", str(plan_path),
+            "--receipt", str(receipt_path), "--output", str(bundle_path),
+        ]
+        assert integration_module._cli(assemble_args) == 0
+        produced = IntegrationBundle.from_dict(
+            json.loads(bundle_path.read_text(encoding="utf-8"))
+        )
+        assert validate_integration_bundle(
+            plan=plan, catalog=catalog, candidate_fingerprint=CANDIDATE,
+            policy=IntegrationPolicy.OFF, bundle=produced,
+        )
+        assert integration_module._cli([
+            "validate", *cli_base(root), "--plan", str(plan_path),
+            "--bundle", str(bundle_path),
+        ]) == 0
+
+    def test_missing_or_failed_receipt_cannot_produce_bundle(
+        self, tmp_path, monkeypatch
+    ):
+        root, _, plan, plan_path = self.prepare(tmp_path, monkeypatch)
+        bundle_path = tmp_path / "bundle.json"
+        assert integration_module._cli([
+            "assemble", *cli_base(root), "--plan", str(plan_path),
+            "--output", str(bundle_path),
+        ]) == 2
+        assert not bundle_path.exists()
+
+        monkeypatch.setattr(
+            integration_module, "_default_runner",
+            lambda argv, cwd: SimpleNamespace(returncode=1, stdout="", stderr="failed"),
+        )
+        receipt_path = tmp_path / "failed-receipt.json"
+        assert integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ]) == 1
+        assert ExecutionReceipt.from_dict(
+            json.loads(receipt_path.read_text(encoding="utf-8"))
+        ).provider_result.outcome is ProviderOutcome.FAIL
+        assert integration_module._cli([
+            "assemble", *cli_base(root), "--plan", str(plan_path),
+            "--receipt", str(receipt_path), "--output", str(bundle_path),
+        ]) == 2
+        assert not bundle_path.exists()
+
+    def test_wrong_batch_context_candidate_and_catalog_are_refused(
+        self, tmp_path, monkeypatch
+    ):
+        root, _, plan, plan_path = self.prepare(tmp_path, monkeypatch)
+        output = tmp_path / "receipt.json"
+        common = [
+            "--plan", str(plan_path), "--powershell", sys.executable,
+            "--output", str(output),
+        ]
+        assert integration_module._cli([
+            "execute", *cli_base(root), *common, "--batch", "batch:foreign",
+        ]) == 2
+        monkeypatch.setattr(
+            integration_module, "_actual_privilege",
+            lambda: PrivilegeLevel.ELEVATED,
+        )
+        assert integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(output),
+        ]) == 2
+        monkeypatch.setattr(
+            integration_module, "_actual_privilege",
+            lambda: PrivilegeLevel.STANDARD,
+        )
+        foreign = cli_base(root)
+        foreign[foreign.index(CANDIDATE)] = FOREIGN_CANDIDATE
+        assert integration_module._cli([
+            "execute", *foreign, *common, "--batch", plan.batches[0].id,
+        ]) == 2
+        wrong_owner = cli_base(root)
+        wrong_owner[wrong_owner.index("PL/Operator")] = "foreign-owner"
+        assert integration_module._cli([
+            "execute", *wrong_owner, *common, "--batch", plan.batches[0].id,
+        ]) == 2
+        assert not output.exists()
+
+    def test_policy_full_pytest_uses_same_execute_and_assemble_path(
+        self, tmp_path, monkeypatch
+    ):
+        root, _, plan, plan_path = self.prepare(
+            tmp_path, monkeypatch, IntegrationPolicy.REQUIRE_FULL_PYTEST
+        )
+        calls = []
+        monkeypatch.setattr(
+            integration_module, "_default_runner",
+            lambda argv, cwd: calls.append(argv) or SimpleNamespace(
+                returncode=0, stdout="ok", stderr=""
+            ),
+        )
+        receipt_path = tmp_path / "full-receipt.json"
+        bundle_path = tmp_path / "full-bundle.json"
+        policy_args = cli_base(root, IntegrationPolicy.REQUIRE_FULL_PYTEST)
+        assert integration_module._cli([
+            "execute", *policy_args, "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ]) == 0
+        assert "Gepetto/E3" in calls[0]
+        assert calls[0][-3:] == ("-q", "-n", "auto")
+        assert integration_module._cli([
+            "assemble", *policy_args, "--plan", str(plan_path),
+            "--receipt", str(receipt_path), "--output", str(bundle_path),
+        ]) == 0
+        assert IntegrationBundle.from_dict(
+            json.loads(bundle_path.read_text(encoding="utf-8"))
+        ).receipts[0].provider == FULL_PYTEST_PROVIDER
+
+    def test_candidate_mutation_during_execution_blocks_bundle(
+        self, tmp_path, monkeypatch
+    ):
+        root, _, plan, plan_path = self.prepare(tmp_path, monkeypatch)
+        states = iter((CANDIDATE, CANDIDATE, FOREIGN_CANDIDATE))
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda current_root: next(states)
+        )
+        monkeypatch.setattr(
+            integration_module, "_default_runner",
+            lambda argv, cwd: SimpleNamespace(returncode=0, stdout="ok", stderr=""),
+        )
+        receipt_path = tmp_path / "mutated-receipt.json"
+        assert integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ]) == 1
+        receipt_value = ExecutionReceipt.from_dict(
+            json.loads(receipt_path.read_text(encoding="utf-8"))
+        )
+        assert receipt_value.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
+
+    def test_execution_requires_exact_integrating_dev_lanes_lock(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path / "candidate"
+        root.mkdir()
+        catalog = production_catalog(root)
+        plan = plan_integration(changeset(catalog), catalog, CANDIDATE)
+        monkeypatch.setattr(
+            integration_module.subprocess,
+            "run",
+            lambda *args, **kwargs: SimpleNamespace(
+                returncode=0, stdout=".git\n", stderr=""
+            ),
+        )
+        lock = {
+            "schema_version": 1,
+            "phase": "INTEGRATING",
+            "candidate": CANDIDATE,
+            "t3_plan_digest": plan.plan_digest,
+            "t3_catalog_digest": plan.catalog_digest,
+            "t3_policy": IntegrationPolicy.OFF.value,
+        }
+        monkeypatch.setattr(integration_module, "_json_object", lambda path: lock)
+        integration_module._require_locked_plan(
+            root, plan, CANDIDATE, IntegrationPolicy.OFF
+        )
+        lock["phase"] = "VERIFIED"
+        with pytest.raises(ContractError, match="does not authorize"):
+            integration_module._require_locked_plan(
+                root, plan, CANDIDATE, IntegrationPolicy.OFF
+            )
 
 
 class TestIntegrationPlanning:

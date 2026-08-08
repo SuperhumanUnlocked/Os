@@ -11,20 +11,21 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Fresh T3 planning, candidate-bound provider receipts, policy-separated Full pytest, and complete integration bundle validation."
+# Summary: "Fresh T3 planning, authorized batch execution, atomic candidate-bound receipt/bundle production, and independent validation."
 # DocID: "bl118-quality-integration-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityExecution", "Gepetto.E3.QualityPlanner"]
 # DependsOn: []
 # ---
 
-"""Plan and validate transient evidence for one prepared integration candidate."""
+"""Plan, execute, assemble, and validate evidence for one prepared candidate."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -49,9 +50,7 @@ from .contracts import (
 )
 from .execution import (
     ExecutionReceipt,
-    ProviderInvocation,
     _batch_identity,
-    _default_runner,
     _result_detail,
     _write_atomic,
     build_provider_invocation,
@@ -66,6 +65,22 @@ from .identity import (
 )
 from .planner import plan_development
 from .source import collect_development_changeset
+
+
+def _default_runner(
+    argv: tuple[str, ...], cwd: Path
+) -> subprocess.CompletedProcess[str]:
+    """Run T3 evidence without inheriting a foreign development-gate policy."""
+    environment = dict(os.environ)
+    environment.pop("PYTEST_ADDOPTS", None)
+    return subprocess.run(
+        argv,
+        cwd=cwd,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
 
 
 class IntegrationPolicy(str, Enum):
@@ -357,7 +372,7 @@ def execute_integration_batch(
     canonical_python: Path,
     powershell_path: Path,
     candidate_probe=None,
-    runner=_default_runner,
+    runner=None,
 ) -> ExecutionReceipt:
     """Execute one T3 batch and invalidate it on any candidate mutation."""
     validate_integration_plan(
@@ -384,7 +399,7 @@ def execute_integration_batch(
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
     try:
-        completed = runner(invocation.argv, lane_root)
+        completed = (runner or _default_runner)(invocation.argv, lane_root)
         returncode = getattr(completed, "returncode", None)
         if type(returncode) is not int:
             detail = "provider returned a malformed result without an integer return code"
@@ -509,10 +524,87 @@ def _catalog(root: Path, execution_owner: str) -> EvidenceCatalog:
     return representative_catalog(context)
 
 
+def _actual_privilege() -> PrivilegeLevel:
+    """Measure the current process privilege; never accept a caller claim."""
+    if sys.platform != "win32":
+        return PrivilegeLevel.STANDARD
+    try:
+        import ctypes
+
+        elevated = bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError) as error:
+        raise ContractError(f"cannot determine current execution privilege: {error}") from error
+    return PrivilegeLevel.ELEVATED if elevated else PrivilegeLevel.STANDARD
+
+
+def _actual_context(
+    root: Path,
+    execution_owner: str,
+) -> ExecutionContext:
+    canonical = Path(sys.executable).resolve()
+    return ExecutionContext(
+        lane_id="integration",
+        worktree_identity=str(root.resolve()),
+        privilege=_actual_privilege(),
+        interpreter_identity=(
+            f"{canonical}|{sys.version_info.major}.{sys.version_info.minor}"
+        ),
+        execution_owner=execution_owner,
+        serialized=True,
+        target_identity=None,
+    )
+
+
+def _fresh_candidate(root: Path, expected: str) -> str:
+    current = candidate_fingerprint(root)
+    if current != expected:
+        raise ContractError("prepared candidate fingerprint changed during T3 operation")
+    return current
+
+
+def _require_locked_plan(
+    root: Path,
+    plan: EvidencePlan,
+    candidate: str,
+    policy: IntegrationPolicy,
+) -> None:
+    """Prove execution is inside the dev-lanes serialized integration lock."""
+    completed = subprocess.run(
+        ("git", "-C", str(root), "rev-parse", "--git-common-dir"),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        raise ContractError(
+            f"cannot resolve integration lock directory: {completed.stderr.strip()}"
+        )
+    common = Path(completed.stdout.strip())
+    if not common.is_absolute():
+        common = root / common
+    lock_path = common.resolve() / "gepetto-integration.lock"
+    lock = _json_object(lock_path)
+    expected = {
+        "schema_version": SCHEMA_VERSION,
+        "phase": "INTEGRATING",
+        "candidate": candidate,
+        "t3_plan_digest": plan.plan_digest,
+        "t3_catalog_digest": plan.catalog_digest,
+        "t3_policy": policy.value,
+    }
+    mismatches = [
+        field for field, value in expected.items() if lock.get(field) != value
+    ]
+    if mismatches:
+        raise ContractError(
+            f"dev-lanes integration lock does not authorize T3 operation: {mismatches}"
+        )
+
+
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
-    for name in ("plan", "validate"):
+    for name in ("plan", "execute", "assemble", "validate"):
         command = subparsers.add_parser(name)
         command.add_argument("--repo-root", required=True, type=Path)
         command.add_argument("--candidate", required=True)
@@ -525,6 +617,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     planning = subparsers.choices["plan"]
     planning.add_argument("--master-ref", required=True)
     planning.add_argument("--output", required=True, type=Path)
+    execution = subparsers.choices["execute"]
+    execution.add_argument("--plan", required=True, type=Path)
+    execution.add_argument("--batch", required=True)
+    execution.add_argument("--powershell", required=True, type=Path)
+    execution.add_argument("--output", required=True, type=Path)
+    assembly = subparsers.choices["assemble"]
+    assembly.add_argument("--plan", required=True, type=Path)
+    assembly.add_argument("--receipt", action="append", default=[], type=Path)
+    assembly.add_argument("--output", required=True, type=Path)
     validation = subparsers.choices["validate"]
     validation.add_argument("--plan", required=True, type=Path)
     validation.add_argument("--bundle", required=True, type=Path)
@@ -544,12 +645,67 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             plan = plan_integration(
                 changeset, catalog, live_candidate, policy=policy
             )
+            _fresh_candidate(root, live_candidate)
             _write_atomic(
                 arguments.output, canonical_json(plan.to_dict()) + b"\n", root
             )
             print(f"PLAN_DIGEST={plan.plan_digest}")
             print(f"CATALOG_DIGEST={plan.catalog_digest}")
             print(f"CANDIDATE_IDENTITY={plan.source_identity}")
+            for batch in sorted(plan.batches, key=lambda item: item.id):
+                context = batch.required_context
+                print(
+                    f"BATCH={batch.id} PROVIDER={batch.provider} "
+                    f"PRIVILEGE={context.privilege.value} "
+                    f"SERIALIZED={str(context.serialized).lower()} "
+                    f"TARGET={context.target_identity or '-'}"
+                )
+        elif arguments.command == "execute":
+            plan = EvidencePlan.from_dict(_json_object(arguments.plan))
+            _require_locked_plan(root, plan, live_candidate, policy)
+            receipt = execute_integration_batch(
+                plan=plan,
+                catalog=catalog,
+                candidate_fingerprint=live_candidate,
+                policy=policy,
+                batch_id=arguments.batch,
+                actual_context=_actual_context(
+                    root, arguments.execution_owner,
+                ),
+                lane_root=root,
+                canonical_python=Path(sys.executable).resolve(),
+                powershell_path=arguments.powershell.resolve(),
+            )
+            _write_atomic(
+                arguments.output, canonical_json(receipt.to_dict()) + b"\n", root
+            )
+            print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
+            print(f"OUTCOME={receipt.provider_result.outcome.value}")
+            if receipt.provider_result.outcome is not ProviderOutcome.PASS:
+                return 1
+        elif arguments.command == "assemble":
+            plan = EvidencePlan.from_dict(_json_object(arguments.plan))
+            _require_locked_plan(root, plan, live_candidate, policy)
+            receipts = tuple(
+                ExecutionReceipt.from_dict(_json_object(path))
+                for path in arguments.receipt
+            )
+            bundle = IntegrationBundle.create(
+                plan=plan, policy=policy, receipts=receipts
+            )
+            attestations = validate_integration_bundle(
+                plan=plan,
+                catalog=catalog,
+                candidate_fingerprint=live_candidate,
+                policy=policy,
+                bundle=bundle,
+            )
+            _fresh_candidate(root, live_candidate)
+            _write_atomic(
+                arguments.output, canonical_json(bundle.to_dict()) + b"\n", root
+            )
+            print(f"BUNDLE_DIGEST={bundle.bundle_digest}")
+            print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
         else:
             plan = EvidencePlan.from_dict(_json_object(arguments.plan))
             bundle = IntegrationBundle.from_dict(_json_object(arguments.bundle))
@@ -560,6 +716,7 @@ def _cli(argv: Sequence[str] | None = None) -> int:
                 policy=policy,
                 bundle=bundle,
             )
+            _fresh_candidate(root, live_candidate)
             print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
         return 0
     except (ContractError, OSError) as error:

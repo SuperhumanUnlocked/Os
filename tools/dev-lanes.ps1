@@ -522,7 +522,12 @@ function Cmd-Prepare {
     }
     Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
     Write-Host ""
-    Write-Host "Next: run the declared gates, then '.\tools\dev-lanes.ps1 verify'." -ForegroundColor Gray
+    if ($replacementPrepare) {
+        Write-Host "Next: execute each printed T3 batch with 'python -m Gepetto.E3.quality.integration execute'," -ForegroundColor Gray
+        Write-Host "      assemble receipts with the integration 'assemble' command, then verify the bundle." -ForegroundColor Gray
+    } else {
+        Write-Host "Next: run the declared gates, then '.\tools\dev-lanes.ps1 verify'." -ForegroundColor Gray
+    }
     return $EXIT_OK
 }
 

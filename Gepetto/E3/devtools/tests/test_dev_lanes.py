@@ -505,6 +505,8 @@ class TestCandidateBoundT3Bootstrap:
     def test_replacement_prepare_records_fresh_t3_plan(self, lanes):
         result, plan_path = lanes.prepare_replacement()
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "BATCH=" in result.stdout
+        assert "integration 'assemble' command" in result.stdout
         lock = lanes.lock()
         plan = EvidencePlan.from_dict(json.loads(plan_path.read_text(encoding="utf-8")))
         assert lock["phase"] == "INTEGRATING"
