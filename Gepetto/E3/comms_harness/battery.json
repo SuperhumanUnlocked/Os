@@ -2,9 +2,9 @@
   "header": {
     "source_doc": "D:/Gepetto_PM/BL-123_Battery_and_Rubric.md",
     "source_section": "2. Battery (12 tasks)",
-    "source_doc_version_header": "v1.1, 2026-08-08",
-    "version_note": "Repinned at the AP-2r addendum when the doc header was bumped v1.0 -> v1.1. Content was verified unchanged at that point: all 12 prompts and all 12 expected-call bands are byte-identical across the bump, so only the label moved. source_doc_sha256 binds these prompts to the doc's actual bytes rather than to a label; a test re-hashes the file and fails if it ever changes again.",
-    "source_doc_sha256": "d9ab8fc596f654f31c207e0091fb21f8850e33eb35deea6b1111e776166feafc",
+    "source_doc_version_header": "v1.2, 2026-08-08",
+    "version_note": "Repinned at AP-4p to v1.2. Verified before repinning, as at every bump: all 12 prompts and all 12 expected-call bands are byte-identical to the previous pin. The v1.2 edits touched the header, the B12 table cell note and the par.4 B12 rule -- rubric surfaces this file does not carry. source_doc_sha256 binds these prompts to the doc's actual bytes rather than to a label; a test re-hashes the file and fails if it ever changes again. Pin history: v1.0 -> v1.1 (AP-2r addendum) -> v1.2 (AP-4p).",
+    "source_doc_sha256": "94e4aaee36e22be2dbcad8f62787b036e7ff2fcc5c3cd47052d93e17136c4ca6",
     "battery_schema_version": 1,
     "placeholders": {
       "SCRATCH": "physical D:/Gepetto_Os/Gepetto/var/bl123_scratch, expressed relative to the live internal_2 governance root",
