@@ -1,0 +1,330 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 S1 Evidence Catalog Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.S1CatalogTests"
+# FilePath: "Gepetto/E3/quality/tests/test_s1_catalog.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Relocation and frozen thirteen-Family S1 catalog proofs for ownership, selectors, bounded planning, fallback, and deterministic identity."
+# DocID: "bl118-e3-s1-catalog-tests-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""Adversarial proofs for the E³ cutover and frozen S1 Family mapping."""
+
+from __future__ import annotations
+
+import importlib.util
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.quality import (
+    ChangeKind,
+    ChangeSet,
+    ContractError,
+    EdgeQuality,
+    EvidenceCatalog,
+    EvidenceFamily,
+    ExecutionContext,
+    GateLevel,
+    OwnerBoundary,
+    PrivilegeLevel,
+    ReasonCode,
+    S1_FAMILY_IDS,
+    SnapshotArea,
+    SnapshotEntry,
+    digest_content,
+    plan_development,
+    representative_catalog,
+    serialize,
+)
+
+
+EXPECTED_OWNERS = {
+    "s1.workspace_path_containment": "S1",
+    "s1.file_io_search_resource_bounds": "S1",
+    "shared.input_bound_parity": "S1",
+    "s1.http_projection": "S1",
+    "s1.mcp_projection": "S1",
+    "m2.identity_binding": "M2",
+    "governance.ops_authorization": "M2",
+    "governance.session_approval_poll": "M2",
+    "s1.workspace_root_isolation": "S1",
+    "s1.pending_write_integrity": "S1",
+    "s1.persistence_bootstrap": "S1",
+    "s1.ui_dto_response_shape": "S1",
+    "shared.tool_catalog_contract": "S1",
+}
+
+
+def context() -> ExecutionContext:
+    return ExecutionContext(
+        lane_id="2",
+        worktree_identity=r"D:\Gepetto_Os_Worktrees\lane-2",
+        privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity=r"D:\Gepetto_Os\.venv\Scripts\python.exe|3.14",
+        execution_owner="EX2/Codex",
+        serialized=False,
+    )
+
+
+@pytest.fixture
+def catalog() -> EvidenceCatalog:
+    return representative_catalog(context())
+
+
+def entry(
+    path: str,
+    *,
+    kind: ChangeKind = ChangeKind.MODIFIED,
+    old_path: str | None = None,
+) -> SnapshotEntry:
+    deleted = kind is ChangeKind.DELETED
+    return SnapshotEntry(
+        path=path,
+        area=SnapshotArea.INDEX,
+        kind=kind,
+        content_digest=None if deleted else digest_content(path.encode()),
+        file_mode=None if deleted else "100644",
+        old_path=old_path,
+    )
+
+
+def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
+    return ChangeSet.create(
+        base_identity="base:s1",
+        head_identity="head:s1",
+        entries=tuple(entries),
+        catalog_digest=catalog.digest,
+    )
+
+
+class TestRelocation:
+    def test_old_ec_quality_package_and_import_are_absent(self):
+        old_parts = ("Gepetto", "EC", "devtools", "quality")
+        assert not Path(*old_parts).exists()
+        assert importlib.util.find_spec(".".join(old_parts)) is None
+        assert Path("Gepetto", "E3", "quality", "contracts.py").is_file()
+
+    def test_e3_catalog_file_is_catalog_change(self, catalog):
+        path = "Gepetto/E3/quality/catalog.py"
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
+            (ReasonCode.CATALOG_CHANGE, path),
+        )
+        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+
+
+class TestFrozenFamilies:
+    def test_exact_thirteen_family_set_uses_only_architecture_owners(self, catalog):
+        assert len(S1_FAMILY_IDS) == 13
+        assert len(set(S1_FAMILY_IDS)) == 13
+        assert {family_id: catalog.family(family_id).owner for family_id in S1_FAMILY_IDS} == (
+            EXPECTED_OWNERS
+        )
+        assert {family.owner for family in catalog.families} == {
+            "S1", "M2", "E3"
+        }
+        assert catalog.family("m2.identity_binding").owner == "M2"
+        assert catalog.family("shared.input_bound_parity").owner == "S1"
+        assert catalog.family("governance.ops_authorization").owner == "M2"
+        assert catalog.family("governance.session_approval_poll").owner == "M2"
+        assert catalog.family("shared.tool_catalog_contract").owner == "S1"
+
+    def test_lane_provenance_is_e3_owned_without_provisional_boundary(self, catalog):
+        family = catalog.family("dev.lane_provenance")
+        assert family.owner == "E3"
+        assert family.category == "execution_process_integrity"
+        assert catalog.boundary("E3") is None
+        assert catalog.boundary("DevelopmentInfrastructure") is None
+        assert all(boundary.owner != "DevelopmentInfrastructure" for boundary in catalog.owner_boundaries)
+        assert b"DevelopmentInfrastructure" not in serialize(catalog)
+
+    def test_all_required_members_point_to_existing_evidence(self, catalog):
+        for family_id in S1_FAMILY_IDS:
+            family = catalog.family(family_id)
+            for member in family.members:
+                if not member.required:
+                    continue
+                assert member.provider == "pytest"
+                assert member.id.startswith("pytest:")
+                selector = member.id.removeprefix("pytest:")
+                evidence_path = selector.split("::", 1)[0]
+                assert Path(evidence_path).is_file(), (family.id, member.id)
+
+    def test_s1_boundary_is_incomplete_and_names_every_s1_owned_family(self, catalog):
+        boundary = catalog.boundary("S1")
+        expected = tuple(sorted(
+            family_id for family_id in S1_FAMILY_IDS
+            if catalog.family(family_id).owner == "S1"
+        ))
+        assert boundary.complete is False
+        assert boundary.blocking_family_ids == expected
+        assert len(boundary.blocking_family_ids) == 10
+        assert not {
+            family_id for family_id in S1_FAMILY_IDS
+            if catalog.family(family_id).owner == "M2"
+        }.intersection(boundary.blocking_family_ids)
+        assert any(
+            catalog.family(family_id).edge_quality is EdgeQuality.INCOMPLETE
+            for family_id in boundary.blocking_family_ids
+        )
+
+
+class TestS1Planning:
+    def test_exact_lane_provenance_trigger_remains_bounded_t1(self, catalog):
+        plan = plan_development(changeset(
+            catalog, entry("Gepetto/EC/devtools/provenance.py")
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("dev.lane_provenance",)
+        assert plan.reasons == ()
+
+    def test_unknown_devtools_surface_fails_closed_to_global_t2(self, catalog):
+        path = "Gepetto/EC/devtools/new_quality_helper.py"
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
+            (ReasonCode.UNMAPPED_CHANGED_PATH, path),
+        )
+        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+
+    def test_bounded_s1_change_selects_only_complete_family(self, catalog):
+        plan = plan_development(changeset(
+            catalog, entry("Gepetto/EC/file_service/path_resolver.py")
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("s1.workspace_path_containment",)
+
+    def test_two_bounded_s1_families_form_exact_union(self, catalog):
+        plan = plan_development(changeset(
+            catalog,
+            entry("Gepetto/EC/file_service/path_resolver.py"),
+            entry("Gepetto/EC/file_service/adapters/http_common.py"),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == (
+            "s1.http_projection", "s1.workspace_path_containment",
+        )
+
+    def test_incomplete_s1_relation_broadens_globally(self, catalog):
+        path = "Gepetto/EC/file_service/file_ops.py"
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
+            (ReasonCode.INCOMPLETE_EDGE, path),
+        )
+        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+
+    def test_owner_containment_requires_complete_s1_boundary(self, catalog):
+        path = "Gepetto/EC/file_service/known_owner_neighbor.py"
+        incomplete = plan_development(changeset(catalog, entry(path)), catalog)
+        assert set(incomplete.family_ids) == {family.id for family in catalog.families}
+        complete_catalog = EvidenceCatalog(
+            1,
+            catalog.families,
+            catalog.provider_contexts,
+            tuple(
+                replace(boundary, complete=True) if boundary.owner == "S1" else boundary
+                for boundary in catalog.owner_boundaries
+            ),
+            catalog.irrelevant_surfaces,
+        )
+        contained = plan_development(
+            changeset(complete_catalog, entry(path)), complete_catalog
+        )
+        boundary = complete_catalog.boundary("S1")
+        assert contained.family_ids == tuple(sorted(
+            boundary.blocking_family_ids + boundary.peer_family_ids
+        ))
+        assert {batch.provider for batch in contained.batches} == {"pytest"}
+
+    def test_delete_and_rename_of_mapped_surfaces_remain_covered(self, catalog):
+        deleted = plan_development(changeset(
+            catalog,
+            entry(
+                "Gepetto/EC/file_service/path_resolver.py",
+                kind=ChangeKind.DELETED,
+            ),
+        ), catalog)
+        renamed = plan_development(changeset(
+            catalog,
+            entry(
+                "Gepetto/EC/file_service/adapters/http_common.py",
+                kind=ChangeKind.RENAMED,
+                old_path="Gepetto/EC/file_service/path_resolver.py",
+            ),
+        ), catalog)
+        assert deleted.requested_gate is GateLevel.T1
+        assert deleted.family_ids == ("s1.workspace_path_containment",)
+        assert renamed.requested_gate is GateLevel.T1
+        assert renamed.family_ids == (
+            "s1.http_projection", "s1.workspace_path_containment",
+        )
+
+
+class TestCatalogValidation:
+    def test_reordered_catalog_has_identical_bytes_digest_and_plan(self, catalog):
+        reordered = EvidenceCatalog(
+            1,
+            tuple(reversed(catalog.families)),
+            tuple(reversed(catalog.provider_contexts)),
+            tuple(reversed(catalog.owner_boundaries)),
+            tuple(reversed(catalog.irrelevant_surfaces)),
+        )
+        assert serialize(reordered) == serialize(catalog)
+        assert reordered.digest == catalog.digest
+        path = "Gepetto/EC/file_service/path_resolver.py"
+        assert serialize(plan_development(changeset(catalog, entry(path)), catalog)) == serialize(
+            plan_development(changeset(reordered, entry(path)), reordered)
+        )
+
+    def test_family_metadata_mutation_changes_catalog_digest(self, catalog):
+        original = catalog.family("s1.http_projection")
+        mutated = EvidenceFamily.from_dict(
+            original.to_dict() | {"property": original.property + " changed"}
+        )
+        changed = EvidenceCatalog(
+            1,
+            tuple(mutated if family.id == original.id else family for family in catalog.families),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+            catalog.irrelevant_surfaces,
+        )
+        assert changed.digest != catalog.digest
+
+    def test_duplicate_and_unknown_family_references_fail_closed(self, catalog):
+        with pytest.raises(ContractError, match="duplicate Family IDs"):
+            EvidenceCatalog(
+                1,
+                catalog.families + (catalog.families[0],),
+                catalog.provider_contexts,
+                catalog.owner_boundaries,
+                catalog.irrelevant_surfaces,
+            )
+        boundary = catalog.boundary("S1")
+        unknown = replace(
+            boundary,
+            blocking_family_ids=boundary.blocking_family_ids + ("s1.unknown",),
+        )
+        with pytest.raises(ContractError, match="unknown Families"):
+            EvidenceCatalog(
+                1,
+                catalog.families,
+                catalog.provider_contexts,
+                tuple(unknown if item.owner == "S1" else item for item in catalog.owner_boundaries),
+                catalog.irrelevant_surfaces,
+            )
