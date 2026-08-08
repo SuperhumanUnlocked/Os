@@ -27,12 +27,21 @@ from .contracts import (
     serialize,
 )
 from .identity import ContractError, digest_content
+from .catalog import (
+    EvidenceCatalog,
+    OwnerBoundary,
+    ProviderContext,
+    representative_catalog,
+)
+from .planner import plan_development
 
 __all__ = [
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
-    "EdgeQuality", "EvidenceFamily", "EvidenceMember", "EvidencePlan", "ExecutionContext",
+    "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
+    "ExecutionContext",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderOutcome", "ProviderResult",
-    "ReasonCode", "SnapshotArea", "SnapshotEntry",
-    "catalog_digest", "digest_content", "serialize",
+    "OwnerBoundary", "ProviderContext", "ReasonCode", "SnapshotArea", "SnapshotEntry",
+    "catalog_digest", "digest_content", "plan_development", "representative_catalog",
+    "serialize",
 ]
