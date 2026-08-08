@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Self
 
 from .contracts import (
@@ -33,7 +33,13 @@ from .contracts import (
     ExecutionContext,
     MemberDerivation,
     MemberRole,
+    PrivilegeLevel,
     catalog_digest,
+)
+from .catalog_devinfra import (
+    DEV_INFRA_FAMILY_IDS,
+    ELEVATED_PYTEST_PROVIDER,
+    devinfra_families,
 )
 from .identity import ContractError, require_schema, require_text, strict_object
 
@@ -887,29 +893,22 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             non_vacuity_required=True,
         ),
     )
-    dev = _family(
-        "dev.lane_provenance",
-        "Development commands execute from the assigned lane and canonical package origin.",
-        "E3",
-        "execution_process_integrity",
-        (
-            "Gepetto/EC/devtools/provenance.py",
-            "Gepetto/EC/devtools/tests/test_provenance.py",
-        ),
-        EdgeQuality.DERIVABLE_COMPLETE,
-        (_pytest_member("Gepetto/EC/devtools/tests/test_provenance.py"),),
-        fallback="GLOBAL",
-    )
     m2_families = _m2_families()
     s1_blocking = tuple(family.id for family in families if family.owner == "S1")
-    all_families = families + m2_families + (dev,)
+    dev_families = devinfra_families()
+    all_families = families + m2_families + dev_families
     m2_blocking = tuple(family.id for family in all_families if family.owner == "M2")
+    e3_blocking = tuple(family.id for family in all_families if family.owner == "E3")
     return EvidenceCatalog(
         schema_version=SCHEMA_VERSION,
         families=all_families,
         provider_contexts=(
             ProviderContext(PYTEST_PROVIDER, required_context),
             ProviderContext(FULL_PYTEST_PROVIDER, required_context),
+            ProviderContext(
+                ELEVATED_PYTEST_PROVIDER,
+                replace(required_context, privilege=PrivilegeLevel.ELEVATED),
+            ),
         ),
         owner_boundaries=(
             OwnerBoundary(
@@ -919,6 +918,10 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             OwnerBoundary(
                 "M2", ("Gepetto/M2/",),
                 m2_blocking, (), False,
+            ),
+            OwnerBoundary(
+                "E3", ("Gepetto/EC/devtools/", "tools/"),
+                e3_blocking, (), False,
             ),
         ),
         irrelevant_surfaces=("Gepetto/EC/file_service/README.md",),

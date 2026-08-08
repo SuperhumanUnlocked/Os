@@ -123,7 +123,9 @@ class TestRelocation:
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.CATALOG_CHANGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
 
 class TestFrozenFamilies:
@@ -146,7 +148,7 @@ class TestFrozenFamilies:
         family = catalog.family("dev.lane_provenance")
         assert family.owner == "E3"
         assert family.category == "execution_process_integrity"
-        assert catalog.boundary("E3") is None
+        assert catalog.boundary("E3").complete is False
         assert catalog.boundary("DevelopmentInfrastructure") is None
         assert all(boundary.owner != "DevelopmentInfrastructure" for boundary in catalog.owner_boundaries)
         assert b"DevelopmentInfrastructure" not in serialize(catalog)
@@ -197,9 +199,11 @@ class TestS1Planning:
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
-            (ReasonCode.UNMAPPED_CHANGED_PATH, path),
+            (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
     def test_bounded_s1_change_selects_only_complete_family(self, catalog):
         plan = plan_development(changeset(
@@ -227,7 +231,9 @@ class TestS1Planning:
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
         path = "Gepetto/EC/file_service/known_owner_neighbor.py"

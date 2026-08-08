@@ -48,6 +48,7 @@ from .contracts import (
 )
 from .identity import ContractError, digest_content
 from .catalog import (
+    DEV_INFRA_FAMILY_IDS,
     EvidenceCatalog,
     M2_FAMILY_IDS,
     OwnerBoundary,
@@ -59,7 +60,7 @@ from .planner import plan_development
 
 __all__ = [
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
-    "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
+    "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
     "ExecutionContext",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderOutcome", "ProviderResult",

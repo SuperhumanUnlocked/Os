@@ -198,14 +198,18 @@ class TestM2Planning:
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
-        assert {batch.provider for batch in plan.batches} == {"full_pytest"}
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
     def test_owner_containment_requires_complete_m2_boundary(self, catalog):
         path = "Gepetto/M2/legacy_internal.py"
         incomplete = plan_development(changeset(catalog, entry(path)), catalog)
         assert incomplete.requested_gate is GateLevel.T2
         assert set(incomplete.family_ids) == {family.id for family in catalog.families}
-        assert {batch.provider for batch in incomplete.batches} == {"full_pytest"}
+        assert {batch.provider for batch in incomplete.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
         complete = complete_m2_boundary(catalog)
         contained = plan_development(changeset(complete, entry(path)), complete)
@@ -217,7 +221,9 @@ class TestM2Planning:
         unmapped_path = "Gepetto/M2/new_module.py"
         unmapped = plan_development(changeset(catalog, entry(unmapped_path)), catalog)
         assert unmapped.requested_gate is GateLevel.T2
-        assert {batch.provider for batch in unmapped.batches} == {"full_pytest"}
+        assert {batch.provider for batch in unmapped.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
         assert tuple(reason.code for reason in unmapped.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
 
         structural_path = "Gepetto/M2/flow/new_provider.py"
@@ -228,7 +234,9 @@ class TestM2Planning:
         assert tuple(reason.code for reason in structural.reasons) == (
             ReasonCode.STRUCTURAL_EXPANSION,
         )
-        assert {batch.provider for batch in structural.batches} == {"full_pytest"}
+        assert {batch.provider for batch in structural.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
 
     def test_delete_and_rename_of_mapped_surfaces_remain_covered(self, catalog):
         deleted = plan_development(changeset(
