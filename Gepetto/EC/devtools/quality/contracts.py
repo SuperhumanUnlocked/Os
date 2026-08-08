@@ -1,0 +1,921 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Development Quality Evidence Contracts"
+# DocType: "Code"
+# CodeType: "Contract"
+# System: "Gepetto"
+# Component: "Gepetto.EC.DevQuality.Contracts"
+# FilePath: "Gepetto/EC/devtools/quality/contracts.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Closed v1 contracts for evidence families, dirty snapshots, plans, provider batches and outcomes, execution context, and attestations."
+# DocID: "bl118-quality-contracts-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.EC.DevQuality.Identity"]
+# DependsOn: []
+# ---
+
+"""Versioned, fail-closed contracts for development quality evidence."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, ClassVar, Self
+
+from .identity import (
+    ContractError,
+    canonical_json,
+    digest_payload,
+    require_schema,
+    require_text,
+    strict_object,
+    validate_digest,
+)
+
+
+SCHEMA_VERSION = 1
+
+
+class _ClosedEnum(str, Enum):
+    @classmethod
+    def parse(cls, value: Any, *, field: str) -> Self:
+        try:
+            return cls(value)
+        except (TypeError, ValueError) as error:
+            raise ContractError(
+                f"unknown {field} {value!r}; expected one of {[item.value for item in cls]}"
+            ) from error
+
+
+class MemberRole(_ClosedEnum):
+    ORACLE = "oracle"
+    WIRING = "wiring"
+    NON_VACUITY = "non_vacuity"
+    DIAGNOSTIC = "diagnostic"
+
+
+class MemberDerivation(_ClosedEnum):
+    INDEPENDENT = "independent"
+    SELF_DERIVED = "self_derived"
+
+
+class EdgeQuality(_ClosedEnum):
+    EXPLICIT = "EXPLICIT"
+    DERIVABLE_COMPLETE = "DERIVABLE_COMPLETE"
+    INCOMPLETE = "INCOMPLETE"
+
+
+class GateLevel(_ClosedEnum):
+    T1 = "T1"
+    T2 = "T2"
+    T3 = "T3"
+
+
+class PlanLifecycle(_ClosedEnum):
+    DEVELOPMENT = "development"
+    INTEGRATION = "integration"
+
+
+class ReasonCode(_ClosedEnum):
+    UNMAPPED_CHANGED_PATH = "UNMAPPED_CHANGED_PATH"
+    INCOMPLETE_EDGE = "INCOMPLETE_EDGE"
+    UNKNOWN_SEMANTIC_OWNER = "UNKNOWN_SEMANTIC_OWNER"
+    SHARED_GLOBAL_SURFACE = "SHARED_GLOBAL_SURFACE"
+    STRUCTURAL_EXPANSION = "STRUCTURAL_EXPANSION"
+    CATALOG_CHANGE = "CATALOG_CHANGE"
+    GLOBAL_TEST_INFRA_CHANGE = "GLOBAL_TEST_INFRA_CHANGE"
+    POLICY_REQUIRED_GLOBAL_FALLBACK = "POLICY_REQUIRED_GLOBAL_FALLBACK"
+
+
+class ProviderOutcome(_ClosedEnum):
+    PASS = "PASS"
+    FAIL = "FAIL"
+    EXECUTION_ERROR = "EXECUTION_ERROR"
+
+
+class PrivilegeLevel(_ClosedEnum):
+    STANDARD = "standard"
+    ELEVATED = "elevated"
+
+
+class SnapshotArea(_ClosedEnum):
+    INDEX = "index"
+    WORKTREE = "worktree"
+    UNTRACKED = "untracked"
+
+
+class ChangeKind(_ClosedEnum):
+    MODIFIED = "modified"
+    ADDED = "added"
+    DELETED = "deleted"
+    RENAMED = "renamed"
+    UNTRACKED = "untracked"
+
+
+def _bool(value: Any, *, field: str) -> bool:
+    if type(value) is not bool:
+        raise ContractError(f"{field} must be a boolean")
+    return value
+
+
+def _sequence(value: Any, *, field: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise ContractError(f"{field} must be an array")
+    return value
+
+
+def _path(value: Any, *, field: str) -> str:
+    path = require_text(value, field=field)
+    if "\\" in path or path.startswith("/") or path.endswith("/"):
+        raise ContractError(f"{field} must be a canonical repository-relative '/' path")
+    components = path.split("/")
+    if any(component in ("", ".", "..") for component in components):
+        raise ContractError(f"{field} must not contain empty, '.' or '..' components")
+    return path
+
+
+def _unique(values: tuple[str, ...], *, field: str) -> None:
+    if len(values) != len(set(values)):
+        raise ContractError(f"{field} must not contain duplicates")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceMember:
+    id: str
+    provider: str
+    role: MemberRole
+    derivation: MemberDerivation
+    required: bool = True
+
+    def __post_init__(self) -> None:
+        require_text(self.id, field="member.id")
+        require_text(self.provider, field="member.provider")
+        if not isinstance(self.role, MemberRole):
+            raise ContractError("member.role must be a MemberRole")
+        if not isinstance(self.derivation, MemberDerivation):
+            raise ContractError("member.derivation must be a MemberDerivation")
+        _bool(self.required, field="member.required")
+        if self.role is MemberRole.ORACLE and self.derivation is MemberDerivation.SELF_DERIVED:
+            raise ContractError("a self-derived member cannot be declared as an oracle")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "derivation": self.derivation.value,
+            "id": self.id,
+            "provider": self.provider,
+            "required": self.required,
+            "role": self.role.value,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=("id", "provider", "role", "derivation", "required"),
+            contract="EvidenceMember",
+        )
+        return cls(
+            id=require_text(item["id"], field="member.id"),
+            provider=require_text(item["provider"], field="member.provider"),
+            role=MemberRole.parse(item["role"], field="member role"),
+            derivation=MemberDerivation.parse(item["derivation"], field="member derivation"),
+            required=_bool(item["required"], field="member.required"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceFamily:
+    schema_version: int
+    id: str
+    property: str
+    owner: str
+    category: str
+    triggers: tuple[str, ...]
+    edge_quality: EdgeQuality
+    fallback: str | None
+    semantic_proof_required: bool
+    non_vacuity_required: bool
+    members: tuple[EvidenceMember, ...]
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="EvidenceFamily")
+        require_text(self.id, field="family.id")
+        require_text(self.property, field="family.property")
+        require_text(self.owner, field="family.owner")
+        require_text(self.category, field="family.category")
+        if not self.triggers or not isinstance(self.triggers, tuple) or not all(
+            isinstance(trigger, str) and trigger for trigger in self.triggers
+        ):
+            raise ContractError("family.triggers must be a non-empty tuple of strings")
+        _unique(self.triggers, field="family.triggers")
+        object.__setattr__(self, "triggers", tuple(sorted(self.triggers)))
+        if not isinstance(self.edge_quality, EdgeQuality):
+            raise ContractError("family.edge_quality must be an EdgeQuality")
+        if self.fallback is not None:
+            require_text(self.fallback, field="family.fallback")
+        if self.edge_quality is EdgeQuality.INCOMPLETE and self.fallback is None:
+            raise ContractError("INCOMPLETE edge quality requires a safe fallback")
+        _bool(self.semantic_proof_required, field="family.semantic_proof_required")
+        _bool(self.non_vacuity_required, field="family.non_vacuity_required")
+        if not isinstance(self.members, tuple) or not all(
+            isinstance(member, EvidenceMember) for member in self.members
+        ):
+            raise ContractError("family.members must be a tuple of EvidenceMember")
+        ids = tuple(member.id for member in self.members)
+        _unique(ids, field="family member ids")
+        required = tuple(member for member in self.members if member.required)
+        if self.semantic_proof_required and not any(
+            member.role is MemberRole.ORACLE
+            and member.derivation is MemberDerivation.INDEPENDENT
+            for member in required
+        ):
+            raise ContractError("semantic proof requires a required independent oracle")
+        if self.non_vacuity_required and not any(
+            member.role is MemberRole.NON_VACUITY for member in required
+        ):
+            raise ContractError("required non-vacuity evidence is missing")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "category": self.category,
+            "edge_quality": self.edge_quality.value,
+            "fallback": self.fallback,
+            "id": self.id,
+            "members": [member.to_dict() for member in sorted(self.members, key=lambda item: item.id)],
+            "non_vacuity_required": self.non_vacuity_required,
+            "owner": self.owner,
+            "property": self.property,
+            "schema_version": self.schema_version,
+            "semantic_proof_required": self.semantic_proof_required,
+            "triggers": sorted(self.triggers),
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "id", "property", "owner", "category", "triggers",
+                "edge_quality", "fallback", "semantic_proof_required",
+                "non_vacuity_required", "members",
+            ),
+            contract="EvidenceFamily",
+        )
+        return cls(
+            schema_version=require_schema(item["schema_version"], contract="EvidenceFamily"),
+            id=require_text(item["id"], field="family.id"),
+            property=require_text(item["property"], field="family.property"),
+            owner=require_text(item["owner"], field="family.owner"),
+            category=require_text(item["category"], field="family.category"),
+            triggers=tuple(_sequence(item["triggers"], field="family.triggers")),
+            edge_quality=EdgeQuality.parse(item["edge_quality"], field="edge quality"),
+            fallback=(
+                None if item["fallback"] is None
+                else require_text(item["fallback"], field="family.fallback")
+            ),
+            semantic_proof_required=_bool(
+                item["semantic_proof_required"], field="family.semantic_proof_required"
+            ),
+            non_vacuity_required=_bool(
+                item["non_vacuity_required"], field="family.non_vacuity_required"
+            ),
+            members=tuple(
+                EvidenceMember.from_dict(member)
+                for member in _sequence(item["members"], field="family.members")
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SnapshotEntry:
+    path: str
+    area: SnapshotArea
+    kind: ChangeKind
+    content_digest: str | None
+    file_mode: str | None
+    old_path: str | None = None
+
+    def __post_init__(self) -> None:
+        _path(self.path, field="snapshot entry path")
+        if not isinstance(self.area, SnapshotArea) or not isinstance(self.kind, ChangeKind):
+            raise ContractError("snapshot entry area/kind must use closed enums")
+        if self.area is SnapshotArea.UNTRACKED and self.kind is not ChangeKind.UNTRACKED:
+            raise ContractError("untracked area requires untracked change kind")
+        if self.kind is ChangeKind.UNTRACKED and self.area is not SnapshotArea.UNTRACKED:
+            raise ContractError("untracked change kind requires untracked area")
+        if self.kind is ChangeKind.RENAMED:
+            _path(self.old_path, field="snapshot entry old_path")
+            if self.old_path == self.path:
+                raise ContractError("rename old_path and path must differ")
+        elif self.old_path is not None:
+            raise ContractError("old_path is valid only for renamed entries")
+        if self.kind is ChangeKind.DELETED:
+            if self.content_digest is not None or self.file_mode is not None:
+                raise ContractError("deleted entries have no current content_digest or file_mode")
+        else:
+            validate_digest(self.content_digest, field="snapshot entry content_digest")
+            if self.file_mode not in ("100644", "100755", "120000"):
+                raise ContractError("snapshot entry file_mode must be 100644, 100755, or 120000")
+
+    def sort_key(self) -> tuple[str, ...]:
+        return (self.area.value, self.path, self.kind.value, self.old_path or "")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "area": self.area.value,
+            "content_digest": self.content_digest,
+            "file_mode": self.file_mode,
+            "kind": self.kind.value,
+            "old_path": self.old_path,
+            "path": self.path,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=("path", "area", "kind", "content_digest", "file_mode", "old_path"),
+            contract="SnapshotEntry",
+        )
+        return cls(
+            path=_path(item["path"], field="snapshot entry path"),
+            area=SnapshotArea.parse(item["area"], field="snapshot area"),
+            kind=ChangeKind.parse(item["kind"], field="change kind"),
+            content_digest=item["content_digest"],
+            file_mode=item["file_mode"],
+            old_path=item["old_path"],
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeSet:
+    schema_version: int
+    base_identity: str
+    head_identity: str
+    entries: tuple[SnapshotEntry, ...]
+    catalog_digest: str
+    snapshot_digest: str
+    development_identity: str
+
+    _DIGEST_FIELDS: ClassVar[tuple[str, ...]] = (
+        "schema_version", "base_identity", "head_identity", "entries"
+    )
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="ChangeSet")
+        require_text(self.base_identity, field="changeset.base_identity")
+        require_text(self.head_identity, field="changeset.head_identity")
+        if not isinstance(self.entries, tuple) or not all(
+            isinstance(entry, SnapshotEntry) for entry in self.entries
+        ):
+            raise ContractError("changeset.entries must be a tuple of SnapshotEntry")
+        keys = tuple((entry.area.value, entry.path) for entry in self.entries)
+        if len(keys) != len(set(keys)):
+            raise ContractError("changeset contains ambiguous same-area/path snapshot entries")
+        validate_digest(self.catalog_digest, field="changeset.catalog_digest")
+        validate_digest(self.snapshot_digest, field="changeset.snapshot_digest")
+        validate_digest(self.development_identity, field="changeset.development_identity")
+        expected_snapshot = digest_payload("dirty-snapshot-v1", self._snapshot_payload())
+        if self.snapshot_digest != expected_snapshot:
+            raise ContractError("changeset snapshot_digest does not match its complete manifest")
+        expected_identity = digest_payload("development-identity-v1", self._identity_payload())
+        if self.development_identity != expected_identity:
+            raise ContractError("changeset development_identity does not match its inputs")
+
+    def _snapshot_payload(self) -> dict[str, Any]:
+        return {
+            "base_identity": self.base_identity,
+            "entries": [entry.to_dict() for entry in sorted(self.entries, key=lambda item: item.sort_key())],
+            "head_identity": self.head_identity,
+            "schema_version": self.schema_version,
+        }
+
+    def _identity_payload(self) -> dict[str, Any]:
+        return {
+            "base_identity": self.base_identity,
+            "catalog_digest": self.catalog_digest,
+            "head_identity": self.head_identity,
+            "schema_version": self.schema_version,
+            "snapshot_digest": self.snapshot_digest,
+        }
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        base_identity: str,
+        head_identity: str,
+        entries: tuple[SnapshotEntry, ...],
+        catalog_digest: str,
+    ) -> Self:
+        require_text(base_identity, field="changeset.base_identity")
+        require_text(head_identity, field="changeset.head_identity")
+        validate_digest(catalog_digest, field="changeset.catalog_digest")
+        ordered = tuple(sorted(entries, key=lambda item: item.sort_key()))
+        snapshot_payload = {
+            "base_identity": base_identity,
+            "entries": [entry.to_dict() for entry in ordered],
+            "head_identity": head_identity,
+            "schema_version": SCHEMA_VERSION,
+        }
+        snapshot_digest = digest_payload("dirty-snapshot-v1", snapshot_payload)
+        development_identity = digest_payload(
+            "development-identity-v1",
+            {
+                "base_identity": base_identity,
+                "catalog_digest": catalog_digest,
+                "head_identity": head_identity,
+                "schema_version": SCHEMA_VERSION,
+                "snapshot_digest": snapshot_digest,
+            },
+        )
+        return cls(
+            SCHEMA_VERSION, base_identity, head_identity, ordered, catalog_digest,
+            snapshot_digest, development_identity,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._snapshot_payload() | {
+            "catalog_digest": self.catalog_digest,
+            "snapshot_digest": self.snapshot_digest,
+            "development_identity": self.development_identity,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "base_identity", "head_identity", "entries",
+                "catalog_digest", "snapshot_digest", "development_identity",
+            ),
+            contract="ChangeSet",
+        )
+        return cls(
+            schema_version=require_schema(item["schema_version"], contract="ChangeSet"),
+            base_identity=require_text(item["base_identity"], field="changeset.base_identity"),
+            head_identity=require_text(item["head_identity"], field="changeset.head_identity"),
+            entries=tuple(
+                SnapshotEntry.from_dict(entry)
+                for entry in _sequence(item["entries"], field="changeset.entries")
+            ),
+            catalog_digest=validate_digest(item["catalog_digest"], field="changeset.catalog_digest"),
+            snapshot_digest=validate_digest(item["snapshot_digest"], field="changeset.snapshot_digest"),
+            development_identity=validate_digest(
+                item["development_identity"], field="changeset.development_identity"
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionContext:
+    lane_id: str | None
+    worktree_identity: str | None
+    privilege: PrivilegeLevel
+    interpreter_identity: str
+    execution_owner: str
+    serialized: bool
+    target_identity: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.lane_id is None) != (self.worktree_identity is None):
+            raise ContractError("lane_id and worktree_identity must be both present or both absent")
+        if self.lane_id is not None:
+            require_text(self.lane_id, field="execution_context.lane_id")
+            require_text(self.worktree_identity, field="execution_context.worktree_identity")
+        if not isinstance(self.privilege, PrivilegeLevel):
+            raise ContractError("execution_context.privilege must be a PrivilegeLevel")
+        require_text(self.interpreter_identity, field="execution_context.interpreter_identity")
+        require_text(self.execution_owner, field="execution_context.execution_owner")
+        _bool(self.serialized, field="execution_context.serialized")
+        if self.target_identity is not None:
+            require_text(self.target_identity, field="execution_context.target_identity")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "execution_owner": self.execution_owner,
+            "interpreter_identity": self.interpreter_identity,
+            "lane_id": self.lane_id,
+            "privilege": self.privilege.value,
+            "serialized": self.serialized,
+            "target_identity": self.target_identity,
+            "worktree_identity": self.worktree_identity,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "lane_id", "worktree_identity", "privilege", "interpreter_identity",
+                "execution_owner", "serialized", "target_identity",
+            ),
+            contract="ExecutionContext",
+        )
+        return cls(
+            lane_id=(
+                None if item["lane_id"] is None else require_text(
+                    item["lane_id"], field="execution_context.lane_id"
+                )
+            ),
+            worktree_identity=(
+                None if item["worktree_identity"] is None else require_text(
+                    item["worktree_identity"], field="execution_context.worktree_identity"
+                )
+            ),
+            privilege=PrivilegeLevel.parse(item["privilege"], field="privilege level"),
+            interpreter_identity=require_text(
+                item["interpreter_identity"], field="execution_context.interpreter_identity"
+            ),
+            execution_owner=require_text(
+                item["execution_owner"], field="execution_context.execution_owner"
+            ),
+            serialized=_bool(item["serialized"], field="execution_context.serialized"),
+            target_identity=(
+                None if item["target_identity"] is None else require_text(
+                    item["target_identity"], field="execution_context.target_identity"
+                )
+            ),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class MemberRef:
+    family_id: str
+    member_id: str
+
+    def __post_init__(self) -> None:
+        require_text(self.family_id, field="member_ref.family_id")
+        require_text(self.member_id, field="member_ref.member_id")
+
+    def to_dict(self) -> dict[str, str]:
+        return {"family_id": self.family_id, "member_id": self.member_id}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value, required=("family_id", "member_id"), contract="MemberRef"
+        )
+        return cls(
+            require_text(item["family_id"], field="member_ref.family_id"),
+            require_text(item["member_id"], field="member_ref.member_id"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderBatch:
+    schema_version: int
+    id: str
+    provider: str
+    members: tuple[MemberRef, ...]
+    required_context: ExecutionContext
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="ProviderBatch")
+        require_text(self.id, field="provider_batch.id")
+        require_text(self.provider, field="provider_batch.provider")
+        if not self.members or not isinstance(self.members, tuple) or not all(
+            isinstance(member, MemberRef) for member in self.members
+        ):
+            raise ContractError("provider_batch.members must be a non-empty tuple of MemberRef")
+        keys = tuple((member.family_id, member.member_id) for member in self.members)
+        if len(keys) != len(set(keys)):
+            raise ContractError("provider_batch.members must not contain duplicates")
+        if not isinstance(self.required_context, ExecutionContext):
+            raise ContractError("provider_batch.required_context must be ExecutionContext")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "members": [member.to_dict() for member in sorted(
+                self.members, key=lambda item: (item.family_id, item.member_id)
+            )],
+            "provider": self.provider,
+            "required_context": self.required_context.to_dict(),
+            "schema_version": self.schema_version,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=("schema_version", "id", "provider", "members", "required_context"),
+            contract="ProviderBatch",
+        )
+        return cls(
+            require_schema(item["schema_version"], contract="ProviderBatch"),
+            require_text(item["id"], field="provider_batch.id"),
+            require_text(item["provider"], field="provider_batch.provider"),
+            tuple(MemberRef.from_dict(member) for member in _sequence(
+                item["members"], field="provider_batch.members"
+            )),
+            ExecutionContext.from_dict(item["required_context"]),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderResult:
+    schema_version: int
+    batch_id: str
+    provider: str
+    invocation_identity: str
+    outcome: ProviderOutcome
+    detail: str
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="ProviderResult")
+        require_text(self.batch_id, field="provider_result.batch_id")
+        require_text(self.provider, field="provider_result.provider")
+        require_text(self.invocation_identity, field="provider_result.invocation_identity")
+        if not isinstance(self.outcome, ProviderOutcome):
+            raise ContractError("provider_result.outcome must be a ProviderOutcome")
+        require_text(self.detail, field="provider_result.detail", allow_empty=True)
+
+    @property
+    def passed(self) -> bool:
+        return self.outcome is ProviderOutcome.PASS
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "batch_id": self.batch_id,
+            "detail": self.detail,
+            "invocation_identity": self.invocation_identity,
+            "outcome": self.outcome.value,
+            "provider": self.provider,
+            "schema_version": self.schema_version,
+        }
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "batch_id", "provider", "invocation_identity",
+                "outcome", "detail",
+            ),
+            contract="ProviderResult",
+        )
+        return cls(
+            require_schema(item["schema_version"], contract="ProviderResult"),
+            require_text(item["batch_id"], field="provider_result.batch_id"),
+            require_text(item["provider"], field="provider_result.provider"),
+            require_text(
+                item["invocation_identity"], field="provider_result.invocation_identity"
+            ),
+            ProviderOutcome.parse(item["outcome"], field="provider outcome"),
+            require_text(item["detail"], field="provider_result.detail", allow_empty=True),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class PlanReason:
+    code: ReasonCode
+    affected_surface: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.code, ReasonCode):
+            raise ContractError("plan reason code must be a ReasonCode")
+        require_text(self.affected_surface, field="plan_reason.affected_surface")
+
+    def sort_key(self) -> tuple[str, str]:
+        return (self.code.value, self.affected_surface)
+
+    def to_dict(self) -> dict[str, str]:
+        return {"affected_surface": self.affected_surface, "code": self.code.value}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value, required=("code", "affected_surface"), contract="PlanReason"
+        )
+        return cls(
+            ReasonCode.parse(item["code"], field="reason code"),
+            require_text(item["affected_surface"], field="plan_reason.affected_surface"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class EvidencePlan:
+    schema_version: int
+    requested_gate: GateLevel
+    lifecycle: PlanLifecycle
+    source_identity: str
+    catalog_digest: str
+    family_ids: tuple[str, ...]
+    reasons: tuple[PlanReason, ...]
+    batches: tuple[ProviderBatch, ...]
+    plan_digest: str
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="EvidencePlan")
+        if not isinstance(self.requested_gate, GateLevel):
+            raise ContractError("plan.requested_gate must be a GateLevel")
+        if not isinstance(self.lifecycle, PlanLifecycle):
+            raise ContractError("plan.lifecycle must be a PlanLifecycle")
+        validate_digest(self.source_identity, field="plan.source_identity")
+        validate_digest(self.catalog_digest, field="plan.catalog_digest")
+        if not isinstance(self.family_ids, tuple) or not all(
+            isinstance(value, str) and value for value in self.family_ids
+        ):
+            raise ContractError("plan.family_ids must be a tuple of non-empty strings")
+        _unique(self.family_ids, field="plan.family_ids")
+        if not isinstance(self.reasons, tuple) or not all(
+            isinstance(reason, PlanReason) for reason in self.reasons
+        ):
+            raise ContractError("plan.reasons must be a tuple of PlanReason")
+        reason_keys = tuple(reason.sort_key() for reason in self.reasons)
+        if len(reason_keys) != len(set(reason_keys)):
+            raise ContractError("plan.reasons must not contain duplicates")
+        if not isinstance(self.batches, tuple) or not all(
+            isinstance(batch, ProviderBatch) for batch in self.batches
+        ):
+            raise ContractError("plan.batches must be a tuple of ProviderBatch")
+        _unique(tuple(batch.id for batch in self.batches), field="plan batch ids")
+        validate_digest(self.plan_digest, field="plan.plan_digest")
+        if self.plan_digest != digest_payload("evidence-plan-v1", self._payload()):
+            raise ContractError("plan_digest does not match plan content")
+
+    def _payload(self) -> dict[str, Any]:
+        return {
+            "batches": [batch.to_dict() for batch in sorted(self.batches, key=lambda item: item.id)],
+            "catalog_digest": self.catalog_digest,
+            "family_ids": sorted(self.family_ids),
+            "lifecycle": self.lifecycle.value,
+            "reasons": [reason.to_dict() for reason in sorted(
+                self.reasons, key=lambda item: item.sort_key()
+            )],
+            "requested_gate": self.requested_gate.value,
+            "schema_version": self.schema_version,
+            "source_identity": self.source_identity,
+        }
+
+    @classmethod
+    def create(
+        cls,
+        *,
+        requested_gate: GateLevel | str,
+        lifecycle: PlanLifecycle | str,
+        source_identity: str,
+        catalog_digest: str,
+        family_ids: tuple[str, ...],
+        reasons: tuple[PlanReason, ...],
+        batches: tuple[ProviderBatch, ...],
+    ) -> Self:
+        gate = requested_gate if isinstance(requested_gate, GateLevel) else GateLevel.parse(
+            requested_gate, field="gate level"
+        )
+        plan_lifecycle = lifecycle if isinstance(lifecycle, PlanLifecycle) else PlanLifecycle.parse(
+            lifecycle, field="plan lifecycle"
+        )
+        if not all(isinstance(reason, PlanReason) for reason in reasons):
+            raise ContractError("plan.reasons must be a tuple of PlanReason")
+        fields = (
+            SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
+            tuple(sorted(family_ids)),
+            tuple(sorted(reasons, key=lambda item: item.sort_key())),
+            tuple(sorted(batches, key=lambda item: item.id)),
+        )
+        payload = {
+            "batches": [batch.to_dict() for batch in fields[7]],
+            "catalog_digest": catalog_digest,
+            "family_ids": list(fields[5]),
+            "lifecycle": plan_lifecycle.value,
+            "reasons": [reason.to_dict() for reason in fields[6]],
+            "requested_gate": gate.value,
+            "schema_version": SCHEMA_VERSION,
+            "source_identity": source_identity,
+        }
+        return cls(*fields, digest_payload("evidence-plan-v1", payload))
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._payload() | {"plan_digest": self.plan_digest}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "requested_gate", "lifecycle", "source_identity",
+                "catalog_digest", "family_ids", "reasons", "batches", "plan_digest",
+            ),
+            contract="EvidencePlan",
+        )
+        return cls(
+            require_schema(item["schema_version"], contract="EvidencePlan"),
+            GateLevel.parse(item["requested_gate"], field="gate level"),
+            PlanLifecycle.parse(item["lifecycle"], field="plan lifecycle"),
+            validate_digest(item["source_identity"], field="plan.source_identity"),
+            validate_digest(item["catalog_digest"], field="plan.catalog_digest"),
+            tuple(_sequence(item["family_ids"], field="plan.family_ids")),
+            tuple(PlanReason.from_dict(reason) for reason in _sequence(
+                item["reasons"], field="plan.reasons"
+            )),
+            tuple(ProviderBatch.from_dict(batch) for batch in _sequence(
+                item["batches"], field="plan.batches"
+            )),
+            validate_digest(item["plan_digest"], field="plan.plan_digest"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Attestation:
+    schema_version: int
+    plan_digest: str
+    catalog_digest: str
+    source_identity: str
+    family_id: str
+    member_id: str
+    batch_id: str
+    provider: str
+    invocation_identity: str
+    execution_context: ExecutionContext
+    outcome: ProviderOutcome
+    attestation_digest: str
+
+    def __post_init__(self) -> None:
+        require_schema(self.schema_version, contract="Attestation")
+        for field in ("plan_digest", "catalog_digest", "source_identity"):
+            validate_digest(getattr(self, field), field=f"attestation.{field}")
+        for field in ("family_id", "member_id", "batch_id", "provider", "invocation_identity"):
+            require_text(getattr(self, field), field=f"attestation.{field}")
+        if not isinstance(self.execution_context, ExecutionContext):
+            raise ContractError("attestation.execution_context must be ExecutionContext")
+        if not isinstance(self.outcome, ProviderOutcome):
+            raise ContractError("attestation.outcome must be ProviderOutcome")
+        validate_digest(self.attestation_digest, field="attestation.attestation_digest")
+        if self.attestation_digest != digest_payload("attestation-v1", self._payload()):
+            raise ContractError("attestation_digest does not match attestation content")
+
+    def _payload(self) -> dict[str, Any]:
+        return {
+            "batch_id": self.batch_id,
+            "catalog_digest": self.catalog_digest,
+            "execution_context": self.execution_context.to_dict(),
+            "family_id": self.family_id,
+            "invocation_identity": self.invocation_identity,
+            "member_id": self.member_id,
+            "outcome": self.outcome.value,
+            "plan_digest": self.plan_digest,
+            "provider": self.provider,
+            "schema_version": self.schema_version,
+            "source_identity": self.source_identity,
+        }
+
+    @classmethod
+    def create(cls, **values: Any) -> Self:
+        payload = {"schema_version": SCHEMA_VERSION} | {
+            key: (value.to_dict() if isinstance(value, ExecutionContext) else value.value if isinstance(value, Enum) else value)
+            for key, value in values.items()
+        }
+        digest = digest_payload("attestation-v1", payload)
+        return cls(schema_version=SCHEMA_VERSION, attestation_digest=digest, **values)
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._payload() | {"attestation_digest": self.attestation_digest}
+
+    @classmethod
+    def from_dict(cls, value: Any) -> Self:
+        item = strict_object(
+            value,
+            required=(
+                "schema_version", "plan_digest", "catalog_digest", "source_identity",
+                "family_id", "member_id", "batch_id", "provider", "invocation_identity",
+                "execution_context", "outcome", "attestation_digest",
+            ),
+            contract="Attestation",
+        )
+        return cls(
+            schema_version=require_schema(item["schema_version"], contract="Attestation"),
+            plan_digest=validate_digest(item["plan_digest"], field="attestation.plan_digest"),
+            catalog_digest=validate_digest(item["catalog_digest"], field="attestation.catalog_digest"),
+            source_identity=validate_digest(item["source_identity"], field="attestation.source_identity"),
+            family_id=require_text(item["family_id"], field="attestation.family_id"),
+            member_id=require_text(item["member_id"], field="attestation.member_id"),
+            batch_id=require_text(item["batch_id"], field="attestation.batch_id"),
+            provider=require_text(item["provider"], field="attestation.provider"),
+            invocation_identity=require_text(
+                item["invocation_identity"], field="attestation.invocation_identity"
+            ),
+            execution_context=ExecutionContext.from_dict(item["execution_context"]),
+            outcome=ProviderOutcome.parse(item["outcome"], field="provider outcome"),
+            attestation_digest=validate_digest(
+                item["attestation_digest"], field="attestation.attestation_digest"
+            ),
+        )
+
+
+def catalog_digest(catalog: Any) -> str:
+    """Return the v1 catalog identity; ordering in objects is insignificant."""
+    return digest_payload("evidence-catalog-v1", catalog)
+
+
+def serialize(contract: Any) -> bytes:
+    """Serialize a supported contract deterministically."""
+    to_dict = getattr(contract, "to_dict", None)
+    if not callable(to_dict):
+        raise ContractError(f"unsupported contract type {type(contract).__name__}")
+    return canonical_json(to_dict())
