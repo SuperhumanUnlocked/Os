@@ -40,6 +40,8 @@ from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 if TYPE_CHECKING:
+    from fastapi.responses import JSONResponse
+
     from Gepetto.M2.flow.operation_result import OperationResult
     from Gepetto.M2.flow.routed_results import (
         RoutedPollResult,

@@ -46,7 +46,7 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional
+from typing import TYPE_CHECKING, Any, Dict, Literal, Optional
 
 import yaml
 
@@ -75,6 +75,9 @@ from .pending_maintenance import (
     run_pending_store_maintenance,
 )
 from .write_executor import WriteExecutor
+
+if TYPE_CHECKING:
+    from .dtos.ui.governance import WorkspaceRootChangePreviewDTO
 
 logger = logging.getLogger(__name__)
 
