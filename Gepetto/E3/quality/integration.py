@@ -612,6 +612,8 @@ def _require_locked_plan(
 def _cli(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
+    fingerprinting = subparsers.add_parser("fingerprint")
+    fingerprinting.add_argument("--repo-root", required=True, type=Path)
     for name in ("plan", "execute", "assemble", "validate"):
         command = subparsers.add_parser(name)
         command.add_argument("--repo-root", required=True, type=Path)
@@ -640,6 +642,9 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     try:
         root = arguments.repo_root.resolve()
+        if arguments.command == "fingerprint":
+            print(candidate_fingerprint(root))
+            return 0
         supplied_candidate = _candidate(arguments.candidate)
         live_candidate = candidate_fingerprint(root)
         if supplied_candidate != live_candidate:

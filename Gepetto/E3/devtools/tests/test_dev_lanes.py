@@ -218,6 +218,20 @@ class Lanes:
     def current_branch(self):
         return _git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
+    def canonical_candidate_fingerprint(self):
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(self.repo)
+        result = subprocess.run(
+            [
+                sys.executable, "-m", "Gepetto.E3.quality.integration",
+                "fingerprint", "--repo-root", str(self.repo),
+            ],
+            capture_output=True, text=True, cwd=self.repo, env=env,
+        )
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert result.stderr == ""
+        return result.stdout.strip()
+
     def rename_branch(self, new_name):
         """Maintenance authorization lives in the branch name, so tests that
         exercise it have to move the lane onto a differently-named branch."""
@@ -391,9 +405,38 @@ class LinkedLanes(Lanes):
         return shim
 
 
+class AdversarialFingerprintLanes(Lanes):
+    def build(self):
+        super().build()
+        self.write("Zebra/order.txt", "upper\n")
+        self.write("alpha/order.txt", "lower\n")
+        self.write("Beta.txt", "mixed\n")
+        self.commit("mixed-case candidate paths")
+        _git(self.repo, "push")
+        return self
+
+    def failing_fingerprint_python(self):
+        shim = self.repo.parent / "python-fingerprint-failure.cmd"
+        quoted_python = subprocess.list2cmdline([sys.executable])
+        shim.write_text(
+            "@echo off\r\n"
+            'if "%~1"=="-m" if "%~2"=="Gepetto.E3.quality.integration" '
+            "exit /b 9\r\n"
+            f"{quoted_python} %*\r\n"
+            "exit /b %errorlevel%\r\n",
+            encoding="utf-8",
+        )
+        return shim
+
+
 @pytest.fixture
 def linked_lanes(tmp_path, shell):
     return LinkedLanes(tmp_path, shell).build()
+
+
+@pytest.fixture
+def fingerprint_lanes(tmp_path, shell):
+    return AdversarialFingerprintLanes(tmp_path, shell).build()
 
 
 class TestHappyPath:
@@ -533,6 +576,59 @@ class TestVerifyGuards:
         assert "candidate fingerprint changed" in r.stdout
         assert lanes.phase() == "INTEGRATING"
 
+
+class TestCanonicalCandidateFingerprint:
+    def test_lock_matches_repeatable_python_cli_and_index_mutation_changes_it(
+        self, fingerprint_lanes
+    ):
+        prepared, plan_path = fingerprint_lanes.prepare_evidence()
+        assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
+        assert plan_path.is_file()
+        locked = fingerprint_lanes.lock()["candidate"]
+        assert len(locked) == 64
+        assert all(character in "0123456789abcdef" for character in locked)
+        assert fingerprint_lanes.canonical_candidate_fingerprint() == locked
+        assert fingerprint_lanes.canonical_candidate_fingerprint() == locked
+
+        fingerprint_lanes.write("aardvark/new-index-entry.txt", "mutation\n")
+        _git(fingerprint_lanes.repo, "add", "aardvark/new-index-entry.txt")
+        assert fingerprint_lanes.canonical_candidate_fingerprint() != locked
+
+    def test_missing_canonical_python_blocks_without_identity(self, fingerprint_lanes):
+        plan_path, _ = fingerprint_lanes.evidence_paths()
+        missing = fingerprint_lanes.repo.parent / "missing-python.exe"
+        result = fingerprint_lanes.raw_run(
+            "prepare",
+            "-Branch", fingerprint_lanes.branch,
+            "-CanonicalPython", str(missing),
+            "-EvidencePlanPath", str(plan_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert result.returncode == EXIT_BLOCKED
+        assert "canonical python not found" in result.stdout
+        assert fingerprint_lanes.lock() is None
+        assert not plan_path.exists()
+        assert fingerprint_lanes.current_branch() == fingerprint_lanes.branch
+
+    def test_failing_fingerprint_cli_blocks_without_identity(self, fingerprint_lanes):
+        plan_path, _ = fingerprint_lanes.evidence_paths()
+        result = fingerprint_lanes.raw_run(
+            "prepare",
+            "-Branch", fingerprint_lanes.branch,
+            "-CanonicalPython", str(
+                fingerprint_lanes.failing_fingerprint_python()
+            ),
+            "-EvidencePlanPath", str(plan_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
+        assert "canonical candidate fingerprint production failed" in result.stdout
+        assert fingerprint_lanes.lock() is None
+        assert not plan_path.exists()
+        assert fingerprint_lanes.current_branch() == fingerprint_lanes.branch
+
+
+class TestVerifyGuardsContinued:
     def test_unstaged_tracked_change_fails_verify(self, lanes):
         lanes.run("prepare")
         (lanes.repo / "seed.txt").write_text("edited after prepare\n", encoding="utf-8")

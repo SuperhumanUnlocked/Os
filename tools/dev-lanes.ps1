@@ -164,21 +164,40 @@ function Assert-Phase($lock, [string[]]$Allowed) {
 }
 
 function Get-CandidateFingerprint {
-    <# Sorted "<mode> <sha> <path>" of the staged index - the merge candidate. #>
-    $raw = Invoke-Git @('ls-files', '--stage')
-    if (-not $raw) { return '' }
-    $lines = @()
-    foreach ($line in ($raw -split "`n")) {
-        $t = $line.Trim()
-        if ($t) {
-            $parts = $t -split "\s+", 4
-            $lines += ($parts[0] + ' ' + $parts[1] + ' ' + $parts[3])
-        }
+    <# Python owns the one canonical staged-index fingerprint algorithm. #>
+    $py = Resolve-CanonicalPython
+    if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
+        Write-Bad "canonical python not found ($py) - candidate fingerprint unavailable"
+        return ''
     }
-    $joined = (($lines | Sort-Object) -join "`n")
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($joined))
-    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+    $fingerprintArgs = @(
+        '-m', 'Gepetto.E3.quality.integration', 'fingerprint',
+        '--repo-root', $script:Root
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = @(& $py @fingerprintArgs 2>&1)
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    $lines = @(
+        $out | ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ }
+    )
+    if (
+        $code -ne 0 -or
+        $lines.Count -ne 1 -or
+        $lines[0] -cnotmatch '^[0-9a-f]{64}$'
+    ) {
+        foreach ($line in $lines) {
+            Write-Host "      $line" -ForegroundColor Gray
+        }
+        Write-Bad 'canonical candidate fingerprint production failed'
+        return ''
+    }
+    return $lines[0]
 }
 
 function Test-CleanWorktree {
@@ -554,8 +573,22 @@ function Cmd-Prepare {
         return $EXIT_CONFLICT
     }
 
+    $candidate = Get-CandidateFingerprint
+    if (-not $candidate) {
+        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'candidate abort failed after fingerprint failure'
+            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
+            return $EXIT_BLOCKED
+        }
+        if (-not (Restore-ReturnBranch $returnBranch)) {
+            return $EXIT_BLOCKED
+        }
+        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (no lock created)" -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
     $lock = New-Lock $script:Root $branch $returnBranch $masterSha $PHASE_INTEGRATING
-    $lock.candidate = Get-CandidateFingerprint
+    $lock.candidate = $candidate
     Write-Lock $lock
     Write-Ok "candidate fingerprint $($lock.candidate.Substring(0,12))"
     Write-Step 'create fresh candidate-bound T3 EvidencePlan'
