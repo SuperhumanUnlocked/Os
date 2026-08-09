@@ -24,6 +24,7 @@
 #   - "pip:pytest"
 # ---
 
+from dataclasses import FrozenInstanceError
 from unittest.mock import MagicMock
 
 import pytest
@@ -183,7 +184,7 @@ class TestApprovalDecision:
 
     def test_frozen_is_immutable(self):
         d = ApprovalDecision.reissue_original_call()
-        with pytest.raises(Exception):
+        with pytest.raises(FrozenInstanceError):
             d.result = {"status": "success"}  # type: ignore[misc]
 
 

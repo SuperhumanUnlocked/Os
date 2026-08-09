@@ -376,7 +376,7 @@ class AccessService:
             raise WorkspaceRootValidationError(
                 reason="workspace_root_invalid",
                 message=f"Workspace root path could not be resolved: {new_root} ({e})",
-            )
+            ) from e
         if not resolved.exists():
             raise WorkspaceRootValidationError(
                 reason="workspace_root_not_found",

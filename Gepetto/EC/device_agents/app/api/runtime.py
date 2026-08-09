@@ -82,7 +82,7 @@ def _validate_script_name(script: str) -> Path:
     try:
         resolved.relative_to(base)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Script path escapes base directory")
+        raise HTTPException(status_code=400, detail="Script path escapes base directory") from None
 
     return resolved
 
@@ -177,4 +177,4 @@ async def ollama_models() -> OllamaModelsResponse:
         raise HTTPException(
             status_code=503,
             detail=OllamaModelsResponse(models=[], reachable=False).model_dump(),
-        )
+        ) from e

@@ -28,6 +28,7 @@ shape + datetime serialization, and Literal-vocabulary acceptance.
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from datetime import datetime, timezone
 from types import MappingProxyType
 
@@ -104,9 +105,9 @@ def test_frozen_blocks_reassignment():
     result = OperationResult(
         operation="create", outcome="created", request_id="req-004"
     )
-    with pytest.raises(Exception):  # FrozenInstanceError subclass of AttributeError
+    with pytest.raises(FrozenInstanceError):
         result.operation = "approve"  # type: ignore[misc]
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         result.request_id = "other"  # type: ignore[misc]
 
 

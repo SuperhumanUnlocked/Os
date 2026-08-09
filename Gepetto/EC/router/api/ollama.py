@@ -124,10 +124,10 @@ async def get_models(request: Request):
         ]
         return OllamaModelsResponse(models=models)
     except httpx.HTTPStatusError as e:
-        raise HTTPException(status_code=e.response.status_code, detail="Agent2 error")
+        raise HTTPException(status_code=e.response.status_code, detail="Agent2 error") from e
     except Exception as e:
         logger.warning(f"Failed to fetch Ollama models from Agent2: {e}")
-        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable") from e
 
 
 @router.post("/chat", response_model=OllamaChatResponse)
@@ -182,18 +182,18 @@ async def chat(request: OllamaChatRequest):
     
     except httpx.TimeoutException:
         logger.warning("Ollama timeout")
-        raise HTTPException(status_code=504, detail="Ollama timeout")
+        raise HTTPException(status_code=504, detail="Ollama timeout") from None
     
     except httpx.ConnectError as e:
         logger.warning(f"Ollama connection error: {e}")
-        raise HTTPException(status_code=502, detail="Ollama not reachable")
+        raise HTTPException(status_code=502, detail="Ollama not reachable") from e
     
     except HTTPException:
         raise
     
     except Exception as e:
         logger.exception("Unexpected error in Ollama chat")
-        raise HTTPException(status_code=502, detail=f"Ollama error: {type(e).__name__}")
+        raise HTTPException(status_code=502, detail=f"Ollama error: {type(e).__name__}") from e
 
 
 # Ollama lifecycle: Agent2 daemon proxy + S2-owned desired-state persistence.
@@ -234,7 +234,7 @@ async def start_ollama(request: Request):
                 "code": "desired_state_persist_failed",
                 "message": "Could not persist desired state; start aborted.",
             },
-        )
+        ) from None
 
     agent_url = _get_agent_url(request)
     try:
@@ -248,13 +248,13 @@ async def start_ollama(request: Request):
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
-        )
+        ) from e
     except httpx.ConnectError:
         logger.warning("Agent2 unreachable for Ollama start")
-        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
     except httpx.TimeoutException:
         logger.warning("Agent2 timeout for Ollama start")
-        raise HTTPException(status_code=504, detail="Agent2 timeout")
+        raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 
 
 @router.post("/stop", response_model=OllamaDaemonStopResponse)
@@ -276,13 +276,13 @@ async def stop_ollama(request: Request):
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
-        )
+        ) from e
     except httpx.ConnectError:
         logger.warning("Agent2 unreachable for Ollama stop")
-        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
     except httpx.TimeoutException:
         logger.warning("Agent2 timeout for Ollama stop")
-        raise HTTPException(status_code=504, detail="Agent2 timeout")
+        raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 
     logger.info("Ollama daemon stopped via Agent2")
 
@@ -331,17 +331,17 @@ async def ollama_status(request: Request):
                     "error": "invalid_agent_status_response",
                     "message": "Agent2 status response did not contain required boolean field 'active'.",
                 },
-            )
+            ) from None
     except httpx.HTTPStatusError as e:
         logger.warning("Agent2 Ollama status failed: %s", e.response.status_code)
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
-        )
+        ) from e
     except httpx.ConnectError:
         logger.warning("Agent2 unreachable for Ollama status")
-        raise HTTPException(status_code=503, detail="Agent2 unreachable")
+        raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
     except httpx.TimeoutException:
         logger.warning("Agent2 timeout for Ollama status")
-        raise HTTPException(status_code=504, detail="Agent2 timeout")
+        raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 

@@ -759,7 +759,9 @@ class ConfirmationHub:
             try:
                 payload_file.unlink()
             except Exception as e:
-                warnings.warn(f"Failed to cleanup payload {payload_file}: {e}")
+                warnings.warn(
+                    f"Failed to cleanup payload {payload_file}: {e}", stacklevel=3
+                )
 
     def _is_stale_approved(self, record) -> bool:
         """True if `record` is stranded at 'approved' past the injected grace.

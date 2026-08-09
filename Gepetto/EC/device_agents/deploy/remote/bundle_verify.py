@@ -88,7 +88,7 @@ def parse_version(text: str) -> tuple:
     try:
         return tuple(int(p) for p in text.strip().split("."))
     except (ValueError, AttributeError):
-        raise ValueError("malformed version: %r" % (text,))
+        raise ValueError("malformed version: %r" % (text,)) from None
 
 
 def version_ge(a: str, b: str) -> bool:
@@ -130,9 +130,9 @@ def parse_required_version(pyproject_path) -> str:
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except OSError as e:
-        raise ValueError("cannot read dependency policy at %s: %s" % (path, e))
+        raise ValueError("cannot read dependency policy at %s: %s" % (path, e)) from e
     except tomllib.TOMLDecodeError as e:
-        raise ValueError("malformed TOML at %s: %s" % (path, e))
+        raise ValueError("malformed TOML at %s: %s" % (path, e)) from e
     spec = data.get("tool", {}).get("uv", {}).get("required-version")
     if spec is None:
         raise ValueError("no [tool.uv] required-version in %s" % (path,))
@@ -170,7 +170,7 @@ def read_uv_version(uv_bin, runner=None) -> str:
     try:
         proc = runner([str(uv_bin), "--version"])
     except Exception as e:  # OSError, timeout, anything the runner raises
-        raise ValueError("cannot execute %s --version: %s" % (uv_bin, e))
+        raise ValueError("cannot execute %s --version: %s" % (uv_bin, e)) from e
     if proc.returncode != 0:
         raise ValueError(
             "%s --version failed (exit %s): %s"

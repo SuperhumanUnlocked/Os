@@ -200,10 +200,10 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
     try:
         spec = load_spec(request.profile_id)
     except SpecNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Unknown profile: {request.profile_id}")
+        raise HTTPException(status_code=404, detail=f"Unknown profile: {request.profile_id}") from None
     except SpecParseError as e:
         logger.error("Spec parse error for %s: %s", request.profile_id, e)
-        raise HTTPException(status_code=500, detail="Spec parse error")
+        raise HTTPException(status_code=500, detail="Spec parse error") from e
 
     profile_section = spec.get("profile", {})
     model = profile_section.get("model", "unknown")

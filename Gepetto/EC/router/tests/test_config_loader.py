@@ -155,7 +155,7 @@ def test_config_raises_on_invalid_yaml(tmp_path, clean_env):
     bad_yaml = tmp_path / "bad.yaml"
     bad_yaml.write_text("backends: [invalid: yaml: syntax")
     
-    with pytest.raises(Exception):  # Could be yaml.YAMLError or similar
+    with pytest.raises(ValueError):
         load_config(str(bad_yaml))
 
 
@@ -167,7 +167,7 @@ engines: []
 # Missing runtime section entirely
 """)
     
-    with pytest.raises(Exception):  # Pydantic ValidationError
+    with pytest.raises(ValueError):
         load_config(str(incomplete_yaml))
 
 

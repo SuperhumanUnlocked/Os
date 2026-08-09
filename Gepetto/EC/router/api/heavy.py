@@ -230,7 +230,7 @@ async def load_profile(request: HeavyLoadRequest):
         can_load = manager.try_begin_load(request.profile_id)
     except ValueError as e:
         # Profile not found
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     
     if not can_load:
         raise HTTPException(
@@ -400,15 +400,15 @@ async def chat(request: HeavyChatRequest):
     
     except httpx.TimeoutException:
         logger.warning("Upstream timeout")
-        raise HTTPException(status_code=504, detail="Upstream timeout")
+        raise HTTPException(status_code=504, detail="Upstream timeout") from None
     
     except httpx.ConnectError as e:
         logger.warning(f"Upstream connection error: {e}")
-        raise HTTPException(status_code=502, detail="Upstream connection failed")
+        raise HTTPException(status_code=502, detail="Upstream connection failed") from e
     
     except HTTPException:
         raise
     
     except Exception as e:
         logger.exception("Unexpected error in chat")
-        raise HTTPException(status_code=502, detail=f"Upstream error: {type(e).__name__}")
+        raise HTTPException(status_code=502, detail=f"Upstream error: {type(e).__name__}") from e

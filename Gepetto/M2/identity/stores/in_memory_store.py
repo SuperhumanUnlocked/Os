@@ -167,7 +167,7 @@ class InMemorySessionStore(SessionStore):
         
         except Exception as e:
             # Other errors (permissions, etc.) - fail loud
-            raise RuntimeError(f"Failed to load sessions from {self.store_file}: {e}")
+            raise RuntimeError(f"Failed to load sessions from {self.store_file}: {e}") from e
     
     def _save_to_file_locked(self) -> None:
         """

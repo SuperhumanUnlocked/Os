@@ -304,7 +304,7 @@ def normalize_path(path: str) -> str:
     try:
         normalized = PurePosixPath(path)
     except Exception as e:
-        raise ValueError(f"Invalid path: {path} ({e})")
+        raise ValueError(f"Invalid path: {path} ({e})") from e
 
     if '..' in normalized.parts:
         raise ValueError(f"Path traversal not allowed: {path}")

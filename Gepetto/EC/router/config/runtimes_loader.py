@@ -92,7 +92,7 @@ def load_from_registry(
             from Gepetto.config.loader import load_config as load_gepetto_config
             runtime_config = load_gepetto_config()
         except Exception as e:
-            raise ConfigurationError(f"Cannot load runtime.json: {e}")
+            raise ConfigurationError(f"Cannot load runtime.json: {e}") from e
 
     spark_section = runtime_config.get("spark", {})
     ollama_section = runtime_config.get("ollama", {})

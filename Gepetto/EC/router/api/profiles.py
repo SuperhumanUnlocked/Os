@@ -347,7 +347,7 @@ async def update_profile(
                     "request_id": request_id,
                 },
                 headers=_request_id_headers(request_id),
-            )
+            ) from e
         logger.info(
             "PUT /api/profiles/%s wrote %d field(s): %s [req=%s]",
             profile_id, len(diff), sorted(diff.keys()), request_id,
