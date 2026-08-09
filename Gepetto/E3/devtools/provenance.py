@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Library"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Provenance"
-# FilePath: "Gepetto/EC/devtools/provenance.py"
+# Component: "Gepetto.E3.DevTools.Provenance"
+# FilePath: "Gepetto/E3/devtools/provenance.py"
 # Layer: "Infrastructure"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
@@ -161,7 +161,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        prog="python -m Gepetto.EC.devtools.provenance",
+        prog="python -m Gepetto.E3.devtools.provenance",
         description="Fail-closed proof that this process runs in its assigned lane.",
     )
     parser.add_argument("--lane-root", required=True, help="Assigned lane root.")

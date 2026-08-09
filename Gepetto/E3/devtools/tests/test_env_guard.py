@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.EnvGuard"
-# FilePath: "Gepetto/EC/devtools/tests/test_env_guard.py"
+# Component: "Gepetto.E3.DevTools.Tests.EnvGuard"
+# FilePath: "Gepetto/E3/devtools/tests/test_env_guard.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -22,7 +22,7 @@ import json
 
 import pytest
 
-from Gepetto.EC.devtools.env_guard import (
+from Gepetto.E3.devtools.env_guard import (
     MISSING,
     EnvFingerprint,
     capture,

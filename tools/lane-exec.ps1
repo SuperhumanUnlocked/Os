@@ -1,12 +1,13 @@
 <#
 .SYNOPSIS
-    Runs a command inside a development lane, fail-closed on execution context.
+    Runs focused T0/NoTest commands or one plan-authorized T1/T2 evidence batch.
 
 .DESCRIPTION
     Sets the working directory and PYTHONPATH to -LaneRoot, proves the lane
-    binding with Gepetto.EC.devtools.provenance via the CANONICAL interpreter,
-    and only then executes -Command. On a provenance FAIL the command is never
-    run and the script exits non-zero.
+    binding with Gepetto.E3.devtools.provenance via the CANONICAL interpreter.
+    T1/T2 are intrinsically plan-bound: they forbid -Command and derive execution
+    only from the named authorized ProviderBatch. T0 and NoTest retain the
+    caller-selected command path and cannot accept evidence parameters.
 
     The canonical interpreter is <LaneRoot>\.venv\Scripts\python.exe for the
     primary lane. A non-primary lane owns no .venv (D23), so pass
@@ -21,7 +22,10 @@
     EXECUTION CONTEXT (master.md section 3). Every run declares a gate, and for a
     test gate a lane. From those labels AND the caller's privilege level the
     wrapper derives the basetemp itself and OWNS it: it removes it before the run
-    and hands it to the child as PYTEST_ADDOPTS. The basetemp map below is
+    and hands it to the child as PYTEST_ADDOPTS. T1/T2 also receive the controlled
+    `-n auto` xdist default from this same wrapper-owned variable; T0 does not.
+    A plan-authorized batch is serial only when its validated execution context
+    sets `serialized=true`. The basetemp map below is
     executable policy carried in this file - it is never parsed out of master.md,
     and there is no parameter, no environment variable and no test hook that can
     redirect it.
@@ -46,9 +50,10 @@
 
     A CLI --basetemp beats PYTEST_ADDOPTS, and a merged PYTEST_ADDOPTS is just a
     slower bypass, so for a test gate both are refused outright rather than
-    reconciled: --basetemp anywhere in -Command, and any non-empty inherited
-    PYTEST_ADDOPTS. -Command is never parsed, rewritten or appended to. The
-    variable belongs to one run: it is cleared again once the child exits, so
+    reconciled: --basetemp in a T0 command, and any non-empty inherited
+    PYTEST_ADDOPTS. T1/T2 never accept a caller command, so their xdist policy
+    has one authority. -Command is never rewritten or appended to. The variable
+    belongs to one run: it is cleared again once the child exits, so
     running the wrapper twice from the same shell does not trip its own guard.
 
     -Gate NoTest is a CALLER DECLARATION, not a proof. -Command is a free
@@ -62,7 +67,18 @@
     Assigned lane root (worktree). Required.
 
 .PARAMETER Command
-    Command line to execute after provenance passes. Required.
+    Caller-selected command executed after provenance passes. Required only for
+    T0 and NoTest; forbidden for T1/T2.
+
+.PARAMETER EvidencePlanPath
+    Validated DEVELOPMENT EvidencePlan. Mandatory for T1/T2 and forbidden for
+    T0/NoTest.
+
+.PARAMETER BatchId
+    ProviderBatch identity to execute from the EvidencePlan.
+
+.PARAMETER AttestationOutput
+    Outside-worktree destination for the transient execution receipt.
 
 .PARAMETER Gate
     Execution gate: T0, T1, T2 or NoTest. Required - there is no default, because
@@ -86,13 +102,14 @@
     the resolved `pwsh`. Anything reporting a major version below 7 is refused.
 
 .EXAMPLE
-    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T1 -Lane 1 `
-        -Command "python -m pytest Gepetto\M2 -q -n auto"
+    .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate T0 -Lane 1 `
+        -Command "python -m pytest Gepetto\M2\tests\test_profiles.py -q"
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os_Worktrees\lane-2 -NonPrimary `
         -Gate T1 -Lane 2 -CanonicalPython D:\Gepetto_Os\.venv\Scripts\python.exe `
-        -Command "python -m pytest Gepetto\M2 -q -n auto"
+        -EvidencePlanPath D:\Temp\t1-plan.json -BatchId batch:abc `
+        -AttestationOutput D:\Temp\t1-receipt.json -ExecutionOwner EX2
 
 .EXAMPLE
     .\tools\lane-exec.ps1 -LaneRoot D:\Gepetto_Os -Gate NoTest -Command "python -V"
@@ -100,12 +117,18 @@
 
 param(
     [Parameter(Mandatory = $true)][string]$LaneRoot,
-    [Parameter(Mandatory = $true)][string]$Command,
+    [string]$Command,
     [string]$Gate,
     [string]$Lane,
     [string]$CanonicalPython,
     [switch]$NonPrimary,
-    [string]$PowerShellPath
+    [string]$PowerShellPath,
+    [string]$EvidencePlanPath,
+    [string]$BatchId,
+    [string]$AttestationOutput,
+    [string]$ExecutionOwner,
+    [switch]$Serialized,
+    [string]$TargetIdentity
 )
 
 Set-StrictMode -Version 2.0
@@ -172,6 +195,35 @@ if (($LaneGiven -eq '2') -and (-not $NonPrimary)) {
             "be proven non-primary by the provenance preflight.")
 }
 
+$PlanBoundExecution = $GateName -in @('T1', 'T2')
+if ($PlanBoundExecution) {
+    if ($Command) {
+        Block @("-Command is forbidden for plan-bound $GateName.",
+                "Evidence is derived only from the authorized ProviderBatch.")
+    }
+    if (-not $EvidencePlanPath) { Block @("-EvidencePlanPath is mandatory for $GateName.") }
+    if (-not $BatchId) { Block @("-BatchId is mandatory for $GateName.") }
+    if (-not $AttestationOutput) {
+        Block @("-AttestationOutput is mandatory for $GateName.")
+    }
+    if (-not $ExecutionOwner) {
+        Block @("-ExecutionOwner is mandatory for $GateName.")
+    }
+    if (-not (Test-Path -LiteralPath $EvidencePlanPath -PathType Leaf)) {
+        Block @("-EvidencePlanPath not found: $EvidencePlanPath")
+    }
+} else {
+    if (-not $Command) {
+        Block @("-Command is mandatory for $GateName.")
+    }
+    if ($EvidencePlanPath -or $BatchId -or $AttestationOutput -or $ExecutionOwner -or
+        $Serialized -or $TargetIdentity) {
+        Block @("Evidence parameters are forbidden for $GateName.")
+    }
+}
+$ParallelPytest = (($GateName -eq 'T1') -or ($GateName -eq 'T2')) -and
+    (-not $Serialized)
+
 # === 3. basetemp collisions ===
 $InheritedAddopts = ''
 if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
@@ -179,7 +231,7 @@ if (Test-Path -LiteralPath 'env:PYTEST_ADDOPTS') {
 }
 
 if ($TestGates -contains $GateName) {
-    if ($Command -match '--basetemp') {
+    if ((-not $PlanBoundExecution) -and ($Command -match '--basetemp')) {
         Block @("--basetemp in -Command. The wrapper owns the basetemp for $GateName.",
                 "A CLI --basetemp beats PYTEST_ADDOPTS, so this is not merged and",
                 "not rewritten - remove it from -Command.")
@@ -259,13 +311,14 @@ if ($TestGates -contains $GateName) {
     # backslash escapes the next character - an unquoted D:\Temp\... arrives as
     # D:Temp... The quotes are load-bearing, not decoration.
     $env:PYTEST_ADDOPTS = '--basetemp="' + $Basetemp + '"'
+    if ($ParallelPytest) { $env:PYTEST_ADDOPTS += ' -n auto' }
     Write-Host "[*] PYTEST_ADDOPTS: $env:PYTEST_ADDOPTS" -ForegroundColor Cyan
 } else {
     Write-Host "[*] Gate: NoTest ($PrivilegeLabel; no basetemp owned, PYTEST_ADDOPTS untouched)" -ForegroundColor Cyan
 }
 
 # === 6. provenance ===
-$provenanceArgs = @('-m', 'Gepetto.EC.devtools.provenance', '--lane-root', $LaneRoot)
+$provenanceArgs = @('-m', 'Gepetto.E3.devtools.provenance', '--lane-root', $LaneRoot)
 if ($NonPrimary) { $provenanceArgs += '--non-primary' }
 
 Write-Host "[*] Provenance: $LaneRoot" -ForegroundColor Cyan
@@ -329,9 +382,32 @@ if ($PwshMajor -lt 7) {
 }
 
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
-Write-Host "[*] Running: $Command" -ForegroundColor Cyan
-& $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
-$ChildExit = $LASTEXITCODE
+if ($PlanBoundExecution) {
+    $planPath = (Resolve-Path -LiteralPath $EvidencePlanPath).Path
+    $serializedValue = if ($Serialized) { 'true' } else { 'false' }
+    $executionArgs = @(
+        '-m', 'Gepetto.E3.quality.execution',
+        '--plan', $planPath,
+        '--gate', $GateName,
+        '--batch', $BatchId,
+        '--lane-root', $LaneRoot,
+        '--lane', $LaneGiven,
+        '--canonical-python', $CanonicalPython,
+        '--powershell', $Pwsh,
+        '--privilege', $PrivilegeLabel,
+        '--execution-owner', $ExecutionOwner,
+        '--serialized', $serializedValue,
+        '--output', $AttestationOutput
+    )
+    if ($TargetIdentity) { $executionArgs += @('--target-identity', $TargetIdentity) }
+    Write-Host "[*] Running authorized ProviderBatch: $BatchId" -ForegroundColor Cyan
+    & $CanonicalPython @executionArgs
+    $ChildExit = $LASTEXITCODE
+} else {
+    Write-Host "[*] Running: $Command" -ForegroundColor Cyan
+    & $Pwsh -NoProfile -ExecutionPolicy Bypass -Command $Command
+    $ChildExit = $LASTEXITCODE
+}
 
 # The child needed the value; the caller must not keep it. Invoked in-process
 # (`.\lane-exec.ps1 ...` rather than `pwsh -File`), the assignment above outlives

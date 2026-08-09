@@ -148,15 +148,21 @@ class TestPromptsAreVerbatim:
 
 class TestRootCoverage:
     def test_drive_root_covers_both_trees(self) -> None:
-        rb.check_root_coverage(Path(r"d:\ "[:-1]))  # d:\
+        rb.check_root_coverage(Path(rb.REPO_ROOT.anchor))
 
     def test_case_is_irrelevant(self) -> None:
-        assert rb.root_covers(Path(r"D:\GEPETTO_OS"), Path(r"d:\gepetto_os\Gepetto"))
+        upper_root = Path(str(rb.REPO_ROOT).upper())
+        lower_target = Path(str(rb.REPO_ROOT / "Gepetto").lower())
+        assert rb.root_covers(upper_root, lower_target)
+
+    def test_required_coverage_follows_live_repo_root(self) -> None:
+        assert rb.REQUIRED_COVERAGE[0] == rb.REPO_ROOT
+        assert rb.REQUIRED_COVERAGE[1] == Path(r"D:\Gepetto_PM")
 
     def test_repo_root_does_not_cover_gepetto_pm(self) -> None:
         # The realistic near-miss: a root scoped to the repo makes B1 unsolvable.
         with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
-            rb.check_root_coverage(Path(r"D:\Gepetto_Os"))
+            rb.check_root_coverage(rb.REPO_ROOT)
 
     def test_unrelated_root_aborts(self) -> None:
         with pytest.raises(rb.PreconditionFailed, match="battery targets outside root"):
@@ -164,55 +170,57 @@ class TestRootCoverage:
 
     def test_abort_message_names_the_uncovered_tree(self) -> None:
         with pytest.raises(rb.PreconditionFailed) as excinfo:
-            rb.check_root_coverage(Path(r"D:\Gepetto_Os"))
+            rb.check_root_coverage(rb.REPO_ROOT)
         assert "Gepetto_PM" in str(excinfo.value)
 
 
 class TestSubstitution:
     def test_values_for_drive_root(self) -> None:
-        values = rb.placeholder_values(Path("d:\\"))
+        drive_root = Path(rb.REPO_ROOT.anchor)
+        values = rb.placeholder_values(drive_root)
         assert values == {
-            "SCRATCH": "Gepetto_Os/Gepetto/var/bl123_scratch",
-            "REPO": "Gepetto_Os/Gepetto",
+            "SCRATCH": rb.relative_to_root(rb.SCRATCH_DIR, drive_root),
+            "REPO": rb.relative_to_root(rb.REPO_PACKAGE_DIR, drive_root),
         }
 
     def test_values_for_repo_root(self) -> None:
         # Well-defined as a substitution even though this root fails the
         # coverage precondition — the two concerns are separate functions.
-        values = rb.placeholder_values(Path(r"D:\Gepetto_Os"))
+        values = rb.placeholder_values(rb.REPO_ROOT)
         assert values == {
-            "SCRATCH": "Gepetto/var/bl123_scratch",
-            "REPO": "Gepetto",
+            "SCRATCH": rb.relative_to_root(rb.SCRATCH_DIR, rb.REPO_ROOT),
+            "REPO": rb.relative_to_root(rb.REPO_PACKAGE_DIR, rb.REPO_ROOT),
         }
 
     def test_no_leading_slash_and_no_backslashes(self) -> None:
-        for root in (Path("d:\\"), Path(r"D:\Gepetto_Os")):
+        for root in (Path(rb.REPO_ROOT.anchor), rb.REPO_ROOT):
             for value in rb.placeholder_values(root).values():
                 assert not value.startswith("/")
                 assert "\\" not in value
 
     def test_substitute_replaces_both_placeholders(self, battery: dict) -> None:
-        values = rb.placeholder_values(Path("d:\\"))
+        drive_root = Path(rb.REPO_ROOT.anchor)
+        values = rb.placeholder_values(drive_root)
         b3 = next(t for t in battery["tasks"] if t["id"] == "B3")
         out = rb.substitute(b3["prompt"], values)
         assert "{SCRATCH}" not in out
-        assert "Gepetto_Os/Gepetto/var/bl123_scratch/a.md" in out
+        assert rb.relative_to_root(rb.SCRATCH_DIR, drive_root) + "/a.md" in out
 
     def test_absolute_path_prompts_pass_through_untouched(self, battery: dict) -> None:
-        values = rb.placeholder_values(Path("d:\\"))
+        values = rb.placeholder_values(Path(rb.REPO_ROOT.anchor))
         for task_id in ("B1", "B2", "B12"):
             prompt = next(t for t in battery["tasks"] if t["id"] == task_id)["prompt"]
             assert rb.substitute(prompt, values) == prompt
 
     def test_no_placeholder_survives_substitution_anywhere(self, battery: dict) -> None:
-        values = rb.placeholder_values(Path("d:\\"))
+        values = rb.placeholder_values(Path(rb.REPO_ROOT.anchor))
         for task in battery["tasks"]:
             out = rb.substitute(task["prompt"], values)
             assert "{" not in out and "}" not in out
 
     def test_relative_to_root_rejects_a_target_outside_the_root(self) -> None:
         with pytest.raises(ValueError, match="not under"):
-            rb.relative_to_root(Path(r"D:\Gepetto_PM"), Path(r"D:\Gepetto_Os"))
+            rb.relative_to_root(Path(r"D:\Gepetto_PM"), rb.REPO_ROOT)
 
 
 # ============================================================================

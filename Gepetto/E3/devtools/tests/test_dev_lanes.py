@@ -4,8 +4,8 @@
 # DocType: "Code"
 # CodeType: "Test"
 # System: "Gepetto"
-# Component: "Gepetto.EC.DevTools.Tests.DevLanes"
-# FilePath: "Gepetto/EC/devtools/tests/test_dev_lanes.py"
+# Component: "Gepetto.E3.DevTools.Tests.DevLanes"
+# FilePath: "Gepetto/E3/devtools/tests/test_dev_lanes.py"
 # Layer: "Test"
 # Owner: "Mirko Kubin"
 # Status: "Active"
@@ -21,13 +21,24 @@
 """Integration-guard matrix against disposable git repositories."""
 
 import json
+import ctypes
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+
+from Gepetto.E3.quality import (
+    EvidencePlan,
+    IntegrationBundle,
+    IntegrationPolicy,
+    PrivilegeLevel,
+    execute_integration_batch,
+    representative_catalog,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
@@ -91,18 +102,39 @@ pytestmark = [
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
 
-# The guard shells out to `python -m Gepetto.EC.devtools.*`; a disposable repo
+# The guard shells out to `python -m Gepetto.E3.devtools.*`; a disposable repo
 # therefore needs a real (tiny) copy of that package to be a genuine lane root.
 _MIRRORED = (
     "Gepetto/__init__.py",
-    "Gepetto/EC/__init__.py",
-    "Gepetto/EC/devtools/__init__.py",
-    "Gepetto/EC/devtools/dep_surface.py",
-    "Gepetto/EC/devtools/provenance.py",
-    "Gepetto/EC/devtools/env_guard.py",
+    "Gepetto/E3/__init__.py",
+    "Gepetto/E3/devtools/__init__.py",
+    "Gepetto/E3/devtools/dep_surface.py",
+    "Gepetto/E3/devtools/provenance.py",
+    "Gepetto/E3/devtools/env_guard.py",
+    "Gepetto/E3/devtools/tests/test_provenance.py",
+    "Gepetto/E3/quality/__init__.py",
+    "Gepetto/E3/quality/identity.py",
+    "Gepetto/E3/quality/contracts.py",
+    "Gepetto/E3/quality/catalog.py",
+    "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_shared.py",
+    "Gepetto/E3/quality/planner.py",
+    "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/source.py",
+    "Gepetto/E3/quality/integration.py",
 )
 
 EXIT_OK, EXIT_BLOCKED, EXIT_ILLEGAL, EXIT_CONFLICT = 0, 1, 2, 3
+
+
+def _elevated():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
+_ELEVATED = _elevated()
 
 
 def _git(cwd, *args, check=True):
@@ -121,7 +153,7 @@ class Lanes:
         self.branch = "feature/lane-a"
         self.shell = shell
 
-    def build(self):
+    def build(self, *, bounded_candidate=False):
         _git(".", "init", "--bare", "-b", "master", str(self.origin))
         _git(".", "clone", str(self.origin), str(self.repo))
         _git(self.repo, "config", "user.email", "test@example.invalid")
@@ -135,12 +167,24 @@ class Lanes:
         # The guard runs python inside this repo; without this the bytecode cache
         # would show up as an uncommitted change (as it correctly did once).
         (self.repo / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+        for rel in (
+            "Gepetto/config/tests", "Gepetto/EC", "Gepetto/M2",
+            "Gepetto/persistence/tests", "Gepetto/MK", "Gepetto/tests",
+        ):
+            (self.repo / rel).mkdir(parents=True, exist_ok=True)
         (self.repo / "seed.txt").write_text("seed\n", encoding="utf-8")
         self.commit("seed")
         _git(self.repo, "push", "-u", "origin", "master")
 
         _git(self.repo, "switch", "-c", self.branch)
-        self.write("feature.txt", "lane work\n")
+        if bounded_candidate:
+            provenance = self.repo / "Gepetto/E3/devtools/provenance.py"
+            provenance.write_text(
+                provenance.read_text(encoding="utf-8") + "\n# bounded candidate\n",
+                encoding="utf-8",
+            )
+        else:
+            self.write("feature.txt", "lane work\n")
         self.commit("lane commit")
         _git(self.repo, "push", "-u", "origin", self.branch)
         return self
@@ -200,7 +244,7 @@ class Lanes:
         return "IDLE" if lock is None else lock["phase"]
 
     # --- driver ---
-    def run(self, command, *extra):
+    def raw_run(self, command, *extra):
         env = dict(os.environ)
         env["PYTHONPATH"] = str(self.repo)
         return subprocess.run(
@@ -208,6 +252,70 @@ class Lanes:
              command, "-RepoRoot", str(self.repo), *extra],
             capture_output=True, text=True, cwd=str(self.repo), env=env,
         )
+
+    def evidence_paths(self):
+        return self.repo.parent / "t3-plan.json", self.repo.parent / "t3-bundle.json"
+
+    def prepare_evidence(self):
+        plan_path, _ = self.evidence_paths()
+        result = self.raw_run(
+            "prepare",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        return result, plan_path
+
+    def run(self, command, *extra):
+        if command == "prepare" and "-EvidencePlanPath" not in extra:
+            return self.prepare_evidence()[0]
+        if command == "verify" and "-EvidencePlanPath" not in extra:
+            plan_path, _ = self.evidence_paths()
+            bundle_path = self.write_passing_bundle(plan_path)
+            extra = (
+                "-CanonicalPython", sys.executable,
+                "-EvidencePlanPath", str(plan_path),
+                "-EvidenceBundlePath", str(bundle_path),
+                "-ExecutionOwner", "PL/Operator",
+            ) + extra
+        return self.raw_run(command, *extra)
+
+    def write_passing_bundle(self, plan_path, *, omit_provider=None):
+        plan = EvidencePlan.from_dict(json.loads(plan_path.read_text(encoding="utf-8")))
+        standard = next(
+            batch.required_context for batch in plan.batches
+            if batch.required_context.privilege is PrivilegeLevel.STANDARD
+        )
+        catalog = representative_catalog(standard)
+        policy = IntegrationPolicy(self.lock()["t3_policy"])
+        receipts = tuple(
+            execute_integration_batch(
+                plan=plan,
+                catalog=catalog,
+                candidate_fingerprint=self.lock()["candidate"],
+                policy=policy,
+                batch_id=batch.id,
+                actual_context=batch.required_context,
+                lane_root=self.repo,
+                canonical_python=Path(sys.executable),
+                powershell_path=Path(self.shell.path),
+                candidate_probe=lambda: self.lock()["candidate"],
+                runner=lambda argv, cwd: type(
+                    "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
+                )(),
+            )
+            for batch in plan.batches
+            if batch.provider != omit_provider
+        )
+        bundle = IntegrationBundle.create(
+            plan=plan, policy=policy, receipts=receipts
+        )
+        _, bundle_path = self.evidence_paths()
+        bundle_path.write_text(
+            json.dumps(bundle.to_dict(), sort_keys=True, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
+        return bundle_path
 
 
 @pytest.fixture(params=_SHELL_PARAMS)
@@ -218,6 +326,11 @@ def shell(request):
 @pytest.fixture
 def lanes(tmp_path, shell):
     return Lanes(tmp_path, shell).build()
+
+
+@pytest.fixture
+def production_lanes(tmp_path):
+    return Lanes(tmp_path, _SHELLS[-1]).build(bounded_candidate=True)
 
 
 class TestHappyPath:
@@ -392,7 +505,7 @@ class TestConflict:
 
 class TestIllegalPhase:
     def test_verify_without_prepare(self, lanes):
-        r = lanes.run("verify")
+        r = lanes.raw_run("verify")
         assert r.returncode == EXIT_ILLEGAL
         assert "illegal phase" in r.stdout
 
@@ -428,6 +541,224 @@ class TestAbort:
         lanes.run("verify")
         assert lanes.run("abort").returncode == EXIT_OK
         assert lanes.phase() == "IDLE"
+
+
+class TestCandidateBoundT3:
+    def test_prepare_records_fresh_t3_plan_and_stage5_policy(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "BATCH=" in result.stdout
+        assert "integration 'assemble' command" in result.stdout
+        lock = lanes.lock()
+        plan = EvidencePlan.from_dict(json.loads(plan_path.read_text(encoding="utf-8")))
+        assert lock["phase"] == "INTEGRATING"
+        assert lock["t3_plan_digest"] == plan.plan_digest
+        assert lock["t3_catalog_digest"] == plan.catalog_digest
+        assert lock["t3_policy"] == "require_full_pytest"
+        assert plan.requested_gate.value == "T3"
+        assert plan.lifecycle.value == "integration"
+
+    def test_prepare_without_evidence_contract_is_refused(self, lanes):
+        result = lanes.raw_run("prepare")
+        assert result.returncode == EXIT_ILLEGAL
+        assert "requires -EvidencePlanPath and -ExecutionOwner" in result.stdout
+        assert lanes.phase() == "IDLE"
+
+    def test_policy_off_is_not_a_production_dev_lanes_option(self, lanes):
+        plan_path, _ = lanes.evidence_paths()
+        result = lanes.raw_run(
+            "prepare",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-ExecutionOwner", "PL/Operator",
+            "-EvidencePolicy", "Off",
+        )
+        assert result.returncode != EXIT_OK
+        assert lanes.phase() == "IDLE"
+
+    def test_verify_without_bundle_cannot_reach_verified(self, lanes):
+        result, _ = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        verify = lanes.raw_run("verify")
+        assert verify.returncode == EXIT_ILLEGAL
+        assert "verify requires -EvidencePlanPath" in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+
+class TestCandidateValidationAndProductionWorkflow:
+    def test_prepare_execute_assemble_verify_reaches_verified(self, production_lanes):
+        prepared, plan_path = production_lanes.prepare_evidence()
+        assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
+        plan = EvidencePlan.from_dict(
+            json.loads(plan_path.read_text(encoding="utf-8"))
+        )
+        assert plan.requested_gate.value == "T3"
+        assert production_lanes.lock()["t3_policy"] == "require_full_pytest"
+        assert any(batch.provider == "full_pytest" for batch in plan.batches)
+
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(production_lanes.repo)
+        entry = "Gepetto.E3.quality.integration"
+        common = [
+            "--repo-root", str(production_lanes.repo),
+            "--candidate", production_lanes.lock()["candidate"],
+            "--execution-owner", "PL/Operator",
+            "--policy", "require_full_pytest",
+        ]
+        if _ELEVATED:
+            batch = next(
+                item for item in plan.batches
+                if item.required_context.privilege is PrivilegeLevel.STANDARD
+            )
+            receipt = production_lanes.repo.parent / "refused-receipt.json"
+            refused = subprocess.run(
+                [
+                    sys.executable, "-m", entry, "execute", *common,
+                    "--plan", str(plan_path), "--batch", batch.id,
+                    "--powershell", production_lanes.shell.path,
+                    "--output", str(receipt),
+                ],
+                capture_output=True, text=True, cwd=production_lanes.repo,
+                env=env, timeout=120,
+            )
+            assert refused.returncode == EXIT_ILLEGAL, refused.stdout + refused.stderr
+            assert "actual execution context does not match T3 batch context" in refused.stderr
+            assert "found in sys.modules" not in refused.stderr
+            assert not receipt.exists()
+
+            bundle_path = production_lanes.repo.parent / "t3-bundle.json"
+            assembled = subprocess.run(
+                [
+                    sys.executable, "-m", entry, "assemble", *common,
+                    "--plan", str(plan_path), "--output", str(bundle_path),
+                ],
+                capture_output=True, text=True, cwd=production_lanes.repo,
+                env=env, timeout=120,
+            )
+            assert assembled.returncode == EXIT_ILLEGAL
+            assert "found in sys.modules" not in assembled.stderr
+            assert not bundle_path.exists()
+
+            verified = production_lanes.raw_run(
+                "verify",
+                "-CanonicalPython", sys.executable,
+                "-EvidencePlanPath", str(plan_path),
+                "-EvidenceBundlePath", str(bundle_path),
+                "-ExecutionOwner", "PL/Operator",
+            )
+            assert verified.returncode == EXIT_BLOCKED
+            assert production_lanes.phase() == "INTEGRATING"
+            return
+
+        receipts = []
+        for index, batch in enumerate(plan.batches):
+            receipt = production_lanes.repo.parent / f"receipt-{index}.json"
+            executed = subprocess.run(
+                [
+                    sys.executable, "-m", entry, "execute", *common,
+                    "--plan", str(plan_path), "--batch", batch.id,
+                    "--powershell", production_lanes.shell.path,
+                    "--output", str(receipt),
+                ],
+                capture_output=True, text=True, cwd=production_lanes.repo,
+                env=env, timeout=300,
+            )
+            assert executed.returncode == EXIT_OK, executed.stdout + executed.stderr
+            assert "found in sys.modules" not in executed.stderr
+            receipts.append(receipt)
+
+        bundle_path = production_lanes.repo.parent / "t3-bundle.json"
+        assemble = [
+            sys.executable, "-m", entry, "assemble", *common,
+            "--plan", str(plan_path),
+        ]
+        for receipt in receipts:
+            assemble += ["--receipt", str(receipt)]
+        assemble += ["--output", str(bundle_path)]
+        assembled = subprocess.run(
+            assemble, capture_output=True, text=True, cwd=production_lanes.repo,
+            env=env, timeout=120,
+        )
+        assert assembled.returncode == EXIT_OK, assembled.stdout + assembled.stderr
+        assert "found in sys.modules" not in assembled.stderr
+
+        verified = production_lanes.raw_run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verified.returncode == EXIT_OK, verified.stdout + verified.stderr
+        assert "candidate-bound T3 evidence bundle PASS" in verified.stdout
+        assert production_lanes.phase() == "VERIFIED"
+
+    def test_complete_candidate_bound_bundle_promotes_verified(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(plan_path)
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_OK, verify.stdout + verify.stderr
+        assert "candidate-bound T3 evidence bundle PASS" in verify.stdout
+        assert lanes.phase() == "VERIFIED"
+
+    def test_foreign_plan_cannot_substitute_for_locked_plan(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(plan_path)
+        raw = json.loads(plan_path.read_text(encoding="utf-8"))
+        raw["plan_digest"] = "sha256:" + "0" * 64
+        plan_path.write_text(json.dumps(raw), encoding="utf-8")
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_BLOCKED
+        assert "does not match the plan recorded at prepare" in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+    def test_policy_on_cannot_verify_without_full_pytest_receipt(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(
+            plan_path, omit_provider="full_pytest"
+        )
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_BLOCKED
+        assert "bundle validation failed" in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+    def test_repository_mutation_still_blocks_before_evidence(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(plan_path)
+        (lanes.repo / "seed.txt").write_text("mutated\n", encoding="utf-8")
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_BLOCKED
+        assert "unstaged changes to tracked files" in verify.stdout
+        assert "validate candidate-bound T3 evidence bundle" not in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
 
 
 class TestForbiddenVerbs:

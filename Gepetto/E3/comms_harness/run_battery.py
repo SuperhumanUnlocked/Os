@@ -76,7 +76,7 @@ REPO_PACKAGE_DIR = REPO_ROOT / "Gepetto"
 # The battery must be able to reach both trees: B1 reads from Gepetto_PM,
 # most others from the repo. A root covering only one of them yields
 # unsolvable tasks, which would read as model failure -- so it aborts instead.
-REQUIRED_COVERAGE = (Path(r"D:\Gepetto_Os"), Path(r"D:\Gepetto_PM"))
+REQUIRED_COVERAGE = (REPO_ROOT, Path(r"D:\Gepetto_PM"))
 
 S2_BASE_URL = "http://127.0.0.1:8000"
 M2_BASE_URL = "http://127.0.0.1:8200"
