@@ -42,6 +42,7 @@ from Gepetto.E3.quality import (
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
+_HOOKS = ("prepare-commit-msg", "pre-push")
 
 # PowerShell 7 is the canonical automation shell; Windows PowerShell 5.1 stays a
 # tested compatibility platform (operator ruling 2026-08-06). Both get the whole
@@ -144,6 +145,18 @@ def _git(cwd, *args, check=True):
     )
 
 
+def _posix_sh():
+    found = shutil.which("sh")
+    if found:
+        return found
+    git = shutil.which("git")
+    if git:
+        bundled = Path(git).resolve().parents[1] / "bin" / "sh.exe"
+        if bundled.is_file():
+            return str(bundled)
+    return None
+
+
 class Lanes:
     """A disposable origin + clone, plus a driver for the guard."""
 
@@ -166,13 +179,24 @@ class Lanes:
         (self.repo / "pyproject.toml").write_text("[project]\nname='disposable'\n", encoding="utf-8")
         # The guard runs python inside this repo; without this the bytecode cache
         # would show up as an uncommitted change (as it correctly did once).
-        (self.repo / ".gitignore").write_text("__pycache__/\n*.pyc\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text(
+            "__pycache__/\n*.pyc\n.venv/\n", encoding="utf-8"
+        )
+        hooks = self.repo / ".githooks"
+        hooks.mkdir()
+        for name in _HOOKS:
+            target = hooks / name
+            shutil.copy2(_REPO_ROOT / ".githooks" / name, target)
+            target.chmod(0o755)
         for rel in (
             "Gepetto/config/tests", "Gepetto/EC", "Gepetto/M2",
             "Gepetto/persistence/tests", "Gepetto/MK", "Gepetto/tests",
         ):
             (self.repo / rel).mkdir(parents=True, exist_ok=True)
         (self.repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+        _git(self.repo, "add", "-A")
+        for name in _HOOKS:
+            _git(self.repo, "update-index", "--chmod=+x", f".githooks/{name}")
         self.commit("seed")
         _git(self.repo, "push", "-u", "origin", "master")
 
@@ -187,6 +211,8 @@ class Lanes:
             self.write("feature.txt", "lane work\n")
         self.commit("lane commit")
         _git(self.repo, "push", "-u", "origin", self.branch)
+        _git(self.repo, "config", "core.hooksPath", ".githooks")
+        self.install_canonical_python()
         return self
 
     # --- repo helpers ---
@@ -266,6 +292,74 @@ class Lanes:
              command, "-RepoRoot", str(self.repo), *extra],
             capture_output=True, text=True, cwd=str(self.repo), env=env,
         )
+
+    def run_git(self, *args, env=None, check=False):
+        effective = dict(os.environ)
+        effective.pop("GEPETTO_MASTER_GUARD", None)
+        effective.pop("GEPETTO_MASTER_GUARD_REASON", None)
+        effective["PYTHONPATH"] = str(self.repo)
+        if env:
+            effective.update(env)
+        return subprocess.run(
+            ["git", "-C", str(self.repo), *args], capture_output=True,
+            text=True, check=check, env=effective,
+        )
+
+    @property
+    def canonical_python(self):
+        return self.repo / ".venv" / "Scripts" / "python.exe"
+
+    def install_canonical_python(self):
+        scripts = self.canonical_python.parent
+        scripts.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(sys.executable, self.canonical_python)
+        source_cfg = Path(sys.prefix) / "pyvenv.cfg"
+        if source_cfg.is_file():
+            shutil.copy2(source_cfg, scripts.parent / "pyvenv.cfg")
+
+    def poisoned_ambient_python(self):
+        poison = self.repo.parent / "poison-python"
+        poison.mkdir(exist_ok=True)
+        marker = poison / "ambient-python-used.txt"
+        command = poison / "python"
+        command.write_text(
+            "#!/bin/sh\n"
+            f"printf poison > '{marker.as_posix()}'\n"
+            "exit 91\n",
+            encoding="utf-8",
+        )
+        command.chmod(0o755)
+        return {
+            "PATH": str(poison) + os.pathsep + os.environ.get("PATH", ""),
+        }, marker
+
+    def disable_canonical_python(self, state):
+        self.canonical_python.unlink()
+        if state == "unusable":
+            self.canonical_python.write_text("not a Windows executable\n", encoding="utf-8")
+            self.canonical_python.chmod(0o755)
+
+    def write_lock(self, **overrides):
+        data = {
+            "schema_version": 1,
+            "lane": str(self.repo),
+            "branch": self.branch,
+            "return_branch": self.branch,
+            "tested_master_sha": self.sha("HEAD"),
+            "phase": "VERIFIED",
+            "timestamp_utc": "2026-08-09T00:00:00Z",
+            "candidate": "0" * 64,
+            "t3_plan_digest": None,
+            "t3_catalog_digest": None,
+            "t3_policy": "require_full_pytest",
+        }
+        data.update(overrides)
+        self.lock_path.write_text(json.dumps(data), encoding="ascii")
+        return data
+
+    @property
+    def audit_path(self):
+        return self.lock_path.parent / "gepetto-master-guard.audit.log"
 
     def evidence_paths(self):
         return self.repo.parent / "t3-plan.json", self.repo.parent / "t3-bundle.json"
@@ -356,6 +450,7 @@ class LinkedLanes(Lanes):
         self.return_branch = "integration/return-a"
         self.target_worktree = self.repo.parent / "target-worktree"
         _git(self.repo, "switch", "-c", self.return_branch, "master")
+        _git(self.repo, "push", "-u", "origin", self.return_branch)
         _git(
             self.repo, "worktree", "add", str(self.target_worktree), self.branch
         )
@@ -366,9 +461,16 @@ class LinkedLanes(Lanes):
         _git(self.repo, "worktree", "add", str(blocker), self.return_branch)
         return blocker
 
+    def sync_return_to_origin_master(self):
+        _git(self.repo, "fetch", "origin")
+        _git(self.repo, "merge", "--ff-only", "origin/master")
+
     def install_master_switch_blocker_hook(self):
         blocker = self.repo.parent / "conflict-return-blocker"
-        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook = self.repo / ".githooks" / "post-checkout"
+        exclude = self.repo / ".git" / "info" / "exclude"
+        with exclude.open("a", encoding="utf-8") as stream:
+            stream.write("\n.githooks/post-checkout\n")
         hook.write_text(
             "#!/bin/sh\n"
             f'branch=$(git -C "{self.repo.as_posix()}" symbolic-ref --short HEAD '
@@ -455,6 +557,7 @@ class TestHappyPath:
         assert lock["tested_master_sha"] == lanes.sha("master")
         assert len(lock["candidate"]) == 64
         assert lanes.current_branch() == "master"
+        assert "ancestry A" in r.stdout
 
     def test_verify_promotes_to_verified(self, lanes):
         lanes.run("prepare")
@@ -499,6 +602,58 @@ class TestPreconditions:
         assert r.returncode == EXIT_BLOCKED
         assert lanes.phase() == "IDLE"
         assert lanes.current_branch() == lanes.branch
+
+    def test_hooks_path_must_be_activated(self, lanes):
+        _git(lanes.repo, "config", "--unset", "core.hooksPath")
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "core.hooksPath must equal .githooks" in r.stdout
+
+    def test_both_hooks_must_be_present_and_usable(self, lanes):
+        (lanes.repo / ".githooks" / "pre-push").unlink()
+        r = lanes.run("preflight")
+        assert r.returncode == EXIT_BLOCKED
+        assert "master guard missing: .githooks/pre-push" in r.stdout
+
+
+class TestReturnBranchFreshness:
+    def test_stale_return_fast_forwards_locally_then_requires_retry(
+        self, linked_lanes
+    ):
+        remote_before = linked_lanes.sha(f"origin/{linked_lanes.return_branch}")
+        linked_lanes.commit_on_master("new-master.txt", "new\n", "advance master")
+
+        first = linked_lanes.run("prepare")
+        origin_master = linked_lanes.sha("origin/master")
+        assert first.returncode == EXIT_BLOCKED, first.stdout + first.stderr
+        assert "RETRY REQUIRED" in first.stdout
+        assert "(not pushed)" in first.stdout
+        assert f"{remote_before} -> {origin_master}" in first.stdout
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
+        assert linked_lanes.sha("HEAD") == origin_master
+        assert linked_lanes.sha(f"origin/{linked_lanes.return_branch}") == remote_before
+        assert linked_lanes.lock() is None
+        assert not linked_lanes.evidence_paths()[0].exists()
+
+        retry = linked_lanes.run("prepare")
+        assert retry.returncode == EXIT_OK, retry.stdout + retry.stderr
+        assert linked_lanes.current_branch() == "master"
+        assert linked_lanes.phase() == "INTEGRATING"
+
+    def test_divergent_return_blocks_without_mutation(self, linked_lanes):
+        linked_lanes.write("return-only.txt", "return\n")
+        linked_lanes.commit("return branch work")
+        _git(linked_lanes.repo, "push")
+        before = linked_lanes.sha("HEAD")
+        linked_lanes.commit_on_master("master-only.txt", "master\n", "advance master")
+
+        result = linked_lanes.run("prepare")
+        assert result.returncode == EXIT_BLOCKED
+        assert "SYNC REQUIRED" in result.stdout
+        assert "Operator command:" in result.stdout
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
+        assert linked_lanes.sha("HEAD") == before
+        assert linked_lanes.lock() is None
 
     def test_undeclared_dependency_change_is_blocked(self, lanes):
         lanes.write("uv.lock", "version = 1\n")
@@ -653,14 +808,17 @@ class TestVerifyGuardsContinued:
 
 
 class TestConflict:
-    def test_conflict_auto_aborts_back_to_idle(self, lanes):
-        lanes.commit_on_master("feature.txt", "master's version\n", "conflicting master change")
-        r = lanes.run("prepare")
+    def test_conflict_auto_aborts_back_to_idle(self, linked_lanes):
+        linked_lanes.commit_on_master(
+            "feature.txt", "master's version\n", "conflicting master change"
+        )
+        linked_lanes.sync_return_to_origin_master()
+        r = linked_lanes.run("prepare")
         assert r.returncode == EXIT_CONFLICT, r.stdout + r.stderr
         assert "merge conflict" in r.stdout
-        assert lanes.phase() == "IDLE"
-        assert not lanes.lock_path.exists()
-        assert lanes.current_branch() == lanes.branch
+        assert linked_lanes.phase() == "IDLE"
+        assert not linked_lanes.lock_path.exists()
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
 
 
 class TestIllegalPhase:
@@ -730,6 +888,7 @@ class TestLinkedWorktreeReturnBranch:
         linked_lanes.commit_on_master(
             "feature.txt", "master's version\n", "conflicting master change"
         )
+        linked_lanes.sync_return_to_origin_master()
         result = linked_lanes.run("prepare")
         assert result.returncode == EXIT_CONFLICT, result.stdout + result.stderr
         assert "restoring return branch" in result.stdout
@@ -774,6 +933,7 @@ class TestLinkedWorktreeReturnBranch:
         linked_lanes.commit_on_master(
             "feature.txt", "master's version\n", "conflicting master change"
         )
+        linked_lanes.sync_return_to_origin_master()
         linked_lanes.install_master_switch_blocker_hook()
         result = linked_lanes.run("prepare")
         assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
@@ -987,6 +1147,192 @@ class TestCandidateValidationAndProductionWorkflow:
         assert verify.returncode == EXIT_BLOCKED
         assert "does not match the plan recorded at prepare" in verify.stdout
         assert lanes.phase() == "INTEGRATING"
+
+
+class TestMasterCommitGuard:
+    @pytest.mark.parametrize("extra", [(), ("--no-verify",)])
+    def test_direct_master_message_commit_blocks(self, lanes, extra):
+        _git(lanes.repo, "switch", "master")
+        lanes.write("direct.txt", "blocked\n")
+        _git(lanes.repo, "add", "direct.txt")
+        result = lanes.run_git("commit", *extra, "-m", "direct master")
+        assert result.returncode != EXIT_OK
+        assert "BLOCK: direct master commit" in result.stderr
+        assert lanes.sha("HEAD") == lanes.sha("origin/master")
+
+    def test_verified_merge_no_edit_passes(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        committed = lanes.run_git("commit", "--no-edit")
+        assert committed.returncode == EXIT_OK, committed.stdout + committed.stderr
+        assert len(_git(lanes.repo, "rev-list", "--parents", "-n", "1", "HEAD").stdout.split()) == 3
+
+    def test_verified_merge_ignores_poisoned_ambient_python(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        env, marker = lanes.poisoned_ambient_python()
+        committed = lanes.run_git("commit", "--no-edit", env=env)
+        assert committed.returncode == EXIT_OK, committed.stdout + committed.stderr
+        assert not marker.exists(), "hook must not invoke ambient python"
+
+    @pytest.mark.parametrize("canonical_state", ["missing", "unusable"])
+    def test_canonical_interpreter_failure_blocks_merge_commit(
+        self, lanes, canonical_state
+    ):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        lanes.disable_canonical_python(canonical_state)
+        result = lanes.run_git("commit", "--no-edit")
+        assert result.returncode != EXIT_OK
+        assert f"canonical repository interpreter {canonical_state}" in result.stderr
+
+    @pytest.mark.parametrize("lock_state", ["missing", "corrupt", "schema"])
+    def test_invalid_lock_blocks_prepared_merge_commit(self, lanes, lock_state):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        if lock_state == "missing":
+            lanes.lock_path.unlink()
+        elif lock_state == "corrupt":
+            lanes.lock_path.write_text("{broken", encoding="ascii")
+        else:
+            lanes.write_lock(schema_version=2)
+        result = lanes.run_git("commit", "--no-edit")
+        assert result.returncode != EXIT_OK
+        assert "BLOCK:" in result.stderr
+
+    def test_non_master_commit_is_unaffected(self, lanes):
+        lanes.disable_canonical_python("missing")
+        env, marker = lanes.poisoned_ambient_python()
+        lanes.write("ordinary.txt", "ordinary\n")
+        _git(lanes.repo, "add", "ordinary.txt")
+        committed = lanes.run_git("commit", "-m", "ordinary lane commit", env=env)
+        assert committed.returncode == EXIT_OK, committed.stdout + committed.stderr
+        pushed = lanes.run_git("push", env=env)
+        assert pushed.returncode == EXIT_OK, pushed.stdout + pushed.stderr
+        assert not marker.exists(), "non-master hooks must not require Python"
+
+    def test_break_glass_requires_reason_and_writes_audit(self, lanes):
+        _git(lanes.repo, "switch", "master")
+        lanes.write("emergency.txt", "emergency\n")
+        _git(lanes.repo, "add", "emergency.txt")
+        refused = lanes.run_git(
+            "commit", "-m", "emergency", env={"GEPETTO_MASTER_GUARD": "break-glass"}
+        )
+        assert refused.returncode != EXIT_OK
+        assert "requires GEPETTO_MASTER_GUARD_REASON" in refused.stderr
+        allowed = lanes.run_git(
+            "commit", "-m", "emergency", env={
+                "GEPETTO_MASTER_GUARD": "break-glass",
+                "GEPETTO_MASTER_GUARD_REASON": "incident-126",
+            },
+        )
+        assert allowed.returncode == EXIT_OK, allowed.stdout + allowed.stderr
+        assert "BREAK-GLASS ACTIVE" in allowed.stderr
+        audit = lanes.audit_path.read_text(encoding="utf-8")
+        assert "hook=prepare-commit-msg" in audit
+        assert "reason=incident-126" in audit
+
+
+class TestMasterPushGuard:
+    def test_valid_verified_merge_only_range_passes(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        pushed = lanes.run_git("push", "origin", "master")
+        assert pushed.returncode == EXIT_OK, pushed.stdout + pushed.stderr
+
+    def test_verified_push_ignores_poisoned_ambient_python(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        env, marker = lanes.poisoned_ambient_python()
+        pushed = lanes.run_git("push", "origin", "master", env=env)
+        assert pushed.returncode == EXIT_OK, pushed.stdout + pushed.stderr
+        assert not marker.exists(), "hook must not invoke ambient python"
+
+    @pytest.mark.parametrize("canonical_state", ["missing", "unusable"])
+    def test_canonical_interpreter_failure_blocks_master_push(
+        self, lanes, canonical_state
+    ):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        lanes.disable_canonical_python(canonical_state)
+        pushed = lanes.run_git("push", "origin", "master")
+        assert pushed.returncode != EXIT_OK
+        assert f"canonical repository interpreter {canonical_state}" in pushed.stderr
+
+    def test_first_parent_direct_commit_in_range_blocks(self, lanes):
+        _git(lanes.repo, "switch", "master")
+        lanes.write("direct.txt", "direct\n")
+        _git(lanes.repo, "add", "direct.txt")
+        bypass = {
+            "GEPETTO_MASTER_GUARD": "break-glass",
+            "GEPETTO_MASTER_GUARD_REASON": "construct disposable negative range",
+        }
+        assert lanes.run_git("commit", "-m", "direct", env=bypass).returncode == EXIT_OK
+        tested = lanes.sha("HEAD")
+        _git(lanes.repo, "merge", "--no-ff", "--no-commit", lanes.branch)
+        lanes.write_lock(tested_master_sha=tested)
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        pushed = lanes.run_git("push", "origin", "master")
+        assert pushed.returncode != EXIT_OK
+        assert "first-parent non-merge commit" in pushed.stderr
+
+    @pytest.mark.parametrize("lock_state", ["missing", "corrupt", "schema"])
+    def test_invalid_lock_blocks_master_push(self, lanes, lock_state):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        if lock_state == "missing":
+            lanes.lock_path.unlink()
+        elif lock_state == "corrupt":
+            lanes.lock_path.write_text("{broken", encoding="ascii")
+        else:
+            lanes.write_lock(schema_version=99)
+        pushed = lanes.run_git("push", "origin", "master")
+        assert pushed.returncode != EXIT_OK
+        assert "BLOCK:" in pushed.stderr
+
+    def test_break_glass_push_requires_reason_and_audits(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        lanes.lock_path.write_text("{broken", encoding="ascii")
+        refused = lanes.run_git(
+            "push", "origin", "master", env={"GEPETTO_MASTER_GUARD": "break-glass"}
+        )
+        assert refused.returncode != EXIT_OK
+        assert "requires GEPETTO_MASTER_GUARD_REASON" in refused.stderr
+        allowed = lanes.run_git(
+            "push", "origin", "master", env={
+                "GEPETTO_MASTER_GUARD": "break-glass",
+                "GEPETTO_MASTER_GUARD_REASON": "recover verified release",
+            },
+        )
+        assert allowed.returncode == EXIT_OK, allowed.stdout + allowed.stderr
+        assert "BREAK-GLASS ACTIVE" in allowed.stderr
+        audit = lanes.audit_path.read_text(encoding="utf-8")
+        assert "hook=pre-push" in audit
+        assert "reason=recover verified release" in audit
+
+    def test_zero_remote_master_tuple_blocks_and_other_ref_passes(self, lanes):
+        shell = _posix_sh()
+        assert shell is not None, "Git POSIX sh is required for hook smoke"
+        hook = lanes.repo / ".githooks" / "pre-push"
+        local = lanes.sha("HEAD")
+        zero = "0" * 40
+        blocked = subprocess.run(
+            [shell, str(hook)], cwd=lanes.repo, capture_output=True,
+            input=f"refs/heads/master {local} refs/heads/master {zero}\n".encode(),
+        )
+        assert blocked.returncode != EXIT_OK
+        assert b"creation/replacement" in blocked.stderr
+        allowed = subprocess.run(
+            [shell, str(hook)], cwd=lanes.repo, capture_output=True,
+            input=f"refs/heads/topic {local} refs/heads/topic {zero}\n".encode(),
+        )
+        assert allowed.returncode == EXIT_OK, (allowed.stdout + allowed.stderr).decode()
 
     def test_policy_on_cannot_verify_without_full_pytest_receipt(self, lanes):
         result, plan_path = lanes.prepare_evidence()

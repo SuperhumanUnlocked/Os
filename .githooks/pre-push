@@ -1,0 +1,91 @@
+#!/bin/sh
+# Local defense-in-depth for master push ranges. git push --no-verify bypasses it.
+
+audit_break_glass() {
+    common=$(git rev-parse --git-common-dir 2>/dev/null) || common=.git
+    case "$common" in /*|[A-Za-z]:/*) ;; *) common="$(pwd)/$common" ;; esac
+    reason=$(printf %s "$GEPETTO_MASTER_GUARD_REASON" | tr '\r\n\t' '   ')
+    printf '%s\thook=pre-push\treason=%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$reason" \
+        >>"$common/gepetto-master-guard.audit.log" 2>/dev/null || {
+        echo 'BLOCK: break-glass audit trace could not be written' >&2; exit 1;
+    }
+    echo '*** WARNING: GEPETTO MASTER GUARD BREAK-GLASS ACTIVE ***' >&2
+    echo "Reason: $GEPETTO_MASTER_GUARD_REASON" >&2
+}
+
+if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
+    [ -n "${GEPETTO_MASTER_GUARD_REASON:-}" ] || {
+        echo 'BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON' >&2; exit 1;
+    }
+    audit_break_glass
+    cat >/dev/null
+    exit 0
+fi
+
+zero=0000000000000000000000000000000000000000
+
+resolve_canonical_python() {
+    repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+        echo 'BLOCK: cannot resolve repository root for canonical interpreter' >&2; return 1;
+    }
+    case "$(uname -s 2>/dev/null)" in
+        MINGW*|MSYS*|CYGWIN*) canonical_python="$repo_root/.venv/Scripts/python.exe" ;;
+        *) canonical_python="$repo_root/.venv/bin/python" ;;
+    esac
+    [ -f "$canonical_python" ] || {
+        echo "BLOCK: canonical repository interpreter missing: $canonical_python" >&2; return 1;
+    }
+    [ -x "$canonical_python" ] || {
+        echo "BLOCK: canonical repository interpreter unusable: $canonical_python" >&2; return 1;
+    }
+    "$canonical_python" -c 'raise SystemExit(0)' >/dev/null 2>&1 || {
+        echo "BLOCK: canonical repository interpreter unusable: $canonical_python" >&2; return 1;
+    }
+}
+
+while read local_ref local_sha remote_ref remote_sha; do
+    [ "$remote_ref" = refs/heads/master ] || continue
+    [ "$remote_sha" != "$zero" ] || {
+        echo 'BLOCK: creation/replacement of remote master is not allowed' >&2; exit 1;
+    }
+    resolve_canonical_python || exit 1
+    common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 1
+    lock="$common/gepetto-integration.lock"
+    [ -r "$lock" ] || { echo 'BLOCK: readable integration lock required for master push' >&2; exit 1; }
+    parsed=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("phase")=="VERIFIED"; s=d.get("tested_master_sha"); c=d.get("candidate"); ok=lambda x,n:isinstance(x,str) and len(x)==n and all(y in "0123456789abcdef" for y in x); assert ok(s,40) and ok(c,64); print(s+"|"+c)' "$lock" 2>/dev/null) || {
+        echo 'BLOCK: corrupt, unknown-schema, or non-VERIFIED integration lock' >&2; exit 1;
+    }
+    tested=${parsed%%|*}
+    candidate=${parsed#*|}
+    head=$(git rev-parse HEAD 2>/dev/null) || exit 1
+    branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=
+    [ "$branch" = master ] && [ "$head" = "$local_sha" ] || {
+        echo 'BLOCK: master push tip is not the current VERIFIED integration state' >&2; exit 1;
+    }
+    first=$(git rev-parse "$local_sha^1" 2>/dev/null) || {
+        echo 'BLOCK: master push tip is not a merge commit' >&2; exit 1;
+    }
+    git rev-parse "$local_sha^2" >/dev/null 2>&1 || {
+        echo 'BLOCK: master push tip is not a merge commit' >&2; exit 1;
+    }
+    [ "$first" = "$tested" ] || {
+        echo 'BLOCK: merge first parent does not equal tested_master_sha' >&2; exit 1;
+    }
+    git merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1 || {
+        echo 'BLOCK: invalid master push range' >&2; exit 1;
+    }
+    nonmerge=$(git rev-list --first-parent --no-merges "$remote_sha..$local_sha" 2>/dev/null) || {
+        echo 'BLOCK: invalid master push range' >&2; exit 1;
+    }
+    [ -z "$nonmerge" ] || {
+        echo 'BLOCK: master push range contains a first-parent non-merge commit' >&2; exit 1;
+    }
+    current=$("$canonical_python" -m Gepetto.E3.quality.integration fingerprint --repo-root "$repo_root" 2>/dev/null) || {
+        echo 'BLOCK: current integration candidate fingerprint unavailable' >&2; exit 1;
+    }
+    [ "$current" = "$candidate" ] || {
+        echo 'BLOCK: push tip does not match the VERIFIED candidate' >&2; exit 1;
+    }
+done
+exit 0
