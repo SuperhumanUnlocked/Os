@@ -25,20 +25,20 @@ DependsOn:
 ---
 """
 
-from .schema import RouterConfig
 from .loader import load_config
-from .runtimes_schema import (
-    RuntimesConfig,
-    HeavyState,
-    SparkConfig,
-    OllamaConfig,
-    HeavyConfig,
-    ProfileConfig,
-)
 from .runtimes_loader import (
-    load_from_registry,
     ConfigurationError,
+    load_from_registry,
 )
+from .runtimes_schema import (
+    HeavyConfig,
+    HeavyState,
+    OllamaConfig,
+    ProfileConfig,
+    RuntimesConfig,
+    SparkConfig,
+)
+from .schema import RouterConfig
 
 __all__ = [
     # Legacy (router.yaml)
