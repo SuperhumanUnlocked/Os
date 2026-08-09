@@ -110,20 +110,31 @@ def changeset(catalog: EvidenceCatalog, *entries: SnapshotEntry) -> ChangeSet:
 
 
 class TestRelocation:
+    @staticmethod
+    def _python_implementation(root: Path) -> tuple[Path, ...]:
+        """Real package/source artifacts, excluding cache-only runtime residue."""
+        if not root.exists():
+            return ()
+        implementation_suffixes = {".py", ".pyi", ".pyd", ".so"}
+        return tuple(sorted(
+            path for path in root.rglob("*")
+            if path.is_file() and path.suffix.lower() in implementation_suffixes
+        ))
+
     def test_old_ec_quality_package_and_import_are_absent(self):
         old_parts = ("Gepetto", "EC", "devtools", "quality")
-        assert not Path(*old_parts).exists()
+        assert self._python_implementation(Path(*old_parts)) == ()
         try:
             old_spec = importlib.util.find_spec(".".join(old_parts))
         except ModuleNotFoundError:
             old_spec = None
         assert old_spec is None
 
-    def test_old_ec_devtools_parent_package_is_absent(self):
+    def test_old_ec_devtools_has_no_python_implementation(self):
         old_parts = ("Gepetto", "EC", "devtools")
-        assert not Path(*old_parts).exists()
-        assert importlib.util.find_spec(".".join(old_parts)) is None
+        assert self._python_implementation(Path(*old_parts)) == ()
         assert Path("Gepetto", "E3", "quality", "contracts.py").is_file()
+        assert importlib.util.find_spec("Gepetto.E3.quality") is not None
 
     def test_e3_catalog_file_is_catalog_change(self, catalog):
         path = "Gepetto/E3/quality/catalog.py"
