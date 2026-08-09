@@ -44,14 +44,14 @@ delete must exist) stay here, per operation. Used by both MCP and HTTP
 adapters for consistent behavior.
 """
 
-from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
-from fnmatch import fnmatchcase
-from pathlib import Path
-from typing import Optional, List
 import difflib
 import hashlib
 import os
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import List, Optional
 
 from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
