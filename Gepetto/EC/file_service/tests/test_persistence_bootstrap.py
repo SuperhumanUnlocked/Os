@@ -43,14 +43,14 @@ service. There is no longer a hidden lazy-schema-create in the
 store constructors.
 """
 
+import sqlite3
 from pathlib import Path
 
-import sqlite3
 import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
 def _build_min_config(workspace: Path) -> Path:

@@ -60,26 +60,25 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from Gepetto.EC.file_service.access_service import (
-    AccessService,
-    WORKSPACE_ROOT_CHANGE_REJECT_REASON,
-    WorkspaceRootValidationError,
-)
-from Gepetto.EC.file_service.adapters.http_adapter import create_app
-from Gepetto.M2.identity.stores.session_request_store import SessionRequest
-from Gepetto.M2.identity.stores.session_store import SessionData
-from Gepetto.EC.file_service.test_support import (
-    TESTCLIENT_ADDR,
-    apply_access_migrations,
-    seed_ip_bindings,
-)
 from Gepetto.EC.contracts.governance_vocab import (
     ApprovalMode,
     ApprovalOutcome,
     RequestedPathKind,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
-
+from Gepetto.EC.file_service.access_service import (
+    WORKSPACE_ROOT_CHANGE_REJECT_REASON,
+    AccessService,
+    WorkspaceRootValidationError,
+)
+from Gepetto.EC.file_service.adapters.http_adapter import create_app
+from Gepetto.EC.file_service.test_support import (
+    TESTCLIENT_ADDR,
+    apply_access_migrations,
+    seed_ip_bindings,
+)
+from Gepetto.M2.identity.stores.session_request_store import SessionRequest
+from Gepetto.M2.identity.stores.session_store import SessionData
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 # ============================================
 # Test Helpers

@@ -37,7 +37,6 @@ from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-
 RuntimeStatusLiteral = Literal["OFF", "LOADING", "RUNNING", "ERROR"]
 """Per-profile runtime status (canonicalised uppercase, Migration 007)."""
 

@@ -25,11 +25,12 @@ Phase: "2.9.6.4"
 ---
 """
 
-from pathlib import Path
-from typing import Dict, Any, Optional
-import os
-import yaml
 import logging
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
 
 logger = logging.getLogger("spark-agent.spec_loader")
 

@@ -38,8 +38,6 @@ import time
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
-
 from Gepetto.M2.flow import operation_router as opr
 from Gepetto.M2.flow.operation_result import OperationResult
 

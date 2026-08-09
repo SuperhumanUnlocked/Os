@@ -27,25 +27,25 @@ DependsOn:
 """
 
 import json
-import os
 import logging
+import os
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from .loader import _replace_url_host
 from .runtimes_schema import (
+    CapabilitiesConfig,
+    HealthConfig,
+    HeavyConfig,
+    OllamaConfig,
+    OllamaModelConfig,
+    ProfileConfig,
     RuntimesConfig,
     RuntimesContainerConfig,
     SparkConfig,
-    OllamaConfig,
-    OllamaModelConfig,
-    HeavyConfig,
-    HealthConfig,
-    ProfileConfig,
     WarmupConfig,
-    CapabilitiesConfig,
 )
 
 if TYPE_CHECKING:

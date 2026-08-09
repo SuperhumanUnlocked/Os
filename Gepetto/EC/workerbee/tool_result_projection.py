@@ -57,6 +57,7 @@ import json
 from typing import Any
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
+
 from .result_envelope import (
     ProcessingStage,
     ToolErrorType,

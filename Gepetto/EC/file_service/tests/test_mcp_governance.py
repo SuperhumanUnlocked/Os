@@ -28,8 +28,8 @@ import pytest
 from Gepetto.EC.file_service.access_service import AccessDecision
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.file_ops import ClientLimits
-from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
 from Gepetto.EC.file_service.test_support import seed_anchor_binding
+from Gepetto.EC.file_service.write_executor import TARGET_GONE_REASON_PREFIX
 from Gepetto.M2.flow.routed_results import (
     RoutedPollResult,
     RoutedReadResult,

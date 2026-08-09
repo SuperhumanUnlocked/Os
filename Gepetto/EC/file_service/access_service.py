@@ -40,40 +40,41 @@ authorization surface. Run `python access_service.py --test-config` for a
 standalone config smoke-check.
 """
 
-import yaml
+import logging
 import os
 import sys
-import time
-import logging
-from pathlib import Path
-from datetime import datetime, timezone, timedelta
-from typing import Dict, Optional, Literal, Any
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, Literal, Optional
 
-from Gepetto.M2.identity.session_manager import SessionManager
-from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
-from Gepetto.M2.identity.stores.sqlite_session_request_store import SQLiteSessionRequestStore
-from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
-from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
+import yaml
 
 from Gepetto.EC.contracts.governance_vocab import (
     ApprovalMode,
     ApprovalOutcome,
     RequestedPathKind,
 )
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
+from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
+from Gepetto.M2.identity.session_manager import SessionManager
+from Gepetto.M2.identity.stores.sqlite_session_request_store import (
+    SQLiteSessionRequestStore,
+)
+from Gepetto.M2.identity.stores.sqlite_session_store import SQLiteSessionStore
 
 # MK governance: read-only.
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook
 
-from .file_ops import FileOperations, ClientLimits
-from .write_executor import WriteExecutor
-from .pending_maintenance import (
-    run_pending_store_maintenance,
-    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
-)
 from . import path_resolver
+from .file_ops import ClientLimits, FileOperations
+from .pending_maintenance import (
+    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
+    run_pending_store_maintenance,
+)
+from .write_executor import WriteExecutor
 
 logger = logging.getLogger(__name__)
 

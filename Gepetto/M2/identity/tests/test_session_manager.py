@@ -20,8 +20,9 @@
 #   - "pip:pytest"
 # ---
 
-import pytest
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.in_memory_store import InMemorySessionStore

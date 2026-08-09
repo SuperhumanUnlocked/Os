@@ -44,11 +44,11 @@ from Gepetto.M2.flow.operation_params import (
     OperationParams,
     ReadFileParams,
     ReadMultiParams,
-    StatParams,
     ReadPreviewParams,
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
+    StatParams,
     TreeParams,
     WriteContentParams,
 )

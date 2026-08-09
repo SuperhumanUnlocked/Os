@@ -21,8 +21,8 @@
 # ---
 
 from abc import ABC, abstractmethod
-from typing import Optional, Dict, List
 from datetime import datetime
+from typing import Dict, List, Optional
 
 
 class SessionData:

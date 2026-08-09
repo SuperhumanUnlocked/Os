@@ -28,10 +28,10 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.quality import (
+    DEV_INFRA_FAMILY_IDS,
     ChangeKind,
     ChangeSet,
     ContractError,
-    DEV_INFRA_FAMILY_IDS,
     EvidenceCatalog,
     ExecutionContext,
     GateLevel,
@@ -44,7 +44,6 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-
 
 EXPECTED_IDS = (
     "dev.lane_provenance",

@@ -27,9 +27,9 @@ DependsOn:
 """
 
 from fastapi import APIRouter
+
 from ..dtos.ui import EngineInfo, ModelsResponse
 from .models import HealthResponse
-
 
 router = APIRouter(prefix="/api", tags=["router"])
 

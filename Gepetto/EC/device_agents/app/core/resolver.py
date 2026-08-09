@@ -27,18 +27,24 @@ Phase: "2.9.6.4"
 ---
 """
 
-from typing import Dict, Any, List, Optional
 import logging
 import re
+from typing import List
 
-from .models import (
-    ResolveRequest, ResolveResponse, Warning, Error,
-    EffectiveLaunch, PreviewBlock, ExecBlock,
-    UiSchema, UiConstraint
-)
-from .spec_loader import load_spec, SpecNotFoundError, SpecParseError
-from .capability_store import CapabilityStore
 from ..platform.linux.container_inspector import DockerInspector
+from .capability_store import CapabilityStore
+from .models import (
+    EffectiveLaunch,
+    Error,
+    ExecBlock,
+    PreviewBlock,
+    ResolveRequest,
+    ResolveResponse,
+    UiConstraint,
+    UiSchema,
+    Warning,
+)
+from .spec_loader import SpecNotFoundError, SpecParseError, load_spec
 
 logger = logging.getLogger("spark-agent.resolver")
 

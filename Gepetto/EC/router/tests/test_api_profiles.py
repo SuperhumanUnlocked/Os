@@ -38,7 +38,6 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.api import profiles as profiles_module
 
-
 # ---------------------------------------------------------------------------
 # Fakes & helpers
 # ---------------------------------------------------------------------------

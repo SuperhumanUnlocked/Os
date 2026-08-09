@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from typing import Any, List, Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, List, Optional
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, ConfigDict

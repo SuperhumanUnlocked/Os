@@ -32,7 +32,6 @@ import pytest
 
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
 
-
 # Construction
 
 def test_construct_ok_minimal():

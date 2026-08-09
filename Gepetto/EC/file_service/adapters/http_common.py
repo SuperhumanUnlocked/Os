@@ -26,17 +26,18 @@ Routed*Result → HTTP status+body renderers. Extracted to avoid circular
 imports between adapter and endpoint modules.
 """
 
-from fastapi import Request
 from typing import TYPE_CHECKING, Optional
 
+from fastapi import Request
+
 from Gepetto.EC.file_service.identity_resolver import resolve_identity
-from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 from Gepetto.M2.flow.surface_projection import (
     filter_diagnostics,
     project_poll_body,
     project_status_body,
 )
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
+from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 if TYPE_CHECKING:
     from Gepetto.M2.flow.operation_result import OperationResult

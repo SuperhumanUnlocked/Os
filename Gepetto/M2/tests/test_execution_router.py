@@ -41,7 +41,7 @@ Testing coverage:
 
 import ast
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -51,8 +51,8 @@ from Gepetto.M2.flow.execution_router import (
     RoutingDecision,
     check_s5_available,
     decide_route,
-    forward_to_s5,
     forward_to_s2,
+    forward_to_s5,
 )
 from Gepetto.M2.service import app
 

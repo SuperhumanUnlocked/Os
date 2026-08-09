@@ -34,7 +34,6 @@ from fastapi.testclient import TestClient
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.service import app
 
-
 TS = "2026-03-22T12:00:00+00:00"
 
 

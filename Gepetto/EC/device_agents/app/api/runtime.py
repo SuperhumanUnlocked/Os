@@ -38,22 +38,21 @@ lifecycle and discovery only.
 """
 
 import asyncio
-import json
+import logging
 import os
 import subprocess
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException
-import logging
 
 from ..core.models import (
+    ContainerStatusResponse,
     ExecScriptRequest,
     ExecScriptResponse,
-    ContainerStatusResponse,
     OllamaActionResponse,
-    OllamaStatusResponse,
     OllamaModelsResponse,
+    OllamaStatusResponse,
 )
 from ..platform.linux import container_inspector, service_manager
 

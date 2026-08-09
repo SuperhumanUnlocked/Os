@@ -28,7 +28,6 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-
 DIGEST_ALGORITHM = "sha256"
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 

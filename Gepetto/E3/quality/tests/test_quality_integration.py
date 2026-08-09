@@ -31,7 +31,6 @@ from types import SimpleNamespace
 import pytest
 
 import Gepetto.E3.quality.integration as integration_module
-
 from Gepetto.E3.quality import (
     ChangeKind,
     ChangeSet,
@@ -63,9 +62,7 @@ from Gepetto.E3.quality import (
 )
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
-from Gepetto.E3.quality.execution import execute_plan_batch
-from Gepetto.E3.quality.execution import ExecutionReceipt
-
+from Gepetto.E3.quality.execution import ExecutionReceipt, execute_plan_batch
 
 CANDIDATE = "a" * 64
 FOREIGN_CANDIDATE = "b" * 64

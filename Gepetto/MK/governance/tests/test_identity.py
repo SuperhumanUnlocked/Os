@@ -50,7 +50,6 @@ from Gepetto.MK.governance.identity import (
     validate_prefix_matches_kind,
 )
 
-
 # ==========================================================================
 # Enum surfaces — every member present with its wire value
 # ==========================================================================

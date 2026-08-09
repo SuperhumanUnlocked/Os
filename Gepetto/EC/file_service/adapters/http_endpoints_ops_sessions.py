@@ -34,7 +34,6 @@ from Gepetto.EC.file_service.adapters.http_common import (
     extract_and_validate_worker_self,
     routed_poll_to_http,
 )
-
 from Gepetto.EC.file_service.dtos.ui.sessions import (
     ActiveSessionDTO,
     SessionRequestActionRequest,
@@ -45,7 +44,6 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     SessionRevokeResponse,
     SessionsListResponse,
 )
-
 
 router = APIRouter(prefix="/ops/sessions")
 

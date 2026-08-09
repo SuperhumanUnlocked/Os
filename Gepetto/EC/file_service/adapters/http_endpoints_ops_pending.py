@@ -31,10 +31,10 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 from Gepetto.EC.file_service.adapters.http_common import (
-    normalize_path,
+    check_actor_non_identity,
     extract_and_validate_ops_client,
     extract_and_validate_worker_self_read,
-    check_actor_non_identity,
+    normalize_path,
     operation_result_http_status,
 )
 from Gepetto.EC.file_service.dtos.ui.sessions import (
@@ -42,10 +42,9 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     PendingListResponse,
     PendingOperationResultDTO,
     PendingRejectRequest,
-    PendingRequestDTO,
     PendingRequestDetailDTO,
+    PendingRequestDTO,
 )
-
 
 router = APIRouter(prefix="/ops/pending")
 

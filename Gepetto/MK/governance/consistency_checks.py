@@ -35,7 +35,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from Gepetto.persistence.baseline import project_curated
-from Gepetto.persistence.classification import load_manifest as load_classification_manifest
+from Gepetto.persistence.classification import (
+    load_manifest as load_classification_manifest,
+)
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
     FaultDetail,

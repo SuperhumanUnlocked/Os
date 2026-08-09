@@ -41,8 +41,8 @@ import pytest
 from Gepetto.persistence.adopt import _dump_domain_schema
 from Gepetto.persistence.identity import (
     IdentityError,
-    IdentityState,
     IdentityStampRefused,
+    IdentityState,
     stamp_identity,
     verify_identity,
 )

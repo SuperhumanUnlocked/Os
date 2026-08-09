@@ -32,22 +32,22 @@ mk_store (read), GovernanceTooling (write); legacy clients.yaml +
 access.db.client_settings not consulted.
 """
 
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
 from Gepetto.EC.file_service.access_service import WorkspaceRootValidationError
+from Gepetto.EC.file_service.adapters.http_common import extract_and_validate_ops_client
 from Gepetto.EC.file_service.dtos.ui.governance import (
     GovernanceClientDTO,
     GovernanceClientListResponse,
     GovernanceClientUpdateEcho,
     GovernanceClientUpdateResponse,
+    WorkspaceRootChangePreviewResponse,
     WorkspaceRootChangeResponse,
     WorkspaceRootChangeResult,
-    WorkspaceRootChangePreviewResponse,
 )
 from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.persistence.db_registry import make_auto_snapshot_hook

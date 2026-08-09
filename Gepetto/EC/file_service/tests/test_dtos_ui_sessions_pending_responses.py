@@ -49,8 +49,8 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     PendingListResponse,
     PendingOperationResultDTO,
     PendingRejectRequest,
-    PendingRequestDTO,
     PendingRequestDetailDTO,
+    PendingRequestDTO,
 )
 
 

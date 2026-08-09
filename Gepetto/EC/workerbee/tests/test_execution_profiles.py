@@ -29,11 +29,9 @@ import pytest
 import yaml
 
 from Gepetto.EC.workerbee.execution_profiles import (
-    ExecutionProfile,
     get_execution_profile,
     load_execution_profiles,
 )
-
 
 BUNDLED_YAML = Path(__file__).parent.parent / "profiles" / "execution_profiles.yaml"
 

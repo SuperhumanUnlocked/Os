@@ -42,14 +42,14 @@ from Gepetto.persistence.recovery import (
     plan_recovery,
 )
 from Gepetto.persistence.resilience_policy import BootDecision, load_resilience_policy
+from Gepetto.persistence.seed_validation import ExportGateFault, GateFault
 from Gepetto.persistence.startup_integrity import (
     IntegrityCategory,
     StartupIntegrityResult,
-    _run_semantic,
     _rule,
+    _run_semantic,
     classify,
 )
-from Gepetto.persistence.seed_validation import ExportGateFault, GateFault
 
 _SEMANTIC_CLASSES = (
     "cross_db_fk_inconsistency", "data_drift", "semantic_validation_unavailable")

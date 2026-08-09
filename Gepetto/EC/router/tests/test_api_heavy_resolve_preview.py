@@ -36,7 +36,6 @@ from Gepetto.EC.router.api import heavy as heavy_module
 from Gepetto.EC.router.core._agent_helpers import AgentResolveResult
 from Gepetto.EC.router.dtos.ui import HeavyResolvePreviewResponse
 
-
 # Realistic Spark-Agent /resolve ok-payload (wire shape). The UI reaches into
 # effective_launch.preview.effective.* and ui_schema.constraints.<key>.allowed,
 # so both must survive the projection unchanged.

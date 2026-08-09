@@ -30,7 +30,6 @@ from Gepetto.M2.flow.execution_router import (
     forward_to_s2_ollama,
 )
 
-
 SAMPLE_HISTORY = [
     {"role": "user", "content": "Hello"},
     {"role": "assistant", "content": "Hi there!"},

@@ -36,15 +36,13 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 from Gepetto.EC.router.config.runtimes_loader import (
-    load_from_registry,
     _replace_url_host,
+    load_from_registry,
 )
 from Gepetto.EC.router.config.runtimes_schema import (
-    RuntimesConfig,
     ProfileConfig,
-    OllamaModelConfig,
+    RuntimesConfig,
 )
-
 
 # =====================================================================
 # Fixtures

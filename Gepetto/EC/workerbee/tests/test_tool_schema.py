@@ -28,14 +28,6 @@ import json
 
 import pytest
 
-from Gepetto.EC.workerbee.tool_schema import (
-    ALL_TOOL_NAMES,
-    CANONICAL_TOOLS,
-    WRITE_TOOL_NAMES,
-    _PROJECTED_FACET_KEYWORDS,
-    format_openai_tools,
-    get_http_endpoint,
-)
 from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     DeleteRequest,
     EditRequest,
@@ -50,7 +42,14 @@ from Gepetto.EC.file_service.adapters.http_endpoints_fileops import (
     TreeRequest,
     WriteRequest,
 )
-
+from Gepetto.EC.workerbee.tool_schema import (
+    _PROJECTED_FACET_KEYWORDS,
+    ALL_TOOL_NAMES,
+    CANONICAL_TOOLS,
+    WRITE_TOOL_NAMES,
+    format_openai_tools,
+    get_http_endpoint,
+)
 
 # ============================================================================
 # Test #1: format_openai_tools produces valid OpenAI tool format

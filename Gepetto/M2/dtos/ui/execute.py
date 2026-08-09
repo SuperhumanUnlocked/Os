@@ -32,7 +32,6 @@ from typing import Annotated, Any, List, Literal, Mapping, Optional, Union
 
 from pydantic import BaseModel, Field
 
-
 # Upstream telemetry keys that signal a worker payload carries diagnostics.
 # Presence of any of these (production WorkerResult always carries them) drives
 # population of the diagnostics block; partial payloads (e.g. test stubs) omit

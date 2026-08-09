@@ -27,8 +27,6 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-import pytest
-
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.dtos.ui import RuntimeProfileDTO
 from Gepetto.EC.router.dtos.ui.factory import (
@@ -38,7 +36,6 @@ from Gepetto.EC.router.dtos.ui.factory import (
 )
 from Gepetto.EC.router.ui_param_schema import UI_PARAM_STEPS
 from Gepetto.MK.governance.models import Client
-
 
 # ---------------------------------------------------------------------------
 # Fixtures

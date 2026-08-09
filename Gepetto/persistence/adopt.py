@@ -54,9 +54,9 @@ from pathlib import Path
 
 from Gepetto.persistence._db import connect_read, connect_write
 from Gepetto.persistence.runner import (
+    _SCHEMA_VERSION_DDL,
     Migration,
     MigrationRunner,
-    _SCHEMA_VERSION_DDL,
 )
 
 

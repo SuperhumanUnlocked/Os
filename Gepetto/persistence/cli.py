@@ -46,7 +46,6 @@ import tempfile
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
-
 from Gepetto.persistence.adopt import (
     AdoptError,
     AdoptFingerprintError,
@@ -58,24 +57,15 @@ from Gepetto.persistence.classification import (
     ManifestParseError,
     load_manifest,
 )
+from Gepetto.persistence.db_registry import (
+    _DEFAULT_DB_REGISTRY,
+    DbSpec,
+    _expected_version,
+)
 from Gepetto.persistence.identity import (
     IdentityError,
     IdentityStampRefused,
     stamp_identity,
-)
-from Gepetto.persistence.runner import MigrationError, MigrationRunner
-from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
-from Gepetto.persistence.resilience_policy import (
-    ResiliencePolicy,
-    load_resilience_policy,
-)
-from Gepetto.persistence.seed import SeedError, apply_seeds
-from Gepetto.persistence.seed_validation import (
-    ExportGateFault,
-    GateFault,
-    SemanticOperation,
-    SemanticValidationContext,
-    validate_export,
 )
 from Gepetto.persistence.recovery import (
     RecoveryCapability,
@@ -86,14 +76,22 @@ from Gepetto.persistence.recovery import (
     plan_recovery,
     recover_database,
 )
+from Gepetto.persistence.resilience_policy import (
+    ResiliencePolicy,
+    load_resilience_policy,
+)
+from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.seed import SeedError, apply_seeds
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    GateFault,
+    SemanticOperation,
+    SemanticValidationContext,
+    validate_export,
+)
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
-from Gepetto.persistence.db_registry import (
-    DbSpec,
-    _DEFAULT_DB_REGISTRY,
-    _expected_version,
-)
-
+from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 
 # ==========================================================================
 # Shared helpers

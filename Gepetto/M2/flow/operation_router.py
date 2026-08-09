@@ -39,6 +39,9 @@ from __future__ import annotations
 
 from typing import Any, Optional, Protocol, cast
 
+from Gepetto.EC.contracts.tool_failure_contract import (
+    failure_class_for_denied_reason,
+)
 from Gepetto.EC.file_service import bounds
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.file_ops import (
@@ -50,22 +53,21 @@ from Gepetto.EC.file_service.file_ops import (
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
     ResolvedPath,
+)
+from Gepetto.EC.file_service.path_resolver import (
     resolve as resolve_path,
 )
 from Gepetto.EC.file_service.write_executor import WriteExecutor
-from Gepetto.EC.contracts.tool_failure_contract import (
-    failure_class_for_denied_reason,
-)
-from Gepetto.M2.flow.action_registry import ActionCategory, REGISTRY
+from Gepetto.M2.flow.action_registry import REGISTRY, ActionCategory
 from Gepetto.M2.flow.confirmation_hub import ConfirmationHub
 from Gepetto.M2.flow.operation_params import (
     EditDryRunParams,
     EditParams,
+    FindParams,
     ListParams,
     ReadFileParams,
     ReadParams,
     ReadPreviewParams,
-    FindParams,
     ReadRangeParams,
     ReadTailParams,
     SearchContentParams,
@@ -75,11 +77,6 @@ from Gepetto.M2.flow.operation_params import (
     WriteParams,
 )
 from Gepetto.M2.flow.routed_results import (
-    RoutedPollResult,
-    RoutedReadResult,
-    RoutedWriteResult,
-    _diagnostics_from_decision,
-    _normalize_read_result,
     _FC_ACCESS_DECISION_ERROR,
     _FC_ACTION_PARAM_MISMATCH,
     _FC_EDIT_INVALID,
@@ -101,8 +98,12 @@ from Gepetto.M2.flow.routed_results import (
     _R_READ_MULTI_DEFERRED,
     _R_SESSION_REQUEST_DENIED,
     _R_UNKNOWN_ACTION,
+    RoutedPollResult,
+    RoutedReadResult,
+    RoutedWriteResult,
+    _diagnostics_from_decision,
+    _normalize_read_result,
 )
-
 
 # Router validates structurally (REGISTRY: action-whitelist + param-type),
 # check_access validates policy. Unknown / miscategorized action -> denied

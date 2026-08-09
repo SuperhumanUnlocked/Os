@@ -27,7 +27,6 @@ from Gepetto.EC.device_agents.app.platform.linux.container_inspector import (
     container_running,
 )
 
-
 # === stdlib shadow: subpackage named `platform` must not shadow the stdlib module ===
 
 def test_stdlib_platform_not_shadowed():

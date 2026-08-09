@@ -22,13 +22,14 @@
 
 """6 granular-action cases (see per-test 'Case N'). Regression: existence/type checks run BEFORE the session gate, so non-existent paths never create a session request."""
 
-import pytest
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
+import pytest
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
 @pytest.fixture

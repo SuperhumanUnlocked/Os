@@ -50,13 +50,13 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..core.capability_store import CapabilityStore, RuntimeIdentity
-from ..core.classifier import classify_failure, ClassificationResult
-from ..platform.linux.container_inspector import DockerInspector, DockerInspectResult
-from ..core.spec_loader import load_spec, SpecNotFoundError, SpecParseError
+from ..core.classifier import classify_failure
+from ..core.spec_loader import SpecNotFoundError, SpecParseError, load_spec
+from ..platform.linux.container_inspector import DockerInspector
 
 logger = logging.getLogger("spark-agent.api.failure")
 

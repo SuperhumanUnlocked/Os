@@ -34,7 +34,6 @@ import pytest
 from Gepetto.M2.flow import operation_params as op
 from Gepetto.M2.flow import operation_router as opr
 
-
 # Param dataclasses are owned by operation_params; router
 # types (OperationRouter + the Routed* results) by operation_router.
 # The guard asserts each symbol against its canonical module.

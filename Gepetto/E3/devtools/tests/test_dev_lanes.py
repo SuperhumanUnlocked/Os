@@ -20,8 +20,8 @@
 
 """Integration-guard matrix against disposable git repositories."""
 
-import json
 import ctypes
+import json
 import os
 import shutil
 import subprocess

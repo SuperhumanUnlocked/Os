@@ -23,8 +23,9 @@ DependsOn:
 ---
 """
 
-from pydantic import BaseModel, Field, HttpUrl, ConfigDict
-from typing import List, Dict, Optional
+from typing import List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class BackendConfig(BaseModel):

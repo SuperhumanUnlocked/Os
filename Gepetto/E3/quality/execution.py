@@ -29,7 +29,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence, Self
+from typing import Any, Callable, Mapping, Self, Sequence
 
 from .catalog import (
     FULL_PYTEST_PROVIDER,
@@ -61,7 +61,6 @@ from .identity import (
     validate_digest,
 )
 from .source import collect_development_changeset
-
 
 _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
 _FULL_PYTEST_SCOPE = (

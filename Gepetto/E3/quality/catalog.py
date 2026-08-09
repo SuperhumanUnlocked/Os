@@ -25,6 +25,16 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Self
 
+from .catalog_devinfra import (
+    DEV_INFRA_FAMILY_IDS,
+    ELEVATED_PYTEST_PROVIDER,
+    devinfra_families,
+)
+from .catalog_shared import (
+    CROSS_DOMAIN_FAMILY_IDS,
+    POWERSHELL_SMOKE_PROVIDER,
+    cross_domain_families,
+)
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -36,18 +46,7 @@ from .contracts import (
     PrivilegeLevel,
     catalog_digest,
 )
-from .catalog_devinfra import (
-    DEV_INFRA_FAMILY_IDS,
-    ELEVATED_PYTEST_PROVIDER,
-    devinfra_families,
-)
-from .catalog_shared import (
-    CROSS_DOMAIN_FAMILY_IDS,
-    POWERSHELL_SMOKE_PROVIDER,
-    cross_domain_families,
-)
 from .identity import ContractError, require_schema, require_text, strict_object
-
 
 PYTEST_PROVIDER = "pytest"
 FULL_PYTEST_PROVIDER = "full_pytest"

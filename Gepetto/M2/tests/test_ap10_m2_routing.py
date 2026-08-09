@@ -16,15 +16,15 @@
 # ---
 
 import asyncio
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.flow.execution_router import (
-    normalize_s2_response,
     forward_to_s2_ollama,
+    normalize_s2_response,
 )
 from Gepetto.M2.service import app as m2_app
 

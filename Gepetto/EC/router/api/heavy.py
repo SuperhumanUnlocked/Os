@@ -30,15 +30,15 @@ import asyncio
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
 import httpx
+from fastapi import APIRouter, HTTPException
 
 from ..config.runtimes_schema import (
     HeavyChatRequest,
     HeavyChatResponse,
     HeavyLoadRequest,
-    HeavyState,
 )
+from ..core.runtime_manager import RuntimeManager
 from ..dtos.ui import (
     HeavyLoadResponse,
     HeavyProfileResponse,
@@ -47,7 +47,6 @@ from ..dtos.ui import (
     HeavyStopResponse,
     RuntimeStatusUiDTO,
 )
-from ..core.runtime_manager import RuntimeManager
 
 logger = logging.getLogger(__name__)
 

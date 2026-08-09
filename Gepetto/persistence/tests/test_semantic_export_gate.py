@@ -44,8 +44,6 @@ from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.seed_validation import (
     ExportGateFault,
     GateFault,
-    SemanticOperation,
-    SemanticValidationContext,
     validate_export,
 )
 

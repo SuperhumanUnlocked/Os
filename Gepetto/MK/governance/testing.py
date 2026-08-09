@@ -60,7 +60,6 @@ from Gepetto.persistence.seed import apply_seeds
 from .identity import BindingKind, BindingSpec, ClientKind, parse_client_kind
 from .tooling import GovernanceTooling
 
-
 # ---------------------------------------------------------------------------
 # Constants — resolved once at import time against the repo layout.
 # Keep in sync with ``Gepetto.persistence.db_registry._DEFAULT_DB_REGISTRY['governance']``.

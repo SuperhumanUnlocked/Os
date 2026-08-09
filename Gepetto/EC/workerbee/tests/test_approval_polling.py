@@ -29,18 +29,17 @@ from unittest.mock import MagicMock
 import pytest
 
 from Gepetto.EC.workerbee.approval_polling import (
-    ApprovalAction,
-    ApprovalDecision,
     READ_SESSION_POLL_INTERVAL,
     READ_SESSION_POLL_MAX,
     READ_SESSION_POLL_MAX_SERVER_ERRORS,
     WRITE_POLL_INTERVAL,
     WRITE_POLL_MAX,
     WRITE_POLL_MAX_SERVER_ERRORS,
+    ApprovalAction,
+    ApprovalDecision,
     poll_read_session,
     poll_write_approval,
 )
-
 
 # ---------------------------------------------------------------------------
 # Transport seam fakes + poll response builders (mirrors of the worker-loop

@@ -34,36 +34,30 @@ External-client reads are session-gated; path validation and output
 limits (max_lines / max_bytes) apply throughout.
 """
 
-import sys
-import os
-import time
-import inspect
 import hashlib
+import inspect
 import json
 import logging
+import os
+import sys
+import time
 from pathlib import Path
 from typing import Annotated, Literal, Optional
-
-from pydantic import Field, WithJsonSchema
 
 # FastMCP
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
-
-from .. import bounds as BOUNDS
-from ..access_service import AccessService
-from ..file_ops import EditOperation
-from ..identity_resolver import resolve_identity
-from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
+from pydantic import Field, WithJsonSchema
 
 # Tool text+hints from shared catalog (single source with worker schema).
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts import tool_failure_contract as _failure
-from Gepetto.EC.contracts.domains import fileops
-from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
+
 # Capability manifest: source for regenerated MCP param signatures.
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
-
+from Gepetto.EC.contracts.domains import fileops
+from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
+from Gepetto.EC.contracts.tool_catalog import mcp_docstring, mcp_hint
 from Gepetto.M2.flow.operation_params import (
     DeleteParams,
     EditDryRunParams,
@@ -86,9 +80,14 @@ from Gepetto.M2.flow.routed_results import (
     RoutedReadResult,
     batch_preflight_body,
 )
-from Gepetto.EC.contracts.governance_vocab import ApprovalOutcome
 from Gepetto.M2.flow.surface_projection import filter_diagnostics, project_status_body
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
+from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
+
+from .. import bounds as BOUNDS
+from ..access_service import AccessService
+from ..file_ops import EditOperation
+from ..identity_resolver import resolve_identity
 
 _logger = logging.getLogger(__name__)
 

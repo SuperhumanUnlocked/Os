@@ -45,7 +45,6 @@ from mcp.server.fastmcp import FastMCP
 
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
 from Gepetto.EC.contracts.tool_catalog import _CATALOG as CATALOG
-from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 from Gepetto.EC.file_service.adapters.mcp_adapter import (
     _DISPATCH,
     MCPAdapter,
@@ -54,6 +53,7 @@ from Gepetto.EC.file_service.adapters.mcp_adapter import (
     apply_schema_policy,
     register_tools,
 )
+from Gepetto.EC.workerbee.tool_schema import CANONICAL_TOOLS
 
 # Canonical MCP registration yardstick, captured from the live registration.
 # This is the byte-identical baseline the manifest-driven seam must reproduce

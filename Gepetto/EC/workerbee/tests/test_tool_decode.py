@@ -43,7 +43,6 @@ from Gepetto.EC.workerbee.tool_decode import (
     maybe_emit_pre_epoptis_audit,
 )
 
-
 # Denied branch — reason-prefix mapping
 
 

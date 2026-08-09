@@ -44,7 +44,6 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
 
-
 # =====================================================================
 # Fixtures + helpers
 # =====================================================================

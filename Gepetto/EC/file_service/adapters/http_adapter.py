@@ -36,20 +36,21 @@ Security layers:
 4. Write confirmation (pending unless write_auto_approve)
 """
 
-from fastapi import FastAPI, Request, Depends
-from fastapi.responses import JSONResponse
-from contextlib import asynccontextmanager
-import uvicorn
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from ..access_service import AccessService
-from ..identity_resolver import ip_allowlisted
+import uvicorn
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from Gepetto.M2.flow.operation_router import OperationRouter
 
+from ..access_service import AccessService
+from ..identity_resolver import ip_allowlisted
 from .http_common import extract_and_validate_worker_self
 from .http_deps import get_config
+
 # Note: check_actor_non_identity is imported directly by the M2/flow
 # router that needs it; http_adapter does not call it.
 from .http_endpoints_fileops import router as fileops_router

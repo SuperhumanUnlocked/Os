@@ -29,20 +29,20 @@ Phase: "2.9.6.4"
 """
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-import logging
 
-from .api.resolve import router as resolve_router
-from .api.failure import router as failure_router
-from .api.runtime import router as runtime_router
-from .loop_guard import assert_loop_safe
 from . import __version__
-from .core.models import HealthResponse, InfoResponse
-from .core.spec_loader import list_available_specs, get_specs_path
+from .api.failure import router as failure_router
+from .api.resolve import router as resolve_router
+from .api.runtime import router as runtime_router
 from .core.agent_info import gather_info
+from .core.models import HealthResponse, InfoResponse
+from .core.spec_loader import get_specs_path, list_available_specs
+from .loop_guard import assert_loop_safe
 
 # Configure logging
 logging.basicConfig(

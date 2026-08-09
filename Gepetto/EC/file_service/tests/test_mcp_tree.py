@@ -22,8 +22,8 @@
 
 from unittest.mock import patch
 
-from .conftest import create_session
 from ..path_resolver import resolve as resolve_path
+from .conftest import create_session
 
 
 class TestMCPTree:

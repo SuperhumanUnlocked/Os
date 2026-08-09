@@ -28,9 +28,9 @@ Phase: "2.9.6.4"
 ---
 """
 
-from fastapi import APIRouter, HTTPException
-from pydantic import ValidationError
 import logging
+
+from fastapi import APIRouter, HTTPException
 
 from ..core.models import ResolveRequest, ResolveResponse
 from ..core.resolver import resolve

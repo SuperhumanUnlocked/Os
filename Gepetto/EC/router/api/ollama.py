@@ -28,9 +28,9 @@ DependsOn:
 import logging
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
-import httpx
 
 from Gepetto.EC.registry.ollama_desired_state_store import (
     OLLAMA_RUNTIME_ID,

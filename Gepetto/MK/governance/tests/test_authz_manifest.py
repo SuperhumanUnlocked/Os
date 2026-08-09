@@ -43,8 +43,8 @@ from Gepetto.MK.governance.authz_manifest import (
     load_manifest,
 )
 from Gepetto.MK.governance.store import MKStore
-from Gepetto.MK.governance.tooling import GovernanceTooling
 from Gepetto.MK.governance.testing import provision_test_governance_db
+from Gepetto.MK.governance.tooling import GovernanceTooling
 
 
 @pytest.fixture

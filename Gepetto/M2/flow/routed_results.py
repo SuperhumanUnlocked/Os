@@ -44,7 +44,6 @@ from typing import Any, Literal, Optional
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 from Gepetto.EC.file_service.access_service import AccessDecision
 
-
 # Outcome literals (router-public). Distinct from OperationResult.outcome
 # (Hub state) and AccessDecision.status (policy decision). Deliberately three
 # separate literals, not one union: Read excludes pending_confirmation

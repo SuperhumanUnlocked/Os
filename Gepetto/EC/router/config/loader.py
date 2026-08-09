@@ -25,13 +25,14 @@ DependsOn:
 ---
 """
 
+import json
 import logging
 import os
-import json
-import yaml
 from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
+
+import yaml
 
 from Gepetto.config.loader import load_config as gepetto_load_config
 

@@ -29,7 +29,6 @@ import pytest
 from Gepetto.EC.router.dtos.ui import RuntimeProfileDTO
 from Gepetto.EC.router.ui_param_schema import UI_PARAM_STEPS, get_step
 
-
 # Constant values
 
 class TestUiParamSteps:

@@ -26,7 +26,9 @@ DependsOn:
 
 import json
 import os
+
 import pytest
+
 from Gepetto.EC.router.config.loader import load_config
 from Gepetto.EC.router.config.schema import RouterConfig
 
