@@ -72,7 +72,6 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
         ResolveResponse with validated, warnings, errors, effective_launch
     """
     warnings: List[Warning] = []
-    errors: List[Error] = []
     
     # === Step 1: Load spec ===
     try:
@@ -93,7 +92,6 @@ def resolve(request: ResolveRequest) -> ResolveResponse:
     constraints = spec.get("constraints", {})
     overridables = spec.get("overridables", list(defaults.keys()))  # Fallback: all defaults
     exec_template = spec["exec_template"]
-    expansion = spec.get("expansion", {})
     # Runtime normalization: tolerate "trt" as alias for "tensorrt" (legacy specs)
     runtime = {"trt": "tensorrt"}.get(profile["runtime"], profile["runtime"])
     

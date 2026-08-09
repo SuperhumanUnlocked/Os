@@ -164,16 +164,13 @@ async def get_health():
     optional_backends = [b for b in active_backends if not b.required]
 
     required_healthy = sum(1 for b in required_backends if backends_health[b.id] is True)
-    required_unhealthy = sum(1 for b in required_backends if backends_health[b.id] is False)
     required_unknown = sum(1 for b in required_backends if backends_health[b.id] is None)
     required_stopped = sum(1 for b in required_backends if backends_health[b.id] == "stopped")
 
-    optional_healthy = sum(1 for b in optional_backends if backends_health[b.id] is True)
     optional_unhealthy = sum(1 for b in optional_backends if backends_health[b.id] is False)
     optional_unknown = sum(1 for b in optional_backends if backends_health[b.id] is None)
 
     total_required = len(required_backends)
-    total_optional = len(optional_backends)
 
     # status derives from required-backend health; optional only downgrades to
     # degraded. "stopped" is benign (downgrade-neutral): it folds in with
