@@ -36,7 +36,6 @@ from .identity import (
     validate_digest,
 )
 
-
 SCHEMA_VERSION = 1
 
 

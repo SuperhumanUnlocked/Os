@@ -31,7 +31,6 @@ from .contracts import (
     MemberRole,
 )
 
-
 PYTEST_PROVIDER = "pytest"
 POWERSHELL_SMOKE_PROVIDER = "powershell_smoke"
 

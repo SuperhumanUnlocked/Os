@@ -32,7 +32,6 @@ from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.M2.flow.routed_results import RoutedPollResult, RoutedReadResult
 from Gepetto.M2.flow.wire_result import Issue, Signal, WireOutcome, WireResult
 
-
 _WIRE_OUTCOMES = frozenset(get_args(WireOutcome))
 
 # Reason token for a fresh read-session awaiting approval: not a failure (no

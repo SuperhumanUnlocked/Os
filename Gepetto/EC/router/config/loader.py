@@ -25,13 +25,14 @@ DependsOn:
 ---
 """
 
+import json
 import logging
 import os
-import json
-import yaml
 from pathlib import Path
 from typing import Any, Dict
 from urllib.parse import urlsplit, urlunsplit
+
+import yaml
 
 from Gepetto.config.loader import load_config as gepetto_load_config
 
@@ -67,7 +68,7 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
         try:
             config_dict = yaml.safe_load(f)
         except yaml.YAMLError as e:
-            raise ValueError(f"Invalid YAML syntax in {config_path}: {e}")
+            raise ValueError(f"Invalid YAML syntax in {config_path}: {e}") from e
 
     if not isinstance(config_dict, dict):
         raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
@@ -79,7 +80,7 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
     try:
         return RouterConfig(**config_dict)
     except Exception as e:
-        raise ValueError(f"Invalid configuration: {e}")
+        raise ValueError(f"Invalid configuration: {e}") from e
 
 
 def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:

@@ -28,7 +28,6 @@ import pytest
 
 from Gepetto.M2.flow.wire_result import Issue, Signal, WireResult
 
-
 OUTCOMES = (
     "success",
     "denied",

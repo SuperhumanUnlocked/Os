@@ -57,8 +57,7 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
-
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 # ============================================
 # Fixture: app with one pending SessionRequest + one active session
@@ -82,7 +81,7 @@ def app_with_session_request(tmp_path):
     data_dir.mkdir()
     apply_access_migrations(data_dir / "access.db")
 
-    config_content = f"""
+    config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"

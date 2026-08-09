@@ -30,10 +30,11 @@ takes a ResolvedPath resolved through the real PathResolver via _rp(), so
 tests exercise the production boundary contract. Boundary-escape rejection
 is covered by test_path_resolver.py, not here."""
 
-import pytest
-import tempfile
 import shutil
+import tempfile
 from pathlib import Path
+
+import pytest
 
 # Import with flexible package/script handling
 try:

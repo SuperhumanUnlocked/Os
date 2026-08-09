@@ -26,14 +26,12 @@
 Preflight coverage: profile_not_found; context budget mismatch → preflight_failed (AD-3.4); S1/vLLM health; offline preflight.
 """
 
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 import httpx
-import pytest
 
 from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import (
-    PreflightResult,
     _extract_max_model_len,
     check_context_budget,
     check_execution_profile,

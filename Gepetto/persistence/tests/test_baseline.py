@@ -50,8 +50,8 @@ from Gepetto.persistence.classification import (
     TableClassification,
     load_manifest,
 )
-from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.cli import cmd_export_baseline
+from Gepetto.persistence.db_registry import DbSpec
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.resilience_policy import load_resilience_policy
 

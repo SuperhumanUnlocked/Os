@@ -228,7 +228,7 @@ def load_config(
                     raise ValueError(
                         f"ENV override '{env_var}' has invalid value '{env_value}' "
                         f"(expected {cast_type.__name__})."
-                    )
+                    ) from None
 
     config["_bundle_root"] = str(bundle_root)
 
@@ -396,4 +396,4 @@ if __name__ == "__main__":
         print_resolved_config(cfg)
     except (FileNotFoundError, ValueError) as e:
         print(f"ERROR: {e}")
-        raise SystemExit(1)
+        raise SystemExit(1) from e

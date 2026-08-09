@@ -36,22 +36,22 @@ from pathlib import Path
 
 import pytest
 
-from Gepetto.persistence.db_registry import DbSpec, _expected_version
 from Gepetto.persistence.cli import (
     cmd_migrate_up,
     cmd_recover,
     cmd_snapshot,
 )
-from Gepetto.persistence.snapshot_producer import (
-    produce_auto_snapshot,
-    produce_validated_snapshot,
-)
+from Gepetto.persistence.db_registry import DbSpec, _expected_version
 from Gepetto.persistence.identity import stamp_identity
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.snapshot import (
     SnapshotError,
     newest_snapshot_age,
     snapshot_database,
+)
+from Gepetto.persistence.snapshot_producer import (
+    produce_auto_snapshot,
+    produce_validated_snapshot,
 )
 
 

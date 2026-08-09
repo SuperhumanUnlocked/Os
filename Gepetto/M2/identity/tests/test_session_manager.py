@@ -20,8 +20,9 @@
 #   - "pip:pytest"
 # ---
 
-import pytest
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from Gepetto.M2.identity.session_manager import SessionManager
 from Gepetto.M2.identity.stores.in_memory_store import InMemorySessionStore
@@ -39,7 +40,7 @@ def test_requires_session_external():
     store = InMemorySessionStore()
     manager = SessionManager(store)
     
-    assert manager.requires_session("external") == True
+    assert manager.requires_session("external") is True
 
 
 def test_requires_session_local():
@@ -47,8 +48,8 @@ def test_requires_session_local():
     store = InMemorySessionStore()
     manager = SessionManager(store)
     
-    assert manager.requires_session("local_remote") == False
-    assert manager.requires_session("admin") == False
+    assert manager.requires_session("local_remote") is False
+    assert manager.requires_session("admin") is False
 
 
 def test_create_session(session_manager):
@@ -79,7 +80,7 @@ def test_check_session_missing(session_manager):
 def test_session_timeout(session_manager):
     """Expired session returns None on check"""
     short_manager = SessionManager(InMemorySessionStore(), timeout_minutes=0.01)
-    session_id = short_manager.create_session("claude_desktop", root_revision=1)
+    short_manager.create_session("claude_desktop", root_revision=1)
 
     session = short_manager.store.get("claude_desktop")
     session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
@@ -103,7 +104,7 @@ def test_refresh_session(session_manager):
 
     result = session_manager.refresh_session("claude_desktop")
 
-    assert result == True
+    assert result is True
 
     session_after = session_manager.store.get("claude_desktop")
     
@@ -115,7 +116,7 @@ def test_refresh_session_missing(session_manager):
     """Refresh non-existent session returns False"""
     result = session_manager.refresh_session("unknown_client")
     
-    assert result == False
+    assert result is False
 
 
 def test_terminate_session(session_manager):
@@ -124,7 +125,7 @@ def test_terminate_session(session_manager):
 
     result = session_manager.terminate_session("claude_desktop")
 
-    assert result == True
+    assert result is True
 
     retrieved = session_manager.check_session("claude_desktop", current_revision=1)
     assert retrieved is None
@@ -134,7 +135,7 @@ def test_terminate_session_missing(session_manager):
     """Terminate non-existent session returns False"""
     result = session_manager.terminate_session("unknown_client")
     
-    assert result == False
+    assert result is False
 
 
 def test_list_active_sessions(session_manager):

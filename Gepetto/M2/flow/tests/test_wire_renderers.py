@@ -30,7 +30,6 @@ from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
 from Gepetto.M2.flow.routed_results import RoutedPollResult, RoutedReadResult
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
 
-
 READ_ISSUE_CASES = (
     ("denied", "path_validation_error", "path_validation_error"),
     ("denied", "file_not_found", "file_not_found"),

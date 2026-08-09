@@ -31,14 +31,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from Gepetto.EC.workerbee.loop_control import (
-    BudgetKind,
-    LoopControlState,
-)
 from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
     TerminalScope,
     canonical_terminal_scope,
+)
+from Gepetto.EC.workerbee.loop_control import (
+    LoopControlState,
 )
 from Gepetto.EC.workerbee.result_envelope import Termination
 

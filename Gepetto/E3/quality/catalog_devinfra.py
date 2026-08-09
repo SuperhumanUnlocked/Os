@@ -31,7 +31,6 @@ from .contracts import (
     MemberRole,
 )
 
-
 PYTEST_PROVIDER = "pytest"
 ELEVATED_PYTEST_PROVIDER = "pytest_elevated"
 

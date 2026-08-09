@@ -26,12 +26,12 @@ immutability, source-dict isolation, `ok` semantics, Literal value-domain."""
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from types import MappingProxyType
 
 import pytest
 
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
-
 
 # Construction
 
@@ -75,9 +75,9 @@ def test_construct_domain_failure():
 def test_frozen_blocks_reassignment():
     """frozen=True must block attribute reassignment."""
     outcome = ValidationOutcome(status="ok")
-    with pytest.raises(Exception):  # FrozenInstanceError subclass
+    with pytest.raises(FrozenInstanceError):
         outcome.status = "payload_modified"  # type: ignore[misc]
-    with pytest.raises(Exception):
+    with pytest.raises(FrozenInstanceError):
         outcome.failure_class = "domain"  # type: ignore[misc]
 
 

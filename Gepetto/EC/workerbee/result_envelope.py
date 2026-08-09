@@ -42,15 +42,14 @@ from enum import Enum
 from typing import Any
 
 from Gepetto.EC.contracts.tool_failure_contract import (
+    _REJECTED_CLASSES,
     WORKER_PROJECTION,
     FailureClass,
     Outcome,
     TerminalScope,
     canonical_outcome,
     remediation_for,
-    _REJECTED_CLASSES,
 )
-
 
 # ============================================================================
 # Termination Reasons

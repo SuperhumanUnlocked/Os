@@ -34,14 +34,15 @@ methods receive a ResolvedPath (not a raw path string). Tests drive both
 adapters: execute_from_event (pending) and execute_from_content (auto).
 """
 
-import pytest
 from unittest.mock import Mock
 
-from Gepetto.EC.file_service.write_executor import (
-    WriteExecutor,
-    TARGET_GONE_REASON_PREFIX,
-)
+import pytest
+
 from Gepetto.EC.file_service.file_ops import FileOperations
+from Gepetto.EC.file_service.write_executor import (
+    TARGET_GONE_REASON_PREFIX,
+    WriteExecutor,
+)
 
 
 @pytest.fixture

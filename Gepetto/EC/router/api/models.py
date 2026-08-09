@@ -23,8 +23,9 @@ DependsOn:
 ---
 """
 
+from typing import Any, Dict, Literal, Union
+
 from pydantic import BaseModel, Field
-from typing import Dict, Any, Literal, Union
 
 
 class HealthResponse(BaseModel):

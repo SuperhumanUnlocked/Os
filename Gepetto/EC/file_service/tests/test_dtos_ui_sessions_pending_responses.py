@@ -49,8 +49,8 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     PendingListResponse,
     PendingOperationResultDTO,
     PendingRejectRequest,
-    PendingRequestDTO,
     PendingRequestDetailDTO,
+    PendingRequestDTO,
 )
 
 
@@ -415,8 +415,9 @@ class TestPendingOperationResultDTO:
         Verifies the contract: endpoints do PendingOperationResultDTO(**result.as_dict())
         and this works for any OperationResult shape (minimal, productive, failure, race).
         """
-        from Gepetto.M2.flow.operation_result import OperationResult
         from datetime import datetime, timezone
+
+        from Gepetto.M2.flow.operation_result import OperationResult
 
         result = OperationResult(
             operation="approve",

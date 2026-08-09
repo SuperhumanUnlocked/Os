@@ -50,12 +50,12 @@ from typing import Iterable, Optional
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.MK.governance.models import Client
 
+from ...ui_param_schema import UI_PARAM_STEPS
 from .runtime import (
     ActiveProfileDTO,
     ClientRuntimeStatusDTO,
     RuntimeProfileDTO,
 )
-from ...ui_param_schema import UI_PARAM_STEPS
 
 logger = logging.getLogger(__name__)
 

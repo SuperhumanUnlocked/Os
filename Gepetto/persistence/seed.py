@@ -61,7 +61,8 @@ from contextlib import closing
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read, connect_write
-from Gepetto.persistence.bootstrap import BootstrapState, check as _bootstrap_check
+from Gepetto.persistence.bootstrap import BootstrapState
+from Gepetto.persistence.bootstrap import check as _bootstrap_check
 from Gepetto.persistence.runner import (
     _split_sql,
     _validate_sql,

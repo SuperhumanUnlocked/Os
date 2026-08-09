@@ -54,27 +54,29 @@ import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
-from typing import Any
 
 import httpx
 import uvicorn
 import yaml
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
-from .flow.execution_router import (
-    check_s5_available,
-    decide_route,
-    forward_to_s5,
-    forward_to_s2,
-    forward_to_s2_ollama,
-    normalize_s2_response,
-)
+from Gepetto.config.loader import load_config
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
 from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.M2 import caller_gate
+from Gepetto.M2.correlation_contract import (
+    CORRELATION_INVALID,
+    CORRELATION_MISMATCH,
+    CORRELATION_REQUIRED,
+    CorrelationFormat,
+)
+from Gepetto.M2.correlation_contract import (
+    validate as validate_correlation,
+)
 from Gepetto.M2.dtos.ui import (
     ExecuteChatResultDTO,
     ExecuteErrorDTO,
@@ -86,15 +88,15 @@ from Gepetto.M2.dtos.ui import (
 )
 from Gepetto.M2.dtos.ui.execute import transport_error_status
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
-from Gepetto.M2.correlation_contract import (
-    CORRELATION_INVALID,
-    CORRELATION_MISMATCH,
-    CORRELATION_REQUIRED,
-    CorrelationFormat,
-    validate as validate_correlation,
+
+from .flow.execution_router import (
+    check_s5_available,
+    decide_route,
+    forward_to_s2,
+    forward_to_s2_ollama,
+    forward_to_s5,
+    normalize_s2_response,
 )
-from Gepetto.M2 import caller_gate
-from Gepetto.config.loader import load_config
 
 logging.basicConfig(
     level=logging.INFO,

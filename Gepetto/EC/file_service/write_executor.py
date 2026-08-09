@@ -44,6 +44,8 @@ from Gepetto.EC.file_service.file_ops import (
 )
 from Gepetto.EC.file_service.path_resolver import (
     PathResolutionError,
+)
+from Gepetto.EC.file_service.path_resolver import (
     resolve as resolve_path,
 )
 

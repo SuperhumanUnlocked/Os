@@ -55,7 +55,8 @@ from enum import StrEnum
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
-from Gepetto.persistence.bootstrap import BootstrapState, check as bootstrap_check
+from Gepetto.persistence.bootstrap import BootstrapState
+from Gepetto.persistence.bootstrap import check as bootstrap_check
 from Gepetto.persistence.identity import IdentityState, verify_identity
 from Gepetto.persistence.resilience_policy import FailureSeverityRule, ResiliencePolicy
 from Gepetto.persistence.seed_validation import (

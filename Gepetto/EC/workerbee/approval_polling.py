@@ -61,11 +61,12 @@ import logging
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Callable
+from typing import Callable
 
 import httpx
 
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+
 from .result_envelope import (
     ToolErrorType,
     make_error_envelope,

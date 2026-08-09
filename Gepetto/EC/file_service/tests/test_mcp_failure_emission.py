@@ -33,8 +33,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import pytest
-
 from Gepetto.EC.contracts import tool_failure_contract as tfc
 from Gepetto.EC.contracts.tool_failure_contract import (
     D7_NONCOMPLIANT_CLASSES,

@@ -22,12 +22,12 @@
 # DependsOn: []
 # ---
 
-from pathlib import Path
 from datetime import datetime, timezone
-from typing import Optional, List
+from pathlib import Path
+from typing import List, Optional
 
-from .session_store import SessionStore, SessionData
 from ._sqlite_conn import connect as _sqlite_connect
+from .session_store import SessionData, SessionStore
 
 
 class SQLiteSessionStore(SessionStore):

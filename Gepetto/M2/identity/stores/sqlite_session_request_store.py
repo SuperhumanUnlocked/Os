@@ -24,12 +24,12 @@
 
 import json
 import uuid
-from pathlib import Path
 from datetime import datetime, timezone
-from typing import Optional, List
+from pathlib import Path
+from typing import List, Optional
 
-from .session_request_store import SessionRequest
 from ._sqlite_conn import connect as _sqlite_connect
+from .session_request_store import SessionRequest
 
 
 class SQLiteSessionRequestStore:

@@ -38,7 +38,6 @@ from Gepetto.M2.flow.surface_projection import (
 )
 from Gepetto.M2.flow.wire_result import Issue, WireResult
 
-
 _ALL_DIAGNOSTICS = {
     "resolved_path": "/abs/x",
     "client_workspace_root": "/abs",

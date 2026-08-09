@@ -29,23 +29,22 @@ Cleanup policy: every terminal-state record (rejected/expired/executed/failed)
 has its payload file deleted.
 """
 
-from pathlib import Path
-from datetime import datetime, timezone, timedelta
 import hashlib
 import json
 import os
 import uuid
 import warnings
-from typing import Optional, Dict, List, Tuple
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
+from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
 from Gepetto.M2.flow.stores.pending_store import (
     ApprovalResult,
     PendingWriteRequest,
 )
 from Gepetto.M2.flow.stores.sqlite_pending_store import SQLitePendingStore
 from Gepetto.M2.flow.validation_outcome import ValidationOutcome
-from Gepetto.M2.flow.operation_result import FailureClass, OperationResult
-
 
 # Drift-gate reject reasons. Three reasons cover "the per-client workspace root
 # is not in a state where this pending write may execute"; they live in
@@ -760,7 +759,9 @@ class ConfirmationHub:
             try:
                 payload_file.unlink()
             except Exception as e:
-                warnings.warn(f"Failed to cleanup payload {payload_file}: {e}")
+                warnings.warn(
+                    f"Failed to cleanup payload {payload_file}: {e}", stacklevel=3
+                )
 
     def _is_stale_approved(self, record) -> bool:
         """True if `record` is stranded at 'approved' past the injected grace.

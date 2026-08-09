@@ -30,12 +30,12 @@ Limitations:
 - Memory grows unbounded without cleanup
 """
 
-from typing import Optional, List
-from datetime import datetime
-import threading
 import json
 import os
+import threading
+from datetime import datetime
 from pathlib import Path
+from typing import List, Optional
 
 # Support both package import and direct execution
 try:
@@ -167,7 +167,7 @@ class InMemorySessionStore(SessionStore):
         
         except Exception as e:
             # Other errors (permissions, etc.) - fail loud
-            raise RuntimeError(f"Failed to load sessions from {self.store_file}: {e}")
+            raise RuntimeError(f"Failed to load sessions from {self.store_file}: {e}") from e
     
     def _save_to_file_locked(self) -> None:
         """

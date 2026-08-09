@@ -28,13 +28,12 @@ Phase: "2.9.6.4"
 ---
 """
 
-from fastapi import APIRouter, HTTPException
-from pydantic import ValidationError
 import logging
+
+from fastapi import APIRouter, HTTPException
 
 from ..core.models import ResolveRequest, ResolveResponse
 from ..core.resolver import resolve
-from ..core.spec_loader import SpecNotFoundError
 
 logger = logging.getLogger("spark-agent.api.resolve")
 
@@ -77,4 +76,4 @@ async def resolve_profile(request: ResolveRequest) -> ResolveResponse:
         raise
     except Exception as e:
         logger.exception(f"Unexpected error in resolve: {e}")
-        raise HTTPException(status_code=500, detail="Internal agent error")
+        raise HTTPException(status_code=500, detail="Internal agent error") from e

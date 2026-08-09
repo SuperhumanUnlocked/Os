@@ -500,7 +500,6 @@ class RegistryStore:
 
             current_status = row["runtime_status"] or "OFF"
             runtime = row["runtime"]
-            device = row["device"]
             endpoint = row["endpoint"]
 
             # Idempotency: same status → no write, timestamp preserved.

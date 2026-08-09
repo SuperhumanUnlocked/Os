@@ -30,11 +30,12 @@ Coverage:
   #8  Read Auto-Approve: Session Gate Bypass
 """
 
-import tempfile
 import shutil
-import yaml
-import pytest
+import tempfile
 from pathlib import Path
+
+import pytest
+import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import (
@@ -42,9 +43,8 @@ from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 from Gepetto.MK.governance.tooling import GovernanceTooling
-
 
 # ============================================================================
 # Fixtures
@@ -227,8 +227,9 @@ class TestDualPathWriteEndpoints:
             ],
         )
 
-        from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from fastapi.testclient import TestClient
+
+        from Gepetto.EC.file_service.adapters.http_adapter import create_app
 
         # resolver reads IP bindings from governance.db, not service.yaml.
         seed_ip_bindings(

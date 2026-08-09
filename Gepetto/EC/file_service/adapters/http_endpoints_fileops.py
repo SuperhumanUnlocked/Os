@@ -25,22 +25,24 @@
 Writes route through the confirmation path (auto-approve or pending).
 """
 
-from fastapi import APIRouter, Request, Depends
-from fastapi.responses import JSONResponse
 from typing import Literal, Optional
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .http_common import (
-    extract_client_id,
-    validate_client_id_for_ip,
-    routed_read_to_http,
-    routed_read_multi_entry_to_http,
-    routed_write_to_http,
-)
-from .http_deps import get_operation_router
-from .. import bounds as BOUNDS
 from Gepetto.EC.contracts.domains import fileops as _FILEOPS
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
+
+from .. import bounds as BOUNDS
+from .http_common import (
+    extract_client_id,
+    routed_read_multi_entry_to_http,
+    routed_read_to_http,
+    routed_write_to_http,
+    validate_client_id_for_ip,
+)
+from .http_deps import get_operation_router
 
 # Canonical declarations consumed by the request models (BL-122 AP-5, C=P=R).
 # `_DEF(tool, param)` returns the catalog's declared default object itself, so
@@ -49,24 +51,24 @@ from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
 # the same contract declarations (AP-2).
 FIND_TYPE_VALUES = _FILEOPS.FIND_TYPE.values
 _QUERY_MIN_LEN = _FILEOPS.constraint("QUERY_LEN").minimum
-from ..file_ops import EditOperation
-from Gepetto.M2.flow.routed_results import batch_preflight_body
 from Gepetto.M2.flow.operation_params import (
-    ListParams,
-    ReadFileParams,
-    ReadPreviewParams,
-    ReadTailParams,
-    ReadRangeParams,
-    SearchContentParams,
-    StatParams,
-    FindParams,
-    TreeParams,
-    WriteContentParams,
     DeleteParams,
     EditDryRunParams,
     EditParams,
+    FindParams,
+    ListParams,
+    ReadFileParams,
+    ReadPreviewParams,
+    ReadRangeParams,
+    ReadTailParams,
+    SearchContentParams,
+    StatParams,
+    TreeParams,
+    WriteContentParams,
 )
+from Gepetto.M2.flow.routed_results import batch_preflight_body
 
+from ..file_ops import EditOperation
 
 # ============================================
 # Router Setup

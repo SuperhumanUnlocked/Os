@@ -35,7 +35,6 @@ from Gepetto.EC.workerbee.tool_result_projection import (
     success_envelope_from_200,
 )
 
-
 # ============================================================================
 # LLM-Facing Payload Projection
 # ============================================================================

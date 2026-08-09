@@ -48,7 +48,7 @@ from typing import Any, Callable, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import RegistryStore, _DEFAULT_DB_PATH
+from Gepetto.EC.registry.store import _DEFAULT_DB_PATH, RegistryStore
 
 logger = logging.getLogger(__name__)
 

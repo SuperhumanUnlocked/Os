@@ -26,7 +26,6 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-
 GitRunner = Callable[[Sequence[str]], str]
 
 

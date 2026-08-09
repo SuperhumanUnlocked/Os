@@ -28,11 +28,8 @@ from __future__ import annotations
 import json
 from typing import List
 
-import pytest
-
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router import bootstrap as bootstrap_module
-
 
 # ---------------------------------------------------------------------------
 # Fakes & helpers

@@ -34,12 +34,12 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.persistence.cli import main
 from Gepetto.persistence.db_registry import (
-    DbSpec,
     _DEFAULT_DB_REGISTRY,
+    DbSpec,
     expected_version,
 )
-from Gepetto.persistence.cli import main
 from Gepetto.persistence.runner import MigrationRunner
 from Gepetto.persistence.seed import SeedError, apply_seeds
 

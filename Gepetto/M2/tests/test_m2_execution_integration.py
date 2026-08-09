@@ -28,7 +28,7 @@
 """M2 /execute -> S5/S2 routing integration (Heavy worker, ollama, unavailable)."""
 
 import json
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient

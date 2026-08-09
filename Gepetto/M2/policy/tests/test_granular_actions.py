@@ -22,13 +22,14 @@
 
 """6 granular-action cases (see per-test 'Case N'). Regression: existence/type checks run BEFORE the session gate, so non-existent paths never create a session request."""
 
-import pytest
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
+import pytest
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
 @pytest.fixture
@@ -173,7 +174,7 @@ def test_read_preview_no_session_creates_request(access_service):
     after_count = access_service.session_request_store.count()
 
     assert decision.status == "session_required", "Should require session for external client"
-    assert decision.meta.get("request_created") == True, "Should create session request"
+    assert decision.meta.get("request_created") is True, "Should create session request"
     assert after_count == before_count + 1, "Should increment pending request count"
 
 
@@ -193,7 +194,7 @@ def test_read_preview_with_session_allowed(access_service):
 
     # simulates admin CLI session creation
     current_revision = access_service.session_store.get_current_root_revision()
-    session_id = access_service.session_manager.create_session("external_1", current_revision)
+    access_service.session_manager.create_session("external_1", current_revision)
 
     # active-by-existence; no status field
     session = access_service.session_store.get("external_1")

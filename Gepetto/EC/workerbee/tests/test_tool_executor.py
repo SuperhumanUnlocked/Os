@@ -29,7 +29,6 @@ from unittest.mock import MagicMock
 
 from Gepetto.EC.workerbee.tool_executor import execute_tool_call
 
-
 # ---------------------------------------------------------------------------
 # Transport seam fakes + response builders (mirrors of the worker-loop test
 # helpers; duplicated here so this module needs no cross-file import).

@@ -28,17 +28,18 @@ DependsOn:
 
 import asyncio
 import logging
-import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
-from datetime import datetime, timedelta, UTC
-import httpx
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from Gepetto.EC.router.core.health import HealthProber, HealthProbe
-from Gepetto.EC.router.api.routes import get_health
-from Gepetto.EC.router.config.schema import BackendConfig
+import httpx
+import pytest
+
 from Gepetto.EC.registry.ollama_desired_state_store import OllamaDesiredStateStore
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
+from Gepetto.EC.router.api.routes import get_health
+from Gepetto.EC.router.config.schema import BackendConfig
+from Gepetto.EC.router.core.health import HealthProbe, HealthProber
 
 _SERVICE = "Gepetto.EC.router.service"
 

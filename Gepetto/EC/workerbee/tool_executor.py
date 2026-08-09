@@ -66,6 +66,7 @@ from typing import Any, Callable
 import httpx
 
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+
 from .approval_polling import (
     ACCESS_CLIENT_ID,
     TOOL_REQUEST_TIMEOUT,

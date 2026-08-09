@@ -38,27 +38,26 @@ Tests:
 """
 
 import json
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import Mock
 
 import pytest
 
+from Gepetto.EC.file_service.file_ops import FileOperations
+from Gepetto.EC.file_service.test_support import apply_access_migrations
+from Gepetto.EC.file_service.write_executor import (
+    TARGET_GONE_REASON_PREFIX,
+    WriteExecutor,
+)
 from Gepetto.M2.flow.confirmation_hub import (
-    ConfirmationHub,
     CLIENT_ROOT_CHANGED_REASON,
     CLIENT_ROOT_UNVERIFIABLE_REASON,
-    OPERATOR_REJECT_REASON,
     EXECUTOR_EXCEPTION_AFTER_APPROVAL,
+    OPERATOR_REJECT_REASON,
     STALE_APPROVED_PROJECTION_REASON,
+    ConfirmationHub,
 )
 from Gepetto.M2.flow.stores.pending_store import ApprovalResult
-from Gepetto.EC.file_service.file_ops import FileOperations
-from Gepetto.EC.file_service.write_executor import (
-    WriteExecutor,
-    TARGET_GONE_REASON_PREFIX,
-)
-from Gepetto.EC.file_service.test_support import apply_access_migrations
-
 
 # Lexical stand-in roots for the drift-gate. The gate is a
 # normcase+normpath string compare with NO filesystem access, so these need

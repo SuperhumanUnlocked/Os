@@ -30,7 +30,6 @@ from datetime import datetime
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
 
-
 OperationName = Literal[
     "create",
     "approve",

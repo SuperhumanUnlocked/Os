@@ -142,7 +142,7 @@ def resolve(claimed_slot: str, request) -> None:
             "%s: MK governance store unreachable during gating (slot=%s)",
             CALLER_GATE_STORE_UNAVAILABLE, claimed_slot, exc_info=True,
         )
-        raise GateError(CALLER_GATE_STORE_UNAVAILABLE, "governance store unavailable")
+        raise GateError(CALLER_GATE_STORE_UNAVAILABLE, "governance store unavailable") from None
 
     if client is None or getattr(client, "status", None) != "active":
         raise GateError(SLOT_UNKNOWN, f"slot '{claimed_slot}' unknown or inactive")

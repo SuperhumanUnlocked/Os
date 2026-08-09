@@ -54,20 +54,19 @@ import time
 import uuid
 from typing import Any
 
-from .execution_profiles import ExecutionProfile
-from .preflight import check_bootstrap_budget, run_preflight
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
+
+from .execution_profiles import ExecutionProfile
 from .llm_client import call_llm
+from .loop_control import LoopControlState
+from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
-    GovernanceBundle,
     Termination,
     ToolErrorType,
     WorkerResult,
     WorkerTaskRequest,
     make_worker_result,
 )
-from .turn_degeneration import TurnDegenerationTracker
-from .loop_control import LoopControlState
 from .tool_executor import execute_tool_call
 from .tool_result_projection import (
     llm_tool_content,
@@ -77,6 +76,7 @@ from .tool_schema import (
     WRITE_TOOL_NAMES,
     format_openai_tools,
 )
+from .turn_degeneration import TurnDegenerationTracker
 
 logger = logging.getLogger(__name__)
 

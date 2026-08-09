@@ -29,22 +29,23 @@ bounds.py is the single source for the five adapter-level per-call bounds;
 these tests lock the constants and assert per-bound MCP/HTTP parity.
 """
 
-import tempfile
 import shutil
-import yaml
+import tempfile
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
-from .. import bounds as BOUNDS
-from ..adapters.http_adapter import create_app
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
+
+from .. import bounds as BOUNDS
+from ..adapters.http_adapter import create_app
 
 
 @pytest.fixture

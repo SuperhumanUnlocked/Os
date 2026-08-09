@@ -37,11 +37,11 @@ Environment: Optional ROUTER_* env vars override router.yaml config
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pathlib import Path
 
 # Logging configured at import time
 logging.basicConfig(
@@ -51,19 +51,19 @@ logging.basicConfig(
 )
 
 from .api import (
-    router,
+    clients_router,
     heavy_router,
     ollama_router,
     profiles_router,
-    clients_router,
-    set_runtime_manager,
+    router,
+    set_clients_mk_store,
+    set_clients_registry_store,
     set_ollama_config,
     set_ollama_desired_state_store,
     set_profiles_registry_store,
-    set_clients_registry_store,
-    set_clients_mk_store,
+    set_runtime_manager,
 )
-from .config import load_config, RuntimesConfig
+from .config import RuntimesConfig, load_config
 from .config.runtimes_loader import load_from_registry
 from .core.health import HealthProber
 from .core.runtime_manager import RuntimeManager

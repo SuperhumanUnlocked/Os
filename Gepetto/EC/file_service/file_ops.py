@@ -44,14 +44,14 @@ delete must exist) stay here, per operation. Used by both MCP and HTTP
 adapters for consistent behavior.
 """
 
-from dataclasses import dataclass, asdict
-from datetime import datetime, timezone
-from fnmatch import fnmatchcase
-from pathlib import Path
-from typing import Optional, List
 import difflib
 import hashlib
 import os
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from fnmatch import fnmatchcase
+from pathlib import Path
+from typing import List, Optional
 
 from Gepetto.EC.contracts.domains import fileops as _fileops
 from Gepetto.EC.contracts.tool_catalog import param_default as _DEF
@@ -587,12 +587,12 @@ class FileOperations:
                             "line_number": line_idx + 1,  # 1-based
                             "line_content": line.rstrip("\n\r"),
                             "context_before": [
-                                l.rstrip("\n\r")
-                                for l in lines[ctx_start:line_idx]
+                                context_line.rstrip("\n\r")
+                                for context_line in lines[ctx_start:line_idx]
                             ],
                             "context_after": [
-                                l.rstrip("\n\r")
-                                for l in lines[line_idx + 1:ctx_end]
+                                context_line.rstrip("\n\r")
+                                for context_line in lines[line_idx + 1:ctx_end]
                             ],
                         })
                         # Stop the instant we hold one past the cap (N+1).

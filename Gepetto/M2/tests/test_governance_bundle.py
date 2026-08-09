@@ -23,7 +23,6 @@
 #   - "pip:pytest"
 # ---
 
-import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle

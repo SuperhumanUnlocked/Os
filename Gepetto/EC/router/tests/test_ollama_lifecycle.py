@@ -35,20 +35,20 @@ persist failure); stop persists 'stopped' AFTER a successful Agent2 stop (200 +
 warning on persist failure). status/models remain pure Agent2 proxies.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
+import pytest
+from fastapi import HTTPException
 
 import Gepetto.EC.router.api.ollama as ollama_module
 from Gepetto.EC.router.api.ollama import (
+    _get_agent_url,
+    get_models,
+    ollama_status,
     start_ollama,
     stop_ollama,
-    ollama_status,
-    get_models,
-    _get_agent_url,
 )
-from fastapi import HTTPException
-
 
 # Helpers
 

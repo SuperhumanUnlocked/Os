@@ -123,6 +123,6 @@ class TestThinRouterBoundaryComprehensive:
                 pass
 
         assert violations == [], (
-            f"AD-3.8 VIOLATION — M2 imports EC.workerbee:\n"
+            "AD-3.8 VIOLATION — M2 imports EC.workerbee:\n"
             + "\n".join(violations)
         )

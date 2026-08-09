@@ -48,10 +48,10 @@ for a boundary failure. The leaf is governance-free and isolated-testable.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
-import logging
 
 logger = logging.getLogger(__name__)
 

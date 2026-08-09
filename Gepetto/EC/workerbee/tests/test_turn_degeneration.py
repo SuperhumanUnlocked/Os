@@ -25,7 +25,6 @@
 
 from Gepetto.EC.workerbee.turn_degeneration import TurnDegenerationTracker
 
-
 # Identical successful signature
 
 

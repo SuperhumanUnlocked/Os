@@ -36,7 +36,7 @@ from dataclasses import fields
 
 import pytest
 
-from Gepetto.EC.contracts import capability_manifest, facet_model
+from Gepetto.EC.contracts import facet_model
 from Gepetto.EC.contracts.capability_manifest import (
     MANIFEST,
     TOOLSET_FILE_ACCESS,

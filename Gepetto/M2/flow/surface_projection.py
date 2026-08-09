@@ -31,7 +31,6 @@ from typing import Any
 from Gepetto.EC.contracts.governance_diagnostics import AUDIT_DIAGNOSTIC_KEYS
 from Gepetto.M2.flow.wire_result import WireResult
 
-
 # Audit/functional diagnostics split = AUDIT_DIAGNOSTIC_KEYS (6 S1 governance
 # wrapper fields + race marker), from the EC/contracts SSoT. Audit keys are
 # operator/debug-only and dropped from the default body; every other key (e.g.

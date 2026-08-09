@@ -43,7 +43,6 @@ from typing import Any
 from Gepetto.EC.contracts.capability_manifest import write_tool_names
 from Gepetto.EC.contracts.tool_catalog import worker_canonical
 
-
 CANONICAL_TOOLS: dict[str, dict[str, Any]] = worker_canonical()
 
 ALL_TOOL_NAMES: list[str] = sorted(CANONICAL_TOOLS.keys())

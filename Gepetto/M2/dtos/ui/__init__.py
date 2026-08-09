@@ -24,10 +24,6 @@
 #   - "pip:pydantic"
 # ---
 
-from Gepetto.M2.dtos.ui.profiles import (
-    UnifiedProfileDTO,
-    WorkerModelDTO,
-)
 from Gepetto.M2.dtos.ui.execute import (
     ExecuteChatResultDTO,
     ExecuteErrorDTO,
@@ -35,6 +31,10 @@ from Gepetto.M2.dtos.ui.execute import (
     ExecuteResultStatusDTO,
     ExecuteWorkerResultDTO,
     WorkerDiagnosticsDTO,
+)
+from Gepetto.M2.dtos.ui.profiles import (
+    UnifiedProfileDTO,
+    WorkerModelDTO,
 )
 
 __all__ = [

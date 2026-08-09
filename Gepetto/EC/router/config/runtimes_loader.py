@@ -27,25 +27,25 @@ DependsOn:
 """
 
 import json
-import os
 import logging
+import os
 from pathlib import Path
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
 from .loader import _replace_url_host
 from .runtimes_schema import (
+    CapabilitiesConfig,
+    HealthConfig,
+    HeavyConfig,
+    OllamaConfig,
+    OllamaModelConfig,
+    ProfileConfig,
     RuntimesConfig,
     RuntimesContainerConfig,
     SparkConfig,
-    OllamaConfig,
-    OllamaModelConfig,
-    HeavyConfig,
-    HealthConfig,
-    ProfileConfig,
     WarmupConfig,
-    CapabilitiesConfig,
 )
 
 if TYPE_CHECKING:
@@ -92,7 +92,7 @@ def load_from_registry(
             from Gepetto.config.loader import load_config as load_gepetto_config
             runtime_config = load_gepetto_config()
         except Exception as e:
-            raise ConfigurationError(f"Cannot load runtime.json: {e}")
+            raise ConfigurationError(f"Cannot load runtime.json: {e}") from e
 
     spark_section = runtime_config.get("spark", {})
     ollama_section = runtime_config.get("ollama", {})

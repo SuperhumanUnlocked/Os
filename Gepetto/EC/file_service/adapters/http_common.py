@@ -26,19 +26,22 @@ Routed*Result → HTTP status+body renderers. Extracted to avoid circular
 imports between adapter and endpoint modules.
 """
 
-from fastapi import Request
 from typing import TYPE_CHECKING, Optional
 
+from fastapi import Request
+
 from Gepetto.EC.file_service.identity_resolver import resolve_identity
-from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 from Gepetto.M2.flow.surface_projection import (
     filter_diagnostics,
     project_poll_body,
     project_status_body,
 )
 from Gepetto.M2.flow.wire_renderers import poll_to_wire, read_to_wire
+from Gepetto.MK.governance.identity import Outcome, ResolvedFrom
 
 if TYPE_CHECKING:
+    from fastapi.responses import JSONResponse
+
     from Gepetto.M2.flow.operation_result import OperationResult
     from Gepetto.M2.flow.routed_results import (
         RoutedPollResult,
@@ -301,7 +304,7 @@ def normalize_path(path: str) -> str:
     try:
         normalized = PurePosixPath(path)
     except Exception as e:
-        raise ValueError(f"Invalid path: {path} ({e})")
+        raise ValueError(f"Invalid path: {path} ({e})") from e
 
     if '..' in normalized.parts:
         raise ValueError(f"Path traversal not allowed: {path}")

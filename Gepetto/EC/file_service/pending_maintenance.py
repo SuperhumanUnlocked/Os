@@ -34,9 +34,8 @@ run_pending_store_maintenance startup entry point.
 from __future__ import annotations
 
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
 
 # Stale-approved reconciliation grace window. Records approved within this
 # window are left alone (may be in legitimate execution by another instance);

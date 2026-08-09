@@ -34,7 +34,6 @@ from Gepetto.EC.file_service.adapters.http_common import (
     extract_and_validate_worker_self,
     routed_poll_to_http,
 )
-
 from Gepetto.EC.file_service.dtos.ui.sessions import (
     ActiveSessionDTO,
     SessionRequestActionRequest,
@@ -45,7 +44,6 @@ from Gepetto.EC.file_service.dtos.ui.sessions import (
     SessionRevokeResponse,
     SessionsListResponse,
 )
-
 
 router = APIRouter(prefix="/ops/sessions")
 
@@ -140,7 +138,7 @@ async def approve_session_request(req: dict, request: Request):
         )
     
     current_revision = svc.session_store.get_current_root_revision()
-    session_id = svc.session_manager.create_session(target_client_id, current_revision)
+    svc.session_manager.create_session(target_client_id, current_revision)
     session = svc.session_manager.store.get(target_client_id)
     
     session_dto = ActiveSessionDTO(**session.to_dict()) if session else None

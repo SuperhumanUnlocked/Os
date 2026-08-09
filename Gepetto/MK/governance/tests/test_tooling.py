@@ -48,11 +48,10 @@ from Gepetto.MK.governance.identity import (
 from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.tooling import (
+    _AUTHZ_FLAGS,
     GovernanceTooling,
     TopologyError,
-    _AUTHZ_FLAGS,
 )
-
 
 # ==========================================================================
 # Fixtures

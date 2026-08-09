@@ -25,7 +25,6 @@
 
 from Gepetto.EC.workerbee.http_adapter import RunRequest
 
-
 _MINIMAL_BUNDLE = {
     "profile": {
         "model_display_name": "Test",

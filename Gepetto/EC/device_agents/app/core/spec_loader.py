@@ -25,11 +25,12 @@ Phase: "2.9.6.4"
 ---
 """
 
-from pathlib import Path
-from typing import Dict, Any, Optional
-import os
-import yaml
 import logging
+import os
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
 
 logger = logging.getLogger("spark-agent.spec_loader")
 
@@ -130,7 +131,7 @@ def _load_and_validate(spec_path: Path, profile_id: str) -> Dict[str, Any]:
         return _validate_spec(spec, profile_id)
     except yaml.YAMLError as e:
         logger.error(f"YAML parse error in {spec_path}: {e}")
-        raise SpecParseError(f"Invalid YAML in spec: {profile_id}")
+        raise SpecParseError(f"Invalid YAML in spec: {profile_id}") from e
 
 
 def _validate_spec(spec: Dict[str, Any], profile_id: str) -> Dict[str, Any]:

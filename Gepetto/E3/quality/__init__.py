@@ -22,6 +22,16 @@
 
 from importlib import import_module
 
+from .catalog import (
+    CROSS_DOMAIN_FAMILY_IDS,
+    DEV_INFRA_FAMILY_IDS,
+    M2_FAMILY_IDS,
+    S1_FAMILY_IDS,
+    EvidenceCatalog,
+    OwnerBoundary,
+    ProviderContext,
+    representative_catalog,
+)
 from .contracts import (
     SCHEMA_VERSION,
     Attestation,
@@ -49,16 +59,6 @@ from .contracts import (
     serialize,
 )
 from .identity import ContractError, digest_content
-from .catalog import (
-    CROSS_DOMAIN_FAMILY_IDS,
-    DEV_INFRA_FAMILY_IDS,
-    EvidenceCatalog,
-    M2_FAMILY_IDS,
-    OwnerBoundary,
-    ProviderContext,
-    S1_FAMILY_IDS,
-    representative_catalog,
-)
 from .planner import plan_development
 from .source import collect_development_changeset, parse_raw_diff
 

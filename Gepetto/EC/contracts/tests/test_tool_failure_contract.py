@@ -31,6 +31,7 @@ from __future__ import annotations
 import pytest
 
 from Gepetto.EC.contracts.tool_failure_contract import (
+    _REMEDIATION,
     D7_NONCOMPLIANT_CLASSES,
     D7_REMEDIATION_CONSTRAINT,
     FAILURE_PROJECTIONS,
@@ -39,7 +40,6 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     FailureClass,
     Outcome,
     TerminalScope,
-    _REMEDIATION,
     canonical_outcome,
     canonical_remediation,
     canonical_terminal_scope,
@@ -50,7 +50,6 @@ from Gepetto.EC.contracts.tool_failure_contract import (
     reason_key,
     remediation_for,
 )
-
 
 # --- Reason normalization ---
 

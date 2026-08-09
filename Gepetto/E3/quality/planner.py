@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .catalog import EvidenceCatalog, FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
+from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog
 from .contracts import (
     ChangeKind,
     ChangeSet,
@@ -38,7 +38,6 @@ from .contracts import (
     ReasonCode,
 )
 from .identity import ContractError, digest_payload
-
 
 _GLOBAL_TEST_INFRA = frozenset({
     ".coveragerc", "pyproject.toml", "pytest.ini",

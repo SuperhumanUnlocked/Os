@@ -30,7 +30,6 @@ from Gepetto.E3.quality import (
     ChangeKind,
     ChangeSet,
     ContractError,
-    EdgeQuality,
     EvidenceCatalog,
     EvidenceFamily,
     EvidenceMember,

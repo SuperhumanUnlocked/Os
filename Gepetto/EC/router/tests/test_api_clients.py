@@ -37,7 +37,6 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.router.api import clients as clients_module
 from Gepetto.MK.governance.models import Client
 
-
 # Fakes
 
 class _FakeRegistryStore:

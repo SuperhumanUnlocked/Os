@@ -37,7 +37,6 @@ from typing import Any, Literal, Mapping
 
 from Gepetto.M2.flow.operation_result import FailureClass
 
-
 ValidationStatus = Literal[
     "ok",
     "payload_modified",

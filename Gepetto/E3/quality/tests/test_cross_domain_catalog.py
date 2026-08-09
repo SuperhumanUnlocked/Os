@@ -22,9 +22,9 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from pathlib import Path
-import re
 
 import pytest
 
@@ -48,7 +48,6 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-
 
 EXPECTED_IDS = (
     "cross.tool_catalog",

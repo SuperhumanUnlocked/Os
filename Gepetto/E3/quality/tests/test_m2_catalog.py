@@ -28,14 +28,13 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.quality import (
+    M2_FAMILY_IDS,
     ChangeKind,
     ChangeSet,
     ContractError,
-    EdgeQuality,
     EvidenceCatalog,
     ExecutionContext,
     GateLevel,
-    M2_FAMILY_IDS,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -45,7 +44,6 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-
 
 EXPECTED_M2_IDS = (
     "m2.action_vocabulary",

@@ -32,9 +32,14 @@ import tempfile
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
-from typing import Any, Mapping, Sequence, Self
+from typing import Any, Mapping, Self, Sequence
 
-from .catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER, EvidenceCatalog, representative_catalog
+from .catalog import (
+    FULL_PYTEST_PROVIDER,
+    PYTEST_PROVIDER,
+    EvidenceCatalog,
+    representative_catalog,
+)
 from .contracts import (
     SCHEMA_VERSION,
     Attestation,

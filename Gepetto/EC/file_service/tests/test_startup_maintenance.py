@@ -47,16 +47,16 @@ import json
 import os
 import sqlite3
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml as _yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.pending_maintenance import (
+    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
     reconcile_stale_approved,
     sweep_orphan_payloads,
-    DEFAULT_STALE_APPROVED_GRACE_SECONDS,
 )
 
 

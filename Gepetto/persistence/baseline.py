@@ -155,6 +155,6 @@ def project_curated(
             ).fetchall()
             tables_out[table] = {
                 "columns": cols,
-                "rows": [dict(zip(cols, row)) for row in rows],
+                "rows": [dict(zip(cols, row, strict=True)) for row in rows],
             }
     return tables_out

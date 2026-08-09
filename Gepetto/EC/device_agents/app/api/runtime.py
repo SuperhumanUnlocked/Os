@@ -38,22 +38,21 @@ lifecycle and discovery only.
 """
 
 import asyncio
-import json
+import logging
 import os
 import subprocess
 from pathlib import Path
 
 import httpx
 from fastapi import APIRouter, HTTPException
-import logging
 
 from ..core.models import (
+    ContainerStatusResponse,
     ExecScriptRequest,
     ExecScriptResponse,
-    ContainerStatusResponse,
     OllamaActionResponse,
-    OllamaStatusResponse,
     OllamaModelsResponse,
+    OllamaStatusResponse,
 )
 from ..platform.linux import container_inspector, service_manager
 
@@ -83,7 +82,7 @@ def _validate_script_name(script: str) -> Path:
     try:
         resolved.relative_to(base)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Script path escapes base directory")
+        raise HTTPException(status_code=400, detail="Script path escapes base directory") from None
 
     return resolved
 
@@ -178,4 +177,4 @@ async def ollama_models() -> OllamaModelsResponse:
         raise HTTPException(
             status_code=503,
             detail=OllamaModelsResponse(models=[], reachable=False).model_dump(),
-        )
+        ) from e

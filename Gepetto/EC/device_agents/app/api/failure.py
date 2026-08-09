@@ -50,13 +50,13 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ..core.capability_store import CapabilityStore, RuntimeIdentity
-from ..core.classifier import classify_failure, ClassificationResult
-from ..platform.linux.container_inspector import DockerInspector, DockerInspectResult
-from ..core.spec_loader import load_spec, SpecNotFoundError, SpecParseError
+from ..core.classifier import classify_failure
+from ..core.spec_loader import SpecNotFoundError, SpecParseError, load_spec
+from ..platform.linux.container_inspector import DockerInspector
 
 logger = logging.getLogger("spark-agent.api.failure")
 
@@ -200,10 +200,10 @@ async def report_failure(request: ReportFailureRequest) -> ReportFailureResponse
     try:
         spec = load_spec(request.profile_id)
     except SpecNotFoundError:
-        raise HTTPException(status_code=404, detail=f"Unknown profile: {request.profile_id}")
+        raise HTTPException(status_code=404, detail=f"Unknown profile: {request.profile_id}") from None
     except SpecParseError as e:
         logger.error("Spec parse error for %s: %s", request.profile_id, e)
-        raise HTTPException(status_code=500, detail="Spec parse error")
+        raise HTTPException(status_code=500, detail="Spec parse error") from e
 
     profile_section = spec.get("profile", {})
     model = profile_section.get("model", "unknown")

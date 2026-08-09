@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.quality import (
+    S1_FAMILY_IDS,
     ChangeKind,
     ChangeSet,
     ContractError,
@@ -37,10 +38,8 @@ from Gepetto.E3.quality import (
     EvidenceFamily,
     ExecutionContext,
     GateLevel,
-    OwnerBoundary,
     PrivilegeLevel,
     ReasonCode,
-    S1_FAMILY_IDS,
     SnapshotArea,
     SnapshotEntry,
     digest_content,
@@ -48,7 +47,6 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
-
 
 EXPECTED_OWNERS = {
     "s1.workspace_path_containment": "S1",

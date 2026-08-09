@@ -39,7 +39,6 @@ from Gepetto.EC.router.dtos.ui import (
     RuntimeStatusUiDTO,
 )
 
-
 # Helpers
 
 def _examples(dto_cls) -> list[dict]:

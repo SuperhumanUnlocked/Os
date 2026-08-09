@@ -39,7 +39,6 @@ from typing import Optional, Tuple
 
 import pytest
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 

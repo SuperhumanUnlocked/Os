@@ -29,11 +29,12 @@ create_app() factory (no inline FastAPI apps): IP allowlist, IP→client-ID
 binding, header-first identity, read/write governance, policy enforcement.
 """
 
-import pytest
-import tempfile
 import shutil
-import yaml
+import tempfile
 from pathlib import Path
+
+import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 # Import the factory from the real adapter
@@ -48,10 +49,9 @@ except ImportError:
 from Gepetto.EC.file_service.test_support import (
     TESTCLIENT_ADDR,
     apply_access_migrations,
-    seed_anchor_binding,
     seed_ip_bindings,
 )
-from Gepetto.MK.governance.testing import provision_test_governance_db, SlotActivation
+from Gepetto.MK.governance.testing import SlotActivation, provision_test_governance_db
 
 
 class TestHTTPAdapter:
@@ -522,7 +522,7 @@ class TestOpsEndpointsStubs:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -611,7 +611,7 @@ logging:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -682,7 +682,7 @@ class TestOpsReadEndpoints:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -827,7 +827,7 @@ logging:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test"
   version: "1.0.0"
@@ -1061,7 +1061,7 @@ def app_with_pending(tmp_path):
     apply_access_migrations(data_dir / "access.db")
     
     # service.yaml with Ops config
-    config_content = f"""
+    config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"

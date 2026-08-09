@@ -63,6 +63,8 @@ from Gepetto.EC.registry.models import RuntimeInstance
 from ..correlation_contract import (
     CorrelationContractError,
     CorrelationFormat,
+)
+from ..correlation_contract import (
     validate as validate_correlation,
 )
 from ..policy.governance_bundle import assemble_governance_bundle

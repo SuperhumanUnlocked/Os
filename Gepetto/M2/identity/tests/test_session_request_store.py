@@ -20,16 +20,18 @@
 #   - "pip:pytest"
 # ---
 
-import pytest
-from pathlib import Path
-import tempfile
 import os
-from datetime import datetime, timedelta, timezone
-
 import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from stores.sqlite_session_request_store import SQLiteSessionRequestStore
+
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 
 
@@ -178,7 +180,7 @@ def test_deny_removes_request(store):
     
     result = store.deny("test_client")
     
-    assert result == True
+    assert result is True
     assert store.count() == 0
 
 

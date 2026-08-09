@@ -35,7 +35,6 @@ from pathlib import Path
 import pytest
 
 from Gepetto.MK.governance import cli as gov_cli
-from Gepetto.MK.governance.store import MKStore
 from Gepetto.MK.governance.testing import provision_test_governance_db
 from Gepetto.MK.governance.topology_apply import (
     TEMPLATE_ONLY_MARKER,

@@ -46,7 +46,6 @@ import tempfile
 from pathlib import Path
 
 from Gepetto.persistence._db import connect_read
-
 from Gepetto.persistence.adopt import (
     AdoptError,
     AdoptFingerprintError,
@@ -58,24 +57,15 @@ from Gepetto.persistence.classification import (
     ManifestParseError,
     load_manifest,
 )
+from Gepetto.persistence.db_registry import (
+    _DEFAULT_DB_REGISTRY,
+    DbSpec,
+    _expected_version,
+)
 from Gepetto.persistence.identity import (
     IdentityError,
     IdentityStampRefused,
     stamp_identity,
-)
-from Gepetto.persistence.runner import MigrationError, MigrationRunner
-from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
-from Gepetto.persistence.resilience_policy import (
-    ResiliencePolicy,
-    load_resilience_policy,
-)
-from Gepetto.persistence.seed import SeedError, apply_seeds
-from Gepetto.persistence.seed_validation import (
-    ExportGateFault,
-    GateFault,
-    SemanticOperation,
-    SemanticValidationContext,
-    validate_export,
 )
 from Gepetto.persistence.recovery import (
     RecoveryCapability,
@@ -86,14 +76,22 @@ from Gepetto.persistence.recovery import (
     plan_recovery,
     recover_database,
 )
+from Gepetto.persistence.resilience_policy import (
+    ResiliencePolicy,
+    load_resilience_policy,
+)
+from Gepetto.persistence.runner import MigrationError, MigrationRunner
+from Gepetto.persistence.seed import SeedError, apply_seeds
+from Gepetto.persistence.seed_validation import (
+    ExportGateFault,
+    GateFault,
+    SemanticOperation,
+    SemanticValidationContext,
+    validate_export,
+)
 from Gepetto.persistence.snapshot import SnapshotError, snapshot_database
 from Gepetto.persistence.snapshot_producer import produce_validated_snapshot
-from Gepetto.persistence.db_registry import (
-    DbSpec,
-    _DEFAULT_DB_REGISTRY,
-    _expected_version,
-)
-
+from Gepetto.persistence.startup_integrity import IntegrityCategory, classify
 
 # ==========================================================================
 # Shared helpers
@@ -450,7 +448,9 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
     an unreadable counterpart / failed oracle yields no checks + a blocking
     ``semantic_validation_unavailable`` (fail-closed). Lazy owner imports only.
     """
-    noop = lambda: None
+    def noop():
+        return None
+
     role = spec.db_role
     if role == "governance":
         registry_path = db_registry["registry"].db_path
@@ -461,7 +461,9 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
             build_reconstruction_oracle,
         )
         workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
-        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        def cleanup():
+            shutil.rmtree(workdir, ignore_errors=True)
+
         try:
             oracle = build_reconstruction_oracle(workdir)
         except Exception as e:
@@ -484,7 +486,9 @@ def _prepare_semantic_gate(spec: DbSpec, data, db_registry: dict[str, DbSpec]):
             build_reconstruction_oracle,
         )
         workdir = Path(tempfile.mkdtemp(prefix="bl079-oracle-"))
-        cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+        def cleanup():
+            shutil.rmtree(workdir, ignore_errors=True)
+
         try:
             oracle = build_reconstruction_oracle(workdir)
         except Exception as e:
@@ -505,7 +509,9 @@ def _baseline_content_equal(new: dict, existing: dict | None) -> bool:
     last-content-change marker) -- so an identical re-export is a no-op write."""
     if existing is None:
         return False
-    drop = lambda d: {k: v for k, v in d.items() if k != "exported_at"}
+    def drop(data):
+        return {k: v for k, v in data.items() if k != "exported_at"}
+
     return drop(new) == drop(existing)
 
 
@@ -530,7 +536,9 @@ def _startup_semantic(spec: DbSpec, db_registry: dict[str, DbSpec]):
     subject = {"tables": project_curated(
         spec.db_path, manifest, classes=frozenset({"seedable-public"}))}
     workdir = Path(tempfile.mkdtemp(prefix="bl079-boot-"))
-    cleanup = lambda: shutil.rmtree(workdir, ignore_errors=True)
+    def cleanup():
+        shutil.rmtree(workdir, ignore_errors=True)
+
     try:
         oracle = build_reconstruction_oracle(workdir)
     except Exception:

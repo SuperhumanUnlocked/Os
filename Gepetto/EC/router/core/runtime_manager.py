@@ -34,21 +34,23 @@ import asyncio
 import logging
 import os
 from datetime import datetime, timezone
-from typing import Optional, TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 import httpx
 
+from ..config.runtimes_loader import _instance_to_profile
 from ..config.runtimes_schema import (
     HeavyState,
-    RuntimesConfig,
     ProfileConfig,
+    RuntimesConfig,
 )
-from ..config.runtimes_loader import _instance_to_profile
 from ._agent_helpers import (
     AgentResolveResult,
     agent_post,
-    resolve_via_agent as _resolve_via_agent,
     report_failure_to_agent,
+)
+from ._agent_helpers import (
+    resolve_via_agent as _resolve_via_agent,
 )
 from ._health import (
     health_poll,
@@ -56,8 +58,8 @@ from ._health import (
 )
 
 if TYPE_CHECKING:
-    from Gepetto.EC.registry.store import RegistryStore
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+    from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
 
