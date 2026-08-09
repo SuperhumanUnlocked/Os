@@ -136,11 +136,12 @@ function Clear-Lock {
     }
 }
 
-function New-Lock($lane, $branch, $masterSha, $phase) {
+function New-Lock($lane, $branch, $returnBranch, $masterSha, $phase) {
     return [pscustomobject]@{
         schema_version    = $SCHEMA_VERSION
         lane              = $lane
         branch            = $branch
+        return_branch     = $returnBranch
         tested_master_sha = $masterSha
         phase             = $phase
         timestamp_utc     = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -163,21 +164,40 @@ function Assert-Phase($lock, [string[]]$Allowed) {
 }
 
 function Get-CandidateFingerprint {
-    <# Sorted "<mode> <sha> <path>" of the staged index - the merge candidate. #>
-    $raw = Invoke-Git @('ls-files', '--stage')
-    if (-not $raw) { return '' }
-    $lines = @()
-    foreach ($line in ($raw -split "`n")) {
-        $t = $line.Trim()
-        if ($t) {
-            $parts = $t -split "\s+", 4
-            $lines += ($parts[0] + ' ' + $parts[1] + ' ' + $parts[3])
-        }
+    <# Python owns the one canonical staged-index fingerprint algorithm. #>
+    $py = Resolve-CanonicalPython
+    if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
+        Write-Bad "canonical python not found ($py) - candidate fingerprint unavailable"
+        return ''
     }
-    $joined = (($lines | Sort-Object) -join "`n")
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $bytes = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($joined))
-    return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLower()
+    $fingerprintArgs = @(
+        '-m', 'Gepetto.E3.quality.integration', 'fingerprint',
+        '--repo-root', $script:Root
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = @(& $py @fingerprintArgs 2>&1)
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    $lines = @(
+        $out | ForEach-Object { ([string]$_).Trim() } |
+            Where-Object { $_ }
+    )
+    if (
+        $code -ne 0 -or
+        $lines.Count -ne 1 -or
+        $lines[0] -cnotmatch '^[0-9a-f]{64}$'
+    ) {
+        foreach ($line in $lines) {
+            Write-Host "      $line" -ForegroundColor Gray
+        }
+        Write-Bad 'canonical candidate fingerprint production failed'
+        return ''
+    }
+    return $lines[0]
 }
 
 function Test-CleanWorktree {
@@ -202,6 +222,45 @@ function Resolve-CanonicalPython {
     $local = Join-Path (Join-Path (Join-Path $script:Root '.venv') 'Scripts') 'python.exe'
     if (Test-Path -LiteralPath $local) { return $local }
     return 'D:\Gepetto_Os\.venv\Scripts\python.exe'
+}
+
+function Get-CheckedOutBranch {
+    $current = Invoke-Git @('symbolic-ref', '--quiet', '--short', 'HEAD') -AllowFail
+    if ($script:LastGitExit -ne 0) { return '' }
+    return ([string]$current).Trim()
+}
+
+function Test-LocalBranch([string]$branch) {
+    if (-not $branch -or $branch -ceq $MasterRef) { return $false }
+    Invoke-Git @('show-ref', '--verify', '--quiet', ('refs/heads/' + $branch)) -AllowFail | Out-Null
+    return ($script:LastGitExit -eq 0)
+}
+
+function Get-ValidatedReturnBranch($lock) {
+    if ($null -eq $lock.PSObject.Properties['return_branch']) { return '' }
+    $candidate = ([string]$lock.return_branch).Trim()
+    if (-not (Test-LocalBranch $candidate)) { return '' }
+    return $candidate
+}
+
+function Restore-ReturnBranch([string]$returnBranch, [switch]$LockExists) {
+    Invoke-Git @('switch', $returnBranch) -AllowFail | Out-Null
+    $restored = (
+        $script:LastGitExit -eq 0 -and
+        (Get-CheckedOutBranch) -ceq $returnBranch
+    )
+    if ($restored) {
+        Write-Ok "back on $returnBranch"
+        return $true
+    }
+    Write-Bad "could not restore return branch '$returnBranch'"
+    if ($LockExists) {
+        Write-Host "        Integration lock retained for recovery: $script:LockPath" -ForegroundColor Yellow
+    } else {
+        Write-Host '        Recovery is incomplete; no durable integration lock was created.' -ForegroundColor Yellow
+    }
+    Write-Host "        Manual recovery required: git -C $script:Root switch $returnBranch" -ForegroundColor Yellow
+    return $false
 }
 
 function Invoke-T3Plan($lock) {
@@ -351,6 +410,20 @@ function Invoke-Preflight {
 
     Write-Step "preflight ($branch)"
 
+    $returnBranch = Get-CheckedOutBranch
+    if (-not $returnBranch) {
+        $problems += 'integration worktree is detached; no return branch'
+        Write-Bad 'integration worktree is detached; no return branch'
+    } elseif ($returnBranch -ceq $MasterRef) {
+        $problems += "$MasterRef is already checked out in the integration worktree"
+        Write-Bad "$MasterRef is already checked out in the integration worktree"
+    } elseif (-not (Test-LocalBranch $returnBranch)) {
+        $problems += "return branch '$returnBranch' is not a valid local branch"
+        Write-Bad "return branch '$returnBranch' is not a valid local branch"
+    } else {
+        Write-Ok "return branch: $returnBranch"
+    }
+
     if (Test-CleanWorktree) { Write-Ok 'worktree clean' }
     else { $problems += 'worktree has uncommitted changes'; Write-Bad 'worktree has uncommitted changes' }
 
@@ -378,7 +451,8 @@ function Invoke-Preflight {
             $problems += "$MasterRef is checked out in $occupant"
             Write-Bad "$MasterRef is checked out in $occupant"
         } else {
-            Write-Ok "$MasterRef occupied by this worktree only"
+            $problems += "$MasterRef is already checked out in the integration worktree"
+            Write-Bad "$MasterRef is already checked out in the integration worktree"
         }
     } else {
         Write-Ok "$MasterRef unoccupied"
@@ -434,6 +508,9 @@ function Cmd-Status {
     Write-Host "phase     : $($lock.phase)"
     Write-Host "lane      : $($lock.lane)"
     Write-Host "branch    : $($lock.branch)"
+    if ($null -ne $lock.PSObject.Properties['return_branch']) {
+        Write-Host "return    : $($lock.return_branch)"
+    }
     Write-Host "master sha: $($lock.tested_master_sha)"
     Write-Host "since     : $($lock.timestamp_utc)"
     if ($lock.candidate) { Write-Host "candidate : $($lock.candidate)" }
@@ -454,7 +531,12 @@ function Cmd-Prepare {
         return $EXIT_ILLEGAL
     }
 
+    $returnBranch = Get-CheckedOutBranch
     if (-not (Invoke-Preflight -branch $branch)) { return $EXIT_BLOCKED }
+    if (-not $returnBranch -or (Get-CheckedOutBranch) -cne $returnBranch) {
+        Write-Bad 'integration return branch changed during preflight'
+        return $EXIT_BLOCKED
+    }
 
     Write-Step "fetch $Remote"
     Invoke-Git @('fetch', $Remote) | Out-Null
@@ -466,7 +548,9 @@ function Cmd-Prepare {
     Invoke-Git @('merge', '--ff-only', ($Remote + '/' + $MasterRef)) -AllowFail | Out-Null
     if ($script:LastGitExit -ne 0) {
         Write-Bad "$MasterRef could not be fast-forwarded - diverged from $Remote"
-        Invoke-Git @('switch', $branch) | Out-Null
+        if (-not (Restore-ReturnBranch $returnBranch)) {
+            return $EXIT_BLOCKED
+        }
         return $EXIT_BLOCKED
     }
     $masterSha = Invoke-Git @('rev-parse', $MasterRef)
@@ -475,22 +559,49 @@ function Cmd-Prepare {
     Write-Step "merge $branch --no-ff --no-commit"
     Invoke-Git @('merge', '--no-ff', '--no-commit', $branch) -AllowFail | Out-Null
     if ($script:LastGitExit -ne 0) {
-        Write-Bad 'merge conflict - aborting and restoring the lane branch'
+        Write-Bad "merge conflict - aborting and restoring return branch '$returnBranch'"
         Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        Invoke-Git @('switch', $branch) -AllowFail | Out-Null
-        Clear-Lock
-        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'merge abort failed; recovery is incomplete'
+            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
+            return $EXIT_BLOCKED
+        }
+        if (-not (Restore-ReturnBranch $returnBranch)) {
+            return $EXIT_BLOCKED
+        }
+        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (no lock created)" -ForegroundColor Yellow
         return $EXIT_CONFLICT
     }
 
-    $lock = New-Lock $script:Root $branch $masterSha $PHASE_INTEGRATING
-    $lock.candidate = Get-CandidateFingerprint
+    $candidate = Get-CandidateFingerprint
+    if (-not $candidate) {
+        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'candidate abort failed after fingerprint failure'
+            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
+            return $EXIT_BLOCKED
+        }
+        if (-not (Restore-ReturnBranch $returnBranch)) {
+            return $EXIT_BLOCKED
+        }
+        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (no lock created)" -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    $lock = New-Lock $script:Root $branch $returnBranch $masterSha $PHASE_INTEGRATING
+    $lock.candidate = $candidate
     Write-Lock $lock
     Write-Ok "candidate fingerprint $($lock.candidate.Substring(0,12))"
     Write-Step 'create fresh candidate-bound T3 EvidencePlan'
     if (-not (Invoke-T3Plan $lock)) {
         Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        Invoke-Git @('switch', $branch) -AllowFail | Out-Null
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'candidate abort failed; integration lock retained for recovery'
+            Write-Host "        Manual recovery required; lock: $script:LockPath" -ForegroundColor Yellow
+            return $EXIT_BLOCKED
+        }
+        if (-not (Restore-ReturnBranch $returnBranch -LockExists)) {
+            return $EXIT_BLOCKED
+        }
         Clear-Lock
         Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
         return $EXIT_BLOCKED
@@ -506,6 +617,10 @@ function Cmd-Verify {
     $lock = Read-Lock
     Assert-Phase $lock @($PHASE_INTEGRATING) | Out-Null
     $problems = @()
+    if (-not (Get-ValidatedReturnBranch $lock)) {
+        Write-Bad 'integration lock has no valid non-master return branch'
+        return $EXIT_ILLEGAL
+    }
     if (-not $lock.t3_plan_digest -or -not $lock.t3_catalog_digest) {
         Write-Bad 'integration lock has no candidate-bound T3 EvidencePlan'
         return $EXIT_ILLEGAL
@@ -592,19 +707,29 @@ function Cmd-Verify {
 function Cmd-Abort {
     $lock = Read-Lock
     Assert-Phase $lock @($PHASE_INTEGRATING, $PHASE_VERIFIED) | Out-Null
+    $returnBranch = Get-ValidatedReturnBranch $lock
+    if (-not $returnBranch) {
+        Write-Bad 'integration lock has no valid non-master return branch'
+        return $EXIT_ILLEGAL
+    }
 
     Write-Step 'abort integration'
     $mergeHead = Join-Path (Split-Path -Parent $script:LockPath) 'MERGE_HEAD'
     if (Test-Path -LiteralPath $mergeHead) {
         Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'merge abort failed; integration lock retained for recovery'
+            Write-Host "        Manual recovery required; lock: $script:LockPath" -ForegroundColor Yellow
+            return $EXIT_BLOCKED
+        }
         Write-Ok 'merge aborted'
     } else {
         Write-Ok 'no merge in progress'
     }
 
-    Invoke-Git @('switch', $lock.branch) -AllowFail | Out-Null
-    if ($script:LastGitExit -eq 0) { Write-Ok "back on $($lock.branch)" }
-    else { Write-Warn "could not switch back to $($lock.branch) - do it manually" }
+    if (-not (Restore-ReturnBranch $returnBranch -LockExists)) {
+        return $EXIT_BLOCKED
+    }
 
     Clear-Lock
     Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
@@ -614,6 +739,11 @@ function Cmd-Abort {
 function Cmd-Release {
     $lock = Read-Lock
     Assert-Phase $lock @($PHASE_VERIFIED) | Out-Null
+    $returnBranch = Get-ValidatedReturnBranch $lock
+    if (-not $returnBranch) {
+        Write-Bad 'integration lock has no valid non-master return branch'
+        return $EXIT_ILLEGAL
+    }
 
     Write-Step 'release'
     $head = Invoke-Git @('rev-parse', 'HEAD')
@@ -640,7 +770,7 @@ function Cmd-Release {
     Write-Host "phase: $PHASE_RELEASED (lock cleared)" -ForegroundColor Green
     Write-Host ""
     Write-Host "Leave master:" -ForegroundColor Gray
-    Write-Host "  git -C $script:Root switch $($lock.branch)" -ForegroundColor White
+    Write-Host "  git -C $script:Root switch $returnBranch" -ForegroundColor White
     return $EXIT_OK
 }
 

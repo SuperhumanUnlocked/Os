@@ -240,6 +240,18 @@ def cli_base(root: Path, policy=IntegrationPolicy.OFF) -> list[str]:
     ]
 
 
+def test_fingerprint_cli_prints_only_canonical_identity(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        integration_module, "candidate_fingerprint", lambda root: CANDIDATE
+    )
+    assert integration_module._cli([
+        "fingerprint", "--repo-root", str(tmp_path),
+    ]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == CANDIDATE + "\n"
+    assert captured.err == ""
+
+
 class TestProductionBundleCLI:
     @staticmethod
     def prepare(tmp_path, monkeypatch, policy=IntegrationPolicy.OFF):
