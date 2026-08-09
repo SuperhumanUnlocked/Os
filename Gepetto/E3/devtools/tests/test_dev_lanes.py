@@ -260,6 +260,7 @@ class Lanes:
         plan_path, _ = self.evidence_paths()
         result = self.raw_run(
             "prepare",
+            "-Branch", self.branch,
             "-CanonicalPython", sys.executable,
             "-EvidencePlanPath", str(plan_path),
             "-ExecutionOwner", "PL/Operator",
@@ -333,6 +334,68 @@ def production_lanes(tmp_path):
     return Lanes(tmp_path, _SHELLS[-1]).build(bounded_candidate=True)
 
 
+class LinkedLanes(Lanes):
+    """Integration worktree A plus target branch B checked out elsewhere."""
+
+    def build(self):
+        super().build()
+        self.return_branch = "integration/return-a"
+        self.target_worktree = self.repo.parent / "target-worktree"
+        _git(self.repo, "switch", "-c", self.return_branch, "master")
+        _git(
+            self.repo, "worktree", "add", str(self.target_worktree), self.branch
+        )
+        return self
+
+    def add_return_branch_blocker(self, name):
+        blocker = self.repo.parent / name
+        _git(self.repo, "worktree", "add", str(blocker), self.return_branch)
+        return blocker
+
+    def install_master_switch_blocker_hook(self):
+        blocker = self.repo.parent / "conflict-return-blocker"
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.write_text(
+            "#!/bin/sh\n"
+            f'branch=$(git -C "{self.repo.as_posix()}" symbolic-ref --short HEAD '
+            "2>/dev/null)\n"
+            'if [ "$branch" = "master" ] && '
+            f'[ ! -d "{blocker.as_posix()}" ]; then\n'
+            f'  git -C "{self.repo.as_posix()}" worktree add '
+            f'"{blocker.as_posix()}" "{self.return_branch}" >/dev/null 2>&1 '
+            "|| exit 1\n"
+            "fi\n"
+            "exit 0\n",
+            encoding="utf-8",
+        )
+        hook.chmod(0o755)
+
+    def failing_plan_python(self):
+        blocker = self.repo.parent / "plan-return-blocker"
+        shim = self.repo.parent / "python-plan-failure.cmd"
+        quoted_python = subprocess.list2cmdline([sys.executable])
+        quoted_repo = subprocess.list2cmdline([str(self.repo)])
+        quoted_blocker = subprocess.list2cmdline([str(blocker)])
+        quoted_branch = subprocess.list2cmdline([self.return_branch])
+        shim.write_text(
+            "@echo off\r\n"
+            'if "%~1"=="-c" (\r\n'
+            f"  git -C {quoted_repo} worktree add {quoted_blocker} "
+            f"{quoted_branch} >nul 2>&1\r\n"
+            "  exit /b 9\r\n"
+            ")\r\n"
+            f"{quoted_python} %*\r\n"
+            "exit /b %errorlevel%\r\n",
+            encoding="utf-8",
+        )
+        return shim
+
+
+@pytest.fixture
+def linked_lanes(tmp_path, shell):
+    return LinkedLanes(tmp_path, shell).build()
+
+
 class TestHappyPath:
     def test_preflight_ok_on_a_clean_pushed_branch(self, lanes):
         r = lanes.run("preflight")
@@ -345,6 +408,7 @@ class TestHappyPath:
         lock = lanes.lock()
         assert lock["phase"] == "INTEGRATING"
         assert lock["branch"] == lanes.branch
+        assert lock["return_branch"] == lanes.branch
         assert lock["tested_master_sha"] == lanes.sha("master")
         assert len(lock["candidate"]) == 64
         assert lanes.current_branch() == "master"
@@ -541,6 +605,108 @@ class TestAbort:
         lanes.run("verify")
         assert lanes.run("abort").returncode == EXIT_OK
         assert lanes.phase() == "IDLE"
+
+
+class TestLinkedWorktreeReturnBranch:
+    def test_prepare_integrates_foreign_target_and_abort_restores_return_branch(
+        self, linked_lanes
+    ):
+        prepared = linked_lanes.run("prepare")
+        assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
+        lock = linked_lanes.lock()
+        assert lock["branch"] == linked_lanes.branch
+        assert lock["return_branch"] == linked_lanes.return_branch
+        assert linked_lanes.current_branch() == "master"
+        assert (
+            _git(
+                linked_lanes.target_worktree,
+                "rev-parse", "--abbrev-ref", "HEAD",
+            ).stdout.strip()
+            == linked_lanes.branch
+        )
+
+        aborted = linked_lanes.run("abort")
+        assert aborted.returncode == EXIT_OK, aborted.stdout + aborted.stderr
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
+        assert linked_lanes.phase() == "IDLE"
+
+    def test_conflict_restores_return_branch_not_foreign_target(self, linked_lanes):
+        linked_lanes.commit_on_master(
+            "feature.txt", "master's version\n", "conflicting master change"
+        )
+        result = linked_lanes.run("prepare")
+        assert result.returncode == EXIT_CONFLICT, result.stdout + result.stderr
+        assert "restoring return branch" in result.stdout
+        assert linked_lanes.current_branch() == linked_lanes.return_branch
+        assert linked_lanes.phase() == "IDLE"
+
+    def test_failed_explicit_abort_return_preserves_lock(self, linked_lanes):
+        assert linked_lanes.run("prepare").returncode == EXIT_OK
+        before = linked_lanes.lock()
+        linked_lanes.add_return_branch_blocker("abort-return-blocker")
+
+        aborted = linked_lanes.run("abort")
+        assert aborted.returncode == EXIT_BLOCKED
+        assert "could not restore return branch" in aborted.stdout
+        assert "lock retained for recovery" in aborted.stdout
+        assert "ABORTED -> IDLE" not in aborted.stdout
+        assert linked_lanes.lock() == before
+        assert linked_lanes.phase() == "INTEGRATING"
+        assert linked_lanes.current_branch() == "master"
+
+    def test_failed_t3_plan_recovery_preserves_created_lock(self, linked_lanes):
+        plan_path, _ = linked_lanes.evidence_paths()
+        result = linked_lanes.raw_run(
+            "prepare",
+            "-Branch", linked_lanes.branch,
+            "-CanonicalPython", str(linked_lanes.failing_plan_python()),
+            "-EvidencePlanPath", str(plan_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
+        assert "candidate-bound T3 plan creation failed" in result.stdout
+        assert "could not restore return branch" in result.stdout
+        assert "lock retained for recovery" in result.stdout
+        assert "ABORTED -> IDLE" not in result.stdout
+        lock = linked_lanes.lock()
+        assert lock is not None
+        assert lock["phase"] == "INTEGRATING"
+        assert lock["return_branch"] == linked_lanes.return_branch
+        assert linked_lanes.current_branch() == "master"
+
+    def test_conflict_failed_return_reports_incomplete_recovery(self, linked_lanes):
+        linked_lanes.commit_on_master(
+            "feature.txt", "master's version\n", "conflicting master change"
+        )
+        linked_lanes.install_master_switch_blocker_hook()
+        result = linked_lanes.run("prepare")
+        assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
+        assert "could not restore return branch" in result.stdout
+        assert "Recovery is incomplete" in result.stdout
+        assert "ABORTED -> IDLE" not in result.stdout
+        assert linked_lanes.lock() is None
+        assert linked_lanes.current_branch() == "master"
+
+    def test_release_prints_return_branch_not_foreign_target(self, linked_lanes):
+        assert linked_lanes.run("prepare").returncode == EXIT_OK
+        assert linked_lanes.run("verify").returncode == EXIT_OK
+        _git(linked_lanes.repo, "commit", "--no-edit")
+        released = linked_lanes.run("release")
+        assert released.returncode == EXIT_OK, released.stdout + released.stderr
+        expected = f"git -C {linked_lanes.repo} switch {linked_lanes.return_branch}"
+        forbidden = f"git -C {linked_lanes.repo} switch {linked_lanes.branch}"
+        assert expected in released.stdout
+        assert forbidden not in released.stdout
+        assert linked_lanes.current_branch() == "master"
+        assert linked_lanes.phase() == "IDLE"
+
+    def test_prepare_from_master_fails_closed(self, linked_lanes):
+        _git(linked_lanes.repo, "switch", "master")
+        result = linked_lanes.run("prepare")
+        assert result.returncode == EXIT_BLOCKED
+        assert "already checked out in the integration worktree" in result.stdout
+        assert linked_lanes.current_branch() == "master"
+        assert linked_lanes.phase() == "IDLE"
 
 
 class TestCandidateBoundT3:
