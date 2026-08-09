@@ -144,7 +144,7 @@ def test_bootstrap_sequence_and_interactivity(bundle, capsys):
     assert any("chown -R svc:grp /opt/gepetto/device-agent" in a[-1] for a in ssh_calls)
     assert any("/opt/gepetto/device-agent/config/identity.json" in a[-1] for a in ssh_calls)
     assert any(
-        f"/etc/systemd/system/gepetto-device-agent.service" in a[-1]
+        "/etc/systemd/system/gepetto-device-agent.service" in a[-1]
         and "daemon-reload" in a[-1] and "enable gepetto-device-agent" in a[-1]
         for a in ssh_calls
     )

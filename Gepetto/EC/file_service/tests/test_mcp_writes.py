@@ -91,7 +91,7 @@ class TestMCPWrites:
 
         mcp_adapter.confirmation_hub.create_request = capture_request
 
-        result = mcp_adapter.handle_write("existing.txt", "New Content")
+        mcp_adapter.handle_write("existing.txt", "New Content")
 
         assert len(requests_captured) == 1
         assert 'target_pre_hash' in requests_captured[0]

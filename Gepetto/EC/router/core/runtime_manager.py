@@ -58,8 +58,8 @@ from ._health import (
 )
 
 if TYPE_CHECKING:
-    from Gepetto.EC.registry.store import RegistryStore
     from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+    from Gepetto.EC.registry.store import RegistryStore
 
 logger = logging.getLogger(__name__)
 

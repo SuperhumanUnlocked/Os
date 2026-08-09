@@ -119,7 +119,8 @@ class TestReconstructionDrift:
     def test_extra_member_is_roster_unexpected(self, drift):
         _, tables, make = drift
         t = copy.deepcopy(tables)
-        row = dict(t["clients"]["rows"][0]); row["client_id"] = "external_9"
+        row = dict(t["clients"]["rows"][0])
+        row["client_id"] = "external_9"
         t["clients"]["rows"].append(row)
         faults = ReconstructionDriftCheck().check(make(t))
         assert [f.code for f in faults] == [ExportGateFault.ROSTER_MEMBER_UNEXPECTED]
@@ -136,7 +137,8 @@ class TestReconstructionDrift:
     def test_extra_and_missing_are_distinct_subcodes(self, drift):
         _, tables, make = drift
         t = copy.deepcopy(tables)
-        row = dict(t["clients"]["rows"][0]); row["client_id"] = "external_9"
+        row = dict(t["clients"]["rows"][0])
+        row["client_id"] = "external_9"
         t["clients"]["rows"].append(row)
         t["clients"]["rows"] = [r for r in t["clients"]["rows"] if r["client_id"] != "external_2"]
         codes = {f.code for f in ReconstructionDriftCheck().check(make(t))}
@@ -159,7 +161,8 @@ class TestReconstructionDrift:
         _, tables, make = drift
         t = copy.deepcopy(tables)
         row = dict(t["clients"]["rows"][0])
-        row["client_id"] = "external_9"; row["visible_in_ui"] = 99
+        row["client_id"] = "external_9"
+        row["visible_in_ui"] = 99
         t["clients"]["rows"].append(row)
         faults = ReconstructionDriftCheck().check(make(t))
         assert [f.code for f in faults] == [ExportGateFault.ROSTER_MEMBER_UNEXPECTED]

@@ -600,7 +600,7 @@ class TestForwardToS2Payload:
 
         with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
-            result = asyncio.run(
+            asyncio.run(
                 forward_to_s2("http://localhost:8000", "Test message", "corr-123")
             )
 

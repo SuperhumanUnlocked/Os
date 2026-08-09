@@ -393,10 +393,14 @@ class TestReconstructionOracle:
             return real_build(topology, manifest)
 
         def spy_topo(path, **kw):
-            obj = real_topo(path, **kw); seen["loaded_topology"] = obj; return obj
+            obj = real_topo(path, **kw)
+            seen["loaded_topology"] = obj
+            return obj
 
         def spy_manifest(path):
-            obj = real_manifest(path); seen["loaded_manifest"] = obj; return obj
+            obj = real_manifest(path)
+            seen["loaded_manifest"] = obj
+            return obj
 
         monkeypatch.setattr(ta, "build_topology_plan", spy_build)
         monkeypatch.setattr(ta, "load_client_topology", spy_topo)

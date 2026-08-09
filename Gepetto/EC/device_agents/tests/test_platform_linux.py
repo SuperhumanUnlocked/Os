@@ -31,6 +31,7 @@ from Gepetto.EC.device_agents.app.platform.linux.container_inspector import (
 
 def test_stdlib_platform_not_shadowed():
     import platform as stdlib_platform  # absolute import -> stdlib
+
     from Gepetto.EC.device_agents.app import platform as da_platform  # the subpackage
 
     assert stdlib_platform.__name__ == "platform"

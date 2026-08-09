@@ -81,7 +81,7 @@ def app_with_session_request(tmp_path):
     data_dir.mkdir()
     apply_access_migrations(data_dir / "access.db")
 
-    config_content = f"""
+    config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"

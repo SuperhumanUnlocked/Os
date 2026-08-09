@@ -119,7 +119,8 @@ class TestQuiescenceGuard:
 class TestBindingCompleteness:
     def test_governance_binds_c1_c2_c3(self, tmp_path):
         gov = make_test_governance_db(tmp_path)
-        reg = tmp_path / "registry.db"; reg.touch()
+        reg = tmp_path / "registry.db"
+        reg.touch()
         reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
         gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
         checks, ctx, guard_paths, cleanup, extra = _prepare_semantic_gate(
@@ -146,7 +147,8 @@ class TestBindingCompleteness:
 
     def test_governance_oracle_failure_is_unavailable(self, tmp_path, monkeypatch):
         gov = make_test_governance_db(tmp_path)
-        reg = tmp_path / "registry.db"; reg.touch()
+        reg = tmp_path / "registry.db"
+        reg.touch()
         reg_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["registry"], db_path=reg)
         gov_spec = dataclasses.replace(DEFAULT_DB_REGISTRY["governance"], db_path=gov)
 
@@ -197,7 +199,8 @@ class TestGovernanceExportEndToEnd:
     def _registry_dict(self, tmp_path, ref_client):
         # The governance candidate IS a reconstruction, so C3 is clean and the
         # end-to-end isolates C1 (the gate builds its oracle the same way).
-        workdir = tmp_path / "gov"; workdir.mkdir()
+        workdir = tmp_path / "gov"
+        workdir.mkdir()
         gov = build_reconstruction_oracle(workdir).db_path
         stamp_identity(gov, db_role="governance", schema_owner="MK")
         gov_spec = dataclasses.replace(

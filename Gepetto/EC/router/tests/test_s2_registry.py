@@ -435,8 +435,9 @@ class TestStatusWriteBack:
         is not the writer surface.
         """
         from unittest.mock import MagicMock
-        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
         from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
@@ -502,6 +503,7 @@ class TestStatusWriteBack:
         without a lifecycle_store must NOT cause writes.
         """
         from unittest.mock import MagicMock
+
         from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
         _seed(store)
@@ -526,8 +528,9 @@ class TestStatusWriteBack:
         lifecycle store, not the registry store directly.
         """
         from unittest.mock import MagicMock
-        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
         from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
 
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
@@ -574,8 +577,9 @@ class TestLiveRegistryReads:
     """RuntimeManager reads profiles live from Registry DB."""
 
     def _make_manager(self, store):
-        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
         from Gepetto.EC.registry.runtime_lifecycle_store import RuntimeLifecycleStore
+        from Gepetto.EC.router.core.runtime_manager import RuntimeManager
+
         _seed(store)
         cfg = load_from_registry(store, RUNTIME_JSON)
         return RuntimeManager(

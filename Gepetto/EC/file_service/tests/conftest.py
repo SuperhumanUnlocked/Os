@@ -26,7 +26,6 @@ import pytest
 import yaml
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
-from Gepetto.EC.file_service.file_ops import ClientLimits
 from Gepetto.EC.file_service.test_support import (
     apply_access_migrations,
     seed_anchor_binding,

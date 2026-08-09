@@ -436,7 +436,9 @@ class TestPutProfileRangeValidation:
         # Symmetric to test_null_min_helper_unit — verifies that a NULL
         # upper bound disables the upper gate without 500-ing.
         from fastapi import HTTPException
+
         from Gepetto.EC.router.api.profiles import _validate_range
+
         # Below min still rejects.
         with pytest.raises(HTTPException) as ei:
             _validate_range("x", 0.05, 0.10, None, request_id="unit")

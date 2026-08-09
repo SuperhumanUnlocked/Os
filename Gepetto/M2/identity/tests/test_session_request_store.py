@@ -180,7 +180,7 @@ def test_deny_removes_request(store):
     
     result = store.deny("test_client")
     
-    assert result == True
+    assert result is True
     assert store.count() == 0
 
 

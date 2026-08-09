@@ -90,8 +90,9 @@ def test_forward_to_s2_ollama_uses_provided_messages():
 
 def test_forward_to_s5_has_no_messages_parameter():
     """forward_to_s5 signature has no messages param (Worker-Isolation)."""
-    from Gepetto.M2.flow.execution_router import forward_to_s5
     import inspect
+
+    from Gepetto.M2.flow.execution_router import forward_to_s5
 
     sig = inspect.signature(forward_to_s5)
     param_names = list(sig.parameters.keys())

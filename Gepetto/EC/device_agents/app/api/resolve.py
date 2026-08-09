@@ -34,7 +34,6 @@ from fastapi import APIRouter, HTTPException
 
 from ..core.models import ResolveRequest, ResolveResponse
 from ..core.resolver import resolve
-from ..core.spec_loader import SpecNotFoundError
 
 logger = logging.getLogger("spark-agent.api.resolve")
 

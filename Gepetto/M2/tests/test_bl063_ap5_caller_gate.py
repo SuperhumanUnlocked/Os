@@ -36,15 +36,16 @@ from Gepetto.M2.caller_gate import (
     CALLER_BINDING_MISMATCH,
     CALLER_GATE_NO_TRANSPORT,
     CALLER_GATE_STORE_UNAVAILABLE,
-    GateError,
     SLOT_UNKNOWN,
+    GateError,
     resolve,
 )
+from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
+from Gepetto.M2.service import ExecuteRequest, execute, execute_result_status
+
 # Called qualified as caller_gate.test_transport — a bare `test_transport` import
 # would be collected by pytest as a test (name starts with test_).
 make_transport = caller_gate.test_transport
-from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
-from Gepetto.M2.service import ExecuteRequest, execute, execute_result_status
 
 CANON = "11111111-1111-4111-8111-111111111111"
 

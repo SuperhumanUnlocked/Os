@@ -163,7 +163,7 @@ class TestMCPDelete:
 
         mcp_adapter.confirmation_hub.create_request = capture_request
 
-        result = mcp_adapter.handle_delete("hash_test.txt")
+        mcp_adapter.handle_delete("hash_test.txt")
 
         assert len(requests_captured) == 1
         captured = requests_captured[0]

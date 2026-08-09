@@ -227,8 +227,9 @@ class TestDualPathWriteEndpoints:
             ],
         )
 
-        from Gepetto.EC.file_service.adapters.http_adapter import create_app
         from fastapi.testclient import TestClient
+
+        from Gepetto.EC.file_service.adapters.http_adapter import create_app
 
         # resolver reads IP bindings from governance.db, not service.yaml.
         seed_ip_bindings(

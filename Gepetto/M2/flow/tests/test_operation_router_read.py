@@ -36,12 +36,18 @@ from Gepetto.EC.contracts.governance_vocab import (
     ApprovalOutcome,
     RequestedPathKind,
 )
-from Gepetto.EC.file_service.access_service import AccessDecision
-from Gepetto.EC.file_service.file_ops import FileOperations, PathValidationError
-from Gepetto.EC.file_service.path_resolver import ResolvedPath
+
 # `opr` below is operation_params (param dataclasses; canonical home).
 # OperationRouter comes from operation_router via op_router.
 from Gepetto.EC.contracts.tool_failure_contract import issue_code_and_class
+from Gepetto.EC.file_service.access_service import AccessDecision
+from Gepetto.EC.file_service.file_ops import (
+    EditOperation,
+    EditValidationError,
+    FileOperations,
+    PathValidationError,
+)
+from Gepetto.EC.file_service.path_resolver import ResolvedPath
 from Gepetto.M2.flow import operation_params as opr
 from Gepetto.M2.flow import operation_router as op_router
 from Gepetto.M2.flow.wire_renderers import read_to_wire
@@ -405,9 +411,6 @@ def test_route_read_unsupported_return_type_caught() -> None:
 # edit_dry_run: routes via route_read, calls
 # file_ops.edit_file without limits, returns diff payload.
 # ----------------------------------------------------------------------
-
-from Gepetto.EC.file_service.file_ops import EditOperation, EditValidationError
-
 
 def test_route_read_edit_dry_run_success() -> None:
     """edit_dry_run dispatches to file_ops.edit_file and returns diff/content_after."""

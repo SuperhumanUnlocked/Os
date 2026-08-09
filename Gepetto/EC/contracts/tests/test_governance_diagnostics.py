@@ -122,7 +122,10 @@ class TestSSoTConsumersUseTheDto:
     """The two production consumers source the DTO field list, not local copies."""
 
     def test_worker_strip_set_is_the_wrapper(self):
-        from Gepetto.EC.workerbee.tool_result_projection import _GOVERNANCE_DIAGNOSTIC_FIELDS
+        from Gepetto.EC.workerbee.tool_result_projection import (
+            _GOVERNANCE_DIAGNOSTIC_FIELDS,
+        )
+
         assert set(_GOVERNANCE_DIAGNOSTIC_FIELDS) == set(
             GovernanceWrapper.field_names()
         )
@@ -138,12 +141,17 @@ class TestResolvedPathNotLeaked:
     live wrapper is 6 fields incl. resolved_path)."""
 
     def test_resolved_path_in_worker_strip_set(self):
-        from Gepetto.EC.workerbee.tool_result_projection import _GOVERNANCE_DIAGNOSTIC_FIELDS
+        from Gepetto.EC.workerbee.tool_result_projection import (
+            _GOVERNANCE_DIAGNOSTIC_FIELDS,
+        )
+
         assert "resolved_path" in _GOVERNANCE_DIAGNOSTIC_FIELDS
 
     def test_worker_strips_resolved_path_from_body(self):
         import json
+
         from Gepetto.EC.workerbee.tool_result_projection import strip_governance_fields
+
         body = json.dumps({
             "content": "file text", "resolved_path": "/abs/secret/x.txt",
             "approval_mode": "auto",

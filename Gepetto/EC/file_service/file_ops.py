@@ -587,12 +587,12 @@ class FileOperations:
                             "line_number": line_idx + 1,  # 1-based
                             "line_content": line.rstrip("\n\r"),
                             "context_before": [
-                                l.rstrip("\n\r")
-                                for l in lines[ctx_start:line_idx]
+                                context_line.rstrip("\n\r")
+                                for context_line in lines[ctx_start:line_idx]
                             ],
                             "context_after": [
-                                l.rstrip("\n\r")
-                                for l in lines[line_idx + 1:ctx_end]
+                                context_line.rstrip("\n\r")
+                                for context_line in lines[line_idx + 1:ctx_end]
                             ],
                         })
                         # Stop the instant we hold one past the cap (N+1).

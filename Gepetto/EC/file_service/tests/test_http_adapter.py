@@ -522,7 +522,7 @@ class TestOpsEndpointsStubs:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -611,7 +611,7 @@ logging:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -682,7 +682,7 @@ class TestOpsReadEndpoints:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
@@ -827,7 +827,7 @@ logging:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = f"""
+        config_content = """
 service:
   name: "Test"
   version: "1.0.0"
@@ -1061,7 +1061,7 @@ def app_with_pending(tmp_path):
     apply_access_migrations(data_dir / "access.db")
     
     # service.yaml with Ops config
-    config_content = f"""
+    config_content = """
 service:
   name: "Test Access Service"
   version: "1.0.0"
