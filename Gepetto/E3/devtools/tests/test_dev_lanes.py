@@ -1180,6 +1180,40 @@ class TestCandidateValidationAndProductionWorkflow:
         assert "does not match the plan recorded at prepare" in verify.stdout
         assert lanes.phase() == "INTEGRATING"
 
+    def test_policy_on_cannot_verify_without_full_pytest_receipt(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(
+            plan_path, omit_provider="full_pytest"
+        )
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_BLOCKED
+        assert "bundle validation failed" in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
+
+    def test_repository_mutation_still_blocks_before_evidence(self, lanes):
+        result, plan_path = lanes.prepare_evidence()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        bundle_path = lanes.write_passing_bundle(plan_path)
+        (lanes.repo / "seed.txt").write_text("mutated\n", encoding="utf-8")
+        verify = lanes.run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(plan_path),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+        assert verify.returncode == EXIT_BLOCKED
+        assert "unstaged changes to tracked files" in verify.stdout
+        assert "validate candidate-bound T3 evidence bundle" not in verify.stdout
+        assert lanes.phase() == "INTEGRATING"
+
 
 class TestMasterCommitGuard:
     @pytest.mark.parametrize("extra", [(), ("--no-verify",)])
@@ -1235,6 +1269,7 @@ class TestMasterCommitGuard:
     def test_non_master_commit_is_unaffected(self, lanes):
         lanes.disable_canonical_python("missing")
         env, marker = lanes.poisoned_ambient_python()
+        env["GEPETTO_MASTER_GUARD"] = "break-glass"
         lanes.write("ordinary.txt", "ordinary\n")
         _git(lanes.repo, "add", "ordinary.txt")
         committed = lanes.run_git("commit", "-m", "ordinary lane commit", env=env)
@@ -1242,6 +1277,7 @@ class TestMasterCommitGuard:
         pushed = lanes.run_git("push", env=env)
         assert pushed.returncode == EXIT_OK, pushed.stdout + pushed.stderr
         assert not marker.exists(), "non-master hooks must not require Python"
+        assert not lanes.audit_path.exists(), "non-master operations are not bypasses"
 
     def test_break_glass_requires_reason_and_writes_audit(self, lanes):
         _git(lanes.repo, "switch", "master")
@@ -1365,41 +1401,6 @@ class TestMasterPushGuard:
             input=f"refs/heads/topic {local} refs/heads/topic {zero}\n".encode(),
         )
         assert allowed.returncode == EXIT_OK, (allowed.stdout + allowed.stderr).decode()
-
-    def test_policy_on_cannot_verify_without_full_pytest_receipt(self, lanes):
-        result, plan_path = lanes.prepare_evidence()
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        bundle_path = lanes.write_passing_bundle(
-            plan_path, omit_provider="full_pytest"
-        )
-        verify = lanes.run(
-            "verify",
-            "-CanonicalPython", sys.executable,
-            "-EvidencePlanPath", str(plan_path),
-            "-EvidenceBundlePath", str(bundle_path),
-            "-ExecutionOwner", "PL/Operator",
-        )
-        assert verify.returncode == EXIT_BLOCKED
-        assert "bundle validation failed" in verify.stdout
-        assert lanes.phase() == "INTEGRATING"
-
-    def test_repository_mutation_still_blocks_before_evidence(self, lanes):
-        result, plan_path = lanes.prepare_evidence()
-        assert result.returncode == EXIT_OK, result.stdout + result.stderr
-        bundle_path = lanes.write_passing_bundle(plan_path)
-        (lanes.repo / "seed.txt").write_text("mutated\n", encoding="utf-8")
-        verify = lanes.run(
-            "verify",
-            "-CanonicalPython", sys.executable,
-            "-EvidencePlanPath", str(plan_path),
-            "-EvidenceBundlePath", str(bundle_path),
-            "-ExecutionOwner", "PL/Operator",
-        )
-        assert verify.returncode == EXIT_BLOCKED
-        assert "unstaged changes to tracked files" in verify.stdout
-        assert "validate candidate-bound T3 evidence bundle" not in verify.stdout
-        assert lanes.phase() == "INTEGRATING"
-
 
 class TestForbiddenVerbs:
     def test_tool_never_issues_a_mutating_verb(self):

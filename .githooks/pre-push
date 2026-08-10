@@ -14,15 +14,6 @@ audit_break_glass() {
     echo "Reason: $GEPETTO_MASTER_GUARD_REASON" >&2
 }
 
-if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
-    [ -n "${GEPETTO_MASTER_GUARD_REASON:-}" ] || {
-        echo 'BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON' >&2; exit 1;
-    }
-    audit_break_glass
-    cat >/dev/null
-    exit 0
-fi
-
 zero=0000000000000000000000000000000000000000
 
 resolve_canonical_python() {
@@ -46,6 +37,14 @@ resolve_canonical_python() {
 
 while read local_ref local_sha remote_ref remote_sha; do
     [ "$remote_ref" = refs/heads/master ] || continue
+    if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
+        [ -n "${GEPETTO_MASTER_GUARD_REASON:-}" ] || {
+            echo 'BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON' >&2; exit 1;
+        }
+        audit_break_glass
+        cat >/dev/null
+        exit 0
+    fi
     [ "$remote_sha" != "$zero" ] || {
         echo 'BLOCK: creation/replacement of remote master is not allowed' >&2; exit 1;
     }

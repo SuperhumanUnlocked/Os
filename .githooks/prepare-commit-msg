@@ -14,6 +14,9 @@ audit_break_glass() {
     echo "Reason: $GEPETTO_MASTER_GUARD_REASON" >&2
 }
 
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
+[ "$branch" = master ] || exit 0
+
 if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
     [ -n "${GEPETTO_MASTER_GUARD_REASON:-}" ] || {
         echo 'BLOCK: break-glass requires GEPETTO_MASTER_GUARD_REASON' >&2; exit 1;
@@ -21,9 +24,6 @@ if [ "${GEPETTO_MASTER_GUARD:-}" = break-glass ]; then
     audit_break_glass
     exit 0
 fi
-
-branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || exit 0
-[ "$branch" = master ] || exit 0
 
 [ "${2:-}" = merge ] || {
     echo 'BLOCK: direct master commit; only the prepared merge source is allowed' >&2; exit 1;
