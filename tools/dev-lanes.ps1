@@ -236,6 +236,85 @@ function Test-LocalBranch([string]$branch) {
     return ($script:LastGitExit -eq 0)
 }
 
+function Test-HookActivation {
+    $configured = Invoke-Git @('config', '--get', 'core.hooksPath') -AllowFail
+    if ($script:LastGitExit -ne 0 -or ([string]$configured).Trim() -cne '.githooks') {
+        Write-Bad 'master guards inactive: core.hooksPath must equal .githooks'
+        return $false
+    }
+    foreach ($name in @('prepare-commit-msg', 'pre-push')) {
+        $relative = '.githooks/' + $name
+        $path = Join-Path $script:Root ('.githooks\' + $name)
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Write-Bad "master guard missing: $relative"
+            return $false
+        }
+        $first = @(Get-Content -LiteralPath $path -TotalCount 1 -ErrorAction SilentlyContinue)
+        if ($first.Count -ne 1 -or ([string]$first[0]).Trim() -cne '#!/bin/sh') {
+            Write-Bad "master guard unusable: $relative must be POSIX sh"
+            return $false
+        }
+        $stage = Invoke-Git @('ls-files', '--stage', '--', $relative) -AllowFail
+        if ($script:LastGitExit -ne 0 -or ([string]$stage) -notmatch '^100755\s') {
+            Write-Bad "master guard not versioned executable: $relative"
+            return $false
+        }
+    }
+    Invoke-Git @('hook', 'run', 'prepare-commit-msg', '--', 'NUL') -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad 'master guard unusable: prepare-commit-msg smoke failed'
+        return $false
+    }
+    Invoke-Git @('hook', 'run', '--to-stdin=NUL', 'pre-push', '--', 'origin', $Remote) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad 'master guard unusable: pre-push smoke failed'
+        return $false
+    }
+    Write-Ok 'master guards active (.githooks)'
+    return $true
+}
+
+function Test-Ancestor([string]$older, [string]$newer) {
+    Invoke-Git @('merge-base', '--is-ancestor', $older, $newer) -AllowFail | Out-Null
+    return ($script:LastGitExit -eq 0)
+}
+
+function Test-ReturnBranchFreshness([string]$returnBranch) {
+    $originMaster = $Remote + '/' + $MasterRef
+    Write-Step "classify return branch against $originMaster"
+    $old = Invoke-Git @('rev-parse', $returnBranch) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "cannot resolve return branch '$returnBranch'"
+        return $false
+    }
+    Invoke-Git @('rev-parse', '--verify', $originMaster) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "cannot resolve $originMaster after fetch"
+        return $false
+    }
+    if (Test-Ancestor $originMaster $returnBranch) {
+        Write-Ok "return branch contains $originMaster (ancestry A)"
+        return $true
+    }
+    if (-not (Test-Ancestor $returnBranch $originMaster)) {
+        Write-Bad "return branch '$returnBranch' diverges from $originMaster - SYNC REQUIRED"
+        Write-Host "        Operator command: git -C $script:Root merge --no-ff --no-commit $originMaster" -ForegroundColor Yellow
+        return $false
+    }
+
+    Write-Step "fast-forward stale return branch '$returnBranch'"
+    Invoke-Git @('merge', '--ff-only', $originMaster) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad 'return branch fast-forward failed; no recovery mutation attempted'
+        Write-Host "        Operator command: git -C $script:Root merge --ff-only $originMaster" -ForegroundColor Yellow
+        return $false
+    }
+    $new = Invoke-Git @('rev-parse', $returnBranch)
+    Write-Warn "return branch fast-forwarded $old -> $new (not pushed)"
+    Write-Bad 'RETRY REQUIRED - integration did not continue in this PowerShell process'
+    return $false
+}
+
 function Get-ValidatedReturnBranch($lock) {
     if ($null -eq $lock.PSObject.Properties['return_branch']) { return '' }
     $candidate = ([string]$lock.return_branch).Trim()
@@ -427,6 +506,8 @@ function Invoke-Preflight {
     if (Test-CleanWorktree) { Write-Ok 'worktree clean' }
     else { $problems += 'worktree has uncommitted changes'; Write-Bad 'worktree has uncommitted changes' }
 
+    if (-not (Test-HookActivation)) { $problems += 'master guards inactive or unusable' }
+
     $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', ($branch + '@{upstream}')) -AllowFail
     if ($script:LastGitExit -ne 0 -or -not $upstream) {
         $problems += "branch '$branch' has no upstream"
@@ -538,8 +619,19 @@ function Cmd-Prepare {
         return $EXIT_BLOCKED
     }
 
-    Write-Step "fetch $Remote"
-    Invoke-Git @('fetch', $Remote) | Out-Null
+    Write-Step "fetch $Remote while on return branch '$returnBranch'"
+    Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "fetch $Remote failed; still on return branch '$returnBranch'"
+        return $EXIT_BLOCKED
+    }
+    if ((Get-CheckedOutBranch) -cne $returnBranch) {
+        Write-Bad 'integration return branch changed during fetch'
+        return $EXIT_BLOCKED
+    }
+    if (-not (Test-ReturnBranchFreshness $returnBranch)) {
+        return $EXIT_BLOCKED
+    }
 
     Write-Step "switch to $MasterRef"
     Invoke-Git @('switch', $MasterRef) | Out-Null
