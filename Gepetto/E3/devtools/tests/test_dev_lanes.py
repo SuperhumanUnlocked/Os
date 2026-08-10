@@ -184,6 +184,10 @@ class Lanes:
         )
         hooks = self.repo / ".githooks"
         hooks.mkdir()
+        shutil.copy2(
+            _REPO_ROOT / ".githooks" / ".gitattributes",
+            hooks / ".gitattributes",
+        )
         for name in _HOOKS:
             target = hooks / name
             shutil.copy2(_REPO_ROOT / ".githooks" / name, target)
@@ -214,6 +218,15 @@ class Lanes:
         _git(self.repo, "config", "core.hooksPath", ".githooks")
         self.install_canonical_python()
         return self
+
+    def fresh_autocrlf_checkout(self):
+        checkout = self.repo.parent / "fresh-checkout"
+        cloned = _git(
+            ".", "-c", "core.autocrlf=true", "clone",
+            str(self.origin), str(checkout), check=False,
+        )
+        assert cloned.returncode == EXIT_OK, cloned.stdout + cloned.stderr
+        return checkout, cloned
 
     # --- repo helpers ---
     def write(self, rel, text):
@@ -539,6 +552,25 @@ def linked_lanes(tmp_path, shell):
 @pytest.fixture
 def fingerprint_lanes(tmp_path, shell):
     return AdversarialFingerprintLanes(tmp_path, shell).build()
+
+
+class TestHookCheckoutContract:
+    @pytest.mark.parametrize("hook_name", _HOOKS)
+    def test_fresh_autocrlf_clone_keeps_posix_hook_bytes(self, lanes, hook_name):
+        checkout, cloned = lanes.fresh_autocrlf_checkout()
+        assert "LF will be replaced by CRLF" not in cloned.stderr
+        hook = checkout / ".githooks" / hook_name
+        payload = hook.read_bytes()
+        assert b"\r\n" not in payload
+        assert payload.splitlines(keepends=True)[0] == b"#!/bin/sh\n"
+
+        shell = _posix_sh()
+        assert shell is not None, "Git POSIX sh is required for hook smoke"
+        syntax = subprocess.run(
+            [shell, "-n", str(hook)], cwd=checkout,
+            capture_output=True, text=True,
+        )
+        assert syntax.returncode == EXIT_OK, syntax.stdout + syntax.stderr
 
 
 class TestHappyPath:
