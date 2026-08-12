@@ -230,12 +230,60 @@ class TestDevInfraPlanning:
         assert not any(batch.provider == "full_pytest" for batch in contained.batches)
 
 
+class TestAssessmentContractMapping:
+    def test_assessment_contract_family_is_explicit_and_locally_owned(self, catalog):
+        family = catalog.family("assessment.contracts")
+        assert family.owner == "E3"
+        assert family.edge_quality.value == "EXPLICIT"
+        assert family.triggers == (
+            "Gepetto/E3/assessment/__init__.py",
+            "Gepetto/E3/assessment/contracts.py",
+            "Gepetto/E3/assessment/tests/test_contracts.py",
+        )
+        assert tuple(member.id for member in family.members) == (
+            "pytest:Gepetto/E3/assessment/tests/test_contracts.py",
+        )
+
+    def test_known_assessment_contract_surface_is_bounded_t1(self, catalog):
+        plan = plan_development(changeset(
+            catalog,
+            entry("Gepetto/E3/assessment/__init__.py", kind=ChangeKind.ADDED),
+            entry("Gepetto/E3/assessment/contracts.py", kind=ChangeKind.ADDED),
+            entry(
+                "Gepetto/E3/assessment/tests/test_contracts.py",
+                kind=ChangeKind.ADDED,
+            ),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("assessment.contracts",)
+        assert plan.reasons == ()
+        assert len(plan.batches) == 1
+        assert plan.batches[0].provider == "pytest"
+
+    def test_unproved_future_assessment_file_still_escalates(self, catalog):
+        plan = plan_development(changeset(
+            catalog,
+            entry("Gepetto/E3/assessment/runner.py", kind=ChangeKind.ADDED),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert tuple(reason.code for reason in plan.reasons) == (
+            ReasonCode.INCOMPLETE_EDGE,
+        )
+        assert {batch.provider for batch in plan.batches} == {
+            "full_pytest", "pytest_elevated"
+        }
+
+
 class TestDevInfraCatalogInvariants:
     def test_e3_boundary_is_incomplete_and_s1_m2_boundaries_do_not_regress(self, catalog):
         e3 = catalog.boundary("E3")
         assert e3.complete is False
-        assert e3.path_prefixes == ("Gepetto/E3/devtools/", "tools/")
-        assert e3.blocking_family_ids == tuple(sorted(DEV_INFRA_FAMILY_IDS))
+        assert e3.path_prefixes == (
+            "Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"
+        )
+        assert e3.blocking_family_ids == tuple(sorted(
+            DEV_INFRA_FAMILY_IDS + ("assessment.contracts",)
+        ))
         assert catalog.boundary("S1").complete is False
         assert len(catalog.boundary("S1").blocking_family_ids) == 13
         assert catalog.boundary("M2").complete is False
