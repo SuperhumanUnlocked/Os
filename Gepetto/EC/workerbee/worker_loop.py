@@ -64,11 +64,13 @@ from .llm_client import call_llm
 from .loop_control import LoopControlState
 from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
+    ContextBudgetError,
     Termination,
     ToolErrorType,
     WorkerResult,
     WorkerTaskRequest,
     make_worker_result,
+    resolve_context_budget,
 )
 from .tool_executor import execute_tool_call
 from .tool_result_projection import (
@@ -152,14 +154,19 @@ def make_budget_event(
     delta_tokens: int,
     predicted_input: int,
     usage: dict[str, Any] | None,
+    ceiling: int,
+    ceiling_provenance: str,
 ) -> dict[str, Any]:
     """One context-budget observation for ``turn``.
 
-    Diagnostic only: no ceiling, no provenance, no instance identity -- those
-    belong to later APs and must not appear early. ``actual_input``, ``residual``
-    and ``completion_tokens`` are None when the response carried no usage block;
-    the caller then holds the anchor at its last *measured* value rather than
-    advancing it on a guess.
+    Diagnostic only. ``ceiling``/``ceiling_provenance`` joined the record in
+    BL-077 AP-4a and are constant across a task -- they travel per turn so a
+    single entry is self-describing rather than needing a second lookup. Instance
+    identity stays out: the record describes a budget, not a machine.
+
+    ``actual_input``, ``residual`` and ``completion_tokens`` are None when the
+    response carried no usage block; the caller then holds the anchor at its
+    last *measured* value rather than advancing it on a guess.
     """
     usage = usage if isinstance(usage, dict) else {}
     actual = usage.get("prompt_tokens")
@@ -174,6 +181,8 @@ def make_budget_event(
         "actual_input": actual,
         "residual": None if actual is None else actual - predicted_input,
         "completion_tokens": completion,
+        "ceiling": ceiling,
+        "ceiling_provenance": ceiling_provenance,
     }
 
 
@@ -232,6 +241,58 @@ def run_worker_task(
             error=bootstrap_check.detail,
         )
     logger.info("Bootstrap budget: %s", bootstrap_check.detail)
+
+    # --- Context budget resolution (BL-077 AP-4a) ---
+    # Resolved once, here, and consumed as a value object. Nothing in this AP
+    # branches on it: the guard that does is AP-4b.
+    profile = bundle.profile
+    try:
+        budget = resolve_context_budget(
+            profile.context_limit, profile.runtime_context_ceiling
+        )
+    except ContextBudgetError as e:
+        # D3 trust-only: an unusable budget is refused, never defaulted. This
+        # cannot fire on a bundle that passed AP-3's Pydantic boundary with a
+        # positive context_limit -- which is every bundle today.
+        logger.error("Context budget unusable: %s", e)
+        return make_worker_result(
+            request=request, task_id=task_id,
+            termination=Termination.CONTEXT_BUDGET_MISMATCH,
+            total_turns=0, total_tool_calls=0, start_time=start_time,
+            messages_tokens=0, tool_call_log=[],
+            error=f"context budget unusable: {e}",
+        )
+
+    if budget.clamped:
+        # Mandatory alarm, named distinctly so it is not read as ordinary
+        # telemetry: the governed budget was cut down to the runtime's ceiling.
+        # Both values are named, so the disagreement is legible without a second
+        # lookup. Capacity is costed; the request still runs.
+        logger.warning(
+            "CONTEXT_CEILING_CLAMP: governed context_limit=%d exceeds "
+            "runtime_context_ceiling=%d (profile=%s) — resolved ceiling=%d",
+            budget.clamped_from, budget.ceiling,
+            profile.runtime_profile_id, budget.ceiling,
+        )
+
+    if profile.runtime_running is not True:
+        # Does not change resolution (see the AP-4a report): a recorded ceiling
+        # stays recorded whether or not the row is up, and provenance derives
+        # from field presence alone. It is worth saying out loud once, because
+        # the numbers may describe a configuration that is not serving.
+        logger.warning(
+            "Context budget resolved from a row that is not running "
+            "(profile=%s, runtime_running=%s) — ceiling=%d may describe a "
+            "configuration that is not up",
+            profile.runtime_profile_id, profile.runtime_running, budget.ceiling,
+        )
+
+    logger.info(
+        "Context budget: ceiling=%d provenance=%s rung=%d "
+        "(min_output=%d margin=%d/%d)",
+        budget.ceiling, budget.ceiling_provenance, budget.corridor_rung,
+        budget.min_output, budget.margin_anchored, budget.margin_anchorless,
+    )
 
     allowed = bundle.permissions.allowed_tools
     tools = format_openai_tools(tool_names=allowed)
@@ -338,6 +399,8 @@ def run_worker_task(
             delta_tokens=delta_tokens,
             predicted_input=predicted_input,
             usage=llm_response.get("usage"),
+            ceiling=budget.ceiling,
+            ceiling_provenance=budget.ceiling_provenance,
         )
         context_budget_events.append(budget_event)
         logger.info("Context budget: %s", budget_event)

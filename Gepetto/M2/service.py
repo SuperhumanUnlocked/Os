@@ -687,10 +687,25 @@ async def execute(
             # Prepare S5 data (store still needed to resolve LLM endpoint)
             llm_endpoint = None
             if decision.target == "s5":
-                # UI max_tokens override, capped at context_limit
+                # UI max_tokens override, capped at context_limit. No fallback
+                # ceiling (BL-077 AP-4a): a row that states no context_limit
+                # gives nothing to cap against, and inventing one here was the
+                # last fabricated ceiling in the chain. With no bound available
+                # the override is not applied at all — the profile's own
+                # max_tokens stands, and S5 rejects the bundle at its
+                # fail-closed boundary anyway (AP-3).
                 if req.max_tokens and decision.bundle:
-                    gov_context = decision.bundle["profile"].get("context_limit", 32768)
-                    decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
+                    gov_context = decision.bundle["profile"].get("context_limit")
+                    if gov_context:
+                        decision.bundle["profile"]["max_tokens"] = min(
+                            req.max_tokens, gov_context
+                        )
+                    else:
+                        logger.warning(
+                            "max_tokens override dropped: profile states no "
+                            "context_limit to cap against (corr=%s)",
+                            correlation_id,
+                        )
                 llm_endpoint = _resolve_llm_endpoint(store)
                 if llm_endpoint:
                     logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)

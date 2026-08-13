@@ -367,6 +367,167 @@ class GovernanceBundle:
 
 
 # ============================================================================
+# Context Budget (BL-077 AP-4a)
+# The loop consumes ContextBudgetParams without knowing where any value came
+# from. Resolution happens once, here; nothing downstream resolves a ceiling.
+# ============================================================================
+
+
+class CeilingProvenance(str, Enum):
+    """How the effective ceiling was arrived at.
+
+    Derived from field presence, never transmitted: a transmitted provenance
+    would be a second authority, able to contradict the value it describes.
+
+    QUALIFIED means a runtime ceiling was *measured and recorded* -- NOT that it
+    belongs to the process currently serving. There is deliberately no PROVEN
+    state: a state with no producer is the defect this BL repairs elsewhere.
+    """
+    QUALIFIED = "qualified"  # runtime_context_ceiling present
+    DECLARED = "declared"    # only the governed budget was stated
+
+
+class ContextBudgetError(ValueError):
+    """Resolution refused: the budget is not structurally usable.
+
+    D3 trust-only. Raised, not defaulted -- inventing a usable number out of an
+    unusable one is the fabrication this BL removes.
+    """
+
+
+# Corridor rungs (BL-077). Only *window-dependent* values scale along this
+# grid; MIN_OUTPUT is model-bound and the anchored MARGIN is error-bound, so
+# neither does.
+CONTEXT_CORRIDOR: tuple[int, ...] = (
+    8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576,
+)
+
+# Provisional defaults -- recalibrated at BL-077 close-out.
+DEFAULT_MIN_OUTPUT = 1024              # model-bound: does not scale
+DEFAULT_MARGIN_ANCHORED = 512          # error-bound: does not scale
+DEFAULT_MARGIN_ANCHORLESS = 2048       # cold-estimate error, window-dependent
+DEFAULT_FRAMING_TOKENS_PER_MESSAGE = 4  # per message: does not scale
+
+# Measured per-rung overrides, keyed by corridor rung, each a partial mapping of
+# ContextBudgetParams value names.
+#
+# EMPTY BY DESIGN, and it must ship empty. An empty rung is a measurement order
+# for the calibration run; a pre-filled one is invented precision wearing the
+# costume of data. Populate only from measurement.
+CORRIDOR_OVERRIDES: dict[int, dict[str, int]] = {}
+
+
+def corridor_rung(ceiling: int) -> int:
+    """The corridor rung a ceiling sits on: the largest rung <= ceiling.
+
+    A ceiling below the grid maps to the lowest rung -- the grid describes the
+    windows that exist, and a smaller one is governed by the smallest of them
+    rather than by nothing.
+    """
+    below = [rung for rung in CONTEXT_CORRIDOR if rung <= ceiling]
+    return below[-1] if below else CONTEXT_CORRIDOR[0]
+
+
+@dataclass(frozen=True)
+class ContextBudgetParams:
+    """Everything the loop needs in order to reason about context size.
+
+    The loop reads these values and never asks where they came from: each is a
+    measured corridor override for this rung if one exists, otherwise the
+    default. `clamped`/`clamped_from` record that the governed budget was cut
+    down to a lower runtime ceiling -- capacity was costed, availability was not.
+    """
+    ceiling: int
+    ceiling_provenance: str
+    corridor_rung: int
+    min_output: int
+    margin_anchored: int
+    margin_anchorless: int
+    framing_tokens_per_message: int
+    clamped: bool = False
+    clamped_from: int | None = None
+
+    def margin(self, *, anchored: bool) -> int:
+        """The margin for an anchored or anchor-less prediction. An anchor-less
+        prediction re-counts the whole history locally, so it carries the larger
+        error and the larger margin."""
+        return self.margin_anchored if anchored else self.margin_anchorless
+
+
+def _positive_int(value: Any, field_name: str) -> int:
+    """D3: structurally valid and positive, or refuse."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ContextBudgetError(
+            f"{field_name} must be an integer, got {type(value).__name__}: {value!r}"
+        )
+    if value <= 0:
+        raise ContextBudgetError(f"{field_name} must be positive, got {value}")
+    return value
+
+
+def resolve_context_budget(
+    context_limit: Any,
+    runtime_context_ceiling: Any = None,
+) -> ContextBudgetParams:
+    """Resolve the effective ceiling from the two quantities and derive its
+    provenance. The single ceiling resolution in the system.
+
+    The two inputs are different facts, not two readings of one:
+      - context_limit is a *governed worker budget* (M2 policy).
+      - runtime_context_ceiling is a ceiling bound to the *actually launched
+        runtime* (BL-052 fills it; empty on every row today).
+
+    Provenance is derived from presence alone:
+      ceiling present -> QUALIFIED, min(budget, ceiling)
+      ceiling absent  -> DECLARED, the budget as stated
+
+    A governed budget *above* a present runtime ceiling is clamped to the
+    runtime ceiling, never rejected: with a safe value in hand the right cost is
+    capacity, not availability. The caller raises the alarm; the clamp is
+    recorded here so it cannot happen silently.
+
+    No fallback constant exists for a missing budget. A bundle without
+    context_limit is rejected by Pydantic before the loop is entered (AP-3), so
+    UNKNOWN is not a state this function can be asked to represent, and it must
+    not invent one.
+    """
+    budget = _positive_int(context_limit, "context_limit")
+
+    clamped = False
+    clamped_from: int | None = None
+    if runtime_context_ceiling is None:
+        ceiling = budget
+        provenance = CeilingProvenance.DECLARED.value
+    else:
+        runtime_ceiling = _positive_int(
+            runtime_context_ceiling, "runtime_context_ceiling"
+        )
+        ceiling = min(budget, runtime_ceiling)
+        provenance = CeilingProvenance.QUALIFIED.value
+        if budget > runtime_ceiling:
+            clamped = True
+            clamped_from = budget
+
+    rung = corridor_rung(ceiling)
+    overrides = CORRIDOR_OVERRIDES.get(rung, {})
+    return ContextBudgetParams(
+        ceiling=ceiling,
+        ceiling_provenance=provenance,
+        corridor_rung=rung,
+        min_output=overrides.get("min_output", DEFAULT_MIN_OUTPUT),
+        margin_anchored=overrides.get("margin_anchored", DEFAULT_MARGIN_ANCHORED),
+        margin_anchorless=overrides.get(
+            "margin_anchorless", DEFAULT_MARGIN_ANCHORLESS
+        ),
+        framing_tokens_per_message=overrides.get(
+            "framing_tokens_per_message", DEFAULT_FRAMING_TOKENS_PER_MESSAGE
+        ),
+        clamped=clamped,
+        clamped_from=clamped_from,
+    )
+
+
+# ============================================================================
 # Bootstrap Slots
 # ============================================================================
 

@@ -286,6 +286,9 @@ class TestPredictInputTokens:
 _EVENT_KEYS = {
     "turn", "anchor", "delta_tokens", "predicted_input",
     "actual_input", "residual", "completion_tokens",
+    # Joined the record in BL-077 AP-4a; constant across a task, carried per
+    # turn so a single entry is self-describing.
+    "ceiling", "ceiling_provenance",
 }
 
 
@@ -295,6 +298,7 @@ class TestBudgetEvent:
         event = make_budget_event(
             turn=3, anchor=21502, delta_tokens=1100, predicted_input=22610,
             usage={"prompt_tokens": 22841, "completion_tokens": 402},
+            ceiling=32768, ceiling_provenance="declared",
         )
         assert set(event) == _EVENT_KEYS
         assert event["turn"] == 3
@@ -303,21 +307,27 @@ class TestBudgetEvent:
         assert event["completion_tokens"] == 402
         assert event["residual"] == 22841 - 22610
 
-    def test_carries_no_ceiling_provenance_or_identity(self):
-        """Invariant: those belong to later APs and must not appear early."""
+    def test_carries_the_ceiling_but_no_instance_identity(self):
+        """AP-1 forbade ceiling and provenance as belonging to a later AP; AP-4a
+        is that AP, so they are now expected. Instance identity stays out: the
+        record describes a budget, not a machine."""
         event = make_budget_event(
             turn=1, anchor=None, delta_tokens=10, predicted_input=20,
             usage={"prompt_tokens": 25, "completion_tokens": 5},
+            ceiling=16384, ceiling_provenance="qualified",
         )
+        assert event["ceiling"] == 16384
+        assert event["ceiling_provenance"] == "qualified"
         for forbidden in (
-            "context_limit", "ceiling", "budget", "headroom",
             "model_id", "task_id", "correlation_id", "instance", "provider",
+            "runtime_profile_id", "endpoint", "device",
         ):
             assert forbidden not in event
 
     def test_missing_usage_yields_nulls_not_guesses(self):
         event = make_budget_event(
             turn=2, anchor=100, delta_tokens=10, predicted_input=118, usage=None,
+            ceiling=32768, ceiling_provenance="declared",
         )
         assert event["actual_input"] is None
         assert event["residual"] is None
@@ -329,6 +339,7 @@ class TestBudgetEvent:
         event = make_budget_event(
             turn=2, anchor=100, delta_tokens=10, predicted_input=118,
             usage={"prompt_tokens": None, "completion_tokens": "42"},
+            ceiling=32768, ceiling_provenance="declared",
         )
         assert event["actual_input"] is None
         assert event["residual"] is None
