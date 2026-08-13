@@ -437,15 +437,22 @@ class TestNoControlFlowChange:
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
-    def test_a_clamped_ceiling_does_not_alter_the_request(
+    def test_a_roomy_ceiling_leaves_the_request_untouched(
         self, mock_llm, mock_preflight
     ):
-        """The clamp bounds a recorded number, not the call that goes out."""
+        """With room to spare the outgoing call is exactly what it always was.
+
+        This assertion was stricter before AP-4b, which is the point: AP-4a
+        altered no request at all, AP-4b introduces the cascade and therefore
+        bounds max_tokens when — and only when — the ceiling requires it. The
+        clamped-ceiling case moved to the AP-4b suite, where it now correctly
+        terminates instead of calling.
+        """
         mock_preflight.return_value = _preflight_pass()
         mock_llm.return_value = _llm_stop_response("done")
 
         run_worker_task(
-            _request(context_limit=32768, runtime_context_ceiling=1024),
+            _request(context_limit=32768, runtime_context_ceiling=32768),
             "http://s1", "http://v",
         )
 

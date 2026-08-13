@@ -527,6 +527,92 @@ def resolve_context_budget(
     )
 
 
+class BudgetBranch(str, Enum):
+    """Which arm of the pre-call cascade a turn took."""
+    FULL = "full"              # the whole requested output budget fits
+    REDUCED = "reduced"        # output clamped to what is left
+    INFEASIBLE = "infeasible"  # not even MIN_OUTPUT is left -- no call is made
+
+
+@dataclass(frozen=True)
+class CallBudgetDecision:
+    """The pre-call feasibility judgement for one turn.
+
+    `effective_max_tokens` is None on INFEASIBLE precisely because no call is
+    made: there is no output budget to state.
+    """
+    branch: str
+    ceiling: int
+    predicted_input: int
+    margin: int
+    available: int
+    requested_max_tokens: int
+    effective_max_tokens: int | None
+    anchored: bool
+
+    @property
+    def feasible(self) -> bool:
+        return self.branch != BudgetBranch.INFEASIBLE.value
+
+
+def decide_call_budget(
+    params: ContextBudgetParams,
+    predicted_input: int,
+    requested_max_tokens: int,
+    *,
+    anchored: bool,
+) -> CallBudgetDecision:
+    """Decide whether the next call fits, and with how much output budget.
+
+    The runtime constraint binds input and output together -- vLLM refuses on
+    ``input + max_tokens > context_length``, and a production death overshot by
+    exactly one token. Output is therefore the free variable: reserving the full
+    requested ``max_tokens`` unconditionally throws away capacity that is
+    actually usable.
+
+        available = ceiling - predicted_input - margin
+        available >= requested_max_tokens -> FULL,       proceed unchanged
+        available >= min_output           -> REDUCED,    proceed with `available`
+        otherwise                         -> INFEASIBLE, no call
+
+    Three branches and nothing else. There is no recovery arm and no retry: a
+    turn that does not fit cannot be made to fit by trying again, because the
+    message array only ever grows. Within MARGIN of the ceiling the judgement is
+    fail-closed by construction.
+
+    ``anchored`` selects the margin. An anchor-less prediction re-counts the
+    whole history locally and carries the larger measured error, so it gets the
+    larger margin; only a turn with no anchor at all is anchor-less.
+
+    Nothing here is invented. The ceiling, the margins and the output floor all
+    come from `params` as resolved in AP-4a; `predicted_input` comes from the
+    anchor chain. This function computes no ceiling of its own.
+    """
+    margin = params.margin(anchored=anchored)
+    available = params.ceiling - predicted_input - margin
+
+    if available >= requested_max_tokens:
+        branch = BudgetBranch.FULL.value
+        effective: int | None = requested_max_tokens
+    elif available >= params.min_output:
+        branch = BudgetBranch.REDUCED.value
+        effective = available
+    else:
+        branch = BudgetBranch.INFEASIBLE.value
+        effective = None
+
+    return CallBudgetDecision(
+        branch=branch,
+        ceiling=params.ceiling,
+        predicted_input=predicted_input,
+        margin=margin,
+        available=available,
+        requested_max_tokens=requested_max_tokens,
+        effective_max_tokens=effective,
+        anchored=anchored,
+    )
+
+
 # ============================================================================
 # Bootstrap Slots
 # ============================================================================

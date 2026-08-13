@@ -64,11 +64,16 @@ from .llm_client import call_llm
 from .loop_control import LoopControlState
 from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
+    BudgetBranch,
+    CallBudgetDecision,
     ContextBudgetError,
+    ContextBudgetParams,
     Termination,
     ToolErrorType,
+    WorkerErrorType,
     WorkerResult,
     WorkerTaskRequest,
+    decide_call_budget,
     make_worker_result,
     resolve_context_budget,
 )
@@ -154,19 +159,22 @@ def make_budget_event(
     delta_tokens: int,
     predicted_input: int,
     usage: dict[str, Any] | None,
-    ceiling: int,
-    ceiling_provenance: str,
+    budget: ContextBudgetParams,
+    decision: CallBudgetDecision,
 ) -> dict[str, Any]:
     """One context-budget observation for ``turn``.
 
-    Diagnostic only. ``ceiling``/``ceiling_provenance`` joined the record in
-    BL-077 AP-4a and are constant across a task -- they travel per turn so a
-    single entry is self-describing rather than needing a second lookup. Instance
-    identity stays out: the record describes a budget, not a machine.
+    Diagnostic only, and the single record type for this data -- the AP-4b
+    guard decision extends this entry rather than opening a competing one.
+    ``budget`` and ``decision`` are passed as objects, not unpacked scalars, so
+    a caller cannot hand in a ceiling that disagrees with the decision made
+    against it. Instance identity stays out: the record describes a budget, not
+    a machine.
 
-    ``actual_input``, ``residual`` and ``completion_tokens`` are None when the
-    response carried no usage block; the caller then holds the anchor at its
-    last *measured* value rather than advancing it on a guess.
+    ``actual_input``, ``residual`` and ``completion_tokens`` are None when no
+    usage was returned -- either because the response carried none, or because
+    the INFEASIBLE branch made no call at all. The caller then holds the anchor
+    at its last *measured* value rather than advancing it on a guess.
     """
     usage = usage if isinstance(usage, dict) else {}
     actual = usage.get("prompt_tokens")
@@ -181,8 +189,13 @@ def make_budget_event(
         "actual_input": actual,
         "residual": None if actual is None else actual - predicted_input,
         "completion_tokens": completion,
-        "ceiling": ceiling,
-        "ceiling_provenance": ceiling_provenance,
+        "ceiling": budget.ceiling,
+        "ceiling_provenance": budget.ceiling_provenance,
+        # --- AP-4b guard decision ---
+        "branch": decision.branch,
+        "margin": decision.margin,
+        "available": decision.available,
+        "effective_max_tokens": decision.effective_max_tokens,
     }
 
 
@@ -357,9 +370,69 @@ def run_worker_task(
             anchor, delta_tokens, len(delta_messages), tools_tokens,
         )
         sent_message_count = len(messages)
+
+        # --- Pre-call context budget cascade (BL-077 AP-4b) ---
+        # The one feasibility test in this loop. The runtime binds input and
+        # output together (input + max_tokens <= context_length), so output is
+        # the free variable: it is spent down before the call is refused.
+        # Anchor-less applies to a turn with no anchor at all -- normally only
+        # the first. A response without usage does not void an anchor already
+        # held; the delta window merely grows.
+        decision = decide_call_budget(
+            budget,
+            predicted_input,
+            bundle.profile.max_tokens,
+            anchored=anchor is not None,
+        )
+
+        if not decision.feasible:
+            # Fail-closed within MARGIN of the ceiling. No recovery arm and no
+            # retry: the message array only grows, so a turn that does not fit
+            # cannot be made to fit by trying again.
+            logger.warning(
+                "CONTEXT_LIMIT: turn %d cannot be served — ceiling=%d "
+                "predicted_input=%d margin=%d leaves %d, below min_output=%d",
+                turn, budget.ceiling, predicted_input, decision.margin,
+                decision.available, budget.min_output,
+            )
+            context_budget_events.append(make_budget_event(
+                turn=turn, anchor=anchor, delta_tokens=delta_tokens,
+                predicted_input=predicted_input, usage=None,
+                budget=budget, decision=decision,
+            ))
+            return make_worker_result(
+                request=request, task_id=task_id,
+                termination=Termination.CONTEXT_LIMIT,
+                total_turns=turn, total_tool_calls=total_tool_calls,
+                start_time=start_time, messages_tokens=predicted_input,
+                tool_call_log=tool_call_log,
+                think_block_count=think_block_count,
+                think_block_chars_total=think_block_chars_total,
+                error=(
+                    f"{WorkerErrorType.CONTEXT_LIMIT.value}: "
+                    f"predicted input {predicted_input} + margin "
+                    f"{decision.margin} leaves {decision.available} of ceiling "
+                    f"{budget.ceiling}, below the {budget.min_output}-token "
+                    f"output floor"
+                ),
+                think_blocks=think_blocks_debug if debug_think_blocks else None,
+                context_budget_events=context_budget_events,
+            )
+
+        if decision.branch == BudgetBranch.REDUCED.value:
+            logger.warning(
+                "CONTEXT_BUDGET_REDUCED: turn %d output budget cut %d -> %d "
+                "(ceiling=%d predicted_input=%d margin=%d)",
+                turn, decision.requested_max_tokens,
+                decision.effective_max_tokens, budget.ceiling,
+                predicted_input, decision.margin,
+            )
+
         logger.info(
-            "Turn %d (anchor=%s + %d new msgs = ≈%d input tokens) — calling LLM",
+            "Turn %d (anchor=%s + %d new msgs = ≈%d input tokens, "
+            "budget=%s max_tokens=%d) — calling LLM",
             turn, anchor, len(delta_messages), predicted_input,
+            decision.branch, decision.effective_max_tokens,
         )
 
         llm_response = call_llm(
@@ -368,7 +441,10 @@ def run_worker_task(
             vllm_base_url=vllm_base_url,
             model_id=bundle.profile.model_id,
             temperature=bundle.profile.temperature,
-            max_tokens=bundle.profile.max_tokens,
+            # The cascade's value, never bundle.profile.max_tokens: on the
+            # REDUCED branch the unreduced figure is exactly what would overrun
+            # the runtime's combined input+output limit.
+            max_tokens=decision.effective_max_tokens,
         )
 
         if llm_response.get("error"):
@@ -399,8 +475,8 @@ def run_worker_task(
             delta_tokens=delta_tokens,
             predicted_input=predicted_input,
             usage=llm_response.get("usage"),
-            ceiling=budget.ceiling,
-            ceiling_provenance=budget.ceiling_provenance,
+            budget=budget,
+            decision=decision,
         )
         context_budget_events.append(budget_event)
         logger.info("Context budget: %s", budget_event)

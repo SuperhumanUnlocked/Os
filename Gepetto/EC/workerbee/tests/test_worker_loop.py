@@ -38,6 +38,8 @@ from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import PreflightCheck, PreflightResult
 from Gepetto.EC.workerbee.result_envelope import (
     GovernanceBundle,
+    decide_call_budget,
+    resolve_context_budget,
     Limits,
     Permissions,
     ProfileInfo,
@@ -289,16 +291,30 @@ _EVENT_KEYS = {
     # Joined the record in BL-077 AP-4a; constant across a task, carried per
     # turn so a single entry is self-describing.
     "ceiling", "ceiling_provenance",
+    # Joined in AP-4b: the guard decision extends this entry rather than
+    # opening a competing record type.
+    "branch", "margin", "available", "effective_max_tokens",
 }
+
+
+def _ev_budget(ceiling: int = 32768):
+    """A resolved budget for event-shape tests (AP-4a)."""
+    return resolve_context_budget(ceiling, None)
+
+
+def _ev_decision(budget, predicted_input: int = 0, requested: int = 2048):
+    """A FULL-branch decision for event-shape tests (AP-4b)."""
+    return decide_call_budget(budget, predicted_input, requested, anchored=True)
 
 
 class TestBudgetEvent:
 
     def test_shape_and_residual(self):
+        _b = _ev_budget()
         event = make_budget_event(
             turn=3, anchor=21502, delta_tokens=1100, predicted_input=22610,
             usage={"prompt_tokens": 22841, "completion_tokens": 402},
-            ceiling=32768, ceiling_provenance="declared",
+            budget=_b, decision=_ev_decision(_b, predicted_input=22610),
         )
         assert set(event) == _EVENT_KEYS
         assert event["turn"] == 3
@@ -311,10 +327,11 @@ class TestBudgetEvent:
         """AP-1 forbade ceiling and provenance as belonging to a later AP; AP-4a
         is that AP, so they are now expected. Instance identity stays out: the
         record describes a budget, not a machine."""
+        _b = resolve_context_budget(32768, 16384)
         event = make_budget_event(
             turn=1, anchor=None, delta_tokens=10, predicted_input=20,
             usage={"prompt_tokens": 25, "completion_tokens": 5},
-            ceiling=16384, ceiling_provenance="qualified",
+            budget=_b, decision=_ev_decision(_b, predicted_input=20),
         )
         assert event["ceiling"] == 16384
         assert event["ceiling_provenance"] == "qualified"
@@ -325,9 +342,10 @@ class TestBudgetEvent:
             assert forbidden not in event
 
     def test_missing_usage_yields_nulls_not_guesses(self):
+        _b = _ev_budget()
         event = make_budget_event(
             turn=2, anchor=100, delta_tokens=10, predicted_input=118, usage=None,
-            ceiling=32768, ceiling_provenance="declared",
+            budget=_b, decision=_ev_decision(_b, predicted_input=118),
         )
         assert event["actual_input"] is None
         assert event["residual"] is None
@@ -336,10 +354,11 @@ class TestBudgetEvent:
 
     def test_non_integer_usage_is_rejected(self):
         """A malformed usage block must not poison the residual series."""
+        _b = _ev_budget()
         event = make_budget_event(
             turn=2, anchor=100, delta_tokens=10, predicted_input=118,
             usage={"prompt_tokens": None, "completion_tokens": "42"},
-            ceiling=32768, ceiling_provenance="declared",
+            budget=_b, decision=_ev_decision(_b, predicted_input=118),
         )
         assert event["actual_input"] is None
         assert event["residual"] is None
