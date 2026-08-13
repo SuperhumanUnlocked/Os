@@ -303,6 +303,17 @@ class ProfileInfo:
     context_limit: int
     max_tokens: int
     temperature: float
+    # --- BL-077 AP-3: additive diagnostics, carried from the registry row the
+    # bundle was assembled from. Nothing in the loop consumes them yet.
+    # runtime_profile_id: which row this is; a diagnostics record needs to be
+    #   able to name its own source.
+    # runtime_context_ceiling: socket for a ceiling bound to the launched
+    #   runtime (BL-052 fills it). None here is the point, not an omission.
+    # runtime_running: the row may not be running -- M2 returns best-available
+    #   when nothing is RUNNING. None means the caller did not state it.
+    runtime_profile_id: str | None = None
+    runtime_context_ceiling: int | None = None
+    runtime_running: bool | None = None
 
 
 @dataclass(frozen=True)
