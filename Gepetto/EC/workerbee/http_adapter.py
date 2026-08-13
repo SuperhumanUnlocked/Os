@@ -174,6 +174,13 @@ class RunRequest(BaseModel):
         description="Dynamic LLM endpoint from Registry via M2. "
                     "Overrides startup default. Format: http://host:port/v1",
     )
+    debug_think_blocks: bool = Field(
+        default=False,
+        description="Return think-block CONTENT in the result, not just the "
+                    "count/char metadata. Off by default: M2 does not set it, "
+                    "so the normal path is unchanged. Reachable by an operator "
+                    "calling this internal service directly for diagnosis.",
+    )
 
 
 def _to_domain(req: RunRequest) -> WorkerTaskRequest:
@@ -290,6 +297,7 @@ async def run_task(req: RunRequest):
             s1_base_url=app.state.s1_base_url,
             vllm_base_url=effective_vllm_url,
             execution_profiles=app.state.execution_profiles,
+            debug_think_blocks=req.debug_think_blocks,
         )
     except Exception as e:
         logger.exception("Unexpected error in worker loop")

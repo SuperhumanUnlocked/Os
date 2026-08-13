@@ -44,8 +44,11 @@ from Gepetto.EC.workerbee.result_envelope import (
     WorkerTaskRequest,
 )
 from Gepetto.EC.workerbee.worker_loop import (
+    FRAMING_TOKENS_PER_MESSAGE,
     estimate_tokens,
     extract_think_block,
+    make_budget_event,
+    predict_input_tokens,
     run_worker_task,
 )
 
@@ -234,6 +237,281 @@ class TestContextEstimation:
         msgs = [{"role": "user", "content": "x" * 400}]
         tokens = estimate_tokens(msgs)
         assert 80 < tokens < 150  # rough range
+
+
+# ============================================================================
+# Anchored Input Prediction (BL-077 AP-1 A)
+# ============================================================================
+
+
+class TestPredictInputTokens:
+
+    def test_anchored_turn_excludes_tools(self):
+        """The anchor already contains the tools array (the server counted it),
+        so an anchored prediction must NOT add it a second time."""
+        predicted = predict_input_tokens(
+            anchor=21502, delta_tokens=300, delta_message_count=2,
+            tools_tokens=999,
+        )
+        assert predicted == 21502 + 300 + 2 * FRAMING_TOKENS_PER_MESSAGE
+
+    def test_cold_turn_adds_tools(self):
+        """Turn 1 has nothing to anchor to: the delta is the whole array and the
+        tools array must be counted separately."""
+        predicted = predict_input_tokens(
+            anchor=None, delta_tokens=300, delta_message_count=2,
+            tools_tokens=999,
+        )
+        assert predicted == 300 + 2 * FRAMING_TOKENS_PER_MESSAGE + 999
+
+    def test_empty_delta_returns_anchor(self):
+        """Nothing appended since the anchored call → the anchor stands alone."""
+        assert predict_input_tokens(
+            anchor=21502, delta_tokens=0, delta_message_count=0, tools_tokens=999,
+        ) == 21502
+
+    def test_growth_is_bounded_by_the_delta(self):
+        """Two consecutive anchored predictions differ only by their deltas —
+        history never re-enters the arithmetic."""
+        a = predict_input_tokens(9000, 120, 1, 500)
+        b = predict_input_tokens(9000, 480, 2, 500)
+        assert b - a == (480 - 120) + FRAMING_TOKENS_PER_MESSAGE
+
+
+# ============================================================================
+# Context Budget Event Record (BL-077 AP-1 B)
+# ============================================================================
+
+
+_EVENT_KEYS = {
+    "turn", "anchor", "delta_tokens", "predicted_input",
+    "actual_input", "residual", "completion_tokens",
+}
+
+
+class TestBudgetEvent:
+
+    def test_shape_and_residual(self):
+        event = make_budget_event(
+            turn=3, anchor=21502, delta_tokens=1100, predicted_input=22610,
+            usage={"prompt_tokens": 22841, "completion_tokens": 402},
+        )
+        assert set(event) == _EVENT_KEYS
+        assert event["turn"] == 3
+        assert event["anchor"] == 21502
+        assert event["actual_input"] == 22841
+        assert event["completion_tokens"] == 402
+        assert event["residual"] == 22841 - 22610
+
+    def test_carries_no_ceiling_provenance_or_identity(self):
+        """Invariant: those belong to later APs and must not appear early."""
+        event = make_budget_event(
+            turn=1, anchor=None, delta_tokens=10, predicted_input=20,
+            usage={"prompt_tokens": 25, "completion_tokens": 5},
+        )
+        for forbidden in (
+            "context_limit", "ceiling", "budget", "headroom",
+            "model_id", "task_id", "correlation_id", "instance", "provider",
+        ):
+            assert forbidden not in event
+
+    def test_missing_usage_yields_nulls_not_guesses(self):
+        event = make_budget_event(
+            turn=2, anchor=100, delta_tokens=10, predicted_input=118, usage=None,
+        )
+        assert event["actual_input"] is None
+        assert event["residual"] is None
+        assert event["completion_tokens"] is None
+        assert event["predicted_input"] == 118  # prediction still recorded
+
+    def test_non_integer_usage_is_rejected(self):
+        """A malformed usage block must not poison the residual series."""
+        event = make_budget_event(
+            turn=2, anchor=100, delta_tokens=10, predicted_input=118,
+            usage={"prompt_tokens": None, "completion_tokens": "42"},
+        )
+        assert event["actual_input"] is None
+        assert event["residual"] is None
+        assert event["completion_tokens"] is None
+
+
+# ============================================================================
+# Anchor Chain Through the Loop (BL-077 AP-1 A/B/C)
+# ============================================================================
+
+
+def _llm_stop_response_no_usage(content: str = "done") -> dict:
+    """A stop response whose provider omitted the usage block."""
+    return {
+        "choices": [{
+            "message": {"content": content, "tool_calls": []},
+            "finish_reason": "stop",
+        }],
+        "_wall_clock_ms": 800,
+    }
+
+
+class TestContextBudgetEvents:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
+    def test_one_event_per_turn_and_anchor_chains(
+        self, mock_exec, mock_llm, mock_preflight
+    ):
+        """Turn N's anchor is turn N-1's measured prompt_tokens."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_list", {"path": "M2/"}),  # prompt 100
+            _llm_stop_response("M2 has policy, flow, identity."),     # prompt 200
+        ]
+        mock_exec.return_value = _exec_success()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        events = result.context_budget_events
+        assert [e["turn"] for e in events] == [1, 2]
+        assert events[0]["anchor"] is None          # cold turn
+        assert events[0]["actual_input"] == 100
+        assert events[1]["anchor"] == 100           # chained off turn 1
+        assert events[1]["actual_input"] == 200
+        assert events[1]["completion_tokens"] == 50
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
+    def test_residuals_are_numerically_usable(
+        self, mock_exec, mock_llm, mock_preflight
+    ):
+        """The one output the BL cannot close without: residual = actual −
+        predicted on every measured turn, with no null holes in between."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_list", {"path": "M2/"}),
+            _llm_stop_response("done"),
+        ]
+        mock_exec.return_value = _exec_success()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        for e in result.context_budget_events:
+            assert e["residual"] == e["actual_input"] - e["predicted_input"]
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_cold_turn_is_marked_by_a_null_anchor(self, mock_llm, mock_preflight):
+        """Turn 1 has no anchor. A null anchor is how a consumer tells the
+        cold-estimate residual apart from the anchored ones it can calibrate on."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_stop_response("x")
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        event = result.context_budget_events[0]
+        assert event["anchor"] is None
+        # Cold prediction covers the whole array AND the tools array, so it must
+        # exceed a bare message-only estimate of that same array.
+        assert event["predicted_input"] > event["delta_tokens"]
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_published_figure_is_the_anchor_when_nothing_was_appended(
+        self, mock_llm, mock_preflight
+    ):
+        """Terminating on stop appends nothing after the call, so the one
+        published input figure IS the server's own count — not an estimate."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_stop_response("answer")
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.messages_array_tokens_final == 200  # usage.prompt_tokens
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
+    def test_missing_usage_holds_the_anchor(
+        self, mock_exec, mock_llm, mock_preflight
+    ):
+        """A response without usage must not advance the anchor onto a guess —
+        the chain holds at the last measured value and spans two calls."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.side_effect = [
+            _llm_tool_call_response("access_list", {"path": "M2/"}),  # prompt 100
+            _llm_stop_response_no_usage("done"),                      # no usage
+        ]
+        mock_exec.return_value = _exec_success()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        events = result.context_budget_events
+        assert events[1]["anchor"] == 100
+        assert events[1]["actual_input"] is None
+        assert events[1]["residual"] is None
+        # Anchor held at 100; the assistant+tool messages appended since are
+        # estimated on top of it, so the published figure exceeds the anchor.
+        assert result.messages_array_tokens_final > 100
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_preflight_failure_records_no_events(self, mock_llm, mock_preflight):
+        """No LLM call, nothing to anchor on, no fabricated series."""
+        mock_preflight.return_value = _preflight_fail("vLLM not reachable")
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.context_budget_events == []
+        assert result.messages_array_tokens_final == 0
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_llm_error_records_no_event_but_keeps_prior_series(
+        self, mock_llm, mock_preflight
+    ):
+        """A transport error carries no usage; padding the series with an
+        all-null entry would make it unusable for calibration."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_error_response()
+
+        result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        assert result.termination == "llm_error"
+        assert result.context_budget_events == []
+
+
+# ============================================================================
+# Assistant-Message Key Inventory (BL-077 AP-1 E)
+# ============================================================================
+
+
+class TestKeyInventory:
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
+    def test_logs_every_key_and_appends_message_unchanged(
+        self, mock_exec, mock_llm, mock_preflight, caplog
+    ):
+        """Observation only: every provider key is reported with its size, and
+        the message reaches the array exactly as received."""
+        mock_preflight.return_value = _preflight_pass()
+        response = _llm_tool_call_response("access_list", {"path": "M2/"})
+        response["choices"][0]["message"]["reasoning_content"] = "residue" * 10
+        mock_llm.side_effect = [response, _llm_stop_response("done")]
+        mock_exec.return_value = _exec_success()
+
+        with caplog.at_level("INFO", logger="Gepetto.EC.workerbee.worker_loop"):
+            result = run_worker_task(_request(), "http://s1", "http://vllm")
+
+        inventory = [r for r in caplog.messages if "assistant-message keys" in r]
+        assert len(inventory) == 1
+        # Every key of the raw dict is reported, including the unexplained
+        # residue that sits beyond `content` — nothing is filtered out.
+        for key in ("content", "tool_calls", "reasoning_content"):
+            assert key in inventory[0]
+        # Nothing was dropped on the strength of the observation.
+        assert result.termination == "final_answer"
+        assert result.total_tool_calls == 1
 
 
 # ============================================================================

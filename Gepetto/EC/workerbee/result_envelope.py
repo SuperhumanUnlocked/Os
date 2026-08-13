@@ -402,6 +402,12 @@ class WorkerResult:
     termination = what happened (enum).
     error = why (diagnostic detail, free-form).
     final_answer is non-null ONLY when LLM terminated with finish_reason=stop.
+
+    messages_array_tokens_final is the ONE published input-token quantity: the
+    anchored prediction (server-measured prompt_tokens + estimate of what was
+    appended since) of what the next call would cost, not a whole-history local
+    estimate. It is the same arithmetic the context_budget_events series
+    records, so the two can never contradict each other.
     """
     task_id: str
     correlation_id: str
@@ -417,6 +423,10 @@ class WorkerResult:
     final_answer: str | None = None
     error: str | None = None
     think_blocks: list[str] | None = None  # Debug mode only
+    # Per-turn context-budget observations (BL-077 AP-1). Diagnostic only:
+    # anchor, delta, prediction, residual, completion_tokens -- no ceiling, no
+    # provenance, no instance identity. Empty when no LLM call was measured.
+    context_budget_events: list[dict[str, Any]] = field(default_factory=list)
 
 
 def make_worker_result(
@@ -433,6 +443,7 @@ def make_worker_result(
     final_answer: str | None = None,
     error: str | None = None,
     think_blocks: list[str] | None = None,
+    context_budget_events: list[dict[str, Any]] | None = None,
 ) -> WorkerResult:
     return WorkerResult(
         task_id=task_id,
@@ -449,4 +460,8 @@ def make_worker_result(
         final_answer=final_answer,
         error=error,
         think_blocks=think_blocks,
+        # Copied, not aliased: the loop keeps appending to its live list after
+        # this frozen result is built (retry paths), and a shared reference
+        # would let a returned result mutate underneath its consumer.
+        context_budget_events=list(context_budget_events or []),
     )

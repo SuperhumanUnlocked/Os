@@ -45,6 +45,7 @@ _DIAGNOSTIC_KEYS = (
     "total_tool_calls",
     "total_wall_clock_ms",
     "messages_array_tokens_final",
+    "context_budget_events",
 )
 
 
@@ -64,7 +65,15 @@ class WorkerDiagnosticsDTO(BaseModel):
     total_turns: int = 0
     total_tool_calls: int = 0
     total_wall_clock_ms: int = 0
+    # The one published input-token quantity (BL-077 AP-1). Upstream this is now
+    # the anchored figure -- the server's own prompt_tokens plus an estimate of
+    # what was appended since -- not a whole-history local estimate. The field
+    # name and meaning ("context the next call would carry") are unchanged, so
+    # the UI telemetry bar keeps rendering it; only its accuracy changed.
     messages_array_tokens_final: int = 0
+    # Per-turn anchor/prediction/residual observations. Diagnostic series for
+    # later calibration; carries no ceiling, provenance or instance identity.
+    context_budget_events: List[dict] = Field(default_factory=list)
 
 
 class ExecuteWorkerResultDTO(BaseModel):
@@ -106,6 +115,7 @@ class ExecuteWorkerResultDTO(BaseModel):
                 total_tool_calls=payload.get("total_tool_calls") or 0,
                 total_wall_clock_ms=payload.get("total_wall_clock_ms") or 0,
                 messages_array_tokens_final=payload.get("messages_array_tokens_final") or 0,
+                context_budget_events=list(payload.get("context_budget_events") or []),
             )
         return cls(
             final_answer=payload.get("final_answer"),

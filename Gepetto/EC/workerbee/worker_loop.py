@@ -39,10 +39,13 @@ Worker Loop
 Core multi-turn agentic cycle:
   RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE
 
-Messages grow per turn (~4 chars/token heuristic); tool results run the AD-3.3
-pipeline (Phase 1 = truncation); governance fields (client_id) are injected at
-tool execution, never in the LLM; think blocks are tracked (metadata always,
-content debug-only); every termination path produces a WorkerResult.
+Input size is anchored on the server's own usage.prompt_tokens and only the
+messages appended since that call are estimated (~4 chars/token heuristic), so
+one figure — never two — is published per run and every turn leaves an
+anchor/prediction/residual record. Tool results run the AD-3.3 pipeline
+(Phase 1 = truncation); governance fields (client_id) are injected at tool
+execution, never in the LLM; think blocks are tracked (metadata always, content
+debug-only); every termination path produces a WorkerResult.
 """
 
 from __future__ import annotations
@@ -110,6 +113,68 @@ def estimate_tokens(messages: list[dict]) -> int:
     """Rough token estimate: ~4 chars per token (Phase 1 heuristic)."""
     total_chars = sum(len(json.dumps(m, ensure_ascii=False)) for m in messages)
     return total_chars // 4
+
+
+# Chat-template wrapper per message (role tags, turn delimiters) that
+# estimate_tokens structurally cannot see: it counts the JSON we hold, not the
+# prompt the server renders from it.
+FRAMING_TOKENS_PER_MESSAGE = 4
+
+
+def predict_input_tokens(
+    anchor: int | None,
+    delta_tokens: int,
+    delta_message_count: int,
+    tools_tokens: int,
+) -> int:
+    """Predict the next call's prompt_tokens, anchored on the server's own count.
+
+    ``anchor`` is ``usage.prompt_tokens`` of the previous response: the server's
+    measurement of everything sent then -- messages AND the tools array, rendered
+    its way (tool calls as XML, tool_call_id kept, prior reasoning re-tokenised).
+    A whole-history local count measures a different payload than that, so only
+    what has been appended *since* is estimated here: the estimator error is
+    bounded by the delta instead of compounding over the whole array. Tool
+    results are the one content type estimate_tokens over-counts, so a delta
+    errs high.
+
+    ``anchor is None`` is the first turn -- nothing to anchor to, so the delta is
+    the whole array and ``tools_tokens`` must be added separately. That turn's
+    residual is the cold-estimate error and is expected to be large.
+    """
+    framed = delta_tokens + FRAMING_TOKENS_PER_MESSAGE * delta_message_count
+    return framed + tools_tokens if anchor is None else anchor + framed
+
+
+def make_budget_event(
+    turn: int,
+    anchor: int | None,
+    delta_tokens: int,
+    predicted_input: int,
+    usage: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """One context-budget observation for ``turn``.
+
+    Diagnostic only: no ceiling, no provenance, no instance identity -- those
+    belong to later APs and must not appear early. ``actual_input``, ``residual``
+    and ``completion_tokens`` are None when the response carried no usage block;
+    the caller then holds the anchor at its last *measured* value rather than
+    advancing it on a guess.
+    """
+    usage = usage if isinstance(usage, dict) else {}
+    actual = usage.get("prompt_tokens")
+    completion = usage.get("completion_tokens")
+    actual = actual if isinstance(actual, int) else None
+    completion = completion if isinstance(completion, int) else None
+    return {
+        "turn": turn,
+        "anchor": anchor,
+        "delta_tokens": delta_tokens,
+        "predicted_input": predicted_input,
+        "actual_input": actual,
+        "residual": None if actual is None else actual - predicted_input,
+        "completion_tokens": completion,
+    }
 
 
 # ============================================================================
@@ -204,9 +269,37 @@ def run_worker_task(
     write_ops_count = 0
     max_write_ops = bundle.limits.max_write_ops_per_task
 
+    # --- Context-budget anchoring (BL-077 AP-1) ---
+    # anchor = usage.prompt_tokens of the last response we could measure;
+    # anchor_index = len(messages) as sent on that call, so messages[anchor_index:]
+    # is exactly what has been appended since. A response without usage leaves
+    # both untouched: the chain then spans two calls, which is still correct
+    # arithmetic (anchor + everything appended since the anchored call).
+    tools_tokens = estimate_tokens(tools)
+    context_budget_events: list[dict[str, Any]] = []
+    anchor: int | None = None
+    anchor_index = 0
+
+    def published_input_tokens() -> int:
+        """The single published input-token quantity: the anchored prediction of
+        what the next call would cost. Same arithmetic as the event series, so no
+        consumer can be handed two contradictory input counts."""
+        delta = messages[anchor_index:]
+        return predict_input_tokens(
+            anchor, estimate_tokens(delta), len(delta), tools_tokens,
+        )
+
     for turn in range(1, max_turns + 1):
-        msgs_tokens = estimate_tokens(messages)
-        logger.info("Turn %d (≈%d tokens) — calling LLM", turn, msgs_tokens)
+        delta_messages = messages[anchor_index:]
+        delta_tokens = estimate_tokens(delta_messages)
+        predicted_input = predict_input_tokens(
+            anchor, delta_tokens, len(delta_messages), tools_tokens,
+        )
+        sent_message_count = len(messages)
+        logger.info(
+            "Turn %d (anchor=%s + %d new msgs = ≈%d input tokens) — calling LLM",
+            turn, anchor, len(delta_messages), predicted_input,
+        )
 
         llm_response = call_llm(
             messages=messages,
@@ -225,13 +318,32 @@ def run_worker_task(
             return make_worker_result(
                 request=request, task_id=task_id, termination=Termination.LLM_ERROR,
                 total_turns=turn, total_tool_calls=total_tool_calls,
-                start_time=start_time, messages_tokens=msgs_tokens,
+                start_time=start_time, messages_tokens=predicted_input,
                 tool_call_log=tool_call_log,
                 think_block_count=think_block_count,
                 think_block_chars_total=think_block_chars_total,
                 error=llm_response.get("message", "unknown LLM error"),
                 think_blocks=think_blocks_debug if debug_think_blocks else None,
+                context_budget_events=context_budget_events,
             )
+
+        # --- Context-budget event (B) ---
+        # Recorded only for calls that actually returned: a transport error
+        # carries no usage, so an all-null entry would pad the residual series
+        # with nothing measurable. A gap in `turn` numbering is the honest
+        # record of an errored call.
+        budget_event = make_budget_event(
+            turn=turn,
+            anchor=anchor,
+            delta_tokens=delta_tokens,
+            predicted_input=predicted_input,
+            usage=llm_response.get("usage"),
+        )
+        context_budget_events.append(budget_event)
+        logger.info("Context budget: %s", budget_event)
+        if budget_event["actual_input"] is not None:
+            anchor = budget_event["actual_input"]
+            anchor_index = sent_message_count
 
         choice = llm_response.get("choices", [{}])[0]
         message = choice.get("message", {})
@@ -251,6 +363,19 @@ def run_worker_task(
 
         # --- Case 1: Tool calls ---
         if finish_reason == "tool_calls" and tool_calls:
+            # (E) Key inventory — observation only. Full key set of the raw
+            # provider dict with per-key JSON-serialised char length, to locate
+            # the residue that sits beyond `content`. Nothing is dropped,
+            # filtered or normalised on the strength of what this finds: the
+            # message is appended exactly as received.
+            logger.info(
+                "Turn %d assistant-message keys: %s",
+                turn,
+                {
+                    k: len(json.dumps(v, ensure_ascii=False, default=str))
+                    for k, v in message.items()
+                },
+            )
             messages.append(message)
 
             for tc in tool_calls:
@@ -336,12 +461,13 @@ def run_worker_task(
                         termination=Termination(loop_decision.termination),
                         total_turns=turn, total_tool_calls=total_tool_calls,
                         start_time=start_time,
-                        messages_tokens=estimate_tokens(messages),
+                        messages_tokens=published_input_tokens(),
                         tool_call_log=tool_call_log,
                         think_block_count=think_block_count,
                         think_block_chars_total=think_block_chars_total,
                         error=abort_error,
                         think_blocks=think_blocks_debug if debug_think_blocks else None,
+                        context_budget_events=context_budget_events,
                     )
 
                 # Write-ops counter (INV-2)
@@ -357,12 +483,13 @@ def run_worker_task(
                             termination=Termination.WRITE_LIMIT_EXCEEDED,
                             total_turns=turn, total_tool_calls=total_tool_calls,
                             start_time=start_time,
-                            messages_tokens=estimate_tokens(messages),
+                            messages_tokens=published_input_tokens(),
                             tool_call_log=tool_call_log,
                             think_block_count=think_block_count,
                             think_block_chars_total=think_block_chars_total,
                             error=f"Write limit exceeded: {write_ops_count}/{max_write_ops} (last: {tool_name})",
                             think_blocks=think_blocks_debug if debug_think_blocks else None,
+                            context_budget_events=context_budget_events,
                         )
 
             stag = degeneration.check()
@@ -373,12 +500,13 @@ def run_worker_task(
                     termination=Termination.STAGNATION,
                     total_turns=turn, total_tool_calls=total_tool_calls,
                     start_time=start_time,
-                    messages_tokens=estimate_tokens(messages),
+                    messages_tokens=published_input_tokens(),
                     tool_call_log=tool_call_log,
                     think_block_count=think_block_count,
                     think_block_chars_total=think_block_chars_total,
                     error=stag.detail,
                     think_blocks=think_blocks_debug if debug_think_blocks else None,
+                    context_budget_events=context_budget_events,
                 )
 
         # --- Case 2: Final answer (stop) ---
@@ -389,12 +517,13 @@ def run_worker_task(
                 termination=Termination.FINAL_ANSWER,
                 total_turns=turn, total_tool_calls=total_tool_calls,
                 start_time=start_time,
-                messages_tokens=estimate_tokens(messages),
+                messages_tokens=published_input_tokens(),
                 tool_call_log=tool_call_log,
                 think_block_count=think_block_count,
                 think_block_chars_total=think_block_chars_total,
                 final_answer=final_answer,
                 think_blocks=think_blocks_debug if debug_think_blocks else None,
+                context_budget_events=context_budget_events,
             )
 
         # --- Case 3: Length (max_tokens exhausted) ---
@@ -404,12 +533,13 @@ def run_worker_task(
                 termination=Termination.FINISH_LENGTH,
                 total_turns=turn, total_tool_calls=total_tool_calls,
                 start_time=start_time,
-                messages_tokens=estimate_tokens(messages),
+                messages_tokens=published_input_tokens(),
                 tool_call_log=tool_call_log,
                 think_block_count=think_block_count,
                 think_block_chars_total=think_block_chars_total,
                 error="finish_reason=length (max_tokens exhausted or think-block overflow)",
                 think_blocks=think_blocks_debug if debug_think_blocks else None,
+                context_budget_events=context_budget_events,
             )
 
         # --- Case 4: Empty turn (no tool calls, no stop) ---
@@ -422,12 +552,13 @@ def run_worker_task(
                     termination=Termination.STAGNATION,
                     total_turns=turn, total_tool_calls=total_tool_calls,
                     start_time=start_time,
-                    messages_tokens=estimate_tokens(messages),
+                    messages_tokens=published_input_tokens(),
                     tool_call_log=tool_call_log,
                     think_block_count=think_block_count,
                     think_block_chars_total=think_block_chars_total,
                     error=stag.detail,
                     think_blocks=think_blocks_debug if debug_think_blocks else None,
+                    context_budget_events=context_budget_events,
                 )
             # Append whatever the LLM said and continue
             if content:
@@ -437,10 +568,11 @@ def run_worker_task(
     return make_worker_result(
         request=request, task_id=task_id, termination=Termination.MAX_TURNS,
         total_turns=max_turns, total_tool_calls=total_tool_calls,
-        start_time=start_time, messages_tokens=estimate_tokens(messages),
+        start_time=start_time, messages_tokens=published_input_tokens(),
         tool_call_log=tool_call_log,
         think_block_count=think_block_count,
         think_block_chars_total=think_block_chars_total,
         error=f"{max_turns}/{max_turns} turns exhausted",
         think_blocks=think_blocks_debug if debug_think_blocks else None,
+        context_budget_events=context_budget_events,
     )
