@@ -114,6 +114,93 @@ def extract_think_block(content: str | None) -> tuple[str | None, str | None]:
 
 
 # ============================================================================
+# Assistant History Message (BL-077 AP-5)
+#
+# One shape for an assistant turn in the history array, built by one function,
+# used by every site that appends one. Before AP-5 the tool-call branch pushed
+# the raw provider dict while the empty-turn branch rebuilt a different one, so
+# the two paths disagreed about what an assistant turn even is.
+# ============================================================================
+
+
+def has_substance(content: str) -> bool:
+    """Whether an assistant turn carries anything worth putting in the history.
+
+    Non-whitespace content only. The previous `if content:` admitted a lone
+    "\\n": a message that costs per-message framing tokens, enlarges the anchor
+    delta and occupies a turn in the degeneration record while contributing no
+    text either a reader or the model can use.
+
+    A think block IS content and survives this untouched -- a turn whose whole
+    payload is reasoning is substantive and is carried verbatim. This predicate
+    normalises whitespace; it does not filter reasoning.
+    """
+    return bool(content.strip())
+
+
+def normalise_tool_calls(
+    tool_calls: list[dict[str, Any]],
+    *,
+    turn: int,
+    call_offset: int,
+) -> list[dict[str, Any]]:
+    """Normalise provider tool calls to the one shape the history carries.
+
+    Every entry ends up with ``id``, ``function.name`` and ``function.arguments``
+    whether or not the provider sent them, so no consumer has to re-derive a
+    missing field.
+
+    The substitute id is formed HERE -- before the assistant message is built --
+    and is the same value the executor loop derives for the same call
+    (``tc_{turn}_{call_offset+index}``). That ordering is the point: previously
+    the id was invented *after* the assistant message had already been appended,
+    so an id-less provider tool call left an assistant message with no id while
+    the tool message answering it referenced a key that appeared nowhere else in
+    the conversation. Both messages now carry the same key by construction.
+
+    ``index`` is used only to number substitute ids. It never pairs a call with
+    a result: the caller iterates these dicts and reads ``id`` off each one.
+    """
+    normalised: list[dict[str, Any]] = []
+    for index, tc in enumerate(tool_calls):
+        fn = tc.get("function") or {}
+        normalised.append({
+            # `or` not `get(default)`: a provider that sends an explicit null id
+            # must also get a substitute, otherwise "always carries id" is false.
+            "id": tc.get("id") or f"tc_{turn}_{call_offset + index}",
+            # Constant, not passed through: every entry here is a function call
+            # by construction, and the request-side contract is ours to state.
+            "type": "function",
+            "function": {
+                "name": fn.get("name", "unknown"),
+                "arguments": fn.get("arguments", "{}"),
+            },
+        })
+    return normalised
+
+
+def assistant_history_message(
+    content: str,
+    tool_calls: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build the assistant message the history array carries.
+
+    Symmetry, not preservation: both append sites admit exactly this field set.
+    Provider keys beyond it -- reasoning residue and anything else a runtime
+    volunteers -- are deliberately not carried, because nothing validates that
+    they are legal on the *request* side, and the history is a request payload.
+    They remain observable in the raw-response key inventory at the call site.
+
+    `tool_calls` is omitted entirely when empty rather than sent as [], so a
+    turn that produced no calls does not claim an empty list it never made.
+    """
+    message: dict[str, Any] = {"role": "assistant", "content": content}
+    if tool_calls:
+        message["tool_calls"] = tool_calls
+    return message
+
+
+# ============================================================================
 # Context Estimation
 # ============================================================================
 
@@ -573,11 +660,11 @@ def run_worker_task(
 
         # --- Case 1: Tool calls ---
         if finish_reason == "tool_calls" and tool_calls:
-            # (E) Key inventory — observation only. Full key set of the raw
-            # provider dict with per-key JSON-serialised char length, to locate
-            # the residue that sits beyond `content`. Nothing is dropped,
-            # filtered or normalised on the strength of what this finds: the
-            # message is appended exactly as received.
+            # (AP-1 E) Key inventory — observation of the RAW provider dict,
+            # with per-key JSON-serialised char length, to locate the residue
+            # that sits beyond `content`. Nothing is dropped or kept on the
+            # strength of what this finds; it is the record of what arrived,
+            # which is now distinct from what is appended (see AP-5 below).
             logger.info(
                 "Turn %d assistant-message keys: %s",
                 turn,
@@ -586,13 +673,21 @@ def run_worker_task(
                     for k, v in message.items()
                 },
             )
-            messages.append(message)
 
-            for tc in tool_calls:
-                fn = tc.get("function", {})
-                tc_id = tc.get("id", f"tc_{turn}_{total_tool_calls}")
-                tool_name = fn.get("name", "unknown")
-                args_raw = fn.get("arguments", "{}")
+            # Ids are formed BEFORE the assistant message is built, and the
+            # executor iterates the normalised list, so the assistant message
+            # and every tool message answering it carry the same keys by
+            # construction rather than by two sites agreeing to guess alike.
+            normalised_calls = normalise_tool_calls(
+                tool_calls, turn=turn, call_offset=total_tool_calls,
+            )
+            messages.append(assistant_history_message(content, normalised_calls))
+
+            for tc in normalised_calls:
+                fn = tc["function"]
+                tc_id = tc["id"]
+                tool_name = fn["name"]
+                args_raw = fn["arguments"]
                 trace_ref = f"toolcall-{total_tool_calls:04d}"
 
                 try:
@@ -770,9 +865,21 @@ def run_worker_task(
                     think_blocks=think_blocks_debug if debug_think_blocks else None,
                     context_budget_events=context_budget_events,
                 )
+            # Tool calls can reach Case 4 when finish_reason is outside the
+            # three handled values. Nothing dispatched them, so they are not
+            # appended: an unanswered call in the history would tell the next
+            # turn that work was started and abandoned, and would leave a
+            # tool_call_id no tool message will ever reference. Their arrival is
+            # still worth knowing about, so it is said out loud.
+            if tool_calls:
+                logger.warning(
+                    "Turn %d: %d unexecuted tool call(s) not appended to history "
+                    "(finish_reason=%r) — Case 4 does not dispatch",
+                    turn, len(tool_calls), finish_reason,
+                )
             # Append whatever the LLM said and continue
-            if content:
-                messages.append({"role": "assistant", "content": content})
+            if has_substance(content):
+                messages.append(assistant_history_message(content))
 
     # --- Max turns exhausted ---
     return make_worker_result(

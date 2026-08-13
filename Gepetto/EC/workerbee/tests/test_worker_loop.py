@@ -521,11 +521,18 @@ class TestKeyInventory:
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     @patch("Gepetto.EC.workerbee.worker_loop.execute_tool_call")
-    def test_logs_every_key_and_appends_message_unchanged(
+    def test_logs_every_key_of_the_raw_response(
         self, mock_exec, mock_llm, mock_preflight, caplog
     ):
-        """Observation only: every provider key is reported with its size, and
-        the message reaches the array exactly as received."""
+        """Observation only: every provider key is reported with its size.
+
+        Renamed at BL-077 AP-5. The inventory still observes the RAW response
+        dict, but the message that reaches the array is now normalised, so the
+        old name ("appends message unchanged") described behaviour the code
+        deliberately no longer has. What the inventory records and what the
+        history carries are two different things by design; AP-5's suite owns
+        the second.
+        """
         mock_preflight.return_value = _preflight_pass()
         response = _llm_tool_call_response("access_list", {"path": "M2/"})
         response["choices"][0]["message"]["reasoning_content"] = "residue" * 10
