@@ -515,7 +515,10 @@ class TestDecisionRecord:
             "turn", "anchor", "delta_tokens", "predicted_input", "actual_input",
             "residual", "completion_tokens", "ceiling", "ceiling_provenance",
             "branch", "margin", "available", "effective_max_tokens",
+            "breach",
         }
+        # AP-4c rides on this entry; it does not open a parallel series.
+        assert result.context_budget_events[0]["breach"] is None
         # One series, on the field AP-1 created.
         assert isinstance(result.context_budget_events, list)
 

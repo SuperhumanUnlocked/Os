@@ -613,6 +613,108 @@ def decide_call_budget(
     )
 
 
+class BreachClass(str, Enum):
+    """Who owns a context-budget breach that arrived despite the guard.
+
+    The guard asserted three things when it authorised the call: the ceiling it
+    used, the input it predicted, and the output budget it sent. A 400 falsifies
+    at least one of them, and which one decides who is sent after it. Attributing
+    every breach to the ceiling would dispatch BL-052 after a configuration
+    defect when the margin may simply be too small.
+    """
+    CEILING_CONTRACT = "ceiling_contract_breach"    # owner: BL-052
+    PREDICTION = "prediction_breach"                # owner: D9 calibration
+    REQUEST_PLUMBING = "request_plumbing_breach"    # owner: this BL
+    UNCLASSIFIED = "unclassified"                   # numbers unreadable
+
+
+@dataclass(frozen=True)
+class ContextBudgetBreach:
+    """A refused call, attributed against what the guard asserted.
+
+    `classification` is a tuple because causes are not exclusive: a ceiling that
+    was wrong AND a prediction that was short is two findings for two owners,
+    not a precedence contest.
+    """
+    classification: tuple[str, ...]
+    reported_input: int | None
+    reported_output: int | None
+    reported_context_length: int | None
+
+    def as_record(self) -> dict[str, Any]:
+        """The diagnostic as it travels on the per-turn budget entry.
+
+        Only the *reported* numbers and the verdict: the three asserted values
+        are already on that entry (ceiling, predicted_input + margin,
+        effective_max_tokens), so repeating them here would create a second
+        place for them to disagree.
+        """
+        return {
+            "classification": list(self.classification),
+            "reported_input": self.reported_input,
+            "reported_output": self.reported_output,
+            "reported_context_length": self.reported_context_length,
+        }
+
+
+def classify_context_breach(
+    overflow: dict[str, Any],
+    decision: CallBudgetDecision,
+) -> ContextBudgetBreach:
+    """Attribute a context-overflow refusal to what it falsified.
+
+    Compares the runtime's own numbers against the three things the guard
+    asserted when it let the call through. Every value on both sides is either
+    reported by the runtime or already held by the guard -- nothing is invented,
+    and no number is derived to fill a gap.
+
+        reported_context_length < ceiling  -> the ceiling was not the real one
+        reported_input > predicted + margin -> the prediction, margin included,
+                                               did not cover the true input
+        reported_output != effective        -> the value sent was not the value
+                                               decided
+
+    A reported context length at or **above** the ceiling used is never a
+    breach: a governed budget below the container window is legitimate and
+    expected, and is in fact the normal configuration.
+
+    An unreadable quantity simply cannot fire its rule. When no rule fires --
+    because the numbers were missing, or because all three agree and the refusal
+    is a genuine puzzle -- the verdict is UNCLASSIFIED rather than silence. The
+    call was still refused; something is wrong and saying nothing would hide it.
+    """
+    reported_input = overflow.get("reported_input")
+    reported_output = overflow.get("reported_output")
+    reported_context_length = overflow.get("reported_context_length")
+
+    flags: list[str] = []
+    if (
+        reported_context_length is not None
+        and reported_context_length < decision.ceiling
+    ):
+        flags.append(BreachClass.CEILING_CONTRACT.value)
+    if (
+        reported_input is not None
+        and reported_input > decision.predicted_input + decision.margin
+    ):
+        flags.append(BreachClass.PREDICTION.value)
+    if (
+        reported_output is not None
+        and reported_output != decision.effective_max_tokens
+    ):
+        flags.append(BreachClass.REQUEST_PLUMBING.value)
+
+    if not flags:
+        flags.append(BreachClass.UNCLASSIFIED.value)
+
+    return ContextBudgetBreach(
+        classification=tuple(flags),
+        reported_input=reported_input,
+        reported_output=reported_output,
+        reported_context_length=reported_context_length,
+    )
+
+
 # ============================================================================
 # Bootstrap Slots
 # ============================================================================

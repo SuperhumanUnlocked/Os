@@ -294,6 +294,8 @@ _EVENT_KEYS = {
     # Joined in AP-4b: the guard decision extends this entry rather than
     # opening a competing record type.
     "branch", "margin", "available", "effective_max_tokens",
+    # Joined in AP-4c: breach attribution, None on every turn not refused.
+    "breach",
 }
 
 

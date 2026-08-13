@@ -66,6 +66,7 @@ from .preflight import check_bootstrap_budget, run_preflight
 from .result_envelope import (
     BudgetBranch,
     CallBudgetDecision,
+    ContextBudgetBreach,
     ContextBudgetError,
     ContextBudgetParams,
     Termination,
@@ -73,6 +74,7 @@ from .result_envelope import (
     WorkerErrorType,
     WorkerResult,
     WorkerTaskRequest,
+    classify_context_breach,
     decide_call_budget,
     make_worker_result,
     resolve_context_budget,
@@ -161,6 +163,7 @@ def make_budget_event(
     usage: dict[str, Any] | None,
     budget: ContextBudgetParams,
     decision: CallBudgetDecision,
+    breach: ContextBudgetBreach | None = None,
 ) -> dict[str, Any]:
     """One context-budget observation for ``turn``.
 
@@ -175,12 +178,21 @@ def make_budget_event(
     usage was returned -- either because the response carried none, or because
     the INFEASIBLE branch made no call at all. The caller then holds the anchor
     at its last *measured* value rather than advancing it on a guess.
+
+    A breach turn is the exception: the refusal states the true input count, so
+    ``actual_input`` and ``residual`` are populated from ``breach.reported_input``
+    (AP-4c D). It is the same quantity ``usage.prompt_tokens`` supplies, measured
+    by the same runtime, and a turn the calibration series cannot afford to lose
+    -- it is precisely a turn where the prediction may have been wrong.
+    ``completion_tokens`` stays None: nothing was generated.
     """
     usage = usage if isinstance(usage, dict) else {}
     actual = usage.get("prompt_tokens")
     completion = usage.get("completion_tokens")
     actual = actual if isinstance(actual, int) else None
     completion = completion if isinstance(completion, int) else None
+    if actual is None and breach is not None:
+        actual = breach.reported_input
     return {
         "turn": turn,
         "anchor": anchor,
@@ -196,6 +208,11 @@ def make_budget_event(
         "margin": decision.margin,
         "available": decision.available,
         "effective_max_tokens": decision.effective_max_tokens,
+        # --- AP-4c attribution --- None on every turn that was not refused.
+        # Nested rather than flattened: the reported numbers only exist
+        # together, and four permanently-null columns on every ordinary turn
+        # would bury the series this record exists to carry.
+        "breach": breach.as_record() if breach is not None else None,
     }
 
 
@@ -448,6 +465,60 @@ def run_worker_task(
         )
 
         if llm_response.get("error"):
+            overflow = llm_response.get("context_overflow")
+            if overflow is not None:
+                # --- Context-budget breach (BL-077 AP-4c) ---
+                # The guard authorised this call and the runtime refused it, so
+                # at least one of the three things the guard asserted was wrong.
+                # Classify against all three: blaming the ceiling by default
+                # would send BL-052 after a configuration defect when the margin
+                # may simply be too small.
+                #
+                # WHY NO RETRY HERE, AND ESPECIALLY NOT WITH THE EXTRACTED
+                # LIMIT: the request does not fit, and nothing between the two
+                # attempts would change that -- the message array only grows.
+                # Re-issuing against `reported_context_length` would be worse
+                # than useless: it would silently reconcile our budget against a
+                # number the runtime volunteered mid-failure, which is exactly
+                # the compensation layer this BL exists to remove. A breach must
+                # cost a visible termination and reach its owner, not be papered
+                # over by a second call that happens to succeed. The generic
+                # transport retry below is deliberately not reached.
+                breach = classify_context_breach(overflow, decision)
+                logger.error(
+                    "CONTEXT_BUDGET_BREACH %s: runtime reported input=%s "
+                    "output=%s context_length=%s against asserted ceiling=%d "
+                    "predicted_input=%d margin=%d effective_max_tokens=%s",
+                    "+".join(breach.classification),
+                    breach.reported_input, breach.reported_output,
+                    breach.reported_context_length, decision.ceiling,
+                    predicted_input, decision.margin,
+                    decision.effective_max_tokens,
+                )
+                context_budget_events.append(make_budget_event(
+                    turn=turn, anchor=anchor, delta_tokens=delta_tokens,
+                    predicted_input=predicted_input, usage=None,
+                    budget=budget, decision=decision, breach=breach,
+                ))
+                return make_worker_result(
+                    request=request, task_id=task_id,
+                    termination=Termination.CONTEXT_LIMIT,
+                    total_turns=turn, total_tool_calls=total_tool_calls,
+                    start_time=start_time, messages_tokens=predicted_input,
+                    tool_call_log=tool_call_log,
+                    think_block_count=think_block_count,
+                    think_block_chars_total=think_block_chars_total,
+                    error=(
+                        f"context_budget_breach "
+                        f"({'+'.join(breach.classification)}): "
+                        f"{llm_response.get('message', 'context overflow')}"
+                    ),
+                    think_blocks=think_blocks_debug if debug_think_blocks else None,
+                    context_budget_events=context_budget_events,
+                )
+
+            # Genuine transport faults and non-budget 400s keep the single
+            # retry: those can succeed on a second attempt, a breach cannot.
             if llm_retry_count < 1:
                 llm_retry_count += 1
                 logger.warning("LLM error (retry %d): %s", llm_retry_count, llm_response.get("message"))
