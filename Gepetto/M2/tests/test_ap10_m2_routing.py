@@ -44,7 +44,7 @@ def _ri_heavy(**overrides) -> RuntimeInstance:
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
-        runtime_status="running",
+        runtime_status="RUNNING",
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
         worker_status="supported",

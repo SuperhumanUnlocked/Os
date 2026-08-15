@@ -54,7 +54,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from typing import Any
+from typing import Any, Callable
 
 from Gepetto.EC.contracts.governance_diagnostics import GovernanceWrapper
 
@@ -179,6 +179,164 @@ _SINGLE_READ_TOOLS = frozenset({
 # access_read that wording sent a weak worker into a retry loop trying to add a
 # range arg the tool does not accept. These reads get a rangeless hint instead.
 _RANGELESS_READ_TOOLS = frozenset({"access_read"})
+
+
+# --- Pattern B: collection tools that cap their own results (BL-077 AP-6) ----
+# Pattern A (single-file reads) carries content + line metadata and gets an
+# actionable continuation sentence. These four cap a *collection* instead, and
+# each already carries different material about its own cut. They are given the
+# same treatment, but not the same sentence: flattening four different cuts into
+# one generic line would throw away numbers the model can act on.
+#
+# Each entry is name-guarded AND shape-checked, exactly as Pattern A is: a
+# field-name collision in some other tool's body must not be read as a
+# truncated collection.
+# --- Pattern B: collection tools that cap their own results (BL-077 AP-6) ----
+# Pattern A (single-file reads) carries content + line metadata and gets an
+# actionable continuation sentence. These four cap a *collection* instead, and
+# each already carries different material about its own cut. They are given the
+# same treatment, but not the same sentence: flattening four different cuts into
+# one generic line would throw away numbers the model can act on.
+
+
+def _is_truncatable_collection(payload: object, required: tuple[str, ...]) -> bool:
+    """Shape check shared by the four collection bodies: a boolean `truncated`
+    plus this tool's own integer detail fields."""
+    if not isinstance(payload, dict):
+        return False
+    if not isinstance(payload.get("truncated"), bool):
+        return False
+    return all(isinstance(payload.get(field), int) for field in required)
+
+
+def is_search_result(payload: object) -> bool:
+    """access_search_content: match counts plus a known/unknown total."""
+    return (
+        _is_truncatable_collection(payload, ("match_count", "total_matches"))
+        and isinstance(payload.get("total_matches_known"), bool)
+    )
+
+
+def is_tree_result(payload: object) -> bool:
+    """access_tree: entry count against its depth and entry ceilings."""
+    return _is_truncatable_collection(
+        payload, ("entry_count", "max_depth", "max_entries")
+    )
+
+
+def is_find_result(payload: object) -> bool:
+    """access_find: match count, scan volume, and a single reason string."""
+    return (
+        _is_truncatable_collection(payload, ("match_count", "scanned_entries"))
+        and "truncated_reason" in payload
+    )
+
+
+def is_list_result(payload: object) -> bool:
+    """access_list: delivered against true entry count."""
+    return _is_truncatable_collection(payload, ("returned_items", "total_items"))
+
+
+def _search_hint(payload: dict) -> str:
+    if payload["total_matches_known"]:
+        return (
+            f"Showing {payload['match_count']} of {payload['total_matches']} "
+            "matches; the result cap was reached. Raise max_results, or "
+            "narrow path or file_pattern, to see the rest."
+        )
+    return (
+        f"Showing {payload['match_count']} matches; the result cap was "
+        "reached and more exist. Raise max_results, or narrow path or "
+        "file_pattern, to see the rest."
+    )
+
+
+def _tree_hint(payload: dict) -> str:
+    return (
+        f"Tree truncated at {payload['entry_count']} entries "
+        f"(depth limit {payload['max_depth']}, entry limit "
+        f"{payload['max_entries']}). Lower max_depth, or run access_tree on "
+        "a subdirectory, to see a complete view."
+    )
+
+
+def _find_hint(payload: dict) -> str:
+    scanned = payload["scanned_entries"]
+    found = payload["match_count"]
+    reason = payload.get("truncated_reason")
+    if reason == "max_results":
+        return (
+            f"Find stopped at {found} matches (result limit) after scanning "
+            f"{scanned} entries. Raise max_results, or narrow path or "
+            "pattern, to see the rest."
+        )
+    if reason == "max_depth":
+        return (
+            f"Find stopped at {found} matches (depth limit) after scanning "
+            f"{scanned} entries. Narrow path to search a shallower subtree."
+        )
+    if reason == "scan_ceiling":
+        return (
+            f"Find stopped at {found} matches (scan ceiling) after scanning "
+            f"{scanned} entries. Narrow path or pattern so fewer entries "
+            "must be scanned."
+        )
+    return (
+        f"Find stopped at {found} matches ({reason}) after scanning "
+        f"{scanned} entries. Narrow path or pattern to see the rest."
+    )
+
+
+def _list_hint(payload: dict) -> str:
+    return (
+        f"Showing {payload['returned_items']} of {payload['total_items']} "
+        "entries; the listing was capped. List a subdirectory to see the "
+        "rest."
+    )
+
+
+# Name -> (shape check, sentence builder). The mapping IS the tool-name guard:
+# an unlisted name yields no lookup and therefore no sentence, so the guard
+# cannot be bypassed by adding a branch elsewhere. Each entry then still has to
+# pass its own shape check, so neither name nor shape alone licenses a message.
+#
+# One sentence builder PER TOOL rather than one shared sentence, and that is the
+# constraint the split exists to satisfy: a hint may advise only parameters the
+# tool it describes actually exposes. access_tree has max_depth but no
+# max_entries; access_list exposes only path. Telling a model to raise a limit
+# it cannot reach spends a turn on an instruction that cannot be followed, and
+# teaches it a parameter that does not exist. A new entry here inherits that
+# obligation -- check the tool's own signature before writing its advice.
+_COLLECTION_HINTS: dict[str, tuple[Callable[[object], bool], Callable[[dict], str]]] = {
+    "access_search_content": (is_search_result, _search_hint),
+    "access_tree": (is_tree_result, _tree_hint),
+    "access_find": (is_find_result, _find_hint),
+    "access_list": (is_list_result, _list_hint),
+}
+
+# Derived, never re-typed: one source for which tools this applies to.
+_COLLECTION_TOOLS = frozenset(_COLLECTION_HINTS)
+
+
+def collection_continuation_hint(payload: object, tool_name: str) -> str | None:
+    """The actionable sentence for a truncated collection result, or None.
+
+    None for an untruncated result -- a complete answer must not be decorated
+    with a caveat -- None for a tool outside the mapping, and None for any body
+    that fails its tool's shape check.
+
+    Every sentence names what was cut and what to do next, and advises only
+    parameters the model can actually set: access_tree exposes max_depth but not
+    max_entries, and access_list exposes only path, so neither is told to raise
+    a limit it cannot reach.
+    """
+    entry = _COLLECTION_HINTS.get(tool_name)
+    if entry is None:
+        return None
+    shape_matches, build_sentence = entry
+    if not shape_matches(payload) or not payload["truncated"]:
+        return None
+    return build_sentence(payload)
 
 
 def is_single_read_result(payload: object) -> bool:
@@ -336,6 +494,12 @@ def success_envelope_from_200(
             )
         return envelope
 
+    # Pattern B (AP-6): a collection tool that capped its own result says so in
+    # the same field Pattern A uses, so the model meets one affordance rather
+    # than two. Computed once and carried into whichever envelope is built
+    # below; None for untruncated results and for every other tool.
+    collection_hint = collection_continuation_hint(payload, tool_name)
+
     data = strip_governance_fields(body_text) if isinstance(payload, dict) else body_text
     original_chars = len(data)
     if original_chars <= max_result_chars:
@@ -345,6 +509,7 @@ def success_envelope_from_200(
             original_chars=original_chars,
             truncated=False,
             max_chars=max_result_chars,
+            continuation_hint=collection_hint,
         )
 
     # Over budget: shrink the PAYLOAD inside the body, never the serialized
@@ -359,6 +524,7 @@ def success_envelope_from_200(
         original_chars=original_chars,
         truncated=False,
         max_chars=max_result_chars,
+        continuation_hint=collection_hint,
     )
     return dataclasses.replace(
         envelope, processing_stage=ProcessingStage.RAW_TRUNCATED.value,

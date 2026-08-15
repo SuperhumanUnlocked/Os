@@ -244,15 +244,15 @@ _CATALOG: dict[str, dict[str, Any]] = {
         "http_endpoint": "/access_find",
         "http_method": "POST",
         "governance_fields": ["client_id"],
-        "worker_description": "Find files or directories by glob pattern on the name, not the content. Returns matching relative paths. Use it when part of a filename is known.",
+        "worker_description": "Find files or directories by glob pattern on the name, not the content. Returns matching relative paths. Use it when part of a filename is known. Glob pattern matched case-insensitively against entry names; returned paths preserve actual casing.",
         "parameters": {
             "path": {"type": "string", "description": "Directory to search under, i.e. the search root", "default": "."},
-            "pattern": {"type": "string", "description": "Glob pattern matched against entry names, e.g. '*.py'", "default": "*"},
+            "pattern": {"type": "string", "description": "Glob pattern matched case-insensitively against entry names, e.g. '*.py'; returned paths preserve actual casing", "default": "*"},
             "type": {"type": "string", "description": "Filter by entry type", "default": "any", **_enum("FIND_TYPE")},
             "max_results": {"type": "integer", "description": "Maximum matches to return", "default": 20, **_numeric_bounds("MAX_RESULTS")},
         },
         "required": [],
-        "mcp_docstring": "Find files or directories by glob pattern on the name, not the content. Returns matching relative paths.",
+        "mcp_docstring": "Find files or directories by glob pattern on the name, not the content. Glob pattern matched case-insensitively against entry names; returned paths preserve actual casing.",
         "mcp_hint": "read_only",
     },
     "access_stat": {

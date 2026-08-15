@@ -303,6 +303,17 @@ class ProfileInfo:
     context_limit: int
     max_tokens: int
     temperature: float
+    # --- BL-077 AP-3: additive diagnostics, carried from the registry row the
+    # bundle was assembled from. Nothing in the loop consumes them yet.
+    # runtime_profile_id: which row this is; a diagnostics record needs to be
+    #   able to name its own source.
+    # runtime_context_ceiling: socket for a ceiling bound to the launched
+    #   runtime (BL-052 fills it). None here is the point, not an omission.
+    # runtime_running: the row may not be running -- M2 returns best-available
+    #   when nothing is RUNNING. None means the caller did not state it.
+    runtime_profile_id: str | None = None
+    runtime_context_ceiling: int | None = None
+    runtime_running: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -356,6 +367,393 @@ class GovernanceBundle:
 
 
 # ============================================================================
+# Context Budget (BL-077 AP-4a)
+# The loop consumes ContextBudgetParams without knowing where any value came
+# from. Resolution happens once, here; nothing downstream resolves a ceiling.
+# ============================================================================
+
+
+class CeilingProvenance(str, Enum):
+    """How the effective ceiling was arrived at.
+
+    Derived from field presence, never transmitted: a transmitted provenance
+    would be a second authority, able to contradict the value it describes.
+
+    QUALIFIED means a runtime ceiling was *measured and recorded* -- NOT that it
+    belongs to the process currently serving. There is deliberately no PROVEN
+    state: a state with no producer is the defect this BL repairs elsewhere.
+    """
+    QUALIFIED = "qualified"  # runtime_context_ceiling present
+    DECLARED = "declared"    # only the governed budget was stated
+
+
+class ContextBudgetError(ValueError):
+    """Resolution refused: the budget is not structurally usable.
+
+    D3 trust-only. Raised, not defaulted -- inventing a usable number out of an
+    unusable one is the fabrication this BL removes.
+    """
+
+
+# Corridor rungs (BL-077). Only *window-dependent* values scale along this
+# grid; MIN_OUTPUT is model-bound and the anchored MARGIN is error-bound, so
+# neither does.
+CONTEXT_CORRIDOR: tuple[int, ...] = (
+    8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576,
+)
+
+# Provisional defaults -- recalibrated at BL-077 close-out.
+# MIN_OUTPUT is a MEASURED floor, not a guess, and it is deliberately generous:
+# PL ruling -- partial output beats refusal. A turn that returns a truncated
+# answer is recoverable; one refused for want of output budget is not, and the
+# INFEASIBLE branch spends the whole turn to say nothing.
+DEFAULT_MIN_OUTPUT = 1024              # model-bound: does not scale
+# Measured at AP-7 over 20 anchored turns: residual max +36 tokens. 256 keeps
+# 7x headroom over that worst case -- held, not trimmed to the measurement,
+# because the capped-tool-result pattern was never observed in that run and is
+# the shape most likely to enlarge the residual. Anchored margin corrects the
+# error in an estimate made against a server-measured anchor, so it is
+# tokenizer-independent: it does not scale with the window (see CORRIDOR).
+DEFAULT_MARGIN_ANCHORED = 256          # error-bound: does not scale
+DEFAULT_MARGIN_ANCHORLESS = 2048       # cold-estimate error, window-dependent
+DEFAULT_FRAMING_TOKENS_PER_MESSAGE = 4  # per message: does not scale
+
+# Measured per-rung overrides, keyed by corridor rung, each a partial mapping of
+# ContextBudgetParams value names.
+#
+# EMPTY BY DESIGN, and it must ship empty. An empty rung is a measurement order
+# for the calibration run; a pre-filled one is invented precision wearing the
+# costume of data. Populate only from measurement.
+#
+# This table, not the global default, is where a window-dependent value belongs.
+# MARGIN_ANCHORLESS is the case in point: its error is a cold estimate made
+# without a server anchor, so it is model- and tokenizer-bound and its right
+# value differs per rung. Tightening the GLOBAL constant to fit one measured
+# model would silently mis-budget every other one. A measurement that says
+# "2048 is too loose here" is an entry below, not an edit above.
+CORRIDOR_OVERRIDES: dict[int, dict[str, int]] = {}
+
+
+def corridor_rung(ceiling: int) -> int:
+    """The corridor rung a ceiling sits on: the largest rung <= ceiling.
+
+    A ceiling below the grid maps to the lowest rung -- the grid describes the
+    windows that exist, and a smaller one is governed by the smallest of them
+    rather than by nothing.
+    """
+    below = [rung for rung in CONTEXT_CORRIDOR if rung <= ceiling]
+    return below[-1] if below else CONTEXT_CORRIDOR[0]
+
+
+@dataclass(frozen=True)
+class ContextBudgetParams:
+    """Everything the loop needs in order to reason about context size.
+
+    The loop reads these values and never asks where they came from: each is a
+    measured corridor override for this rung if one exists, otherwise the
+    default. `clamped`/`clamped_from` record that the governed budget was cut
+    down to a lower runtime ceiling -- capacity was costed, availability was not.
+    """
+    ceiling: int
+    ceiling_provenance: str
+    corridor_rung: int
+    min_output: int
+    margin_anchored: int
+    margin_anchorless: int
+    framing_tokens_per_message: int
+    clamped: bool = False
+    clamped_from: int | None = None
+
+    def margin(self, *, anchored: bool) -> int:
+        """The margin for an anchored or anchor-less prediction. An anchor-less
+        prediction re-counts the whole history locally, so it carries the larger
+        error and the larger margin."""
+        return self.margin_anchored if anchored else self.margin_anchorless
+
+
+def _positive_int(value: Any, field_name: str) -> int:
+    """D3: structurally valid and positive, or refuse."""
+    # `isinstance(value, bool)` first, and it is not defensive noise: bool is a
+    # subclass of int in Python, so a bare isinstance(int) check admits True --
+    # which is positive, passes every downstream test, and resolves to a
+    # one-token ceiling. That is a fabricated budget of exactly the shape D3
+    # exists to refuse, and the failure would surface as an unservable turn far
+    # from here rather than as a rejected input.
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ContextBudgetError(
+            f"{field_name} must be an integer, got {type(value).__name__}: {value!r}"
+        )
+    if value <= 0:
+        raise ContextBudgetError(f"{field_name} must be positive, got {value}")
+    return value
+
+
+def resolve_context_budget(
+    context_limit: Any,
+    runtime_context_ceiling: Any = None,
+) -> ContextBudgetParams:
+    """Resolve the effective ceiling from the two quantities and derive its
+    provenance. The single ceiling resolution in the system.
+
+    The two inputs are different facts, not two readings of one:
+      - context_limit is a *governed worker budget* (M2 policy).
+      - runtime_context_ceiling is a ceiling bound to the *actually launched
+        runtime* (BL-052 fills it; empty on every row today).
+
+    Provenance is derived from presence alone:
+      ceiling present -> QUALIFIED, min(budget, ceiling)
+      ceiling absent  -> DECLARED, the budget as stated
+
+    A governed budget *above* a present runtime ceiling is clamped to the
+    runtime ceiling, never rejected: with a safe value in hand the right cost is
+    capacity, not availability. The caller raises the alarm; the clamp is
+    recorded here so it cannot happen silently.
+
+    No fallback constant exists for a missing budget. A bundle without
+    context_limit is rejected by Pydantic before the loop is entered (AP-3), so
+    UNKNOWN is not a state this function can be asked to represent, and it must
+    not invent one.
+    """
+    budget = _positive_int(context_limit, "context_limit")
+
+    clamped = False
+    clamped_from: int | None = None
+    if runtime_context_ceiling is None:
+        ceiling = budget
+        provenance = CeilingProvenance.DECLARED.value
+    else:
+        runtime_ceiling = _positive_int(
+            runtime_context_ceiling, "runtime_context_ceiling"
+        )
+        ceiling = min(budget, runtime_ceiling)
+        provenance = CeilingProvenance.QUALIFIED.value
+        if budget > runtime_ceiling:
+            clamped = True
+            clamped_from = budget
+
+    rung = corridor_rung(ceiling)
+    overrides = CORRIDOR_OVERRIDES.get(rung, {})
+    return ContextBudgetParams(
+        ceiling=ceiling,
+        ceiling_provenance=provenance,
+        corridor_rung=rung,
+        min_output=overrides.get("min_output", DEFAULT_MIN_OUTPUT),
+        margin_anchored=overrides.get("margin_anchored", DEFAULT_MARGIN_ANCHORED),
+        margin_anchorless=overrides.get(
+            "margin_anchorless", DEFAULT_MARGIN_ANCHORLESS
+        ),
+        framing_tokens_per_message=overrides.get(
+            "framing_tokens_per_message", DEFAULT_FRAMING_TOKENS_PER_MESSAGE
+        ),
+        clamped=clamped,
+        clamped_from=clamped_from,
+    )
+
+
+class BudgetBranch(str, Enum):
+    """Which arm of the pre-call cascade a turn took."""
+    FULL = "full"              # the whole requested output budget fits
+    REDUCED = "reduced"        # output clamped to what is left
+    INFEASIBLE = "infeasible"  # not even MIN_OUTPUT is left -- no call is made
+
+
+@dataclass(frozen=True)
+class CallBudgetDecision:
+    """The pre-call feasibility judgement for one turn.
+
+    `effective_max_tokens` is None on INFEASIBLE precisely because no call is
+    made: there is no output budget to state.
+    """
+    branch: str
+    ceiling: int
+    predicted_input: int
+    margin: int
+    available: int
+    requested_max_tokens: int
+    effective_max_tokens: int | None
+    anchored: bool
+
+    @property
+    def feasible(self) -> bool:
+        return self.branch != BudgetBranch.INFEASIBLE.value
+
+
+def decide_call_budget(
+    params: ContextBudgetParams,
+    predicted_input: int,
+    requested_max_tokens: int,
+    *,
+    anchored: bool,
+) -> CallBudgetDecision:
+    """Decide whether the next call fits, and with how much output budget.
+
+    The runtime constraint binds input and output together -- vLLM refuses on
+    ``input + max_tokens > context_length``, and a production death overshot by
+    exactly one token. Output is therefore the free variable: reserving the full
+    requested ``max_tokens`` unconditionally throws away capacity that is
+    actually usable.
+
+        available = ceiling - predicted_input - margin
+        available >= requested_max_tokens -> FULL,       proceed unchanged
+        available >= min_output           -> REDUCED,    proceed with `available`
+        otherwise                         -> INFEASIBLE, no call
+
+    Three branches and nothing else. There is no recovery arm and no retry: a
+    turn that does not fit cannot be made to fit by trying again, because the
+    message array only ever grows. Within MARGIN of the ceiling the judgement is
+    fail-closed by construction.
+
+    ``anchored`` selects the margin. An anchor-less prediction re-counts the
+    whole history locally and carries the larger measured error, so it gets the
+    larger margin; only a turn with no anchor at all is anchor-less.
+
+    Nothing here is invented. The ceiling, the margins and the output floor all
+    come from `params` as resolved in AP-4a; `predicted_input` comes from the
+    anchor chain. This function computes no ceiling of its own.
+
+    Two fields it is handed are deliberately NOT read (D1), and their absence is
+    the decision rather than an oversight:
+
+      ``params.ceiling_provenance`` -- DECLARED and QUALIFIED describe where the
+        number came from, not how far it can be trusted. Branching on provenance
+        would mean spending a different margin against an equally binding
+        ceiling: the runtime refuses at the same token either way.
+      ``runtime_running`` -- liveness is a routing question, settled before a
+        turn is budgeted. A cascade that consulted it would be deciding whether
+        to call at all, which is not its job, and a row that stopped serving
+        mid-run would not be caught here anyway.
+
+    The absence is asserted at source level in the AP-4b tests, so re-adding a
+    read is a test failure rather than a silent policy change.
+    """
+    margin = params.margin(anchored=anchored)
+    available = params.ceiling - predicted_input - margin
+
+    if available >= requested_max_tokens:
+        branch = BudgetBranch.FULL.value
+        effective: int | None = requested_max_tokens
+    elif available >= params.min_output:
+        branch = BudgetBranch.REDUCED.value
+        effective = available
+    else:
+        branch = BudgetBranch.INFEASIBLE.value
+        effective = None
+
+    return CallBudgetDecision(
+        branch=branch,
+        ceiling=params.ceiling,
+        predicted_input=predicted_input,
+        margin=margin,
+        available=available,
+        requested_max_tokens=requested_max_tokens,
+        effective_max_tokens=effective,
+        anchored=anchored,
+    )
+
+
+class BreachClass(str, Enum):
+    """Who owns a context-budget breach that arrived despite the guard.
+
+    The guard asserted three things when it authorised the call: the ceiling it
+    used, the input it predicted, and the output budget it sent. A 400 falsifies
+    at least one of them, and which one decides who is sent after it. Attributing
+    every breach to the ceiling would dispatch BL-052 after a configuration
+    defect when the margin may simply be too small.
+    """
+    CEILING_CONTRACT = "ceiling_contract_breach"    # owner: BL-052
+    PREDICTION = "prediction_breach"                # owner: D9 calibration
+    REQUEST_PLUMBING = "request_plumbing_breach"    # owner: this BL
+    UNCLASSIFIED = "unclassified"                   # numbers unreadable
+
+
+@dataclass(frozen=True)
+class ContextBudgetBreach:
+    """A refused call, attributed against what the guard asserted.
+
+    `classification` is a tuple because causes are not exclusive: a ceiling that
+    was wrong AND a prediction that was short is two findings for two owners,
+    not a precedence contest.
+    """
+    classification: tuple[str, ...]
+    reported_input: int | None
+    reported_output: int | None
+    reported_context_length: int | None
+
+    def as_record(self) -> dict[str, Any]:
+        """The diagnostic as it travels on the per-turn budget entry.
+
+        Only the *reported* numbers and the verdict: the three asserted values
+        are already on that entry (ceiling, predicted_input + margin,
+        effective_max_tokens), so repeating them here would create a second
+        place for them to disagree.
+        """
+        return {
+            "classification": list(self.classification),
+            "reported_input": self.reported_input,
+            "reported_output": self.reported_output,
+            "reported_context_length": self.reported_context_length,
+        }
+
+
+def classify_context_breach(
+    overflow: dict[str, Any],
+    decision: CallBudgetDecision,
+) -> ContextBudgetBreach:
+    """Attribute a context-overflow refusal to what it falsified.
+
+    Compares the runtime's own numbers against the three things the guard
+    asserted when it let the call through. Every value on both sides is either
+    reported by the runtime or already held by the guard -- nothing is invented,
+    and no number is derived to fill a gap.
+
+        reported_context_length < ceiling  -> the ceiling was not the real one
+        reported_input > predicted + margin -> the prediction, margin included,
+                                               did not cover the true input
+        reported_output != effective        -> the value sent was not the value
+                                               decided
+
+    A reported context length at or **above** the ceiling used is never a
+    breach: a governed budget below the container window is legitimate and
+    expected, and is in fact the normal configuration.
+
+    An unreadable quantity simply cannot fire its rule. When no rule fires --
+    because the numbers were missing, or because all three agree and the refusal
+    is a genuine puzzle -- the verdict is UNCLASSIFIED rather than silence. The
+    call was still refused; something is wrong and saying nothing would hide it.
+    """
+    reported_input = overflow.get("reported_input")
+    reported_output = overflow.get("reported_output")
+    reported_context_length = overflow.get("reported_context_length")
+
+    flags: list[str] = []
+    if (
+        reported_context_length is not None
+        and reported_context_length < decision.ceiling
+    ):
+        flags.append(BreachClass.CEILING_CONTRACT.value)
+    if (
+        reported_input is not None
+        and reported_input > decision.predicted_input + decision.margin
+    ):
+        flags.append(BreachClass.PREDICTION.value)
+    if (
+        reported_output is not None
+        and reported_output != decision.effective_max_tokens
+    ):
+        flags.append(BreachClass.REQUEST_PLUMBING.value)
+
+    if not flags:
+        flags.append(BreachClass.UNCLASSIFIED.value)
+
+    return ContextBudgetBreach(
+        classification=tuple(flags),
+        reported_input=reported_input,
+        reported_output=reported_output,
+        reported_context_length=reported_context_length,
+    )
+
+
+# ============================================================================
 # Bootstrap Slots
 # ============================================================================
 
@@ -402,6 +800,12 @@ class WorkerResult:
     termination = what happened (enum).
     error = why (diagnostic detail, free-form).
     final_answer is non-null ONLY when LLM terminated with finish_reason=stop.
+
+    messages_array_tokens_final is the ONE published input-token quantity: the
+    anchored prediction (server-measured prompt_tokens + estimate of what was
+    appended since) of what the next call would cost, not a whole-history local
+    estimate. It is the same arithmetic the context_budget_events series
+    records, so the two can never contradict each other.
     """
     task_id: str
     correlation_id: str
@@ -417,6 +821,10 @@ class WorkerResult:
     final_answer: str | None = None
     error: str | None = None
     think_blocks: list[str] | None = None  # Debug mode only
+    # Per-turn context-budget observations (BL-077 AP-1). Diagnostic only:
+    # anchor, delta, prediction, residual, completion_tokens -- no ceiling, no
+    # provenance, no instance identity. Empty when no LLM call was measured.
+    context_budget_events: list[dict[str, Any]] = field(default_factory=list)
 
 
 def make_worker_result(
@@ -433,6 +841,7 @@ def make_worker_result(
     final_answer: str | None = None,
     error: str | None = None,
     think_blocks: list[str] | None = None,
+    context_budget_events: list[dict[str, Any]] | None = None,
 ) -> WorkerResult:
     return WorkerResult(
         task_id=task_id,
@@ -449,4 +858,8 @@ def make_worker_result(
         final_answer=final_answer,
         error=error,
         think_blocks=think_blocks,
+        # Copied, not aliased: the loop keeps appending to its live list after
+        # this frozen result is built (retry paths), and a shared reference
+        # would let a returned result mutate underneath its consumer.
+        context_budget_events=list(context_budget_events or []),
     )

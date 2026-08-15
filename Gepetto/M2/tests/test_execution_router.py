@@ -47,6 +47,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.flow.execution_router import (
     RoutingDecision,
     check_s5_available,
@@ -76,7 +77,7 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
-        runtime_status="running",
+        runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
         worker_status="recommended",
@@ -100,7 +101,7 @@ def _ri_chat_only(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         capabilities='{"openai_chat": true, "tools": false}',
-        runtime_status="running",
+        runtime_status=RUNNING_STATUS,
         model_display_name="Qwen2.5-32B (Ollama)",
         worker_capable=False,
     )

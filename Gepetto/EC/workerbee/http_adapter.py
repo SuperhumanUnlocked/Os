@@ -51,6 +51,7 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -122,9 +123,19 @@ class ProfileInfoModel(BaseModel):
     runtime: str
     model_id: str
     capabilities: list[str]
+    # No default, deliberately: a bundle whose row stated no ceiling is rejected
+    # here, before run_worker_task, rather than running against an invented one.
     context_limit: int
     max_tokens: int
     temperature: float
+    # --- BL-077 AP-3: additive diagnostics, defaulted so existing callers that
+    # omit them stay valid. Unknown is None, never a fabricated stand-in. Each
+    # one also needs an explicit line in _to_domain: this model declaring a
+    # field is not enough to make it reach the loop (extras are dropped
+    # silently here, and _to_domain assigns field by field).
+    runtime_profile_id: str | None = None
+    runtime_context_ceiling: int | None = None
+    runtime_running: bool | None = None
 
 
 class PermissionsModel(BaseModel):
@@ -174,6 +185,13 @@ class RunRequest(BaseModel):
         description="Dynamic LLM endpoint from Registry via M2. "
                     "Overrides startup default. Format: http://host:port/v1",
     )
+    debug_think_blocks: bool = Field(
+        default=False,
+        description="Return think-block CONTENT in the result, not just the "
+                    "count/char metadata. Off by default: M2 does not set it, "
+                    "so the normal path is unchanged. Reachable by an operator "
+                    "calling this internal service directly for diagnosis.",
+    )
 
 
 def _to_domain(req: RunRequest) -> WorkerTaskRequest:
@@ -186,6 +204,9 @@ def _to_domain(req: RunRequest) -> WorkerTaskRequest:
             context_limit=req.governance_bundle.profile.context_limit,
             max_tokens=req.governance_bundle.profile.max_tokens,
             temperature=req.governance_bundle.profile.temperature,
+            runtime_profile_id=req.governance_bundle.profile.runtime_profile_id,
+            runtime_context_ceiling=req.governance_bundle.profile.runtime_context_ceiling,
+            runtime_running=req.governance_bundle.profile.runtime_running,
         ),
         permissions=Permissions(
             allowed_tools=list(req.governance_bundle.permissions.allowed_tools),
@@ -254,6 +275,46 @@ app = FastAPI(
 )
 
 
+# Machine code for the one rejection a caller must be able to act on: the
+# governance bundle carried no context ceiling, because the registry row stated
+# none. Distinct from a malformed request — the caller's data is incomplete,
+# not wrong.
+ERROR_MISSING_CONTEXT_LIMIT = "missing_context_limit"
+ERROR_INVALID_REQUEST = "invalid_request"
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_handler(request, exc: RequestValidationError):
+    """Render request-model rejections in S5's own error envelope.
+
+    FastAPI's default 422 body is `{"detail": [ ... ]}`, a different shape from
+    the `{"error", "detail"}` envelope every other S5 failure uses, and it
+    carries no machine code. Since BL-077 AP-3 a bundle can legitimately arrive
+    without `context_limit` (the row stated no ceiling), and that case has to be
+    tellable apart from an ordinary malformed request — replacing an invented
+    ceiling with an unattributable 422 would not be an improvement. Status stays
+    422; only the body shape and the code change.
+    """
+    errors = exc.errors()
+    code = ERROR_INVALID_REQUEST
+    for err in errors:
+        loc = tuple(err.get("loc") or ())
+        # `missing` only: a context_limit of the wrong type is a malformed
+        # request, not an absent ceiling.
+        if err.get("type") == "missing" and loc and loc[-1] == "context_limit":
+            code = ERROR_MISSING_CONTEXT_LIMIT
+            break
+    detail = "; ".join(
+        f"{'.'.join(str(p) for p in (err.get('loc') or ()))}: {err.get('msg')}"
+        for err in errors
+    ) or "request validation failed"
+    logger.warning("Request rejected (%s): %s", code, detail[:500])
+    return JSONResponse(
+        status_code=422,
+        content={"error": code, "detail": detail[:500]},
+    )
+
+
 @app.get("/health")
 async def health():
     profile_count = len(getattr(app.state, "execution_profiles", {}))
@@ -290,6 +351,7 @@ async def run_task(req: RunRequest):
             s1_base_url=app.state.s1_base_url,
             vllm_base_url=effective_vllm_url,
             execution_profiles=app.state.execution_profiles,
+            debug_think_blocks=req.debug_think_blocks,
         )
     except Exception as e:
         logger.exception("Unexpected error in worker loop")

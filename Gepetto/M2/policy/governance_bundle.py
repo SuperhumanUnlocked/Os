@@ -33,8 +33,41 @@ from __future__ import annotations
 from typing import Any
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RUNNING_STATUS
 
 from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
+
+# Canonical runtime status, imported from the registry layer that owns the
+# value set. Previously declared here as a second spelling, because policy sits
+# below service and importing upwards is circular
+# (service -> flow.execution_router -> policy.governance_bundle). Promoting the
+# constant to EC.registry.store removed the duplicate without the cycle: the
+# registry sits below both.
+
+
+def resolve_context_limit(s0_instance: RuntimeInstance) -> int | None:
+    """Resolve the worker context ceiling from the two registry columns.
+
+    The columns mean different things: worker_context_limit is an explicitly set
+    worker budget, context_ui_max is a bounds value. Each therefore stands alone
+    when it is the only one present, and neither substitutes for the other:
+
+        both present -> min(worker_context_limit, context_ui_max)
+        only worker  -> worker_context_limit
+        only bounds  -> context_ui_max
+        neither      -> None
+
+    None means "this row states no ceiling"; the caller omits the key rather
+    than substituting a constant. A fabricated ceiling is unfalsifiable by
+    construction — preflight compares it against the profile's own
+    --max-model-len and finds them equal, because both came from the same
+    invented number — so the absence must travel instead of being papered over.
+    """
+    worker_budget = s0_instance.worker_context_limit
+    container_ctx = s0_instance.context_ui_max
+    if worker_budget and container_ctx:
+        return min(worker_budget, container_ctx)
+    return worker_budget or container_ctx or None
 
 
 def assemble_governance_bundle(
@@ -49,14 +82,10 @@ def assemble_governance_bundle(
     limits = evaluate_limits(worker_policy)
     loop_policy = evaluate_loop_policy(worker_policy)
 
-    # context_limit: worker_context_limit is the per-request budget; cap at
-    # context_ui_max (the runtime container's actual context window).
-    # Both invariants are write-time enforced by Registry Tooling Pydantic
-    # (worker_context_limit <= context_ui_max), but the bundle keeps a
-    # defensive cap with a sane default fallback.
-    container_ctx = s0_instance.context_ui_max or 32768
-    worker_budget = s0_instance.worker_context_limit or container_ctx
-    effective_context = min(worker_budget, container_ctx)
+    # context_limit: resolved from the two columns, never invented. Absent when
+    # the row states no ceiling — S5's ProfileInfoModel then rejects the bundle
+    # (context_limit has no default), which is the intended fail-closed edge.
+    effective_context = resolve_context_limit(s0_instance)
 
     # Semantic capabilities for consumers (not raw S0 dict keys)
     caps = s0_instance.capabilities_dict
@@ -64,17 +93,33 @@ def assemble_governance_bundle(
     if caps.get("tools"):
         semantic_caps.append("worker")
 
+    profile: dict[str, Any] = {
+        "model_display_name": s0_instance.model_display_name,
+        "runtime": s0_instance.runtime,
+        "model_id": s0_instance.model_id,
+        "capabilities": semantic_caps,
+        "max_tokens": s0_instance.default_max_tokens or 4096,
+        "temperature": s0_instance.default_temperature if s0_instance.default_temperature is not None else 0,
+        "status": s0_instance.worker_status or "supported",
+        # --- BL-077 AP-3: additive, diagnostic. Nothing consumes these yet. ---
+        # Identity of the row this bundle was built from. Without it a
+        # diagnostics record cannot name its own source.
+        "runtime_profile_id": s0_instance.runtime_profile_id,
+        # Socket for a ceiling bound to the actually launched runtime (BL-052
+        # fills it, AP-4 consumes it). Ships empty on purpose: a value invented
+        # here would be the fabricated ceiling again under a new name.
+        "runtime_context_ceiling": None,
+        # Whether the row is running. Since BL-077 AP-2 M2 deliberately returns
+        # best-available when nothing is RUNNING, so the bundle must state which
+        # of the two it is rather than leaving the consumer to assume.
+        "runtime_running": s0_instance.runtime_status == RUNNING_STATUS,
+    }
+    # Omitted, not defaulted, when the row states no ceiling.
+    if effective_context is not None:
+        profile["context_limit"] = effective_context
+
     return {
-        "profile": {
-            "model_display_name": s0_instance.model_display_name,
-            "runtime": s0_instance.runtime,
-            "model_id": s0_instance.model_id,
-            "capabilities": semantic_caps,
-            "context_limit": effective_context,
-            "max_tokens": s0_instance.default_max_tokens or 4096,
-            "temperature": s0_instance.default_temperature if s0_instance.default_temperature is not None else 0,
-            "status": s0_instance.worker_status or "supported",
-        },
+        "profile": profile,
         "permissions": {
             "allowed_tools": permissions.allowed_tools,
         },

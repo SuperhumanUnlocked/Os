@@ -49,7 +49,7 @@ class _FakeStore:
             SimpleNamespace(
                 model_id=model_id,
                 runtime="vllm",
-                runtime_status="running",
+                runtime_status="RUNNING",
                 runtime_profile_id="p1",
             )
         ]
