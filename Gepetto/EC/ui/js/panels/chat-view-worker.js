@@ -109,6 +109,19 @@ const ChatViewWorker = {
       `;
     }
 
+    // BL-130 completion contract. One render model for both arrival paths --
+    // live and mid-flight rehydrate converge on this method, so building it
+    // here (not at either call site) keeps that convergence intact. The model
+    // carries ALREADY-ESCAPED text; do not re-escape it below.
+    const completion = window.CompletionContractView
+      .buildCompletionContractView(result);
+
+    // Above the body: a cut budget qualifies whatever answer or fragment
+    // follows, so the operator should read it first.
+    if (completion.budgetNotice) {
+      html += `<div class="worker-error">\u{26A0}\u{FE0F} ${completion.budgetNotice.text}</div>`;
+    }
+
     if (result.final_answer) {
       const { think, rest } = this.extractThinkBlock(result.final_answer);
       if (think && result.diagnostics?.think_block_count === 0) {
@@ -126,6 +139,20 @@ const ChatViewWorker = {
         <strong>${this.escapeHtml(result.termination)}</strong>
         ${result.error ? ': ' + this.escapeHtml(result.error) : ''}
       </div>`;
+    }
+
+    // Below the body: what the run DID produce before it was cut. Open by
+    // default -- it is the only content a finish_length run has, and a
+    // collapsed block would read as "nothing was produced". The marker and the
+    // kind label sit in the summary so the fragment can never be mistaken for
+    // a finished answer (F6: final_answer is null and the run carries an error).
+    if (completion.partialOutput) {
+      html += `
+        <details class="think-block" open>
+          <summary>\u{1F4C4} ${completion.partialOutput.marker} \u{00B7} ${completion.partialOutput.kindLabel}</summary>
+          <div class="think-content">${completion.partialOutput.escapedText}</div>
+        </details>
+      `;
     }
 
     // Telemetry (display-only, not persisted)

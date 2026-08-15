@@ -58,6 +58,8 @@
   
   <!-- 4. Views (before Panels that use them) -->
   <script src="js/panels/chat-view-renderer.js"></script>
+  <!-- Pure completion-contract render model MUST load before chat-view-worker.js (defines window.CompletionContractView) -->
+  <script src="js/panels/completion-contract-view.js"></script>
   <script src="js/panels/chat-view-worker.js"></script>
   <script src="js/panels/chat-view.js"></script>
   
