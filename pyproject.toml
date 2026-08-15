@@ -22,10 +22,15 @@ dev = [
     "pytest-xdist>=3.8.0",
     "ruff>=0.16.1",
 ]
+assessment = [
+    "inspect-ai>=0.3.258,<0.4",
+    "openai>=2.45.0",
+]
 
 [tool.uv]
 required-version = ">=0.11.28"
 package = false
+default-groups = ["dev", "assessment"]
 
 [tool.ruff]
 target-version = "py314"
