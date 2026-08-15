@@ -36,6 +36,7 @@ Rules:
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -788,6 +789,104 @@ class WorkerTaskRequest:
 
 
 # ============================================================================
+# Completion Contract (BL-130 AP-1)
+#
+# Two questions a caller could not answer before: was this run's output budget
+# cut, and what did a length-truncated turn manage to write before the ceiling
+# hit. Both are reported as diagnostics beside the termination; neither one
+# promotes anything to final_answer.
+# ============================================================================
+
+# One CLOSED reasoning pair, non-greedy, newline-spanning.
+#
+# Deliberately NOT extract_think_block: that helper matches the FIRST pair only,
+# so a fragment carrying two closed pairs would keep a stray "<think>" and get
+# filed as an unterminated tail it does not have. Here every closed pair must
+# go, because what is left over is precisely what the cut interrupted.
+_CLOSED_THINK_PAIR = re.compile(r"<think>.*?</think>", re.DOTALL)
+
+PARTIAL_TAIL_PROSE = "prose"
+PARTIAL_TAIL_REASONING = "reasoning"
+
+
+def classify_partial_tail(content: str | None) -> tuple[str | None, str | None]:
+    """Describe WHERE a length-truncated turn was cut, as (partial_content, kind).
+
+    The question is not what the payload contains but what the model was in the
+    middle of writing when the ceiling hit:
+
+      - every closed ``<think>...</think>`` pair is removed first;
+      - a "<think>" surviving that removal is an unterminated reasoning block,
+        so the cut landed inside reasoning -> kind="reasoning", and the fragment
+        is returned RAW, markup included. Stripping the open block would mean
+        guessing where the reasoning was going to end, and there is nothing in
+        the text that says;
+      - otherwise the cut landed in prose -> kind="prose", and the closed
+        reasoning pairs stay stripped out of the fragment.
+
+    A cut inside the opening tag itself ("...<thi") leaves no "<think>" to find
+    and is therefore classified prose. That is the benign direction: a few
+    characters of a broken tag surface as prose, whereas the opposite error
+    would file a real partial answer under "reasoning" and hide it.
+
+    Returns (None, None) for empty content -- no fragment, nothing to describe.
+    """
+    if not content:
+        return None, None
+    stripped = _CLOSED_THINK_PAIR.sub("", content)
+    if "<think>" in stripped:
+        return content, PARTIAL_TAIL_REASONING
+    return stripped, PARTIAL_TAIL_PROSE
+
+
+def summarize_budget_cut(
+    events: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """The one output-budget cut worth reporting for a run, or None.
+
+    Present iff at least one turn took the REDUCED branch. A ceiling clamp is
+    NOT a cut here: clamping records that capacity was costed lower, while this
+    summary answers "how much of the output I asked for did I not get".
+
+    Selection when several turns were cut -- the deepest by RELATIVE reduction,
+    because 400 tokens taken off 500 hurts the answer more than 400 off 4000.
+    Ties fall to the largest absolute reduction, then to the first occurrence,
+    so the result is total and order-stable rather than arbitrary.
+
+    ``affected_turn_count`` counts every reduced turn, including any that could
+    not be ranked -- it answers "how often", not "how deep".
+    """
+    reduced = [
+        event for event in (events or [])
+        if event.get("branch") == BudgetBranch.REDUCED.value
+    ]
+    rankable = [
+        event for event in reduced
+        if isinstance(event.get("requested_max_tokens"), int)
+        and isinstance(event.get("effective_max_tokens"), int)
+        and event["requested_max_tokens"] > 0
+    ]
+    if not rankable:
+        # No cut at all, or none that can be ranked (a zero requested budget has
+        # no relative reduction to speak of). Reporting a cut whose size cannot
+        # be stated would be worse than reporting none.
+        return None
+
+    def _depth(item: tuple[int, dict[str, Any]]) -> tuple[float, int, int]:
+        index, event = item
+        absolute = event["requested_max_tokens"] - event["effective_max_tokens"]
+        # -index so that max() resolves a full tie to the EARLIEST turn.
+        return (absolute / event["requested_max_tokens"], absolute, -index)
+
+    _, selected = max(enumerate(rankable), key=_depth)
+    return {
+        "requested_max_tokens": selected["requested_max_tokens"],
+        "effective_max_tokens": selected["effective_max_tokens"],
+        "affected_turn_count": len(reduced),
+    }
+
+
+# ============================================================================
 # Worker Result
 # ============================================================================
 
@@ -825,6 +924,20 @@ class WorkerResult:
     # anchor, delta, prediction, residual, completion_tokens -- no ceiling, no
     # provenance, no instance identity. Empty when no LLM call was measured.
     context_budget_events: list[dict[str, Any]] = field(default_factory=list)
+    # --- Completion contract (BL-130 AP-1). All three default to absent and
+    # none of them touches the final_answer invariant stated above.
+    #
+    # Derived, not passed: make_worker_result builds this from
+    # context_budget_events, so no call site can announce a cut the series does
+    # not contain. None when no turn was reduced.
+    budget_cut_summary: dict[str, Any] | None = None
+    # What a finish_reason=length turn had written when the ceiling hit, and
+    # where it was cut. Populated on that path only. This is NOT an answer:
+    # final_answer stays None there, because the model never terminated with
+    # stop -- reporting the fragment is what makes the loss visible instead of
+    # silently discarding it.
+    partial_content: str | None = None
+    partial_tail_kind: str | None = None   # PARTIAL_TAIL_PROSE | ..._REASONING
 
 
 def make_worker_result(
@@ -842,7 +955,14 @@ def make_worker_result(
     error: str | None = None,
     think_blocks: list[str] | None = None,
     context_budget_events: list[dict[str, Any]] | None = None,
+    partial_content: str | None = None,
+    partial_tail_kind: str | None = None,
 ) -> WorkerResult:
+    # Copied, not aliased: the loop keeps appending to its live list after this
+    # frozen result is built (retry paths), and a shared reference would let a
+    # returned result mutate underneath its consumer. The summary is built from
+    # the same snapshot, so the two can never disagree.
+    events = list(context_budget_events or [])
     return WorkerResult(
         task_id=task_id,
         correlation_id=request.correlation_id,
@@ -858,8 +978,8 @@ def make_worker_result(
         final_answer=final_answer,
         error=error,
         think_blocks=think_blocks,
-        # Copied, not aliased: the loop keeps appending to its live list after
-        # this frozen result is built (retry paths), and a shared reference
-        # would let a returned result mutate underneath its consumer.
-        context_budget_events=list(context_budget_events or []),
+        context_budget_events=events,
+        budget_cut_summary=summarize_budget_cut(events),
+        partial_content=partial_content,
+        partial_tail_kind=partial_tail_kind,
     )
