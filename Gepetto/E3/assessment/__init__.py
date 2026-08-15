@@ -14,7 +14,7 @@
 # Summary: "Public V1 assessment contract and engine-independent execution surface."
 # DocID: "bl052-assessment-package-v1"
 # Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts", "Gepetto.E3.AssessmentExecution"]
+# Calls: ["Gepetto.E3.AssessmentContracts", "Gepetto.E3.AssessmentExecution", "Gepetto.E3.AssessmentTaskInventory"]
 # DependsOn: []
 # ---
 
@@ -34,9 +34,21 @@ from .execution import (
     AssessmentExecutionError,
     AssessmentExecutionTarget,
 )
+from .inventory import (
+    INVENTORY_VERSION,
+    V1_DIMENSIONS,
+    AdmissionCriterion,
+    TaskClassification,
+    TaskInventoryEntry,
+    V1TaskInventory,
+    v1_task_inventory,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
+    "INVENTORY_VERSION",
+    "V1_DIMENSIONS",
+    "AdmissionCriterion",
     "AssessmentExecutionEngine",
     "AssessmentExecutionError",
     "AssessmentExecutionTarget",
@@ -44,6 +56,10 @@ __all__ = [
     "AssessmentSubject",
     "AssessmentTask",
     "ContractError",
+    "TaskClassification",
+    "TaskInventoryEntry",
+    "V1TaskInventory",
     "canonical_json",
     "serialize",
+    "v1_task_inventory",
 ]

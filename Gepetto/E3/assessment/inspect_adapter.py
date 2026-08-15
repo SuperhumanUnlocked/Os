@@ -27,9 +27,14 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from inspect_ai import Task, eval as inspect_eval
+from inspect_ai import Task
+from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import MemoryDataset, Sample
 from inspect_ai.model import GenerateConfig, get_model
+from inspect_ai.solver import generate, use_tools
+from inspect_ai.tool import ToolDef, ToolParams
+
+from Gepetto.EC.workerbee.tool_schema import format_openai_tools
 
 from .contracts import (
     AssessmentResult,
@@ -103,6 +108,115 @@ def _error_evidence(log: Any, sample: Any | None) -> Any | None:
     return _plain(error) if error is not None else None
 
 
+def _project_tools(task: AssessmentTask) -> list[ToolDef]:
+    """Project only explicitly admitted current Gepetto tools into Inspect."""
+    names = _plain(task.assets).get("gepetto_tools")
+    mode = task.assets.get("tool_mode")
+    if names is None:
+        if mode is not None:
+            raise AssessmentExecutionError("tool_mode requires gepetto_tools")
+        return []
+    if (
+        not isinstance(names, list)
+        or not names
+        or any(not isinstance(name, str) or not name for name in names)
+        or len(set(names)) != len(names)
+    ):
+        raise AssessmentExecutionError(
+            "task.assets.gepetto_tools must be unique non-empty tool names"
+        )
+    if mode != "single_call":
+        raise AssessmentExecutionError(
+            "V1 Gepetto tool projection supports only tool_mode=single_call"
+        )
+    projected = {
+        item["function"]["name"]: item["function"]
+        for item in format_openai_tools(names)
+    }
+    missing = sorted(set(names) - set(projected))
+    if missing:
+        raise AssessmentExecutionError(f"unknown Gepetto tool names: {missing}")
+
+    def inert_tool(name: str) -> ToolDef:
+        async def inert_execution(**arguments: Any) -> str:
+            return canonical_json(
+                {
+                    "arguments": arguments,
+                    "assessment_inert_tool": True,
+                    "tool": name,
+                }
+            ).decode("utf-8")
+
+        return ToolDef(
+            inert_execution,
+            name=name,
+            description=projected[name]["description"],
+            parameters=ToolParams.model_validate(projected[name]["parameters"]),
+        )
+
+    return [inert_tool(name) for name in names]
+
+
+def _task_solver(task: AssessmentTask) -> Any:
+    tools = _project_tools(task)
+    if not tools:
+        return generate()
+    return [use_tools(tools, tool_choice="auto"), generate(tool_calls="single")]
+
+
+def _semantic_evidence(sample: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Project cross-engine Gepetto semantics while retaining raw Inspect evidence."""
+    if sample is None:
+        return {
+            "schema_version": 1,
+            "assistant_text": None,
+            "tool_calls": [],
+            "tool_results": [],
+            "stop_reason": None,
+        }
+    messages = sample.get("messages") or []
+    output = sample.get("output") or {}
+    calls: list[dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
+    for message in messages:
+        if not isinstance(message, Mapping):
+            continue
+        if message.get("role") == "assistant":
+            for call in message.get("tool_calls") or []:
+                if isinstance(call, Mapping):
+                    calls.append(
+                        {
+                            "call_id": call.get("id"),
+                            "name": call.get("function"),
+                            "arguments": _plain(call.get("arguments")),
+                        }
+                    )
+        elif message.get("role") == "tool":
+            results.append(
+                {
+                    "call_id": message.get("tool_call_id"),
+                    "name": message.get("function"),
+                    "content": _plain(message.get("content")),
+                }
+            )
+    choices = output.get("choices") or []
+    stop_reason = (
+        choices[0].get("stop_reason")
+        if choices and isinstance(choices[0], Mapping)
+        else None
+    )
+    assistant_text = output.get("completion")
+    if not isinstance(assistant_text, str):
+        assistant_text = None
+    return {
+        "schema_version": 1,
+        "assistant_text": assistant_text,
+        "tool_calls": calls,
+        "tool_results": results,
+        "stop_reason": stop_reason,
+    }
+
+
 class InspectExecutionEngine:
     """Execute one prompt task with Inspect and map its durable log to Gepetto."""
 
@@ -152,6 +266,7 @@ class InspectExecutionEngine:
             ),
             model=model,
             config=config,
+            solver=_task_solver(task),
             name=task.task_id,
             version=task.task_version,
             metadata={
@@ -257,6 +372,7 @@ class InspectExecutionEngine:
         output = sample_data.get("output") if sample_data is not None else None
         observation = {
             "status": status,
+            "semantic_evidence": _semantic_evidence(sample_data),
             "sample": sample_data,
             "error": error,
             "error_identity": error_identity,

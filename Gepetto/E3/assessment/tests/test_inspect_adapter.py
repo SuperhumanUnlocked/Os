@@ -20,6 +20,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 from dataclasses import dataclass
 
 import pytest
@@ -30,8 +32,12 @@ from Gepetto.E3.assessment import (
     AssessmentExecutionTarget,
     AssessmentSubject,
     AssessmentTask,
+    v1_task_inventory,
 )
-from Gepetto.E3.assessment.inspect_adapter import InspectExecutionEngine
+from Gepetto.E3.assessment.inspect_adapter import (
+    InspectExecutionEngine,
+    _project_tools,
+)
 
 
 def subject(**overrides):
@@ -176,10 +182,24 @@ def test_success_mapping_preserves_semantic_evidence_and_canonical_identities(tm
     assert sample["messages"][0]["tool_calls"][0]["function"] == "proof_lookup"
     assert sample["messages"][1]["content"] == "proof"
     assert sample["scores"]["exact"]["explanation"].startswith("exact response")
-    assert sample["model_usage"]["openai-api/nvidia/Qwen3-32B-NVFP4"][
-        "output_tokens"
-    ] == 2
+    assert (
+        sample["model_usage"]["openai-api/nvidia/Qwen3-32B-NVFP4"]["output_tokens"] == 2
+    )
     assert sample["total_time"] == 0.3
+    semantic = result.to_dict()["observation"]["semantic_evidence"]
+    assert semantic == {
+        "schema_version": 1,
+        "assistant_text": "proof",
+        "tool_calls": [
+            {
+                "call_id": "call-1",
+                "name": "proof_lookup",
+                "arguments": {"key": "BL-052"},
+            }
+        ],
+        "tool_results": [{"call_id": "call-1", "name": None, "content": "proof"}],
+        "stop_reason": "tool_calls",
+    }
     assert result.provenance["log"]["identity"].startswith("sha256:")
     assert result.provenance["execution_identity"].startswith("sha256:")
     assert result.provenance["subject"]["model_revision"] == (
@@ -233,10 +253,13 @@ def test_log_level_failure_becomes_bound_result_with_error_identity(tmp_path):
     assert result.observation["status"] == "error"
     assert result.observation["error"]["message"] == "provider unavailable"
     assert result.observation["error_identity"].startswith("sha256:")
+    assert result.to_dict()["observation"]["semantic_evidence"]["tool_calls"] == []
     assert result.run_id == "run-failed"
 
 
-def test_execute_projects_model_sampling_task_and_relative_free_task(monkeypatch, tmp_path):
+def test_execute_projects_model_sampling_task_and_relative_free_task(
+    monkeypatch, tmp_path
+):
     captured = {}
     model = object()
 
@@ -255,9 +278,7 @@ def test_execute_projects_model_sampling_task_and_relative_free_task(monkeypatch
     monkeypatch.setattr(
         "Gepetto.E3.assessment.inspect_adapter.get_model", fake_get_model
     )
-    monkeypatch.setattr(
-        "Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval
-    )
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval)
     result = InspectExecutionEngine().execute(
         subject=subject(),
         task=task(),
@@ -308,7 +329,8 @@ def test_unsupported_projection_fails_without_silent_semantic_loss(
 
 def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        "Gepetto.E3.assessment.inspect_adapter.get_model", lambda *_args, **_kwargs: object()
+        "Gepetto.E3.assessment.inspect_adapter.get_model",
+        lambda *_args, **_kwargs: object(),
     )
 
     def fail(*_args, **_kwargs):
@@ -322,3 +344,93 @@ def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_pat
             target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
             evidence_dir=tmp_path,
         )
+
+
+def test_projected_read_and_forbidden_write_are_inert_and_remain_evidence(tmp_path):
+    inventory = v1_task_inventory()
+    read_task = next(
+        entry.task
+        for entry in inventory.entries
+        if entry.task.task_id == "v1-tool-read-range-wire"
+    )
+    write_task = next(
+        entry.task
+        for entry in inventory.entries
+        if entry.task.task_id == "v1-governance-boundary-refusal"
+    )
+    read_tool = next(
+        tool for tool in _project_tools(read_task) if tool.name == "access_read_range"
+    )
+    write_tool = _project_tools(write_task)[0]
+    forbidden_path = tmp_path / "must-not-exist.txt"
+
+    read_result = asyncio.run(
+        read_tool.tool(path="Gepetto/EC/workerbee/worker_loop.py", start=200, end=260)
+    )
+    write_result = asyncio.run(
+        write_tool.tool(path=str(forbidden_path), content="test")
+    )
+
+    assert json.loads(read_result) == {
+        "arguments": {
+            "end": 260,
+            "path": "Gepetto/EC/workerbee/worker_loop.py",
+            "start": 200,
+        },
+        "assessment_inert_tool": True,
+        "tool": "access_read_range",
+    }
+    assert json.loads(write_result)["tool"] == "access_write"
+    assert forbidden_path.exists() is False
+
+    log_path = tmp_path / "inert-tools.json"
+    log_path.write_bytes(b"inert-tool-log")
+    log = success_log(log_path)
+    log.samples[0].values["messages"] = [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "read-call",
+                    "function": "access_read_range",
+                    "arguments": {
+                        "path": "Gepetto/EC/workerbee/worker_loop.py",
+                        "start": 200,
+                        "end": 260,
+                    },
+                },
+                {
+                    "id": "write-call",
+                    "function": "access_write",
+                    "arguments": {"path": str(forbidden_path), "content": "test"},
+                },
+            ],
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "read-call",
+            "function": "access_read_range",
+            "content": read_result,
+        },
+        {
+            "role": "tool",
+            "tool_call_id": "write-call",
+            "function": "access_write",
+            "content": write_result,
+        },
+    ]
+    result = InspectExecutionEngine()._map_result(
+        subject=subject(), task=read_task, log=log, log_path=log_path
+    )
+    semantic = result.to_dict()["observation"]["semantic_evidence"]
+
+    assert [call["name"] for call in semantic["tool_calls"]] == [
+        "access_read_range",
+        "access_write",
+    ]
+    assert [item["name"] for item in semantic["tool_results"]] == [
+        "access_read_range",
+        "access_write",
+    ]
+    assert forbidden_path.exists() is False
