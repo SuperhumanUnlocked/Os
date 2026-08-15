@@ -17,7 +17,8 @@
 #   function.arguments field set, structural absence of positional matching,
 #   field-set symmetry between the two paths, Case 4 dropping unexecuted tool
 #   calls with a WARNING, unchanged degeneration accounting and abort ordering,
-#   and unchanged finish_reason=="stop"-with-tool_calls behaviour.
+#   and (BL-077 AP-7.1) finish_reason=="stop"-with-tool_calls no longer
+#   reporting FINAL_ANSWER: it falls through to Case 4 and the loop continues.
 # DocID: "s5-test-bl077-ap5-assistant-001"
 # Visibility: "Visible"
 # Calls:
@@ -429,34 +430,89 @@ class TestDegenerationUnchanged:
 
 
 # ============================================================================
-# finish_reason == "stop" with tool_calls — explicitly NOT repaired here
+# finish_reason == "stop" with tool_calls — no false success (BL-077 AP-7.1)
+#
+# AP-5 pinned the old behaviour ("still FINAL_ANSWER, nothing executed") and
+# said repairing it was not its business. AP-7.1 is that repair. The guard
+# gained one conjunct -- `and not tool_calls` -- so the contradictory shape no
+# longer reports a completed task; it falls through to Case 4, whose machinery
+# for undispatched calls already existed and is exercised above.
 # ============================================================================
 
 
-class TestStopWithToolCallsUnchanged:
+def _stop_with_calls(*calls, content="here is the answer"):
+    """A "stop" that nevertheless carries tool calls -- the contradiction."""
+    return _tool_call_response(
+        *(calls or (_raw_call(),)), finish_reason="stop", content=content,
+    )
 
-    def test_still_final_answer_with_no_execution(self):
-        """Today's behaviour, pinned so AP-5 can be shown not to have moved it.
-        Repairing it is not this AP's business."""
-        result, snaps = _run([
-            {
-                "choices": [{
-                    "message": {
-                        "content": "here is the answer",
-                        "tool_calls": [_raw_call()],
-                    },
-                    "finish_reason": "stop",
-                }],
-                "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-            },
-        ])
 
-        assert result.termination == "final_answer"
-        assert result.final_answer == "here is the answer"
+class TestStopWithToolCallsIsNotAFinalAnswer:
+
+    def test_the_contradictory_turn_is_never_published_as_the_answer(self):
+        """The core correction: a "stop" carrying undispatched calls must not
+        announce a completed task. Reporting FINAL_ANSWER there would publish a
+        final answer while silently discarding the work the model asked for.
+
+        The assertion is on the *turn*, not the run: falling through to Case 4
+        is a continuation, so a later turn may still answer legitimately (see
+        test_the_loop_continues_rather_than_terminating). What must never
+        happen is turn 1's content becoming the final answer."""
+        result, _ = _run([_stop_with_calls()])
+
+        assert result.final_answer != "here is the answer"
+        assert result.total_turns > 1
+
+    def test_executes_no_tool(self):
+        """Case 2 never dispatched these calls and Case 4 does not either."""
+        result, _ = _run([_stop_with_calls()])
+
         assert result.total_tool_calls == 0
         assert result.tool_call_log == []
-        # Nothing was appended for that turn: the loop returned.
-        assert _assistants(snaps[-1]) == []
+
+    def test_appends_no_assistant_call_entry(self):
+        """An unanswered call in the history would leave a tool_call_id no tool
+        message will ever reference."""
+        _, snaps = _run([_stop_with_calls()])
+        history = snaps[-1]
+
+        assert _tools(history) == []
+        assert all("tool_calls" not in m for m in _assistants(history))
+
+    def test_the_case4_warning_fires_carrying_stop(self, caplog):
+        """The arrival is said out loud, and the log names the finish_reason
+        that produced it -- now legitimately 'stop'."""
+        with caplog.at_level("WARNING", logger="Gepetto.EC.workerbee.worker_loop"):
+            _run([_stop_with_calls(_raw_call(), _raw_call())])
+
+        warnings = [m for m in caplog.messages if "unexecuted tool call" in m]
+        assert len(warnings) == 1
+        assert "Turn 1" in warnings[0]
+        assert "2 unexecuted" in warnings[0]
+        assert "'stop'" in warnings[0]
+
+    def test_the_loop_continues_rather_than_terminating(self):
+        """Case 4 is a continuation, not an exit: the next turn is reached and
+        gets to answer. Proven by the turn count and by a second call arriving
+        at the LLM -- one snapshot per call, so two snapshots means turn 2 ran."""
+        result, snaps = _run([
+            _stop_with_calls(),
+            _llm_stop_response("the real answer"),
+        ])
+
+        assert len(snaps) == 2
+        assert result.total_turns == 2
+        assert result.termination == "final_answer"
+        assert result.final_answer == "the real answer"
+
+    def test_ordinary_stop_without_tool_calls_is_untouched(self):
+        """The guard must not disturb the overwhelmingly common shape: a stop
+        with `tool_calls: []` is still a final answer on turn 1."""
+        result, _ = _run([_llm_stop_response("done")])
+
+        assert result.termination == "final_answer"
+        assert result.final_answer == "done"
+        assert result.total_turns == 1
 
 
 # ============================================================================

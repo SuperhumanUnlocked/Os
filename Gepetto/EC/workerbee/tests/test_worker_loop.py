@@ -293,7 +293,10 @@ _EVENT_KEYS = {
     "ceiling", "ceiling_provenance",
     # Joined in AP-4b: the guard decision extends this entry rather than
     # opening a competing record type.
-    "branch", "margin", "available", "effective_max_tokens",
+    # AP-7.1 added `requested_max_tokens` beside the effective value: without
+    # the pre-cut figure the record cannot state the size of a REDUCED cut.
+    "branch", "margin", "available",
+    "requested_max_tokens", "effective_max_tokens",
     # Joined in AP-4c: breach attribution, None on every turn not refused.
     "breach",
 }

@@ -747,6 +747,13 @@ class FileOperations:
     ) -> dict:
         """Name/glob file search under ``resolved`` -- iterative, jailed, bounded.
 
+        Glob pattern matched case-insensitively against entry names; returned
+        paths preserve actual casing. The fold is applied to both operands of
+        ``fnmatchcase`` rather than by calling ``fnmatch``, so the semantics are
+        identical on every platform instead of following the host OS. Directory
+        exclusions are NOT folded -- they are exact names (``__pycache__``,
+        ``.git``, ``node_modules``, ``venv``), not patterns.
+
         Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
         (those read the whole tree before any limit can fire). The walk is an
         iterative ``os.scandir`` DFS that enforces every ceiling *inside* the
@@ -826,7 +833,15 @@ class FileOperations:
                 if is_dir and entry.name in exclude:
                     continue
 
-                if _type_matches(is_dir, is_file) and fnmatchcase(entry.name, pattern):
+                # Case-insensitive by contract, and identically so on every
+                # platform: `fnmatchcase` on two casefolded operands, never
+                # `fnmatch` -- the latter delegates to the OS convention, which
+                # would make the same pattern mean different things on Windows
+                # and Linux. `entry.name` itself is untouched, so `matches`
+                # carries the real on-disk casing.
+                if _type_matches(is_dir, is_file) and fnmatchcase(
+                    entry.name.casefold(), pattern.casefold()
+                ):
                     rel = os.path.relpath(entry.path, client_root).replace("\\", "/")
                     matches.append(rel)
                     if len(matches) >= max_results:

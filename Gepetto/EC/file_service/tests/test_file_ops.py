@@ -516,6 +516,88 @@ class TestFind:
             shutil.rmtree(outside, ignore_errors=True)
 
 
+class TestFindCaseSemantics:
+    """access_find matches case-insensitively (BL-077 AP-7.1), identically on
+    every platform, and returns entries at their real on-disk casing.
+
+    The fold is applied to both operands of fnmatchcase rather than by calling
+    fnmatch, which would delegate to the host OS convention and make the same
+    pattern mean different things on Windows and Linux. These tests are written
+    so that a revert to fnmatchcase(entry.name, pattern) fails them.
+
+    Names differ in case PATTERN, never only in case: a case-only pair cannot
+    coexist on a case-insensitive filesystem, so such a fixture would not be
+    portable."""
+
+    def setup_method(self):
+        self.temp_dir = tempfile.mkdtemp()
+        self.workspace = Path(self.temp_dir)
+        self.file_ops = FileOperations()
+        # Mixed casing across name and extension.
+        (self.workspace / "MASTER.MD").write_text("x")
+        (self.workspace / "ReadMe.Md").write_text("x")
+        (self.workspace / "lower.md").write_text("x")
+        (self.workspace / "Notes.TXT").write_text("x")
+        # An excluded dir with a real match inside it, to prove exclusion is
+        # unaffected by the fold.
+        (self.workspace / "__pycache__").mkdir()
+        (self.workspace / "__pycache__" / "cached.md").write_text("x")
+
+    def teardown_method(self):
+        shutil.rmtree(self.temp_dir)
+
+    def _find(self, pattern, max_results=100):
+        return self.file_ops.find(_rp(self.workspace, "."), pattern=pattern,
+                                  type_filter="any", max_results=max_results)
+
+    def test_lowercase_pattern_finds_mixed_case_names(self):
+        """The common model behaviour: it types '*.md' and expects the .MD
+        files too. Under case-sensitive matching this returned only lower.md."""
+        assert self._find("*.md")["matches"] == [
+            "MASTER.MD", "ReadMe.Md", "lower.md",
+        ]
+
+    def test_uppercase_glob_matches(self):
+        """The fold is symmetric: an uppercase pattern is not privileged."""
+        assert self._find("*MASTER*.MD")["matches"] == ["MASTER.MD"]
+
+    def test_mixed_case_pattern_matches_regardless_of_stored_case(self):
+        assert self._find("readme.md")["matches"] == ["ReadMe.Md"]
+        assert self._find("README.MD")["matches"] == ["ReadMe.Md"]
+        assert self._find("ReAdMe.mD")["matches"] == ["ReadMe.Md"]
+
+    def test_returned_names_preserve_actual_casing(self):
+        """The fold is a matching device only -- it must never reach the
+        result. A path returned lowercased would not open."""
+        matches = self._find("*.md")["matches"]
+        assert "MASTER.MD" in matches
+        assert "master.md" not in matches
+        assert (self.workspace / "MASTER.MD").exists()
+
+    def test_excluded_dirs_are_still_skipped(self):
+        """Exclusions are exact names, not folded patterns: __pycache__ is
+        neither matched nor traversed, so cached.md never surfaces."""
+        matches = self._find("*")["matches"]
+        assert "__pycache__" not in matches
+        assert all("cached.md" not in m for m in matches)
+
+    def test_non_matching_pattern_still_returns_nothing(self):
+        """The fold widens matching; it does not make everything match."""
+        r = self._find("*.py")
+        assert r["matches"] == []
+        assert r["match_count"] == 0
+        assert r["truncated"] is False
+
+    def test_truncation_semantics_unchanged_under_the_fold(self):
+        """max_results still caps and still reports its reason -- the fold
+        changed which entries match, not how the walk is bounded."""
+        r = self._find("*.md", max_results=2)
+        assert len(r["matches"]) == 2
+        assert r["match_count"] == 2
+        assert r["truncated"] is True
+        assert r["truncated_reason"] == "max_results"
+
+
 class TestSearchContentEnrichment:
     """access_search_content count enrichment: has_more via N+1,
     cost-aware total_matches (free-only), match_count unchanged. The file has 5

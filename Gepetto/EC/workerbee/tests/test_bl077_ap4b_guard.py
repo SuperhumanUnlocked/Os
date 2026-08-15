@@ -298,6 +298,23 @@ class TestReducedBudgetReachesTheClient:
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
+    def test_the_record_states_the_size_of_the_cut(self, mock_llm, mock_preflight):
+        """BL-077 AP-7.1: the effective value alone cannot say how much budget
+        was taken away. Both figures ride the same record, so a reader can
+        subtract them instead of inferring a cut from a branch name."""
+        mock_preflight.return_value = _preflight_pass()
+        mock_llm.return_value = _llm_stop_response("done")
+
+        result = run_worker_task(_request(context_limit=3400), "http://s1", "http://v")
+
+        event = result.context_budget_events[0]
+        assert event["branch"] == "reduced"
+        assert event["requested_max_tokens"] > event["effective_max_tokens"]
+        # The pre-cut figure is the profile's ask, not a recomputation.
+        assert event["requested_max_tokens"] == REQUESTED
+
+    @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
+    @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
     def test_full_branch_sends_the_profile_value_unchanged(
         self, mock_llm, mock_preflight
     ):
@@ -514,7 +531,8 @@ class TestDecisionRecord:
         assert set(result.context_budget_events[0]) == {
             "turn", "anchor", "delta_tokens", "predicted_input", "actual_input",
             "residual", "completion_tokens", "ceiling", "ceiling_provenance",
-            "branch", "margin", "available", "effective_max_tokens",
+            "branch", "margin", "available",
+            "requested_max_tokens", "effective_max_tokens",
             "breach",
         }
         # AP-4c rides on this entry; it does not open a parallel series.

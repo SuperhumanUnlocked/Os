@@ -294,6 +294,10 @@ def make_budget_event(
         "branch": decision.branch,
         "margin": decision.margin,
         "available": decision.available,
+        # Both figures, never just the survivor: on the REDUCED branch the
+        # effective value alone cannot say how much output budget was taken
+        # away, and the size of the cut is the whole point of recording it.
+        "requested_max_tokens": decision.requested_max_tokens,
         "effective_max_tokens": decision.effective_max_tokens,
         # --- AP-4c attribution --- None on every turn that was not refused.
         # Nested rather than flattened: the reported numbers only exist
@@ -815,7 +819,12 @@ def run_worker_task(
                 )
 
         # --- Case 2: Final answer (stop) ---
-        elif finish_reason == "stop":
+        # `not tool_calls` is load-bearing: a "stop" carrying undispatched calls
+        # is not a final answer. Reporting FINAL_ANSWER there would announce a
+        # completed task while silently discarding the work the model asked for.
+        # The contradictory shape falls through to Case 4, which already refuses
+        # to append undispatched calls and says so out loud.
+        elif finish_reason == "stop" and not tool_calls:
             final_answer = remaining_content or content
             return make_worker_result(
                 request=request, task_id=task_id,
