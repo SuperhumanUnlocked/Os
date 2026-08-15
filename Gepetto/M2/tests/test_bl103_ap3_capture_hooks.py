@@ -32,7 +32,11 @@ from fastapi.responses import JSONResponse
 
 from Gepetto.EC.file_service.test_support import apply_access_migrations
 from Gepetto.M2 import service
-from Gepetto.M2.dtos.ui.execute import ExecuteChatResultDTO
+from Gepetto.M2.dtos.ui.execute import (
+    ExecuteChatResultDTO,
+    ExecuteWorkerResultDTO,
+    WorkerDiagnosticsDTO,
+)
 from Gepetto.M2.flow.stores.sqlite_result_store import SQLiteResultStore
 from Gepetto.M2.service import ExecuteRequest, execute, execute_result_status
 
@@ -142,6 +146,139 @@ async def test_chat_success_capture_no_tokens(capture):
     payload = json.loads(row.payload_json)
     assert payload["content"] == "hello"
     assert "tokens" not in payload
+
+
+# --------------------------------------------------------------------------
+# BL-130 AP-2 — the completion contract crosses the capture boundary
+#
+# Two layers, both mandatory: the field must be TOP-LEVEL on the DTO its path
+# builds, and it must be named in _CAPTURE_KEYS. Either one alone captures
+# nothing, and the failure is silent -- hence a pin per key rather than one
+# lumped assertion.
+# --------------------------------------------------------------------------
+
+async def test_worker_capture_carries_budget_cut_summary(capture):
+    """Pin 1/5 — the whole nested summary object survives, values intact."""
+    corr = "b1111111-1111-4111-8111-111111111111"
+    await _run_worker("internal_2", corr, {
+        "termination": "final_answer", "final_answer": "the answer",
+        "budget_cut_summary": {"requested_max_tokens": 2000,
+                               "effective_max_tokens": 500,
+                               "affected_turn_count": 3},
+    })
+    payload = json.loads(capture.get("internal_2", corr).payload_json)
+    assert payload["budget_cut_summary"] == {
+        "requested_max_tokens": 2000, "effective_max_tokens": 500,
+        "affected_turn_count": 3,
+    }
+
+
+async def test_worker_capture_carries_partial_content(capture):
+    """Pin 2/5 — the fragment survives byte-for-byte, not summarised."""
+    corr = "b2222222-2222-4222-8222-222222222222"
+    await _run_worker("internal_2", corr, {
+        "termination": "finish_length", "partial_content": "the answer is 4",
+        "error": "finish_reason=length (max_tokens exhausted or think-block overflow)",
+    })
+    payload = json.loads(capture.get("internal_2", corr).payload_json)
+    assert payload["partial_content"] == "the answer is 4"
+    assert payload["final_answer"] is None      # a fragment is not an answer
+
+
+async def test_worker_capture_carries_partial_tail_kind(capture):
+    """Pin 3/5 — without the kind the UI cannot tell reasoning from an answer."""
+    corr = "b3333333-3333-4333-8333-333333333333"
+    await _run_worker("internal_2", corr, {
+        "termination": "finish_length", "partial_content": "<think>weighing",
+        "partial_tail_kind": "reasoning",
+    })
+    payload = json.loads(capture.get("internal_2", corr).payload_json)
+    assert payload["partial_tail_kind"] == "reasoning"
+
+
+async def test_chat_capture_carries_context_trimmed(capture):
+    """Pin 4/5 — the chat lane's own DTO, ExecuteChatResultDTO."""
+    corr = "b4444444-4444-4444-8444-444444444444"
+    await _run_chat("internal_2", corr, {
+        "content": "hello", "model": "m", "tokens": {"total": 5},
+        "context_trimmed": True, "messages_dropped": 7,
+    })
+    payload = json.loads(capture.get("internal_2", corr).payload_json)
+    assert payload["context_trimmed"] is True
+
+
+async def test_chat_capture_carries_messages_dropped(capture):
+    """Pin 5/5 — the count, not just the flag: "trimmed" alone says nothing."""
+    corr = "b5555555-5555-4555-8555-555555555555"
+    await _run_chat("internal_2", corr, {
+        "content": "hello", "model": "m", "tokens": {"total": 5},
+        "context_trimmed": True, "messages_dropped": 7,
+    })
+    payload = json.loads(capture.get("internal_2", corr).payload_json)
+    assert payload["messages_dropped"] == 7
+
+
+async def test_all_five_survive_end_to_end_while_diagnostics_does_not(capture):
+    """The full projection, both lanes: source payload -> DTO -> model_dump()
+    -> capture subset -> SQLite -> back.
+
+    The worker call carries diagnostics telemetry alongside the new fields, so
+    this also proves the render-subset rule still holds where it must: the five
+    cross, the telemetry does not.
+    """
+    worker_corr = "b6666666-6666-4666-8666-666666666666"
+    await _run_worker("internal_2", worker_corr, {
+        "termination": "finish_length",
+        "budget_cut_summary": {"requested_max_tokens": 4000,
+                               "effective_max_tokens": 1200,
+                               "affected_turn_count": 2},
+        "partial_content": "<think>a</think>partial answer<think>more",
+        "partial_tail_kind": "reasoning",
+        "error": "finish_reason=length (max_tokens exhausted or think-block overflow)",
+        # Telemetry that must NOT cross, riding the same response.
+        "tool_call_log": [{"tool_name": "read"}], "think_blocks": ["secret"],
+        "total_turns": 5, "messages_array_tokens_final": 999,
+    })
+    worker = json.loads(capture.get("internal_2", worker_corr).payload_json)
+    assert worker["budget_cut_summary"]["effective_max_tokens"] == 1200
+    assert worker["budget_cut_summary"]["affected_turn_count"] == 2
+    assert worker["partial_content"] == "<think>a</think>partial answer<think>more"
+    assert worker["partial_tail_kind"] == "reasoning"
+    for forbidden in ("diagnostics", "think_blocks", "tool_call_log",
+                      "tokens", "total_turns", "messages_array_tokens_final"):
+        assert forbidden not in worker
+
+    chat_corr = "b7777777-7777-4777-8777-777777777777"
+    await _run_chat("internal_2", chat_corr, {
+        "content": "hello", "model": "m", "tokens": {"total": 5},
+        "context_trimmed": True, "messages_dropped": 12,
+    })
+    chat = json.loads(capture.get("internal_2", chat_corr).payload_json)
+    assert chat["context_trimmed"] is True
+    assert chat["messages_dropped"] == 12
+    assert "tokens" not in chat
+
+
+def test_every_capture_key_is_top_level_on_the_dto_that_carries_it():
+    """The half of the contract the tuple cannot state.
+
+    _capture_payload reads top-level keys of model_dump(); a key that only
+    exists nested inside diagnostics would be filtered out in silence. This
+    asserts the five new keys are declared where the filter can see them, and
+    that none of them leaked into WorkerDiagnosticsDTO instead.
+    """
+    worker_fields = set(ExecuteWorkerResultDTO.model_fields)
+    chat_fields = set(ExecuteChatResultDTO.model_fields)
+    assert {"budget_cut_summary", "partial_content",
+            "partial_tail_kind"} <= worker_fields
+    assert {"context_trimmed", "messages_dropped"} <= chat_fields
+    assert not ({"budget_cut_summary", "partial_content", "partial_tail_kind"}
+                & set(WorkerDiagnosticsDTO.model_fields))
+    # Every new key is reachable on at least one capture-path DTO.
+    for key in ("budget_cut_summary", "partial_content", "partial_tail_kind",
+                "context_trimmed", "messages_dropped"):
+        assert key in service._CAPTURE_KEYS
+        assert key in (worker_fields | chat_fields)
 
 
 async def test_ollama_success_capture(capture):
