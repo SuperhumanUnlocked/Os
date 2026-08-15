@@ -29,11 +29,15 @@
 
 """The pre-call context budget cascade (BL-077 AP-4b)."""
 
+import ast
+import inspect
 import json
+import textwrap
 from unittest.mock import patch
 
 import pytest
 
+from Gepetto.EC.workerbee import result_envelope
 from Gepetto.EC.workerbee.result_envelope import (
     BudgetBranch,
     Termination,
@@ -52,10 +56,10 @@ from .test_worker_loop import (
 )
 
 # Fixture profile: max_tokens=2048; AP-4a defaults MIN_OUTPUT=1024,
-# MARGIN 512 anchored / 2048 anchor-less.
+# MARGIN 256 anchored / 2048 anchor-less.
 REQUESTED = 2048
 MIN_OUTPUT = 1024
-MARGIN_ANCHORED = 512
+MARGIN_ANCHORED = 256
 MARGIN_ANCHORLESS = 2048
 
 
@@ -88,14 +92,14 @@ class TestCascadeArithmetic:
     def test_reduced_spends_output_down_instead_of_refusing(self):
         """Output is the free variable: capacity that is genuinely usable must
         not be discarded by reserving the full request unconditionally."""
-        # ceiling - predicted - margin = 4000 - 1000 - 512 = 2488 -> FULL
-        # ceiling - predicted - margin = 3000 - 1000 - 512 = 1488 -> REDUCED
+        # ceiling - predicted - margin = 4000 - 1000 - 256 = 2744 -> FULL
+        # ceiling - predicted - margin = 3000 - 1000 - 256 = 1744 -> REDUCED
         d = _decide(3000, predicted_input=1000)
         assert d.branch == BudgetBranch.REDUCED.value
-        assert d.effective_max_tokens == 1488
+        assert d.effective_max_tokens == 1744
 
     def test_infeasible_below_the_output_floor(self):
-        d = _decide(2400, predicted_input=1000)
+        d = _decide(2144, predicted_input=1000)
         assert d.available == 888
         assert d.branch == BudgetBranch.INFEASIBLE.value
         assert d.effective_max_tokens is None
@@ -180,7 +184,7 @@ class TestBranchBoundaries:
         the floor bounds what the guard will *cut to*, not what a caller may
         ask for."""
         d = _decide(3000, predicted_input=1000, requested=500)
-        assert d.available == 1488
+        assert d.available == 1744
         assert d.branch == "full"
         assert d.effective_max_tokens == 500
 
@@ -205,7 +209,7 @@ class TestMarginSplit:
         """The measured anchor-less residual is an order of magnitude larger
         (640 vs 72), so the margin difference is not cosmetic: the same ceiling
         and the same prediction land on different branches."""
-        # 1536 tokens of margin difference is wide enough to skip a whole band.
+        # 1792 tokens of margin difference is wide enough to skip a whole band.
         ceiling = 1000 + MARGIN_ANCHORLESS + MIN_OUTPUT - 1
         assert _decide(ceiling, 1000, anchored=False).branch == "infeasible"
         assert _decide(ceiling, 1000, anchored=True).branch == "full"
@@ -216,9 +220,9 @@ class TestMarginSplit:
         assert _decide(ceiling, 1000, anchored=False).available == -36
         assert _decide(ceiling, 1000, anchored=False).branch == "infeasible"
         anchored = _decide(ceiling, 1000, anchored=True)
-        assert anchored.available == 1500
+        assert anchored.available == 1756
         assert anchored.branch == "reduced"
-        assert anchored.effective_max_tokens == 1500
+        assert anchored.effective_max_tokens == 1756
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
@@ -584,6 +588,31 @@ class TestProvenanceDoesNotInfluence:
         breach to an unverified ceiling — so it stays on the record."""
         params = resolve_context_budget(4000, None)
         assert params.ceiling_provenance == "declared"
+
+    def test_the_cascade_source_reads_neither_field(self):
+        """D1 as a structural fact, not only a behavioural one (BL-077 AP-8).
+
+        The tests above prove the branch does not MOVE with provenance or
+        liveness. This proves the cascade never LOOKS: a future read that
+        happened not to change these fixtures would still be a policy change,
+        and it should fail here rather than pass quietly.
+
+        The docstring names both fields to explain their absence, so it is
+        removed before matching -- otherwise the explanation would trip the
+        assertion it exists to justify.
+        """
+        tree = ast.parse(textwrap.dedent(
+            inspect.getsource(result_envelope.decide_call_budget)
+        ))
+        fn = tree.body[0]
+        if (fn.body and isinstance(fn.body[0], ast.Expr)
+                and isinstance(fn.body[0].value, ast.Constant)
+                and isinstance(fn.body[0].value.value, str)):
+            fn.body = fn.body[1:]          # drop the docstring
+        code = ast.unparse(tree)           # comments are already gone
+
+        assert "ceiling_provenance" not in code
+        assert "runtime_running" not in code
 
 
 # ============================================================================

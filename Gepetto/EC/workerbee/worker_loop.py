@@ -134,6 +134,13 @@ def has_substance(content: str) -> bool:
     A think block IS content and survives this untouched -- a turn whose whole
     payload is reasoning is substantive and is carried verbatim. This predicate
     normalises whitespace; it does not filter reasoning.
+
+    Content is the only thing weighed, and that is complete rather than partial
+    (D16). The admitted field set for an assistant turn is
+    {role, content, tool_calls}: `role` is constant, and the sole caller is
+    Case 4, which by construction never carries tool calls -- they are refused
+    there, not appended. So content is the only field left that can differ, and
+    a predicate consulting more would be answering a question no caller asks.
     """
     return bool(content.strip())
 
@@ -170,6 +177,15 @@ def normalise_tool_calls(
             "id": tc.get("id") or f"tc_{turn}_{call_offset + index}",
             # Constant, not passed through: every entry here is a function call
             # by construction, and the request-side contract is ours to state.
+            #
+            # This is a PROVIDER-CONTRACT ASSUMPTION, recorded as such. Today
+            # every runtime we speak to emits only "function" tool calls, so
+            # asserting the constant costs nothing and keeps the history shape
+            # single. If a provider ever sends another tool type, this line
+            # relabels it silently -- the call would be carried into the history
+            # as a function call it is not. That is the failure mode to look for
+            # here first; the fix is a guard, not a passthrough, since an
+            # unknown type has no defined answer shape.
             "type": "function",
             "function": {
                 "name": fn.get("name", "unknown"),
@@ -575,6 +591,14 @@ def run_worker_task(
                 # cost a visible termination and reach its owner, not be papered
                 # over by a second call that happens to succeed. The generic
                 # transport retry below is deliberately not reached.
+                #
+                # D13. The absence of retry machinery here is a DECISION, and it
+                # is enforced structurally so it cannot be softened by accident:
+                # test_bl077_ap4c_breach.py::TestNoRetryStructural::
+                # test_the_breach_branch_contains_no_retry_machinery walks this
+                # branch's AST and fails on a continue, a loop, or a second
+                # call_llm. Read the emptiness as intent, not as an unfinished
+                # error path.
                 breach = classify_context_breach(overflow, decision)
                 logger.error(
                     "CONTEXT_BUDGET_BREACH %s: runtime reported input=%s "

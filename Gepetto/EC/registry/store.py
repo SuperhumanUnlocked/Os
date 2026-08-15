@@ -43,6 +43,14 @@ _DEFAULT_DB_PATH = _DEFAULT_DB_DIR / "registry.db"
 
 # Valid status values and transitions (canonical uppercase, lowercase forbidden).
 VALID_STATUSES = {"OFF", "LOADING", "RUNNING", "ERROR"}
+# The serving status, named once for the whole system. It lives here because
+# this module owns the value set: M2 previously declared its own spelling twice
+# (service and policy.governance_bundle) and could not share one, since policy
+# sits below service and importing upwards is circular. Both now import this.
+# Kept as its own literal rather than spliced into VALID_STATUSES above, so the
+# membership test below the fold stays capable of failing: a rename of either
+# side is then a real disagreement, not a tautology.
+RUNNING_STATUS = "RUNNING"
 VALID_TRANSITIONS = {
     "OFF":     {"LOADING"},
     "LOADING": {"RUNNING", "ERROR"},

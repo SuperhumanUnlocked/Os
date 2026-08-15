@@ -299,6 +299,14 @@ def _list_hint(payload: dict) -> str:
 # an unlisted name yields no lookup and therefore no sentence, so the guard
 # cannot be bypassed by adding a branch elsewhere. Each entry then still has to
 # pass its own shape check, so neither name nor shape alone licenses a message.
+#
+# One sentence builder PER TOOL rather than one shared sentence, and that is the
+# constraint the split exists to satisfy: a hint may advise only parameters the
+# tool it describes actually exposes. access_tree has max_depth but no
+# max_entries; access_list exposes only path. Telling a model to raise a limit
+# it cannot reach spends a turn on an instruction that cannot be followed, and
+# teaches it a parameter that does not exist. A new entry here inherits that
+# obligation -- check the tool's own signature before writing its advice.
 _COLLECTION_HINTS: dict[str, tuple[Callable[[object], bool], Callable[[dict], str]]] = {
     "access_search_content": (is_search_result, _search_hint),
     "access_tree": (is_tree_result, _tree_hint),

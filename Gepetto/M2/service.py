@@ -66,7 +66,7 @@ from Gepetto.config.loader import load_config
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.store import RUNNING_STATUS, RegistryStore
 from Gepetto.M2 import caller_gate
 from Gepetto.M2.correlation_contract import (
     CORRELATION_INVALID,
@@ -262,14 +262,10 @@ def _get_fresh_store() -> "RegistryStore | None":
 # governance bundle is built from, for chat and worker alike.
 # ============================================================================
 
-# Canonical runtime status. The value set lives in EC.registry.store
-# (VALID_STATUSES, uppercase; lowercase is forbidden and enforced on write), so
-# this is the single spelling of it in M2 — declared once, never re-typed as a
-# bare literal at a comparison site. A lowercase literal here silently compares
-# false against every stored row instead of raising, which is exactly how the
-# running-first criterion died unnoticed. The M2 selection tests assert this
-# constant against the canonical set so an upstream rename fails loudly.
-RUNNING_STATUS = "RUNNING"
+# Canonical runtime status: imported, no longer re-declared here. A lowercase
+# literal at a comparison site silently compares false against every stored row
+# instead of raising, which is exactly how the running-first criterion died
+# unnoticed — so the value is named once, by the module that owns the set.
 
 # Second selection criterion. Lower wins; unknown runtimes sort last.
 _RUNTIME_PRIORITY = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}

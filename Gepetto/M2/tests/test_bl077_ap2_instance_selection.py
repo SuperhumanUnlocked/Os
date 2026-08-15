@@ -66,14 +66,10 @@ def _inst(profile_id: str, runtime: str = "vllm", status: str = "OFF"):
 
 class TestCanonicalStatus:
 
-    def test_running_status_is_a_canonical_value(self):
-        """The single source of truth for the value set is the registry store.
-
-        If RUNNING is ever renamed or removed upstream, this fails loudly here
-        rather than degrading the first selection criterion to a constant — the
-        exact failure mode BL-077 AP-2 repairs.
-        """
-        assert RUNNING_STATUS in VALID_STATUSES
+    # Membership is pinned once, at the owner: see
+    # EC/registry/tests/test_store.py::TestCanonicalRunningStatus. AP-8 promoted
+    # the constant there, so re-asserting it here would test the import, not the
+    # coupling. What remains below is is_running BEHAVIOUR, which is M2's.
 
     def test_lowercase_status_is_never_running(self):
         """Regression: lowercase is forbidden on write and must not match."""

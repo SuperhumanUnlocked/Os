@@ -292,12 +292,12 @@ class TestClassifierInventsNothing:
         """The guard's assertion was prediction + margin, not prediction; using
         the bare prediction would report a breach the guard never claimed."""
         d = _decision(ceiling=32768, predicted=20000, requested=4096)
-        assert d.margin == 512
+        assert d.margin == 256
         # inside the margin -> not a breach
-        inside = classify_context_breach(_overflow(inp=20512, out=4096), d)
+        inside = classify_context_breach(_overflow(inp=20256, out=4096), d)
         assert BreachClass.PREDICTION.value not in inside.classification
         # one token past it -> breach
-        past = classify_context_breach(_overflow(inp=20513, out=4096), d)
+        past = classify_context_breach(_overflow(inp=20257, out=4096), d)
         assert BreachClass.PREDICTION.value in past.classification
 
     def test_reported_numbers_are_carried_through_unaltered(self):

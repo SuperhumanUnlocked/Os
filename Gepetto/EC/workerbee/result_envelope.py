@@ -403,8 +403,18 @@ CONTEXT_CORRIDOR: tuple[int, ...] = (
 )
 
 # Provisional defaults -- recalibrated at BL-077 close-out.
+# MIN_OUTPUT is a MEASURED floor, not a guess, and it is deliberately generous:
+# PL ruling -- partial output beats refusal. A turn that returns a truncated
+# answer is recoverable; one refused for want of output budget is not, and the
+# INFEASIBLE branch spends the whole turn to say nothing.
 DEFAULT_MIN_OUTPUT = 1024              # model-bound: does not scale
-DEFAULT_MARGIN_ANCHORED = 512          # error-bound: does not scale
+# Measured at AP-7 over 20 anchored turns: residual max +36 tokens. 256 keeps
+# 7x headroom over that worst case -- held, not trimmed to the measurement,
+# because the capped-tool-result pattern was never observed in that run and is
+# the shape most likely to enlarge the residual. Anchored margin corrects the
+# error in an estimate made against a server-measured anchor, so it is
+# tokenizer-independent: it does not scale with the window (see CORRIDOR).
+DEFAULT_MARGIN_ANCHORED = 256          # error-bound: does not scale
 DEFAULT_MARGIN_ANCHORLESS = 2048       # cold-estimate error, window-dependent
 DEFAULT_FRAMING_TOKENS_PER_MESSAGE = 4  # per message: does not scale
 
@@ -414,6 +424,13 @@ DEFAULT_FRAMING_TOKENS_PER_MESSAGE = 4  # per message: does not scale
 # EMPTY BY DESIGN, and it must ship empty. An empty rung is a measurement order
 # for the calibration run; a pre-filled one is invented precision wearing the
 # costume of data. Populate only from measurement.
+#
+# This table, not the global default, is where a window-dependent value belongs.
+# MARGIN_ANCHORLESS is the case in point: its error is a cold estimate made
+# without a server anchor, so it is model- and tokenizer-bound and its right
+# value differs per rung. Tightening the GLOBAL constant to fit one measured
+# model would silently mis-budget every other one. A measurement that says
+# "2048 is too loose here" is an entry below, not an edit above.
 CORRIDOR_OVERRIDES: dict[int, dict[str, int]] = {}
 
 
@@ -456,6 +473,12 @@ class ContextBudgetParams:
 
 def _positive_int(value: Any, field_name: str) -> int:
     """D3: structurally valid and positive, or refuse."""
+    # `isinstance(value, bool)` first, and it is not defensive noise: bool is a
+    # subclass of int in Python, so a bare isinstance(int) check admits True --
+    # which is positive, passes every downstream test, and resolves to a
+    # one-token ceiling. That is a fabricated budget of exactly the shape D3
+    # exists to refuse, and the failure would surface as an unservable turn far
+    # from here rather than as a rejected input.
     if isinstance(value, bool) or not isinstance(value, int):
         raise ContextBudgetError(
             f"{field_name} must be an integer, got {type(value).__name__}: {value!r}"
@@ -587,6 +610,21 @@ def decide_call_budget(
     Nothing here is invented. The ceiling, the margins and the output floor all
     come from `params` as resolved in AP-4a; `predicted_input` comes from the
     anchor chain. This function computes no ceiling of its own.
+
+    Two fields it is handed are deliberately NOT read (D1), and their absence is
+    the decision rather than an oversight:
+
+      ``params.ceiling_provenance`` -- DECLARED and QUALIFIED describe where the
+        number came from, not how far it can be trusted. Branching on provenance
+        would mean spending a different margin against an equally binding
+        ceiling: the runtime refuses at the same token either way.
+      ``runtime_running`` -- liveness is a routing question, settled before a
+        turn is budgeted. A cascade that consulted it would be deciding whether
+        to call at all, which is not its job, and a row that stopped serving
+        mid-run would not be caught here anyway.
+
+    The absence is asserted at source level in the AP-4b tests, so re-adding a
+    read is a test failure rather than a silent policy change.
     """
     margin = params.margin(anchored=anchored)
     available = params.ceiling - predicted_input - margin

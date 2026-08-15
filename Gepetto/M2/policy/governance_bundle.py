@@ -33,17 +33,16 @@ from __future__ import annotations
 from typing import Any
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RUNNING_STATUS
 
 from .worker_policy import evaluate_limits, evaluate_loop_policy, evaluate_permissions
 
-# Canonical runtime status (EC.registry.store.VALID_STATUSES, uppercase).
-# Declared here rather than imported from M2.service, which owns the same
-# constant: policy sits below service and importing upwards is circular
-# (service -> flow.execution_router -> policy.governance_bundle). The two
-# spellings are pinned to each other, and to the registry's canonical set, by
-# test — the same mechanism that guards service's copy. The single-declaration
-# fix is to promote this to the registry layer, which owns the value.
-RUNNING_STATUS = "RUNNING"
+# Canonical runtime status, imported from the registry layer that owns the
+# value set. Previously declared here as a second spelling, because policy sits
+# below service and importing upwards is circular
+# (service -> flow.execution_router -> policy.governance_bundle). Promoting the
+# constant to EC.registry.store removed the duplicate without the cycle: the
+# registry sits below both.
 
 
 def resolve_context_limit(s0_instance: RuntimeInstance) -> int | None:

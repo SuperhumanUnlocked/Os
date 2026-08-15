@@ -33,9 +33,8 @@ import json
 import pytest
 
 from Gepetto.EC.registry.models import RuntimeInstance
-from Gepetto.EC.registry.store import VALID_STATUSES
+from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import (
-    RUNNING_STATUS,
     assemble_governance_bundle,
     resolve_context_limit,
 )
@@ -86,19 +85,11 @@ def _bundle(instance) -> dict:
 # ============================================================================
 
 
-class TestCanonicalStatus:
-
-    def test_running_status_is_canonical(self):
-        assert RUNNING_STATUS in VALID_STATUSES
-
-    def test_pinned_to_the_service_layer_constant(self):
-        """Policy cannot import service (service -> execution_router -> policy
-        is circular), so the two declarations are pinned by test instead. If
-        they ever drift, this fails rather than the bundle quietly reporting
-        every row as not running."""
-        from Gepetto.M2.service import RUNNING_STATUS as SERVICE_RUNNING
-
-        assert RUNNING_STATUS == SERVICE_RUNNING
+# AP-8 retired this section. Both tests here were consequences of the duplicate
+# declaration: one re-asserted registry membership, the other pinned policy's
+# spelling to service's. The constant now has a single owner
+# (EC.registry.store.RUNNING_STATUS), so the first moved to that owner's tests
+# and the second would compare an imported object with itself.
 
 
 # ============================================================================
