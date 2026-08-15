@@ -1,0 +1,300 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 Inspect Assessment Adapter"
+# DocType: "Code"
+# CodeType: "Adapter"
+# System: "Gepetto"
+# Component: "Gepetto.E3.InspectAssessmentAdapter"
+# FilePath: "Gepetto/E3/assessment/inspect_adapter.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Thin Inspect AI execution and evidence mapping for E3 Assessment."
+# DocID: "bl052-inspect-assessment-adapter-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.AssessmentExecution", "Gepetto.E3.AssessmentContracts"]
+# DependsOn: ["pip:inspect-ai"]
+# ---
+
+"""Inspect AI 0.3.258 execution behind Gepetto Assessment authority."""
+
+from __future__ import annotations
+
+import hashlib
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from inspect_ai import Task, eval as inspect_eval
+from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.model import GenerateConfig, get_model
+
+from .contracts import (
+    AssessmentResult,
+    AssessmentSubject,
+    AssessmentTask,
+    canonical_json,
+)
+from .execution import AssessmentExecutionError, AssessmentExecutionTarget
+
+_ENGINE_NAME = "inspect_ai"
+_MODEL_PROVIDER = "openai-api"
+
+
+def _plain(value: Any) -> Any:
+    """Return JSON data from Inspect models and frozen Gepetto contract values."""
+    if hasattr(value, "model_dump"):
+        return value.model_dump(mode="json", exclude_none=False)
+    if isinstance(value, Mapping):
+        return {str(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _identity(domain: str, payload: Mapping[str, Any]) -> str:
+    framed = domain.encode("ascii") + b"\0" + canonical_json(payload)
+    return f"sha256:{hashlib.sha256(framed).hexdigest()}"
+
+
+def _file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return f"sha256:{digest.hexdigest()}"
+
+
+def _sample_input(task: AssessmentTask) -> str:
+    prompt = task.inputs.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise AssessmentExecutionError(
+            "Inspect V1 projection requires task.inputs.prompt as a non-empty string"
+        )
+    return prompt
+
+
+def _sample_target(task: AssessmentTask) -> str | list[str]:
+    expected = _plain(task.expected)
+    if expected is None:
+        return ""
+    if isinstance(expected, str):
+        return expected
+    if isinstance(expected, list) and all(isinstance(item, str) for item in expected):
+        return expected
+    return canonical_json(expected).decode("utf-8")
+
+
+def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
+    sampling = _plain(subject.sampling_parameters)
+    try:
+        return GenerateConfig(**sampling)
+    except (TypeError, ValueError) as error:
+        raise AssessmentExecutionError(
+            f"subject sampling_parameters cannot configure Inspect: {error}"
+        ) from error
+
+
+def _error_evidence(log: Any, sample: Any | None) -> Any | None:
+    sample_error = getattr(sample, "error", None) if sample is not None else None
+    error = sample_error or getattr(log, "error", None)
+    return _plain(error) if error is not None else None
+
+
+class InspectExecutionEngine:
+    """Execute one prompt task with Inspect and map its durable log to Gepetto."""
+
+    def execute(
+        self,
+        *,
+        subject: AssessmentSubject,
+        task: AssessmentTask,
+        target: AssessmentExecutionTarget,
+        evidence_dir: Path,
+    ) -> AssessmentResult:
+        if not isinstance(subject, AssessmentSubject):
+            raise AssessmentExecutionError("subject must be an AssessmentSubject")
+        if not isinstance(task, AssessmentTask):
+            raise AssessmentExecutionError("task must be an AssessmentTask")
+        if not isinstance(target, AssessmentExecutionTarget):
+            raise AssessmentExecutionError(
+                "target must be an AssessmentExecutionTarget"
+            )
+
+        config = _generate_config(subject)
+        sample_input = _sample_input(task)
+        sample_target = _sample_target(task)
+        evidence_dir = Path(evidence_dir)
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        model_name = f"{_MODEL_PROVIDER}/{subject.model_artifact}"
+        model = get_model(
+            model_name,
+            base_url=target.endpoint,
+            api_key=target.api_key,
+            config=config,
+            memoize=False,
+        )
+        sample = Sample(
+            id=task.task_identity,
+            input=sample_input,
+            target=sample_target,
+            metadata={
+                "assessment_subject_identity": subject.subject_identity,
+                "assessment_task": task.to_dict(),
+            },
+        )
+        inspect_task = Task(
+            dataset=MemoryDataset(
+                samples=[sample],
+                name=f"gepetto-{task.task_id}-{task.task_version}",
+            ),
+            model=model,
+            config=config,
+            name=task.task_id,
+            version=task.task_version,
+            metadata={
+                "assessment_subject": subject.to_dict(),
+                "assessment_task_identity": task.task_identity,
+            },
+        )
+        try:
+            logs = inspect_eval(
+                inspect_task,
+                model=model,
+                display="none",
+                log_dir=str(evidence_dir),
+                log_format="json",
+                log_samples=True,
+            )
+        except Exception as error:
+            raise AssessmentExecutionError(
+                f"Inspect execution failed before a durable result was returned: {error}"
+            ) from error
+
+        if len(logs) != 1:
+            raise AssessmentExecutionError(
+                f"Inspect returned {len(logs)} logs for one assessment task"
+            )
+        log = logs[0]
+        location = getattr(log, "location", None)
+        if not isinstance(location, str) or not location:
+            raise AssessmentExecutionError("Inspect result has no durable log location")
+        log_path = Path(location)
+        if not log_path.is_absolute():
+            log_path = evidence_dir / log_path
+        if not log_path.is_file():
+            raise AssessmentExecutionError(
+                f"Inspect durable log does not exist: {log_path}"
+            )
+        return self._map_result(
+            subject=subject,
+            task=task,
+            log=log,
+            log_path=log_path,
+        )
+
+    def _map_result(
+        self,
+        *,
+        subject: AssessmentSubject,
+        task: AssessmentTask,
+        log: Any,
+        log_path: Path,
+    ) -> AssessmentResult:
+        """Map one persisted Inspect EvalLog without exposing Inspect to callers."""
+        samples: Sequence[Any] = getattr(log, "samples", None) or ()
+        status = getattr(log, "status", None)
+        if len(samples) > 1 or (len(samples) == 0 and status != "error"):
+            raise AssessmentExecutionError(
+                "Inspect log must contain one sample, or zero samples for a log error"
+            )
+        sample = samples[0] if samples else None
+        eval_spec = getattr(log, "eval", None)
+        stats = getattr(log, "stats", None)
+        if eval_spec is None or stats is None:
+            raise AssessmentExecutionError("Inspect log lacks eval or stats identity")
+
+        run_id = getattr(eval_spec, "run_id", None)
+        started_at = (
+            getattr(sample, "started_at", None) if sample is not None else None
+        ) or getattr(stats, "started_at", None)
+        completed_at = (
+            getattr(sample, "completed_at", None) if sample is not None else None
+        ) or getattr(stats, "completed_at", None)
+        if not all(
+            isinstance(item, str) and item
+            for item in (run_id, started_at, completed_at)
+        ):
+            raise AssessmentExecutionError(
+                "Inspect log lacks canonical run or timing identity"
+            )
+
+        log_path = Path(log_path)
+        if not log_path.is_file():
+            raise AssessmentExecutionError(f"Inspect log does not exist: {log_path}")
+        log_identity = _file_digest(log_path)
+        error = _error_evidence(log, sample)
+        engine_version = version("inspect-ai")
+        execution_payload = {
+            "engine": _ENGINE_NAME,
+            "engine_version": engine_version,
+            "log_identity": log_identity,
+            "run_id": run_id,
+            "subject_identity": subject.subject_identity,
+            "task_identity": task.task_identity,
+        }
+        error_identity = (
+            _identity(
+                "assessment-execution-error-v1",
+                {**execution_payload, "error": error},
+            )
+            if error is not None
+            else None
+        )
+        sample_data = _plain(sample) if sample is not None else None
+        output = sample_data.get("output") if sample_data is not None else None
+        observation = {
+            "status": status,
+            "sample": sample_data,
+            "error": error,
+            "error_identity": error_identity,
+        }
+        provenance = {
+            "engine": {"name": _ENGINE_NAME, "version": engine_version},
+            "execution_identity": _identity(
+                "assessment-execution-v1", execution_payload
+            ),
+            "inspect": {
+                "eval": _plain(eval_spec),
+                "plan": _plain(getattr(log, "plan", None)),
+                "results": _plain(getattr(log, "results", None)),
+                "stats": _plain(stats),
+                "metadata": _plain(getattr(log, "metadata", {})),
+            },
+            "log": {
+                "format": log_path.suffix.lstrip(".") or "unknown",
+                "identity": log_identity,
+                "name": log_path.name,
+            },
+            "subject": {
+                "hardware_provenance": _plain(subject.hardware_provenance),
+                "model_revision": subject.model_revision,
+                "container_identity": subject.container_identity,
+            },
+            "reasoning_content": {
+                "separately_supported": False,
+                "basis": "not established by the AP-3 live parser proof",
+            },
+        }
+        return AssessmentResult.create(
+            subject=subject,
+            task=task,
+            observation=observation,
+            output=output,
+            run_id=run_id,
+            started_at=started_at,
+            completed_at=completed_at,
+            provenance=provenance,
+        )

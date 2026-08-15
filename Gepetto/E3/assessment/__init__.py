@@ -11,10 +11,10 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Public V1 assessment contract surface."
+# Summary: "Public V1 assessment contract and engine-independent execution surface."
 # DocID: "bl052-assessment-package-v1"
 # Visibility: "Visible"
-# Calls: ["Gepetto.E3.AssessmentContracts"]
+# Calls: ["Gepetto.E3.AssessmentContracts", "Gepetto.E3.AssessmentExecution"]
 # DependsOn: []
 # ---
 
@@ -29,9 +29,17 @@ from .contracts import (
     canonical_json,
     serialize,
 )
+from .execution import (
+    AssessmentExecutionEngine,
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
+    "AssessmentExecutionEngine",
+    "AssessmentExecutionError",
+    "AssessmentExecutionTarget",
     "AssessmentResult",
     "AssessmentSubject",
     "AssessmentTask",

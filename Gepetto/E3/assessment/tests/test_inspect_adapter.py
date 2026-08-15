@@ -1,0 +1,324 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 Inspect Assessment Adapter Tests"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.InspectAssessmentAdapterTests"
+# FilePath: "Gepetto/E3/assessment/tests/test_inspect_adapter.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Focused execution-boundary, Inspect projection, and failure proofs."
+# DocID: "bl052-inspect-assessment-adapter-tests-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.InspectAssessmentAdapter"]
+# DependsOn: ["pip:pytest", "pip:inspect-ai"]
+# ---
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import pytest
+
+from Gepetto.E3.assessment import (
+    AssessmentExecutionEngine,
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+    AssessmentSubject,
+    AssessmentTask,
+)
+from Gepetto.E3.assessment.inspect_adapter import InspectExecutionEngine
+
+
+def subject(**overrides):
+    values = {
+        "runtime_profile_id": "vllm-qwen32b-fp4",
+        "device": "device-a",
+        "hardware_provenance": {"gpu": "RTX PRO 6000", "driver": "1.2.3"},
+        "model_artifact": "nvidia/Qwen3-32B-NVFP4",
+        "model_revision": "revision-from-authoritative-source",
+        "quantization": "NVFP4",
+        "runtime": "vllm",
+        "runtime_version": "26.03.post1",
+        "container_identity": "registry/vllm@sha256:authoritative-digest",
+        "tool_parser": {"name": "hermes"},
+        "reasoning_parser": None,
+        "effective_launch_parameters": {"max_model_len": 32768},
+        "sampling_parameters": {"temperature": 0.0, "seed": 7, "max_tokens": 64},
+    }
+    values.update(overrides)
+    return AssessmentSubject.create(**values)
+
+
+def task(**overrides):
+    values = {
+        "task_id": "english-generation-01",
+        "task_version": "1.0.0",
+        "dimension": "instruction_following",
+        "inputs": {"prompt": "Return exactly: proof"},
+        "assets": {},
+        "expected": "proof",
+    }
+    values.update(overrides)
+    return AssessmentTask.create(**values)
+
+
+@dataclass
+class FakeInspectModel:
+    values: dict
+
+    def model_dump(self, **_kwargs):
+        return self.values
+
+
+def success_log(path):
+    assistant = {
+        "role": "assistant",
+        "content": [{"type": "text", "text": "proof"}],
+        "tool_calls": [
+            {
+                "id": "call-1",
+                "function": "proof_lookup",
+                "arguments": {"key": "BL-052"},
+            }
+        ],
+    }
+    sample_values = {
+        "id": "sample-1",
+        "input": "Return exactly: proof",
+        "target": "proof",
+        "messages": [
+            assistant,
+            {"role": "tool", "tool_call_id": "call-1", "content": "proof"},
+        ],
+        "output": {
+            "model": "openai-api/nvidia/Qwen3-32B-NVFP4",
+            "completion": "proof",
+            "choices": [{"message": assistant, "stop_reason": "tool_calls"}],
+            "usage": {"input_tokens": 9, "output_tokens": 2},
+            "time": 0.25,
+        },
+        "scores": {
+            "exact": {
+                "value": "C",
+                "answer": "proof",
+                "explanation": "exact response and one tool call",
+            }
+        },
+        "events": [
+            {"event": "model", "output": {"completion": "proof"}},
+            {"event": "tool", "function": "proof_lookup", "result": "proof"},
+        ],
+        "model_usage": {
+            "openai-api/nvidia/Qwen3-32B-NVFP4": {
+                "input_tokens": 9,
+                "output_tokens": 2,
+            }
+        },
+        "total_time": 0.3,
+        "working_time": 0.25,
+    }
+    sample = FakeInspectModel(sample_values)
+    sample.started_at = "2026-08-15T10:00:00Z"
+    sample.completed_at = "2026-08-15T10:00:01Z"
+    sample.error = None
+    log = FakeInspectModel({})
+    log.status = "success"
+    log.samples = [sample]
+    log.eval = FakeInspectModel(
+        {
+            "eval_id": "eval-1",
+            "run_id": "run-1",
+            "model": "openai-api/nvidia/Qwen3-32B-NVFP4",
+            "model_base_url": "http://endpoint/v1",
+            "model_generate_config": {"temperature": 0.0, "seed": 7},
+        }
+    )
+    log.eval.run_id = "run-1"
+    log.stats = FakeInspectModel(
+        {
+            "started_at": "2026-08-15T10:00:00Z",
+            "completed_at": "2026-08-15T10:00:01Z",
+        }
+    )
+    log.stats.started_at = "2026-08-15T10:00:00Z"
+    log.stats.completed_at = "2026-08-15T10:00:01Z"
+    log.plan = FakeInspectModel({"steps": [{"solver": "generate"}]})
+    log.results = FakeInspectModel({"total_samples": 1, "completed_samples": 1})
+    log.metadata = {"assessment_task_identity": task().task_identity}
+    log.error = None
+    log.location = str(path)
+    return log
+
+
+def test_boundary_is_gepetto_owned_and_inspect_is_structurally_replaceable():
+    engine = InspectExecutionEngine()
+    assert isinstance(engine, AssessmentExecutionEngine)
+    assert AssessmentExecutionEngine.__module__ == "Gepetto.E3.assessment.execution"
+    assert "inspect" not in AssessmentExecutionTarget.__annotations__
+
+
+def test_success_mapping_preserves_semantic_evidence_and_canonical_identities(tmp_path):
+    log_path = tmp_path / "proof.json"
+    log_path.write_text('{"durable":"inspect-log"}', encoding="utf-8")
+    result = InspectExecutionEngine()._map_result(
+        subject=subject(), task=task(), log=success_log(log_path), log_path=log_path
+    )
+
+    sample = result.observation["sample"]
+    assert result.observation["status"] == "success"
+    assert result.output["completion"] == "proof"
+    assert result.output["choices"][0]["stop_reason"] == "tool_calls"
+    assert sample["messages"][0]["tool_calls"][0]["function"] == "proof_lookup"
+    assert sample["messages"][1]["content"] == "proof"
+    assert sample["scores"]["exact"]["explanation"].startswith("exact response")
+    assert sample["model_usage"]["openai-api/nvidia/Qwen3-32B-NVFP4"][
+        "output_tokens"
+    ] == 2
+    assert sample["total_time"] == 0.3
+    assert result.provenance["log"]["identity"].startswith("sha256:")
+    assert result.provenance["execution_identity"].startswith("sha256:")
+    assert result.provenance["subject"]["model_revision"] == (
+        "revision-from-authoritative-source"
+    )
+    assert result.provenance["reasoning_content"]["separately_supported"] is False
+    assert result.subject_identity == subject().subject_identity
+    assert result.task_identity == task().task_identity
+
+
+def test_same_durable_log_maps_to_same_result_identity(tmp_path):
+    log_path = tmp_path / "proof.json"
+    log_path.write_bytes(b"same-log")
+    first = InspectExecutionEngine()._map_result(
+        subject=subject(), task=task(), log=success_log(log_path), log_path=log_path
+    )
+    second = InspectExecutionEngine()._map_result(
+        subject=subject(), task=task(), log=success_log(log_path), log_path=log_path
+    )
+    assert first.result_identity == second.result_identity
+
+
+def test_log_level_failure_becomes_bound_result_with_error_identity(tmp_path):
+    log_path = tmp_path / "failed.json"
+    log_path.write_bytes(b"failed-log")
+    log = FakeInspectModel({})
+    log.status = "error"
+    log.samples = []
+    log.eval = FakeInspectModel({"run_id": "run-failed", "eval_id": "eval-failed"})
+    log.eval.run_id = "run-failed"
+    log.stats = FakeInspectModel(
+        {
+            "started_at": "2026-08-15T10:00:00Z",
+            "completed_at": "2026-08-15T10:00:02Z",
+        }
+    )
+    log.stats.started_at = "2026-08-15T10:00:00Z"
+    log.stats.completed_at = "2026-08-15T10:00:02Z"
+    log.error = FakeInspectModel(
+        {"message": "provider unavailable", "traceback": "trace", "traceback_ansi": ""}
+    )
+    log.plan = FakeInspectModel({})
+    log.results = None
+    log.metadata = {}
+
+    result = InspectExecutionEngine()._map_result(
+        subject=subject(), task=task(), log=log, log_path=log_path
+    )
+
+    assert result.output is None
+    assert result.observation["status"] == "error"
+    assert result.observation["error"]["message"] == "provider unavailable"
+    assert result.observation["error_identity"].startswith("sha256:")
+    assert result.run_id == "run-failed"
+
+
+def test_execute_projects_model_sampling_task_and_relative_free_task(monkeypatch, tmp_path):
+    captured = {}
+    model = object()
+
+    def fake_get_model(name, **kwargs):
+        captured["model_name"] = name
+        captured["model_kwargs"] = kwargs
+        return model
+
+    def fake_eval(inspect_task, **kwargs):
+        captured["task"] = inspect_task
+        captured["eval_kwargs"] = kwargs
+        log_path = tmp_path / "result.json"
+        log_path.write_bytes(b"inspect-result")
+        return [success_log(log_path)]
+
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", fake_get_model
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval
+    )
+    result = InspectExecutionEngine().execute(
+        subject=subject(),
+        task=task(),
+        target=AssessmentExecutionTarget(
+            endpoint="http://endpoint/v1", api_key="secret"
+        ),
+        evidence_dir=tmp_path,
+    )
+
+    assert captured["model_name"] == "openai-api/nvidia/Qwen3-32B-NVFP4"
+    assert captured["model_kwargs"]["base_url"] == "http://endpoint/v1"
+    assert captured["model_kwargs"]["api_key"] == "secret"
+    assert captured["model_kwargs"]["config"].temperature == 0.0
+    assert captured["model_kwargs"]["config"].seed == 7
+    assert captured["eval_kwargs"]["log_dir"] == str(tmp_path)
+    assert captured["eval_kwargs"]["log_samples"] is True
+    assert captured["task"].name == "english-generation-01"
+    assert captured["task"].version == "1.0.0"
+    assert captured["task"].dataset[0].input == "Return exactly: proof"
+    assert "secret" not in str(result.to_dict())
+    assert "secret" not in repr(
+        AssessmentExecutionTarget(endpoint="http://endpoint/v1", api_key="secret")
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject_value", "task_value", "message"),
+    [
+        (subject(), task(inputs={"messages": []}), "inputs.prompt"),
+        (
+            subject(sampling_parameters={"not_an_inspect_option": True}),
+            task(),
+            "sampling_parameters",
+        ),
+    ],
+)
+def test_unsupported_projection_fails_without_silent_semantic_loss(
+    subject_value, task_value, message, tmp_path
+):
+    with pytest.raises(AssessmentExecutionError, match=message):
+        InspectExecutionEngine().execute(
+            subject=subject_value,
+            task=task_value,
+            target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+            evidence_dir=tmp_path,
+        )
+
+
+def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", lambda *_args, **_kwargs: object()
+    )
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("connection refused")
+
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.inspect_eval", fail)
+    with pytest.raises(AssessmentExecutionError, match="before a durable result"):
+        InspectExecutionEngine().execute(
+            subject=subject(),
+            task=task(),
+            target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+            evidence_dir=tmp_path,
+        )
