@@ -43,9 +43,9 @@ from .contracts import (
     canonical_json,
 )
 from .execution import AssessmentExecutionError, AssessmentExecutionTarget
+from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
-_MODEL_PROVIDER = "openai-api"
 
 
 def _plain(value: Any) -> Any:
@@ -100,6 +100,15 @@ def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
         raise AssessmentExecutionError(
             f"subject sampling_parameters cannot configure Inspect: {error}"
         ) from error
+
+
+def _inspect_model_name(subject: AssessmentSubject) -> str:
+    """Map Gepetto runtime authority to an Inspect provider-local model name."""
+    if subject.runtime == "vllm":
+        return f"vllm/{subject.model_artifact}"
+    raise AssessmentExecutionError(
+        f"Inspect adapter has no provider mapping for runtime {subject.runtime!r}"
+    )
 
 
 def _error_evidence(log: Any, sample: Any | None) -> Any | None:
@@ -164,7 +173,9 @@ def _task_solver(task: AssessmentTask) -> Any:
     return [use_tools(tools, tool_choice="auto"), generate(tool_calls="single")]
 
 
-def _semantic_evidence(sample: Mapping[str, Any] | None) -> dict[str, Any]:
+def _semantic_evidence(
+    sample: Mapping[str, Any] | None, *, error: Any | None = None
+) -> dict[str, Any]:
     """Project cross-engine Gepetto semantics while retaining raw Inspect evidence."""
     if sample is None:
         return {
@@ -173,6 +184,13 @@ def _semantic_evidence(sample: Mapping[str, Any] | None) -> dict[str, Any]:
             "tool_calls": [],
             "tool_results": [],
             "stop_reason": None,
+            "timing": {"total_seconds": None, "working_seconds": None},
+            "usage": {name: None for name in (
+                "input_tokens", "output_tokens", "total_tokens",
+                "input_tokens_cache_write", "input_tokens_cache_read",
+                "reasoning_tokens", "total_cost",
+            )},
+            "failure": _failure_semantics(error),
         }
     messages = sample.get("messages") or []
     output = sample.get("output") or {}
@@ -192,11 +210,22 @@ def _semantic_evidence(sample: Mapping[str, Any] | None) -> dict[str, Any]:
                         }
                     )
         elif message.get("role") == "tool":
+            content = _plain(message.get("content"))
+            tool_error = _plain(message.get("error"))
+            execution_status = (
+                "not_executed"
+                if isinstance(tool_error, Mapping)
+                and tool_error.get("type") == "parsing"
+                else "failed" if tool_error is not None else "completed"
+            )
             results.append(
                 {
                     "call_id": message.get("tool_call_id"),
                     "name": message.get("function"),
-                    "content": _plain(message.get("content")),
+                    "content": content,
+                    "content_available": tool_error is None and content not in (None, ""),
+                    "execution_status": execution_status,
+                    "error": tool_error,
                 }
             )
     choices = output.get("choices") or []
@@ -208,13 +237,63 @@ def _semantic_evidence(sample: Mapping[str, Any] | None) -> dict[str, Any]:
     assistant_text = output.get("completion")
     if not isinstance(assistant_text, str):
         assistant_text = None
+    usage = output.get("usage") or {}
+    model_usage = sample.get("model_usage") or {}
+    if isinstance(model_usage, Mapping) and model_usage:
+        aggregate = next(iter(model_usage.values()))
+        if isinstance(aggregate, Mapping):
+            usage = aggregate
     return {
         "schema_version": 1,
         "assistant_text": assistant_text,
         "tool_calls": calls,
         "tool_results": results,
         "stop_reason": stop_reason,
+        "timing": {
+            "total_seconds": sample.get("total_time"),
+            "working_seconds": sample.get("working_time"),
+        },
+        "usage": {
+            name: usage.get(name) if isinstance(usage, Mapping) else None
+            for name in (
+                "input_tokens", "output_tokens", "total_tokens",
+                "input_tokens_cache_write", "input_tokens_cache_read",
+                "reasoning_tokens", "total_cost",
+            )
+        },
+        "failure": _failure_semantics(error),
     }
+
+
+def _failure_semantics(error: Any | None) -> dict[str, Any] | None:
+    """Classify Inspect execution evidence without hiding its raw representation."""
+    if error is None:
+        return None
+    origin, timeout, message = _classify_failure(error)
+    return {"origin": origin.value, "timeout": timeout, "message": message}
+
+
+def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
+    """Return the same Gepetto failure taxonomy with or without a durable log."""
+    plain = _plain(error)
+    rendered = (
+        canonical_json(plain).decode("utf-8").lower()
+        if isinstance(plain, (Mapping, list, tuple, str, int, float, bool))
+        or plain is None
+        else str(error).lower()
+    )
+    timeout = "timeout" in rendered or "timed out" in rendered
+    markers = (
+        "provider", "connection", "unavailable", "cuda", "out of memory",
+        "oom", "runtime", "timeout", "timed out",
+    )
+    origin = (
+        FailureOrigin.TRANSPORT_RUNTIME
+        if any(item in rendered for item in markers)
+        else FailureOrigin.HARNESS
+    )
+    message = error.get("message") if isinstance(error, Mapping) else str(error)
+    return origin, timeout, message
 
 
 class InspectExecutionEngine:
@@ -242,39 +321,39 @@ class InspectExecutionEngine:
         sample_target = _sample_target(task)
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        model_name = f"{_MODEL_PROVIDER}/{subject.model_artifact}"
-        model = get_model(
-            model_name,
-            base_url=target.endpoint,
-            api_key=target.api_key,
-            config=config,
-            memoize=False,
-        )
-        sample = Sample(
-            id=task.task_identity,
-            input=sample_input,
-            target=sample_target,
-            metadata={
-                "assessment_subject_identity": subject.subject_identity,
-                "assessment_task": task.to_dict(),
-            },
-        )
-        inspect_task = Task(
-            dataset=MemoryDataset(
-                samples=[sample],
-                name=f"gepetto-{task.task_id}-{task.task_version}",
-            ),
-            model=model,
-            config=config,
-            solver=_task_solver(task),
-            name=task.task_id,
-            version=task.task_version,
-            metadata={
-                "assessment_subject": subject.to_dict(),
-                "assessment_task_identity": task.task_identity,
-            },
-        )
+        model_name = _inspect_model_name(subject)
         try:
+            model = get_model(
+                model_name,
+                base_url=target.endpoint,
+                api_key=target.api_key,
+                config=config,
+                memoize=False,
+            )
+            sample = Sample(
+                id=task.task_identity,
+                input=sample_input,
+                target=sample_target,
+                metadata={
+                    "assessment_subject_identity": subject.subject_identity,
+                    "assessment_task": task.to_dict(),
+                },
+            )
+            inspect_task = Task(
+                dataset=MemoryDataset(
+                    samples=[sample],
+                    name=f"gepetto-{task.task_id}-{task.task_version}",
+                ),
+                model=model,
+                config=config,
+                solver=_task_solver(task),
+                name=task.task_id,
+                version=task.task_version,
+                metadata={
+                    "assessment_subject": subject.to_dict(),
+                    "assessment_task_identity": task.task_identity,
+                },
+            )
             logs = inspect_eval(
                 inspect_task,
                 model=model,
@@ -284,8 +363,13 @@ class InspectExecutionEngine:
                 log_samples=True,
             )
         except Exception as error:
+            if isinstance(error, AssessmentExecutionError):
+                raise
+            origin, timeout, _message = _classify_failure(error)
             raise AssessmentExecutionError(
-                f"Inspect execution failed before a durable result was returned: {error}"
+                f"Inspect execution failed before a durable result was returned: {error}",
+                failure_origin=origin,
+                timeout=timeout,
             ) from error
 
         if len(logs) != 1:
@@ -372,7 +456,7 @@ class InspectExecutionEngine:
         output = sample_data.get("output") if sample_data is not None else None
         observation = {
             "status": status,
-            "semantic_evidence": _semantic_evidence(sample_data),
+            "semantic_evidence": _semantic_evidence(sample_data, error=error),
             "sample": sample_data,
             "error": error,
             "error_identity": error_identity,

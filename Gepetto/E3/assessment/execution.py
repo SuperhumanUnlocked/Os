@@ -27,11 +27,22 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from .contracts import AssessmentResult, AssessmentSubject, AssessmentTask
+from .records import FailureOrigin
 
 
 class AssessmentExecutionError(RuntimeError):
     """An engine could not produce a canonical assessment result."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_origin: FailureOrigin = FailureOrigin.HARNESS,
+        timeout: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.failure_origin = failure_origin
+        self.timeout = timeout
 
 @dataclass(frozen=True, slots=True)
 class AssessmentExecutionTarget:

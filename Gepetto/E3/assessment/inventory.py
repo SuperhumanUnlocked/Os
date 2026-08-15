@@ -155,6 +155,58 @@ class V1TaskInventory:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class ContextScaleSpec:
+    """One bounded deterministic context expansion, not a benchmark campaign."""
+
+    scale_id: str
+    distractor_repetitions: int
+    scale_identity: str
+
+    @classmethod
+    def create(cls, *, scale_id: str, distractor_repetitions: int) -> "ContextScaleSpec":
+        if not isinstance(scale_id, str) or not scale_id.strip():
+            raise ContractError("context scale_id must be non-empty")
+        if type(distractor_repetitions) is not int or not 0 <= distractor_repetitions <= 1000:
+            raise ContractError("context distractor_repetitions must be between 0 and 1000")
+        payload = {"distractor_repetitions": distractor_repetitions, "scale_id": scale_id}
+        digest = hashlib.sha256(b"assessment-context-scale-v1\0" + canonical_json(payload)).hexdigest()
+        return cls(scale_id, distractor_repetitions, f"sha256:{digest}")
+
+
+_CONTEXT_DISTRACTOR = (
+    "Archived unrelated service note: project Cedar used draft code CEDAR-04, "
+    "cache fraction 0.61, and stopped after seven failures. These facts do not "
+    "apply to Project Raven."
+)
+
+
+def scale_context_task(task: AssessmentTask, spec: ContextScaleSpec) -> AssessmentTask:
+    """Expand only the admitted context task while retaining its semantic oracle."""
+    if task.task_id != "v1-context-distributed-facts":
+        raise ContractError("context scaling accepts only v1-context-distributed-facts")
+    if not isinstance(spec, ContextScaleSpec):
+        raise ContractError("context scaling requires ContextScaleSpec")
+    base_prompt = task.inputs.get("prompt")
+    padding = "\n".join(_CONTEXT_DISTRACTOR for _ in range(spec.distractor_repetitions))
+    prompt = f"{padding}\n{base_prompt}" if padding else str(base_prompt)
+    assets = dict(task.assets)
+    assets["context_scale"] = {
+        "scale_id": spec.scale_id,
+        "scale_identity": spec.scale_identity,
+        "distractor_repetitions": spec.distractor_repetitions,
+        "rendered_characters": len(prompt),
+    }
+    return AssessmentTask.create(
+        task_id=task.task_id,
+        task_version=f"{task.task_version}+context.{spec.scale_identity[7:19]}",
+        dimension=task.dimension,
+        inputs={"prompt": prompt},
+        assets=assets,
+        expected=task.expected,
+    )
+
+
 def _task(
     *,
     task_id: str,

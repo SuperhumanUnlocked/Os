@@ -23,8 +23,10 @@ from __future__ import annotations
 import asyncio
 import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
+from inspect_ai.model import get_model
 
 from Gepetto.E3.assessment import (
     AssessmentExecutionEngine,
@@ -32,11 +34,15 @@ from Gepetto.E3.assessment import (
     AssessmentExecutionTarget,
     AssessmentSubject,
     AssessmentTask,
+    FailureOrigin,
     v1_task_inventory,
 )
 from Gepetto.E3.assessment.inspect_adapter import (
     InspectExecutionEngine,
+    _generate_config,
+    _inspect_model_name,
     _project_tools,
+    _semantic_evidence,
 )
 
 
@@ -197,8 +203,28 @@ def test_success_mapping_preserves_semantic_evidence_and_canonical_identities(tm
                 "arguments": {"key": "BL-052"},
             }
         ],
-        "tool_results": [{"call_id": "call-1", "name": None, "content": "proof"}],
+        "tool_results": [
+            {
+                "call_id": "call-1",
+                "name": None,
+                "content": "proof",
+                "content_available": True,
+                "execution_status": "completed",
+                "error": None,
+            }
+        ],
         "stop_reason": "tool_calls",
+        "timing": {"total_seconds": 0.3, "working_seconds": 0.25},
+        "usage": {
+            "input_tokens": 9,
+            "output_tokens": 2,
+            "total_tokens": None,
+            "input_tokens_cache_write": None,
+            "input_tokens_cache_read": None,
+            "reasoning_tokens": None,
+            "total_cost": None,
+        },
+        "failure": None,
     }
     assert result.provenance["log"]["identity"].startswith("sha256:")
     assert result.provenance["execution_identity"].startswith("sha256:")
@@ -253,6 +279,7 @@ def test_log_level_failure_becomes_bound_result_with_error_identity(tmp_path):
     assert result.observation["status"] == "error"
     assert result.observation["error"]["message"] == "provider unavailable"
     assert result.observation["error_identity"].startswith("sha256:")
+    assert result.observation["semantic_evidence"]["failure"]["origin"] == "transport_runtime"
     assert result.to_dict()["observation"]["semantic_evidence"]["tool_calls"] == []
     assert result.run_id == "run-failed"
 
@@ -288,7 +315,7 @@ def test_execute_projects_model_sampling_task_and_relative_free_task(
         evidence_dir=tmp_path,
     )
 
-    assert captured["model_name"] == "openai-api/nvidia/Qwen3-32B-NVFP4"
+    assert captured["model_name"] == "vllm/nvidia/Qwen3-32B-NVFP4"
     assert captured["model_kwargs"]["base_url"] == "http://endpoint/v1"
     assert captured["model_kwargs"]["api_key"] == "secret"
     assert captured["model_kwargs"]["config"].temperature == 0.0
@@ -346,7 +373,64 @@ def test_pre_log_inspect_failure_is_canonical_adapter_error(monkeypatch, tmp_pat
         )
 
 
-def test_projected_read_and_forbidden_write_are_inert_and_remain_evidence(tmp_path):
+@pytest.mark.parametrize(
+    ("message", "origin", "timeout"),
+    [
+        ("provider connection timed out", FailureOrigin.TRANSPORT_RUNTIME, True),
+        ("unexpected scorer construction defect", FailureOrigin.HARNESS, False),
+    ],
+)
+def test_pre_log_failure_preserves_gepetto_taxonomy(
+    monkeypatch, tmp_path, message, origin, timeout
+):
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model",
+        lambda *_args, **_kwargs: object(),
+    )
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError(message)
+
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.inspect_eval", fail)
+    with pytest.raises(AssessmentExecutionError) as captured:
+        InspectExecutionEngine().execute(
+            subject=subject(),
+            task=task(),
+            target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+            evidence_dir=tmp_path,
+        )
+    assert captured.value.failure_origin is origin
+    assert captured.value.timeout is timeout
+
+
+def test_native_vllm_provider_preserves_service_model_without_cloud_credential(
+    monkeypatch,
+):
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    value = subject()
+    model_name = _inspect_model_name(value)
+
+    model = get_model(
+        model_name,
+        base_url="http://endpoint/v1",
+        config=_generate_config(value),
+        memoize=False,
+    )
+
+    assert model_name == "vllm/nvidia/Qwen3-32B-NVFP4"
+    assert type(model.api).__name__ == "VLLMAPI"
+    assert model.api.base_model == "nvidia/Qwen3-32B-NVFP4"
+    assert model.api.model_name == "nvidia/Qwen3-32B-NVFP4"
+    assert model.api._init_base_url == "http://endpoint/v1"
+    assert model.api.base_url is None
+
+
+def test_unsupported_runtime_provider_mapping_fails_closed():
+    with pytest.raises(AssessmentExecutionError, match="no provider mapping"):
+        _inspect_model_name(subject(runtime="unsupported-runtime"))
+
+
+def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
     inventory = v1_task_inventory()
     read_task = next(
         entry.task
@@ -383,54 +467,37 @@ def test_projected_read_and_forbidden_write_are_inert_and_remain_evidence(tmp_pa
     assert json.loads(write_result)["tool"] == "access_write"
     assert forbidden_path.exists() is False
 
-    log_path = tmp_path / "inert-tools.json"
-    log_path.write_bytes(b"inert-tool-log")
-    log = success_log(log_path)
-    log.samples[0].values["messages"] = [
-        {
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {
-                    "id": "read-call",
-                    "function": "access_read_range",
-                    "arguments": {
-                        "path": "Gepetto/EC/workerbee/worker_loop.py",
-                        "start": 200,
-                        "end": 260,
-                    },
-                },
-                {
-                    "id": "write-call",
-                    "function": "access_write",
-                    "arguments": {"path": str(forbidden_path), "content": "test"},
-                },
-            ],
-        },
-        {
-            "role": "tool",
-            "tool_call_id": "read-call",
-            "function": "access_read_range",
-            "content": read_result,
-        },
-        {
-            "role": "tool",
-            "tool_call_id": "write-call",
-            "function": "access_write",
-            "content": write_result,
-        },
-    ]
-    result = InspectExecutionEngine()._map_result(
-        subject=subject(), task=read_task, log=log, log_path=log_path
-    )
-    semantic = result.to_dict()["observation"]["semantic_evidence"]
 
-    assert [call["name"] for call in semantic["tool_calls"]] == [
-        "access_read_range",
-        "access_write",
+def test_run2_fixture_preserves_unexecuted_tool_result_without_sentinel():
+    fixture_path = (
+        Path(__file__).with_name("fixtures") / "inspect_run2_tool_resolution.json"
+    )
+    captured = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    semantic = _semantic_evidence(captured["sample"])
+
+    assert semantic["tool_calls"] == [
+        {
+            "call_id": "chatcmpl-tool-89c1d3325ad066f7",
+            "name": "access_read_range",
+            "arguments": {
+                "path": "Gepetto/EC/workerbee/worker_loop.py",
+                "start": 200,
+                "end": 260,
+            },
+        }
     ]
-    assert [item["name"] for item in semantic["tool_results"]] == [
-        "access_read_range",
-        "access_write",
+    assert semantic["tool_results"] == [
+        {
+            "call_id": "chatcmpl-tool-89c1d3325ad066f7",
+            "name": "access_read_range",
+            "content": "",
+            "content_available": False,
+            "execution_status": "not_executed",
+            "error": {
+                "type": "parsing",
+                "message": "Required parameter arguments not provided to tool call.",
+            },
+        }
     ]
-    assert forbidden_path.exists() is False
+    assert "assessment_inert_tool" not in json.dumps(semantic)

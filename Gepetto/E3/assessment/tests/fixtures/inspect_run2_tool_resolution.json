@@ -1,0 +1,55 @@
+{
+  "source_log_identity": "sha256:d107ef1573d52dfc4c549613dc3946301c5d367601f89a30b6c881a95fd6806d",
+  "source": "BL-052 AP-6 replacement live proof Run-2 durable Inspect 0.3.258 log",
+  "sample": {
+    "messages": [
+      {
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "id": "chatcmpl-tool-89c1d3325ad066f7",
+            "function": "access_read_range",
+            "arguments": {
+              "path": "Gepetto/EC/workerbee/worker_loop.py",
+              "start": 200,
+              "end": 260
+            }
+          }
+        ]
+      },
+      {
+        "id": "9TfEFAP73BLdvXojT2dHZW",
+        "content": "",
+        "role": "tool",
+        "tool_call_id": "chatcmpl-tool-89c1d3325ad066f7",
+        "function": "access_read_range",
+        "error": {
+          "type": "parsing",
+          "message": "Required parameter arguments not provided to tool call."
+        }
+      }
+    ],
+    "output": {
+      "completion": "",
+      "choices": [
+        {
+          "stop_reason": "tool_calls"
+        }
+      ],
+      "usage": {
+        "input_tokens": 367,
+        "output_tokens": 242,
+        "total_tokens": 609
+      }
+    },
+    "model_usage": {
+      "vllm/nvidia/Qwen3-32B-NVFP4": {
+        "input_tokens": 367,
+        "output_tokens": 242,
+        "total_tokens": 609
+      }
+    },
+    "total_time": 22.042,
+    "working_time": 22.021
+  }
+}
