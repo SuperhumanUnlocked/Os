@@ -48,7 +48,7 @@ class _FakeRegStore:
         return [
             SimpleNamespace(
                 model_id=model_id, runtime="vllm",
-                runtime_status="running", runtime_profile_id="p1",
+                runtime_status="RUNNING", runtime_profile_id="p1",
             )
         ]
 

@@ -303,7 +303,13 @@ class TestWorkerProjectionByteIdentical:
     # invariant), access_stat gained the exists:false trap, and two path params
     # dropped the origin word 'workspace' (origin is the prompt's, form is the
     # schema's). Prose only.
-    _BASELINE_SHA256 = "b9254f01ace882bbd02a19fc018e131ea48fa7a428416be0f5277ef37a1a0477"
+    # Rebased at BL-077 AP-7.1 by exactly one declared change: access_find now
+    # states its matching semantics. The worker text and the pattern param both
+    # gained "matched case-insensitively ... returned paths preserve actual
+    # casing", because the behaviour changed underneath them (fnmatchcase on
+    # casefolded operands) and a model cannot infer a fold from a glob. Prose
+    # only -- no facet, name, type or required list moved.
+    _BASELINE_SHA256 = "1bc9f33c6e7009a18235e4fa81184f49b735e06651b573414f5886d44a55e611"
 
     def test_projection_bytes_unchanged(self):
         blob = json.dumps(format_openai_tools(), sort_keys=True)

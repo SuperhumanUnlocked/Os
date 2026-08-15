@@ -25,6 +25,7 @@
 
 
 from Gepetto.EC.registry.models import RuntimeInstance
+from Gepetto.EC.registry.store import RUNNING_STATUS
 from Gepetto.M2.policy.governance_bundle import assemble_governance_bundle
 from Gepetto.M2.policy.worker_policy import (
     WorkerLimits,
@@ -48,7 +49,7 @@ def _ri_worker(**overrides) -> RuntimeInstance:
         endpoint="http://127.0.0.1:8001",
         max_seq_len=32768,
         capabilities='{"openai_chat": true, "tools": true, "json_mode": true}',
-        runtime_status="running",
+        runtime_status=RUNNING_STATUS,
         model_display_name="Qwen3-8B-NVFP4",
         worker_capable=True,
         worker_status="recommended",
@@ -72,7 +73,7 @@ def _ri_chat(**overrides) -> RuntimeInstance:
         registered_at="2026-03-22T00:00:00Z",
         client_id="internal_2",
         capabilities='{"openai_chat": true, "tools": false}',
-        runtime_status="running",
+        runtime_status=RUNNING_STATUS,
         model_display_name="Qwen2.5-32B (Ollama)",
         worker_capable=False,
     )
@@ -179,6 +180,25 @@ class TestAssembleBundle:
         # Limits
         assert bundle["limits"]["max_turns"] == 15
         assert bundle["limits"]["max_single_tool_result_chars"] == 12000
+
+    def test_running_fixture_actually_produces_runtime_running(self):
+        """The derived field the fixture used to contradict silently.
+
+        `runtime_running` is derived from runtime_status, and until AP-8 this
+        fixture said "running" in lowercase — so a fixture that reads as a
+        serving row produced runtime_running=False, and nothing asserted it.
+        The comparison is uppercase-only by contract (lowercase is forbidden on
+        write), so the mismatch never raised; it just quietly inverted.
+        """
+        bundle = assemble_governance_bundle(_ri_worker(), WORKER_POLICY)
+        assert bundle["profile"]["runtime_running"] is True
+
+    def test_a_non_running_row_produces_runtime_running_false(self):
+        """The other side, so the assertion above cannot pass by constant."""
+        bundle = assemble_governance_bundle(
+            _ri_worker(runtime_status="OFF"), WORKER_POLICY
+        )
+        assert bundle["profile"]["runtime_running"] is False
 
     def test_capabilities_are_semantic(self):
         """Capabilities should be semantic ['chat', 'worker'], not raw S0 keys."""

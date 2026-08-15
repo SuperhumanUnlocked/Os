@@ -66,6 +66,37 @@ class TestWorkerProjection:
         assert dto.diagnostics.tool_call_log == [{"tool_name": "read", "status": "ok"}]
         assert dto.diagnostics.think_blocks == ["thinking"]
 
+    def test_context_budget_events_reach_diagnostics(self):
+        """BL-077 AP-1: the per-turn anchor/residual series must survive the
+        projection — it is the input the calibration work reads."""
+        payload = {
+            "termination": "final_answer",
+            "total_turns": 2,
+            "messages_array_tokens_final": 22841,
+            "context_budget_events": [
+                {"turn": 1, "anchor": None, "delta_tokens": 900,
+                 "predicted_input": 1210, "actual_input": 1284,
+                 "residual": 74, "completion_tokens": 88},
+                {"turn": 2, "anchor": 1284, "delta_tokens": 310,
+                 "predicted_input": 1602, "actual_input": 1631,
+                 "residual": 29, "completion_tokens": 140},
+            ],
+        }
+        dto = ExecuteWorkerResultDTO.from_payload(payload, "corr-x")
+
+        assert dto.diagnostics is not None
+        assert len(dto.diagnostics.context_budget_events) == 2
+        assert dto.diagnostics.context_budget_events[1]["anchor"] == 1284
+        # One published input quantity, and it is the anchored one.
+        assert dto.diagnostics.messages_array_tokens_final == 22841
+
+    def test_context_budget_events_default_empty(self):
+        """A payload without the series projects an empty list, never None."""
+        dto = ExecuteWorkerResultDTO.from_payload(
+            {"termination": "final_answer", "total_turns": 1}, "corr-x",
+        )
+        assert dto.diagnostics.context_budget_events == []
+
     def test_internals_not_at_top_level(self):
         """Worker internals live under diagnostics, never on the core surface."""
         payload = {

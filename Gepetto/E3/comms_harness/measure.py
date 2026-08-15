@@ -72,10 +72,20 @@ MEASUREMENT_SCHEMA_VERSION = 1
 # Rebased at BL-123 AP-3 (deletion wave), AP-4a (D10
 # unification). Rebase this table ONLY with a WO that changes model-facing
 # text, and record the reason.
+#
+# Rebased at BL-077 AP-7.1 (WO: three quick fixes). Reason: access_find changed
+# behaviour -- it now matches case-insensitively -- and the model cannot infer a
+# fold from a glob, so the worker text and the `pattern` param both had to state
+# it. Growth is one declared sentence on each channel: worker +158 B, MCP +125 B
+# (the MCP projection dropped "Returns matching relative paths." under the D10
+# reduction rule, so it grew less than the worker text). All three figures stay
+# under SECTION_2_5_CEILING, which did not move -- but MCP headroom is now only
+# 40 B, so the next model-facing addition on that channel needs a byte budget
+# checked in advance.
 BASELINE_ANCHORS: dict[tuple[str, str], int] = {
-    (CHANNEL_MCP, "repo_projection"): 6641,
-    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8390,
-    (CHANNEL_WORKER, "tools_block"): 6626,
+    (CHANNEL_MCP, "repo_projection"): 6766,
+    (CHANNEL_MCP, MCP_WIRE_SEGMENT): 8515,
+    (CHANNEL_WORKER, "tools_block"): 6784,
 }
 
 # Concept section 2.5, live-verified 2026-08-08. Frozen: the BL byte ceiling.

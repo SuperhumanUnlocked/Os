@@ -53,10 +53,12 @@ WORKER_LOOP_PATH = (
 )
 
 # What this tree serves today, rebased at BL-123 AP-4a (prompt correction +
-# D10 unification). Exact-match: an undeclared payload move still fails the gate.
-ANCHOR_MCP_REPO_PROJECTION = 6641
-ANCHOR_MCP_FULL_WIRE = 8390
-ANCHOR_WORKER_TOOLS_BLOCK = 6626
+# D10 unification) and again at BL-077 AP-7.1 (access_find states its new
+# case-insensitive matching: worker +158 B, MCP +125 B; see measure.py for the
+# declared reason). Exact-match: an undeclared payload move still fails the gate.
+ANCHOR_MCP_REPO_PROJECTION = 6766
+ANCHOR_MCP_FULL_WIRE = 8515
+ANCHOR_WORKER_TOOLS_BLOCK = 6784
 
 # Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
 # move, so an AP-5 measurement stays comparable to the AP-2 baseline.

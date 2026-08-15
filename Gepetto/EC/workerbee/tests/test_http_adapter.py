@@ -160,6 +160,35 @@ class TestRunEndpoint:
         assert "access_list" in domain_req.governance_bundle.permissions.allowed_tools
         assert domain_req.governance_bundle.limits.max_turns == 15
 
+    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
+    def test_debug_think_blocks_defaults_off(self, mock_run, client):
+        """M2 never sets it, so the normal path is unchanged."""
+        mock_run.return_value = _mock_worker_result()
+        client.post("/run", json=_run_payload())
+        assert mock_run.call_args.kwargs["debug_think_blocks"] is False
+
+    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
+    def test_debug_think_blocks_reaches_the_loop(self, mock_run, client):
+        """The flag was dead before BL-077 AP-1: the loop accepted it, nothing
+        ever passed it. It is now reachable from this boundary."""
+        mock_run.return_value = _mock_worker_result()
+        payload = _run_payload()
+        payload["debug_think_blocks"] = True
+        client.post("/run", json=payload)
+        assert mock_run.call_args.kwargs["debug_think_blocks"] is True
+
+    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
+    def test_context_budget_events_survive_to_the_response(self, mock_run, client):
+        """The event record must reach M2 over the wire, not stop at S5."""
+        events = [{
+            "turn": 1, "anchor": None, "delta_tokens": 900,
+            "predicted_input": 1210, "actual_input": 1284,
+            "residual": 74, "completion_tokens": 88,
+        }]
+        mock_run.return_value = _mock_worker_result(context_budget_events=events)
+        resp = client.post("/run", json=_run_payload())
+        assert resp.json()["context_budget_events"] == events
+
 
 class TestValidation:
 

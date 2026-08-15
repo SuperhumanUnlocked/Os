@@ -66,7 +66,7 @@ from Gepetto.config.loader import load_config
 
 # Registry import (AD-3.8 amended — shared infra OK). Same package deployment
 # as M²; a missing module breaks imports elsewhere first, so no optional-import.
-from Gepetto.EC.registry.store import RegistryStore
+from Gepetto.EC.registry.store import RUNNING_STATUS, RegistryStore
 from Gepetto.M2 import caller_gate
 from Gepetto.M2.correlation_contract import (
     CORRELATION_INVALID,
@@ -253,6 +253,61 @@ def _get_fresh_store() -> "RegistryStore | None":
     except Exception as e:
         logger.warning("Failed to open Registry DB (non-fatal): %s", e)
         return None
+
+
+# ============================================================================
+# Runtime-instance selection (BL-077 AP-2)
+# One model_id can map to several runtime_instances rows. This block owns the
+# choice of which row /execute routes on — and therefore which row the
+# governance bundle is built from, for chat and worker alike.
+# ============================================================================
+
+# Canonical runtime status: imported, no longer re-declared here. A lowercase
+# literal at a comparison site silently compares false against every stored row
+# instead of raising, which is exactly how the running-first criterion died
+# unnoticed — so the value is named once, by the module that owns the set.
+
+# Second selection criterion. Lower wins; unknown runtimes sort last.
+_RUNTIME_PRIORITY = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
+
+
+def is_running(instance) -> bool:
+    """Canonical liveness check for a runtime instance.
+
+    The one place M2 decides what "running" means. Callers that need to know
+    whether the selected row is actually serving — the BL-077 context guard
+    above all — ask here rather than re-deriving the comparison.
+    """
+    return getattr(instance, "runtime_status", None) == RUNNING_STATUS
+
+
+def _selection_key(instance) -> tuple[int, int, str]:
+    """RUNNING first, then runtime priority, then runtime_profile_id."""
+    return (
+        0 if is_running(instance) else 1,
+        _RUNTIME_PRIORITY.get(instance.runtime, 99),
+        instance.runtime_profile_id,
+    )
+
+
+def select_instance(instances):
+    """Pick the routing instance for a model. Returns None only for an empty list.
+
+    Deterministic by construction: the third criterion is a unique primary key,
+    so the same input always yields the same choice regardless of input order.
+
+    Selection never refuses. When nothing is RUNNING — an ordinary state during
+    startup and model switching, since OFF and LOADING are the only alternatives
+    — the best-available row is returned and the caller distinguishes it with
+    is_running(). Refusing here would reject on a shared path used by chat as
+    well as the worker, and it would misjudge always-on runtimes: the registry
+    itself does not treat their runtime_status as a liveness signal
+    (store.get_running_heavy_instance excludes ALWAYS_ON_RUNTIMES from its
+    RUNNING query, and the endpoint invariant exempts them). Whether a
+    non-running row's ceiling may be used is a question for the consumer that
+    reads the ceiling, not for the row's selection.
+    """
+    return min(instances, key=_selection_key, default=None)
 
 
 # ============================================================================
@@ -589,16 +644,7 @@ async def execute(
                 _safe_capture(result_store, client_slot, correlation_id, err, None)
                 return JSONResponse(status_code=400, content=err.model_dump())
 
-            # Sort: running-first, then runtime priority, then runtime_profile_id.
-            _runtime_priority = {"vllm": 0, "trt": 1, "tensorrt": 1, "sglang": 2}
-            instances = sorted(
-                store.list_instances_for_model(req.model_id),
-                key=lambda i: (
-                    0 if i.runtime_status == "running" else 1,
-                    _runtime_priority.get(i.runtime, 99),
-                    i.runtime_profile_id,
-                ),
-            )
+            instances = store.list_instances_for_model(req.model_id)
             if not instances:
                 err = ExecuteErrorDTO(
                     error="model_not_found",
@@ -607,11 +653,24 @@ async def execute(
                 )
                 _safe_capture(result_store, client_slot, correlation_id, err, None)
                 return JSONResponse(status_code=404, content=err.model_dump())
-            instance = instances[0]
+
+            # RUNNING first, then runtime priority, then runtime_profile_id.
+            instance = select_instance(instances)
+            if not is_running(instance):
+                # Ordinary during startup and model switching, but it means the
+                # governance bundle below — context_limit included — describes a
+                # configuration that is not currently serving this request.
+                logger.warning(
+                    "POST /execute — no RUNNING instance for model=%s; routing on "
+                    "%s (status=%s, %d candidate(s)) corr=%s",
+                    req.model_id, instance.runtime_profile_id,
+                    instance.runtime_status, len(instances), correlation_id,
+                )
 
             logger.info(
-                "POST /execute — model=%s runtime=%s corr=%s msg=%s",
-                instance.model_id, instance.runtime, correlation_id, req.message[:80],
+                "POST /execute — model=%s runtime=%s status=%s corr=%s msg=%s",
+                instance.model_id, instance.runtime, instance.runtime_status,
+                correlation_id, req.message[:80],
             )
 
             s5_online = await check_s5_available(app.state.s5_base_url)
@@ -624,10 +683,25 @@ async def execute(
             # Prepare S5 data (store still needed to resolve LLM endpoint)
             llm_endpoint = None
             if decision.target == "s5":
-                # UI max_tokens override, capped at context_limit
+                # UI max_tokens override, capped at context_limit. No fallback
+                # ceiling (BL-077 AP-4a): a row that states no context_limit
+                # gives nothing to cap against, and inventing one here was the
+                # last fabricated ceiling in the chain. With no bound available
+                # the override is not applied at all — the profile's own
+                # max_tokens stands, and S5 rejects the bundle at its
+                # fail-closed boundary anyway (AP-3).
                 if req.max_tokens and decision.bundle:
-                    gov_context = decision.bundle["profile"].get("context_limit", 32768)
-                    decision.bundle["profile"]["max_tokens"] = min(req.max_tokens, gov_context)
+                    gov_context = decision.bundle["profile"].get("context_limit")
+                    if gov_context:
+                        decision.bundle["profile"]["max_tokens"] = min(
+                            req.max_tokens, gov_context
+                        )
+                    else:
+                        logger.warning(
+                            "max_tokens override dropped: profile states no "
+                            "context_limit to cap against (corr=%s)",
+                            correlation_id,
+                        )
                 llm_endpoint = _resolve_llm_endpoint(store)
                 if llm_endpoint:
                     logger.info("Dynamic LLM endpoint: %s (corr=%s)", llm_endpoint, correlation_id)

@@ -172,22 +172,43 @@ class FileOperations:
     ) -> dict:
         """List directory contents → dict with 'files' and 'directories'.
         Children are relativized against resolved.client_root.
+
+        Entries are capped by ``limits.max_lines`` (0 = unlimited). One
+        directory entry maps to one line: a listing is a set of countable
+        entries conventionally rendered one per line, and max_lines is the only
+        count-shaped quantity ClientLimits governs -- max_bytes is a size limit,
+        and bytes are already bounded downstream by the worker's result budget.
+
+        The whole directory is still walked, so ``total_items`` is the true
+        total and ``returned_items`` is what was delivered; ``truncated`` says
+        whether they differ. The cap is applied to the combined, alphabetically
+        sorted stream rather than per list, so files and directories shrink in
+        proportion instead of one being emptied while the other survives.
         """
         abs_path = resolved.absolute
         rel_path = resolved.relative
-        
+
         if not abs_path.exists():
             raise FileNotFoundError(f"Path not found: {rel_path}")
-        
+
         if not abs_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {rel_path}")
-        
+
+        entry_cap = limits.max_lines if limits.max_lines > 0 else None
         files = []
         directories = []
-        
+        total_items = 0
+
         for item in sorted(abs_path.iterdir()):
+            # Counted before the cap check: the true total is what makes the
+            # truncation message actionable ("N of M"), so every entry is
+            # counted even when it is not delivered.
+            total_items += 1
+            if entry_cap is not None and len(files) + len(directories) >= entry_cap:
+                continue
+
             item_rel = str(item.relative_to(resolved.client_root)).replace("\\", "/")
-            
+
             if item.is_dir():
                 directories.append({
                     "name": item.name,
@@ -201,12 +222,15 @@ class FileOperations:
                     "type": _TYPE_FILE,
                     "size": item.stat().st_size
                 })
-        
+
+        returned_items = len(files) + len(directories)
         return {
             "path": rel_path,
             "files": files,
             "directories": directories,
-            "total_items": len(files) + len(directories)
+            "total_items": total_items,
+            "returned_items": returned_items,
+            "truncated": returned_items < total_items,
         }
     
     def read_file(
@@ -723,6 +747,13 @@ class FileOperations:
     ) -> dict:
         """Name/glob file search under ``resolved`` -- iterative, jailed, bounded.
 
+        Glob pattern matched case-insensitively against entry names; returned
+        paths preserve actual casing. The fold is applied to both operands of
+        ``fnmatchcase`` rather than by calling ``fnmatch``, so the semantics are
+        identical on every platform instead of following the host OS. Directory
+        exclusions are NOT folded -- they are exact names (``__pycache__``,
+        ``.git``, ``node_modules``, ``venv``), not patterns.
+
         Deliberately NOT a content search and NOT ``os.walk``/``glob.glob``
         (those read the whole tree before any limit can fire). The walk is an
         iterative ``os.scandir`` DFS that enforces every ceiling *inside* the
@@ -802,7 +833,15 @@ class FileOperations:
                 if is_dir and entry.name in exclude:
                     continue
 
-                if _type_matches(is_dir, is_file) and fnmatchcase(entry.name, pattern):
+                # Case-insensitive by contract, and identically so on every
+                # platform: `fnmatchcase` on two casefolded operands, never
+                # `fnmatch` -- the latter delegates to the OS convention, which
+                # would make the same pattern mean different things on Windows
+                # and Linux. `entry.name` itself is untouched, so `matches`
+                # carries the real on-disk casing.
+                if _type_matches(is_dir, is_file) and fnmatchcase(
+                    entry.name.casefold(), pattern.casefold()
+                ):
                     rel = os.path.relpath(entry.path, client_root).replace("\\", "/")
                     matches.append(rel)
                     if len(matches) >= max_results:
