@@ -1,0 +1,532 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Dependency Manifest"
+# DocType: "Config"
+# System: "Gepetto"
+# Component: "Gepetto.Epoptis.DependencyReporting"
+# FilePath: "Gepetto/Epoptis/dependency_reporting/dependency_manifest.yaml"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Observation metadata for every externally-acquired dependency of the two
+#   Gepetto roots: what it is, how it was acquired, where it lives, which repo
+#   file declares its constraint, and how to read its installed version. It
+#   carries no upgrade decision of any kind (BL-121 AP-4a).
+# DocID: "cf850105ac8e0f7c5b94bb47b95800be"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+# ============================================================================
+# Dependency manifest (BL-121 AP-4a)
+#
+# WHAT THIS FILE IS
+#   A typed, machine-readable inventory of observation metadata. Every row
+#   answers: what is it, who manages it, where does it live, which repo file
+#   declares a constraint on it, and how do I read the installed version.
+#
+# WHAT THIS FILE IS NOT — and must never become
+#   It records NO upgrade eligibility, NO preferred or target version, NO
+#   update cadence, NO approval or rollout rule, and NO execution decision.
+#   The three decision fields named in the BL-121 AP-4a work order are
+#   forbidden by construction, and are deliberately not spelled out here so
+#   that a grep for them over this file returns zero. Any field asserting that
+#   a dependency ought to change is a defect, whatever it is called.
+#   `latest_source` names WHERE upstream truth is published — it is a pointer,
+#   never a judgement that the local version is wrong.
+#
+# TWO RULES THAT ARE EASY TO BREAK
+#   1. `declared_constraints` carries FILE REFERENCES ONLY, never copied
+#      values. A constraint copied to a second place is a constraint that will
+#      silently diverge. Read the cited file to learn the value.
+#   2. The uv-world rows carry NO package rows. Package-level truth lives in
+#      each world's own uv.lock; restating any part of it here would create the
+#      exact second manifest BL-121 AP-2 deleted. Adding one is a defect.
+#
+# MANAGER ROWS AND THE SHAPE OF THE GRAPH
+#   `manager_ref` is a graph edge: it names the `id` of the row that acquires
+#   and updates this one, or null when nothing does. Two rows are manager hubs:
+#     winget -> uv, python, powershell-7, git   (4 edges)
+#     uv     -> the two uv-world rows           (2 edges)
+#   A null `manager_ref` is a positive statement, not a gap. It says this
+#   dependency has no managing row — and because six rows say it for four
+#   different reasons, every null row MUST also carry `unmanaged_reason`, and
+#   no managed row may carry it. That field exists so a consumer rendering
+#   "unmanaged dependencies" cannot flatten the list: five of the six nulls are
+#   ordinary facts about how software arrives on a Windows host, and exactly
+#   one — `caddy`, typed `unmanaged-finding` — is a BL-121 finding (F14) that
+#   must stay visible. Values are declared in `meta.unmanaged_reasons`.
+#   Rows are grouped by class, so a manager may be defined below the rows that
+#   reference it. That is fine: YAML mappings are unordered and resolution is
+#   by id, never by position.
+#
+# VERSION SCHEMES
+#   `semver` rows compare normally. `delegated` (the uv worlds) means the
+#   question is answered by that world's lock, not here. `os-build` means the
+#   reading identifies a build, not a release, and was ratified as a schema
+#   amendment on 2026-08-16 with comparison capped at equal|incomparable —
+#   two os-build readings may be compared for equality and nothing else. Do
+#   not order them, and do not infer newer/older from them.
+#
+# PATHS
+#   `install_location` and `version_check.path`/`bin` are token-relative and
+#   never absolute, so the manifest stays portable across machines. Declared
+#   token vocabulary is `meta.location_tokens` below.
+#
+# VERIFICATION
+#   Every row in this file was probed live on the ASUS ProArt host on
+#   2026-08-16; per-row evidence is in the AP-4a lane-1 report. Values here are
+#   the observation SCHEMA, not a frozen snapshot of the readings.
+# ============================================================================
+
+meta:
+  manifest_version: 1
+  bl: "BL-121"
+  ap: "AP-4a"
+  purpose: observation-metadata-only
+  # Token vocabulary for every path-bearing field. AP-4a extended the WO's
+  # three-token seed with %PROGRAMFILES% and %SYSTEMROOT%: git and Windows
+  # PowerShell 5.1 live outside the user profile and outside both repo roots,
+  # and no absolute path may appear in this file. Flagged for PM confirmation.
+  location_tokens:
+    - token: "%GEPETTO_OS_ROOT%"
+      meaning: "engineering repo root (worktree containing this file)"
+    - token: "%PM_ROOT%"
+      meaning: "PM truth root (GEPETTO_PM_HOME)"
+    - token: "%USERPROFILE%"
+      meaning: "per-user profile root"
+    - token: "%PROGRAMFILES%"
+      meaning: "machine-wide 64-bit program root (AP-4a extension)"
+    - token: "%SYSTEMROOT%"
+      meaning: "Windows system root (AP-4a extension)"
+  classes: [toolchain, uv-world, vendor-binary, machine-layer, pm-tooling]
+  acquisition_kinds: [winget, uv, npm-global, github-release, manual, os]
+  version_check_strategies: [cli_regex, file_read, manager_query]
+  # REQUIRED exactly when manager_ref is null; absent otherwise. The iff is the
+  # point of the field: it forces every unmanaged row to say WHY, so the one
+  # that is a finding cannot hide among the ones that are not.
+  unmanaged_reasons:
+    - value: os-delivered
+      meaning: "arrives and updates as part of the operating system; no repo-visible manager exists to point at"
+    - value: external-manager-no-row
+      meaning: "a real package manager owns it, but that manager is out of this manifest's scope and has no row"
+    - value: manual-vendor-drop
+      meaning: "placed by hand from a vendor release; no automated acquisition path is in use"
+    - value: unmanaged-finding
+      meaning: "unmanaged in a way BL-121 recorded as a finding — this value is a signal, not a description"
+
+dependencies:
+
+  # --------------------------------------------------------------------
+  # toolchain
+  # --------------------------------------------------------------------
+
+  - id: uv
+    class: toolchain
+    manager_ref: winget
+    acquisition_kind: winget
+    install_location: "%USERPROFILE%/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe"
+    declared_constraints:
+      - source: "pyproject.toml:31"
+        field: "[tool.uv] required-version"
+      - source: "Gepetto/EC/device_agents/pyproject.toml:20"
+        field: "[tool.uv] required-version"
+      - source: "Gepetto/EC/device_agents/targets/dgx_spark/manifest.yaml:29"
+        field: "prerequisites.uv_version (device-side expectation, not a host constraint)"
+    version_check:
+      strategy: cli_regex
+      bin: uv
+      args: ["--version"]
+      regex: '^uv (\d+\.\d+\.\d+)'
+    latest_source: "winget:astral-sh.uv"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Manages both uv worlds; it is the only row that appears as a manager_ref."
+      - "uvx ships in the same package directory and is not inventoried separately."
+    aliases: ["astral-sh.uv", "uvx"]
+    source_annotation: >
+      Declared as a floor in both worlds, never an exact pin. Rationale is
+      recorded at Gepetto/EC/device_agents/FACT_SHEET.md:53 (D28): winget keeps
+      uv current and reproducibility comes from uv.lock, not from the uv binary
+      version. Observation only — this manifest takes no position on it.
+
+  - id: python
+    class: toolchain
+    manager_ref: winget
+    acquisition_kind: winget
+    install_location: "%USERPROFILE%/AppData/Local/Programs/Python/Python314"
+    declared_constraints:
+      - source: ".python-version:1"
+        field: "interpreter pin, root world"
+      - source: "Gepetto/EC/device_agents/.python-version:1"
+        field: "interpreter pin, device-agent world"
+      - source: "pyproject.toml:4"
+        field: "[project] requires-python"
+      - source: "Gepetto/EC/device_agents/pyproject.toml:4"
+        field: "[project] requires-python"
+      - source: "Gepetto/setup.ps1:290"
+        field: "bootstrap floor checked by Test-MinVersion"
+    version_check:
+      strategy: cli_regex
+      bin: python
+      args: ["--version"]
+      regex: '^Python (\d+\.\d+\.\d+)'
+    latest_source: "winget:Python.Python.3.14"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Base interpreter for both uv worlds; each world's .venv resolves against it."
+      - "The py launcher (Python.Launcher) is installed but is never consulted by repo code — Gepetto/setup.ps1:285 probes python3 then python only. Not inventoried as its own row."
+    aliases: ["Python.Python.3.14", "python3", "CPython"]
+    source_annotation: >
+      A known pin/installed divergence exists on this host and is operator-
+      DEFERRED under BL-121 F01. It is deliberately NOT encoded here: this
+      manifest records where the pin is declared, not whether it is satisfied.
+
+  - id: powershell-7
+    class: toolchain
+    manager_ref: winget
+    acquisition_kind: winget
+    install_location: "%USERPROFILE%/AppData/Local/Microsoft/WindowsApps"
+    declared_constraints:
+      - source: "Gepetto/setup.ps1:40"
+        field: "#Requires -Version"
+      - source: "tools/lane-exec.ps1:369"
+        field: "major-version floor enforced on the resolved pwsh"
+    version_check:
+      strategy: cli_regex
+      bin: pwsh
+      args: ["--version"]
+      regex: '^PowerShell (\d+\.\d+\.\d+)'
+    latest_source: "winget:Microsoft.PowerShell"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Canonical automation shell (operator ruling 2026-08-06, tools/lane-exec.ps1:339); lane-exec fails closed with no fallback to 5.1."
+      - "install_location is the stable WindowsApps alias directory. The real MSIX payload path is version-stamped and therefore not recorded as a location."
+    aliases: ["Microsoft.PowerShell", "pwsh"]
+    source_annotation: >
+      E3 fact check 2026-08-16: winget show --id Microsoft.PowerShell --exact
+      resolves; publisher Microsoft Corporation, moniker pwsh. A managed
+      acquisition path exists and is in use.
+
+  - id: powershell-5-1
+    class: toolchain
+    manager_ref: null
+    unmanaged_reason: os-delivered
+    acquisition_kind: os
+    install_location: "%SYSTEMROOT%/System32/WindowsPowerShell/v1.0"
+    declared_constraints:
+      - source: "tools/dev-lanes.ps1:44"
+        field: "declared 5.1-compatible authoring constraint"
+    version_check:
+      strategy: cli_regex
+      bin: powershell.exe
+      args: ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"]
+      regex: '^(\d+\.\d+\.\d+\.\d+)$'
+    latest_source: null
+    version_scheme: os-build
+    prerequisite_notes:
+      - "Presence and version only. Shipped with the OS; there is no upstream release channel to point at, hence latest_source null."
+      - "Consumers: tools/dev-lanes.ps1 (deliberate compatibility target) and Gepetto/Start_Gepetto_Workbench.ps1:350,515 (implicit — spawns services under 5.1 regardless of invoking shell)."
+    aliases: ["Windows PowerShell", "powershell.exe"]
+    source_annotation: >
+      BacklogMaster.md:598 records the per-consumer 7-vs-5.1 decision as still
+      open. Recorded here as an observed dependency, not as a resolution.
+
+  - id: git
+    class: toolchain
+    manager_ref: winget
+    acquisition_kind: winget
+    install_location: "%PROGRAMFILES%/Git"
+    declared_constraints: []
+    version_check:
+      strategy: cli_regex
+      bin: git
+      args: ["--version"]
+      regex: '^git version (\d+\.\d+\.\d+)'
+    latest_source: "winget:Git.Git"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Bundles its own OpenSSH. core.sshcommand is set globally on this host to the Git-bundled ssh.exe under %PROGRAMFILES%/Git/usr/bin, so git transport does NOT use the System32 OpenSSH that wins on PATH. Two distinct ssh binaries are therefore in play; the System32 one is what Gepetto/EC/device_agents/deploy/ops.py:63 invokes."
+      - "Bundles the POSIX sh that runs .githooks/pre-push and .githooks/prepare-commit-msg (both #!/bin/sh). That sh is not on PATH; git resolves it internally."
+      - "No version floor is declared anywhere in the repo, although tools/dev-lanes.ps1:263,268 uses `git hook run`, which is not available in arbitrarily old git."
+    aliases: ["Git.Git", "Git for Windows"]
+    source_annotation: >
+      E3 fact check 2026-08-16: winget show --id Git.Git --exact resolves;
+      publisher "The Git Development Community", homepage gitforwindows.org.
+      winget-managed acquisition confirmed, matching the installed build.
+
+  # --------------------------------------------------------------------
+  # vendor-binary (governed artifacts — expected_sha applies)
+  # --------------------------------------------------------------------
+
+  - id: caddy
+    class: vendor-binary
+    manager_ref: null
+    # The one unmanaged-finding row. See the manager_ref defence lower down.
+    unmanaged_reason: unmanaged-finding
+    acquisition_kind: manual
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy"
+    declared_constraints:
+      - source: "Gepetto/EC/caddy/README.md:32"
+        field: "documented vendored version"
+      - source: "Gepetto/config/runtime.json:5"
+        field: "paths.caddy_bin (location contract, not a version constraint)"
+    version_check:
+      strategy: cli_regex
+      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy/caddy.exe"
+      args: ["version"]
+      regex: '^v(\d+\.\d+\.\d+)'
+    expected_sha:
+      algorithm: sha256
+      value: "4465d5a6c5392f2a9fdce6d2e44cf70dccd7a4b2541c90ef4d6bf005ea29ed78"
+      artifact_kind: tracked-binary
+      provenance: "Gepetto/EC/caddy/README.md:40"
+    latest_source: "github:caddyserver/caddy"
+    version_scheme: semver
+    prerequisite_notes:
+      - "The binary itself is tracked in git (git ls-files lists Gepetto/EC/caddy/caddy.exe), so expected_sha governs a versioned artifact rather than a downloaded one — hence artifact_kind tracked-binary."
+      - ".gitignore:84 names Gepetto/tools/caddy/caddy.exe, a path that does not exist; it does not cover the real location. Recorded under BL-121 F03, not resolved here."
+      - "Started by Gepetto/Start_Gepetto_Workbench.ps1; requires the GEPETTO_* environment variables listed at Gepetto/EC/caddy/README.md:17-24."
+    aliases: ["CaddyServer.Caddy", "Caddy"]
+    # manager_ref STAYS null. This is a PM ruling (BL-121 F14), not an omission,
+    # and it is the one null on the graph that is easiest to "correct" by
+    # mistake — the annotation below shows a winget package for caddy exists,
+    # which makes manager_ref: winget look obviously right. It is not. Nothing
+    # currently acquires or updates this binary; it is a hand-placed, git-
+    # tracked artifact. Keeping the edge absent is what makes the unmanaged
+    # leaf visible in the graph instead of hiding it behind a manager that has
+    # never touched it. Setting it would assert a maintenance path that does
+    # not exist. Change it only on a new PM ruling that also changes how the
+    # artifact is actually acquired.
+    source_annotation: >
+      E3 fact check 2026-08-16 — acquisition channel is broader than the
+      vendored drop suggests. `winget show --id Caddy.Caddy --exact` returns
+      "No package found matching input criteria", but `winget search caddy`
+      resolves id CaddyServer.Caddy. A winget-managed acquisition path
+      therefore EXISTS for this dependency even though the current artifact was
+      obtained manually (README.md:34, caddyserver.com/download, 2026-01-24).
+      Recorded as a channel observation only; no acquisition change is implied
+      or recommended by this manifest. See the manager_ref comment above: the
+      existence of that channel is precisely why the null edge is deliberate.
+
+  - id: tunnel-client
+    class: vendor-binary
+    manager_ref: null
+    unmanaged_reason: manual-vendor-drop
+    acquisition_kind: github-release
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/Tools/OpenAITunnelclient"
+    declared_constraints:
+      - source: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
+        field: "vendor-published archive digests for the pinned release"
+    version_check:
+      strategy: cli_regex
+      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/Tools/OpenAITunnelclient/tunnel-client.exe"
+      args: ["--version"]
+      regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
+    expected_sha:
+      algorithm: sha256
+      value: "5e64a056f1d96786da0a6f8db1da5f5f4a03fd19a90d951a25cf2ca8d9093d00"
+      artifact_kind: archive
+      artifact_name: "tunnel-client-v0.0.10-windows-amd64.zip"
+      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt:6"
+      # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
+      # SHA256SUMS.txt digests archives only. E3 re-check of the upstream
+      # release assets (2026-08-16) confirms this is a property of the vendor's
+      # distribution, not an omission in the local drop: every published asset
+      # is an archive (*-all.tar.gz, *-all.zip, and per-platform *.zip) plus
+      # SHA256SUMS.txt and PUBLIC_URLS.txt. No bare executable is ever
+      # published, so no upstream digest for tunnel-client.exe exists to record.
+      # Integrity of the extracted exe is therefore unverifiable against vendor
+      # truth by digest alone. Recorded under BL-121 F05.
+      covers_installed_executable: false
+    latest_source: "github:openai/tunnel-client"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Gitignored machine-local drop (.gitignore:166-168); it is NOT restored by clone and NOT checked by Gepetto/setup.ps1."
+      - "The Go flag parser strips backslashes: --mcp.command must be given a forward-slash path. See Gepetto/EC/Tools/OpenAITunnelclient/start_tunnel.cmd:8-10, where the requirement is documented inline."
+      - "Reads machine-local credentials from tunnel.env (gitignored). Key names only are inventoried; values are never recorded in this manifest."
+      - "Spawns the gepetto-access MCP adapter as a child process via start_chatgpt_mcp.cmd."
+    aliases: ["openai/tunnel-client", "Secure MCP Tunnel client"]
+    source_annotation: >
+      E3 distribution-channel re-check 2026-08-16 (HTTP 200, GitHub REST):
+      repository openai/tunnel-client is public, Apache-2.0, Go, default branch
+      master. Distribution channels as published today are GitHub Release
+      archives (primary), plus OCI images at ghcr.io/openai/tunnel-client
+      introduced at v0.0.11 with SBOM and provenance metadata; a Homebrew
+      formula is generated but publication is not enabled. Channel observation
+      only — no acquisition or version change is implied.
+
+  # --------------------------------------------------------------------
+  # uv-world (delegated version scheme; NO package rows — see header)
+  # --------------------------------------------------------------------
+
+  - id: uv-world-root
+    class: uv-world
+    manager_ref: uv
+    acquisition_kind: uv
+    world_id: root
+    install_location: "%GEPETTO_OS_ROOT%"
+    declared_constraints:
+      - source: "pyproject.toml"
+        field: "[project] dependencies and [dependency-groups]"
+      - source: "pyproject.toml:4"
+        field: "[project] requires-python"
+      - source: "pyproject.toml:31"
+        field: "[tool.uv] required-version"
+      - source: "uv.lock:3"
+        field: "resolved requires-python"
+      - source: ".python-version:1"
+        field: "interpreter pin"
+    version_check:
+      strategy: file_read
+      path: "%GEPETTO_OS_ROOT%/.python-version"
+      regex: '^(\d+\.\d+\.\d+)\s*$'
+    latest_source: null
+    version_scheme: delegated
+    prerequisite_notes:
+      - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1:689). The lock is authoritative; this row deliberately carries no package inventory."
+      - "One of the six dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py:39-49, which is the repo's own authoritative definition of a dependency world."
+    aliases: ["gepetto-os", "world-1", "root world"]
+    source_annotation: >
+      Package-level truth belongs to uv.lock alone. Adding any package row to
+      this manifest recreates the guard-invisible second manifest that BL-121
+      AP-2 removed, and is a defect by definition.
+
+  - id: uv-world-device-agents
+    class: uv-world
+    manager_ref: uv
+    acquisition_kind: uv
+    world_id: device-agents
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents"
+    declared_constraints:
+      - source: "Gepetto/EC/device_agents/pyproject.toml"
+        field: "[project] dependencies and [dependency-groups]"
+      - source: "Gepetto/EC/device_agents/pyproject.toml:4"
+        field: "[project] requires-python"
+      - source: "Gepetto/EC/device_agents/pyproject.toml:20"
+        field: "[tool.uv] required-version"
+      - source: "Gepetto/EC/device_agents/uv.lock:3"
+        field: "resolved requires-python"
+      - source: "Gepetto/EC/device_agents/.python-version:1"
+        field: "interpreter pin"
+    version_check:
+      strategy: file_read
+      path: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/.python-version"
+      regex: '^(\d+\.\d+\.\d+)\s*$'
+    latest_source: null
+    version_scheme: delegated
+    prerequisite_notes:
+      - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1:745), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh:171-174."
+      - "The device-side uv binary path is a deploy-time input, not a host property: Gepetto/EC/device_agents/deployment_targets.local.yaml:12."
+      - "The other three of the six dependency-contract files at Gepetto/E3/devtools/dep_surface.py:44-48."
+    aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
+    source_annotation: >
+      Same no-package-rows rule as uv-world-root. This world is locked
+      universally and carries linux-aarch64 wheels for the deployment target;
+      that is a property of its lock, not of this manifest.
+
+  # --------------------------------------------------------------------
+  # pm-tooling
+  # --------------------------------------------------------------------
+
+  - id: git-mcp-server
+    class: pm-tooling
+    manager_ref: null
+    # npm genuinely manages this; npm has no row (node stayed out under R7).
+    unmanaged_reason: external-manager-no-row
+    acquisition_kind: npm-global
+    install_location: "%USERPROFILE%/AppData/Roaming/npm"
+    declared_constraints: []
+    version_check:
+      strategy: manager_query
+      bin: npm
+      args: ["ls", "-g", "--depth=0"]
+      regex: '@cyanheads/git-mcp-server@(\d+\.\d+\.\d+)'
+    latest_source: "npm:@cyanheads/git-mcp-server"
+    version_scheme: semver
+    prerequisite_notes:
+      - "Requires the system Node.js install (%PROGRAMFILES%/nodejs). Node is UNMANAGED by this repo: it is a hard prerequisite in Gepetto/setup.ps1:346-388 but has no consumer inside either root — the UI is dependency-free static JS and there is no package.json anywhere."
+      - "Consumed by an external MCP host whose configuration is machine-local and outside both roots; the host-side command and args are not visible from the repo. Referenced indirectly at Gepetto/setup.ps1:385."
+      - "Published under the scoped name @cyanheads/git-mcp-server; the console shim installed on PATH is the unscoped `git-mcp-server`."
+    aliases: ["@cyanheads/git-mcp-server", "git-local"]
+    source_annotation: >
+      Gepetto/setup.ps1:385 names this server "git-local", which is the host-
+      side alias, not the package identity. The package identity was resolved
+      live from the global npm tree on 2026-08-16; recording both prevents the
+      alias from being mistaken for a package name.
+
+  # --------------------------------------------------------------------
+  # machine-layer
+  #
+  # winget leads this section because it is a manager hub (4 inbound edges),
+  # even though its own class puts it here rather than with the toolchain rows
+  # it manages. Class grouping is the file's organizing principle; hub-first
+  # ordering within the section is the concession to readability.
+  # --------------------------------------------------------------------
+
+  - id: winget
+    class: machine-layer
+    manager_ref: null
+    # A manager hub that is itself unmanaged — the graph's only such row.
+    unmanaged_reason: os-delivered
+    acquisition_kind: os
+    install_location: "%USERPROFILE%/AppData/Local/Microsoft/WindowsApps"
+    declared_constraints: []
+    version_check:
+      strategy: cli_regex
+      bin: winget
+      args: ["--version"]
+      regex: '^v?(\d+\.\d+\.\d+)'
+    latest_source: null
+    version_scheme: os-build
+    prerequisite_notes:
+      - "Manager hub: acquires and updates uv, python, powershell-7 and git (4 inbound manager_ref edges). It is itself unmanaged — manager_ref null, and correctly so."
+      - "Not a hard prerequisite. Gepetto/setup.ps1:247 probes for it and Gepetto/setup.ps1:255 degrades the whole bootstrap to Diagnostic Mode when it is absent: every check still runs, only auto-install is withdrawn."
+      - "Delivered as part of the App Installer MSIX package (Microsoft.AppInstaller / Microsoft.DesktopAppInstaller), not as a standalone install, which is why acquisition_kind is os."
+      - "Gepetto/setup.ps1:161-162 tracks a keyword list of winget-managed tools for its update check; that list is bootstrap UX, not a dependency contract, and is deliberately not mirrored here."
+    aliases: ["Microsoft.AppInstaller", "Microsoft.DesktopAppInstaller", "App Installer", "Windows Package Manager", "winget.exe"]
+    source_annotation: >
+      Hand-maintained row. Presence and version only: there is no upstream
+      release channel this manifest can point at, because winget updates as a
+      Store-delivered component of the OS rather than through a feed it could
+      query about itself — hence latest_source null. version_scheme is os-build
+      rather than semver on purpose: the CLI reports a three-part string
+      (v1.29.290) while the package it ships in carries a four-part version
+      (1.29.290.0), so the CLI reading is a build identifier that merely looks
+      like semver. Added as row 12 by PM ruling on the AP-4a E-1 escalation;
+      the second E-1 candidate, node, remains out of scope and stays a
+      prerequisite note on git-mcp-server (R7).
+
+  - id: windows-terminal
+    class: machine-layer
+    manager_ref: null
+    unmanaged_reason: os-delivered
+    acquisition_kind: os
+    install_location: "%USERPROFILE%/AppData/Local/Microsoft/WindowsApps"
+    declared_constraints: []
+    version_check:
+      strategy: manager_query
+      bin: powershell.exe
+      args: ["-NoProfile", "-Command", "(Get-AppxPackage -Name Microsoft.WindowsTerminal).Version"]
+      regex: '^(\d+\.\d+\.\d+\.\d+)$'
+    latest_source: null
+    version_scheme: os-build
+    prerequisite_notes:
+      - "Presence and version only. Optional at bootstrap: Gepetto/setup.ps1:526-531 downgrades absence to an Info, not a warning."
+      - "Consumed by Gepetto/Start_Gepetto_Workbench.ps1:513-517, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
+      - "wt.exe exposes no version flag, so the package manager is the only version surface — hence manager_query rather than cli_regex."
+    aliases: ["Microsoft.WindowsTerminal", "wt", "wt.exe"]
+    source_annotation: >
+      acquisition_kind is recorded as os on observed evidence: the package
+      SignatureKind is Store and it is delivered as an MSIX. Two qualifications
+      belong on the record. First, Gepetto/setup.ps1:517 offers a winget
+      install path (Microsoft.WindowsTerminal) when wt is absent, so a managed
+      acquisition path exists for a fresh host. Second, distinguishing an inbox
+      provisioned package from a winget-installed one requires
+      Get-AppxProvisionedPackage, which failed unelevated on 2026-08-16 — the
+      verbatim failure is recorded in the AP-4a report. os is therefore the
+      evidenced answer for this host, not a verified claim about every host.
