@@ -94,6 +94,15 @@ class ExecuteWorkerResultDTO(BaseModel):
     correlation_id: str
     error: Optional[str] = None
     diagnostics: Optional[WorkerDiagnosticsDTO] = None
+    # --- Completion contract (BL-130). Top level by necessity, not by taste:
+    # capture filters TOP-LEVEL keys of this model_dump() only, so anything
+    # nested in `diagnostics` can never be persisted for rehydrate no matter
+    # what the capture tuple names. These three describe the completion itself
+    # -- how much output budget was taken away, and what a length-truncated run
+    # had written when it was cut -- so they belong beside termination anyway.
+    budget_cut_summary: Optional[dict[str, Any]] = None
+    partial_content: Optional[str] = None
+    partial_tail_kind: Optional[str] = None   # "prose" | "reasoning"
 
     @classmethod
     def from_payload(
@@ -124,6 +133,9 @@ class ExecuteWorkerResultDTO(BaseModel):
             correlation_id=correlation_id,
             error=payload.get("error"),
             diagnostics=diagnostics,
+            budget_cut_summary=payload.get("budget_cut_summary"),
+            partial_content=payload.get("partial_content"),
+            partial_tail_kind=payload.get("partial_tail_kind"),
         )
 
 

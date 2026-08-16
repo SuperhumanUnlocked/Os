@@ -75,6 +75,7 @@ from .result_envelope import (
     WorkerResult,
     WorkerTaskRequest,
     classify_context_breach,
+    classify_partial_tail,
     decide_call_budget,
     make_worker_result,
     resolve_context_budget,
@@ -866,6 +867,11 @@ def run_worker_task(
 
         # --- Case 3: Length (max_tokens exhausted) ---
         elif finish_reason == "length":
+            # Report the fragment, do not promote it. `content` is the RAW turn
+            # text, not remaining_content: the classifier needs the markup to
+            # tell an unterminated reasoning block from prose, and the model
+            # never said it was done, so final_answer stays None either way.
+            partial_content, partial_tail_kind = classify_partial_tail(content)
             return make_worker_result(
                 request=request, task_id=task_id,
                 termination=Termination.FINISH_LENGTH,
@@ -878,6 +884,8 @@ def run_worker_task(
                 error="finish_reason=length (max_tokens exhausted or think-block overflow)",
                 think_blocks=think_blocks_debug if debug_think_blocks else None,
                 context_budget_events=context_budget_events,
+                partial_content=partial_content,
+                partial_tail_kind=partial_tail_kind,
             )
 
         # --- Case 4: Empty turn (no tool calls, no stop) ---

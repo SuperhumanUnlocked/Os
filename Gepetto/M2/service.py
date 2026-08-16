@@ -321,11 +321,23 @@ def select_instance(instances):
 # its WAL mode + migration 005 (the execution_results table).
 _ACCESS_DB_PATH = Path(__file__).parent.parent / "EC" / "file_service" / "data" / "access.db"
 
-# Render subset persisted for rehydrate: identity + answer/content
-# + model + error only. Diagnostics, think_blocks, and tokens are NEVER stored.
+# Render subset persisted for rehydrate: identity + answer/content + model
+# + error + the completion-contract fields the UI renders beside them
+# (budget_cut_summary, partial_content, partial_tail_kind on the worker path;
+# context_trimmed, messages_dropped on the chat path) -- and nothing else.
+# Diagnostics, think_blocks, and tokens are NEVER stored.
+#
+# The tuple is only half of the contract: this filter reads TOP-LEVEL keys of
+# the DTO's model_dump(), so naming a field that nests inside `diagnostics` is
+# a silent no-op. A key added here must also be top-level on the DTO its path
+# builds -- worker: ExecuteWorkerResultDTO, chat (both heavy and Ollama):
+# ExecuteChatResultDTO. Keys absent from a given DTO are simply skipped, which
+# is why the two lanes can share one tuple without contaminating each other.
 _CAPTURE_KEYS = (
     "kind", "correlation_id", "termination",
     "final_answer", "content", "model_id", "model", "error",
+    "budget_cut_summary", "partial_content", "partial_tail_kind",
+    "context_trimmed", "messages_dropped",
 )
 
 
