@@ -245,7 +245,7 @@ class TestParams:
     def test_defaults_are_the_provisional_values(self):
         params = resolve_context_budget(32768, None)
         assert params.min_output == DEFAULT_MIN_OUTPUT == 1024
-        assert params.margin_anchored == DEFAULT_MARGIN_ANCHORED == 256
+        assert params.margin_anchored == DEFAULT_MARGIN_ANCHORED == 512
         assert params.margin_anchorless == DEFAULT_MARGIN_ANCHORLESS == 2048
         assert params.framing_tokens_per_message == 4
 
@@ -256,7 +256,7 @@ class TestParams:
 
     def test_margin_selects_by_anchoring(self):
         params = resolve_context_budget(32768, None)
-        assert params.margin(anchored=True) == 256
+        assert params.margin(anchored=True) == 512
         assert params.margin(anchored=False) == 2048
 
     def test_non_scaling_values_are_identical_on_every_rung(self):

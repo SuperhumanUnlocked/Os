@@ -409,13 +409,19 @@ CONTEXT_CORRIDOR: tuple[int, ...] = (
 # answer is recoverable; one refused for want of output budget is not, and the
 # INFEASIBLE branch spends the whole turn to say nothing.
 DEFAULT_MIN_OUTPUT = 1024              # model-bound: does not scale
-# Measured at AP-7 over 20 anchored turns: residual max +36 tokens. 256 keeps
-# 7x headroom over that worst case -- held, not trimmed to the measurement,
-# because the capped-tool-result pattern was never observed in that run and is
-# the shape most likely to enlarge the residual. Anchored margin corrects the
-# error in an estimate made against a server-measured anchor, so it is
+# BL-077 D9 cut this 512 -> 256 on AP-7 bench data (residual max +36 tokens
+# over 20 anchored turns). Live evidence partially reverts that ruling. Two
+# BL-130 smoke runs on 2026-08-15 (corr=6bcd45aa, corr=c8e52af0, reproduced)
+# drifted 257 tokens at ~27.3k predicted input -- ~0.94% relative, and exactly
+# ONE token past a 256 margin, so CONTEXT_BUDGET_BREACH fired. The guard failed
+# closed correctly; what the runs proved is that the AP-7 bench residual does
+# not bound real multi-read drift, and that 256 carries zero reserve against it.
+# PL ruling 2026-08-15: restore 512 ahead of the BL-052 test campaign. Further
+# tuning is decided on BL-052 campaign evidence, not here -- do not re-trim this
+# to a fresh worst-case measurement without it. Anchored margin corrects the
+# error in an estimate made against a server-measured anchor, so it remains
 # tokenizer-independent: it does not scale with the window (see CORRIDOR).
-DEFAULT_MARGIN_ANCHORED = 256          # error-bound: does not scale
+DEFAULT_MARGIN_ANCHORED = 512          # error-bound: does not scale
 DEFAULT_MARGIN_ANCHORLESS = 2048       # cold-estimate error, window-dependent
 DEFAULT_FRAMING_TOKENS_PER_MESSAGE = 4  # per message: does not scale
 
