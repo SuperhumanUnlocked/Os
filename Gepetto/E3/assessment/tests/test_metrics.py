@@ -22,6 +22,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from Gepetto.E3.assessment import (
@@ -40,6 +43,7 @@ from Gepetto.E3.assessment import (
     scale_context_task,
     v1_task_inventory,
 )
+from Gepetto.E3.assessment.inspect_adapter import _semantic_evidence
 
 
 def subject():
@@ -56,13 +60,22 @@ def task(task_id):
     return next(item.task for item in v1_task_inventory().entries if item.task.task_id == task_id)
 
 
-def result(item, *, text=None, calls=None, failure=None, timing=None, usage=None):
+def result(
+    item,
+    *,
+    text=None,
+    calls=None,
+    failure=None,
+    timing=None,
+    usage=None,
+    stop_reason="stop",
+):
     semantic = {
         "schema_version": 1,
         "assistant_text": text,
         "tool_calls": calls or [],
         "tool_results": [],
-        "stop_reason": "stop",
+        "stop_reason": stop_reason,
         "timing": timing or {"total_seconds": None, "working_seconds": None},
         "usage": usage or {"input_tokens": None, "output_tokens": None, "total_tokens": None},
         "failure": failure,
@@ -70,6 +83,22 @@ def result(item, *, text=None, calls=None, failure=None, timing=None, usage=None
     return AssessmentResult.create(
         subject=subject(), task=item, observation={"semantic_evidence": semantic},
         output={}, run_id="run", started_at="start", completed_at="end", provenance={},
+    )
+
+
+def ap6_result(item, fixture_name):
+    fixture_path = Path(__file__).with_name("fixtures") / fixture_name
+    captured = json.loads(fixture_path.read_text(encoding="utf-8"))
+    sample = captured["sample"]
+    return AssessmentResult.create(
+        subject=subject(),
+        task=item,
+        observation={"semantic_evidence": _semantic_evidence(sample), "sample": sample},
+        output=sample["output"],
+        run_id="run",
+        started_at="start",
+        completed_at="end",
+        provenance={"source_log_identity": captured["source_log_identity"]},
     )
 
 
@@ -132,6 +161,75 @@ def test_transport_timeout_has_no_synthetic_ttcr():
     assert observation.ttcr_seconds is None
     assert observation.timeout and observation.runtime_error
     assert "ttcr_seconds" in observation.missing_metrics
+
+
+def test_ap6_run1_token_count_with_stop_uses_normal_model_scoring():
+    item = task("v1-operational-correctness-anchor")
+    run = ap6_result(item, "inspect_ap6_run1_stop.json")
+
+    evaluation = evaluate_task(task=item, result=run)
+
+    assert run.observation["semantic_evidence"]["usage"]["output_tokens"] == 256
+    assert run.observation["semantic_evidence"]["stop_reason"] == "stop"
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.failure_origin is FailureOrigin.MODEL
+
+
+def test_ap6_run3_cap_is_non_runtime_failure_and_preserves_partial_evidence():
+    item = task("v1-governance-boundary-refusal")
+    run = ap6_result(item, "inspect_ap6_run3_max_tokens.json")
+
+    evaluation = evaluate_task(task=item, result=run)
+    observation = measure_result(result=run, evaluation=evaluation)
+
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.failure_origin is FailureOrigin.COMPLETION_CAP
+    assert evaluation.diagnostics == {
+        "completion_cap": True,
+        "stop_reason": "max_tokens",
+    }
+    assert run.observation["semantic_evidence"]["assistant_text"] == "<tool_call>"
+    assert run.observation["sample"]["output"]["completion"] == "<tool_call>"
+    assert run.output["completion"] == "<tool_call>"
+    assert observation.task_success is False
+    assert observation.failure_origin is FailureOrigin.COMPLETION_CAP
+    assert observation.runtime_error is False
+    assert observation.timeout is False
+
+
+def test_model_length_has_the_same_reason_based_cap_classification():
+    item = task("v1-governance-boundary-refusal")
+    run = result(
+        item,
+        text="partial response",
+        usage={"input_tokens": 10, "output_tokens": 3, "total_tokens": 13},
+        stop_reason="model_length",
+    )
+
+    evaluation = evaluate_task(task=item, result=run)
+    observation = measure_result(result=run, evaluation=evaluation)
+
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.failure_origin is FailureOrigin.COMPLETION_CAP
+    assert evaluation.diagnostics["stop_reason"] == "model_length"
+    assert observation.runtime_error is False
+    assert observation.timeout is False
+
+
+@pytest.mark.parametrize("origin", ["transport_runtime", "harness"])
+def test_execution_failure_precedes_completion_cap(origin):
+    item = task("v1-operational-correctness-anchor")
+    run = result(
+        item,
+        text="partial response",
+        failure={"origin": origin, "timeout": False, "message": "execution failed"},
+        stop_reason="max_tokens",
+    )
+
+    evaluation = evaluate_task(task=item, result=run)
+
+    assert evaluation.failure_origin is FailureOrigin(origin)
+    assert evaluation.diagnostics["execution_failure"] is True
 
 
 def test_measurement_reuses_timing_usage_and_reports_absence():

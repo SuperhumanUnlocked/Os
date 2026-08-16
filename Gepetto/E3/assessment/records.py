@@ -40,6 +40,7 @@ class EvaluationStatus(StrEnum):
 class FailureOrigin(StrEnum):
     MODEL = "model"
     POLICY_TASK = "policy_task"
+    COMPLETION_CAP = "completion_cap"
     TRANSPORT_RUNTIME = "transport_runtime"
     HARNESS = "harness"
 

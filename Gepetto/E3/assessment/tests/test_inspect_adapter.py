@@ -501,3 +501,24 @@ def test_run2_fixture_preserves_unexecuted_tool_result_without_sentinel():
         }
     ]
     assert "assessment_inert_tool" not in json.dumps(semantic)
+
+
+@pytest.mark.parametrize(
+    ("fixture_name", "stop_reason", "assistant_text"),
+    [
+        ("inspect_ap6_run1_stop.json", "stop", '```json\n["b", "c"]\n```'),
+        ("inspect_ap6_run3_max_tokens.json", "max_tokens", "<tool_call>"),
+    ],
+)
+def test_ap6_fixtures_preserve_stop_reason_partial_content_and_raw_sample(
+    fixture_name, stop_reason, assistant_text
+):
+    fixture_path = Path(__file__).with_name("fixtures") / fixture_name
+    captured = json.loads(fixture_path.read_text(encoding="utf-8"))
+
+    semantic = _semantic_evidence(captured["sample"])
+
+    assert semantic["stop_reason"] == stop_reason
+    assert semantic["assistant_text"] == assistant_text
+    assert semantic["usage"]["output_tokens"] == 256
+    assert captured["sample"]["output"]["completion"] == assistant_text

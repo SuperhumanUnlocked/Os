@@ -39,6 +39,9 @@ class AssessmentEvaluationError(ValueError):
     """Canonical semantic evidence cannot be evaluated safely."""
 
 
+_COMPLETION_CAP_STOP_REASONS = frozenset({"max_tokens", "model_length"})
+
+
 def _semantic(result: AssessmentResult) -> Mapping[str, Any]:
     value = result.observation.get("semantic_evidence")
     if not isinstance(value, Mapping) or value.get("schema_version") != 1:
@@ -153,6 +156,16 @@ def evaluate_task(*, task: AssessmentTask, result: AssessmentResult) -> TaskEval
             raise AssessmentEvaluationError("semantic failure taxonomy is malformed")
         origin = FailureOrigin(failure["origin"])
         return TaskEvaluation.create(subject_identity=result.subject_identity, task_identity=task.task_identity, result_identity=result.result_identity, status=EvaluationStatus.FAIL, failure_origin=origin, diagnostics={"execution_failure": True, "message": failure.get("message"), "timeout": bool(failure.get("timeout"))})
+    stop_reason = semantic.get("stop_reason")
+    if stop_reason in _COMPLETION_CAP_STOP_REASONS:
+        return TaskEvaluation.create(
+            subject_identity=result.subject_identity,
+            task_identity=task.task_identity,
+            result_identity=result.result_identity,
+            status=EvaluationStatus.FAIL,
+            failure_origin=FailureOrigin.COMPLETION_CAP,
+            diagnostics={"completion_cap": True, "stop_reason": stop_reason},
+        )
     passed, diagnostics, origin = scorer(task, semantic)
     return TaskEvaluation.create(subject_identity=result.subject_identity, task_identity=task.task_identity, result_identity=result.result_identity, status=EvaluationStatus.PASS if passed else EvaluationStatus.FAIL, failure_origin=None if passed else origin, diagnostics=diagnostics)
 
