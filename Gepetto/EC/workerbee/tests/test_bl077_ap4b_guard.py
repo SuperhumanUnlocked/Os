@@ -56,10 +56,10 @@ from .test_worker_loop import (
 )
 
 # Fixture profile: max_tokens=2048; AP-4a defaults MIN_OUTPUT=1024,
-# MARGIN 256 anchored / 2048 anchor-less.
+# MARGIN 512 anchored / 2048 anchor-less (BL-130 AP-5a restored 512).
 REQUESTED = 2048
 MIN_OUTPUT = 1024
-MARGIN_ANCHORED = 256
+MARGIN_ANCHORED = 512
 MARGIN_ANCHORLESS = 2048
 
 
@@ -92,15 +92,15 @@ class TestCascadeArithmetic:
     def test_reduced_spends_output_down_instead_of_refusing(self):
         """Output is the free variable: capacity that is genuinely usable must
         not be discarded by reserving the full request unconditionally."""
-        # ceiling - predicted - margin = 4000 - 1000 - 256 = 2744 -> FULL
-        # ceiling - predicted - margin = 3000 - 1000 - 256 = 1744 -> REDUCED
+        # ceiling - predicted - margin = 4000 - 1000 - 512 = 2488 -> FULL
+        # ceiling - predicted - margin = 3000 - 1000 - 512 = 1488 -> REDUCED
         d = _decide(3000, predicted_input=1000)
         assert d.branch == BudgetBranch.REDUCED.value
-        assert d.effective_max_tokens == 1744
+        assert d.effective_max_tokens == 1488
 
     def test_infeasible_below_the_output_floor(self):
         d = _decide(2144, predicted_input=1000)
-        assert d.available == 888
+        assert d.available == 632
         assert d.branch == BudgetBranch.INFEASIBLE.value
         assert d.effective_max_tokens is None
 
@@ -184,7 +184,7 @@ class TestBranchBoundaries:
         the floor bounds what the guard will *cut to*, not what a caller may
         ask for."""
         d = _decide(3000, predicted_input=1000, requested=500)
-        assert d.available == 1744
+        assert d.available == 1488
         assert d.branch == "full"
         assert d.effective_max_tokens == 500
 
@@ -209,7 +209,7 @@ class TestMarginSplit:
         """The measured anchor-less residual is an order of magnitude larger
         (640 vs 72), so the margin difference is not cosmetic: the same ceiling
         and the same prediction land on different branches."""
-        # 1792 tokens of margin difference is wide enough to skip a whole band.
+        # 1536 tokens of margin difference is wide enough to skip a whole band.
         ceiling = 1000 + MARGIN_ANCHORLESS + MIN_OUTPUT - 1
         assert _decide(ceiling, 1000, anchored=False).branch == "infeasible"
         assert _decide(ceiling, 1000, anchored=True).branch == "full"
@@ -220,9 +220,9 @@ class TestMarginSplit:
         assert _decide(ceiling, 1000, anchored=False).available == -36
         assert _decide(ceiling, 1000, anchored=False).branch == "infeasible"
         anchored = _decide(ceiling, 1000, anchored=True)
-        assert anchored.available == 1756
+        assert anchored.available == 1500
         assert anchored.branch == "reduced"
-        assert anchored.effective_max_tokens == 1756
+        assert anchored.effective_max_tokens == 1500
 
     @patch("Gepetto.EC.workerbee.worker_loop.run_preflight")
     @patch("Gepetto.EC.workerbee.worker_loop.call_llm")
