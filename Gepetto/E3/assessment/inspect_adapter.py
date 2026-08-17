@@ -46,6 +46,7 @@ from .execution import AssessmentExecutionError, AssessmentExecutionTarget
 from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
+_OPENAI_COMPATIBLE_NO_AUTH_KEY = "not-required"
 
 
 def _plain(value: Any) -> Any:
@@ -106,9 +107,22 @@ def _inspect_model_name(subject: AssessmentSubject) -> str:
     """Map Gepetto runtime authority to an Inspect provider-local model name."""
     if subject.runtime == "vllm":
         return f"vllm/{subject.model_artifact}"
+    if subject.runtime == "TensorRT-LLM":
+        return f"openai-api/tensorrt-llm/{subject.model_artifact}"
     raise AssessmentExecutionError(
         f"Inspect adapter has no provider mapping for runtime {subject.runtime!r}"
     )
+
+
+def _inspect_api_key(
+    subject: AssessmentSubject, target: AssessmentExecutionTarget
+) -> str | None:
+    """Bind explicit credentials or satisfy no-auth OpenAI client construction."""
+    if target.api_key is not None:
+        return target.api_key
+    if subject.runtime == "TensorRT-LLM":
+        return _OPENAI_COMPATIBLE_NO_AUTH_KEY
+    return None
 
 
 def _error_evidence(log: Any, sample: Any | None) -> Any | None:
@@ -326,7 +340,7 @@ class InspectExecutionEngine:
             model = get_model(
                 model_name,
                 base_url=target.endpoint,
-                api_key=target.api_key,
+                api_key=_inspect_api_key(subject, target),
                 config=config,
                 memoize=False,
             )

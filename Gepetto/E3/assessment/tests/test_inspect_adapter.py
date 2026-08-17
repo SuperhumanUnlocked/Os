@@ -40,6 +40,7 @@ from Gepetto.E3.assessment import (
 from Gepetto.E3.assessment.inspect_adapter import (
     InspectExecutionEngine,
     _generate_config,
+    _inspect_api_key,
     _inspect_model_name,
     _project_tools,
     _semantic_evidence,
@@ -423,6 +424,83 @@ def test_native_vllm_provider_preserves_service_model_without_cloud_credential(
     assert model.api.model_name == "nvidia/Qwen3-32B-NVFP4"
     assert model.api._init_base_url == "http://endpoint/v1"
     assert model.api.base_url is None
+
+
+@pytest.mark.parametrize(
+    ("target_api_key", "expected_api_key"),
+    [("secret", "secret"), (None, "not-required")],
+)
+def test_execute_binds_tensorrt_target_endpoint_and_optional_key(
+    monkeypatch, tmp_path, target_api_key, expected_api_key
+):
+    captured = {}
+
+    def fake_get_model(name, **kwargs):
+        captured["name"] = name
+        captured["kwargs"] = kwargs
+        return object()
+
+    def fake_eval(_inspect_task, **_kwargs):
+        log_path = tmp_path / "trt-result.json"
+        log_path.write_bytes(b"inspect-result")
+        return [success_log(log_path)]
+
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.get_model", fake_get_model
+    )
+    monkeypatch.setattr("Gepetto.E3.assessment.inspect_adapter.inspect_eval", fake_eval)
+    InspectExecutionEngine().execute(
+        subject=subject(
+            runtime="TensorRT-LLM",
+            runtime_profile_id="trt-gptoss120b",
+            model_artifact="openai/gpt-oss-120b",
+        ),
+        task=task(),
+        target=AssessmentExecutionTarget(
+            endpoint="http://trt-endpoint:8000/v1", api_key=target_api_key
+        ),
+        evidence_dir=tmp_path,
+    )
+
+    assert captured["name"] == "openai-api/tensorrt-llm/openai/gpt-oss-120b"
+    assert captured["kwargs"]["base_url"] == "http://trt-endpoint:8000/v1"
+    assert captured["kwargs"]["api_key"] == expected_api_key
+    assert captured["kwargs"]["memoize"] is False
+
+
+@pytest.mark.parametrize(
+    ("target_api_key", "expected_api_key"),
+    [("secret", "secret"), (None, "not-required")],
+)
+def test_tensorrt_llm_uses_openai_compatible_endpoint_and_model_binding(
+    target_api_key, expected_api_key
+):
+    value = subject(
+        runtime="TensorRT-LLM",
+        runtime_profile_id="trt-gptoss120b",
+        model_artifact="openai/gpt-oss-120b",
+    )
+    target = AssessmentExecutionTarget(
+        endpoint="http://trt-endpoint:8000/v1", api_key=target_api_key
+    )
+    model_name = _inspect_model_name(value)
+    api_key = _inspect_api_key(value, target)
+
+    model = get_model(
+        model_name,
+        base_url=target.endpoint,
+        api_key=api_key,
+        config=_generate_config(value),
+        memoize=False,
+    )
+
+    assert model_name == "openai-api/tensorrt-llm/openai/gpt-oss-120b"
+    assert type(model.api).__name__ == "OpenAICompatibleAPI"
+    assert model.api.service == "tensorrt-llm"
+    assert model.api.service_model_name() == "openai/gpt-oss-120b"
+    assert model.api.base_url == "http://trt-endpoint:8000/v1"
+    assert model.api.initial_api_key == expected_api_key
+    assert api_key == expected_api_key
 
 
 def test_unsupported_runtime_provider_mapping_fails_closed():
