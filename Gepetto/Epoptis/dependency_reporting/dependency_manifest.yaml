@@ -65,12 +65,21 @@
 #   by id, never by position.
 #
 # VERSION SCHEMES
-#   `semver` rows compare normally. `delegated` (the uv worlds) means the
-#   question is answered by that world's lock, not here. `os-build` means the
-#   reading identifies a build, not a release, and was ratified as a schema
-#   amendment on 2026-08-16 with comparison capped at equal|incomparable —
-#   two os-build readings may be compared for equality and nothing else. Do
-#   not order them, and do not infer newer/older from them.
+#   `semver` rows compare normally. `os-build` means the reading identifies a
+#   build, not a release, and was ratified as a schema amendment on 2026-08-16
+#   with comparison capped at equal|incomparable — two os-build readings may be
+#   compared for equality and nothing else. Do not order them, and do not infer
+#   newer/older from them.
+#
+#   `none` (the two uv worlds) says the row has NO scalar version of its own,
+#   so there is nothing here to order; its single verdict is
+#   `manager-delegated` and resolution runs through the existing `manager_ref`
+#   edge. It replaced an earlier `delegated` scheme by PM ruling on 2026-08-16,
+#   and the distinction is the point of the ruling: a scheme describes the
+#   ORDER of a value, delegation describes WHO compares. Conflating them made
+#   the manifest say "these two strings cannot be ordered" when what it meant
+#   was "this row has no string to order". Those are different claims, and only
+#   the second is true of a uv world.
 #
 # PATHS
 #   `install_location` and `version_check.path`/`bin` are token-relative and
@@ -106,6 +115,39 @@ meta:
   classes: [toolchain, uv-world, vendor-binary, machine-layer, pm-tooling]
   acquisition_kinds: [winget, uv, npm-global, github-release, manual, os]
   version_check_strategies: [cli_regex, file_read, manager_query]
+  # Comparison capability per version scheme. The reporter reads these caps
+  # FROM HERE — there is no equivalent table in code — so a scheme that may not
+  # be ordered cannot be ordered by a consumer that forgot. `comparison` is the
+  # complete set of verdicts comparison_upstream may take for a row of that
+  # scheme; anything outside it is a defect in the consumer, not in the data.
+  # One value is deliberately NOT capped: `unknown`. It does not describe an
+  # ordering that a scheme could permit or forbid — it says the comparison never
+  # happened, because a side was missing or a manager was blind. It may
+  # therefore appear on a row of any scheme, and when it does the report's
+  # observation_status carries the reason.
+  version_schemes:
+    - value: semver
+      comparison: [equal, behind, ahead, incomparable]
+      meaning: "ordered major.minor.patch; distance patch|minor|major is defined only here"
+    - value: calver
+      comparison: [equal, behind, ahead, incomparable]
+      meaning: "date-derived and therefore ordered, but carries no distance semantics"
+    - value: opaque
+      comparison: [equal, incomparable]
+      meaning: "an identifier that is not a version; equality is the only meaningful question"
+    - value: digest
+      comparison: [equal, incomparable]
+      meaning: "a content hash; it matches or it does not, and no digest is newer than another"
+    - value: os-build
+      comparison: [equal, incomparable]
+      meaning: "identifies a build, not a release (ratified 2026-08-16); never infer newer/older"
+    # Quoted on purpose. `none` is the STRING none, naming the absence of a
+    # scheme; an unquoted spelling invites a reader — or a stricter YAML
+    # dialect — to turn it into a null, and a null version_scheme would fail
+    # check 8 for a reason that has nothing to do with the intent.
+    - value: "none"
+      comparison: [manager-delegated]
+      meaning: "the row has no scalar version of its own; the manager named by manager_ref answers for it"
   # REQUIRED exactly when manager_ref is null; absent otherwise. The iff is the
   # point of the field: it forces every unmanaged row to say WHY, so the one
   # that is a finding cannot hide among the ones that are not.
@@ -361,7 +403,7 @@ dependencies:
       only — no acquisition or version change is implied.
 
   # --------------------------------------------------------------------
-  # uv-world (delegated version scheme; NO package rows — see header)
+  # uv-world (version_scheme "none"; NO package rows — see header)
   # --------------------------------------------------------------------
 
   - id: uv-world-root
@@ -386,7 +428,11 @@ dependencies:
       path: "%GEPETTO_OS_ROOT%/.python-version"
       regex: '^(\d+\.\d+\.\d+)\s*$'
     latest_source: null
-    version_scheme: delegated
+    # "none", not a comparable scheme: the value the version_check reads is this
+    # world's interpreter pin, which is a fact about the world and not a version
+    # OF the world. There is no scalar to order, so the only verdict is
+    # manager-delegated and uv answers via the manager_ref edge above.
+    version_scheme: "none"
     prerequisite_notes:
       - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1:689). The lock is authoritative; this row deliberately carries no package inventory."
       - "One of the six dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py:39-49, which is the repo's own authoritative definition of a dependency world."
@@ -418,7 +464,8 @@ dependencies:
       path: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/.python-version"
       regex: '^(\d+\.\d+\.\d+)\s*$'
     latest_source: null
-    version_scheme: delegated
+    # See uv-world-root: same reasoning, same scheme.
+    version_scheme: "none"
     prerequisite_notes:
       - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1:745), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh:171-174."
       - "The device-side uv binary path is a deploy-time input, not a host property: Gepetto/EC/device_agents/deployment_targets.local.yaml:12."

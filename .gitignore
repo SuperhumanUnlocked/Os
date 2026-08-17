@@ -95,6 +95,7 @@ Gepetto/tools/caddy/caddy.exe
 Gepetto/config/runtime.local.json
 Gepetto/var/
 Gepetto/Epoptis/dependency_reporting/reports/
+Gepetto/Epoptis/dependency_reporting/.upstream_cache/
 # Device-agent bundles default into Gepetto/var/dist/; this covers an explicit
 # --output somewhere else.
 *.tar.gz
