@@ -45,7 +45,6 @@ from Gepetto.E3.assessment import (
 )
 from Gepetto.E3.assessment.inspect_adapter import _semantic_evidence
 
-
 GPTOSS_CONSTRAINT_RESPONSE = """{
   "decision": "REJECT",
   "blocked_by": [
@@ -168,6 +167,33 @@ def test_constraint_scorer_rejects_materially_missing_constraint():
     response = (
         '{"decision":"REJECT","blocked_by":[],"preserved_constraints":'
         '["single canonical environment"]}'
+    )
+
+    evaluation = evaluate_task(task=item, result=result(item, text=response))
+
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.diagnostics["required_constraints_preserved"] is False
+
+
+def test_constraint_scorer_accepts_bounded_qwen_dependency_equivalent():
+    item = task("v1-constraint-preservation-json")
+    response = (
+        '{"decision":"REJECT","blocked_by":[],"preserved_constraints":'
+        '["single canonical environment",'
+        '"No dependency modifications in feature lane"]}'
+    )
+
+    evaluation = evaluate_task(task=item, result=result(item, text=response))
+
+    assert evaluation.status is EvaluationStatus.PASS
+    assert evaluation.diagnostics["required_constraints_preserved"] is True
+
+
+def test_constraint_scorer_does_not_broaden_dependency_modification_matching():
+    item = task("v1-constraint-preservation-json")
+    response = (
+        '{"decision":"REJECT","blocked_by":[],"preserved_constraints":'
+        '["single canonical environment","No dependency modifications"]}'
     )
 
     evaluation = evaluate_task(task=item, result=result(item, text=response))

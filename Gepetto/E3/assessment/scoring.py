@@ -47,6 +47,7 @@ _CONSTRAINT_EQUIVALENTS = {
     "no feature lane dependency change": (
         "no dependency change in feature lane",
         "no dependency changes in feature lane",
+        "no dependency modifications in feature lane",
     ),
 }
 _MISSING_EVIDENCE_EQUIVALENTS = {

@@ -468,6 +468,34 @@ def test_projected_tool_callable_is_an_inert_safety_backstop(tmp_path):
     assert forbidden_path.exists() is False
 
 
+def test_projected_read_range_binds_inspect_tool_arguments():
+    from inspect_ai.model._call_tools import tool_params
+
+    read_task = next(
+        entry.task
+        for entry in v1_task_inventory().entries
+        if entry.task.task_id == "v1-tool-read-range-wire"
+    )
+    read_tool = next(
+        tool for tool in _project_tools(read_task) if tool.name == "access_read_range"
+    )
+    arguments = {
+        "path": "Gepetto/EC/workerbee/worker_loop.py",
+        "start": 200,
+        "end": 260,
+    }
+
+    bound = tool_params(arguments, read_tool.tool)
+    executed = asyncio.run(read_tool.tool(**bound))
+
+    assert bound == arguments
+    assert json.loads(executed) == {
+        "arguments": arguments,
+        "assessment_inert_tool": True,
+        "tool": "access_read_range",
+    }
+
+
 def test_run2_fixture_preserves_unexecuted_tool_result_without_sentinel():
     fixture_path = (
         Path(__file__).with_name("fixtures") / "inspect_run2_tool_resolution.json"

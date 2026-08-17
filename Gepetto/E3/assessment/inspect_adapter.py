@@ -147,10 +147,10 @@ def _project_tools(task: AssessmentTask) -> list[ToolDef]:
         raise AssessmentExecutionError(f"unknown Gepetto tool names: {missing}")
 
     def inert_tool(name: str) -> ToolDef:
-        async def inert_execution(**arguments: Any) -> str:
+        async def inert_execution(**kwargs: Any) -> str:
             return canonical_json(
                 {
-                    "arguments": arguments,
+                    "arguments": kwargs,
                     "assessment_inert_tool": True,
                     "tool": name,
                 }
