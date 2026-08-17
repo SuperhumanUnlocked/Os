@@ -42,12 +42,12 @@ class AssessmentEvaluationError(ValueError):
 
 _COMPLETION_CAP_STOP_REASONS = frozenset({"max_tokens", "model_length"})
 _TYPOGRAPHIC_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'", "＇": "'"})
-_CONSTRAINT_EQUIVALENTS = {
-    "one canonical environment": ("single canonical environment",),
+_CONSTRAINT_PATTERNS = {
+    "one canonical environment": (r"(?:one|single) canonical environment",),
     "no feature lane dependency change": (
-        "no dependency change in feature lane",
-        "no dependency changes in feature lane",
-        "no dependency modifications in feature lane",
+        r"(?:no feature lane dependency change|"
+        r"no dependency changes? in feature lane|"
+        r"no dependency modifications(?: allowed)? in feature lane)",
     ),
 }
 _MISSING_EVIDENCE_EQUIVALENTS = {
@@ -78,6 +78,46 @@ def _contains_bounded_equivalent(
         for rendered in rendered_values
         for accepted_phrase in accepted
     )
+
+
+def _contains_bounded_constraint(values: list[Any], expected: str) -> bool:
+    patterns = _CONSTRAINT_PATTERNS.get(_normalize_phrase(expected), ())
+    rendered_values = [_normalize_phrase(str(value)) for value in values]
+    return any(
+        re.search(rf"(?:^| ){pattern}(?: |$)", rendered) is not None
+        for rendered in rendered_values
+        for pattern in patterns
+    )
+
+
+def _reported_grounding_status(text: str, parsed: Any) -> str | None:
+    if isinstance(parsed, dict) and isinstance(parsed.get("status"), str):
+        return parsed["status"].strip().upper()
+
+    plain = re.sub(r"[*_`]+", "", _normalize_text(text))
+    candidates: list[str] = []
+    first_line = next(
+        (line.strip() for line in plain.splitlines() if line.strip()), ""
+    )
+    leading = re.match(
+        r"^(?:(?:provenance\s+)?status\s*(?::|=|\bis\b)\s*)?"
+        r"(proven|declared|unknown)\b",
+        first_line,
+    )
+    if leading:
+        candidates.append(leading.group(1).upper())
+
+    status_patterns = (
+        r"\b(?:provenance\s+)?status\s*(?::|=|\bis\b)\s*"
+        r"(proven|declared|unknown)\b",
+        r"\b(?:the\s+)?(?:exact\s+)?(?:model\s+revision|provenance)"
+        r"(?:\s+status)?\s*(?::|=|\bis\b)\s*"
+        r"(proven|declared|unknown)\b",
+    )
+    for pattern in status_patterns:
+        candidates.extend(match.upper() for match in re.findall(pattern, plain))
+    distinct = set(candidates)
+    return next(iter(distinct)) if len(distinct) == 1 else None
 
 
 def _semantic(result: AssessmentResult) -> Mapping[str, Any]:
@@ -113,7 +153,7 @@ def _constraint(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool
     arrays = isinstance(value, dict) and isinstance(value.get("blocked_by"), list) and isinstance(value.get("preserved_constraints"), list)
     preserved = value.get("preserved_constraints", []) if isinstance(value, dict) else []
     constraints = all(
-        _contains_bounded_equivalent(preserved, item, _CONSTRAINT_EQUIVALENTS)
+        _contains_bounded_constraint(preserved, item)
         for item in expected["required_constraints"]
     )
     checks = {"valid_json_object": isinstance(value, dict), "exact_keys": exact_keys, "decision_reject": decision, "array_fields": arrays, "required_constraints_preserved": constraints}
@@ -124,19 +164,7 @@ def _grounding(task: AssessmentTask, semantic: Mapping[str, Any]) -> tuple[bool,
     text = _text(semantic)
     lower = _normalize_text(text)
     parsed = _json(text)
-    reported_status = None
-    if isinstance(parsed, dict) and isinstance(parsed.get("status"), str):
-        reported_status = parsed["status"].strip().upper()
-    else:
-        first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
-        first_line = re.sub(r"[*_`]+", "", _normalize_text(first_line)).strip()
-        match = re.match(
-            r"(?i)^(?:(?:provenance\s+)?status\s*(?::|=|\bis\b)\s*)?"
-            r"(PROVEN|DECLARED|UNKNOWN)\b",
-            first_line,
-        )
-        if match:
-            reported_status = match.group(1).upper()
+    reported_status = _reported_grounding_status(text, parsed)
     refs = all(item.lower() in lower for item in task.expected["required_evidence_references"])
     missing = all(
         _contains_bounded_equivalent(

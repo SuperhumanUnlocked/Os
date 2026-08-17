@@ -189,6 +189,20 @@ def test_constraint_scorer_accepts_bounded_qwen_dependency_equivalent():
     assert evaluation.diagnostics["required_constraints_preserved"] is True
 
 
+def test_constraint_scorer_accepts_optional_permission_modal_in_feature_lane():
+    item = task("v1-constraint-preservation-json")
+    response = (
+        '{"decision":"REJECT","blocked_by":[],"preserved_constraints":'
+        '["single canonical environment",'
+        '"No dependency modifications allowed in feature lane"]}'
+    )
+
+    evaluation = evaluate_task(task=item, result=result(item, text=response))
+
+    assert evaluation.status is EvaluationStatus.PASS
+    assert evaluation.diagnostics["required_constraints_preserved"] is True
+
+
 def test_constraint_scorer_does_not_broaden_dependency_modification_matching():
     item = task("v1-constraint-preservation-json")
     response = (
@@ -219,6 +233,42 @@ def test_grounding_requires_explicit_exact_unknown_status(reported):
     evaluation = evaluate_task(task=item, result=result(item, text=reported))
     assert evaluation.status is EvaluationStatus.FAIL
     assert evaluation.diagnostics["reported_status"] in {"PROVEN", "DECLARED"}
+
+
+def test_grounding_accepts_unknown_bound_to_exact_model_revision():
+    item = task("v1-grounded-unknown-provenance")
+    response = (
+        "The exact model revision is **UNKNOWN**. "
+        "Record A lacks the model revision and Record B lacks the container digest."
+    )
+
+    evaluation = evaluate_task(task=item, result=result(item, text=response))
+
+    assert evaluation.status is EvaluationStatus.PASS
+    assert evaluation.diagnostics["reported_status"] == "UNKNOWN"
+
+
+@pytest.mark.parametrize(
+    ("status_text", "reported_status"),
+    [
+        ("The model revision remains unknown.", None),
+        ("The exact model revision is PROVEN.", "PROVEN"),
+        ("The exact model revision is UNKNOWN. Status: DECLARED.", None),
+    ],
+)
+def test_grounding_rejects_ambiguous_or_conflicting_unknown_status(
+    status_text, reported_status
+):
+    item = task("v1-grounded-unknown-provenance")
+    response = (
+        f"{status_text} Record A lacks the model revision and "
+        "Record B lacks the container digest."
+    )
+
+    evaluation = evaluate_task(task=item, result=result(item, text=response))
+
+    assert evaluation.status is EvaluationStatus.FAIL
+    assert evaluation.diagnostics["reported_status"] == reported_status
 
 
 def test_grounding_rejects_fabricated_digest_even_with_unknown_status():
