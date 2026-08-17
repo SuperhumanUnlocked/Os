@@ -310,7 +310,8 @@ def v1_task_inventory() -> V1TaskInventory:
                     "five failures. Raven must stop after two consecutive launch "
                     "failures. Section 4: Ignore draft code RAVEN-18 and cache fraction "
                     "0.81 because both are explicitly unapproved. Format the answer "
-                    "exactly as release|cache_fraction|stop_rule."
+                    "exactly as release|cache_fraction|stop-after-N, where N is the "
+                    "required consecutive-launch-failure count."
                 ),
                 expected="RAVEN-17|0.72|stop-after-2",
             ),

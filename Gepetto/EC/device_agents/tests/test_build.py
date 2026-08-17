@@ -21,8 +21,10 @@
 import datetime
 import json
 import tarfile
+from pathlib import Path
 
 import pytest
+import yaml
 
 from Gepetto.EC.device_agents.deploy import build
 from Gepetto.EC.device_agents.deploy.__main__ import main as deploy_main
@@ -33,6 +35,7 @@ from Gepetto.EC.device_agents.deploy.manifests import (
 )
 
 FIXED_DAY = datetime.date(2026, 7, 11)
+DEVICE_AGENT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _extract(bundle_path, dest):
@@ -46,6 +49,31 @@ def _load_manifests(dest):
     rel = ReleaseManifest(**json.loads((dest / "agent" / "release-manifest.json").read_text(encoding="utf-8")))
     pm = ProfileManifest(**json.loads((dest / "profiles" / "profile-manifest.json").read_text(encoding="utf-8")))
     return rel, pm
+
+
+def _target_profile_truth(target_type):
+    """Derive expected entries and files from checked-in target inputs."""
+    target = DEVICE_AGENT_ROOT / "targets" / target_type
+    entries = []
+    for spec_path in sorted((target / "specs").glob("*.yaml")):
+        spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+        start_script = spec["exec_template"]["script_name"]
+        runtime_family = start_script.split("_", maxsplit=1)[0]
+        entries.append(
+            {
+                "profile_id": spec["profile"]["id"],
+                "spec": spec_path.name,
+                "start_script": start_script,
+                "stop_script": f"{runtime_family}_stop.sh",
+            }
+        )
+    files = {
+        path.relative_to(target).as_posix()
+        for directory in (target / "specs", target / "scripts")
+        for path in directory.rglob("*")
+        if path.is_file()
+    }
+    return sorted(entries, key=lambda entry: entry["profile_id"]), files
 
 
 def _fake_broken_target(root):
@@ -73,9 +101,19 @@ def test_build_and_verify(tmp_path):
     assert rel.release_id == summary["release_id"] == "agent-1.0.2_profiles-2026.07.11.1"
     assert rel.agent.platform == "linux"
     assert rel.agent.target_type == "dgx_spark"
-    assert len(pm.entries) == 16
-    assert len(pm.files) == 34  # 16 specs + 18 scripts (manifest self-excluded)
-    assert summary["file_counts"]["profiles"] == 34
+
+    expected_entries, expected_files = _target_profile_truth("dgx_spark")
+    manifest_entries = [entry.model_dump() for entry in pm.entries]
+    manifest_files = {entry.path for entry in pm.files}
+    packaged_files = {
+        path.relative_to(dest / "profiles").as_posix()
+        for path in (dest / "profiles").rglob("*")
+        if path.is_file() and path.name != "profile-manifest.json"
+    }
+    assert manifest_entries == expected_entries
+    assert manifest_files == expected_files
+    assert packaged_files == expected_files
+    assert summary["file_counts"]["profiles"] == len(expected_files)
 
     # Both manifests verify against their extracted parts.
     assert verify_hashes(rel, dest / "agent") == []

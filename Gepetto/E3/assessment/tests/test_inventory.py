@@ -101,6 +101,27 @@ def test_task_and_inventory_versions_change_identity():
     )
 
 
+def test_context_prompt_specifies_stop_after_representation_and_binds_identity():
+    assessed_task = entry("v1-context-distributed-facts").task
+    prompt = assessed_task.inputs["prompt"]
+
+    assert "release|cache_fraction|stop-after-N" in prompt
+    assert assessed_task.expected == "RAVEN-17|0.72|stop-after-2"
+
+    changed_prompt_task = AssessmentTask.create(
+        task_id=assessed_task.task_id,
+        task_version=assessed_task.task_version,
+        dimension=assessed_task.dimension,
+        inputs={
+            **dict(assessed_task.inputs),
+            "prompt": prompt.replace("stop-after-N", "stop_rule"),
+        },
+        assets=dict(assessed_task.assets),
+        expected=assessed_task.expected,
+    )
+    assert changed_prompt_task.task_identity != assessed_task.task_identity
+
+
 def test_inventory_rejects_duplicate_tasks_and_incomplete_dimension_coverage():
     inventory = v1_task_inventory()
     with pytest.raises(ContractError, match="task_id values must be unique"):
