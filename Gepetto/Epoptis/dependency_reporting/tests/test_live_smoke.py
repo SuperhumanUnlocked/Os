@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "One live run against the real host proving the report succeeds and that environments, lockfiles, installations and PATH are byte-identical before and after."
+# Summary: "One live run against the real host proving the report succeeds, that both worlds are observed with three checks each, and that all fourteen fingerprinted surfaces are byte-identical before and after."
 # DocID: "38fd44ad0a429d41771558ecd18ed8d6"
 # Visibility: "Visible"
 # Calls: []
@@ -28,101 +28,27 @@ It is marked ``live`` so the offline suite stays offline; run it explicitly.
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from Gepetto.Epoptis.dependency_reporting.report import generate_report, write_report
+from Gepetto.Epoptis.dependency_reporting.worlds import WORLD_CHECKS
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-MODULE_DIR = Path(__file__).resolve().parent.parent
-
-# Files whose bytes must not move. Lockfiles and pins are the ones that would
-# hurt; pyproject is included because a resolver that rewrote it would be the
-# most damaging failure of all.
-GUARDED_FILES = (
-    "pyproject.toml",
-    "uv.lock",
-    ".python-version",
-    "Gepetto/EC/device_agents/pyproject.toml",
-    "Gepetto/EC/device_agents/uv.lock",
-    "Gepetto/EC/device_agents/.python-version",
-)
-
-GUARDED_VENVS = (
-    ".venv/pyvenv.cfg",
-    "Gepetto/EC/device_agents/.venv/pyvenv.cfg",
-)
-
-# Both worlds' package trees, listed rather than merely counted.
-#
-# This is not defensive padding. During the AP-4b build a bare `uv run` deleted
-# roughly a third of the root world's site-packages while trying to reconcile a
-# pin, and the fingerprint of the day reported NO DRIFT — because it watched
-# pyvenv.cfg and Scripts, and uv removes Lib first. A guard that misses the
-# thing that actually happened is worse than none, so the contents of both Lib
-# trees are now part of the fingerprint.
-GUARDED_SITE_PACKAGES = (
-    ".venv/Lib/site-packages",
-    "Gepetto/EC/device_agents/.venv/Lib/site-packages",
-)
-
-
-def _sha(path: Path) -> str | None:
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
-def _tree_listing(root: Path) -> str | None:
-    """Hash of the sorted top-level entry names under a site-packages dir."""
-    try:
-        names = sorted(p.name for p in root.iterdir())
-    except OSError:
-        return None
-    return hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()
-
-
-def _installed_distributions() -> str:
-    """A stable fingerprint of what is installed in the canonical venv."""
-    import importlib.metadata as md
-
-    names = sorted(f"{d.metadata['Name']}=={d.version}" for d in md.distributions() if d.metadata.get("Name"))
-    return hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()
-
-
-def _fingerprint() -> dict[str, str | None]:
-    fp: dict[str, str | None] = {}
-    for rel in GUARDED_FILES + GUARDED_VENVS:
-        fp[rel] = _sha(REPO_ROOT / rel)
-    for rel in GUARDED_SITE_PACKAGES:
-        fp[f"__SITE__{rel}"] = _tree_listing(REPO_ROOT / rel)
-    fp["__PATH__"] = hashlib.sha256(os.environ.get("PATH", "").encode("utf-8")).hexdigest()
-    fp["__DISTRIBUTIONS__"] = _installed_distributions()
-    for tool, argv in (("uv", ["uv", "--version"]), ("git", ["git", "--version"])):
-        try:
-            out = subprocess.run(argv, capture_output=True, text=True, timeout=60, check=False)
-            fp[f"__TOOL__{tool}"] = (out.stdout or out.stderr).strip()
-        except (OSError, subprocess.TimeoutExpired):
-            fp[f"__TOOL__{tool}"] = None
-    return fp
+from .fingerprint import REPO_ROOT, drift, fingerprint
 
 
 @pytest.mark.live
 def test_live_run_succeeds_and_mutates_nothing(tmp_path):
-    before = _fingerprint()
+    before = fingerprint()
 
     report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
 
-    after = _fingerprint()
+    after = fingerprint()
 
-    drift = {k: (before[k], after[k]) for k in before if before[k] != after[k]}
-    assert not drift, f"live run mutated machine state: {drift}"
+    moved = drift(before, after)
+    assert not moved, f"live run mutated machine state: {moved}"
 
     assert report["run"]["status"] == "SUCCESS"
     assert report["run"]["row_count"] >= 12
@@ -139,6 +65,34 @@ def test_live_run_succeeds_and_mutates_nothing(tmp_path):
 
 
 @pytest.mark.live
+def test_live_run_observes_both_worlds_with_three_checks_each(tmp_path):
+    """The AP-4c shape: a world is three observations, not one echoed pin."""
+    report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
+    worlds = [o for o in report["observations"] if o["world_state"]]
+    assert {o["id"] for o in worlds} == {"uv-world-root", "uv-world-device-agents"}
+
+    for obs in worlds:
+        state = obs["world_state"]
+        names = [state[k]["check"] for k in ("lock_currency", "environment", "interpreter_conformity")]
+        assert names == list(WORLD_CHECKS)
+
+        # The projection has to name the groups it ran against, or "expected"
+        # is a number with no stated scope.
+        assert state["projection_groups"], obs["id"]
+
+        # The reading that feeds comparison_declared must come from the
+        # environment, never from the file the constraint is read out of.
+        pin_source = state["interpreter_conformity"]["evidence"]["declared_pin_source"]
+        interpreter = state["interpreter_conformity"]["evidence"]["environment_interpreter_source"]
+        assert pin_source.endswith(".python-version")
+        assert interpreter and interpreter != pin_source
+
+    root = next(o for o in worlds if o["id"] == "uv-world-root")
+    assert root["world_state"]["environment"]["evidence"]["expected_count"] > 0
+    assert root["world_state"]["lock_currency"]["verdict"] == "conforms"
+
+
+@pytest.mark.live
 def test_live_run_writes_both_views(tmp_path):
     report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
     written = write_report(report, tmp_path / "reports")
@@ -147,11 +101,35 @@ def test_live_run_writes_both_views(tmp_path):
     assert written["latest_md"].is_file()
 
     md = written["latest_md"].read_text(encoding="utf-8")
-    assert md.splitlines()[0].startswith("**This view is ")
+    first = md.splitlines()[0]
+    assert first.startswith("**Generated:**")
+    assert "Regenerate before acting on it." in first
+    # The retired self-updating age claim must not come back.
+    assert "This view is" not in md
+    assert "minutes old" not in md
+
     assert "unmanaged-finding" in md or "FINDING" in md
     assert "Dependency tree" in md
+    assert "uv world state" in md
+    assert "lossy view" in md
 
     # Every unknown in the rendered view carries its reason inline.
     for line in md.splitlines():
         if line.startswith("| `") and "| ? " in line:
             assert "(" in line.split("| ? ")[1], f"bare unknown with no status: {line}"
+
+
+@pytest.mark.live
+def test_launcher_is_present_and_uses_no_uv():
+    """The launcher is the canonical entry point; uv must not be in it."""
+    launcher = Path(__file__).resolve().parent.parent / "Invoke-DependencyReport.ps1"
+    assert launcher.is_file()
+    text = launcher.read_text(encoding="utf-8")
+    body = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#") and "uv run" not in line
+    )
+    # `uv` appears in the prose explaining why it is absent; it must not appear
+    # as a command in anything the shell would execute.
+    assert "& uv" not in body
+    assert "uv.exe" not in body
+    assert ".venv\\Scripts\\python.exe" in text or "'Scripts\\python.exe'" in text

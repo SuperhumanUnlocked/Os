@@ -19,25 +19,35 @@
 # ---
 """Report orchestration and CLI.
 
-Canonical invocation, from the repository root::
+Canonical invocation, from anywhere::
 
-    uv run --frozen --no-sync -m Gepetto.Epoptis.dependency_reporting.report
-
-Manager-free alternative, equally supported::
-
-    .venv\\Scripts\\python.exe -m Gepetto.Epoptis.dependency_reporting.report
+    Gepetto\\Epoptis\\dependency_reporting\\Invoke-DependencyReport.ps1
 
 **Observation non-interference: running dependency reporting MUST NOT install,
 remove, upgrade, synchronize, rewrite locks, or otherwise reconcile the
 dependency state it observes.**
 
-Both flags on the canonical command exist to hold that line, and neither is
-decorative. A bare ``uv run`` auto-syncs the project environment before it
-executes anything — during the AP-4b build it did exactly that and partially
-deleted the canonical ``.venv`` while trying to reconcile a pin. ``--no-sync``
-withholds that reconciliation and ``--frozen`` withholds the lockfile rewrite,
-so the reporter can observe a drifting environment without becoming the thing
-that changed it.
+That line is held in two places, because there are two ways to break it.
+
+*The startup path.* uv reconciles the project environment **before** the
+interpreter exists. On 2026-08-16 a bare ``uv run`` did exactly that against a
+drifted pin and deleted roughly 34 of 113 packages from the canonical ``.venv``.
+No in-process guard could have stopped it, because no in-process code was
+running yet. The launcher therefore removes uv from startup altogether: it
+resolves ``<repo-root>\\.venv\\Scripts\\python.exe`` and runs it directly. The
+older ``uv run --frozen --no-sync`` form is not the canonical command any more —
+it merely made uv's reconciliation withhold itself, which is a weaker guarantee
+than not asking uv to start the process at all.
+
+*Every other uv call.* Observation itself shells out to uv to read a world's
+lock and its projection. Those argvs are built behind
+:func:`.worlds.assert_noninterfering`, which refuses any verb outside a
+read-only allowlist, any flag that could upgrade, refresh or write a file, and
+any call that does not carry ``--frozen`` or ``--locked``.
+
+Running the module directly with the canonical interpreter remains supported and
+is what the launcher does; the launcher exists so the resolution of "canonical
+interpreter" is not left to whoever is typing.
 
 The run succeeds when the manifest loads and every row is observed, whatever
 the network did. Offline is not an error condition for a dependency report; it
@@ -75,6 +85,7 @@ from .manifest import Manifest, ManifestError, load_manifest
 from .observe import observe_row
 from .probes import default_roots
 from .render import render_markdown
+from .worlds import UvWorldObserver
 
 MODULE_DIR = Path(__file__).resolve().parent
 
@@ -87,15 +98,20 @@ DEFERRED = (
     "External-client configuration under %USERPROFILE% and %APPDATA% (Claude Desktop, Codex): not readable from the "
     "engineering root; last captured by the BL-121 AP-1 operator checklist and NOT refreshed by this run — treat that "
     "data as of its own capture date, not this report's.",
-    "Package-level contents of both uv worlds: delegated to each world's uv.lock by design (no package rows).",
-    "F01 .python-version pin drift: the ROOT world was aligned to 3.14.7 by the operator (commit 2deaa83d). The "
-    "device-agent world still pins 3.14.6, which is why the python row reports a declared-constraint violation. "
-    "Observed and reported only — this reporter never touches a pin.",
+    "Upstream package versions for the contents of either uv world: this report compares each world's environment "
+    "against its own frozen lock and takes no position on what any index publishes. The manifest still carries no "
+    "package rows — the expected set is projected from uv.lock at report time, never restated in the manifest.",
+    "AP-4c is a local observation: no network call is made for world state, and the uv calls that read a world carry "
+    "--offline. Upstream comparison for the uv worlds belongs to a later AP.",
 )
 
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
-    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags, uv-native lock currency.",
+    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
+    "uv worlds, three independent local checks each: lock currency (uv export --locked), environment population "
+    "against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the "
+    "world's own interpreter and its active dependency groups), and interpreter conformity (.python-version against "
+    "the interpreter that actually runs the world's environment, with pyvenv.cfg as corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
     "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
 )
@@ -137,8 +153,15 @@ def generate_report(
     repo_root: Path | None = None,
     adapters: AdapterSet | None = None,
     cache_dir: Path | None = None,
+    world_observer: Any = None,
 ) -> dict[str, Any]:
-    """Build the report structure. Pure of I/O side effects except adapter reads."""
+    """Build the report structure. Pure of I/O side effects except adapter reads.
+
+    ``world_observer`` is injectable so the offline suite can run without
+    spawning uv at all; :class:`.worlds.NullWorldObserver` declines loudly rather
+    than quietly, so a test that forgets to install the real one cannot pass by
+    mistaking silence for conformance.
+    """
     root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
     mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
 
@@ -146,6 +169,7 @@ def generate_report(
     roots = default_roots(root)
     cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
     adapters = adapters or AdapterSet.build(cache)
+    observer = world_observer if world_observer is not None else UvWorldObserver()
 
     consumer_facts = scan_consumers(manifest.rows, root)
 
@@ -163,7 +187,7 @@ def generate_report(
             )
 
     observations = [
-        observe_row(row, manifest, adapters, roots, root, consumer_facts[row["id"]], cascaded).to_dict()
+        observe_row(row, manifest, adapters, roots, root, consumer_facts[row["id"]], cascaded, observer).to_dict()
         for row in manifest.rows
     ]
     _enforce_status_invariant(observations)
@@ -184,6 +208,25 @@ def generate_report(
         if o["observation_status"] != STATUS_OK and o["upstream_error"]:
             discovery_errors.append(f"{o['id']}: {o['observation_status']} — {o['upstream_error']}")
 
+    # A world check that could not be TAKEN is a discovery error, exactly like an
+    # upstream lookup that never landed. A world check that was taken and came
+    # out `violates` is not — that is the observation working, and it belongs in
+    # the world table where it can be read against the other two checks.
+    world_checks: dict[str, dict[str, str]] = {}
+    for o in observations:
+        state = o["world_state"]
+        if not state:
+            continue
+        world_checks[o["id"]] = {}
+        for key in ("lock_currency", "environment", "interpreter_conformity"):
+            check = state[key]
+            world_checks[o["id"]][check["check"]] = check["verdict"]
+            if check["observation_status"] != STATUS_OK:
+                discovery_errors.append(
+                    f"{o['id']}: world check '{check['check']}' could not be taken "
+                    f"({check['observation_status']}) — {check['detail']}"
+                )
+
     status_counts: dict[str, int] = {s: 0 for s in OBSERVATION_STATUSES}
     for o in observations:
         status_counts[o["observation_status"]] += 1
@@ -192,7 +235,7 @@ def generate_report(
     return {
         "run": {
             "bl": "BL-121",
-            "ap": "AP-4b",
+            "ap": "AP-4c",
             "generated_at": datetime.now(UTC).isoformat(),
             "manifest_path": mpath.relative_to(root).as_posix() if mpath.is_relative_to(root) else str(mpath),
             "repo_root_token": "%GEPETTO_OS_ROOT%",
@@ -202,6 +245,7 @@ def generate_report(
             "row_count": len(observations),
             "observation_status_counts": status_counts,
             "manager_failed_rows": manager_failed_ids,
+            "world_checks": world_checks,
         },
         "observations": observations,
         "coverage": {
@@ -232,7 +276,7 @@ def write_report(report: dict[str, Any], reports_dir: Path) -> dict[str, Path]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="uv run --frozen --no-sync -m Gepetto.Epoptis.dependency_reporting.report",
+        prog="Invoke-DependencyReport.ps1",
         description=(
             "Generate a BL-121 dependency observation report. Manual trigger only. "
             "Observation non-interference: this run must not install, remove, upgrade, "
@@ -240,7 +284,14 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--manifest", default=None, help="Manifest path (default: the module's own).")
-    parser.add_argument("--repo-root", default=None, help="Repository root (default: derived from this file).")
+    parser.add_argument(
+        "--repo-root",
+        default=None,
+        help=(
+            "Root to OBSERVE (default: derived from this file). It never changes which interpreter runs — "
+            "point it at a throwaway fixture to observe a drifting world without touching the canonical one."
+        ),
+    )
     parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
     args = parser.parse_args(argv)
@@ -269,6 +320,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"row statuses  : {counts}")
     if run["manager_failed_rows"]:
         print(f"manager-failed: {', '.join(run['manager_failed_rows'])}")
+    for world_id, checks in run["world_checks"].items():
+        summary = ", ".join(f"{name}={verdict}" for name, verdict in checks.items())
+        print(f"{world_id[:14]:14}: {summary}")
     cov = report["coverage"]
     print(f"discovery errs: {len(cov['discovery_errors'])}")
     print(f"conflicts     : {len(cov['conflicting_sources'])}")

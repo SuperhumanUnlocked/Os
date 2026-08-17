@@ -46,6 +46,11 @@
 #   2. The uv-world rows carry NO package rows. Package-level truth lives in
 #      each world's own uv.lock; restating any part of it here would create the
 #      exact second manifest BL-121 AP-2 deleted. Adding one is a defect.
+#      This rule survives AP-4c unchanged and is the reason that AP works the
+#      way it does: the reporter now DOES observe package-level state, and it
+#      obtains the expectation by asking uv to project the frozen lock at report
+#      time. Projected, never stored. A package list written into this file
+#      would be stale the moment the lock moved; a projection cannot be.
 #
 # MANAGER ROWS AND THE SHAPE OF THE GRAPH
 #   `manager_ref` is a graph edge: it names the `id` of the row that acquires
@@ -423,15 +428,25 @@ dependencies:
         field: "resolved requires-python"
       - source: ".python-version:1"
         field: "interpreter pin"
+    # AP-4c: this WAS a file_read of .python-version — the same file the row's
+    # own declared_constraints cite one block above. A reading taken from a
+    # declaration source and then compared against that declaration cannot
+    # disagree with itself, so the row reported `conforms` structurally, before
+    # anything about the world had been looked at. It now reads the interpreter
+    # that actually runs this world's environment, which is an observation the
+    # pin can genuinely contradict. Corroboration against .venv/pyvenv.cfg, and
+    # the two package-level checks, live in the report's world_state block.
     version_check:
-      strategy: file_read
-      path: "%GEPETTO_OS_ROOT%/.python-version"
-      regex: '^(\d+\.\d+\.\d+)\s*$'
+      strategy: cli_regex
+      bin: "%GEPETTO_OS_ROOT%/.venv/Scripts/python.exe"
+      args: ["--version"]
+      regex: '^Python (\d+\.\d+\.\d+)'
     latest_source: null
-    # "none", not a comparable scheme: the value the version_check reads is this
-    # world's interpreter pin, which is a fact about the world and not a version
-    # OF the world. There is no scalar to order, so the only verdict is
-    # manager-delegated and uv answers via the manager_ref edge above.
+    # "none" stays correct and the reason has not changed: the reading above is
+    # a fact about the world's environment, not a version OF the world. There is
+    # still no scalar to order against an upstream, so the only upstream verdict
+    # is manager-delegated and uv answers via the manager_ref edge. What changed
+    # is that the reading is now evidence rather than an echo.
     version_scheme: "none"
     prerequisite_notes:
       - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1:689). The lock is authoritative; this row deliberately carries no package inventory."
@@ -459,10 +474,12 @@ dependencies:
         field: "resolved requires-python"
       - source: "Gepetto/EC/device_agents/.python-version:1"
         field: "interpreter pin"
+    # See uv-world-root: same AP-4c change, same reason.
     version_check:
-      strategy: file_read
-      path: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/.python-version"
-      regex: '^(\d+\.\d+\.\d+)\s*$'
+      strategy: cli_regex
+      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents/.venv/Scripts/python.exe"
+      args: ["--version"]
+      regex: '^Python (\d+\.\d+\.\d+)'
     latest_source: null
     # See uv-world-root: same reasoning, same scheme.
     version_scheme: "none"

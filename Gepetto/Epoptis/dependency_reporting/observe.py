@@ -31,6 +31,13 @@ of two build identifiers is discarded rather than reported.
 release and record prereleases separately. A prerelease is visible in the report
 and inert in the verdict.
 
+*A world is not a scalar.* A ``uv-world`` row has no version of its own, so it
+carries a ``world_state`` block instead: lock currency, environment population
+and interpreter conformity, observed independently and reported independently.
+Nothing collapses those three into one verdict, because collapsing them is how
+the previous shape managed to report a conforming world while never looking at a
+single package.
+
 *An unknown always says why.* ``comparison_upstream`` may only be ``unknown``
 when ``observation_status`` is something other than ``ok``. Both sides feed it:
 a row whose own version probe failed is as incomplete as one whose upstream was
@@ -52,6 +59,7 @@ from .constraints import evaluate_declared, resolve_all
 from .consumers import ConsumerFacts
 from .manifest import Manifest
 from .probes import probe, resolve_tokens
+from .worlds import UV_WORLD_CLASS, WorldState
 
 EQUAL, BEHIND, AHEAD, INCOMPARABLE, UNKNOWN = "equal", "behind", "ahead", "incomparable", "unknown"
 
@@ -96,6 +104,10 @@ class Observation:
     upstream_error: str | None
     cache_age_seconds: float | None
     observed_at: str
+    # Present only on uv-world rows; None everywhere else. Three independent
+    # local observations — lock currency, environment population, interpreter
+    # conformity — each carrying its own verdict and its own status.
+    world_state: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -228,6 +240,7 @@ def observe_row(
     repo_root: Path,
     consumer_facts: ConsumerFacts,
     cascaded: set[str],
+    world_observer: Any = None,
 ) -> Observation:
     now = datetime.now(UTC).isoformat()
     caps = manifest.comparison_caps(row["version_scheme"])
@@ -269,6 +282,17 @@ def observe_row(
     if probe_result.error:
         conflicts.append(f"installed-version probe failed: {probe_result.error}")
 
+    # A uv world's real state is not a scalar, so it is not squeezed into one.
+    # The three checks hang off the row as their own block; the only thing that
+    # crosses back into the row is a contradiction between two witnesses, which
+    # belongs in conflicting_sources because that is exactly what that field is.
+    world_state: WorldState | None = None
+    if world_observer is not None and row["class"] == UV_WORLD_CLASS and resolved_location:
+        world_state = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
+        contradiction = world_state.interpreter_conformity.evidence.get("contradiction")
+        if contradiction:
+            conflicts.append(f"interpreter corroboration: {contradiction}")
+
     return Observation(
         id=row["id"],
         row_class=row["class"],
@@ -304,4 +328,5 @@ def observe_row(
         upstream_error=upstream.error,
         cache_age_seconds=upstream.cache_age_seconds,
         observed_at=now,
+        world_state=world_state.to_dict() if world_state else None,
     )

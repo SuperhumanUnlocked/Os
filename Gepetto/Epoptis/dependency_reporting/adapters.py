@@ -23,10 +23,10 @@ Two rules shape every adapter here.
 
 *Manager-native only.* Each ecosystem is asked in its own language — winget for
 winget rows, the GitHub Releases API for vendored binaries, ``npm view`` for the
-npm-global row, and uv for the uv worlds. Nothing in this module resolves a
-Python dependency itself; the uv adapter asks uv whether the lock is current and
-believes the answer, because a second resolver would be a second source of
-truth and the whole point of BL-121 is that there is one.
+npm-global row. Nothing in this module resolves a Python dependency itself,
+because a second resolver would be a second source of truth and the whole point
+of BL-121 is that there is one. A uv world has no upstream channel to ask at
+all; what can be observed about a world is local, and lives in :mod:`.worlds`.
 
 *Degrade, never fail.* Offline, rate-limited and unauthenticated are all normal
 conditions for a manually triggered report. They produce an ``unknown``
@@ -407,47 +407,46 @@ class NpmAdapter:
 
 
 class UvWorldAdapter:
-    """Asks uv whether a world's lock is still current.
+    """A uv world has no upstream channel, and this adapter says only that.
 
-    Command: ``uv lock --check`` run with the world root as cwd.
+    It used to run ``uv lock --check`` here and report lock currency as if it
+    were an upstream answer. Two things were wrong with that. ``uv lock`` is a
+    forbidden verb for AP-4c in every form, flags included — the ban has no
+    exception clause and does not need one. And lock currency is not an upstream
+    fact at all: it is one of three *local* observations about a world, and it
+    belongs beside the other two rather than smuggled into the field that
+    answers "what has upstream published".
 
-    Evidence for the choice (captured 2026-08-16 on this host): ``uv lock
-    --help`` documents ``--check`` as "Check if the lockfile is up-to-date", it
-    exits 0 for both worlds, and SHA-256 of ``uv.lock``, ``pyproject.toml`` and
-    ``.python-version`` in both worlds is byte-identical before and after the
-    call. It is the only uv verb that answers the question without resolving
-    anything itself, which is what "never a second resolver" requires.
+    Lock currency, environment population and interpreter conformity are now
+    observed by :mod:`.worlds` and reported in the row's ``world_state`` block,
+    each with its own verdict. What remains here is the honest upstream answer
+    for a world: there isn't one. The scheme is ``none``, the comparison is
+    ``manager-delegated`` via ``manager_ref``, and ``latest_version`` stays None
+    by design.
 
-    A world has no upstream *version*: its scheme is ``none`` and its single
-    verdict is ``manager-delegated``. So this adapter reports lock currency, not
-    a version, and leaves ``latest_version`` at None by design.
+    The status is ``ok``, not ``source-unavailable``: nothing was attempted and
+    nothing failed, and the comparison this feeds is ``manager-delegated``
+    rather than ``unknown``, so the unknown-needs-a-reason invariant is not in
+    play. ``error`` stays None so this cannot appear as a discovery error.
     """
 
-    COMMAND = ("uv", "lock", "--check")
-
     def __init__(self, cache: ResponseCache) -> None:
-        self.cache = cache  # kept for interface symmetry; uv is local, so no TTL
+        self.cache = cache  # kept for interface symmetry; nothing is fetched
 
     def lookup(self, world_root: Path) -> UpstreamResult:
         if not world_root.is_dir():
             return UpstreamResult(
                 status=STATUS_SOURCE_UNAVAILABLE, error=f"world root missing: {world_root}", source_note="uv"
             )
-        ran, text, rc = run_argv([*self.COMMAND, "--project", str(world_root)], timeout=180)
-        if not ran:
-            return UpstreamResult(status=STATUS_SOURCE_UNAVAILABLE, error=text, source_note="uv lock --check")
-        # uv signals staleness by exit code, not by prose — reading the exit
-        # code keeps this independent of uv's human-facing wording.
-        if rc == 0:
-            note = "uv lock --check exit 0: lock is current relative to pyproject"
-        else:
-            note = f"uv lock --check exit {rc}: lock is stale relative to pyproject"
         return UpstreamResult(
             latest_version=None,
             release_channel="n/a",
             status=STATUS_OK,
-            source_note=note,
-            error=None if rc == 0 else text.strip().splitlines()[-1] if text.strip() else None,
+            error=None,
+            source_note=(
+                "uv world: no upstream release channel exists for a dependency world (by design). "
+                "Local state is observed separately — see world_state."
+            ),
         )
 
 

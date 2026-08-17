@@ -19,9 +19,22 @@
 # ---
 """Markdown rendering of a report.
 
-Line 1 is always the report's own age. A dependency view that is quietly three
-weeks old is worse than no view at all, because it reads exactly like a fresh
-one; putting staleness in the first line makes that impossible to miss.
+Line 1 states when the report was generated, absolutely, and tells the reader to
+regenerate before acting on it.
+
+It used to print a computed age instead — "this view is N minutes old" — which
+was worse than useless. The age was computed at *render* time, and rendering
+happens during the run, so every report ever written said it was zero minutes
+old, including the one you opened three weeks later. A staleness claim that
+cannot be stale is not a warning; it is a reassurance the file has no right to
+give. An absolute timestamp cannot lie about its own age, because it does not
+make a claim about age at all — the reader's clock supplies that half.
+
+**The markdown is a lossy view and says so.** Each uv world renders as one line
+while it conforms, and expands to individual packages only where it diverges.
+That is a deliberate compression: a table of 110 conforming package names is a
+table nobody reads, and a report nobody reads reports nothing. ``latest.json``
+carries the complete set either way, and the markdown points at it.
 
 The unmanaged section is split by ``unmanaged_reason`` on purpose. Five of the
 six unmanaged rows are ordinary facts about how software arrives on a Windows
@@ -36,7 +49,6 @@ blank means "nobody asked", "the source was down" or "the answer was gibberish".
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Any
 
 _AXIS_MARK = {
@@ -79,20 +91,99 @@ _REASON_LABEL = {
 }
 
 
-def _age_line(generated_at: str) -> str:
-    try:
-        then = datetime.fromisoformat(generated_at)
-    except ValueError:
-        return f"**Report age:** unknown (unparseable timestamp `{generated_at}`)"
-    delta = datetime.now(UTC) - then
-    hours = delta.total_seconds() / 3600
-    if hours < 1:
-        age = f"{int(delta.total_seconds() // 60)} minutes old"
-    elif hours < 48:
-        age = f"{hours:.1f} hours old"
-    else:
-        age = f"{hours / 24:.1f} days old"
-    return f"**This view is {age}** — generated {generated_at}. Regenerate before acting on it."
+_WORLD_VERDICT_MARK = {
+    "conforms": "conforms",
+    "violates": "DIVERGES",
+    "unknown": "?",
+}
+
+_WORLD_CHECK_LABEL = {
+    "lock-currency": "lock currency",
+    "environment": "environment",
+    "interpreter-conformity": "interpreter",
+}
+
+
+def _generated_line(generated_at: str) -> str:
+    """Line 1: an absolute timestamp and an instruction. No computed age."""
+    return f"**Generated:** `{generated_at}` (UTC, absolute). Regenerate before acting on it."
+
+
+def _world_check_cell(check: dict[str, Any]) -> str:
+    mark = _WORLD_VERDICT_MARK.get(check["verdict"], check["verdict"])
+    reason = _STATUS_MARK.get(check["observation_status"], check["observation_status"])
+    return f"{mark} ({reason})" if reason else mark
+
+
+def _package_lines(check: dict[str, Any]) -> list[str]:
+    """The expansion. Only reached when a world's environment diverges."""
+    evidence = check.get("evidence") or {}
+    lines: list[str] = []
+    for label, key, fmt in (
+        ("Version mismatch", "mismatch", lambda p: f"`{p['name']}` — lock projects `{p['expected']}`, installed `{p['installed']}`"),
+        ("Missing", "missing", lambda p: f"`{p['name']}` — lock projects `{p['expected']}`, not installed"),
+        ("Extraneous", "extraneous", lambda p: f"`{p['name']}` `{p['installed']}` — installed, not in the projection"),
+    ):
+        entries = evidence.get(key) or []
+        if not entries:
+            continue
+        lines.append(f"*{label} ({len(entries)}):*")
+        lines.append("")
+        lines.extend(f"- {fmt(entry)}" for entry in entries)
+        lines.append("")
+    return lines
+
+
+def _world_section(observations: list[dict[str, Any]]) -> list[str]:
+    """One line per world; individual packages only where the world diverges."""
+    worlds = [o for o in observations if o.get("world_state")]
+    if not worlds:
+        return []
+
+    out = ["## uv world state — three independent checks per world", ""]
+    out.append(
+        "Lock currency, environment population and interpreter conformity are observed separately and reported "
+        "separately: a world can hold two of them and break the third, and collapsing them into one verdict is how "
+        "a world gets reported as healthy without a single package being looked at."
+    )
+    out.append("")
+    out.append(
+        "**This table is a lossy view.** A conforming world renders as one line — the package names are in "
+        "`latest.json`, which is complete. A world only expands to individual packages below where it diverges."
+    )
+    out.append("")
+    out.append("| world | groups projected | lock currency | environment | interpreter | corroboration |")
+    out.append("|---|---|---|---|---|---|")
+    for o in sorted(worlds, key=lambda x: x["id"]):
+        state = o["world_state"]
+        groups = ", ".join(state["projection_groups"]) or "—"
+        corroboration = (state["interpreter_conformity"].get("evidence") or {}).get("corroboration", "unavailable")
+        out.append(
+            f"| `{o['id']}` | {groups} | {_world_check_cell(state['lock_currency'])} | "
+            f"{_world_check_cell(state['environment'])} | {_world_check_cell(state['interpreter_conformity'])} | "
+            f"{corroboration} |"
+        )
+    out.append("")
+
+    for o in sorted(worlds, key=lambda x: x["id"]):
+        state = o["world_state"]
+        detail_lines: list[str] = []
+        for key in ("lock_currency", "environment", "interpreter_conformity"):
+            check = state[key]
+            if check["verdict"] == "conforms":
+                continue
+            label = _WORLD_CHECK_LABEL.get(check["check"], check["check"])
+            detail_lines.append(f"**{label}** — {check['detail']}")
+            detail_lines.append("")
+            if check["check"] == "environment":
+                detail_lines.extend(_package_lines(check))
+        if not detail_lines:
+            continue
+        out.append(f"### `{o['id']}` — what diverges")
+        out.append("")
+        out.extend(detail_lines)
+
+    return out
 
 
 def _tree(observations: list[dict[str, Any]]) -> list[str]:
@@ -122,7 +213,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     meta = report["run"]
 
     out: list[str] = []
-    out.append(_age_line(meta["generated_at"]))
+    out.append(_generated_line(meta["generated_at"]))
     out.append("")
     out.append("# Dependency Observation Report")
     out.append("")
@@ -174,6 +265,9 @@ def render_markdown(report: dict[str, Any]) -> str:
             detail = o["upstream_error"] or o["installed_probe_error"] or o["upstream_note"] or "—"
             out.append(f"| `{o['id']}` | `{o['observation_status']}` | {detail} |")
         out.append("")
+
+    # --- uv world state ---------------------------------------------------
+    out.extend(_world_section(obs))
 
     # --- dependency tree --------------------------------------------------
     out.append("## Dependency tree (manager_ref edges)")

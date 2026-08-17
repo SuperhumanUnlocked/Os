@@ -33,6 +33,13 @@ from Gepetto.Epoptis.dependency_reporting.report import (
     _enforce_status_invariant,
     generate_report,
 )
+from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
+
+# Every generate_report call in this module installs NullWorldObserver. World
+# observation shells out to uv, and this is the offline suite — it must not
+# spawn a package manager to prove something about a cache or a regex. The null
+# observer returns three explicit unknowns rather than three silent conformances,
+# so forgetting the real one in a test that needs it fails instead of passing.
 
 
 # --------------------------------------------------------------------------
@@ -220,6 +227,7 @@ def test_offline_run_succeeds_with_unknown_upstream(tmp_path):
         repo_root=REPO_ROOT,
         adapters=_offline_set(tmp_path),
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     assert report["run"]["status"] == "SUCCESS"
     assert report["run"]["row_count"] >= 12
@@ -238,6 +246,7 @@ def test_offline_never_produces_a_false_behind(tmp_path):
         repo_root=REPO_ROOT,
         adapters=_offline_set(tmp_path),
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     assert not [o for o in report["observations"] if o["comparison_upstream"] == "behind"]
 
@@ -253,7 +262,11 @@ def _broken_manager_report(tmp_path) -> dict:
         os_layer=base.os_layer,
     )
     return generate_report(
-        manifest_path=REAL_MANIFEST, repo_root=REPO_ROOT, adapters=broken, cache_dir=tmp_path / "cache"
+        manifest_path=REAL_MANIFEST,
+        repo_root=REPO_ROOT,
+        adapters=broken,
+        cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
 
 
@@ -302,6 +315,7 @@ def test_report_contains_no_forbidden_terms(tmp_path):
         repo_root=REPO_ROOT,
         adapters=_offline_set(tmp_path),
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     blob = json.dumps(report)
     for term in ("update_required", "recommended_version", "should_upgrade"):
@@ -346,6 +360,7 @@ def _observe_one(doc, manifest_factory, tmp_path, adapter_cls) -> dict:
         repo_root=tmp_path,
         adapters=adapters,
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     return report["observations"][0]
 
@@ -410,6 +425,7 @@ def test_real_run_upholds_the_invariant_offline(tmp_path):
         repo_root=REPO_ROOT,
         adapters=_offline_set(tmp_path),
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     _enforce_status_invariant(report["observations"])
 
@@ -431,6 +447,7 @@ def test_conflicting_sources_surface_from_a_sha_mismatch(tmp_path, monkeypatch):
         repo_root=REPO_ROOT,
         adapters=_offline_set(tmp_path),
         cache_dir=tmp_path / "cache",
+        world_observer=NullWorldObserver(),
     )
     conflicts = report["coverage"]["conflicting_sources"]
     assert any(c.startswith("caddy:") for c in conflicts)

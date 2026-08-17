@@ -86,8 +86,13 @@ def run_argv(argv: list[str], timeout: int = PROBE_TIMEOUT_SEC) -> tuple[bool, s
 
     Returns ``(spawned, text, returncode)``. ``spawned`` is False only when the
     process could not be started at all; a non-zero exit is a *result*, not a
-    failure, because several adapters read meaning from it (``uv lock --check``
-    exits non-zero precisely to say "the lock is stale").
+    failure, because several callers read meaning from it — ``uv export
+    --locked`` exits non-zero precisely to say "this lock is not current".
+
+    stdout and stderr are merged. That is deliberate for the probes, whose
+    subjects write their version to either stream, and it is why
+    :func:`.worlds.extract_tree_json` has to find a JSON document inside prose
+    rather than assume it owns the whole buffer.
     """
     # Resolve argv[0] through PATH/PATHEXT before spawning. On Windows a
     # manager frequently ships as a .cmd shim — npm is the case that caught
