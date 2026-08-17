@@ -60,6 +60,10 @@ GOOD_META: dict[str, Any] = {
     "version_check_strategies": ["cli_regex", "file_read", "manager_query"],
     "version_schemes": [
         {"value": "semver", "comparison": ["equal", "behind", "ahead", "incomparable"]},
+        # Required of every manifest this reporter loads, not only of the shipped
+        # one: package observations compare under it, and generate_report
+        # resolves its caps before the first row is observed.
+        {"value": "pep440", "comparison": ["equal", "behind", "ahead", "incomparable"]},
         {"value": "os-build", "comparison": ["equal", "incomparable"]},
         {"value": "none", "comparison": ["manager-delegated"]},
         {"value": "opaque", "comparison": ["equal", "incomparable"]},

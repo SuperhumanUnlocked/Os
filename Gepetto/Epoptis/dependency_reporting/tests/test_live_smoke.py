@@ -93,12 +93,63 @@ def test_live_run_observes_both_worlds_with_three_checks_each(tmp_path):
 
 
 @pytest.mark.live
+def test_live_run_observes_the_declared_packages_upstream(tmp_path):
+    """The AP-4d axis against the real index, with the boundary held.
+
+    Uses the shared cache directory rather than a per-test one: the point of the
+    24-hour floor is that a manually triggered reporter does not become a polling
+    client, and a test that bypassed it would be the first thing to break that.
+    """
+    report = generate_report(repo_root=REPO_ROOT)
+    worlds = {o["id"]: o for o in report["observations"] if o["direct_declarations"] is not None}
+    assert set(worlds) == {"uv-world-root", "uv-world-device-agents"}
+    assert len(worlds["uv-world-root"]["direct_declarations"]) == 16
+    assert len(worlds["uv-world-device-agents"]["direct_declarations"]) == 7
+
+    for observation in worlds.values():
+        for declaration in observation["direct_declarations"]:
+            assert declaration["version_scheme"] == "pep440"
+            # An unknown must always name its reason; anything else must have
+            # actually been answered by the index.
+            if declaration["comparison_upstream"] == "unknown":
+                assert declaration["observation_status"] != "ok", declaration["name"]
+                assert declaration["upstream_error"], declaration["name"]
+            else:
+                assert declaration["observation_status"] == "ok", declaration["name"]
+                assert declaration["latest_observed_version"], declaration["name"]
+            # A prerelease must never become the answer.
+            assert declaration["latest_observed_version"] not in declaration["prereleases_seen"]
+
+            # AP-4d-ADD: liveness facts, and only facts.
+            liveness = declaration["upstream_liveness"]
+            if declaration["observation_status"] == "ok":
+                assert liveness is not None, declaration["name"]
+                assert set(liveness) == {
+                    "latest_release_date",
+                    "recent_release_dates",
+                    "deprecation_signals",
+                }
+                # Never an empty list presented as "no releases".
+                assert liveness["recent_release_dates"] != []
+                for signal in liveness["deprecation_signals"]:
+                    assert signal["kind"] in ("project-status", "yanked-release")
+
+    # The worlds themselves are still delegated: pep440 is for packages only.
+    for observation in worlds.values():
+        assert observation["version_scheme"] == "none"
+        assert observation["comparison_upstream"] == "manager-delegated"
+
+
+@pytest.mark.live
 def test_live_run_writes_both_views(tmp_path):
     report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
-    written = write_report(report, tmp_path / "reports")
-    assert written["primary"].is_file()
+    reports_dir = tmp_path / "reports"
+    written = write_report(report, reports_dir)
+    assert set(written) == {"latest_json", "latest_md"}
     assert written["latest_json"].is_file()
     assert written["latest_md"].is_file()
+    # Exactly two artifacts. The timestamped series was removed in AP-4d-ADD.
+    assert sorted(p.name for p in reports_dir.iterdir()) == ["latest.json", "latest.md"]
 
     md = written["latest_md"].read_text(encoding="utf-8")
     first = md.splitlines()[0]
@@ -112,6 +163,7 @@ def test_live_run_writes_both_views(tmp_path):
     assert "Dependency tree" in md
     assert "uv world state" in md
     assert "lossy view" in md
+    assert "Direct declarations — upstream axis" in md
 
     # Every unknown in the rendered view carries its reason inline.
     for line in md.splitlines():

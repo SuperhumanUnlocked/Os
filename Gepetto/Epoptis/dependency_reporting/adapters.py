@@ -23,9 +23,11 @@ Two rules shape every adapter here.
 
 *Manager-native only.* Each ecosystem is asked in its own language — winget for
 winget rows, the GitHub Releases API for vendored binaries, ``npm view`` for the
-npm-global row. Nothing in this module resolves a Python dependency itself,
-because a second resolver would be a second source of truth and the whole point
-of BL-121 is that there is one. A uv world has no upstream channel to ask at
+npm-global row, the PEP 691 simple API for Python distributions. Nothing in this
+module resolves a Python dependency itself, because a second resolver would be a
+second source of truth and the whole point of BL-121 is that there is one:
+:class:`PyPIAdapter` reads a published version list and never decides which
+version a constraint would select. A uv world has no upstream channel to ask at
 all; what can be observed about a world is local, and lives in :mod:`.worlds`.
 
 *Degrade, never fail.* Offline, rate-limited and unauthenticated are all normal
@@ -50,6 +52,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from packaging.utils import canonicalize_name
+from packaging.version import InvalidVersion, Version
 
 from .cache import ResponseCache
 from .probes import resolve_tokens, run_argv
@@ -95,6 +100,9 @@ class UpstreamResult:
     prereleases_seen: list[str] = field(default_factory=list)
     source_note: str | None = None
     cache_age_seconds: float | None = None
+    # Only a package channel can answer these. None everywhere else, which is
+    # exactly what the report should show for a row that has no such channel.
+    liveness: dict[str, Any] | None = None
 
 
 def github_token() -> str | None:
@@ -402,6 +410,344 @@ class NpmAdapter:
 
 
 # --------------------------------------------------------------------------
+# PyPI — direct declarations only
+# --------------------------------------------------------------------------
+
+PYPI_SIMPLE_URL = "https://pypi.org/simple"
+PYPI_SIMPLE_ACCEPT = "application/vnd.pypi.simple.v1+json"
+
+
+class PyPIAdapter:
+    """The published version history of one project on the default index.
+
+    **Reached over HTTP, never through uv.** AP-4c put a non-interference guard
+    on every uv argv — a two-verb allowlist with a mandatory ``--offline`` — and
+    that guard stays exactly as shipped. Asking uv to fetch from an index would
+    mean widening the allowlist and relaxing ``--offline``, which would put the
+    thing that once deleted a third of the canonical ``.venv`` back on the
+    network path for the sake of a version string. This adapter is an ordinary
+    member of the adapter layer, alongside GitHub and npm, and it inherits that
+    layer's cache and its degradation contract.
+
+    **Endpoint: the PEP 691 JSON Simple API**, ``/simple/<name>/`` under
+    ``Accept: application/vnd.pypi.simple.v1+json``, whose PEP 700 ``versions``
+    key is the published version list. The older ``/pypi/<name>/json`` endpoint
+    answers the same question and was measured at roughly 1.5x the bytes for
+    every package tried. The deciding reason is not size, though: the simple API
+    is the *standard index interface*, so "the default index" in this reporter
+    means an interface any index implements rather than one vendor's private
+    JSON shape.
+
+    Two classes of version are excluded from the answer and recorded rather than
+    dropped:
+
+    *Prereleases.* ``26.0rc3`` is not what ``packaging>=24,<27`` resolves to, and
+    reporting it as "latest" would manufacture a ``behind`` verdict against a
+    release nobody is expected to be on. Prereleases newer than the chosen answer
+    are listed in ``prereleases_seen`` — visible, and inert in the verdict. This
+    matches what the GitHub adapter already does with prerelease tags.
+
+    *Fully yanked releases.* A release whose every file is yanked has been
+    withdrawn by its publisher (PEP 592). Naming it as the latest version would
+    point an operator at something the publisher has explicitly retracted.
+
+    Files are attributed to versions by parsing their filenames with
+    ``packaging.utils``. Legacy artefacts that no longer parse — ``.egg``,
+    bdist_wininst ``.exe``, 450 of them under ``psutil`` alone — are simply not
+    attributed, so an unparseable filename can never contribute a yank. The
+    failure direction is deliberate: not knowing must not become "withdrawn".
+    """
+
+    def __init__(self, cache: ResponseCache, base_url: str = PYPI_SIMPLE_URL) -> None:
+        self.cache = cache
+        self.base_url = base_url.rstrip("/")
+
+    def lookup(self, package: str, installed: str | None = None) -> UpstreamResult:
+        name = canonicalize_name(package)
+        # v2: the slim payload gained per-version yank REASONS, which a v1 entry
+        # does not carry. Bumping the key retires the old entries by not reading
+        # them rather than by deleting them — this package never deletes.
+        key = f"pypi:simple:{name}:v2"
+        cached = self.cache.get(key)
+        if cached is not None:
+            return self._from_payload(cached.payload, cache_age=cached.age_seconds, installed=installed)
+
+        request = urllib.request.Request(  # noqa: S310 - fixed https host, canonicalised name only
+            f"{self.base_url}/{name}/",
+            headers={"Accept": PYPI_SIMPLE_ACCEPT, "User-Agent": "gepetto-bl121-dependency-reporter"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SEC) as resp:  # noqa: S310
+                body = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                # The index answered and does not carry this project. That is a
+                # complete answer to a different question than "we could not
+                # reach the index", and the note says which.
+                return UpstreamResult(
+                    status=STATUS_SOURCE_UNAVAILABLE,
+                    error=f"the default index has no project named {name!r} (HTTP 404)",
+                    source_note="pypi simple api",
+                )
+            if exc.code in (403, 429):
+                return UpstreamResult(
+                    status=STATUS_SOURCE_UNAVAILABLE,
+                    error=f"pypi rate limited or forbidden (HTTP {exc.code})",
+                    source_note="pypi simple api",
+                )
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE, error=f"pypi HTTP {exc.code}", source_note="pypi simple api"
+            )
+        except (urllib.error.URLError, OSError, ValueError) as exc:
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE, error=f"{type(exc).__name__}: {exc}", source_note="pypi simple api"
+            )
+
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError as exc:
+            return UpstreamResult(
+                status=STATUS_PARSE_FAILED, error=f"pypi body not JSON: {exc}", source_note="pypi simple api"
+            )
+        if not isinstance(payload, dict) or "versions" not in payload:
+            # PEP 700 added `versions`. An index that answers the negotiated
+            # content type without it is not one this adapter can read, and
+            # guessing from filenames would be inventing an answer.
+            return UpstreamResult(
+                status=STATUS_PARSE_FAILED,
+                error="pypi simple response carries no 'versions' key (PEP 700)",
+                source_note="pypi simple api",
+            )
+
+        slim = slim_simple_payload(payload)
+        self.cache.put(key, slim)
+        return self._from_payload(slim, cache_age=None, installed=installed)
+
+    @staticmethod
+    def _from_payload(
+        slim: dict[str, Any], cache_age: float | None, installed: str | None = None
+    ) -> UpstreamResult:
+        latest, upload, ahead_prereleases, considered = choose_latest(slim)
+        status_note = slim.get("project_status")
+        suffix = "" if status_note in (None, "active") else f"; index reports project status {status_note!r}"
+        liveness = liveness_facts(slim, installed)
+        if latest is None:
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error=(
+                    f"the index lists {considered} version(s) but none is a usable stable release "
+                    f"(all are prereleases or fully yanked)"
+                ),
+                prereleases_seen=ahead_prereleases,
+                source_note=f"pypi simple api{suffix}",
+                cache_age_seconds=cache_age,
+                liveness=liveness,
+            )
+        return UpstreamResult(
+            latest_version=latest,
+            latest_release_date=upload,
+            release_channel="stable",
+            status=STATUS_OK,
+            prereleases_seen=ahead_prereleases,
+            source_note=(
+                "pypi simple api (PEP 691 JSON; stable only — prereleases and fully yanked "
+                f"releases recorded, never compared){suffix}"
+            ),
+            cache_age_seconds=cache_age,
+            liveness=liveness,
+        )
+
+
+def slim_simple_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Reduce a simple-API response to the few facts a verdict needs.
+
+    The response is mostly a file index — 4.3 MB for ``ruff`` — and almost none
+    of it answers "what is the newest usable release". What is kept is the
+    version list, the versions whose every file is yanked, and an upload time per
+    version. The *inputs* are cached rather than a computed answer, so changing
+    how the answer is chosen does not require every cache entry to expire first.
+    """
+    from packaging.utils import (
+        InvalidSdistFilename,
+        InvalidWheelFilename,
+        parse_sdist_filename,
+        parse_wheel_filename,
+    )
+
+    yanked_flags: dict[str, list[bool]] = {}
+    yank_reasons: dict[str, str] = {}
+    upload_times: dict[str, str] = {}
+    for entry in payload.get("files") or []:
+        if not isinstance(entry, dict):
+            continue
+        filename = str(entry.get("filename") or "")
+        try:
+            if filename.endswith(".whl"):
+                version = str(parse_wheel_filename(filename)[1])
+            else:
+                version = str(parse_sdist_filename(filename)[1])
+        except (InvalidWheelFilename, InvalidSdistFilename, InvalidVersion, ValueError):
+            # Unattributable legacy artefact. It contributes nothing — in
+            # particular it never contributes a yank.
+            continue
+        yanked = entry.get("yanked")
+        yanked_flags.setdefault(version, []).append(bool(yanked))
+        # PEP 592 allows the yank flag to be `true` or a reason string. The
+        # reason is the whole value of a withdrawal signal — "1.4.0 was yanked"
+        # says far less than "yanked: fatal regression when combined with
+        # pytest-cov" — so it is kept verbatim and never summarised.
+        if isinstance(yanked, str) and yanked.strip() and version not in yank_reasons:
+            yank_reasons[version] = yanked.strip()
+        uploaded = entry.get("upload-time")
+        if uploaded and (version not in upload_times or str(uploaded) > upload_times[version]):
+            upload_times[version] = str(uploaded)
+
+    return {
+        "versions": [str(v) for v in payload.get("versions") or []],
+        "yanked": sorted(v for v, flags in yanked_flags.items() if flags and all(flags)),
+        "yank_reasons": yank_reasons,
+        "upload_times": upload_times,
+        "project_status": ((payload.get("project-status") or {}).get("status")),
+        "api_version": ((payload.get("meta") or {}).get("api-version")),
+    }
+
+
+# How many recent stable releases `recent_release_dates` carries. Five is enough
+# to read a cadence — four releases in a month reads differently from four in
+# four years — and few enough that the list stays a fact rather than a changelog.
+RECENT_RELEASE_COUNT = 5
+
+
+def liveness_facts(slim: dict[str, Any], installed: str | None) -> dict[str, Any]:
+    """Facts about whether a project is still being published to. No verdict.
+
+    Three facts, and deliberately nothing derived from them: when the newest
+    stable release was uploaded, when the last few before it were, and what
+    withdrawal markers the index itself states. There is no "stale", no
+    "abandoned", no age in days and no score, because every one of those would be
+    this reporter deciding something it was built not to decide. A reader who
+    sees four releases in the last month and a reader who sees four in the last
+    four years are both looking at the same three fields; the conclusion is
+    theirs.
+
+    ``deprecation_signals`` carries only what the index states, never an
+    inference from silence:
+
+    * the PEP 792 project status, when the index reports anything but ``active``;
+    * yanked releases (PEP 592) **at or above the installed version**, with the
+      publisher's own reason verbatim.
+
+    The yank scope is stated rather than unlimited on purpose. Every mature
+    project has old withdrawals — ``inspect-ai`` yanked 0.0.1 for not being a
+    valid version of ``inspect`` — and archaeology from before the installed
+    version says nothing about whether the project is maintained now or about any
+    move the operator could make. A yank at or above what is installed is the one
+    that can still reach them.
+    """
+    upload_times = slim.get("upload_times") or {}
+    yanked = {str(v) for v in slim.get("yanked") or []}
+    reasons = slim.get("yank_reasons") or {}
+
+    stable: list[tuple[Version, str]] = []
+    for raw in slim.get("versions") or []:
+        try:
+            version = Version(raw)
+        except InvalidVersion:
+            continue
+        if version.is_prerelease or raw in yanked:
+            continue
+        stable.append((version, raw))
+    stable.sort(reverse=True)
+
+    recent = [
+        {"version": raw, "released": upload_times[raw]}
+        for _version, raw in stable[:RECENT_RELEASE_COUNT]
+        if raw in upload_times
+    ]
+
+    signals: list[dict[str, Any]] = []
+    status = slim.get("project_status")
+    if status and status != "active":
+        signals.append(
+            {
+                "kind": "project-status",
+                "detail": f"the index reports this project's status as {status!r} (PEP 792)",
+            }
+        )
+
+    floor = None
+    if installed:
+        try:
+            floor = Version(installed)
+        except InvalidVersion:
+            floor = None
+    for raw in sorted(yanked, key=_sort_key):
+        if floor is not None:
+            try:
+                if Version(raw) < floor:
+                    continue
+            except InvalidVersion:
+                continue
+        signals.append(
+            {
+                "kind": "yanked-release",
+                "version": raw,
+                "detail": reasons.get(raw) or "withdrawn by the publisher; the index states no reason",
+            }
+        )
+
+    return {
+        # Null rather than an empty string when the index carried no upload time
+        # for the newest release: an absent date must never read as a date.
+        "latest_release_date": upload_times.get(stable[0][1]) if stable else None,
+        # Null rather than [] when nothing could be dated. An empty list would
+        # read as "this project has published no releases", which is a claim, and
+        # a false one.
+        "recent_release_dates": recent or None,
+        "deprecation_signals": signals,
+    }
+
+
+def _sort_key(raw: str) -> tuple[int, Version | str]:
+    try:
+        return (0, Version(raw))
+    except InvalidVersion:
+        return (1, raw)
+
+
+def choose_latest(slim: dict[str, Any]) -> tuple[str | None, str | None, list[str], int]:
+    """Newest stable, unyanked release. Returns (version, uploaded, prereleases_ahead, considered)."""
+    yanked = {str(v) for v in slim.get("yanked") or []}
+    parsed: list[tuple[Version, str]] = []
+    prereleases: list[tuple[Version, str]] = []
+    considered = 0
+    for raw in slim.get("versions") or []:
+        considered += 1
+        try:
+            version = Version(raw)
+        except InvalidVersion:
+            continue
+        if version.is_prerelease:
+            prereleases.append((version, raw))
+            continue
+        if raw in yanked or str(version) in yanked:
+            continue
+        parsed.append((version, raw))
+
+    if not parsed:
+        return None, None, [raw for _, raw in sorted(prereleases)], considered
+
+    best_version, best_raw = max(parsed, key=lambda item: item[0])
+    # Only prereleases NEWER than the answer are worth surfacing: they are the
+    # ones a reader might otherwise think were being ignored. Older ones are
+    # simply history.
+    ahead = [raw for version, raw in sorted(prereleases) if version > best_version]
+    uploaded = (slim.get("upload_times") or {}).get(best_raw)
+    return best_raw, uploaded, ahead, considered
+
+
+# --------------------------------------------------------------------------
 # uv worlds — uv-native, never a second resolver
 # --------------------------------------------------------------------------
 
@@ -493,6 +839,7 @@ class AdapterSet:
     npm: NpmAdapter
     uv_world: UvWorldAdapter
     os_layer: OsAdapter
+    pypi: PyPIAdapter | None = None
 
     @classmethod
     def build(cls, cache: ResponseCache) -> AdapterSet:
@@ -502,7 +849,37 @@ class AdapterSet:
             npm=NpmAdapter(cache),
             uv_world=UvWorldAdapter(cache),
             os_layer=OsAdapter(),
+            pypi=PyPIAdapter(cache),
         )
+
+    def lookup_package(self, package: str, installed: str | None = None) -> UpstreamResult:
+        """Upstream for one Python distribution, on the same terms as a row.
+
+        A separate entry point from :meth:`lookup` because a package is not a
+        manifest row and must never become one — the manifest carries no package
+        rows by construction (AP-2), and the expected set is projected from
+        ``uv.lock`` at report time rather than stored. This is the upstream half
+        of that same arrangement: asked per package, answered per package,
+        recorded nowhere but the report.
+
+        The blanket except mirrors :meth:`lookup` and is load-bearing for the
+        same reason: degradation has to be structural, so that a future adapter
+        cannot reintroduce a hard failure by forgetting a clause.
+        """
+        if self.pypi is None:
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error="no PyPI adapter is installed in this adapter set",
+                source_note="pypi",
+            )
+        try:
+            return self.pypi.lookup(package, installed)
+        except Exception as exc:  # noqa: BLE001 - degradation is the contract
+            return UpstreamResult(
+                status=STATUS_SOURCE_UNAVAILABLE,
+                error=f"adapter raised {type(exc).__name__}: {exc}",
+                source_note="adapter failure, degraded rather than propagated",
+            )
 
     def lookup(self, row: dict[str, Any], installed: str | None, roots: dict[str, str]) -> UpstreamResult:
         """Dispatch by ``latest_source`` scheme, degrading on anything at all.

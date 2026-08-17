@@ -30,11 +30,18 @@ cannot be stale is not a warning; it is a reassurance the file has no right to
 give. An absolute timestamp cannot lie about its own age, because it does not
 make a claim about age at all — the reader's clock supplies that half.
 
-**The markdown is a lossy view and says so.** Each uv world renders as one line
-while it conforms, and expands to individual packages only where it diverges.
-That is a deliberate compression: a table of 110 conforming package names is a
-table nobody reads, and a report nobody reads reports nothing. ``latest.json``
-carries the complete set either way, and the markdown points at it.
+**The world table is a lossy view and says so.** Each uv world renders as one
+line while it conforms, and expands to individual packages only where it
+diverges. That is a deliberate compression: a table of 110 conforming package
+names is a table nobody reads, and a report nobody reads reports nothing.
+``latest.json`` carries the complete set either way, and the markdown points at
+it.
+
+**The direct-declaration table is not lossy, and the contrast is the design.**
+Sixteen declarations in the root world, seven in the device-agent world — every
+one a line somebody wrote and can change. Those are the only rows on the page
+anyone can act on, so all of them are printed, and the ones that could not be
+observed get a second list saying why rather than an unexplained dash.
 
 The unmanaged section is split by ``unmanaged_reason`` on purpose. Five of the
 six unmanaged rows are ordinary facts about how software arrives on a Windows
@@ -50,6 +57,13 @@ blank means "nobody asked", "the source was down" or "the answer was gibberish".
 from __future__ import annotations
 
 from typing import Any
+
+from .declarations import (
+    capped_declarations,
+    declaration_is_ceiling,
+    liveness_is_undated,
+    oldest_release,
+)
 
 _AXIS_MARK = {
     "equal": "=",
@@ -186,6 +200,135 @@ def _world_section(observations: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+def _last_published(declaration: dict[str, Any]) -> str:
+    """The upload date of the newest published release. A date, never an age.
+
+    No "3 days ago", no "18 months old". An elapsed figure is a claim about now
+    that the file cannot keep true — the same defect the computed report age had
+    before AP-4c deleted it — and turning a date into a duration is the first
+    step towards turning it into a verdict.
+    """
+    liveness = declaration.get("upstream_liveness")
+    if liveness is None:
+        return "—"
+    released = liveness.get("latest_release_date")
+    if not released:
+        return "?"
+    return f"`{released[:10]}`"
+
+
+def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
+    """Every direct declaration, with its upstream column. Nothing elided.
+
+    This table is NOT lossy, and the contrast with the world table above it is
+    the design. A world holds 110 packages and one line is the honest summary of
+    them; a world declares 16, every one of them is a line somebody wrote and can
+    change, and all 16 fit. Compressing this table would be hiding the only rows
+    on the page anyone can act on.
+    """
+    worlds = [o for o in observations if o.get("direct_declarations") is not None]
+    if not worlds:
+        return []
+
+    out = ["## Direct declarations — upstream axis", ""]
+    out.append(
+        "Only direct declarations are observed upstream: the lines written in each world's `pyproject.toml`. "
+        "Transitive packages carry no upstream verdict at all — they are resolved to satisfy these declarations "
+        "and pinned by `uv.lock`, so nothing about them is independently upgradable. Their installed state is "
+        "observed above, under world state."
+    )
+    out.append("")
+    out.append(
+        "`latest observed` is what the default index publishes as its newest stable release. It is not a target, "
+        "and nothing here says a dependency ought to change."
+    )
+    out.append("")
+    out.append(
+        "`last published` is the upload date of that release, as a date and never as an age. There is no "
+        "\"stale\", no \"abandoned\", no score and no elapsed figure anywhere in this section: how long is long "
+        "enough is a judgement, and it is the reader's, not this report's."
+    )
+    out.append("")
+
+    every = [d for o in worlds for d in (o["direct_declarations"] or [])]
+    oldest = oldest_release(every)
+    if oldest:
+        out.append(f"Oldest newest-release across all declarations: `{oldest[0]}`, last published `{oldest[1]}`.")
+        out.append("")
+
+    for observation in sorted(worlds, key=lambda x: x["id"]):
+        declarations = observation["direct_declarations"]
+        if not declarations:
+            continue
+        behind = [d for d in declarations if d["comparison_upstream"] == "behind"]
+        unknown = [d for d in declarations if d["comparison_upstream"] == "unknown"]
+        out.append(
+            f"### `{observation['id']}` — {len(declarations)} direct declarations "
+            f"({len(behind)} behind, {len(unknown)} unknown)"
+        )
+        out.append("")
+        out.append(
+            "| package | declared in | declared | installed | latest observed | vs upstream | last published |"
+        )
+        out.append("|---|---|---|---|---|---|---|")
+        for d in sorted(declarations, key=lambda x: (x["section"], x["name"])):
+            extras = f"[{','.join(d['extras'])}]" if d["extras"] else ""
+            name = f"`{d['name']}{extras}`"
+            mark = _AXIS_MARK.get(d["comparison_upstream"], d["comparison_upstream"])
+            reason = _STATUS_MARK.get(d["observation_status"], d["observation_status"])
+            cell = f"{mark} ({reason})" if reason else mark
+            if declaration_is_ceiling(d) is True:
+                cell += " · **CEILING: own declaration**"
+            out.append(
+                f"| {name} | {d['section']} | `{d['declared_specifier']}` | "
+                f"`{d['installed_version'] or '—'}` | `{d['latest_observed_version'] or '—'}` | {cell} | "
+                f"{_last_published(d)} |"
+            )
+        out.append("")
+
+        capped = capped_declarations(declarations)
+        if capped:
+            out.append("*Capped by their own declaration — the index is not what stops these moving:*")
+            out.append("")
+            for d in capped:
+                out.append(
+                    f"- **`{d['name']}`** — installed `{d['installed_version']}`, latest observed "
+                    f"`{d['latest_observed_version']}`, declared `{d['declared_specifier']}`. "
+                    "The declared specifier excludes the latest published version, so this row's "
+                    "ceiling is a line in this repository, not the state of the index."
+                )
+            out.append("")
+
+        signalled = [d for d in declarations if (d["upstream_liveness"] or {}).get("deprecation_signals")]
+        if signalled:
+            out.append("*Withdrawal markers the index states — facts, not judgements:*")
+            out.append("")
+            for d in sorted(signalled, key=lambda x: x["name"]):
+                for signal in d["upstream_liveness"]["deprecation_signals"]:
+                    version = f" `{signal['version']}`" if signal.get("version") else ""
+                    out.append(f"- **`{d['name']}`**{version} — `{signal['kind']}` · {signal['detail']}")
+            out.append("")
+
+        undated = [d for d in declarations if liveness_is_undated(d["upstream_liveness"])]
+        if undated:
+            out.append(
+                "*Release dates unknown (the index attributed no upload time to any version) — "
+                "which is not the same as having published none:* "
+                + ", ".join(f"`{d['name']}`" for d in sorted(undated, key=lambda x: x["name"]))
+            )
+            out.append("")
+
+        if unknown:
+            out.append("*Not observed, and why:*")
+            out.append("")
+            for d in sorted(unknown, key=lambda x: x["name"]):
+                detail = d["upstream_error"] or d["upstream_note"] or "no reason recorded"
+                out.append(f"- **`{d['name']}`** — `{d['observation_status']}` · {detail}")
+            out.append("")
+
+    return out
+
+
 def _tree(observations: list[dict[str, Any]]) -> list[str]:
     children: dict[str | None, list[dict[str, Any]]] = {}
     for obs in observations:
@@ -268,6 +411,9 @@ def render_markdown(report: dict[str, Any]) -> str:
 
     # --- uv world state ---------------------------------------------------
     out.extend(_world_section(obs))
+
+    # --- direct declarations, upstream axis -------------------------------
+    out.extend(_declaration_section(obs))
 
     # --- dependency tree --------------------------------------------------
     out.append("## Dependency tree (manager_ref edges)")

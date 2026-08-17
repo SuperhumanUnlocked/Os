@@ -196,9 +196,17 @@ def test_manager_subtree_is_transitive():
 
 
 class _OfflineAdapters(ad.AdapterSet):
-    """Every upstream lookup fails the way a disconnected machine fails."""
+    """Every upstream lookup fails the way a disconnected machine fails.
+
+    Both entry points are overridden. `lookup_package` is the direct-declaration
+    path added in AP-4d, and leaving it live would have put PyPI on the offline
+    suite's critical path — 23 HTTPS requests to prove something about a regex.
+    """
 
     def lookup(self, row, installed, roots):  # noqa: D102, ARG002
+        return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline: name resolution failed")
+
+    def lookup_package(self, package, installed=None):  # noqa: D102, ARG002
         return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline: name resolution failed")
 
 
@@ -337,6 +345,9 @@ class _StubOk(ad.AdapterSet):
 
     def lookup(self, row, installed, roots):  # noqa: D102, ARG002
         return ad.UpstreamResult(latest_version=installed, status=ad.STATUS_OK, release_channel="stable")
+
+    def lookup_package(self, package, installed=None):  # noqa: D102, ARG002
+        return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline: stub")
 
 
 def _one_row(good_doc: dict, *, path: str, regex: str) -> dict:

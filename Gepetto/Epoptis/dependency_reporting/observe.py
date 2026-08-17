@@ -38,6 +38,13 @@ Nothing collapses those three into one verdict, because collapsing them is how
 the previous shape managed to report a conforming world while never looking at a
 single package.
 
+*A world's packages are two different questions.* ``world_state`` asks whether
+the environment matches its own lock — every package, direct and transitive
+alike. ``direct_declarations`` asks what the index publishes for the lines a
+human actually wrote, and only those. The second list is short on purpose: a
+transitive package is not independently upgradable, so an upstream verdict on it
+would be information nobody can act on, crowding out the ones they can.
+
 *An unknown always says why.* ``comparison_upstream`` may only be ``unknown``
 when ``observation_status`` is something other than ``ok``. Both sides feed it:
 a row whose own version probe failed is as incomplete as one whose upstream was
@@ -57,6 +64,7 @@ from packaging.version import InvalidVersion, Version
 from .adapters import STATUS_MANAGER_FAILED, STATUS_OK, AdapterSet, UpstreamResult
 from .constraints import evaluate_declared, resolve_all
 from .consumers import ConsumerFacts
+from .declarations import PEP440, observe_declarations
 from .manifest import Manifest
 from .probes import probe, resolve_tokens
 from .worlds import UV_WORLD_CLASS, WorldState
@@ -108,6 +116,10 @@ class Observation:
     # local observations — lock currency, environment population, interpreter
     # conformity — each carrying its own verdict and its own status.
     world_state: dict[str, Any] | None = None
+    # Present only on uv-world rows; None everywhere else. The upstream axis for
+    # this world's DIRECT declarations only. Transitive packages are absent by
+    # design, not unknown — see :mod:`.declarations`.
+    direct_declarations: list[dict[str, Any]] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -123,6 +135,29 @@ def _semver(value: str | None) -> Version | None:
         return Version(".".join(match.groups()))
     except InvalidVersion:
         return None
+
+
+def _pep440(value: str | None) -> Version | None:
+    """Parse as PEP 440, whole and unmodified.
+
+    Deliberately not :func:`_semver`, which slices a three-part core out of the
+    front of the string and throws the rest away. That is right for a semver row
+    and wrong for a Python distribution: it would read ``26.2`` as no version at
+    all, and it would read ``2.13.4rc1`` as ``2.13.4``, silently promoting a
+    release candidate to the release it precedes. ``packaging`` is the reference
+    implementation of the ordering PyPI itself publishes under, so it is what
+    decides.
+    """
+    if not value:
+        return None
+    try:
+        return Version(value.strip())
+    except InvalidVersion:
+        return None
+
+
+def _parser_for(scheme: str):
+    return _pep440 if scheme == PEP440 else _semver
 
 
 def compare_upstream(installed: str | None, latest: str | None, scheme: str, caps: frozenset[str]) -> tuple[str, str | None]:
@@ -148,7 +183,8 @@ def compare_upstream(installed: str | None, latest: str | None, scheme: str, cap
     if BEHIND not in caps and AHEAD not in caps:
         return INCOMPARABLE, None
 
-    a, b = _semver(installed), _semver(latest)
+    parse = _parser_for(scheme)
+    a, b = parse(installed), parse(latest)
     if a is None or b is None:
         return INCOMPARABLE, None
     if a == b:
@@ -241,6 +277,7 @@ def observe_row(
     consumer_facts: ConsumerFacts,
     cascaded: set[str],
     world_observer: Any = None,
+    package_caps: frozenset[str] | None = None,
 ) -> Observation:
     now = datetime.now(UTC).isoformat()
     caps = manifest.comparison_caps(row["version_scheme"])
@@ -287,11 +324,27 @@ def observe_row(
     # crosses back into the row is a contradiction between two witnesses, which
     # belongs in conflicting_sources because that is exactly what that field is.
     world_state: WorldState | None = None
-    if world_observer is not None and row["class"] == UV_WORLD_CLASS and resolved_location:
-        world_state = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
-        contradiction = world_state.interpreter_conformity.evidence.get("contradiction")
-        if contradiction:
-            conflicts.append(f"interpreter corroboration: {contradiction}")
+    declarations: list[dict[str, Any]] | None = None
+    if row["class"] == UV_WORLD_CLASS and resolved_location:
+        if world_observer is not None:
+            world_state = world_observer.observe(row.get("world_id") or row["id"], Path(resolved_location))
+            contradiction = world_state.interpreter_conformity.evidence.get("contradiction")
+            if contradiction:
+                conflicts.append(f"interpreter corroboration: {contradiction}")
+        # The upstream axis for this world's direct declarations. It hangs off
+        # the adapter layer alone — no uv call, no world observer — so the
+        # AP-4c non-interference guard is untouched by it and an offline suite
+        # that stubs the adapters gets an offline answer here for free.
+        declarations = [
+            observation.to_dict()
+            for observation in observe_declarations(
+                Path(resolved_location),
+                adapters,
+                package_caps if package_caps is not None else manifest.comparison_caps(PEP440),
+                compare_upstream,
+                declaration_source=f"{row['install_location']}/pyproject.toml",
+            )
+        ]
 
     return Observation(
         id=row["id"],
@@ -329,4 +382,5 @@ def observe_row(
         cache_age_seconds=upstream.cache_age_seconds,
         observed_at=now,
         world_state=world_state.to_dict() if world_state else None,
+        direct_declarations=declarations,
     )

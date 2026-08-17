@@ -137,6 +137,26 @@ meta:
     - value: calver
       comparison: [equal, behind, ahead, incomparable]
       meaning: "date-derived and therefore ordered, but carries no distance semantics"
+    # Added by operator ruling 2026-08-17 (BL-121 AP-4d), and the ONLY enum
+    # value that ruling authorises. It is fully ordered, like semver, because
+    # PEP 440 defines a total order over valid versions — but it is a separate
+    # value rather than a reuse of `semver`, because the two disagree about real
+    # strings: `1.0` and `1.0.0` are the same PEP 440 version and are not the
+    # same semver string, and `26.0rc3` is orderable under PEP 440 while the
+    # semver reader in this package would decline it. Carrying no `distance` is
+    # deliberate and is stated on the semver entry: major/minor/patch is a
+    # semver promise about compatibility, and PEP 440 makes no such promise, so
+    # inferring one from the digits would be inventing a guarantee.
+    #
+    # NO ROW USES THIS SCHEME, and that is correct. It applies to PACKAGE
+    # observations, which live in the report and never in this file — the
+    # no-package-rows rule above is unchanged. It is declared here because this
+    # block is where comparison capability is declared for every scheme, and a
+    # scheme whose caps lived in Python would be exactly the drift the block
+    # exists to prevent.
+    - value: pep440
+      comparison: [equal, behind, ahead, incomparable]
+      meaning: "PEP 440 version of a Python distribution; totally ordered, and carries no distance semantics"
     - value: opaque
       comparison: [equal, incomparable]
       meaning: "an identifier that is not a version; equality is the only meaningful question"
@@ -194,6 +214,7 @@ dependencies:
     prerequisite_notes:
       - "Manages both uv worlds; it is the only row that appears as a manager_ref."
       - "uvx ships in the same package directory and is not inventoried separately."
+      - "INTERFACE RISK (BL-121 AP-4d): the per-world package projection depends on `uv tree --preview-features json-output --format json`, which uv itself declares experimental and whose schema may change without warning. It is the only uv interface this reporter parses structurally rather than reading an exit code from. The report carries the document's own schema.version on every run and a parse failure degrades to an unknown environment check, so a shape change surfaces as a stated fact rather than as a wrong package set — but a uv upgrade is the event that would trigger it, and this row is the one that tracks uv's version."
     aliases: ["astral-sh.uv", "uvx"]
     source_annotation: >
       Declared as a floor in both worlds, never an exact pin. Rationale is
