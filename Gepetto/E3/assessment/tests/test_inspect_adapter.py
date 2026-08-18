@@ -24,6 +24,7 @@ import asyncio
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from inspect_ai.model import get_model
@@ -162,7 +163,10 @@ def success_log(path):
     log.stats.completed_at = "2026-08-15T10:00:01Z"
     log.plan = FakeInspectModel({"steps": [{"solver": "generate"}]})
     log.results = FakeInspectModel({"total_samples": 1, "completed_samples": 1})
-    log.metadata = {"assessment_task_identity": task().task_identity}
+    log.metadata = {
+        "assessment_subject": subject().to_dict(),
+        "assessment_task_identity": task().task_identity,
+    }
     log.error = None
     log.location = str(path)
     return log
@@ -628,3 +632,86 @@ def test_ap6_fixtures_preserve_stop_reason_partial_content_and_raw_sample(
     assert semantic["assistant_text"] == assistant_text
     assert semantic["usage"]["output_tokens"] == 256
     assert captured["sample"]["output"]["completion"] == assistant_text
+
+def test_recover_completed_reads_and_maps_one_identity_bound_log(
+    monkeypatch,
+    tmp_path,
+):
+    log_path = tmp_path / "completed.json"
+    log_path.write_bytes(b"completed-log")
+    log = success_log(log_path)
+    info = SimpleNamespace(name=str(log_path))
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.list_eval_logs",
+        lambda *_args, **_kwargs: [info],
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.read_eval_log",
+        lambda _info: log,
+    )
+
+    recovery = InspectExecutionEngine().recover_completed(
+        subject=subject(),
+        task=task(),
+        target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+        evidence_dir=tmp_path,
+    )
+
+    assert recovery is not None
+    assert recovery.source_location == log_path.resolve()
+    assert recovery.result.subject_identity == subject().subject_identity
+    assert recovery.result.task_identity == task().task_identity
+
+
+def test_recover_completed_fails_closed_on_ambiguous_logs(monkeypatch, tmp_path):
+    paths = [tmp_path / "first.json", tmp_path / "second.json"]
+    for path in paths:
+        path.write_bytes(path.name.encode())
+    logs = {str(path): success_log(path) for path in paths}
+    infos = [SimpleNamespace(name=str(path)) for path in paths]
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.list_eval_logs",
+        lambda *_args, **_kwargs: infos,
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.read_eval_log",
+        lambda info: logs[info.name],
+    )
+
+    with pytest.raises(AssessmentExecutionError, match="ambiguous"):
+        InspectExecutionEngine().recover_completed(
+            subject=subject(),
+            task=task(),
+            target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+            evidence_dir=tmp_path,
+        )
+
+
+def test_recover_completed_fails_closed_on_conflicting_scope(
+    monkeypatch,
+    tmp_path,
+):
+    log_path = tmp_path / "conflict.json"
+    log_path.write_bytes(b"conflicting-log")
+    log = success_log(log_path)
+    log.metadata["assessment_subject"] = subject(
+        model_revision="different-revision"
+    ).to_dict()
+    info = SimpleNamespace(name=str(log_path))
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.list_eval_logs",
+        lambda *_args, **_kwargs: [info],
+    )
+    monkeypatch.setattr(
+        "Gepetto.E3.assessment.inspect_adapter.read_eval_log",
+        lambda _info: log,
+    )
+
+    with pytest.raises(AssessmentExecutionError, match="conflicts with task scope"):
+        InspectExecutionEngine().recover_completed(
+            subject=subject(),
+            task=task(),
+            target=AssessmentExecutionTarget(endpoint="http://endpoint/v1"),
+            evidence_dir=tmp_path,
+        )
+

@@ -30,6 +30,7 @@ from typing import Any, Mapping, Sequence
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
 from inspect_ai.dataset import MemoryDataset, Sample
+from inspect_ai.log import list_eval_logs, read_eval_log
 from inspect_ai.model import GenerateConfig, get_model
 from inspect_ai.solver import generate, use_tools
 from inspect_ai.tool import ToolDef, ToolParams
@@ -42,7 +43,11 @@ from .contracts import (
     AssessmentTask,
     canonical_json,
 )
-from .execution import AssessmentExecutionError, AssessmentExecutionTarget
+from .execution import (
+    AssessmentExecutionError,
+    AssessmentExecutionTarget,
+    AssessmentRecovery,
+)
 from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
@@ -311,7 +316,97 @@ def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
 
 
 class InspectExecutionEngine:
-    """Execute one prompt task with Inspect and map its durable log to Gepetto."""
+    """Execute or recover one Inspect task behind the Gepetto boundary."""
+
+    def validate_target(
+        self,
+        *,
+        subject: AssessmentSubject,
+        target: AssessmentExecutionTarget,
+    ) -> None:
+        """Fail before execution when subject/runtime/target cannot bind to Inspect."""
+        if not isinstance(subject, AssessmentSubject):
+            raise AssessmentExecutionError("subject must be an AssessmentSubject")
+        if not isinstance(target, AssessmentExecutionTarget):
+            raise AssessmentExecutionError(
+                "target must be an AssessmentExecutionTarget"
+            )
+        _generate_config(subject)
+        _inspect_model_name(subject)
+
+    def recover_completed(
+        self,
+        *,
+        subject: AssessmentSubject,
+        task: AssessmentTask,
+        target: AssessmentExecutionTarget,
+        evidence_dir: Path,
+    ) -> AssessmentRecovery | None:
+        """Remap exactly one completed, identity-bound Inspect log if present."""
+        self.validate_target(subject=subject, target=target)
+        if not isinstance(task, AssessmentTask):
+            raise AssessmentExecutionError("task must be an AssessmentTask")
+        evidence_dir = Path(evidence_dir)
+        if not evidence_dir.exists():
+            return None
+        if not evidence_dir.is_dir():
+            raise AssessmentExecutionError(
+                f"Inspect evidence path is not a directory: {evidence_dir}"
+            )
+        try:
+            logs = list_eval_logs(str(evidence_dir), recursive=True, descending=False)
+        except Exception as error:
+            raise AssessmentExecutionError(
+                f"Inspect durable evidence listing failed: {error}"
+            ) from error
+
+        candidates: list[tuple[Any, Path]] = []
+        for info in sorted(logs, key=lambda item: item.name):
+            log_path = Path(info.name)
+            try:
+                log = read_eval_log(info)
+            except Exception as error:
+                raise AssessmentExecutionError(
+                    f"Inspect durable log cannot be read: {log_path}: {error}"
+                ) from error
+            status = getattr(log, "status", None)
+            status_value = getattr(status, "value", status)
+            if status_value == "started":
+                continue
+            if status_value not in {"success", "error"}:
+                raise AssessmentExecutionError(
+                    f"Inspect durable log has unsupported completed status "
+                    f"{status_value!r}: {log_path}"
+                )
+            metadata = _plain(getattr(log, "metadata", {}))
+            if (
+                not isinstance(metadata, Mapping)
+                or metadata.get("assessment_subject") != subject.to_dict()
+                or metadata.get("assessment_task_identity") != task.task_identity
+            ):
+                raise AssessmentExecutionError(
+                    f"Inspect durable evidence conflicts with task scope: {log_path}"
+                )
+            candidates.append((log, log_path))
+
+        if not candidates:
+            return None
+        if len(candidates) != 1:
+            locations = sorted(str(item[1]) for item in candidates)
+            raise AssessmentExecutionError(
+                f"Inspect durable evidence is ambiguous for {task.task_id}: {locations}"
+            )
+        log, log_path = candidates[0]
+        result = self._map_result(
+            subject=subject,
+            task=task,
+            log=log,
+            log_path=log_path,
+        )
+        return AssessmentRecovery(
+            result=result,
+            source_location=log_path.resolve(),
+        )
 
     def execute(
         self,
@@ -321,14 +416,9 @@ class InspectExecutionEngine:
         target: AssessmentExecutionTarget,
         evidence_dir: Path,
     ) -> AssessmentResult:
-        if not isinstance(subject, AssessmentSubject):
-            raise AssessmentExecutionError("subject must be an AssessmentSubject")
+        self.validate_target(subject=subject, target=target)
         if not isinstance(task, AssessmentTask):
             raise AssessmentExecutionError("task must be an AssessmentTask")
-        if not isinstance(target, AssessmentExecutionTarget):
-            raise AssessmentExecutionError(
-                "target must be an AssessmentExecutionTarget"
-            )
 
         config = _generate_config(subject)
         sample_input = _sample_input(task)

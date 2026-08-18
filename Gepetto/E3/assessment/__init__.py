@@ -33,6 +33,7 @@ from .execution import (
     AssessmentExecutionEngine,
     AssessmentExecutionError,
     AssessmentExecutionTarget,
+    AssessmentRecovery,
 )
 from .inventory import (
     INVENTORY_VERSION,
@@ -54,6 +55,13 @@ from .records import (
     MeasurementObservation,
     TaskEvaluation,
 )
+from .runner import (
+    AssessmentRunnerError,
+    AssessmentRunSummary,
+    AssessmentTaskRunError,
+    AssessmentTaskRunSummary,
+    run_v1_assessment,
+)
 from .scoring import AssessmentEvaluationError, evaluate_task, measure_result
 
 __all__ = [
@@ -65,9 +73,14 @@ __all__ = [
     "AssessmentExecutionEngine",
     "AssessmentExecutionError",
     "AssessmentExecutionTarget",
+    "AssessmentRecovery",
     "AssessmentResult",
+    "AssessmentRunnerError",
+    "AssessmentRunSummary",
     "AssessmentSubject",
     "AssessmentTask",
+    "AssessmentTaskRunError",
+    "AssessmentTaskRunSummary",
     "ContractError",
     "ContextScaleSpec",
     "CalibrationObservation",
@@ -83,6 +96,7 @@ __all__ = [
     "canonical_json",
     "evaluate_task",
     "measure_result",
+    "run_v1_assessment",
     "scale_context_task",
     "serialize",
     "v1_task_inventory",

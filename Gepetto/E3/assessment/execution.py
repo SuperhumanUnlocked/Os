@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Replaceable Gepetto-owned boundary for one assessment execution."
+# Summary: "Replaceable Gepetto-owned boundary for assessment execution and recovery."
 # DocID: "bl052-assessment-execution-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.AssessmentContracts"]
@@ -44,6 +44,22 @@ class AssessmentExecutionError(RuntimeError):
         self.failure_origin = failure_origin
         self.timeout = timeout
 
+
+@dataclass(frozen=True, slots=True)
+class AssessmentRecovery:
+    """One completed durable execution remapped by its owning adapter."""
+
+    result: AssessmentResult
+    source_location: Path
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.result, AssessmentResult):
+            raise AssessmentExecutionError(
+                "recovery result must be an AssessmentResult"
+            )
+        object.__setattr__(self, "source_location", Path(self.source_location))
+
+
 @dataclass(frozen=True, slots=True)
 class AssessmentExecutionTarget:
     """Connection material for an already-running assessment endpoint."""
@@ -64,7 +80,23 @@ class AssessmentExecutionTarget:
 
 @runtime_checkable
 class AssessmentExecutionEngine(Protocol):
-    """Execute one authoritative Gepetto task against one Gepetto subject."""
+    """Validate, recover, or execute through one replaceable engine adapter."""
+
+    def validate_target(
+        self,
+        *,
+        subject: AssessmentSubject,
+        target: AssessmentExecutionTarget,
+    ) -> None: ...
+
+    def recover_completed(
+        self,
+        *,
+        subject: AssessmentSubject,
+        task: AssessmentTask,
+        target: AssessmentExecutionTarget,
+        evidence_dir: Path,
+    ) -> AssessmentRecovery | None: ...
 
     def execute(
         self,
