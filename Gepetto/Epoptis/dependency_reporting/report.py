@@ -1,0 +1,467 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Dependency Report Entry Point"
+# DocType: "Code"
+# CodeType: "CLI"
+# System: "Gepetto"
+# Component: "Gepetto.Epoptis.DependencyReporting.Report"
+# FilePath: "Gepetto/Epoptis/dependency_reporting/report.py"
+# Layer: "Orchestration"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Callable generate_report() plus a thin CLI. Manual trigger only; replaces exactly two artifacts atomically, latest.json and latest.md, never deletes anything, and never writes back into the manifest."
+# DocID: "cd79bd673b60459b18986f3f46d67293"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+"""Report orchestration and CLI.
+
+Canonical invocation, from anywhere::
+
+    Gepetto\\Epoptis\\dependency_reporting\\Invoke-DependencyReport.ps1
+
+**Observation non-interference: running dependency reporting MUST NOT install,
+remove, upgrade, synchronize, rewrite locks, or otherwise reconcile the
+dependency state it observes.**
+
+That line is held in two places, because there are two ways to break it.
+
+*The startup path.* uv reconciles the project environment **before** the
+interpreter exists. On 2026-08-16 a bare ``uv run`` did exactly that against a
+drifted pin and deleted roughly 34 of 113 packages from the canonical ``.venv``.
+No in-process guard could have stopped it, because no in-process code was
+running yet. The launcher therefore removes uv from startup altogether: it
+resolves ``<repo-root>\\.venv\\Scripts\\python.exe`` and runs it directly. The
+older ``uv run --frozen --no-sync`` form is not the canonical command any more —
+it merely made uv's reconciliation withhold itself, which is a weaker guarantee
+than not asking uv to start the process at all.
+
+*Every other uv call.* Observation itself shells out to uv to read a world's
+lock and its projection. Those argvs are built behind
+:func:`.worlds.assert_noninterfering`, which refuses any verb outside a
+read-only allowlist, any flag that could upgrade, refresh or write a file, and
+any call that does not carry ``--frozen`` or ``--locked``.
+
+Running the module directly with the canonical interpreter remains supported and
+is what the launcher does; the launcher exists so the resolution of "canonical
+interpreter" is not left to whoever is typing.
+
+The run succeeds when the manifest loads and every row is observed, whatever
+the network did. Offline is not an error condition for a dependency report; it
+is a normal Tuesday, and the honest output is ``unknown`` — carrying an
+``observation_status`` that says why — rather than a failed run that tells the
+operator nothing at all.
+
+Two conditions are fatal, and both mean the output would be untrustworthy
+rather than merely incomplete: a manifest that fails its load contract, and an
+observation that breaks the status invariant.
+
+**The reporter never deletes.** There is no cleanup path, no retention rule and
+no startup purge anywhere in this package, and the timestamped report series it
+used to write is simply no longer produced rather than tidied away — the files
+already on disk stay exactly where they are. A tool whose entire claim is that it
+observes without changing anything cannot begin its run by removing files, and
+the day it does, every prior guarantee in this package becomes a matter of
+trusting that the removal was the harmless kind.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from . import CACHE_DIRNAME, MANIFEST_FILENAME, REPORTS_DIRNAME
+from .adapters import (
+    OBSERVATION_STATUSES,
+    STATUS_MANAGER_FAILED,
+    STATUS_OK,
+    AdapterSet,
+    manager_subtree,
+)
+from .cache import ResponseCache
+from .consumers import scan as scan_consumers
+from .declarations import (
+    PEP440,
+    capped_declarations,
+    liveness_is_undated,
+    oldest_release,
+)
+from .declarations import summarise as summarise_declarations
+from .manifest import Manifest, ManifestError, load_manifest
+from .observe import observe_row
+from .probes import default_roots
+from .render import render_markdown
+from .worlds import UvWorldObserver
+
+MODULE_DIR = Path(__file__).resolve().parent
+
+# Surfaces this report deliberately does not cover, with the ruling that
+# excluded them. Recorded in every report so a reader never has to guess
+# whether an absence is a gap or a decision.
+DEFERRED = (
+    "R1 — LLM runtimes and models (Ollama, HuggingFace CLI, vLLM/TRT-LLM): out of scope by operator ruling.",
+    "R2 — Spark device state (targets/dgx_spark scripts and specs, on-target activate.sh): out of scope by operator ruling.",
+    "External-client configuration under %USERPROFILE% and %APPDATA% (Claude Desktop, Codex): not readable from the "
+    "engineering root; last captured by the BL-121 AP-1 operator checklist and NOT refreshed by this run — treat that "
+    "data as of its own capture date, not this report's.",
+    "Upstream versions for TRANSITIVE packages in either uv world: not observed, and deliberately not reported as "
+    "unknown either. A transitive package is chosen by the resolver to satisfy a direct declaration and pinned by "
+    "uv.lock; nobody can upgrade it on its own, so a behind/ahead verdict on it would be unactionable, and 100+ such "
+    "rows would bury the 23 that are actionable. Their presence and installed version ARE observed — see world_state.",
+    "Whether anything ought to be adopted, and any judgement about maintenance — stale, abandoned, replace, a score, "
+    "or how long a gap has stood: not computed anywhere. The report states installed, latest observed, and the date "
+    "that release was published. What follows from those is the reader's call.",
+    "Any comparison of this run against an earlier one: impossible by construction. The reporter is stateless and "
+    "keeps exactly two artifacts, latest.json and latest.md, each replaced whole. The timestamped report series was "
+    "removed in AP-4d-ADD because nothing ever read it; files already on disk from it are left untouched.",
+    "World state remains a local observation: the uv calls that read a world still carry --offline and the AP-4c verb "
+    "allowlist is unchanged. The upstream axis reaches the index over HTTP through the adapter layer, never through uv.",
+)
+
+COVERED = (
+    "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
+    "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
+    "Upstream for DIRECT declarations of both uv worlds (16 root, 7 device-agent): the PEP 691 simple API of the "
+    "default index, stable releases only, fully yanked releases and prereleases recorded and never compared. "
+    "Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
+    "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five "
+    "most recent, and the withdrawal markers the index itself states (PEP 792 project status, PEP 592 yanks at or "
+    "above the installed version, with the publisher's own reason). Dates come from PEP 700 upload-time on the same "
+    "PEP 691 response — no second endpoint, no second cache.",
+    "Declaration-capped rows: where a row is behind upstream and its own declared specifier excludes the latest "
+    "published version, both views say so. Derived at render time from the declared specifier and the latest "
+    "observed version; no verdict field was added to the record.",
+    "uv worlds, three independent local checks each: lock currency (uv export --locked), environment population "
+    "against a uv-native projection of the frozen lock (uv tree --frozen --format json, markers resolved for the "
+    "world's own interpreter and its active dependency groups), and interpreter conformity (.python-version against "
+    "the interpreter that actually runs the world's environment, with pyvenv.cfg as corroboration).",
+    "Integrity: governed expected_sha digests for vendor-binary rows.",
+    "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
+)
+
+
+class ObservationInvariantError(Exception):
+    """A row's status contradicts its own comparison.
+
+    Fatal, and deliberately not degraded. Every other failure in this package
+    means the report is incomplete, which is survivable and stated. This one
+    means the report is *misleading* — an unexplained blank that reads like a
+    completed observation — and there is no honest way to publish it.
+    """
+
+
+def _enforce_status_invariant(observations: list[dict[str, Any]]) -> None:
+    """Every ``unknown`` comparison must name a reason. No exceptions.
+
+    Applied to rows and, since AP-4d, to every direct-declaration observation
+    under them. A package observation is an observation: it carries the same two
+    fields, it can go unknown for the same reasons, and an unexplained blank
+    would read exactly as misleading in a table of sixteen packages as in a table
+    of twelve rows.
+    """
+    for obs in observations:
+        _enforce_one(obs["id"], obs)
+        for declaration in obs.get("direct_declarations") or []:
+            _enforce_one(f"{obs['id']} → {declaration['name']}", declaration)
+
+
+def _enforce_one(label: str, observation: dict[str, Any]) -> None:
+    status = observation["observation_status"]
+    if status not in OBSERVATION_STATUSES:
+        raise ObservationInvariantError(
+            f"{label}: observation_status {status!r} is outside the declared vocabulary "
+            f"{list(OBSERVATION_STATUSES)}"
+        )
+    if observation["comparison_upstream"] == "unknown" and status == STATUS_OK:
+        raise ObservationInvariantError(
+            f"{label}: comparison_upstream is 'unknown' while observation_status is 'ok' — "
+            "an unknown comparison must state why it is unknown"
+        )
+
+
+def repo_root_from(module_dir: Path) -> Path:
+    """``Gepetto/Epoptis/dependency_reporting`` → repository root."""
+    return module_dir.parent.parent.parent
+
+
+def generate_report(
+    manifest_path: Path | None = None,
+    repo_root: Path | None = None,
+    adapters: AdapterSet | None = None,
+    cache_dir: Path | None = None,
+    world_observer: Any = None,
+) -> dict[str, Any]:
+    """Build the report structure. Pure of I/O side effects except adapter reads.
+
+    ``world_observer`` is injectable so the offline suite can run without
+    spawning uv at all; :class:`.worlds.NullWorldObserver` declines loudly rather
+    than quietly, so a test that forgets to install the real one cannot pass by
+    mistaking silence for conformance.
+    """
+    root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
+    mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
+
+    manifest: Manifest = load_manifest(mpath)
+
+    # Package observations compare under pep440, and its caps are declared in the
+    # manifest like every other scheme's. Resolve them ONCE, here, so a manifest
+    # that does not declare the scheme fails as a manifest problem before any
+    # observation is taken. Resolving it lazily inside a row meant the same
+    # failure arrived from the middle of a run, attributed to whichever world
+    # happened to be observed first.
+    package_caps = manifest.comparison_caps(PEP440)
+
+    roots = default_roots(root)
+    cache = ResponseCache(Path(cache_dir) if cache_dir else MODULE_DIR / CACHE_DIRNAME)
+    adapters = adapters or AdapterSet.build(cache)
+    observer = world_observer if world_observer is not None else UvWorldObserver()
+
+    consumer_facts = scan_consumers(manifest.rows, root)
+
+    # A manager that cannot enumerate poisons its whole subtree. Resolve that
+    # first so no child is probed against an upstream we already know is blind.
+    cascaded: set[str] = set()
+    discovery_errors: list[str] = []
+    for row in manifest.rows:
+        if row["id"] == "winget" and adapters.winget.enumeration_failed:
+            subtree = manager_subtree(manifest.rows, "winget")
+            cascaded |= subtree
+            discovery_errors.append(
+                f"winget could not enumerate ({adapters.winget.enumeration_error}); "
+                f"observation_status 'manager-failed' applied to its subtree: {sorted(subtree)}"
+            )
+
+    observations = [
+        observe_row(
+            row, manifest, adapters, roots, root, consumer_facts[row["id"]], cascaded, observer, package_caps
+        ).to_dict()
+        for row in manifest.rows
+    ]
+    _enforce_status_invariant(observations)
+
+    conflicting = [
+        f"{o['id']}: {c}" for o in observations for c in o["conflicting_sources"]
+    ]
+    unresolved = [
+        f"{o['id']}: declared constraint {c['source']} unresolved ({c['note']})"
+        for o in observations
+        for c in o["declared_constraints"]
+        if not c["resolved"]
+    ]
+    # A non-ok status is only a discovery *error* when something actually went
+    # wrong. Rows with no upstream channel at all carry no error text, and are
+    # correctly absent from this list.
+    for o in observations:
+        if o["observation_status"] != STATUS_OK and o["upstream_error"]:
+            discovery_errors.append(f"{o['id']}: {o['observation_status']} — {o['upstream_error']}")
+
+    # A world check that could not be TAKEN is a discovery error, exactly like an
+    # upstream lookup that never landed. A world check that was taken and came
+    # out `violates` is not — that is the observation working, and it belongs in
+    # the world table where it can be read against the other two checks.
+    world_checks: dict[str, dict[str, str]] = {}
+    for o in observations:
+        state = o["world_state"]
+        if not state:
+            continue
+        world_checks[o["id"]] = {}
+        for key in ("lock_currency", "environment", "interpreter_conformity"):
+            check = state[key]
+            world_checks[o["id"]][check["check"]] = check["verdict"]
+            if check["observation_status"] != STATUS_OK:
+                discovery_errors.append(
+                    f"{o['id']}: world check '{check['check']}' could not be taken "
+                    f"({check['observation_status']}) — {check['detail']}"
+                )
+
+    # Direct declarations: verdict counts per world, and one discovery error per
+    # declaration that could not be asked. A declaration that WAS asked and came
+    # back `behind` is not an error — that is the observation working.
+    declaration_counts: dict[str, dict[str, int]] = {}
+    for o in observations:
+        declarations = o["direct_declarations"]
+        if declarations is None:
+            continue
+        declaration_counts[o["id"]] = summarise_declarations(declarations)
+        for declaration in declarations:
+            if declaration["observation_status"] != STATUS_OK:
+                discovery_errors.append(
+                    f"{o['id']} → {declaration['name']}: upstream not observed "
+                    f"({declaration['observation_status']}) — "
+                    f"{declaration['upstream_error'] or declaration['upstream_note'] or 'no reason recorded'}"
+                )
+            elif liveness_is_undated(declaration["upstream_liveness"]):
+                # The version axis answered; only the dates did not. That is a
+                # partial degradation and it says so, rather than silently
+                # shipping a liveness block full of nulls.
+                discovery_errors.append(
+                    f"{o['id']} → {declaration['name']}: upstream_liveness dates unknown — "
+                    "the index attributed no upload time to any version of this project"
+                )
+
+    status_counts: dict[str, int] = {s: 0 for s in OBSERVATION_STATUSES}
+    for o in observations:
+        status_counts[o["observation_status"]] += 1
+    manager_failed_ids = sorted(o["id"] for o in observations if o["observation_status"] == STATUS_MANAGER_FAILED)
+
+    return {
+        "run": {
+            "bl": "BL-121",
+            "ap": "AP-4c",
+            "generated_at": datetime.now(UTC).isoformat(),
+            "manifest_path": mpath.relative_to(root).as_posix() if mpath.is_relative_to(root) else str(mpath),
+            "repo_root_token": "%GEPETTO_OS_ROOT%",
+            "host": platform.node(),
+            "python": platform.python_version(),
+            "status": "SUCCESS",
+            "row_count": len(observations),
+            "observation_status_counts": status_counts,
+            "manager_failed_rows": manager_failed_ids,
+            "world_checks": world_checks,
+            "direct_declaration_counts": declaration_counts,
+        },
+        "observations": observations,
+        "coverage": {
+            "covered_surfaces": list(COVERED),
+            "explicitly_deferred": list(DEFERRED),
+            "unresolved_discoveries": unresolved,
+            "discovery_errors": discovery_errors,
+            "conflicting_sources": conflicting,
+        },
+    }
+
+
+def _replace_atomically(path: Path, text: str) -> Path:
+    """Write ``text`` to ``path`` so no reader can ever see it half-written.
+
+    Same directory, then rename. The temp file must be a sibling because
+    ``os.replace`` is only atomic within one filesystem, and it must carry both
+    the target name and the pid: ``Path.with_suffix('.tmp')`` maps *both*
+    ``latest.json`` and ``latest.md`` onto ``latest.tmp``, so two writes in one
+    run would have raced each other through a single scratch file.
+
+    **Nothing is unlinked, here or anywhere in this package.** ``os.replace``
+    renames over the destination; it is not a delete, and a failed write leaves
+    its ``.tmp`` behind rather than being cleaned up. That litter is deliberate:
+    it is visible evidence of a run that did not finish, it cannot be mistaken
+    for a view because it does not carry a view's name, and removing it would
+    mean this reporter deletes files — which is the one thing this AP series
+    exists to guarantee it never does.
+    """
+    scratch = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    scratch.write_text(text, encoding="utf-8")
+    os.replace(scratch, path)
+    return path
+
+
+def write_report(report: dict[str, Any], reports_dir: Path) -> dict[str, Path]:
+    """Replace the two views. Exactly two artifacts, and no third.
+
+    The timestamped ``report_YYYYMMDD_HHMMSS.json`` is gone. Nothing ever read
+    it: this reporter is stateless and never compares a run against an earlier
+    one, so the series was an append-only pile that grew forever and answered no
+    question. Any such files already on disk are left exactly where they are —
+    removing them would be a deletion, and this package does not delete.
+    """
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    latest_json = _replace_atomically(
+        reports_dir / "latest.json", json.dumps(report, indent=2, ensure_ascii=False)
+    )
+    latest_md = _replace_atomically(reports_dir / "latest.md", render_markdown(report))
+    return {"latest_json": latest_json, "latest_md": latest_md}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="Invoke-DependencyReport.ps1",
+        description=(
+            "Generate a BL-121 dependency observation report. Manual trigger only. "
+            "Observation non-interference: this run must not install, remove, upgrade, "
+            "synchronize, rewrite locks, or otherwise reconcile the dependency state it observes."
+        ),
+    )
+    parser.add_argument("--manifest", default=None, help="Manifest path (default: the module's own).")
+    parser.add_argument(
+        "--repo-root",
+        default=None,
+        help=(
+            "Root to OBSERVE (default: derived from this file). It never changes which interpreter runs — "
+            "point it at a throwaway fixture to observe a drifting world without touching the canonical one."
+        ),
+    )
+    parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
+    parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
+    args = parser.parse_args(argv)
+
+    try:
+        report = generate_report(
+            manifest_path=Path(args.manifest) if args.manifest else None,
+            repo_root=Path(args.repo_root) if args.repo_root else None,
+        )
+    except ManifestError as exc:
+        print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
+        print("No report was written. Fix the manifest; do not fix the reporter.", file=sys.stderr)
+        return 2
+    except ObservationInvariantError as exc:
+        print(f"INVARIANT BROKEN: {exc}", file=sys.stderr)
+        print("No report was written. The reporter would have published a blank it could not explain.", file=sys.stderr)
+        return 3
+
+    reports_dir = Path(args.reports_dir) if args.reports_dir else MODULE_DIR / REPORTS_DIRNAME
+    written = write_report(report, reports_dir)
+
+    run = report["run"]
+    print(f"status        : {run['status']}")
+    print(f"rows observed : {run['row_count']}")
+    counts = ", ".join(f"{name}={n}" for name, n in run["observation_status_counts"].items() if n)
+    print(f"row statuses  : {counts}")
+    if run["manager_failed_rows"]:
+        print(f"manager-failed: {', '.join(run['manager_failed_rows'])}")
+    for world_id, checks in run["world_checks"].items():
+        summary = ", ".join(f"{name}={verdict}" for name, verdict in checks.items())
+        print(f"{world_id[:14]:14}: {summary}")
+    for world_id, counts in run["direct_declaration_counts"].items():
+        total = sum(counts.values())
+        summary = ", ".join(f"{verdict}={n}" for verdict, n in counts.items() if n)
+        print(f"{world_id[:14]:14}: {total} direct declarations upstream — {summary or 'none observed'}")
+
+    # Derived at print time from what the report already holds — no run-level
+    # field was added for any of this.
+    declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
+    capped = capped_declarations(declarations)
+    print(f"capped by decl : {len(capped)}" + (f" — {', '.join(d['name'] for d in capped)}" if capped else ""))
+    signals = [
+        (d["name"], s)
+        for d in declarations
+        for s in ((d["upstream_liveness"] or {}).get("deprecation_signals") or [])
+    ]
+    print(f"deprec signals : {len(signals)}")
+    for name, signal in signals:
+        detail = signal.get("detail", "")
+        version = f" {signal['version']}" if signal.get("kind") == "yanked-release" else ""
+        print(f"                 {name}{version}: {signal['kind']} — {detail[:80]}")
+    oldest = oldest_release(declarations)
+    if oldest:
+        print(f"oldest release : {oldest[0]} last published {oldest[1]}")
+    cov = report["coverage"]
+    print(f"discovery errs: {len(cov['discovery_errors'])}")
+    print(f"conflicts     : {len(cov['conflicting_sources'])}")
+    for key, path in written.items():
+        print(f"{key:14}: {path}")
+    if args.print_md:
+        print()
+        print(render_markdown(report))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -490,7 +490,7 @@ if ($SshAvailable) {
     }
     if (-not $resolved) {
         $script:EnvReport["SSH"] = "NOT FOUND"
-        $script:BlockingWarns += "SSH Client not available — Spark deployment (ssh_runner.py) will fail"
+        $script:BlockingWarns += "SSH Client not available — Spark deployment will fail"
         Write-Host "  [BLOCKING WARN] Spark deployment will fail without SSH." -ForegroundColor Red
         if (-not $WingetAvailable) {
             Write-Host "         Enable: Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0" -ForegroundColor Gray

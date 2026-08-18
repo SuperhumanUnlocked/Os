@@ -1,0 +1,274 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Dependency Manifest Loader"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.Epoptis.DependencyReporting.Manifest"
+# FilePath: "Gepetto/Epoptis/dependency_reporting/manifest.py"
+# Layer: "Validation"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of nine checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
+# DocID: "7f8b0a27577792514df4b34d34c544eb"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+"""Manifest loading with a hard-fail validation contract.
+
+The nine checks below are the AP-4a validation set promoted from hand-run
+commands into load-time enforcement. They are deliberately *errors*, not
+warnings: a manifest that fails any of them describes a dependency graph that
+does not exist, and a report generated from it would be confidently wrong.
+
+Comparison capability per version scheme is read from ``meta.version_schemes``,
+never from a constant in this module. That is the point of the meta block: a
+scheme that may not be ordered cannot become orderable because somebody edited
+Python instead of the manifest.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# Terms that assert a dependency ought to change. They are forbidden in the
+# manifest and in every report this package emits (BL-121 AP-4a).
+FORBIDDEN_TERMS = ("update_required", "recommended_version", "should_upgrade")
+
+# A drive letter, a UNC root, or a POSIX absolute root.
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:[\\/])|(?:^|[^%\w])(?://|\\\\)|(?:^|[^%\w])/(?:home|usr|opt|etc|var)/")
+
+_KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+
+_REQUIRED_ROW_FIELDS = (
+    "id",
+    "class",
+    "manager_ref",
+    "acquisition_kind",
+    "install_location",
+    "declared_constraints",
+    "version_check",
+    "latest_source",
+    "version_scheme",
+    "prerequisite_notes",
+    "aliases",
+    "source_annotation",
+)
+
+
+class ManifestError(Exception):
+    """The manifest cannot be trusted. Always fatal — never downgraded."""
+
+    def __init__(self, check: str, detail: str) -> None:
+        super().__init__(f"[{check}] {detail}")
+        self.check = check
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """A validated manifest. Constructing one is the only way to get here."""
+
+    path: Path
+    meta: dict[str, Any]
+    rows: tuple[dict[str, Any], ...]
+
+    @property
+    def by_id(self) -> dict[str, dict[str, Any]]:
+        return {r["id"]: r for r in self.rows}
+
+    def comparison_caps(self, version_scheme: str) -> frozenset[str]:
+        """Verdicts ``comparison_upstream`` may take for this scheme.
+
+        Read from ``meta.version_schemes``. A scheme absent from the meta block
+        is a load-time failure (check 8), so this never guesses.
+        """
+        for entry in self.meta["version_schemes"]:
+            if entry["value"] == version_scheme:
+                return frozenset(entry["comparison"])
+        raise ManifestError("version-scheme-cap", f"no declared caps for scheme {version_scheme!r}")
+
+    def location_tokens(self) -> tuple[str, ...]:
+        return tuple(t["token"] for t in self.meta["location_tokens"])
+
+
+# --------------------------------------------------------------------------
+# the nine checks
+# --------------------------------------------------------------------------
+
+
+def _check_1_parses(path: Path) -> tuple[str, dict[str, Any]]:
+    raw = path.read_text(encoding="utf-8")
+    try:
+        doc = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise ManifestError("1-yaml-parse", f"{path.name} is not valid YAML: {exc}") from exc
+    if not isinstance(doc, dict) or "meta" not in doc or "dependencies" not in doc:
+        raise ManifestError("1-yaml-parse", "expected a mapping with 'meta' and 'dependencies' keys")
+    if not isinstance(doc["dependencies"], list) or not doc["dependencies"]:
+        raise ManifestError("1-yaml-parse", "'dependencies' must be a non-empty list")
+    return raw, doc
+
+
+def _check_2_unique_ids(rows: list[dict[str, Any]]) -> None:
+    seen: set[str] = set()
+    for row in rows:
+        rid = row.get("id")
+        if not isinstance(rid, str) or not _KEBAB.match(rid):
+            raise ManifestError("2-unique-ids", f"id {rid!r} is missing or not kebab-case")
+        if rid in seen:
+            raise ManifestError("2-unique-ids", f"duplicate id {rid!r}")
+        seen.add(rid)
+
+
+def _check_3_manager_refs_resolve(rows: list[dict[str, Any]]) -> None:
+    ids = {r["id"] for r in rows}
+    for row in rows:
+        if "manager_ref" not in row:
+            raise ManifestError("3-manager-ref", f"{row['id']}: manager_ref key absent (use null, not omission)")
+        ref = row["manager_ref"]
+        if ref is not None and ref not in ids:
+            raise ManifestError("3-manager-ref", f"{row['id']}: manager_ref {ref!r} resolves to no row")
+        if ref == row["id"]:
+            raise ManifestError("3-manager-ref", f"{row['id']}: manager_ref points at itself")
+
+
+def _check_4_no_cycles(rows: list[dict[str, Any]]) -> None:
+    """manager_ref edges must form a forest, not a graph with cycles."""
+    parent = {r["id"]: r["manager_ref"] for r in rows}
+    for start in parent:
+        seen = [start]
+        node = parent[start]
+        while node is not None:
+            if node in seen:
+                cycle = " -> ".join([*seen, node])
+                raise ManifestError("4-no-cycles", f"manager_ref cycle: {cycle}")
+            seen.append(node)
+            node = parent.get(node)
+
+
+def _check_5_no_absolute_paths(raw: str) -> None:
+    for lineno, line in enumerate(raw.splitlines(), start=1):
+        if _ABSOLUTE_PATH.search(line):
+            raise ManifestError("5-no-absolute-paths", f"line {lineno} contains an absolute path: {line.strip()!r}")
+
+
+def _check_6_forbidden_terms(raw: str) -> None:
+    for lineno, line in enumerate(raw.splitlines(), start=1):
+        for term in FORBIDDEN_TERMS:
+            if term in line:
+                raise ManifestError("6-forbidden-terms", f"line {lineno} contains forbidden term {term!r}")
+
+
+def _check_7_unmanaged_reason_iff(rows: list[dict[str, Any]], declared: set[str]) -> None:
+    for row in rows:
+        managed = row["manager_ref"] is not None
+        present = "unmanaged_reason" in row
+        if not managed and not present:
+            raise ManifestError(
+                "7-unmanaged-reason-iff",
+                f"{row['id']}: manager_ref is null but unmanaged_reason is absent",
+            )
+        if managed and present:
+            raise ManifestError(
+                "7-unmanaged-reason-iff",
+                f"{row['id']}: manager_ref is set but unmanaged_reason is present",
+            )
+        if present and row["unmanaged_reason"] not in declared:
+            raise ManifestError(
+                "7-unmanaged-reason-iff",
+                f"{row['id']}: unmanaged_reason {row['unmanaged_reason']!r} is not a declared value",
+            )
+
+
+def _check_8_enum_values(rows: list[dict[str, Any]], meta: dict[str, Any]) -> None:
+    for key in ("classes", "acquisition_kinds", "version_check_strategies", "version_schemes", "unmanaged_reasons"):
+        if key not in meta:
+            raise ManifestError("8-enum-values", f"meta.{key} is not declared")
+
+    classes = set(meta["classes"])
+    kinds = set(meta["acquisition_kinds"])
+    strategies = set(meta["version_check_strategies"])
+    schemes = {e["value"] for e in meta["version_schemes"]}
+
+    for row in rows:
+        for field in _REQUIRED_ROW_FIELDS:
+            if field not in row:
+                raise ManifestError("8-enum-values", f"{row['id']}: required field {field!r} is absent")
+        if row["class"] not in classes:
+            raise ManifestError("8-enum-values", f"{row['id']}: class {row['class']!r} undeclared")
+        if row["acquisition_kind"] not in kinds:
+            raise ManifestError("8-enum-values", f"{row['id']}: acquisition_kind {row['acquisition_kind']!r} undeclared")
+        if row["version_scheme"] not in schemes:
+            raise ManifestError("8-enum-values", f"{row['id']}: version_scheme {row['version_scheme']!r} undeclared")
+        strategy = row.get("version_check", {}).get("strategy")
+        if strategy not in strategies:
+            raise ManifestError("8-enum-values", f"{row['id']}: version_check.strategy {strategy!r} undeclared")
+
+    for entry in meta["version_schemes"]:
+        if not entry.get("comparison"):
+            raise ManifestError("8-enum-values", f"version_scheme {entry.get('value')!r} declares no comparison set")
+
+
+def _check_9_location_tokens(rows: list[dict[str, Any]], meta: dict[str, Any]) -> None:
+    tokens = tuple(t["token"] for t in meta["location_tokens"])
+    for row in rows:
+        loc = row.get("install_location")
+        if loc and not loc.startswith(tokens):
+            raise ManifestError("9-location-tokens", f"{row['id']}: install_location {loc!r} uses no declared token")
+        check = row.get("version_check", {})
+        for key in ("path", "bin"):
+            value = check.get(key)
+            if value and ("/" in value or "\\" in value) and not value.startswith(tokens):
+                raise ManifestError(
+                    "9-location-tokens",
+                    f"{row['id']}: version_check.{key} {value!r} is a path with no declared token",
+                )
+
+
+CHECKS = (
+    "1-yaml-parse",
+    "2-unique-ids",
+    "3-manager-ref",
+    "4-no-cycles",
+    "5-no-absolute-paths",
+    "6-forbidden-terms",
+    "7-unmanaged-reason-iff",
+    "8-enum-values",
+    "9-location-tokens",
+)
+
+
+def load_manifest(path: str | Path) -> Manifest:
+    """Load and fully validate a manifest, or raise :class:`ManifestError`.
+
+    Check order matters: parse first, then identity, then the graph, then the
+    field-level rules. An earlier failure would make a later check's message
+    meaningless, so the first failure is always the most explanatory one.
+    """
+    path = Path(path)
+    raw, doc = _check_1_parses(path)
+    rows: list[dict[str, Any]] = doc["dependencies"]
+    meta: dict[str, Any] = doc["meta"]
+
+    _check_2_unique_ids(rows)
+    _check_3_manager_refs_resolve(rows)
+    _check_4_no_cycles(rows)
+    _check_5_no_absolute_paths(raw)
+    _check_6_forbidden_terms(raw)
+
+    if "unmanaged_reasons" not in meta:
+        raise ManifestError("8-enum-values", "meta.unmanaged_reasons is not declared")
+    _check_7_unmanaged_reason_iff(rows, {u["value"] for u in meta["unmanaged_reasons"]})
+    _check_8_enum_values(rows, meta)
+    _check_9_location_tokens(rows, meta)
+
+    return Manifest(path=path, meta=meta, rows=tuple(rows))
