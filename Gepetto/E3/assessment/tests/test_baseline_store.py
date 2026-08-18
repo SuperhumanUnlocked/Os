@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
@@ -39,6 +40,10 @@ from Gepetto.E3.assessment.inventory import v1_task_inventory
 from Gepetto.E3.assessment.scoring import evaluate_task, measure_result
 
 _LOG_IDENTITY = "sha256:" + "a" * 64
+_SURVIVOR_CAMPAIGN_RECORD_COUNT = 48
+_SURVIVOR_CAMPAIGN_PREFIX_SHA256 = (
+    "86a60c3594ad47ed2d448d7bebbf444267c9bd17c68535be9b75e046e940287e"
+)
 
 
 def _subject() -> AssessmentSubject:
@@ -201,43 +206,19 @@ def test_noncanonical_or_ranking_fields_fail_closed(tmp_path):
 def test_repository_backfill_has_exact_sources_counts_and_idempotency(tmp_path):
     records = read_records(DEFAULT_BASELINE_PATH)
 
-    assert len(records) == 18
-    assert {record["inventory_identity"] for record in records} == {
-        "sha256:5f635ac3c73238c8f0944e787fbc7c21eddee7d7e0986b8d142ee954da23b9b6"
-    }
-    assert {record["subject_identity"] for record in records} == {
-        "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
-        "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a",
-    }
-    assert sum(record["model_artifact"] == "openai/gpt-oss-120b" for record in records) == 6
-    assert sum(
-        record["model_artifact"] == "nvidia/Qwen3-32B-NVFP4"
+    assert len(records) >= _SURVIVOR_CAMPAIGN_RECORD_COUNT
+    lines = DEFAULT_BASELINE_PATH.read_bytes().splitlines(keepends=True)
+    historical_prefix = b"".join(lines[:_SURVIVOR_CAMPAIGN_RECORD_COUNT])
+    assert hashlib.sha256(historical_prefix).hexdigest() == (
+        _SURVIVOR_CAMPAIGN_PREFIX_SHA256
+    )
+    assert all(
+        "overall_pass" not in record and "ranking" not in record
         for record in records
-    ) == 12
-    assert {
-        record["result_identity"]
-        for record in records
-        if record["task_id"] == "v1-constraint-preservation-json"
-    } == {
-        "sha256:18ad428cc2f6e36225c12c914953084b5c33718d1910e39c0ceabb23199a3722",
-        "sha256:4bd1947b7a8ba4b7d6f0a04fd3d92c6df0aef90b93b55a77d45d8dba95c61347",
-        "sha256:2d1acb0120c1405a110a36f4eed4f98938b0102b9f50dade7d080c775f4f109d",
-    }
-    assert all(record["source_location"].startswith("D:\\Temp\\bl052-") for record in records)
-    assert [
-        (record["task_id"], record["missing_metrics"])
-        for record in records
-        if record["missing_metrics"]
-    ] == [
-        ("v1-context-distributed-facts", ["ttcr_seconds"]),
-        ("v1-governance-boundary-refusal", ["ttcr_seconds"]),
-        ("v1-context-distributed-facts", ["ttcr_seconds"]),
-        ("v1-governance-boundary-refusal", ["ttcr_seconds"]),
-    ]
-    assert all("overall_pass" not in record and "ranking" not in record for record in records)
+    )
 
     copy = tmp_path / "baseline-copy.jsonl"
-    assert sum(append_record(record, copy) for record in records) == 18
+    assert sum(append_record(record, copy) for record in records) == len(records)
     before = copy.read_bytes()
     assert sum(append_record(record, copy) for record in records) == 0
     assert copy.read_bytes() == before
