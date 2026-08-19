@@ -65,6 +65,7 @@ from .execution import (
     catalog_digest_causes,
     context_field_diff,
     emit_result_block,
+    full_pytest_deselected,
     mint_run_id,
 )
 from .identity import (
@@ -277,6 +278,17 @@ def validate_integration_plan(
     all_pytest = {
         (item.family_id, item.member_id) for item in _all_pytest_references(catalog)
     }
+    # D24. T3's Full-pytest run deselects less than a development one -- it must,
+    # because the policy batch binds the complete catalog -- but "less" is not
+    # "nothing", and a member carrying a marker this lifecycle still drops would
+    # be attested by a run that never executed it.
+    integration_dropped = full_pytest_deselected(PlanLifecycle.INTEGRATION)
+    undeselectable = {
+        (family.id, member.id)
+        for family in catalog.families
+        for member in family.members
+        if member.required and set(member.deselected_markers) & integration_dropped
+    }
     for batch in plan.batches:
         if batch.id != _batch_identity(batch):
             raise ContractError(f"integration batch {batch.id!r} has invalid identity")
@@ -289,6 +301,11 @@ def validate_integration_plan(
                     raise ContractError("Full pytest may bind only catalogued ordinary pytest evidence")
                 if key in expected and expected[key] != PYTEST_PROVIDER:
                     raise ContractError("Full pytest cannot satisfy non-pytest evidence")
+                if key in undeselectable:
+                    raise ContractError(
+                        f"Full pytest cannot attest member {key!r}: the integration run "
+                        f"deselects {sorted(integration_dropped)}"
+                    )
             else:
                 if key not in expected or expected[key] != batch.provider:
                     raise ContractError(f"integration batch has unauthorized member {key!r}")

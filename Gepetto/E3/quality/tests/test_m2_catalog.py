@@ -44,6 +44,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
+from Gepetto.E3.quality.tests import assert_global_substitution_shape
 
 EXPECTED_M2_IDS = (
     "m2.action_vocabulary",
@@ -197,8 +198,9 @@ class TestM2Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
     def test_owner_containment_requires_complete_m2_boundary(self, catalog):
         path = "Gepetto/M2/legacy_internal.py"
@@ -206,8 +208,9 @@ class TestM2Planning:
         assert incomplete.requested_gate is GateLevel.T2
         assert set(incomplete.family_ids) == {family.id for family in catalog.families}
         assert {batch.provider for batch in incomplete.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, incomplete)
 
         complete = complete_m2_boundary(catalog)
         contained = plan_development(changeset(complete, entry(path)), complete)
@@ -220,8 +223,9 @@ class TestM2Planning:
         unmapped = plan_development(changeset(catalog, entry(unmapped_path)), catalog)
         assert unmapped.requested_gate is GateLevel.T2
         assert {batch.provider for batch in unmapped.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, unmapped)
         assert tuple(reason.code for reason in unmapped.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
 
         structural_path = "Gepetto/M2/flow/new_provider.py"
@@ -233,8 +237,9 @@ class TestM2Planning:
             ReasonCode.STRUCTURAL_EXPANSION,
         )
         assert {batch.provider for batch in structural.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, structural)
 
     def test_delete_and_rename_of_mapped_surfaces_remain_covered(self, catalog):
         deleted = plan_development(changeset(

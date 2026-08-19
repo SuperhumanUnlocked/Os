@@ -10,14 +10,13 @@ copy contract content into it.
   happens here; do not read or write another lane's worktree.
 - **Package root** = this root; imports are `Gepetto.<subpackage>`.
 
-## Canonical contract — READ IT FIRST
+## Canonical executor contract — READ IT FIRST
 
-    D:\Gepetto_PM\Contracts\CLAUDE.md
+    D:\Gepetto_PM\master.md §3
 
-Read it at the start of every session, before any other file. It is the single
-source for operating authority, validation gates, commit rules, and conventions.
-If this bootstrap and the canonical contract ever disagree, the canonical
-contract wins — report the conflict, do not resolve it yourself.
+Read §3 at the start of every executor session together with the current WO.
+Read §6 only when required by the WO's declared evidence or gates.
+Do not bootstrap-read BL concepts, backlog, prior WOs, mailbox, or history.
 
 ## PM truth
 

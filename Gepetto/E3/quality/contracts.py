@@ -38,6 +38,13 @@ from .identity import (
 
 SCHEMA_VERSION = 1
 
+# Markers a substituting Full-pytest run may drop. A member carrying one is real
+# evidence -- it simply cannot be attested by a run that deselects it, so it
+# declares the marker here and planning keeps it out of that substitution. The
+# tuple is the single source of the deselection vocabulary: execution derives the
+# provider's own `-m` expression from it, so the two cannot drift apart.
+DESELECTABLE_MARKERS: tuple[str, ...] = ("live", "process")
+
 
 class _ClosedEnum(str, Enum):
     @classmethod
@@ -149,6 +156,7 @@ class EvidenceMember:
     role: MemberRole
     derivation: MemberDerivation
     required: bool = True
+    deselected_markers: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         require_text(self.id, field="member.id")
@@ -162,10 +170,23 @@ class EvidenceMember:
             raise ContractError("a diagnostic member cannot be required evidence")
         if self.role is MemberRole.ORACLE and self.derivation is MemberDerivation.SELF_DERIVED:
             raise ContractError("a self-derived member cannot be declared as an oracle")
+        if not isinstance(self.deselected_markers, tuple) or not all(
+            isinstance(marker, str) and marker for marker in self.deselected_markers
+        ):
+            raise ContractError("member.deselected_markers must be a tuple of non-empty strings")
+        _unique(self.deselected_markers, field="member.deselected_markers")
+        undeclarable = sorted(set(self.deselected_markers) - set(DESELECTABLE_MARKERS))
+        if undeclarable:
+            raise ContractError(
+                f"member.deselected_markers {undeclarable} name no marker any provider "
+                f"deselects; declarable markers are {list(DESELECTABLE_MARKERS)}"
+            )
+        object.__setattr__(self, "deselected_markers", tuple(sorted(self.deselected_markers)))
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "derivation": self.derivation.value,
+            "deselected_markers": list(self.deselected_markers),
             "id": self.id,
             "provider": self.provider,
             "required": self.required,
@@ -176,7 +197,9 @@ class EvidenceMember:
     def from_dict(cls, value: Any) -> Self:
         item = strict_object(
             value,
-            required=("id", "provider", "role", "derivation", "required"),
+            required=(
+                "id", "provider", "role", "derivation", "required", "deselected_markers",
+            ),
             contract="EvidenceMember",
         )
         return cls(
@@ -185,6 +208,9 @@ class EvidenceMember:
             role=MemberRole.parse(item["role"], field="member role"),
             derivation=MemberDerivation.parse(item["derivation"], field="member derivation"),
             required=_bool(item["required"], field="member.required"),
+            deselected_markers=tuple(
+                _sequence(item["deselected_markers"], field="member.deselected_markers")
+            ),
         )
 
 

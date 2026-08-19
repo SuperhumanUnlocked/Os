@@ -99,6 +99,14 @@ _SHELL_PARAMS = [pytest.param(s, id="%s-%s" % (s.name, s.version)) for s in _SHE
     or [pytest.param(None, id="no-powershell")]
 
 pytestmark = [
+    # D24. Every case in this module builds a throwaway repository and drives the
+    # tool through a real PowerShell child, once per installed edition. That is
+    # the point of the module and it is not negotiable evidence -- it is simply
+    # minutes, not seconds, so the substituting development Full-pytest run drops
+    # it and the planner keeps these members on their own standard batch instead.
+    # Module-level rather than per-class: the marker describes how the evidence is
+    # produced, and every case here is produced the same way.
+    pytest.mark.process,
     pytest.mark.skipif(not _SHELLS, reason="no PowerShell edition available"),
     pytest.mark.skipif(shutil.which("git") is None, reason="git not available"),
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),

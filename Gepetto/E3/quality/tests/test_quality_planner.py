@@ -49,6 +49,10 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
+from Gepetto.E3.quality.tests import (
+    assert_global_substitution_shape,
+    marker_exempt_members,
+)
 
 
 def execution_context() -> ExecutionContext:
@@ -179,7 +183,7 @@ class TestContainment:
         assert catalog.boundary("S1").complete is False
         full = batches_for(plan, "full_pytest")
         assert len(full) == 1
-        assert not batches_for(plan, "pytest")
+        assert_global_substitution_shape(catalog, plan)
 
     def test_custom_complete_owner_boundary_uses_owner_containment_without_full_pytest(
         self, catalog
@@ -214,18 +218,22 @@ class TestContainment:
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert reason_pairs(plan) == ((ReasonCode.UNMAPPED_CHANGED_PATH, path),)
         assert len(batches_for(plan, "full_pytest")) == 1
-        assert not batches_for(plan, "pytest")
         full_references = {
             (ref.family_id, ref.member_id)
             for ref in batches_for(plan, "full_pytest")[0].members
         }
+        # D24. Every required pytest member the full run really executes, and
+        # only those: a member declaring a marker the run deselects is not a
+        # member the run can stand in for, so it is subtracted here and proven
+        # present on its own batch instead.
         expected_references = {
             (family.id, member.id)
             for family in catalog.families
             for member in family.members
             if member.required and member.provider == "pytest"
-        }
+        } - marker_exempt_members(catalog)
         assert full_references == expected_references
+        assert_global_substitution_shape(catalog, plan)
 
     def test_incomplete_shared_surface_uses_global_fallback(self, catalog):
         path = "Gepetto/EC/contracts/tool_catalog.py"
@@ -336,7 +344,7 @@ class TestChangeKindsAndExpansion:
         assert reason_pairs(plan) == ((ReasonCode.STRUCTURAL_EXPANSION, path),)
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert len(batches_for(plan, "full_pytest")) == 1
-        assert not batches_for(plan, "pytest")
+        assert_global_substitution_shape(catalog, plan)
 
 
 class TestDeterminismAndValidation:
@@ -437,8 +445,9 @@ class TestDeterminismAndValidation:
             changeset(custom, snapshot_entry("Gepetto/unmapped.py")), custom
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated", "python_validator"
+            "full_pytest", "pytest", "pytest_elevated", "python_validator"
         }
+        assert_global_substitution_shape(custom, plan)
         validator_batch = batches_for(plan, "python_validator")[0]
         assert tuple(
             (reference.family_id, reference.member_id)

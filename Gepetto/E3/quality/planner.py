@@ -133,9 +133,20 @@ def _batches(
         for member in sorted(family.members, key=lambda item: item.id):
             if not member.required:
                 continue
+            # D24. Substitution is a superset argument: the full run is allowed
+            # to stand in for a member because it executes that member too. A
+            # member whose marker the full run deselects breaks that argument --
+            # the superset no longer contains it -- so it is exempted and stays
+            # an ordinary pytest batch that really runs it. Never silently folded
+            # in: the difference between GLOBAL costing one full run and GLOBAL
+            # costing one full run plus a small standard batch is the difference
+            # between attesting and pretending.
+            substitutable = (
+                member.provider == PYTEST_PROVIDER and not member.deselected_markers
+            )
             provider = (
                 FULL_PYTEST_PROVIDER
-                if full_pytest_substitution and member.provider == PYTEST_PROVIDER
+                if full_pytest_substitution and substitutable
                 else member.provider
             )
             context = catalog.provider_context(provider)

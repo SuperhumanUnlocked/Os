@@ -31,6 +31,7 @@ from pathlib import Path
 import pytest
 
 from Gepetto.E3.quality import (
+    DESELECTABLE_MARKERS,
     DEV_INFRA_FAMILY_IDS,
     SCOPED_FAMILY_IDS,
     ChangeKind,
@@ -38,8 +39,10 @@ from Gepetto.E3.quality import (
     ContractError,
     EdgeQuality,
     EvidenceCatalog,
+    EvidencePlan,
     ExecutionContext,
     GateLevel,
+    PlanLifecycle,
     PrivilegeLevel,
     ReasonCode,
     SnapshotArea,
@@ -48,6 +51,12 @@ from Gepetto.E3.quality import (
     plan_development,
     representative_catalog,
     serialize,
+    validate_development_plan,
+)
+from Gepetto.E3.quality import execution as execution_module
+from Gepetto.E3.quality.tests import (
+    assert_global_substitution_shape,
+    marker_exempt_members,
 )
 
 EXPECTED_IDS = (
@@ -173,10 +182,17 @@ class TestDevInfraFamilies:
         family = catalog.family("dev.mutation_sentinel")
         assert family.owner == "E3"
         assert "after evidence invalidates verification" in family.property
+        # AP-5b added the T3 fingerprint module to the trigger set: the candidate
+        # identity the sentinel compares against is computed there, so a change to
+        # it can move the very value that decides whether verify still holds.
         assert family.triggers == (
-            "Gepetto/E3/devtools/tests/test_dev_lanes.py", "tools/dev-lanes.ps1"
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+            "Gepetto/E3/quality/integration.py",
+            "tools/dev-lanes.ps1",
         )
-        assert family.members[0].id.endswith("test_dev_lanes.py::TestVerifyGuards")
+        assert {member.id.removeprefix("pytest:").rpartition("::")[2] for member in family.members} == {
+            "TestVerifyGuards", "TestVerifyGuardsContinued", "TestCanonicalCandidateFingerprint",
+        }
 
 
 class TestDevInfraPlanning:
@@ -199,10 +215,14 @@ class TestDevInfraPlanning:
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
 
     def test_incomplete_unknown_and_structural_impact_broaden_safely(self, catalog):
+        # AP-5b closed the dependency-surface edge, so the surface that used to
+        # stand for INCOMPLETE here is now bounded. The unmapped neighbour below
+        # is what still proves the fail-closed path.
         incomplete_path = "Gepetto/E3/devtools/dep_surface.py"
         incomplete = plan_development(changeset(catalog, entry(incomplete_path)), catalog)
-        assert incomplete.requested_gate is GateLevel.T2
-        assert tuple(reason.code for reason in incomplete.reasons) == (ReasonCode.INCOMPLETE_EDGE,)
+        assert incomplete.requested_gate is GateLevel.T1
+        assert incomplete.family_ids == ("dev.dependency_surface_preflight",)
+        assert incomplete.reasons == ()
 
         unknown_path = "Gepetto/E3/devtools/new_guard.py"
         unknown = plan_development(changeset(catalog, entry(unknown_path)), catalog)
@@ -217,10 +237,11 @@ class TestDevInfraPlanning:
         assert tuple(reason.code for reason in structural.reasons) == (
             ReasonCode.STRUCTURAL_EXPANSION,
         )
-        for plan in (incomplete, unknown, structural):
+        for plan in (unknown, structural):
             assert {batch.provider for batch in plan.batches} == {
-                "full_pytest", "pytest_elevated"
+                "full_pytest", "pytest", "pytest_elevated"
             }
+            assert_global_substitution_shape(catalog, plan)
 
     def test_owner_containment_requires_complete_e3_boundary(self, catalog):
         path = "tools/legacy_helper.ps1"
@@ -278,8 +299,9 @@ class TestAssessmentContractMapping:
             ReasonCode.INCOMPLETE_EDGE,
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
 
 class TestDevInfraCatalogInvariants:
@@ -347,6 +369,51 @@ class TestDevInfraCatalogInvariants:
             )
 
 
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+def collect(*arguments: str) -> set[str]:
+    """Node ids pytest would select, via a real collect-only run.
+
+    Measured rather than parsed: a declaration about what a selector picks up is
+    only worth what pytest itself says, and decorators, fixtures, parametrisation
+    and marker inheritance are not readable from the source text.
+    """
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q",
+         "-p", "no:cacheprovider", *arguments],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+    return {
+        line.strip() for line in completed.stdout.splitlines()
+        if "::" in line and not line.startswith(" ")
+    }
+
+
+def selects(selector: str, node: str) -> bool:
+    """Whether a catalog selector picks up one collected node id.
+
+    The four shapes a member may take -- a directory, a file, a `file::Class`,
+    and a `file::[Class::]test` with or without a parametrise suffix -- and
+    nothing looser: the separator is always required, so `TestX` can never
+    swallow `TestXY` and `Gepetto/E3/tests` can never swallow `Gepetto/E3/testsuite`.
+    """
+    return (
+        node == selector
+        or node.startswith(selector + "::")
+        or node.startswith(selector + "[")
+        or node.startswith(selector + "/")
+    )
+
+
+def required_pytest_members(catalog):
+    for family in catalog.families:
+        for member in family.members:
+            if member.required and member.provider == "pytest":
+                yield family, member, member.id.removeprefix("pytest:")
+
+
 class TestLiveDeselectionInteraction:
     """D21. `full_pytest` deselects the `live` marker, so a required member that
     is live-marked would be silently dropped from a substituted run.
@@ -358,20 +425,7 @@ class TestLiveDeselectionInteraction:
     member may be live-marked, and this test goes red the day one is.
     """
 
-    @staticmethod
-    def collect(*arguments: str) -> set[str]:
-        """Node ids pytest would select, via a real collect-only run."""
-        completed = subprocess.run(
-            [sys.executable, "-m", "pytest", "--collect-only", "-q",
-             "-p", "no:cacheprovider", *arguments],
-            cwd=str(Path(__file__).resolve().parents[4]),
-            capture_output=True, text=True, check=False,
-            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[4])},
-        )
-        return {
-            line.strip() for line in completed.stdout.splitlines()
-            if "::" in line and not line.startswith(" ")
-        }
+    collect = staticmethod(collect)
 
     def test_no_required_member_is_live_marked(self, catalog):
         """The invariant the runtime cannot yet enforce.
@@ -473,9 +527,22 @@ class TestDirectoryScopedFamilies:
             for line in module.read_text(encoding="utf-8").splitlines()
             if line.startswith("def ")
         }
+        # AP-5b. The .githooks trigger covers .gitattributes too, and the bytes
+        # contract it governs is proven in the dev-lanes matrix, not in the drill
+        # module -- so the Family names one case from each body.
+        checkout_contract = (
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+            "::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
+        )
         selected = []
         for member in family.members:
-            path, separator, node = member.id.removeprefix("pytest:").partition("::")
+            selector = member.id.removeprefix("pytest:")
+            if selector == checkout_contract:
+                # The one member outside the drill module: it drives a real clone
+                # through a shell, so it is `process`-marked and declares it.
+                assert member.deselected_markers == ("process",)
+                continue
+            path, separator, node = selector.partition("::")
             # A node id that no longer resolves would silently select nothing and the
             # gate would pass vacuously, so the function must be proven present.
             assert separator == "::", member.id
@@ -490,6 +557,9 @@ class TestDirectoryScopedFamilies:
             "test_direct_master_commit_is_still_blocked_by_the_real_hook",
             "test_hook_self_test_mode_is_wired_into_both_hooks",
         ]
+        assert checkout_contract in {
+            member.id.removeprefix("pytest:") for member in family.members
+        }
 
     def test_hook_family_covers_every_hook_in_the_directory(self, catalog):
         triggers = tuple(catalog.family("dev.master_guard_hooks").triggers)
@@ -605,20 +675,45 @@ class TestDirectoryScopedFamilies:
         assert plan.reasons == ()
         assert len(plan.batches) == 1
         assert plan.batches[0].provider == "pytest"
-        assert len(plan.batches[0].members) == 4
+        assert len(plan.batches[0].members) == 5
 
-    def test_hooks_plus_an_incomplete_owner_surface_still_broadens_to_global(self, catalog):
-        # The hook Family removes UNMAPPED_CHANGED_PATH, but it cannot make T1 reachable
-        # for a changeset that also touches tools/: dev-lanes.ps1 only carries INCOMPLETE
-        # Families, and E3's boundary is declared incomplete, so that path alone is GLOBAL.
+    def test_hooks_plus_dev_lanes_is_now_bounded_t1(self, catalog):
+        """AP-5b (D25). Until this AP the same changeset was GLOBAL: every Family
+        `tools/dev-lanes.ps1` triggered was INCOMPLETE, and E3's containment
+        boundary is declared incomplete, so one tooling edit swept the repository.
+        Completing the four lane-lifecycle Families removes the only reason, and
+        the hook Family already covered the other path -- so the smallest
+        sufficient evidence set is now reachable and the gate is bounded."""
         plan = plan_development(changeset(
             catalog,
             entry(".githooks/pre-push"),
             entry("tools/dev-lanes.ps1"),
         ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.reasons == ()
+        assert plan.family_ids == (
+            "dev.dependency_surface_preflight",
+            "dev.gate_evidence_verified",
+            "dev.integration_candidate_state_machine",
+            "dev.master_guard_hooks",
+            "dev.mutation_sentinel",
+        )
+        # Bounded, and still executed for real: nothing here is substituted into a
+        # run that would deselect it, because T1 substitutes nothing at all.
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+    def test_an_e3_surface_outside_the_completed_families_still_broadens(self, catalog):
+        """The fail-closed path the test above used to prove. `tools/` is E3's,
+        the boundary is incomplete, and no Family claims this file -- so it is
+        still GLOBAL, and completing four Families did not weaken that."""
+        plan = plan_development(changeset(
+            catalog,
+            entry(".githooks/pre-push"),
+            entry("tools/legacy_helper.ps1"),
+        ), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert [(reason.code, reason.affected_surface) for reason in plan.reasons] == [
-            (ReasonCode.INCOMPLETE_EDGE, "tools/dev-lanes.ps1"),
+            (ReasonCode.INCOMPLETE_EDGE, "tools/legacy_helper.ps1"),
         ]
         assert plan.family_ids == tuple(sorted(family.id for family in catalog.families))
         assert "dev.master_guard_hooks" in plan.family_ids
@@ -635,3 +730,281 @@ class TestDirectoryScopedFamilies:
         assert tuple(reason.code for reason in plan.reasons) == (
             ReasonCode.STRUCTURAL_EXPANSION,
         )
+
+
+LANE_LIFECYCLE_FAMILY_IDS = (
+    "dev.dependency_surface_preflight",
+    "dev.gate_evidence_verified",
+    "dev.integration_candidate_state_machine",
+    "dev.mutation_sentinel",
+)
+DEV_LANES_MATRIX = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+LIFECYCLE_DRILL_MODULE = "Gepetto/E3/tests/test_lifecycle_drills.py"
+CONTROL_STATE_MODULE = "Gepetto/E3/tests/test_control_state_drills.py"
+
+
+class TestLaneLifecycleFamilyCompletion:
+    """AP-5b (D25). The four Families `tools/dev-lanes.ps1` triggers were three
+    INCOMPLETE edges and one complete one, which made every edit to the tool a
+    GLOBAL sweep. They are complete now, and completeness is a claim about
+    evidence, so each proof below is measured against what pytest collects rather
+    than against a list someone kept up to date by hand."""
+
+    def test_every_lane_lifecycle_family_is_derivable_complete_e3_evidence(self, catalog):
+        for family_id in LANE_LIFECYCLE_FAMILY_IDS:
+            family = catalog.family(family_id)
+            assert family.owner == "E3", family_id
+            assert family.edge_quality is EdgeQuality.DERIVABLE_COMPLETE, family_id
+            assert family.fallback == "OWNER:E3", family_id
+            assert family.semantic_proof_required is True, family_id
+            assert any(
+                member.required and member.role is not None for member in family.members
+            ), family_id
+            assert "tools/dev-lanes.ps1" in family.triggers, family_id
+
+    def test_no_lane_lifecycle_family_edge_is_left_incomplete(self, catalog):
+        # The planner reaches T1 only when EVERY Family a surface triggers is
+        # complete, so a single leftover INCOMPLETE edge on this trigger would
+        # make the whole completion inert. Stated against the trigger, not
+        # against the four ids, so a Family added here later cannot slip past.
+        for family in catalog.families:
+            if "tools/dev-lanes.ps1" in family.triggers:
+                assert family.edge_quality is not EdgeQuality.INCOMPLETE, family.id
+
+    def test_the_families_name_the_surfaces_the_tool_actually_calls(self, catalog):
+        # Measured against the script: dev-lanes.ps1 shells out to the T3 module
+        # for the candidate fingerprint, the candidate-bound plan and the bundle
+        # check, so that module is part of what these properties depend on.
+        script = (REPO_ROOT / "tools" / "dev-lanes.ps1").read_text(encoding="utf-8")
+        assert "Gepetto.E3.quality.integration" in script
+        for family_id in (
+            "dev.integration_candidate_state_machine",
+            "dev.gate_evidence_verified",
+            "dev.mutation_sentinel",
+        ):
+            assert "Gepetto/E3/quality/integration.py" in catalog.family(family_id).triggers
+        # The execute leg of that same module builds its provider command in the
+        # execution module, and the production-workflow evidence drives it.
+        assert "Gepetto/E3/quality/execution.py" in catalog.family(
+            "dev.gate_evidence_verified"
+        ).triggers
+        # And nothing claims a dependency on the lane wrapper: dev-lanes.ps1 never
+        # invokes it, so naming it here would be decoration, not a dependency.
+        for family_id in LANE_LIFECYCLE_FAMILY_IDS:
+            assert "tools/lane-exec.ps1" not in catalog.family(family_id).triggers
+
+    def test_the_lane_lifecycle_families_partition_the_dev_lanes_matrix_exactly(self, catalog):
+        """Completeness, measured. Every case in the matrix belongs to exactly one
+        Family -- none left over (a case the tool's own gate would not run) and
+        none named twice (a case charged to two properties).
+
+        The hook Family joins the four here for one case: the checkout-bytes
+        contract lives in this module but proves a `.githooks` property, so it is
+        owned there. Excluding it would leave that case unowned, which is the very
+        defect this proof exists to catch."""
+        module_nodes = {
+            node for node in collect(DEV_LANES_MATRIX)
+            if node.startswith(DEV_LANES_MATRIX + "::")
+        }
+        assert module_nodes, "the matrix must collect, or this proves nothing"
+        owners: dict[str, list[str]] = {}
+        for family_id in (*LANE_LIFECYCLE_FAMILY_IDS, "dev.master_guard_hooks"):
+            for member in catalog.family(family_id).members:
+                selector = member.id.removeprefix("pytest:")
+                if not selector.startswith(DEV_LANES_MATRIX):
+                    continue
+                hit = {node for node in module_nodes if selects(selector, node)}
+                assert hit, (family_id, selector, "selects nothing")
+                for node in hit:
+                    owners.setdefault(node, []).append(f"{family_id}::{selector}")
+        assert sorted(module_nodes - set(owners)) == []
+        assert {node: names for node, names in owners.items() if len(names) > 1} == {}
+
+    def test_the_drills_are_named_where_they_drill_and_nowhere_else(self, catalog):
+        """The AP-2/AP-5a drills reach the states the matrix cannot reproduce in
+        place. Same partition rule, across the three Families that draw on the
+        lifecycle drill module -- the hook Family owns the four hook drills, the
+        dependency Family the five dependency ones, the state machine the rest."""
+        module_nodes = {
+            node for node in collect(LIFECYCLE_DRILL_MODULE)
+            if node.startswith(LIFECYCLE_DRILL_MODULE + "::")
+        }
+        assert module_nodes
+        owners: dict[str, list[str]] = {}
+        for family_id in (*LANE_LIFECYCLE_FAMILY_IDS, "dev.master_guard_hooks"):
+            for member in catalog.family(family_id).members:
+                selector = member.id.removeprefix("pytest:")
+                if not selector.startswith(LIFECYCLE_DRILL_MODULE):
+                    continue
+                for node in module_nodes:
+                    if selects(selector, node):
+                        owners.setdefault(node, []).append(family_id)
+        assert sorted(module_nodes - set(owners)) == []
+        assert {node: names for node, names in owners.items() if len(names) > 1} == {}
+        # The control-state module is named whole rather than case by case: every
+        # case in it drills one discriminated control state and nothing else.
+        state_machine = {
+            member.id.removeprefix("pytest:")
+            for member in catalog.family("dev.integration_candidate_state_machine").members
+        }
+        assert CONTROL_STATE_MODULE in state_machine
+        assert not any(
+            selector.startswith(CONTROL_STATE_MODULE + "::") for selector in state_machine
+        )
+
+    def test_every_member_selector_still_resolves_to_collected_evidence(self, catalog):
+        """A node id that stopped resolving selects nothing, and a batch that
+        selects nothing passes. `dev.integration_candidate_state_machine` carried
+        exactly that defect into this AP -- a class named `TestLockContention`
+        that had been renamed `TestRunContention` -- so the class name is proven
+        against collection now instead of being trusted."""
+        universe = collect("Gepetto")
+        assert len(universe) > 1000, "the collect-only run must have succeeded"
+        unresolved = [
+            (family.id, selector)
+            for family, _member, selector in required_pytest_members(catalog)
+            if not any(selects(selector, node) for node in universe)
+        ]
+        assert unresolved == []
+
+    def test_a_dev_lanes_only_changeset_is_bounded_t1(self, catalog):
+        plan = plan_development(changeset(catalog, entry("tools/dev-lanes.ps1")), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.reasons == ()
+        assert plan.family_ids == LANE_LIFECYCLE_FAMILY_IDS
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+
+class TestProcessDeselectionInvariant:
+    """D24's binding invariant: no plan may attest a `process`-marked member
+    without executing it.
+
+    The `live` guard above holds its property by forbidding such members outright
+    -- host contact has no place in a gate. `process` is the opposite case: the
+    evidence is wanted, it just costs minutes, so it is kept OUT of the
+    substituting run rather than out of the catalog, and these proofs are about
+    that exemption actually happening."""
+
+    def test_every_required_member_declares_exactly_the_markers_it_carries(self, catalog):
+        """The declaration is not maintained by hand.
+
+        Each member is resolved against the tests pytest reports for each
+        deselectable marker. A member that carries one must declare it, a member
+        that does not must not, and a member whose cases are split -- some marked,
+        some not -- is refused outright: the run would execute part of it and the
+        receipt would credit all of it."""
+        universe = collect("Gepetto")
+        marked = {marker: collect("Gepetto", "-m", marker) for marker in DESELECTABLE_MARKERS}
+        assert marked["process"], "the process marker must select something"
+        assert marked["live"], "the live marker must select something"
+
+        offenders = []
+        for family, member, selector in required_pytest_members(catalog):
+            nodes = {node for node in universe if selects(selector, node)}
+            assert nodes, (family.id, selector)
+            carried = set()
+            for marker, marked_nodes in marked.items():
+                overlap = nodes & marked_nodes
+                if not overlap:
+                    continue
+                if overlap != nodes:
+                    offenders.append((family.id, selector, f"{marker}: partially marked"))
+                    continue
+                carried.add(marker)
+            if carried != set(member.deselected_markers):
+                offenders.append((
+                    family.id, selector,
+                    f"declares {sorted(member.deselected_markers)}, carries {sorted(carried)}",
+                ))
+        assert offenders == []
+
+    def test_the_matrix_members_are_exactly_the_process_marked_evidence(self, catalog):
+        exempt = marker_exempt_members(catalog)
+        assert exempt, "the exemption must have members, or the mechanism is untested"
+        assert {family_id for family_id, _ in exempt} == set(
+            LANE_LIFECYCLE_FAMILY_IDS
+        ) | {"dev.master_guard_hooks"}
+        assert all(
+            member_id.removeprefix("pytest:").startswith(DEV_LANES_MATRIX)
+            for _family, member_id in exempt
+        )
+
+    def test_no_member_is_deselected_out_of_its_own_family_execution_path(self, catalog):
+        """The property MUST-1 asks for, stated per Family.
+
+        For every Family, in the plan its own trigger produces and in the GLOBAL
+        plan alike, each required member lands on a batch whose provider really
+        executes it. `full_pytest` executes a member only if the run does not
+        deselect a marker that member declares."""
+        dropped = execution_module.full_pytest_deselected(PlanLifecycle.DEVELOPMENT)
+        plans = [
+            plan_development(changeset(catalog, entry(trigger)), catalog)
+            for trigger in ("tools/dev-lanes.ps1", ".githooks/pre-push")
+        ]
+        plans.append(plan_development(changeset(catalog, entry("Gepetto/M2/service.py")), catalog))
+        for plan in plans:
+            for batch in plan.batches:
+                if batch.provider != "full_pytest":
+                    continue
+                for reference in batch.members:
+                    member = next(
+                        item for item in catalog.family(reference.family_id).members
+                        if item.id == reference.member_id
+                    )
+                    assert set(member.deselected_markers) & dropped == set(), (
+                        plan.requested_gate, reference
+                    )
+
+    def test_the_global_hard_case_runs_the_matrix_instead_of_thinning_it(self, catalog):
+        """The case D24 names: a changeset that is GLOBAL *and* points at a
+        tooling Family whose members are `process`-marked. Under GLOBAL the pytest
+        members substitute into `full_pytest`, which deselects those members -- so
+        without the exemption the batch would exit 0 on thousands of other tests
+        and the receipt would attest a matrix that never ran."""
+        plan = plan_development(changeset(
+            catalog,
+            entry("tools/dev-lanes.ps1"),
+            entry("Gepetto/E3/quality/execution.py"),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert_global_substitution_shape(catalog, plan)
+        ordinary = [batch for batch in plan.batches if batch.provider == "pytest"]
+        assert len(ordinary) == 1
+        assert {
+            (reference.family_id, reference.member_id) for reference in ordinary[0].members
+        } == marker_exempt_members(catalog)
+        assert ordinary[0].required_context.privilege is PrivilegeLevel.STANDARD
+
+    def test_a_plan_that_folds_a_marked_member_into_the_full_run_is_refused(self, catalog):
+        """The other half of run-or-block. The planner will not build such a plan,
+        but a stale one on disk, or a hand-written one, must not be executable --
+        so the refusal lives where the plan is bound to the live catalog, not only
+        where it is built."""
+        plan = plan_development(changeset(catalog, entry("Gepetto/M2/service.py")), catalog)
+        validate_development_plan(plan, catalog)
+
+        full = next(batch for batch in plan.batches if batch.provider == "full_pytest")
+        ordinary = next(batch for batch in plan.batches if batch.provider == "pytest")
+        merged = replace(
+            full,
+            id="batch:pending",
+            members=tuple(sorted(
+                set(full.members) | set(ordinary.members),
+                key=lambda item: (item.family_id, item.member_id),
+            )),
+        )
+        merged = replace(merged, id=execution_module._batch_identity(merged))
+        thinned = EvidencePlan.create(
+            requested_gate=plan.requested_gate,
+            lifecycle=plan.lifecycle,
+            source_identity=plan.source_identity,
+            catalog_digest=plan.catalog_digest,
+            family_ids=plan.family_ids,
+            reasons=plan.reasons,
+            batches=tuple(
+                batch for batch in plan.batches if batch.provider not in ("full_pytest", "pytest")
+            ) + (merged,),
+        )
+        with pytest.raises(ContractError, match="without executing"):
+            validate_development_plan(thinned, catalog)

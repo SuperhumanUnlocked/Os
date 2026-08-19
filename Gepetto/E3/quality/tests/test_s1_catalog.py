@@ -47,6 +47,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
+from Gepetto.E3.quality.tests import assert_global_substitution_shape
 
 EXPECTED_OWNERS = {
     "s1.workspace_path_containment": "S1",
@@ -142,8 +143,9 @@ class TestRelocation:
             (ReasonCode.CATALOG_CHANGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
 
 class TestFrozenFamilies:
@@ -219,8 +221,9 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
     def test_bounded_s1_change_selects_only_complete_family(self, catalog):
         plan = plan_development(changeset(
@@ -249,8 +252,9 @@ class TestS1Planning:
             (ReasonCode.INCOMPLETE_EDGE, path),
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
         path = "Gepetto/EC/file_service/known_owner_neighbor.py"

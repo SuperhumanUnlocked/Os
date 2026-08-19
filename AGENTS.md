@@ -2,13 +2,13 @@
 
 This file is a **pointer, not a contract**. It carries no policy of its own.
 
-## Canonical contract — READ IT FIRST
+## Canonical executor contract — READ IT FIRST
 
-    D:\Gepetto_PM\Contracts\AGENTS.md
+    D:\Gepetto_PM\master.md §3
 
-Read it before any other file. It is the single source for operating authority,
-validation gates, commit rules, and conventions. If this bootstrap and the
-canonical contract disagree, the canonical contract wins.
+Read §3 at the start of every executor session together with the current WO.
+Read §6 only when required by the WO's declared evidence or gates.
+Do not bootstrap-read BL concepts, backlog, prior WOs, mailbox, or history.
 
 ## PM truth
 

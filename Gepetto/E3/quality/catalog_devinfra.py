@@ -52,6 +52,7 @@ def _member(
     selector: str,
     *,
     provider: str = PYTEST_PROVIDER,
+    deselected_markers: tuple[str, ...] = (),
 ) -> EvidenceMember:
     prefix = "pytest-elevated" if provider == ELEVATED_PYTEST_PROVIDER else "pytest"
     return EvidenceMember(
@@ -59,7 +60,20 @@ def _member(
         provider,
         MemberRole.ORACLE,
         MemberDerivation.INDEPENDENT,
+        deselected_markers=deselected_markers,
     )
+
+
+def _matrix_member(selector: str) -> EvidenceMember:
+    """A member of the `process`-marked dev-lanes matrix.
+
+    Declaring the marker is what keeps the member honest: a substituting
+    development Full-pytest run deselects `process`, so planning must not fold
+    this member into that run. It stays on its own standard batch and executes.
+    The declaration is not maintained by hand -- the catalog test measures each
+    member against the markers pytest actually reports and fails on any drift.
+    """
+    return _member(selector, deselected_markers=("process",))
 
 
 def _family(
@@ -85,10 +99,126 @@ def _family(
     )
 
 
+LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
+DEV_LANES_TESTS = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
+CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
+QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
+QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
+
+# AP-5b. The lane-lifecycle Families are enumerated against two evidence bodies
+# and nothing else. test_dev_lanes.py is the PS 5.1/7.x subprocess matrix; the
+# AP-2/AP-5a drills under Gepetto/E3/tests reach the states the matrix cannot
+# reproduce in place -- a stale target, a foreign upstream, a legacy lock, a dead
+# lock owner, an injected merge failure, out-of-band movement mid-run.
+#
+# Granularity follows the AP-4c precedent: a container is named whole when every
+# case inside it proves the same Family property, and is broken down to node ids
+# only where it straddles two Families. TestReturnBranchFreshness, TestHappyPath
+# and TestIllegalPhase straddle; nothing else does.
+#
+# The drill modules are deliberately NOT triggers of these Families. Editing a
+# drill changes evidence, not the tool, and dev.lifecycle_drill_surface already
+# runs that whole directory for a Gepetto/E3/tests change. Naming them as
+# triggers here would pull the minutes-long matrix into every drill edit and
+# prove nothing more.
+
+# The dependency contract: detected from the named branch, authorized only by a
+# declared maintenance lane. The matrix proves the branch-vs-worktree verdict and
+# the authority rule; the drills prove a change master authored is not charged to
+# the lane, and that a real lane-authored one still is.
+_DEPENDENCY_SURFACE_EVIDENCE: tuple[str, ...] = (
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_undeclared_dependency_change_is_blocked",
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_declared_dependency_maintenance_is_allowed",
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_maintenance_word_in_bl_name_does_not_authorize",
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_verdict_follows_the_named_branch_not_the_worktree",
+)
+_DEPENDENCY_SURFACE_DRILLS: tuple[str, ...] = (
+    f"{LIFECYCLE_DRILLS}::test_dependency_moved_by_master_is_not_charged_to_the_target",
+    f"{LIFECYCLE_DRILLS}::test_target_authored_dependency_change_is_still_detected",
+    f"{LIFECYCLE_DRILLS}::test_lane_authored_dependency_change_is_undeclared",
+    f"{LIFECYCLE_DRILLS}::test_a_maintenance_lane_declares_the_same_change",
+    f"{LIFECYCLE_DRILLS}::test_master_authored_dependency_change_is_not_charged_to_the_lane",
+)
+
+# The control state itself: which phases exist, which transitions are legal, what
+# happens to the lane when one fails, and who may move master at the end. The
+# master guards sit here rather than with the hook Family because what they
+# enforce is a phase predicate -- nothing reaches master unless the recorded run
+# says VERIFIED -- and a corrupt or missing lock is a state-machine fault.
+_STATE_MACHINE_EVIDENCE: tuple[str, ...] = (
+    f"{DEV_LANES_TESTS}::TestPreconditions",
+    f"{DEV_LANES_TESTS}::TestHappyPath::test_preflight_ok_on_a_clean_pushed_branch",
+    f"{DEV_LANES_TESTS}::TestHappyPath::test_prepare_stages_a_candidate_and_locks",
+    f"{DEV_LANES_TESTS}::TestHappyPath::test_release_after_operator_commit_clears_the_lock",
+    f"{DEV_LANES_TESTS}::TestHappyPath::test_status_reports_each_phase",
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_stale_return_fast_forwards_locally_then_requires_retry",
+    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_divergent_return_blocks_without_mutation",
+    f"{DEV_LANES_TESTS}::TestRunContention",
+    f"{DEV_LANES_TESTS}::TestControlStateLifecycle",
+    f"{DEV_LANES_TESTS}::TestMergeFailure",
+    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_release_without_verify",
+    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_abort_without_a_lock",
+    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_release_without_the_operator_commit_is_blocked",
+    f"{DEV_LANES_TESTS}::TestAbort",
+    f"{DEV_LANES_TESTS}::TestLinkedWorktreeReturnBranch",
+    f"{DEV_LANES_TESTS}::TestMasterCommitGuard",
+    f"{DEV_LANES_TESTS}::TestMasterPushGuard",
+    f"{DEV_LANES_TESTS}::TestForbiddenVerbs",
+)
+# status is the read-only projection of the same control state, so its verdict
+# matrix belongs to the Family that owns the state -- as
+# test_status_reports_each_phase above already did before this AP.
+_STATE_MACHINE_DRILLS: tuple[str, ...] = (
+    f"{LIFECYCLE_DRILLS}::test_stale_target_blocks_naming_the_target_and_the_sync_command",
+    f"{LIFECYCLE_DRILLS}::test_target_behind_its_own_upstream_blocks",
+    f"{LIFECYCLE_DRILLS}::test_target_tracking_origin_master_blocks",
+    f"{LIFECYCLE_DRILLS}::test_unresolvable_target_blocks_with_its_own_cause",
+    f"{LIFECYCLE_DRILLS}::test_clean_target_passes_the_gate_and_control_moves_on",
+    f"{LIFECYCLE_DRILLS}::test_status_mutates_nothing_at_all",
+    f"{LIFECYCLE_DRILLS}::test_status_reports_every_worktree_git_lists",
+    f"{LIFECYCLE_DRILLS}::test_merged_branch_is_retirement_eligible",
+    f"{LIFECYCLE_DRILLS}::test_unpushed_merged_branch_is_not_retirement_eligible",
+    f"{LIFECYCLE_DRILLS}::test_branch_missing_latest_origin_master_is_sync_required",
+    f"{LIFECYCLE_DRILLS}::test_wrong_upstream_is_named_against_the_expected_one",
+    f"{LIFECYCLE_DRILLS}::test_branch_without_an_upstream_says_so",
+    f"{LIFECYCLE_DRILLS}::test_branch_type_comes_from_the_name_token",
+    f"{LIFECYCLE_DRILLS}::test_stale_local_master_changes_no_verdict",
+    f"{LIFECYCLE_DRILLS}::test_fetch_is_refused_while_an_integration_run_holds_the_lane",
+    f"{LIFECYCLE_DRILLS}::test_fetch_without_a_lock_moves_only_remote_tracking_refs",
+    f"{LIFECYCLE_DRILLS}::test_freshness_is_stamped_and_never_implied",
+    f"{LIFECYCLE_DRILLS}::test_status_never_asserts_declared_authority",
+    # Whole module: every case in it drills one discriminated control state --
+    # acquisition, the pre-BL-129 lock, the D5 binding, D16 abort, the D8 result
+    # contract, D6 lock recovery. None of it proves anything else.
+    CONTROL_STATE_DRILLS,
+)
+
+# Reaching VERIFIED: the candidate-bound T3 plan, the policy that binds Full
+# pytest to it, the bundle that must match the exact candidate, and the two
+# transition cases that make VERIFIED a consequence of accepted evidence rather
+# than of asking for it.
+_GATE_EVIDENCE: tuple[str, ...] = (
+    f"{DEV_LANES_TESTS}::TestHappyPath::test_verify_promotes_to_verified",
+    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_verify_without_prepare",
+    f"{DEV_LANES_TESTS}::TestCandidateBoundT3",
+    f"{DEV_LANES_TESTS}::TestCandidateValidationAndProductionWorkflow",
+)
+
+# Identity and mutation: the fingerprint is computed the same way twice, moves
+# when the index moves, and refuses to exist when it cannot be computed -- and
+# tracked, untracked or upstream movement after evidence invalidates verify.
+_MUTATION_SENTINEL_EVIDENCE: tuple[str, ...] = (
+    f"{DEV_LANES_TESTS}::TestVerifyGuards",
+    f"{DEV_LANES_TESTS}::TestVerifyGuardsContinued",
+    f"{DEV_LANES_TESTS}::TestCanonicalCandidateFingerprint",
+)
+
+
 def devinfra_families() -> tuple[EvidenceFamily, ...]:
     """Build the frozen AP-2d Families without filesystem-dependent state."""
-    lane_exec = "Gepetto/E3/devtools/tests/test_lane_exec.py"
-    dev_lanes = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+    lane_exec = LANE_EXEC_TESTS
+    dev_lanes = DEV_LANES_TESTS
     return (
         _family(
             "dev.lane_provenance",
@@ -159,10 +289,11 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 "tools/dev-lanes.ps1",
                 dev_lanes,
             ),
-            EdgeQuality.INCOMPLETE,
+            EdgeQuality.DERIVABLE_COMPLETE,
             (
                 _member("Gepetto/E3/devtools/tests/test_dep_surface.py"),
-                _member(f"{dev_lanes}::TestPreconditions"),
+                *(_matrix_member(selector) for selector in _DEPENDENCY_SURFACE_EVIDENCE),
+                *(_member(selector) for selector in _DEPENDENCY_SURFACE_DRILLS),
             ),
         ),
         _family(
@@ -180,32 +311,34 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "dev.integration_candidate_state_machine",
             "Integration candidates move only through the declared lock, prepare, verify, abort, and release phases.",
             "integration_candidate_state_machine",
-            ("tools/dev-lanes.ps1", dev_lanes),
-            EdgeQuality.INCOMPLETE,
+            ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
+            EdgeQuality.DERIVABLE_COMPLETE,
             (
-                _member(f"{dev_lanes}::TestHappyPath"),
-                _member(f"{dev_lanes}::TestLockContention"),
-                _member(f"{dev_lanes}::TestIllegalPhase"),
-                _member(f"{dev_lanes}::TestAbort"),
+                *(_matrix_member(selector) for selector in _STATE_MACHINE_EVIDENCE),
+                *(_member(selector) for selector in _STATE_MACHINE_DRILLS),
             ),
         ),
         _family(
             "dev.gate_evidence_verified",
             "VERIFIED is reached only after candidate identity remains stable and declared gate evidence has been accepted.",
             "gate_evidence_verified",
-            ("tools/dev-lanes.ps1", dev_lanes),
-            EdgeQuality.INCOMPLETE,
             (
-                _member(f"{dev_lanes}::TestHappyPath::test_verify_promotes_to_verified"),
-                _member(f"{dev_lanes}::TestIllegalPhase::test_verify_without_prepare"),
+                "tools/dev-lanes.ps1",
+                dev_lanes,
+                QUALITY_EXECUTION,
+                QUALITY_INTEGRATION,
             ),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            tuple(_matrix_member(selector) for selector in _GATE_EVIDENCE),
         ),
         _family(
             "dev.mutation_sentinel",
             "Tracked, untracked, staged-candidate, and upstream-master mutation after evidence invalidates verification.",
             "mutation_sentinel",
-            ("tools/dev-lanes.ps1", dev_lanes),
+            ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
             EdgeQuality.DERIVABLE_COMPLETE,
-            (_member(f"{dev_lanes}::TestVerifyGuards"),),
+            tuple(
+                _matrix_member(selector) for selector in _MUTATION_SENTINEL_EVIDENCE
+            ),
         ),
     )

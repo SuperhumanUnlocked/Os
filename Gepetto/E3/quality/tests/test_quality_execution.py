@@ -31,6 +31,7 @@ from types import SimpleNamespace
 import pytest
 
 from Gepetto.E3.quality import (
+    DESELECTABLE_MARKERS,
     ChangeKind,
     ChangeSet,
     ContractError,
@@ -38,12 +39,14 @@ from Gepetto.E3.quality import (
     EvidenceCatalog,
     EvidenceFamily,
     EvidenceMember,
+    EvidencePlan,
     ExecutionContext,
     ExecutionReceipt,
     GateLevel,
     MemberDerivation,
     MemberRole,
     OwnerBoundary,
+    PlanLifecycle,
     PrivilegeLevel,
     ProviderContext,
     ProviderOutcome,
@@ -232,11 +235,13 @@ class TestAuthorizationAndProviders:
         )
         assert POWERSHELL_SMOKE_PROVIDER not in invocation.argv
 
-    def test_full_pytest_deselects_live_and_nothing_else(self, catalog):
-        """D21's one declared exclusion, in the argv where it belongs.
+    def test_full_pytest_deselects_exactly_the_declared_markers(self, catalog):
+        """D21/D24's declared exclusions, in the argv where they belong.
 
-        Marker deselection rather than path surgery: a `live` test added anywhere
-        under Gepetto is excluded the day it lands, with no scope edit.
+        Marker deselection rather than path surgery: a `live` or `process` test
+        added anywhere under Gepetto is excluded the day it lands, with no scope
+        edit. A development run drops both; what it drops it must not attest, and
+        the planner keeps those members on their own batch instead.
         """
         plan = plan_for(catalog, "unmapped.py")
         batch = next(item for item in plan.batches if item.provider == FULL_PYTEST_PROVIDER)
@@ -245,19 +250,54 @@ class TestAuthorizationAndProviders:
             lane_root=Path("."), canonical_python=Path("python"), powershell_path=Path("pwsh"),
         )
         argv = list(invocation.argv)
-        assert argv.count("-m") == 2, argv          # `-m pytest` and `-m "not live"`
-        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", "not live"]
+        expression = "not live and not process"
+        assert argv.count("-m") == 2, argv          # `-m pytest` and the marker expression
+        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", expression]
+        # Derived from the declared vocabulary, never hand-written twice over.
+        assert expression == " and ".join(
+            f"not {marker}" for marker in DESELECTABLE_MARKERS
+        )
         # The deselection is a marker expression, never a path exclusion: no
         # test file or directory may be named in it.
-        assert "not live" == argv[-1] or "not live" in argv
         assert not any(item.startswith("--ignore") or item.startswith("--deselect")
                        for item in argv), argv
+
+    def test_integration_full_pytest_keeps_the_process_matrix(self, catalog):
+        """T3 buys candidate acceptance once and binds the complete catalog to
+        one Full-pytest batch, so it cannot afford to drop what it must attest.
+        The `live` exclusion survives -- it names host contact, not cost."""
+        assert execution_module.full_pytest_deselected(PlanLifecycle.INTEGRATION) == frozenset(
+            {"live"}
+        )
+        assert execution_module.full_pytest_deselected(PlanLifecycle.DEVELOPMENT) == frozenset(
+            DESELECTABLE_MARKERS
+        )
+        development = plan_for(catalog, "unmapped.py")
+        batch = next(
+            item for item in development.batches if item.provider == FULL_PYTEST_PROVIDER
+        )
+        integration = EvidencePlan.create(
+            requested_gate=GateLevel.T3,
+            lifecycle=PlanLifecycle.INTEGRATION,
+            source_identity=development.source_identity,
+            catalog_digest=development.catalog_digest,
+            family_ids=development.family_ids,
+            reasons=development.reasons,
+            batches=development.batches,
+        )
+        argv = list(build_provider_invocation(
+            plan=integration, batch=batch, actual_context=batch.required_context,
+            lane_root=Path("."), canonical_python=Path("python"), powershell_path=Path("pwsh"),
+        ).argv)
+        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", "not live"]
 
     def test_the_scope_is_one_entry_so_it_cannot_go_stale(self):
         """The point of D21: an enumerated scope silently omits every tree added
         after it was written, and the omission is invisible because nothing fails."""
         assert execution_module._FULL_PYTEST_SCOPE == ("Gepetto",)
-        assert execution_module._FULL_PYTEST_DESELECT == ("-m", "not live")
+        assert execution_module._FULL_PYTEST_DESELECTED_MARKERS[
+            PlanLifecycle.DEVELOPMENT
+        ] == DESELECTABLE_MARKERS
 
     def test_development_invocation_defers_xdist_to_lane_wrapper(self, catalog):
         plan = plan_for(catalog)

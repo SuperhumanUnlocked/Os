@@ -34,6 +34,7 @@ from .catalog import (
     representative_catalog,
 )
 from .contracts import (
+    DESELECTABLE_MARKERS,
     SCHEMA_VERSION,
     Attestation,
     ChangeKind,
@@ -90,6 +91,7 @@ def __getattr__(name):
     return value
 
 __all__ = [
+    "DESELECTABLE_MARKERS",
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
     "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
     "ExecutionContext", "ExecutionReceipt", "IntegrationBundle", "IntegrationPolicy",

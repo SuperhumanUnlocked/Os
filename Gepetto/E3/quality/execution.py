@@ -42,6 +42,7 @@ from .catalog import (
 from .catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from .catalog_shared import POWERSHELL_SMOKE_PROVIDER
 from .contracts import (
+    DESELECTABLE_MARKERS,
     SCHEMA_VERSION,
     Attestation,
     EvidencePlan,
@@ -71,11 +72,33 @@ _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
 # because nothing fails. One entry cannot go stale.
 _FULL_PYTEST_SCOPE = ("Gepetto",)
 
-# The one declared exclusion, and the only mechanism allowed to make one: a test
-# marked `live` touches the real host (network, installed tools) and has no place
-# in a development gate. Marker deselection, not path surgery, so a live test
-# added anywhere is excluded the day it lands.
-_FULL_PYTEST_DESELECT = ("-m", "not live")
+# The declared exclusions, and the only mechanism allowed to make one. Marker
+# deselection, not path surgery, so a test added anywhere is excluded the day it
+# lands. `live` touches the real host (network, installed tools) and has no place
+# in any gate. `process` (D24) is the other kind entirely: real, wanted evidence
+# that spawns a shell/git matrix per case and costs minutes, so a substituting
+# development run drops it -- and planning keeps those members OUT of the
+# substitution instead, on their own standard batch, so they still execute.
+#
+# Integration is the opposite trade: T3 buys candidate acceptance once, and its
+# policy Full-pytest batch binds the complete catalog, so it deselects nothing it
+# is asked to attest. The lifecycle therefore chooses the expression.
+_FULL_PYTEST_DESELECTED_MARKERS: dict[PlanLifecycle, tuple[str, ...]] = {
+    PlanLifecycle.DEVELOPMENT: DESELECTABLE_MARKERS,
+    PlanLifecycle.INTEGRATION: ("live",),
+}
+
+
+def full_pytest_deselected(lifecycle: PlanLifecycle) -> frozenset[str]:
+    """Markers a Full-pytest run of this lifecycle drops and cannot attest."""
+    if not isinstance(lifecycle, PlanLifecycle):
+        raise ContractError("full-pytest deselection requires a PlanLifecycle")
+    return frozenset(_FULL_PYTEST_DESELECTED_MARKERS[lifecycle])
+
+
+def _full_pytest_deselect_argv(lifecycle: PlanLifecycle) -> tuple[str, ...]:
+    markers = _FULL_PYTEST_DESELECTED_MARKERS[lifecycle]
+    return ("-m", " and ".join(f"not {marker}" for marker in markers))
 _SUPPORTED_PROVIDERS = frozenset(
     _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER}
 )
@@ -462,6 +485,22 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
             if batch.provider == FULL_PYTEST_PROVIDER:
                 if member.provider != PYTEST_PROVIDER:
                     raise ContractError("Full pytest may substitute only ordinary pytest members")
+                # D24's binding invariant, enforced where the plan is bound rather
+                # than where it is built: a substituted run that deselects this
+                # member's marker would report PASS on thousands of other tests
+                # and attest evidence it never executed. The planner keeps such
+                # members on their own batch; a hand-written or stale plan that
+                # does not is refused here instead of quietly thinning.
+                dropped = sorted(
+                    set(member.deselected_markers)
+                    & full_pytest_deselected(plan.lifecycle)
+                )
+                if dropped:
+                    raise ContractError(
+                        f"batch {batch.id!r} substitutes member {reference.member_id!r} into a "
+                        f"Full-pytest run that deselects {dropped}; it would be attested "
+                        "without executing"
+                    )
             elif batch.provider != member.provider:
                 raise ContractError(f"provider mismatch for member reference {key!r}")
     if actual != expected:
@@ -523,7 +562,7 @@ def build_provider_invocation(
             )
         argv = (
             str(canonical_python), "-m", "pytest", *_FULL_PYTEST_SCOPE,
-            *_FULL_PYTEST_DESELECT, *pytest_policy,
+            *_full_pytest_deselect_argv(plan.lifecycle), *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
         if len(batch.members) != 1:

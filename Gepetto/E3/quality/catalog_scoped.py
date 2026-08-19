@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from .catalog_devinfra import DEV_LANES_TESTS
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -42,6 +43,14 @@ SCOPED_FAMILY_IDS: tuple[str, ...] = (
 _REPORTING_TESTS = "Gepetto/Epoptis/dependency_reporting/tests"
 _LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 _WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
+# AP-5b. The hook Family triggers on the whole .githooks directory, and
+# .gitattributes lives in it: the bytes contract for the hooks is part of what a
+# change there can break, so the case that proves it has to be a member. It was
+# not, which left the Family claiming DERIVABLE_COMPLETE for a surface whose
+# checkout normalization nothing in the selected set exercised.
+_HOOK_CHECKOUT_CONTRACT = (
+    f"{DEV_LANES_TESTS}::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
+)
 
 # D22-b. `test_world_state.py` holds three `live`-marked tests alongside its
 # offline ones, and D21's provider runs with `-m "not live"`. A file-level member
@@ -87,12 +96,13 @@ _WORLD_STATE_OFFLINE: tuple[str, ...] = (
 )
 
 
-def _member(selector: str) -> EvidenceMember:
+def _member(selector: str, *, deselected_markers: tuple[str, ...] = ()) -> EvidenceMember:
     return EvidenceMember(
         f"{PYTEST_PROVIDER}:{selector}",
         PYTEST_PROVIDER,
         MemberRole.ORACLE,
         MemberDerivation.INDEPENDENT,
+        deselected_markers=deselected_markers,
     )
 
 
@@ -102,6 +112,8 @@ def _family(
     category: str,
     trigger_prefix: str,
     selectors: tuple[str, ...],
+    *,
+    process_selectors: tuple[str, ...] = (),
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -114,7 +126,13 @@ def _family(
         fallback="OWNER:E3",
         semantic_proof_required=True,
         non_vacuity_required=False,
-        members=tuple(_member(selector) for selector in selectors),
+        members=(
+            *(_member(selector) for selector in selectors),
+            *(
+                _member(selector, deselected_markers=("process",))
+                for selector in process_selectors
+            ),
+        ),
     )
 
 
@@ -161,6 +179,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 f"{_LIFECYCLE_DRILLS}::test_direct_master_commit_is_still_blocked_by_the_real_hook",
                 f"{_LIFECYCLE_DRILLS}::test_hook_self_test_mode_is_wired_into_both_hooks",
             ),
+            process_selectors=(_HOOK_CHECKOUT_CONTRACT,),
         ),
         _family(
             "epoptis.dependency_reporting",

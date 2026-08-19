@@ -87,6 +87,7 @@ def family(
     provider=PYTEST_PROVIDER,
     role=MemberRole.ORACLE,
     required=True,
+    deselected_markers=(),
 ):
     return EvidenceFamily(
         1,
@@ -101,6 +102,7 @@ def family(
         False,
         (EvidenceMember(
             member_id, provider, role, MemberDerivation.INDEPENDENT, required,
+            deselected_markers=deselected_markers,
         ),),
     )
 
@@ -838,3 +840,73 @@ class TestBundleValidation:
         raw["schema_version"] = 2
         with pytest.raises(ContractError, match="unsupported"):
             IntegrationBundle.from_dict(raw)
+
+
+class TestIntegrationMarkerDeselection:
+    """D24 at the integration gate.
+
+    T3's policy batch binds the complete catalog to one Full-pytest run, so that
+    run deselects only `live` -- the `process` matrix is expensive, not unwanted,
+    and candidate acceptance is exactly the occasion to pay for it. What the
+    integration run still drops it still cannot attest, and that is proven here
+    rather than assumed from the argv.
+    """
+
+    def test_the_policy_batch_binds_the_process_matrix_it_will_execute(self, catalog):
+        heavy = family(
+            "bounded.process",
+            "process.py",
+            "pytest:Gepetto/E3/devtools/tests/test_dev_lanes.py::TestAbort",
+            deselected_markers=("process",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (heavy,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "unmapped.py"), extended, CANDIDATE,
+            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        full = next(
+            batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER
+        )
+        assert ("bounded.process", heavy.members[0].id) in {
+            (reference.family_id, reference.member_id) for reference in full.members
+        }
+        validate_integration_plan(
+            plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        # And the command it will run really does keep the matrix in.
+        argv = list(integration_module.build_provider_invocation(
+            plan=plan, batch=full, actual_context=full.required_context,
+            lane_root=Path("."), canonical_python=Path("python"),
+            powershell_path=Path("pwsh"),
+        ).argv)
+        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", "not live"]
+
+    def test_a_member_the_integration_run_would_drop_cannot_be_bound_to_it(self, catalog):
+        """The `live` half, which the integration run does still deselect. No
+        real member declares it -- the catalog test forbids live evidence
+        outright -- so the refusal is proven against a catalog that does."""
+        dropped = family(
+            "bounded.live",
+            "live.py",
+            "pytest:Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
+            deselected_markers=("live",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (dropped,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "unmapped.py"), extended, CANDIDATE,
+            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        with pytest.raises(ContractError, match="cannot attest member"):
+            validate_integration_plan(
+                plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+            )
