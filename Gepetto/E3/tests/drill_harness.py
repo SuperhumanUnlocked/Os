@@ -1,0 +1,638 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Lane Lifecycle Drill Harness"
+# DocType: "Code"
+# CodeType: "Library"
+# System: "Gepetto"
+# Component: "Gepetto.E3.DrillHarness"
+# FilePath: "Gepetto/E3/tests/drill_harness.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Disposable temp-repo fixture builders for the BL-129 lane-lifecycle drills:
+#   bare origin + seeded master, lane branches with correct/wrong/absent upstream,
+#   behind-upstream and stale-target states, out-of-band remote-ref advance, and
+#   control-state JSON in the git common dir. Every path stays under tmp_path.
+# DocID: "bl129-drill-harness-v1"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: ["pytest", "psutil"]
+# ---
+
+"""Disposable git universes for lane-lifecycle drills.
+
+Containment is structural, not policed: every path this module touches is derived
+from the ``tmp_path`` handed to :class:`DrillRepo`, no builder changes the process
+cwd or environment, and every git call runs with ``-C`` plus a sanitized env whose
+global/system config is redirected into that same ``tmp_path``. The live lane root
+is therefore unreachable from here by construction, which is what satisfies the
+``_external_output`` semantics the T3 path enforces elsewhere.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+
+import pytest
+
+try:
+    import psutil
+except ImportError:  # harness stays importable if the dev group ever drops psutil
+    psutil = None
+
+DEFAULT_BRANCH = "master"
+CONTROL_STATE_FILENAME = "gepetto-run-state.json"
+CONTROL_STATE_SCHEMA_VERSION = 1
+
+# Concept sec.3 "Discriminated run state" common block. AP-5 owns the per-kind
+# payload and the final on-disk name; AP-1 fixes only the common keys so drills
+# written now keep their meaning when AP-5 lands.
+CONTROL_STATE_COMMON_KEYS = (
+    "schema_version", "run_id", "operation_kind", "phase", "owner",
+    "state_hashes", "timestamps",
+)
+
+# Fixed clock so a rebuilt fixture yields the same SHAs: a drill that pins a SHA
+# must not go red because it ran a second later. 2026-01-01T00:00:00Z, +60s/commit.
+_BASE_EPOCH = 1767225600
+_CLOCK_STEP = 60
+
+_AUTHOR_NAME = "Gepetto Drill"
+_AUTHOR_EMAIL = "drill@example.invalid"
+
+# A fixed name list, never a scan: a future preview install must not silently
+# become a mandatory drill platform. AP-1 only probes; AP-2+ drive these.
+_EDITIONS = ("pwsh", "powershell")
+
+git_path = shutil.which("git")
+requires_git = pytest.mark.skipif(git_path is None, reason="git not available")
+
+
+class DrillError(RuntimeError):
+    """A fixture could not construct the state it promised."""
+
+
+class Upstream(StrEnum):
+    """Which remote-tracking ref a lane branch is wired to."""
+
+    OWN = "own"          # origin/<branch> -- the correct wiring
+    MASTER = "master"    # origin/master   -- the sec.2.2 misconfiguration
+    NONE = "none"        # no upstream at all
+
+
+@dataclass(frozen=True, slots=True)
+class OwnerIdentity:
+    """Control-state owner triple (concept sec.3): PID + host + process start."""
+
+    pid: int
+    host: str
+    process_start_time: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "pid": self.pid,
+            "host": self.host,
+            "process_start_time": self.process_start_time,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RepoFacts:
+    """Everything a caller needs about a built temp repo -- never re-derived by convention."""
+
+    root: Path
+    origin: Path
+    common_dir: Path
+    default_branch: str
+    master_tip: str
+    origin_master_tip: str
+    seed_commits: tuple[str, ...]
+    checked_out: str
+
+
+@dataclass(frozen=True, slots=True)
+class BranchFacts:
+    """A lane branch and its exact relationship to the refs the guards read."""
+
+    name: str
+    tip: str
+    base: str
+    upstream: str | None
+    upstream_tip: str | None
+    origin_tip: str | None
+    ahead: int
+    behind: int
+    origin_master_tip: str
+    contains_origin_master: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RemoteAdvance:
+    """A remote ref moved out of band -- the race constructor's receipt."""
+
+    ref: str
+    previous_tip: str
+    new_tip: str
+    added: tuple[str, ...]
+    fetched: bool
+    local_tracking_tip: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DrillState:
+    """A named scenario: the repo, the branch under test, and the mutation that made it."""
+
+    repo: RepoFacts
+    branch: BranchFacts
+    advance: RemoteAdvance | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ControlStateFacts:
+    """The control-state JSON as written, plus where it landed."""
+
+    path: Path
+    run_id: str
+    operation_kind: str
+    phase: str
+    owner: OwnerIdentity
+    payload: dict[str, object] = field(compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class ShellEdition:
+    """An installed PowerShell edition. AP-2+ parametrize the drill matrix over these."""
+
+    name: str
+    path: Path
+
+
+def powershell_editions() -> tuple[ShellEdition, ...]:
+    """Installed PowerShell editions, deduplicated by resolved path.
+
+    One binary reached under two names is one platform, not two.
+    """
+    found: list[ShellEdition] = []
+    seen: set[str] = set()
+    for name in _EDITIONS:
+        resolved = shutil.which(name)
+        if resolved is None:
+            continue
+        path = Path(resolved).resolve()
+        key = os.path.normcase(str(path))
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(ShellEdition(name, path))
+    return tuple(found)
+
+
+POWERSHELL_EDITIONS = powershell_editions()
+requires_powershell = pytest.mark.skipif(
+    not POWERSHELL_EDITIONS, reason="no PowerShell edition available"
+)
+
+
+def _process_start_time(pid: int) -> str:
+    if psutil is None:
+        return "unavailable"
+    try:
+        return f"{psutil.Process(pid).create_time():.6f}"
+    except (psutil.Error, OSError):
+        return "unavailable"
+
+
+def current_owner() -> OwnerIdentity:
+    """The owner triple this process would write into a control state."""
+    return OwnerIdentity(os.getpid(), socket.gethostname(), _process_start_time(os.getpid()))
+
+
+def foreign_owner(
+    *,
+    pid: int | None = None,
+    host: str | None = None,
+    process_start_time: str | None = None,
+) -> OwnerIdentity:
+    """An owner triple differing from this process in all three fields.
+
+    Whether the PID is *live* is a separate axis (AP-5's lock false-positive drill);
+    pass ``pid`` explicitly when that distinction is what a drill tests.
+    """
+    mine = current_owner()
+    return OwnerIdentity(
+        mine.pid + 1 if pid is None else pid,
+        f"not-{mine.host}" if host is None else host,
+        "0.000000" if process_start_time is None else process_start_time,
+    )
+
+
+def _iso(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, UTC).isoformat().replace("+00:00", "Z")
+
+
+class DrillRepo:
+    """One disposable git universe: a bare ``origin``, a working clone, and the
+    scenario constructors the lifecycle drills need.
+
+    The instance is the live handle -- tips are properties read from git, never a
+    stale copy -- while :meth:`facts` and every builder return frozen snapshots.
+    """
+
+    def __init__(self, tmp_path: Path, *, name: str = "work") -> None:
+        self.base = Path(tmp_path).resolve()
+        self.name = name
+        self.root = self.base / name
+        self.origin = self.base / f"{name}-origin.git"
+        self._side = self.base / f"{name}-side"
+        self._config_home = self.base / f"{name}-gitconfig"
+        self._clock = 0
+        self._env = self._build_env()
+
+    # --- environment -----------------------------------------------------
+
+    def _build_env(self) -> dict[str, str]:
+        """A git environment that cannot reach the operator's config or a caller's
+        ambient GIT_* state -- both are real Windows non-determinism sources (a
+        global ``core.autocrlf`` or ``core.hooksPath`` would otherwise leak in).
+        """
+        self._config_home.mkdir(parents=True, exist_ok=True)
+        global_config = self._config_home / "gitconfig"
+        if not global_config.exists():
+            global_config.write_text("", encoding="utf-8")
+        env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "GEPETTO_"))
+        }
+        env.update({
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": str(global_config),
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_AUTHOR_NAME": _AUTHOR_NAME,
+            "GIT_AUTHOR_EMAIL": _AUTHOR_EMAIL,
+            "GIT_COMMITTER_NAME": _AUTHOR_NAME,
+            "GIT_COMMITTER_EMAIL": _AUTHOR_EMAIL,
+        })
+        return env
+
+    @property
+    def env(self) -> dict[str, str]:
+        """Copy of the sanitized git environment, for drills that shell out themselves."""
+        return dict(self._env)
+
+    def _next_stamp(self) -> str:
+        stamp = f"{_BASE_EPOCH + self._clock} +0000"
+        self._clock += _CLOCK_STEP
+        return stamp
+
+    # --- git primitives --------------------------------------------------
+
+    def git(
+        self,
+        cwd: Path,
+        *args: str,
+        check: bool = True,
+        env_extra: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run git with ``-C``; never chdir, never inherit ambient GIT_* state."""
+        if git_path is None:
+            raise DrillError("git is not available")
+        env = self._env if env_extra is None else {**self._env, **env_extra}
+        completed = subprocess.run(
+            [git_path, "-C", str(cwd), *args],
+            capture_output=True, text=True, env=env, check=False,
+        )
+        if check and completed.returncode != 0:
+            raise DrillError(
+                f"git {' '.join(args)} failed in {cwd} ({completed.returncode}): "
+                f"{completed.stdout}{completed.stderr}".strip()
+            )
+        return completed
+
+    def out(self, cwd: Path, *args: str) -> str:
+        return self.git(cwd, *args).stdout.strip()
+
+    def _configure(self, repo: Path) -> None:
+        """Per-repo only -- a drill must never mutate the operator's global config."""
+        for key, value in (
+            ("user.name", _AUTHOR_NAME),
+            ("user.email", _AUTHOR_EMAIL),
+            ("init.defaultBranch", DEFAULT_BRANCH),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ):
+            self.git(repo, "config", "--local", key, value)
+
+    # --- live accessors --------------------------------------------------
+
+    def sha(self, rev: str, *, repo: Path | None = None) -> str:
+        return self.out(self.root if repo is None else repo, "rev-parse", "--verify", rev)
+
+    def maybe_sha(self, rev: str, *, repo: Path | None = None) -> str | None:
+        result = self.git(
+            self.root if repo is None else repo,
+            "rev-parse", "--verify", "--quiet", rev, check=False,
+        )
+        return result.stdout.strip() or None
+
+    @property
+    def common_dir(self) -> Path:
+        raw = Path(self.out(self.root, "rev-parse", "--git-common-dir"))
+        return raw if raw.is_absolute() else (self.root / raw).resolve()
+
+    @property
+    def checked_out(self) -> str:
+        return self.out(self.root, "rev-parse", "--abbrev-ref", "HEAD")
+
+    def origin_tip(self, ref: str = DEFAULT_BRANCH) -> str | None:
+        """Truth from the bare repo -- independent of whether the clone has fetched."""
+        return self.maybe_sha(f"refs/heads/{ref}", repo=self.origin)
+
+    def tracking_tip(self, ref: str = DEFAULT_BRANCH) -> str | None:
+        """What the clone currently believes about ``origin/<ref>``."""
+        return self.maybe_sha(f"refs/remotes/origin/{ref}")
+
+    def upstream_of(self, branch: str) -> str | None:
+        result = self.git(
+            self.root,
+            "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{branch}@{{upstream}}",
+            check=False,
+        )
+        return result.stdout.strip() or None
+
+    def ahead_behind(self, branch: str, other: str) -> tuple[int, int]:
+        raw = self.out(self.root, "rev-list", "--left-right", "--count", f"{branch}...{other}")
+        left, _, right = raw.partition("\t")
+        return int(left), int(right)
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        result = self.git(
+            self.root, "merge-base", "--is-ancestor", ancestor, descendant, check=False
+        )
+        return result.returncode == 0
+
+    def exists_local(self, branch: str) -> bool:
+        return self.maybe_sha(f"refs/heads/{branch}") is not None
+
+    def exists_origin(self, branch: str) -> bool:
+        return self.origin_tip(branch) is not None
+
+    def fetch(self) -> None:
+        self.git(self.root, "fetch", "origin", "--prune")
+
+    def switch(self, ref: str) -> None:
+        self.git(self.root, "switch", ref)
+
+    # --- builders --------------------------------------------------------
+
+    def build(self, *, commits: int = 3) -> RepoFacts:
+        """(a) Fresh repo with a bare ``origin`` and a seeded, pushed ``master``."""
+        if commits < 1:
+            raise DrillError("a seeded master needs at least one commit")
+        self.base.mkdir(parents=True, exist_ok=True)
+        self.git(self.base, "init", "--bare", "-b", DEFAULT_BRANCH, str(self.origin))
+        self._configure(self.origin)
+        self.git(self.base, "clone", str(self.origin), str(self.root))
+        self._configure(self.root)
+        # A clone of an empty repo takes its branch name from config, not from the
+        # remote; pin it so no local default can rename master out from under a drill.
+        self.git(self.root, "symbolic-ref", "HEAD", f"refs/heads/{DEFAULT_BRANCH}")
+        # Later APs run python inside these repos; without this the bytecode cache
+        # shows up as an uncommitted change and every cleanliness guard trips.
+        self.write(".gitignore", "__pycache__/\n*.pyc\n.venv/\n")
+        seeded: list[str] = []
+        for index in range(commits):
+            self.write(f"seed-{index}.txt", f"seed {index}\n")
+            seeded.append(self.commit(f"seed {index}"))
+        self.git(self.root, "push", "-u", "origin", DEFAULT_BRANCH)
+        return self.facts(seed_commits=tuple(seeded))
+
+    def facts(self, *, seed_commits: tuple[str, ...] = ()) -> RepoFacts:
+        return RepoFacts(
+            root=self.root,
+            origin=self.origin,
+            common_dir=self.common_dir,
+            default_branch=DEFAULT_BRANCH,
+            master_tip=self.sha(DEFAULT_BRANCH),
+            origin_master_tip=self.origin_tip(DEFAULT_BRANCH) or "",
+            seed_commits=seed_commits,
+            checked_out=self.checked_out,
+        )
+
+    def lane_branch(
+        self,
+        name: str,
+        *,
+        upstream: Upstream = Upstream.OWN,
+        commits: int = 1,
+        push: bool = True,
+    ) -> BranchFacts:
+        """(b)/(c) A lane branch cut from ``origin/master`` with the chosen upstream.
+
+        ``Upstream.MASTER`` reproduces the sec.2.2 misconfiguration the way it happens
+        by hand -- ``switch -c <name> origin/master`` auto-tracks its start point --
+        but sets it explicitly, so no local ``branch.autoSetupMerge`` can change what
+        the fixture means.
+        """
+        base = self.sha(f"refs/remotes/origin/{DEFAULT_BRANCH}")
+        self.git(self.root, "switch", "-c", name, "--no-track", base)
+        for index in range(commits):
+            self.write(f"{name.replace('/', '-')}-{index}.txt", f"lane work {index}\n")
+            self.commit(f"lane commit {index} on {name}")
+        if push:
+            self.git(self.root, "push", "origin", name)
+        if upstream is Upstream.OWN:
+            if not push:
+                raise DrillError("Upstream.OWN requires the branch to be pushed")
+            self.git(self.root, "branch", f"--set-upstream-to=origin/{name}", name)
+        elif upstream is Upstream.MASTER:
+            self.git(self.root, "branch", f"--set-upstream-to=origin/{DEFAULT_BRANCH}", name)
+        else:
+            self.git(self.root, "branch", "--unset-upstream", name, check=False)
+        return self.branch_facts(name, base=base)
+
+    def branch_facts(self, name: str, *, base: str | None = None) -> BranchFacts:
+        upstream = self.upstream_of(name)
+        ahead, behind = self.ahead_behind(name, upstream) if upstream else (0, 0)
+        return BranchFacts(
+            name=name,
+            tip=self.sha(name),
+            base=base if base is not None else self.out(
+                self.root, "merge-base", name, f"refs/remotes/origin/{DEFAULT_BRANCH}"
+            ),
+            upstream=upstream,
+            upstream_tip=self.maybe_sha(upstream) if upstream else None,
+            origin_tip=self.origin_tip(name),
+            ahead=ahead,
+            behind=behind,
+            origin_master_tip=self.origin_tip(DEFAULT_BRANCH) or "",
+            contains_origin_master=self.is_ancestor(
+                f"refs/remotes/origin/{DEFAULT_BRANCH}", name
+            ),
+        )
+
+    def advance_origin(self, ref: str, *, commits: int = 1, fetch: bool = True) -> RemoteAdvance:
+        """(f) Move a remote ref out of band, after the clone already exists.
+
+        With ``fetch=False`` the clone's remote-tracking ref deliberately stays
+        behind: that gap between two fixture-controlled points is the remote-tip race.
+        """
+        if commits < 1:
+            raise DrillError("advancing a remote ref needs at least one commit")
+        previous = self.origin_tip(ref)
+        if previous is None:
+            raise DrillError(f"origin has no branch {ref!r} to advance")
+        side = self._ensure_side()
+        self.git(side, "switch", "-C", ref, "--no-track", f"refs/remotes/origin/{ref}")
+        added: list[str] = []
+        for index in range(commits):
+            target = side / f"out-of-band-{ref.replace('/', '-')}-{previous[:7]}-{index}.txt"
+            target.write_text(f"out of band {index}\n", encoding="utf-8")
+            self.git(side, "add", "-A")
+            stamp = self._next_stamp()
+            self.git(
+                side, "commit", "-m", f"out-of-band {index} on {ref}",
+                env_extra={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
+            )
+            added.append(self.out(side, "rev-parse", "HEAD"))
+        self.git(side, "push", "origin", ref)
+        if fetch:
+            self.fetch()
+        return RemoteAdvance(
+            ref=ref,
+            previous_tip=previous,
+            new_tip=self.origin_tip(ref) or "",
+            added=tuple(added),
+            fetched=fetch,
+            local_tracking_tip=self.tracking_tip(ref),
+        )
+
+    def scenario_behind_own_upstream(
+        self, name: str = "lane/behind", *, commits: int = 2
+    ) -> DrillState:
+        """(d) Target behind its own upstream: 0 ahead / N behind ``origin/<name>``."""
+        self.lane_branch(name)
+        advance = self.advance_origin(name, commits=commits)
+        return DrillState(self.facts(), self.branch_facts(name), advance)
+
+    def scenario_stale_target(self, name: str = "lane/stale", *, commits: int = 2) -> DrillState:
+        """(e) Target missing the latest ``origin/master`` -- the sec.2.1 ancestry gap."""
+        self.lane_branch(name)
+        advance = self.advance_origin(DEFAULT_BRANCH, commits=commits)
+        return DrillState(self.facts(), self.branch_facts(name), advance)
+
+    # --- worktree helpers ------------------------------------------------
+
+    def write(self, relative: str, text: str) -> Path:
+        target = self.root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        return target
+
+    def commit(self, message: str) -> str:
+        self.git(self.root, "add", "-A")
+        stamp = self._next_stamp()
+        self.git(
+            self.root, "commit", "-m", message,
+            env_extra={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
+        )
+        return self.out(self.root, "rev-parse", "HEAD")
+
+    def _ensure_side(self) -> Path:
+        """A second clone is what makes a mutation *out of band*: the drill repo's
+        index, HEAD and reflog stay untouched by it.
+        """
+        if not self._side.exists():
+            self.git(self.base, "clone", str(self.origin), str(self._side))
+            self._configure(self._side)
+        else:
+            self.git(self._side, "fetch", "origin", "--prune")
+        return self._side
+
+    # --- control state ---------------------------------------------------
+
+    def control_state_path(self, *, filename: str = CONTROL_STATE_FILENAME) -> Path:
+        return self.common_dir / filename
+
+    def state_hashes(self, *, target: str | None = None) -> dict[str, str | None]:
+        """The SHAs a run binds to (concept sec.3 state-hash binding)."""
+        hashes: dict[str, str | None] = {
+            "head": self.sha("HEAD"),
+            "origin_master": self.tracking_tip(DEFAULT_BRANCH),
+        }
+        if target is not None:
+            hashes["target_tip"] = self.maybe_sha(target)
+        return hashes
+
+    def write_control_state(
+        self,
+        *,
+        run_id: str = "drill-run-0001",
+        operation_kind: str = "drill",
+        phase: str = "IDLE",
+        owner: OwnerIdentity | None = None,
+        state_hashes: dict[str, str | None] | None = None,
+        timestamps: dict[str, str] | None = None,
+        filename: str = CONTROL_STATE_FILENAME,
+    ) -> ControlStateFacts:
+        """(g) Write the common-block control state into the git common dir.
+
+        ``operation_kind`` stays a free-form string until AP-5 discriminates it, and
+        the timestamps default to the fixed drill clock so a written state is
+        byte-reproducible.
+        """
+        effective_owner = current_owner() if owner is None else owner
+        payload: dict[str, object] = {
+            "schema_version": CONTROL_STATE_SCHEMA_VERSION,
+            "run_id": run_id,
+            "operation_kind": operation_kind,
+            "phase": phase,
+            "owner": effective_owner.to_dict(),
+            "state_hashes": self.state_hashes() if state_hashes is None else dict(state_hashes),
+            "timestamps": (
+                {"created": _iso(_BASE_EPOCH)} if timestamps is None else dict(timestamps)
+            ),
+        }
+        path = self.control_state_path(filename=filename)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return ControlStateFacts(
+            path=path,
+            run_id=run_id,
+            operation_kind=operation_kind,
+            phase=phase,
+            owner=effective_owner,
+            payload=payload,
+        )
+
+    def read_control_state(
+        self, *, filename: str = CONTROL_STATE_FILENAME
+    ) -> dict[str, object] | None:
+        path = self.control_state_path(filename=filename)
+        if not path.is_file():
+            return None
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def clear_control_state(self, *, filename: str = CONTROL_STATE_FILENAME) -> bool:
+        path = self.control_state_path(filename=filename)
+        if not path.is_file():
+            return False
+        path.unlink()
+        return True
+
+
+def build_drill_repo(tmp_path: Path, *, name: str = "work", commits: int = 3) -> DrillRepo:
+    """Build (a) and hand back the live handle; ``repo.facts()`` is the frozen snapshot."""
+    repo = DrillRepo(tmp_path, name=name)
+    repo.build(commits=commits)
+    return repo
