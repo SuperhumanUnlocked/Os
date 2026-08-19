@@ -38,9 +38,22 @@ from Gepetto.Epoptis.dependency_reporting.render import render_markdown
 from Gepetto.Epoptis.dependency_reporting.report import generate_report, write_report
 from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
 
+from . import host_observation_cache
+
 REAL_MANIFEST = Path(__file__).resolve().parent.parent / "dependency_manifest.yaml"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 PACKAGE_DIR = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _observe_host_once(monkeypatch):
+    """Take the repository scan and the host probes once per process (D23).
+
+    The tests in this module assert on how an observation is processed, so
+    replaying the first real one costs them nothing and saves ~9 s each. See
+    `host_observation_cache` for why this is a cache and not a fake.
+    """
+    host_observation_cache.install(monkeypatch)
 
 
 def _payload(versions, files=(), status="active"):

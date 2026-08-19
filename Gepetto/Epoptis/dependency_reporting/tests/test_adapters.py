@@ -35,6 +35,8 @@ from Gepetto.Epoptis.dependency_reporting.report import (
 )
 from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
 
+from . import host_observation_cache
+
 # Every generate_report call in this module installs NullWorldObserver. World
 # observation shells out to uv, and this is the offline suite — it must not
 # spawn a package manager to prove something about a cache or a regex. The null
@@ -45,6 +47,17 @@ from Gepetto.Epoptis.dependency_reporting.worlds import NullWorldObserver
 # --------------------------------------------------------------------------
 # cache
 # --------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _observe_host_once(monkeypatch):
+    """Take the repository scan and the host probes once per process (D23).
+
+    The tests in this module assert on how an observation is processed, so
+    replaying the first real one costs them nothing and saves ~9 s each. See
+    `host_observation_cache` for why this is a cache and not a fake.
+    """
+    host_observation_cache.install(monkeypatch)
 
 
 def test_cache_ttl_floor_is_enforced(tmp_path):
