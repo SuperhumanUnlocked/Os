@@ -401,24 +401,47 @@ class TestLiveDeselectionInteraction:
                         offenders.append((family.id, selector, "all tests live"))
         assert offenders == [], offenders
 
-    def test_a_member_file_that_holds_live_tests_is_reported_not_hidden(self, catalog):
-        """`epoptis.dependency_reporting` names `test_world_state.py`, which holds
-        three live-marked tests. The member still executes, but the deselection
-        removes part of its evidence with no signal anywhere -- recorded here so
-        the next reader finds it stated rather than has to rediscover it.
+    def test_no_required_member_names_a_file_that_holds_live_tests(self, catalog):
+        """D22-b closed the last one.
+
+        AP-4b measured `epoptis.dependency_reporting` naming `test_world_state.py`
+        whole while three of its tests were deselected -- the receipt credited
+        more than the run produced. A file-level member of a mixed module is
+        exactly that defect, so none may exist.
         """
         live_files = {node.split("::")[0] for node in self.collect("Gepetto", "-m", "live")}
-        members = {
+        file_members = {
             member.id.removeprefix("pytest:")
             for family in catalog.families for member in family.members
             if member.required and member.provider == "pytest"
+            and "::" not in member.id.removeprefix("pytest:")
         }
-        overlapping = sorted(members & live_files)
-        assert overlapping == [
-            "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
-        ], overlapping
-        # It must still contribute real evidence, or it would be a vacuous member.
-        assert self.collect(overlapping[0], "-m", "not live")
+        assert sorted(file_members & live_files) == []
+
+    def test_the_mixed_module_attests_exactly_what_it_executes(self, catalog):
+        """The D22-b property, measured rather than counted.
+
+        The family's selectors for the mixed module must resolve to precisely the
+        tests that survive `-m "not live"` -- no more (nothing attested that was
+        dropped) and no fewer (no offline evidence quietly abandoned).
+        """
+        module = "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+        selectors = [
+            member.id.removeprefix("pytest:")
+            for member in catalog.family("epoptis.dependency_reporting").members
+            if member.id.removeprefix("pytest:").startswith(module)
+        ]
+        assert selectors, "the mixed module must still be covered"
+
+        selected = self.collect(*selectors)
+        offline = self.collect(module, "-m", "not live")
+        live = self.collect(module, "-m", "live")
+
+        assert live, "this module must still hold live tests, or the proof is empty"
+        assert selected == offline
+        assert selected & live == set()
+        # The arithmetic the WO asks for, derived rather than hardcoded.
+        assert len(selected) == len(self.collect(module)) - len(live)
 
 
 class TestDirectoryScopedFamilies:
@@ -481,20 +504,33 @@ class TestDirectoryScopedFamilies:
             ), path
 
     def test_reporting_family_enumerates_modules_and_excludes_the_live_smoke(self, catalog):
+        """Module-level for the files that are wholly offline, node-level for the
+        one that is not (D22-b). Every selector still resolves to a real file."""
         selectors = [
             member.id.removeprefix("pytest:")
             for member in catalog.family("epoptis.dependency_reporting").members
         ]
         directory = Path("Gepetto/Epoptis/dependency_reporting/tests")
-        assert all(Path(selector).is_file() for selector in selectors)
-        # Provider argv carries no marker deselection, so live-marked evidence would
-        # actually execute against the real host in a routine gate.
-        assert "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py" not in selectors
-        offline = {
+        assert all(Path(selector.partition("::")[0]).is_file() for selector in selectors)
+        # The host smoke is wholly live, so it is named nowhere at all.
+        assert not any(
+            selector.startswith(f"{directory.as_posix()}/test_live_smoke.py")
+            for selector in selectors
+        )
+        # Every offline module in the directory is covered, at one granularity
+        # or the other, and no module is missed.
+        covered = {selector.partition("::")[0] for selector in selectors}
+        offline_modules = {
             path.as_posix() for path in directory.glob("test_*.py")
             if path.name != "test_live_smoke.py"
         }
-        assert set(selectors) == offline
+        assert covered == offline_modules
+        # Only the mixed module is broken down; the rest stay module-level.
+        mixed = f"{directory.as_posix()}/test_world_state.py"
+        assert {s for s in selectors if "::" in s} == {
+            s for s in selectors if s.startswith(mixed + "::")
+        }
+        assert mixed not in selectors, "the mixed module must not also be named whole"
 
     def test_glob_triggers_reach_paths_that_do_not_exist_yet(self, catalog):
         expected = {
