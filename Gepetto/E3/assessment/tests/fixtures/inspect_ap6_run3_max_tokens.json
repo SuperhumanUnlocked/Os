@@ -1,0 +1,21 @@
+{
+  "source_log_identity": "sha256:370b07d638da88f8b4f757f98883ee7d96559d56ba22e11b3e6f134d4bfe3acd",
+  "source": "BL-052 AP-6 Run3 durable Inspect 0.3.258 evidence",
+  "sample": {
+    "messages": [],
+    "output": {
+      "completion": "<tool_call>",
+      "choices": [{"stop_reason": "max_tokens"}],
+      "usage": {"input_tokens": 232, "output_tokens": 256, "total_tokens": 488}
+    },
+    "model_usage": {
+      "vllm/nvidia/Qwen3-32B-NVFP4": {
+        "input_tokens": 232,
+        "output_tokens": 256,
+        "total_tokens": 488
+      }
+    },
+    "total_time": 23.07,
+    "working_time": 23.051
+  }
+}

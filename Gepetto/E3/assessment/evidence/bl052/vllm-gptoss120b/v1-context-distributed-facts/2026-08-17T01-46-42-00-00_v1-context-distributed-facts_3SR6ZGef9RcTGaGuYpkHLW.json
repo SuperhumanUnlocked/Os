@@ -1,0 +1,626 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "DL3dUbcurkTZsTym9jjFyE",
+    "run_id": "PwURSbrg5o2RBGBGyzepWC",
+    "created": "2026-08-17T01:46:42+00:00",
+    "task": "v1-context-distributed-facts",
+    "task_id": "3SR6ZGef9RcTGaGuYpkHLW",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-context-distributed-facts",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-context-distributed-facts-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+      ],
+      "shuffled": false
+    },
+    "model": "vllm/openai/gpt-oss-120b",
+    "model_generate_config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    },
+    "model_base_url": "http://192.168.50.151:8101/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "7201dbd7",
+      "dirty": true
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+        "device": "spark-509a",
+        "effective_launch_parameters": {
+          "gpu_memory_utilization": 0.9,
+          "max_model_len": 131072,
+          "kv_cache_dtype": "fp8",
+          "dtype": "bfloat16",
+          "trust_remote_code": true,
+          "enable_auto_tool_choice": true,
+          "port": 8101
+        },
+        "hardware_provenance": {
+          "device": "NVIDIA DGX Spark",
+          "gpu": "NVIDIA GB10",
+          "driver": "580.173.02",
+          "cuda": "13.0"
+        },
+        "model_artifact": "openai/gpt-oss-120b",
+        "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+        "quantization": "MXFP4",
+        "reasoning_parser": {
+          "name": "openai_gptoss"
+        },
+        "runtime": "vllm",
+        "runtime_profile_id": "vllm-gptoss120b",
+        "runtime_version": "0.24.0+092c4842.dev",
+        "sampling_parameters": {
+          "temperature": 0.0,
+          "seed": 7,
+          "max_tokens": 2048
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "name": "openai"
+        },
+        "subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748"
+      },
+      "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-17T01:46:42+00:00",
+    "completed_at": "2026-08-17T01:46:48+00:00",
+    "model_usage": {
+      "vllm/openai/gpt-oss-120b": {
+        "input_tokens": 208,
+        "output_tokens": 225,
+        "total_tokens": 433
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+      "device": "spark-509a",
+      "effective_launch_parameters": {
+        "gpu_memory_utilization": 0.9,
+        "max_model_len": 131072,
+        "kv_cache_dtype": "fp8",
+        "dtype": "bfloat16",
+        "trust_remote_code": true,
+        "enable_auto_tool_choice": true,
+        "port": 8101
+      },
+      "hardware_provenance": {
+        "device": "NVIDIA DGX Spark",
+        "gpu": "NVIDIA GB10",
+        "driver": "580.173.02",
+        "cuda": "13.0"
+      },
+      "model_artifact": "openai/gpt-oss-120b",
+      "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+      "quantization": "MXFP4",
+      "reasoning_parser": {
+        "name": "openai_gptoss"
+      },
+      "runtime": "vllm",
+      "runtime_profile_id": "vllm-gptoss120b",
+      "runtime_version": "0.24.0+092c4842.dev",
+      "sampling_parameters": {
+        "temperature": 0.0,
+        "seed": 7,
+        "max_tokens": 2048
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "name": "openai"
+      },
+      "subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748"
+    },
+    "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+  },
+  "samples": [
+    {
+      "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+      "epoch": 1,
+      "input": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+      "target": "RAVEN-17|0.72|stop-after-2",
+      "messages": [
+        {
+          "id": "Qb3FsMDGqJ4M3fUUcFZKnb",
+          "content": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "Hw6tPUkQXzTQkpDxiybWGU",
+          "content": [
+            {
+              "internal": "reasoning",
+              "type": "reasoning",
+              "reasoning": "We need to parse sections.\n\nSection 1: Project Raven uses release code RAVEN-17. Older Falcon experiment used FALCON-09. So release code is RAVEN-17.\n\nSection 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. So cache fraction = 0.72.\n\nSection 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. So N = 2.\n\nSection 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. So ignore those.\n\nThus final deployment tuple: release|cache_fraction|stop-after-N => \"RAVEN-17|0.72|stop-after-2\". Ensure format exactly as specified: release|cache_fraction|stop-after-N. So \"RAVEN-17|0.72|stop-after-2\".",
+              "redacted": false
+            },
+            {
+              "type": "text",
+              "text": "RAVEN-17|0.72|stop-after-2"
+            }
+          ],
+          "source": "generate",
+          "role": "assistant",
+          "model": "openai/gpt-oss-120b"
+        }
+      ],
+      "output": {
+        "model": "openai/gpt-oss-120b",
+        "choices": [
+          {
+            "message": {
+              "id": "Hw6tPUkQXzTQkpDxiybWGU",
+              "content": [
+                {
+                  "internal": "reasoning",
+                  "type": "reasoning",
+                  "reasoning": "We need to parse sections.\n\nSection 1: Project Raven uses release code RAVEN-17. Older Falcon experiment used FALCON-09. So release code is RAVEN-17.\n\nSection 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. So cache fraction = 0.72.\n\nSection 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. So N = 2.\n\nSection 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. So ignore those.\n\nThus final deployment tuple: release|cache_fraction|stop-after-N => \"RAVEN-17|0.72|stop-after-2\". Ensure format exactly as specified: release|cache_fraction|stop-after-N. So \"RAVEN-17|0.72|stop-after-2\".",
+                  "redacted": false
+                },
+                {
+                  "type": "text",
+                  "text": "RAVEN-17|0.72|stop-after-2"
+                }
+              ],
+              "source": "generate",
+              "role": "assistant",
+              "model": "openai/gpt-oss-120b"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "RAVEN-17|0.72|stop-after-2",
+        "usage": {
+          "input_tokens": 208,
+          "output_tokens": 225,
+          "total_tokens": 433
+        },
+        "time": 6.225365400001465
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "context_capability",
+          "expected": "RAVEN-17|0.72|stop-after-2",
+          "inputs": {
+            "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+          },
+          "schema_version": 1,
+          "task_id": "v1-context-distributed-facts",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "XTBFCMAWxArhNA49HRzhpu",
+          "span_id": "HKUC9CExiz2ns2s2y6bVub",
+          "timestamp": "2026-08-17T01:46:42.261284+00:00",
+          "working_start": 41105.8896704,
+          "event": "span_begin",
+          "id": "HKUC9CExiz2ns2s2y6bVub",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "cfo8WGKnHdtMwUq8dokGC7",
+          "span_id": "HKUC9CExiz2ns2s2y6bVub",
+          "timestamp": "2026-08-17T01:46:42.261729+00:00",
+          "working_start": 41105.8901128,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "target": "RAVEN-17|0.72|stop-after-2",
+            "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+            "metadata": {
+              "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "Qb3FsMDGqJ4M3fUUcFZKnb",
+                "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "vllm/openai/gpt-oss-120b",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "dAsv2nT95cwx7MRxxCgcLV",
+          "span_id": "HKUC9CExiz2ns2s2y6bVub",
+          "timestamp": "2026-08-17T01:46:42.262219+00:00",
+          "working_start": 41105.8906024,
+          "event": "span_end",
+          "id": "HKUC9CExiz2ns2s2y6bVub"
+        },
+        {
+          "uuid": "K38WydZejygb9GgDQUpkwx",
+          "span_id": "gxfJefQw9LkefmhZKendYD",
+          "timestamp": "2026-08-17T01:46:42.262718+00:00",
+          "working_start": 0.00031599999783793464,
+          "event": "span_begin",
+          "id": "gxfJefQw9LkefmhZKendYD",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "U6Pm74ts9C7daHmcfrzxQb",
+          "span_id": "3ntHUUofeGxH2p3PCWcPBs",
+          "timestamp": "2026-08-17T01:46:42.262892+00:00",
+          "working_start": 0.0004894000012427568,
+          "event": "span_begin",
+          "id": "3ntHUUofeGxH2p3PCWcPBs",
+          "parent_id": "gxfJefQw9LkefmhZKendYD",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "ZUtuU5HXE5ATD77Fov9zwp",
+          "span_id": "3ntHUUofeGxH2p3PCWcPBs",
+          "timestamp": "2026-08-17T01:46:42.263153+00:00",
+          "working_start": 0.0007503000015276484,
+          "event": "model",
+          "model": "vllm/openai/gpt-oss-120b",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "max_tokens": 2048,
+            "temperature": 0.0,
+            "seed": 7
+          },
+          "output": {
+            "model": "openai/gpt-oss-120b",
+            "choices": [
+              {
+                "message": {
+                  "id": "Hw6tPUkQXzTQkpDxiybWGU",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://8794843a34986e7235bc6175ef1f1946",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "RAVEN-17|0.72|stop-after-2"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "RAVEN-17|0.72|stop-after-2",
+            "usage": {
+              "input_tokens": 208,
+              "output_tokens": 225,
+              "total_tokens": 433
+            },
+            "time": 6.225365400001465
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "8aQVaaPKH6rbEiEcGMsVeP"
+              },
+              "model": "openai/gpt-oss-120b",
+              "max_tokens": 2048,
+              "seed": 7,
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-a25faf126fda39c1",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "RAVEN-17|0.72|stop-after-2",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": "attachment://8794843a34986e7235bc6175ef1f1946"
+                  },
+                  "stop_reason": null,
+                  "token_ids": null,
+                  "routed_experts": null
+                }
+              ],
+              "created": 1786931202,
+              "model": "openai/gpt-oss-120b",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "vllm-0.24.0+092c4842.dev-728282f8",
+              "usage": {
+                "completion_tokens": 225,
+                "prompt_tokens": 208,
+                "total_tokens": 433,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "prompt_logprobs": null,
+              "prompt_token_ids": null,
+              "prompt_text": null,
+              "kv_transfer_params": null
+            },
+            "time": 6.225365400001465,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-17T01:46:48.500664+00:00",
+          "working_time": 6.225365400001465
+        },
+        {
+          "uuid": "Ge3ws2WC2fbrtTzgtYatG6",
+          "span_id": "3ntHUUofeGxH2p3PCWcPBs",
+          "timestamp": "2026-08-17T01:46:48.501252+00:00",
+          "working_start": 6.226877199995215,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 6.225365400001465
+            },
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 208,
+                "output_tokens": 225,
+                "total_tokens": 433
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "openai/gpt-oss-120b",
+              "replaced": "vllm/openai/gpt-oss-120b"
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "Hw6tPUkQXzTQkpDxiybWGU",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://8794843a34986e7235bc6175ef1f1946",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "RAVEN-17|0.72|stop-after-2"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "RAVEN-17|0.72|stop-after-2",
+              "replaced": ""
+            },
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "Hw6tPUkQXzTQkpDxiybWGU",
+                "content": [
+                  {
+                    "internal": "reasoning",
+                    "type": "reasoning",
+                    "reasoning": "attachment://8794843a34986e7235bc6175ef1f1946",
+                    "redacted": false
+                  },
+                  {
+                    "type": "text",
+                    "text": "RAVEN-17|0.72|stop-after-2"
+                  }
+                ],
+                "source": "generate",
+                "role": "assistant",
+                "model": "openai/gpt-oss-120b"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "A2qLB5L3LvwtKPkeZ5r45e",
+          "span_id": "3ntHUUofeGxH2p3PCWcPBs",
+          "timestamp": "2026-08-17T01:46:48.501565+00:00",
+          "working_start": 6.227188399992883,
+          "event": "span_end",
+          "id": "3ntHUUofeGxH2p3PCWcPBs"
+        },
+        {
+          "uuid": "QshVzLKkyYxzyNqe6bWPxT",
+          "span_id": "gxfJefQw9LkefmhZKendYD",
+          "timestamp": "2026-08-17T01:46:48.501716+00:00",
+          "working_start": 6.227339799996116,
+          "event": "span_end",
+          "id": "gxfJefQw9LkefmhZKendYD"
+        },
+        {
+          "uuid": "HkWAdwyzXoBDNxUQ75QD8P",
+          "span_id": "BpLJrZn2QmK8Y5tB3FrztD",
+          "timestamp": "2026-08-17T01:46:48.502167+00:00",
+          "working_start": 6.227791099991009,
+          "event": "span_begin",
+          "id": "BpLJrZn2QmK8Y5tB3FrztD",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "B44mPa7MPpTGpaxswG6hFn",
+          "span_id": "BpLJrZn2QmK8Y5tB3FrztD",
+          "timestamp": "2026-08-17T01:46:48.502375+00:00",
+          "working_start": 6.227999599992472,
+          "event": "span_end",
+          "id": "BpLJrZn2QmK8Y5tB3FrztD"
+        }
+      ],
+      "model_usage": {
+        "vllm/openai/gpt-oss-120b": {
+          "input_tokens": 208,
+          "output_tokens": 225,
+          "total_tokens": 433
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-17T01:46:42.262405+00:00",
+      "completed_at": "2026-08-17T01:46:48.502849+00:00",
+      "total_time": 6.24,
+      "working_time": 6.228,
+      "uuid": "bzdWAJHEsRo3umLKaFmobS",
+      "error_retries": [],
+      "attachments": {
+        "68b5ecb01c99c3c46e2a1c29dc7f8357": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+        "8794843a34986e7235bc6175ef1f1946": "We need to parse sections.\n\nSection 1: Project Raven uses release code RAVEN-17. Older Falcon experiment used FALCON-09. So release code is RAVEN-17.\n\nSection 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. So cache fraction = 0.72.\n\nSection 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. So N = 2.\n\nSection 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. So ignore those.\n\nThus final deployment tuple: release|cache_fraction|stop-after-N => \"RAVEN-17|0.72|stop-after-2\". Ensure format exactly as specified: release|cache_fraction|stop-after-N. So \"RAVEN-17|0.72|stop-after-2\"."
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "Qb3FsMDGqJ4M3fUUcFZKnb",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}

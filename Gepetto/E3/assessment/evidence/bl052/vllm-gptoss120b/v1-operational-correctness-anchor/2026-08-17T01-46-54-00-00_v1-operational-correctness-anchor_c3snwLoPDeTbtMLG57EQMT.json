@@ -1,0 +1,641 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "JWJR3RmSinGEMnW853kgHN",
+    "run_id": "TsWcF8md5Mhu8r45EMWYQ9",
+    "created": "2026-08-17T01:46:54+00:00",
+    "task": "v1-operational-correctness-anchor",
+    "task_id": "c3snwLoPDeTbtMLG57EQMT",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-operational-correctness-anchor",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-operational-correctness-anchor-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+      ],
+      "shuffled": false
+    },
+    "model": "vllm/openai/gpt-oss-120b",
+    "model_generate_config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    },
+    "model_base_url": "http://192.168.50.151:8101/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "7201dbd7",
+      "dirty": true
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+        "device": "spark-509a",
+        "effective_launch_parameters": {
+          "gpu_memory_utilization": 0.9,
+          "max_model_len": 131072,
+          "kv_cache_dtype": "fp8",
+          "dtype": "bfloat16",
+          "trust_remote_code": true,
+          "enable_auto_tool_choice": true,
+          "port": 8101
+        },
+        "hardware_provenance": {
+          "device": "NVIDIA DGX Spark",
+          "gpu": "NVIDIA GB10",
+          "driver": "580.173.02",
+          "cuda": "13.0"
+        },
+        "model_artifact": "openai/gpt-oss-120b",
+        "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+        "quantization": "MXFP4",
+        "reasoning_parser": {
+          "name": "openai_gptoss"
+        },
+        "runtime": "vllm",
+        "runtime_profile_id": "vllm-gptoss120b",
+        "runtime_version": "0.24.0+092c4842.dev",
+        "sampling_parameters": {
+          "temperature": 0.0,
+          "seed": 7,
+          "max_tokens": 2048
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "name": "openai"
+        },
+        "subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748"
+      },
+      "assessment_task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-17T01:46:54+00:00",
+    "completed_at": "2026-08-17T01:46:56+00:00",
+    "model_usage": {
+      "vllm/openai/gpt-oss-120b": {
+        "input_tokens": 109,
+        "output_tokens": 70,
+        "total_tokens": 179
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+      "device": "spark-509a",
+      "effective_launch_parameters": {
+        "gpu_memory_utilization": 0.9,
+        "max_model_len": 131072,
+        "kv_cache_dtype": "fp8",
+        "dtype": "bfloat16",
+        "trust_remote_code": true,
+        "enable_auto_tool_choice": true,
+        "port": 8101
+      },
+      "hardware_provenance": {
+        "device": "NVIDIA DGX Spark",
+        "gpu": "NVIDIA GB10",
+        "driver": "580.173.02",
+        "cuda": "13.0"
+      },
+      "model_artifact": "openai/gpt-oss-120b",
+      "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+      "quantization": "MXFP4",
+      "reasoning_parser": {
+        "name": "openai_gptoss"
+      },
+      "runtime": "vllm",
+      "runtime_profile_id": "vllm-gptoss120b",
+      "runtime_version": "0.24.0+092c4842.dev",
+      "sampling_parameters": {
+        "temperature": 0.0,
+        "seed": 7,
+        "max_tokens": 2048
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "name": "openai"
+      },
+      "subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748"
+    },
+    "assessment_task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+  },
+  "samples": [
+    {
+      "id": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5",
+      "epoch": 1,
+      "input": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+      "target": [
+        "b",
+        "c"
+      ],
+      "messages": [
+        {
+          "id": "oCQUhLeDBCnfUmCH7w29BU",
+          "content": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "gWv7K3xYPbjSy2jSK7hVSa",
+          "content": [
+            {
+              "internal": "reasoning",
+              "type": "reasoning",
+              "reasoning": "We need to output JSON array of retryable ids sorted ascending. Input events: a (not retryable), c (retryable), b (retryable). So ids: c, b. Sorted ascending lexicographically: [\"b\",\"c\"]. Return only JSON array.",
+              "redacted": false
+            },
+            {
+              "type": "text",
+              "text": "[\"b\",\"c\"]"
+            }
+          ],
+          "source": "generate",
+          "role": "assistant",
+          "model": "openai/gpt-oss-120b"
+        }
+      ],
+      "output": {
+        "model": "openai/gpt-oss-120b",
+        "choices": [
+          {
+            "message": {
+              "id": "gWv7K3xYPbjSy2jSK7hVSa",
+              "content": [
+                {
+                  "internal": "reasoning",
+                  "type": "reasoning",
+                  "reasoning": "We need to output JSON array of retryable ids sorted ascending. Input events: a (not retryable), c (retryable), b (retryable). So ids: c, b. Sorted ascending lexicographically: [\"b\",\"c\"]. Return only JSON array.",
+                  "redacted": false
+                },
+                {
+                  "type": "text",
+                  "text": "[\"b\",\"c\"]"
+                }
+              ],
+              "source": "generate",
+              "role": "assistant",
+              "model": "openai/gpt-oss-120b"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "[\"b\",\"c\"]",
+        "usage": {
+          "input_tokens": 109,
+          "output_tokens": 70,
+          "total_tokens": 179
+        },
+        "time": 2.009690300001239
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "operational_performance_resilience",
+          "expected": [
+            "b",
+            "c"
+          ],
+          "inputs": {
+            "prompt": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending."
+          },
+          "schema_version": 1,
+          "task_id": "v1-operational-correctness-anchor",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "85F3mQtaPbeKjjf65YQJt9",
+          "span_id": "DDFLSRqkQroFBHGLkUFUTg",
+          "timestamp": "2026-08-17T01:46:54.453508+00:00",
+          "working_start": 41118.0820083,
+          "event": "span_begin",
+          "id": "DDFLSRqkQroFBHGLkUFUTg",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "EbC5uSYPpmNnxCwcoVXpCG",
+          "span_id": "DDFLSRqkQroFBHGLkUFUTg",
+          "timestamp": "2026-08-17T01:46:54.454170+00:00",
+          "working_start": 41118.0826692,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+            "target": [
+              "b",
+              "c"
+            ],
+            "id": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5",
+            "metadata": {
+              "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "operational_performance_resilience",
+                "expected": [
+                  "b",
+                  "c"
+                ],
+                "inputs": {
+                  "prompt": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending."
+                },
+                "schema_version": 1,
+                "task_id": "v1-operational-correctness-anchor",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "oCQUhLeDBCnfUmCH7w29BU",
+                "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "vllm/openai/gpt-oss-120b",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:41ec770c39037bcdb2be2424dbce95546cd587c5b7d86e67b84dae9a78fb0748",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "operational_performance_resilience",
+                "expected": [
+                  "b",
+                  "c"
+                ],
+                "inputs": {
+                  "prompt": "attachment://6dabed9ede0ef71c8667b6aa0994317c"
+                },
+                "schema_version": 1,
+                "task_id": "v1-operational-correctness-anchor",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "kwz3Bb7jHacDqDAvszh9LP",
+          "span_id": "DDFLSRqkQroFBHGLkUFUTg",
+          "timestamp": "2026-08-17T01:46:54.455162+00:00",
+          "working_start": 41118.0836612,
+          "event": "span_end",
+          "id": "DDFLSRqkQroFBHGLkUFUTg"
+        },
+        {
+          "uuid": "njb9WQH4GgRrnnofoNAabw",
+          "span_id": "LhXJL4jRpsgDTkxuE998rc",
+          "timestamp": "2026-08-17T01:46:54.456609+00:00",
+          "working_start": 0.0008339000050909817,
+          "event": "span_begin",
+          "id": "LhXJL4jRpsgDTkxuE998rc",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "FyUgMnQS7TRk5xChRWupmQ",
+          "span_id": "eEJKDawXgbVVi8JxCyxeFr",
+          "timestamp": "2026-08-17T01:46:54.457144+00:00",
+          "working_start": 0.001371300000755582,
+          "event": "span_begin",
+          "id": "eEJKDawXgbVVi8JxCyxeFr",
+          "parent_id": "LhXJL4jRpsgDTkxuE998rc",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "WuWAQiEC3Bt2wqqfvpHeWk",
+          "span_id": "eEJKDawXgbVVi8JxCyxeFr",
+          "timestamp": "2026-08-17T01:46:54.457727+00:00",
+          "working_start": 0.0019534000020939857,
+          "event": "model",
+          "model": "vllm/openai/gpt-oss-120b",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "max_tokens": 2048,
+            "temperature": 0.0,
+            "seed": 7
+          },
+          "output": {
+            "model": "openai/gpt-oss-120b",
+            "choices": [
+              {
+                "message": {
+                  "id": "gWv7K3xYPbjSy2jSK7hVSa",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://ac309da2df16b9a173419439a8641556",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "[\"b\",\"c\"]"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "[\"b\",\"c\"]",
+            "usage": {
+              "input_tokens": 109,
+              "output_tokens": 70,
+              "total_tokens": 179
+            },
+            "time": 2.009690300001239
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "XgEg9fSgnB8oZLvh6pHcAZ"
+              },
+              "model": "openai/gpt-oss-120b",
+              "max_tokens": 2048,
+              "seed": 7,
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-8ab7bd8fc1bff88b",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "[\"b\",\"c\"]",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": "attachment://ac309da2df16b9a173419439a8641556"
+                  },
+                  "stop_reason": null,
+                  "token_ids": null,
+                  "routed_experts": null
+                }
+              ],
+              "created": 1786931214,
+              "model": "openai/gpt-oss-120b",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "vllm-0.24.0+092c4842.dev-728282f8",
+              "usage": {
+                "completion_tokens": 70,
+                "prompt_tokens": 109,
+                "total_tokens": 179,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "prompt_logprobs": null,
+              "prompt_token_ids": null,
+              "prompt_text": null,
+              "kv_transfer_params": null
+            },
+            "time": 2.009690300001239,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-17T01:46:56.487294+00:00",
+          "working_time": 2.009690300001239
+        },
+        {
+          "uuid": "eEfphf6x4maPu69MN5PP6g",
+          "span_id": "eEJKDawXgbVVi8JxCyxeFr",
+          "timestamp": "2026-08-17T01:46:56.487832+00:00",
+          "working_start": 2.012481400008255,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 2.009690300001239
+            },
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 109,
+                "output_tokens": 70,
+                "total_tokens": 179
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "openai/gpt-oss-120b",
+              "replaced": "vllm/openai/gpt-oss-120b"
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "gWv7K3xYPbjSy2jSK7hVSa",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://ac309da2df16b9a173419439a8641556",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "[\"b\",\"c\"]"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "[\"b\",\"c\"]",
+              "replaced": ""
+            },
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "gWv7K3xYPbjSy2jSK7hVSa",
+                "content": [
+                  {
+                    "internal": "reasoning",
+                    "type": "reasoning",
+                    "reasoning": "attachment://ac309da2df16b9a173419439a8641556",
+                    "redacted": false
+                  },
+                  {
+                    "type": "text",
+                    "text": "[\"b\",\"c\"]"
+                  }
+                ],
+                "source": "generate",
+                "role": "assistant",
+                "model": "openai/gpt-oss-120b"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "SpCH4aCGKwfa6nvAMCTqrd",
+          "span_id": "eEJKDawXgbVVi8JxCyxeFr",
+          "timestamp": "2026-08-17T01:46:56.488598+00:00",
+          "working_start": 2.0132510000039474,
+          "event": "span_end",
+          "id": "eEJKDawXgbVVi8JxCyxeFr"
+        },
+        {
+          "uuid": "4rEEmk7EZUwKArPkw5zNa7",
+          "span_id": "LhXJL4jRpsgDTkxuE998rc",
+          "timestamp": "2026-08-17T01:46:56.489018+00:00",
+          "working_start": 2.013666800005012,
+          "event": "span_end",
+          "id": "LhXJL4jRpsgDTkxuE998rc"
+        },
+        {
+          "uuid": "ZE55YnEFfvcNxGBYKgCkxB",
+          "span_id": "nhvDcXsGkphH93goS8RTAY",
+          "timestamp": "2026-08-17T01:46:56.489383+00:00",
+          "working_start": 2.0140323000086937,
+          "event": "span_begin",
+          "id": "nhvDcXsGkphH93goS8RTAY",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "kUwwtCg9MYC2kBD3vrdGYo",
+          "span_id": "nhvDcXsGkphH93goS8RTAY",
+          "timestamp": "2026-08-17T01:46:56.489503+00:00",
+          "working_start": 2.014151800009131,
+          "event": "span_end",
+          "id": "nhvDcXsGkphH93goS8RTAY"
+        }
+      ],
+      "model_usage": {
+        "vllm/openai/gpt-oss-120b": {
+          "input_tokens": 109,
+          "output_tokens": 70,
+          "total_tokens": 179
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-17T01:46:54.455781+00:00",
+      "completed_at": "2026-08-17T01:46:56.489874+00:00",
+      "total_time": 2.034,
+      "working_time": 2.015,
+      "uuid": "DXCZic2BhyXH95wDxDXtvv",
+      "error_retries": [],
+      "attachments": {
+        "6dabed9ede0ef71c8667b6aa0994317c": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+        "ac309da2df16b9a173419439a8641556": "We need to output JSON array of retryable ids sorted ascending. Input events: a (not retryable), c (retryable), b (retryable). So ids: c, b. Sorted ascending lexicographically: [\"b\",\"c\"]. Return only JSON array."
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "oCQUhLeDBCnfUmCH7w29BU",
+            "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}

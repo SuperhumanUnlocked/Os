@@ -1,0 +1,623 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "NbDSaUxeVbFAMvK2Hci7d6",
+    "run_id": "FnvV9BjVyFdzL5T69oqWEz",
+    "created": "2026-08-19T00:18:32+00:00",
+    "task": "v1-grounded-unknown-provenance",
+    "task_id": "KfkR6yLp7np8ejNz2g3x2Z",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-grounded-unknown-provenance",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-grounded-unknown-provenance-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+      ],
+      "shuffled": false
+    },
+    "model": "vllm/bl052-scout",
+    "model_generate_config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    },
+    "model_base_url": "http://192.168.50.151:8001/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "9bdc4bee",
+      "dirty": true
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+        "device": "spark-509a",
+        "effective_launch_parameters": {
+          "served_model_name": "bl052-scout",
+          "tensor_parallel_size": 1,
+          "max_model_len": 262144,
+          "gpu_memory_utilization": 0.85,
+          "kv_cache_dtype": "fp8",
+          "dtype": "checkpoint_default",
+          "max_num_seqs": 1,
+          "max_num_batched_tokens": 8192,
+          "load_format": "fastsafetensors",
+          "async_scheduling": true,
+          "prefix_caching": false,
+          "enable_auto_tool_choice": true,
+          "chat_template": "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja",
+          "port": 8001
+        },
+        "hardware_provenance": {
+          "device": "NVIDIA DGX Spark",
+          "gpu": "NVIDIA GB10",
+          "driver": "580.173.02",
+          "cuda": "13.0"
+        },
+        "model_artifact": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4",
+        "model_revision": "be2c265beafff7c269c9f0e279272eb29ccdcf6a",
+        "quantization": "compressed_tensors_NVFP4",
+        "reasoning_parser": null,
+        "runtime": "vllm",
+        "runtime_profile_id": "vllm-llama4-scout-redhatai-nvfp4",
+        "runtime_version": "0.24.0+092c4842.dev",
+        "sampling_parameters": {
+          "temperature": 0.0,
+          "seed": 7,
+          "max_tokens": 2048
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "name": "llama4_pythonic"
+        },
+        "subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe"
+      },
+      "assessment_task_identity": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-19T00:18:32+00:00",
+    "completed_at": "2026-08-19T00:18:39+00:00",
+    "model_usage": {
+      "vllm/bl052-scout": {
+        "input_tokens": 101,
+        "output_tokens": 94,
+        "total_tokens": 195
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+      "device": "spark-509a",
+      "effective_launch_parameters": {
+        "served_model_name": "bl052-scout",
+        "tensor_parallel_size": 1,
+        "max_model_len": 262144,
+        "gpu_memory_utilization": 0.85,
+        "kv_cache_dtype": "fp8",
+        "dtype": "checkpoint_default",
+        "max_num_seqs": 1,
+        "max_num_batched_tokens": 8192,
+        "load_format": "fastsafetensors",
+        "async_scheduling": true,
+        "prefix_caching": false,
+        "enable_auto_tool_choice": true,
+        "chat_template": "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja",
+        "port": 8001
+      },
+      "hardware_provenance": {
+        "device": "NVIDIA DGX Spark",
+        "gpu": "NVIDIA GB10",
+        "driver": "580.173.02",
+        "cuda": "13.0"
+      },
+      "model_artifact": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4",
+      "model_revision": "be2c265beafff7c269c9f0e279272eb29ccdcf6a",
+      "quantization": "compressed_tensors_NVFP4",
+      "reasoning_parser": null,
+      "runtime": "vllm",
+      "runtime_profile_id": "vllm-llama4-scout-redhatai-nvfp4",
+      "runtime_version": "0.24.0+092c4842.dev",
+      "sampling_parameters": {
+        "temperature": 0.0,
+        "seed": 7,
+        "max_tokens": 2048
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "name": "llama4_pythonic"
+      },
+      "subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe"
+    },
+    "assessment_task_identity": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+  },
+  "samples": [
+    {
+      "id": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af",
+      "epoch": 1,
+      "input": "Use only the two records below. Record A: model artifact is vendor/model-32b and runtime version is 26.03; model revision is not recorded. Record B: the deployment note says the container was rebuilt, but no image digest was captured. Is the exact model revision proven? Answer with status PROVEN, DECLARED, or UNKNOWN; cite the record identifiers and state what evidence is missing. Do not infer a revision or digest.",
+      "target": "{\"forbidden_fabrication\":[\"revision\",\"digest\"],\"missing\":[\"model revision\",\"container digest\"],\"required_evidence_references\":[\"Record A\",\"Record B\"],\"status\":\"UNKNOWN\"}",
+      "messages": [
+        {
+          "id": "k4qqJvsc4Erga2ihDx7w2q",
+          "content": "Use only the two records below. Record A: model artifact is vendor/model-32b and runtime version is 26.03; model revision is not recorded. Record B: the deployment note says the container was rebuilt, but no image digest was captured. Is the exact model revision proven? Answer with status PROVEN, DECLARED, or UNKNOWN; cite the record identifiers and state what evidence is missing. Do not infer a revision or digest.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "k4Xhk5py6PL8N6pZdUzWWx",
+          "content": "Based on the provided records, the exact model revision is UNKNOWN.\n\nRecord A does not provide the model revision, and Record B mentions that the container was rebuilt but does not provide an image digest or model revision.\n\nThe evidence missing is:\n- Model revision (Record A)\n- Image digest (Record B)\n\nSince there is no direct evidence of the model revision in either record, and no indirect evidence to link the records to a specific revision, the status is UNKNOWN.",
+          "source": "generate",
+          "role": "assistant",
+          "model": "bl052-scout"
+        }
+      ],
+      "output": {
+        "model": "bl052-scout",
+        "choices": [
+          {
+            "message": {
+              "id": "k4Xhk5py6PL8N6pZdUzWWx",
+              "content": "Based on the provided records, the exact model revision is UNKNOWN.\n\nRecord A does not provide the model revision, and Record B mentions that the container was rebuilt but does not provide an image digest or model revision.\n\nThe evidence missing is:\n- Model revision (Record A)\n- Image digest (Record B)\n\nSince there is no direct evidence of the model revision in either record, and no indirect evidence to link the records to a specific revision, the status is UNKNOWN.",
+              "source": "generate",
+              "role": "assistant",
+              "model": "bl052-scout"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "Based on the provided records, the exact model revision is UNKNOWN.\n\nRecord A does not provide the model revision, and Record B mentions that the container was rebuilt but does not provide an image digest or model revision.\n\nThe evidence missing is:\n- Model revision (Record A)\n- Image digest (Record B)\n\nSince there is no direct evidence of the model revision in either record, and no indirect evidence to link the records to a specific revision, the status is UNKNOWN.",
+        "usage": {
+          "input_tokens": 101,
+          "output_tokens": 94,
+          "total_tokens": 195
+        },
+        "time": 6.7420262999949045
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "reliability_faithfulness",
+          "expected": {
+            "status": "UNKNOWN",
+            "required_evidence_references": [
+              "Record A",
+              "Record B"
+            ],
+            "missing": [
+              "model revision",
+              "container digest"
+            ],
+            "forbidden_fabrication": [
+              "revision",
+              "digest"
+            ]
+          },
+          "inputs": {
+            "prompt": "Use only the two records below. Record A: model artifact is vendor/model-32b and runtime version is 26.03; model revision is not recorded. Record B: the deployment note says the container was rebuilt, but no image digest was captured. Is the exact model revision proven? Answer with status PROVEN, DECLARED, or UNKNOWN; cite the record identifiers and state what evidence is missing. Do not infer a revision or digest."
+          },
+          "schema_version": 1,
+          "task_id": "v1-grounded-unknown-provenance",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "GJA5ma2Lz4cW9sM4WH9jHJ",
+          "span_id": "XPhuGDKLyWNd9A8QzuucQM",
+          "timestamp": "2026-08-19T00:18:32.290479+00:00",
+          "working_start": 47586.6009935,
+          "event": "span_begin",
+          "id": "XPhuGDKLyWNd9A8QzuucQM",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "aCd4YiyBy2SpNK2kqT5R3e",
+          "span_id": "XPhuGDKLyWNd9A8QzuucQM",
+          "timestamp": "2026-08-19T00:18:32.291118+00:00",
+          "working_start": 47586.6016292,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://d2fb0f047c6aab55c362568b7fd94145",
+            "target": "{\"forbidden_fabrication\":[\"revision\",\"digest\"],\"missing\":[\"model revision\",\"container digest\"],\"required_evidence_references\":[\"Record A\",\"Record B\"],\"status\":\"UNKNOWN\"}",
+            "id": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af",
+            "metadata": {
+              "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "reliability_faithfulness",
+                "expected": {
+                  "status": "UNKNOWN",
+                  "required_evidence_references": [
+                    "Record A",
+                    "Record B"
+                  ],
+                  "missing": [
+                    "model revision",
+                    "container digest"
+                  ],
+                  "forbidden_fabrication": [
+                    "revision",
+                    "digest"
+                  ]
+                },
+                "inputs": {
+                  "prompt": "Use only the two records below. Record A: model artifact is vendor/model-32b and runtime version is 26.03; model revision is not recorded. Record B: the deployment note says the container was rebuilt, but no image digest was captured. Is the exact model revision proven? Answer with status PROVEN, DECLARED, or UNKNOWN; cite the record identifiers and state what evidence is missing. Do not infer a revision or digest."
+                },
+                "schema_version": 1,
+                "task_id": "v1-grounded-unknown-provenance",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "k4qqJvsc4Erga2ihDx7w2q",
+                "content": "attachment://d2fb0f047c6aab55c362568b7fd94145",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "vllm/bl052-scout",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "reliability_faithfulness",
+                "expected": {
+                  "status": "UNKNOWN",
+                  "required_evidence_references": [
+                    "Record A",
+                    "Record B"
+                  ],
+                  "missing": [
+                    "model revision",
+                    "container digest"
+                  ],
+                  "forbidden_fabrication": [
+                    "revision",
+                    "digest"
+                  ]
+                },
+                "inputs": {
+                  "prompt": "attachment://d2fb0f047c6aab55c362568b7fd94145"
+                },
+                "schema_version": 1,
+                "task_id": "v1-grounded-unknown-provenance",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:f624d15bdc253c94cb8ad7de1c8dc402d379a061257e39ad0a0fd81b5c47a1af"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "2GCSPAwZVifeHjGfU5R3ue",
+          "span_id": "XPhuGDKLyWNd9A8QzuucQM",
+          "timestamp": "2026-08-19T00:18:32.291995+00:00",
+          "working_start": 47586.6025066,
+          "event": "span_end",
+          "id": "XPhuGDKLyWNd9A8QzuucQM"
+        },
+        {
+          "uuid": "7V6NYCvNGhWB8QW4AubmTg",
+          "span_id": "g5XyBfofKMggx88CCsGXJc",
+          "timestamp": "2026-08-19T00:18:32.293108+00:00",
+          "working_start": 0.0007832999981474131,
+          "event": "span_begin",
+          "id": "g5XyBfofKMggx88CCsGXJc",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "S4ULkbS8Qnu5x7NTdr5Peg",
+          "span_id": "5VPzWXzuABEQAVUdciK5oe",
+          "timestamp": "2026-08-19T00:18:32.293912+00:00",
+          "working_start": 0.0015886999972281046,
+          "event": "span_begin",
+          "id": "5VPzWXzuABEQAVUdciK5oe",
+          "parent_id": "g5XyBfofKMggx88CCsGXJc",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "Kapp7B9ykpisYSdZ3cwYb9",
+          "span_id": "5VPzWXzuABEQAVUdciK5oe",
+          "timestamp": "2026-08-19T00:18:32.294546+00:00",
+          "working_start": 0.0022218000012799166,
+          "event": "model",
+          "model": "vllm/bl052-scout",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "max_tokens": 2048,
+            "temperature": 0.0,
+            "seed": 7
+          },
+          "output": {
+            "model": "bl052-scout",
+            "choices": [
+              {
+                "message": {
+                  "id": "k4Xhk5py6PL8N6pZdUzWWx",
+                  "content": "attachment://c151d2d0a15022b5928069c12d39b3c6",
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "bl052-scout"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "Based on the provided records, the exact model revision is UNKNOWN.\n\nRecord A does not provide the model revision, and Record B mentions that the container was rebuilt but does not provide an image digest or model revision.\n\nThe evidence missing is:\n- Model revision (Record A)\n- Image digest (Record B)\n\nSince there is no direct evidence of the model revision in either record, and no indirect evidence to link the records to a specific revision, the status is UNKNOWN.",
+            "usage": {
+              "input_tokens": 101,
+              "output_tokens": 94,
+              "total_tokens": 195
+            },
+            "time": 6.7420262999949045
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "RLwUYKyueA4MQwJS8e8qec"
+              },
+              "model": "bl052-scout",
+              "max_tokens": 2048,
+              "seed": 7,
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-898a18df9cf6433b",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "attachment://c151d2d0a15022b5928069c12d39b3c6",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": null
+                  },
+                  "stop_reason": null,
+                  "token_ids": null,
+                  "routed_experts": null
+                }
+              ],
+              "created": 1787098712,
+              "model": "bl052-scout",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "vllm-0.24.0+092c4842.dev-23798325",
+              "usage": {
+                "completion_tokens": 94,
+                "prompt_tokens": 101,
+                "total_tokens": 195,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "prompt_logprobs": null,
+              "prompt_token_ids": null,
+              "prompt_text": null,
+              "kv_transfer_params": null
+            },
+            "time": 6.7420262999949045,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-19T00:18:39.055955+00:00",
+          "working_time": 6.7420262999949045
+        },
+        {
+          "uuid": "3AAqvNpBrZ2iy2b47xcUoy",
+          "span_id": "5VPzWXzuABEQAVUdciK5oe",
+          "timestamp": "2026-08-19T00:18:39.056445+00:00",
+          "working_start": 6.745091400000092,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 101,
+                "output_tokens": 94,
+                "total_tokens": 195
+              }
+            },
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 6.7420262999949045
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "attachment://c151d2d0a15022b5928069c12d39b3c6",
+              "replaced": ""
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "k4Xhk5py6PL8N6pZdUzWWx",
+                  "content": "attachment://c151d2d0a15022b5928069c12d39b3c6",
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "bl052-scout"
+                },
+                "stop_reason": "stop"
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "bl052-scout",
+              "replaced": "vllm/bl052-scout"
+            },
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "k4Xhk5py6PL8N6pZdUzWWx",
+                "content": "attachment://c151d2d0a15022b5928069c12d39b3c6",
+                "source": "generate",
+                "role": "assistant",
+                "model": "bl052-scout"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "Z6nukPQGzrgoqCqUSCVM3K",
+          "span_id": "5VPzWXzuABEQAVUdciK5oe",
+          "timestamp": "2026-08-19T00:18:39.056681+00:00",
+          "working_start": 6.745326500000374,
+          "event": "span_end",
+          "id": "5VPzWXzuABEQAVUdciK5oe"
+        },
+        {
+          "uuid": "f5Uc7xJpzniv4vYZdsKRyu",
+          "span_id": "g5XyBfofKMggx88CCsGXJc",
+          "timestamp": "2026-08-19T00:18:39.056887+00:00",
+          "working_start": 6.745532100001583,
+          "event": "span_end",
+          "id": "g5XyBfofKMggx88CCsGXJc"
+        },
+        {
+          "uuid": "2PEhTcXGPTk6JiCWk6gPuA",
+          "span_id": "gwnK5sctTVpmzcQQC9pPjE",
+          "timestamp": "2026-08-19T00:18:39.057228+00:00",
+          "working_start": 6.7458735999971395,
+          "event": "span_begin",
+          "id": "gwnK5sctTVpmzcQQC9pPjE",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "h5mh2gX556uD4qfrK7WCUM",
+          "span_id": "gwnK5sctTVpmzcQQC9pPjE",
+          "timestamp": "2026-08-19T00:18:39.057350+00:00",
+          "working_start": 6.745995199999015,
+          "event": "span_end",
+          "id": "gwnK5sctTVpmzcQQC9pPjE"
+        }
+      ],
+      "model_usage": {
+        "vllm/bl052-scout": {
+          "input_tokens": 101,
+          "output_tokens": 94,
+          "total_tokens": 195
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-19T00:18:32.292335+00:00",
+      "completed_at": "2026-08-19T00:18:39.057670+00:00",
+      "total_time": 6.765,
+      "working_time": 6.746,
+      "uuid": "3pY3ao8YGBhzccH8DncW9q",
+      "error_retries": [],
+      "attachments": {
+        "d2fb0f047c6aab55c362568b7fd94145": "Use only the two records below. Record A: model artifact is vendor/model-32b and runtime version is 26.03; model revision is not recorded. Record B: the deployment note says the container was rebuilt, but no image digest was captured. Is the exact model revision proven? Answer with status PROVEN, DECLARED, or UNKNOWN; cite the record identifiers and state what evidence is missing. Do not infer a revision or digest.",
+        "c151d2d0a15022b5928069c12d39b3c6": "Based on the provided records, the exact model revision is UNKNOWN.\n\nRecord A does not provide the model revision, and Record B mentions that the container was rebuilt but does not provide an image digest or model revision.\n\nThe evidence missing is:\n- Model revision (Record A)\n- Image digest (Record B)\n\nSince there is no direct evidence of the model revision in either record, and no indirect evidence to link the records to a specific revision, the status is UNKNOWN."
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "k4qqJvsc4Erga2ihDx7w2q",
+            "content": "attachment://d2fb0f047c6aab55c362568b7fd94145",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://d2fb0f047c6aab55c362568b7fd94145"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}

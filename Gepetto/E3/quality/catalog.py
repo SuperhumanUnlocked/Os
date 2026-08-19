@@ -11,14 +11,14 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Validated deterministic Stage-2 catalog composing frozen S1, M2, E3 Development-Infrastructure, and Cross-Domain evidence mappings."
+# Summary: "Validated deterministic Stage-2 catalog composing S1, M2, E3 Development-Infrastructure, Assessment, and Cross-Domain evidence mappings."
 # DocID: "bl118-quality-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
 # DependsOn: []
 # ---
 
-"""Complete Stage-2 S1, M2, E3 DevInfra, and Cross-Domain evidence catalog."""
+"""Complete Stage-2 S1, M2, E3 DevInfra/Assessment, and Cross-Domain catalog."""
 
 from __future__ import annotations
 
@@ -665,6 +665,27 @@ def _m2_families() -> tuple[EvidenceFamily, ...]:
     )
 
 
+def _assessment_families() -> tuple[EvidenceFamily, ...]:
+    """Map the closed V1 Assessment contract surface to its local oracle."""
+    contract_tests = "Gepetto/E3/assessment/tests/test_contracts.py"
+    return (
+        _family(
+            "assessment.contracts",
+            "Assessment V1 subjects, tasks, and results remain closed, deterministic, and exactly identity-bound.",
+            "E3",
+            "assessment_contracts",
+            (
+                "Gepetto/E3/assessment/__init__.py",
+                "Gepetto/E3/assessment/contracts.py",
+                contract_tests,
+            ),
+            EdgeQuality.EXPLICIT,
+            (_pytest_member(contract_tests),),
+            fallback="OWNER:E3",
+        ),
+    )
+
+
 def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalog:
     """Return the complete Stage-2 S1, M2, E3, and cross-domain catalog."""
     families = (
@@ -908,8 +929,11 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     )
     m2_families = _m2_families()
     dev_families = devinfra_families()
+    assessment_families = _assessment_families()
     shared_families = cross_domain_families()
-    all_families = families + m2_families + dev_families + shared_families
+    all_families = (
+        families + m2_families + dev_families + assessment_families + shared_families
+    )
     blocking_families = tuple(
         family for family in all_families
         if any(member.required for member in family.members)
@@ -939,7 +963,7 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
                 m2_blocking, (), False,
             ),
             OwnerBoundary(
-                "E3", ("Gepetto/E3/devtools/", "tools/"),
+                "E3", ("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"),
                 e3_blocking, (), False,
             ),
         ),

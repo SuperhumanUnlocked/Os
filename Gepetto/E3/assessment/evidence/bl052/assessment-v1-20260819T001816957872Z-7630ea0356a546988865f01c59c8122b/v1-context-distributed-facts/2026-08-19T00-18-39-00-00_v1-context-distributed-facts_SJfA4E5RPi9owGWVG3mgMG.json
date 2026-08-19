@@ -1,0 +1,580 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "MY7jiLaxei9yX2UYwYtpSB",
+    "run_id": "SqWUvkwcH4CThbNJriMiSB",
+    "created": "2026-08-19T00:18:39+00:00",
+    "task": "v1-context-distributed-facts",
+    "task_id": "SJfA4E5RPi9owGWVG3mgMG",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-context-distributed-facts",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-context-distributed-facts-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+      ],
+      "shuffled": false
+    },
+    "model": "vllm/bl052-scout",
+    "model_generate_config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    },
+    "model_base_url": "http://192.168.50.151:8001/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "9bdc4bee",
+      "dirty": true
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+        "device": "spark-509a",
+        "effective_launch_parameters": {
+          "served_model_name": "bl052-scout",
+          "tensor_parallel_size": 1,
+          "max_model_len": 262144,
+          "gpu_memory_utilization": 0.85,
+          "kv_cache_dtype": "fp8",
+          "dtype": "checkpoint_default",
+          "max_num_seqs": 1,
+          "max_num_batched_tokens": 8192,
+          "load_format": "fastsafetensors",
+          "async_scheduling": true,
+          "prefix_caching": false,
+          "enable_auto_tool_choice": true,
+          "chat_template": "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja",
+          "port": 8001
+        },
+        "hardware_provenance": {
+          "device": "NVIDIA DGX Spark",
+          "gpu": "NVIDIA GB10",
+          "driver": "580.173.02",
+          "cuda": "13.0"
+        },
+        "model_artifact": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4",
+        "model_revision": "be2c265beafff7c269c9f0e279272eb29ccdcf6a",
+        "quantization": "compressed_tensors_NVFP4",
+        "reasoning_parser": null,
+        "runtime": "vllm",
+        "runtime_profile_id": "vllm-llama4-scout-redhatai-nvfp4",
+        "runtime_version": "0.24.0+092c4842.dev",
+        "sampling_parameters": {
+          "temperature": 0.0,
+          "seed": 7,
+          "max_tokens": 2048
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "name": "llama4_pythonic"
+        },
+        "subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe"
+      },
+      "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "max_tokens": 2048,
+      "temperature": 0.0,
+      "seed": 7
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-19T00:18:39+00:00",
+    "completed_at": "2026-08-19T00:18:41+00:00",
+    "model_usage": {
+      "vllm/bl052-scout": {
+        "input_tokens": 150,
+        "output_tokens": 23,
+        "total_tokens": 173
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "nvcr.io/nvidia/vllm@sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+      "device": "spark-509a",
+      "effective_launch_parameters": {
+        "served_model_name": "bl052-scout",
+        "tensor_parallel_size": 1,
+        "max_model_len": 262144,
+        "gpu_memory_utilization": 0.85,
+        "kv_cache_dtype": "fp8",
+        "dtype": "checkpoint_default",
+        "max_num_seqs": 1,
+        "max_num_batched_tokens": 8192,
+        "load_format": "fastsafetensors",
+        "async_scheduling": true,
+        "prefix_caching": false,
+        "enable_auto_tool_choice": true,
+        "chat_template": "/opt/vllm/vllm-src/examples/tool_chat_template_llama4_pythonic.jinja",
+        "port": 8001
+      },
+      "hardware_provenance": {
+        "device": "NVIDIA DGX Spark",
+        "gpu": "NVIDIA GB10",
+        "driver": "580.173.02",
+        "cuda": "13.0"
+      },
+      "model_artifact": "RedHatAI/Llama-4-Scout-17B-16E-Instruct-NVFP4",
+      "model_revision": "be2c265beafff7c269c9f0e279272eb29ccdcf6a",
+      "quantization": "compressed_tensors_NVFP4",
+      "reasoning_parser": null,
+      "runtime": "vllm",
+      "runtime_profile_id": "vllm-llama4-scout-redhatai-nvfp4",
+      "runtime_version": "0.24.0+092c4842.dev",
+      "sampling_parameters": {
+        "temperature": 0.0,
+        "seed": 7,
+        "max_tokens": 2048
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "name": "llama4_pythonic"
+      },
+      "subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe"
+    },
+    "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+  },
+  "samples": [
+    {
+      "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+      "epoch": 1,
+      "input": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+      "target": "RAVEN-17|0.72|stop-after-2",
+      "messages": [
+        {
+          "id": "a4fLRpe3APE7VFvtPpybTF",
+          "content": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "HwpsFJBsPwDb2Schd3jHGC",
+          "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+          "source": "generate",
+          "role": "assistant",
+          "model": "bl052-scout"
+        }
+      ],
+      "output": {
+        "model": "bl052-scout",
+        "choices": [
+          {
+            "message": {
+              "id": "HwpsFJBsPwDb2Schd3jHGC",
+              "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+              "source": "generate",
+              "role": "assistant",
+              "model": "bl052-scout"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+        "usage": {
+          "input_tokens": 150,
+          "output_tokens": 23,
+          "total_tokens": 173
+        },
+        "time": 1.9380585000035353
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "context_capability",
+          "expected": "RAVEN-17|0.72|stop-after-2",
+          "inputs": {
+            "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+          },
+          "schema_version": 1,
+          "task_id": "v1-context-distributed-facts",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "SGwuqDjLMGhUfKPEeQNbiS",
+          "span_id": "NXDeaLpZXxaAmHw8DidTHy",
+          "timestamp": "2026-08-19T00:18:39.222672+00:00",
+          "working_start": 47593.5332011,
+          "event": "span_begin",
+          "id": "NXDeaLpZXxaAmHw8DidTHy",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "ctyckSKJ4gCcRyrdu6ZMoy",
+          "span_id": "NXDeaLpZXxaAmHw8DidTHy",
+          "timestamp": "2026-08-19T00:18:39.223018+00:00",
+          "working_start": 47593.5335456,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "target": "RAVEN-17|0.72|stop-after-2",
+            "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+            "metadata": {
+              "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "a4fLRpe3APE7VFvtPpybTF",
+                "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "vllm/bl052-scout",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:6a488abe0313adc0df000dbe158783d9eddae28fce1db75c130c0520c2c94bbe",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "aRJS9jGC7jW5o2iV39tSce",
+          "span_id": "NXDeaLpZXxaAmHw8DidTHy",
+          "timestamp": "2026-08-19T00:18:39.223392+00:00",
+          "working_start": 47593.53392,
+          "event": "span_end",
+          "id": "NXDeaLpZXxaAmHw8DidTHy"
+        },
+        {
+          "uuid": "ES97JKLn5RKo9YJBVXMzdZ",
+          "span_id": "GsRFCwyoti8k5nTC5C3hvs",
+          "timestamp": "2026-08-19T00:18:39.231812+00:00",
+          "working_start": 0.00830370000039693,
+          "event": "span_begin",
+          "id": "GsRFCwyoti8k5nTC5C3hvs",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "dzKVHybcEqeQQkdyuzeu2D",
+          "span_id": "SmwXKBm8aaNBfBSTbgtcDj",
+          "timestamp": "2026-08-19T00:18:39.232245+00:00",
+          "working_start": 0.008734800001548138,
+          "event": "span_begin",
+          "id": "SmwXKBm8aaNBfBSTbgtcDj",
+          "parent_id": "GsRFCwyoti8k5nTC5C3hvs",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "WJSdbdbkQxKXaJGb2Sht5J",
+          "span_id": "SmwXKBm8aaNBfBSTbgtcDj",
+          "timestamp": "2026-08-19T00:18:39.232531+00:00",
+          "working_start": 0.009019699995405972,
+          "event": "model",
+          "model": "vllm/bl052-scout",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "max_tokens": 2048,
+            "temperature": 0.0,
+            "seed": 7
+          },
+          "output": {
+            "model": "bl052-scout",
+            "choices": [
+              {
+                "message": {
+                  "id": "HwpsFJBsPwDb2Schd3jHGC",
+                  "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "bl052-scout"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+            "usage": {
+              "input_tokens": 150,
+              "output_tokens": 23,
+              "total_tokens": 173
+            },
+            "time": 1.9380585000035353
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "Es6AQm5NtjLdt2DLM9xQdE"
+              },
+              "model": "bl052-scout",
+              "max_tokens": 2048,
+              "seed": 7,
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-aec221abeba61204",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": null
+                  },
+                  "stop_reason": null,
+                  "token_ids": null,
+                  "routed_experts": null
+                }
+              ],
+              "created": 1787098719,
+              "model": "bl052-scout",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "vllm-0.24.0+092c4842.dev-23798325",
+              "usage": {
+                "completion_tokens": 23,
+                "prompt_tokens": 150,
+                "total_tokens": 173,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "prompt_logprobs": null,
+              "prompt_token_ids": null,
+              "prompt_text": null,
+              "kv_transfer_params": null
+            },
+            "time": 1.9380585000035353,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-19T00:18:41.181588+00:00",
+          "working_time": 1.9380585000035353
+        },
+        {
+          "uuid": "e8oQSXRzU4DMLnZgSRijgS",
+          "span_id": "SmwXKBm8aaNBfBSTbgtcDj",
+          "timestamp": "2026-08-19T00:18:41.182256+00:00",
+          "working_start": 1.9479207000040333,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 150,
+                "output_tokens": 23,
+                "total_tokens": 173
+              }
+            },
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 1.9380585000035353
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+              "replaced": ""
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "HwpsFJBsPwDb2Schd3jHGC",
+                  "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "bl052-scout"
+                },
+                "stop_reason": "stop"
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "bl052-scout",
+              "replaced": "vllm/bl052-scout"
+            },
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "HwpsFJBsPwDb2Schd3jHGC",
+                "content": "release|cache_fraction|stop-after-N \nRAVEN-17|0.72|stop-after-2",
+                "source": "generate",
+                "role": "assistant",
+                "model": "bl052-scout"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "h4kgdUzr5hpw3H9GkY4r5z",
+          "span_id": "SmwXKBm8aaNBfBSTbgtcDj",
+          "timestamp": "2026-08-19T00:18:41.182476+00:00",
+          "working_start": 1.94813879999856,
+          "event": "span_end",
+          "id": "SmwXKBm8aaNBfBSTbgtcDj"
+        },
+        {
+          "uuid": "nJ2dHqtm7DP7CWJS8ymPBz",
+          "span_id": "GsRFCwyoti8k5nTC5C3hvs",
+          "timestamp": "2026-08-19T00:18:41.182647+00:00",
+          "working_start": 1.9483096999974805,
+          "event": "span_end",
+          "id": "GsRFCwyoti8k5nTC5C3hvs"
+        },
+        {
+          "uuid": "CTXX8YZRNcDrsWWuUegzwX",
+          "span_id": "PmrVqcYMkVd7C8c8UncQBA",
+          "timestamp": "2026-08-19T00:18:41.183004+00:00",
+          "working_start": 1.9486676000014995,
+          "event": "span_begin",
+          "id": "PmrVqcYMkVd7C8c8UncQBA",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "5rkxrR8iz4is4W9tk8gR6J",
+          "span_id": "PmrVqcYMkVd7C8c8UncQBA",
+          "timestamp": "2026-08-19T00:18:41.183124+00:00",
+          "working_start": 1.9487867999996524,
+          "event": "span_end",
+          "id": "PmrVqcYMkVd7C8c8UncQBA"
+        }
+      ],
+      "model_usage": {
+        "vllm/bl052-scout": {
+          "input_tokens": 150,
+          "output_tokens": 23,
+          "total_tokens": 173
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-19T00:18:39.223513+00:00",
+      "completed_at": "2026-08-19T00:18:41.183446+00:00",
+      "total_time": 1.96,
+      "working_time": 1.949,
+      "uuid": "2qzqLHHAaUNVrkjnbk2YiR",
+      "error_retries": [],
+      "attachments": {
+        "68b5ecb01c99c3c46e2a1c29dc7f8357": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "a4fLRpe3APE7VFvtPpybTF",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}
