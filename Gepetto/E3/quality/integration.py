@@ -29,6 +29,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -55,11 +56,16 @@ from .contracts import (
     ProviderResult,
 )
 from .execution import (
+    EXIT_ERROR,
     ExecutionReceipt,
     _batch_identity,
     _result_detail,
     _write_atomic,
     build_provider_invocation,
+    catalog_digest_causes,
+    context_field_diff,
+    emit_result_block,
+    mint_run_id,
 )
 from .identity import (
     ContractError,
@@ -103,13 +109,34 @@ class IntegrationPolicy(str, Enum):
             ) from error
 
 
+# The T3 context is built entirely inside this module (`_catalog`, `:543`), so
+# only these three fields can be moved by a caller; everything else is fixed.
+# A digest mismatch therefore has exactly four possible causes -- these three
+# and genuine catalog content drift -- and the message names which one it is.
+INTEGRATION_CONTEXT_ARGUMENTS: Mapping[str, str] = {
+    "execution_owner": "--execution-owner",
+    "interpreter_identity": "the interpreter this module was launched with",
+    "worktree_identity": "--repo-root",
+}
+
+
 def _candidate(value: str) -> str:
-    if (
-        not isinstance(value, str)
-        or len(value) != 64
-        or any(character not in "0123456789abcdef" for character in value)
-    ):
-        raise ContractError("candidate fingerprint must be 64 lowercase hex characters")
+    # The shape path stays distinct from the supplied-vs-live mismatch below: a
+    # 12-hex prefix (the abbreviated sha an operator reads off a git log) is a
+    # malformed input, while a well-formed 64-hex value that simply is not the
+    # live candidate is a staleness question. Collapsing the two sent an operator
+    # hunting for drift when the real fault was a truncated paste.
+    if not isinstance(value, str):
+        raise ContractError(
+            "candidate fingerprint must be 64 lowercase hex characters; "
+            f"got {type(value).__name__}"
+        )
+    if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+        raise ContractError("\n".join((
+            "candidate fingerprint must be 64 lowercase hex characters",
+            f"  supplied: {value!r}",
+            f"  length:   {len(value)} (expected 64)",
+        )))
     return value
 
 
@@ -217,7 +244,14 @@ def validate_integration_plan(
     if plan.lifecycle is not PlanLifecycle.INTEGRATION or plan.requested_gate is not GateLevel.T3:
         raise ContractError("integration validation requires an INTEGRATION/T3 EvidencePlan")
     if plan.catalog_digest != catalog.digest:
-        raise ContractError("integration plan catalog digest does not match live catalog")
+        raise ContractError("\n".join((
+            "integration plan catalog digest does not match live catalog",
+            f"  plan: {plan.catalog_digest}",
+            f"  live: {catalog.digest}",
+            *catalog_digest_causes(
+                plan, catalog, arguments=INTEGRATION_CONTEXT_ARGUMENTS
+            ),
+        )))
     expected_identity = integration_identity(candidate_fingerprint, catalog.digest)
     if plan.source_identity != expected_identity:
         raise ContractError("integration plan is stale or foreign to the prepared candidate")
@@ -388,7 +422,16 @@ def execute_integration_batch(
     if batch is None:
         raise ContractError(f"batch {batch_id!r} is not authorized by the T3 plan")
     if actual_context != batch.required_context:
-        raise ContractError("actual execution context does not match T3 batch context")
+        raise ContractError("\n".join((
+            "actual execution context does not match T3 batch context",
+            *context_field_diff(
+                batch.required_context,
+                actual_context,
+                expected_label="required",
+                actual_label="actual",
+                arguments=INTEGRATION_CONTEXT_ARGUMENTS,
+            ),
+        )))
     probe = candidate_probe or (lambda: globals()["candidate_fingerprint"](lane_root))
     before = _candidate(probe())
     if integration_identity(before, catalog.digest) != plan.source_identity:
@@ -644,16 +687,38 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     validation = subparsers.choices["validate"]
     validation.add_argument("--plan", required=True, type=Path)
     validation.add_argument("--bundle", required=True, type=Path)
-    arguments = parser.parse_args(argv)
+    parser.add_argument("--run-id")
+    try:
+        arguments = parser.parse_args(argv)
+    except SystemExit as usage_error:
+        return emit_result_block(
+            "BLOCKED", int(usage_error.code or 2), mint_run_id(), ""
+        )
+    run_id = arguments.run_id or mint_run_id()
+    receipt_path = ""
     try:
         root = arguments.repo_root.resolve()
         if arguments.command == "fingerprint":
+            # Deliberately blockless. This subcommand is a value query, not a
+            # gate: `dev-lanes.ps1:189` requires stdout to be exactly one line
+            # matching ^[0-9a-f]{64}$ and refuses `prepare` otherwise. A D8
+            # block here would be four extra lines and would break `prepare`.
             print(candidate_fingerprint(root))
             return 0
         supplied_candidate = _candidate(arguments.candidate)
         live_candidate = candidate_fingerprint(root)
         if supplied_candidate != live_candidate:
-            raise ContractError("prepared candidate fingerprint changed before T3 operation")
+            # Both values are well-formed 64-hex, so only printing them apart
+            # tells an operator whether the worktree moved or the wrong 64-hex
+            # value was pasted -- CANDIDATE_IDENTITY and the fingerprint are
+            # indistinguishable by shape.
+            raise ContractError("\n".join((
+                "prepared candidate fingerprint changed before T3 operation",
+                f"  supplied (--candidate): {supplied_candidate}",
+                f"  live (recomputed):      {live_candidate}",
+                "  a CANDIDATE_IDENTITY value is also 64 hex; pass the "
+                "fingerprint, not the plan's source identity",
+            )))
         policy = IntegrationPolicy.parse(arguments.policy)
         catalog = _catalog(root, arguments.execution_owner)
         if arguments.command == "plan":
@@ -697,10 +762,13 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             _write_atomic(
                 arguments.output, canonical_json(receipt.to_dict()) + b"\n", root
             )
+            receipt_path = str(arguments.output)
+            # RECEIPT_DIGEST/OUTCOME stay exactly as they were -- T3 consumers
+            # already parse them; the D8 block is added alongside, not instead.
             print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
             print(f"OUTCOME={receipt.provider_result.outcome.value}")
             if receipt.provider_result.outcome is not ProviderOutcome.PASS:
-                return 1
+                return emit_result_block("FAIL", 1, run_id, receipt_path)
         elif arguments.command == "assemble":
             plan = EvidencePlan.from_dict(_json_object(arguments.plan))
             _require_locked_plan(root, plan, live_candidate, policy)
@@ -736,10 +804,15 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             )
             _fresh_candidate(root, live_candidate)
             print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
-        return 0
+        return emit_result_block("PASS", 0, run_id, receipt_path)
     except (ContractError, OSError) as error:
         print(f"[BLOCKED] {error}", file=sys.stderr)
-        return 2
+        return emit_result_block("BLOCKED", 2, run_id, "")
+    except Exception:
+        # A defect here is not a verdict about the candidate. The traceback is
+        # preserved so the failure can be reported rather than guessed at.
+        traceback.print_exc()
+        return emit_result_block("ERROR", EXIT_ERROR, run_id, receipt_path)
 
 
 if __name__ == "__main__":

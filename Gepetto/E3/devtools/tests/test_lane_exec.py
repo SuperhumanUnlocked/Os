@@ -138,6 +138,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/contracts.py",
     "Gepetto/E3/quality/catalog.py",
     "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_scoped.py",
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
@@ -607,6 +608,78 @@ class TestEvidencePlanCutover:
         else:
             assert r.returncode == EXIT_OK, r.stdout + r.stderr
             assert output.is_file()
+
+
+# === D8: the run always states its own result ===
+
+def result_block(result):
+    """The D8 block as a dict, or None if the run never emitted one.
+
+    Whitespace is normalized per line before matching: Windows PowerShell 5.1
+    hard-wraps a child's output at console width, and AP-2 lost half a day to a
+    marker that arrived split across two lines. Each D8 line is short enough to
+    survive on its own, and this reader does not assume it.
+    """
+    fields = {}
+    for raw in result.stdout.splitlines():
+        line = " ".join(raw.split())
+        for key in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
+            if line.startswith(key + "="):
+                fields[key] = line[len(key) + 1:]
+    return fields or None
+
+
+class TestResultContract:
+    """D8. Before this, the wrapper's last line was a *progress* line and the
+    execution module printed nothing at all on PASS or FAIL - a silent exit 1
+    was indistinguishable from a silent exit 0 unless you read $LASTEXITCODE."""
+
+    def test_a_successful_run_ends_in_pass_with_a_run_id(self, launcher, lane):
+        r = run_tool(launcher, lane, "python -V")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "PASS"
+        assert block["EXIT_CODE"] == "0"
+        assert block["RUN_ID"].startswith("run:")
+        assert len(block["RUN_ID"]) > len("run:")
+        assert r.returncode == EXIT_OK
+
+    def test_a_failing_command_is_reported_as_fail_not_silence(self, launcher, lane):
+        r = run_tool(launcher, lane, "exit 1")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "FAIL"
+        assert block["EXIT_CODE"] == "1"
+        assert r.returncode == 1
+
+    def test_a_refusal_is_blocked_and_names_no_receipt(self, launcher, lane):
+        # An argument refusal happens long before any provider could run, so a
+        # receipt path here would point at a file that was never written.
+        r = run_tool(launcher, lane, "python -V", gate="T0")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "BLOCKED"
+        assert block["EXIT_CODE"] == "2"
+        assert block["RECEIPT_PATH"] == ""
+        assert r.returncode == EXIT_FATAL
+
+    def test_the_block_is_the_last_thing_the_wrapper_says(self, launcher, lane):
+        r = run_tool(launcher, lane, "python -V")
+        lines = [ln for ln in (raw.strip() for raw in r.stdout.splitlines()) if ln]
+        assert [ln.split("=")[0] for ln in lines[-4:]] == [
+            "RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"
+        ], r.stdout
+
+    def test_no_non_terminal_line_can_be_read_as_the_verdict(self, launcher, lane):
+        """The live confusion this fixes: the provenance child printed a bare
+        'PASS' immediately before a failing run ended, and it was read as the
+        result twice (AP-1b, AP-2)."""
+        r = run_tool(launcher, lane, "exit 1")
+        lines = [" ".join(raw.split()) for raw in r.stdout.splitlines()]
+        assert "[*] Provenance: OK" in lines, r.stdout
+        verdict_words = {"PASS", "FAIL", "BLOCKED", "ERROR"}
+        for line in lines[:-4]:
+            assert line not in verdict_words, (line, r.stdout)
 
 
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===

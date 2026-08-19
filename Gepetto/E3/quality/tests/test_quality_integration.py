@@ -471,6 +471,129 @@ class TestProductionBundleCLI:
             )
 
 
+class TestCandidateMessagePrecision:
+    """AP-3 / concept 2.7 (a). Both faults produced the same dead-end message
+    before: an operator who pasted the wrong 64-hex value and one who pasted a
+    12-hex abbreviation were told the same thing and could not tell which had
+    happened."""
+
+    LIVE = "b" * 64
+
+    def test_wrong_full_length_value_prints_supplied_against_live(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (1): CANDIDATE_IDENTITY pasted where the fingerprint belongs.
+        # Both are 64 hex, so only printing them apart identifies the fault.
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        code = integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "prepared candidate fingerprint changed before T3 operation" in captured.err
+        assert f"supplied (--candidate): {CANDIDATE}" in captured.err
+        assert f"live (recomputed):      {self.LIVE}" in captured.err
+        assert "CANDIDATE_IDENTITY" in captured.err
+        # The shape complaint must NOT appear: this value is perfectly well formed.
+        assert "must be 64 lowercase hex characters" not in captured.err
+
+    def test_a_twelve_hex_abbreviation_takes_the_shape_path_instead(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (2): the abbreviated sha an operator reads off a git log.
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        code = integration_module._cli([
+            "plan",
+            "--repo-root", str(tmp_path),
+            "--candidate", "abc123def456",
+            "--execution-owner", "PL/Operator",
+            "--policy", "off",
+            "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "candidate fingerprint must be 64 lowercase hex characters" in captured.err
+        assert "length:   12 (expected 64)" in captured.err
+        assert "'abc123def456'" in captured.err
+        # Distinct from the staleness path: nothing was compared against live.
+        assert "changed before T3 operation" not in captured.err
+
+    def test_both_faults_end_in_a_blocked_result_block(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        assert integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ]) == 2
+        out = capsys.readouterr().out
+        assert "RESULT=BLOCKED" in out
+        assert "EXIT_CODE=2" in out
+        assert "RECEIPT_PATH=" in out
+
+
+class TestIntegrationResultBlock:
+    """D8 on the T3 paths. RECEIPT_DIGEST/OUTCOME are untouched -- the block is
+    added alongside them, because existing T3 consumers already parse those."""
+
+    def test_a_successful_execute_keeps_its_old_lines_and_gains_the_block(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        root, catalog, plan, plan_path = TestProductionBundleCLI.prepare(
+            tmp_path, monkeypatch
+        )
+        receipt_path = tmp_path / "receipt.json"
+        code = integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "RECEIPT_DIGEST=" in out
+        assert "OUTCOME=PASS" in out
+        assert "RESULT=PASS" in out
+        assert "EXIT_CODE=0" in out
+        assert f"RECEIPT_PATH={receipt_path}" in out
+
+    def test_the_fingerprint_query_stays_blockless(self, tmp_path, monkeypatch, capsys):
+        """dev-lanes.ps1:189 requires stdout to be exactly one 64-hex line and
+        refuses `prepare` otherwise, so this subcommand must never gain a block."""
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: CANDIDATE
+        )
+        assert integration_module._cli(["fingerprint", "--repo-root", str(tmp_path)]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == CANDIDATE + "\n"
+        assert "RESULT=" not in captured.out
+
+    def test_an_unexpected_exception_is_error_with_its_traceback(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        def boom(root):
+            raise RuntimeError("fingerprint probe defect")
+
+        monkeypatch.setattr(integration_module, "candidate_fingerprint", boom)
+        code = integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 3
+        assert "RESULT=ERROR" in captured.out
+        assert "EXIT_CODE=3" in captured.out
+        assert "RuntimeError: fingerprint probe defect" in captured.err
+        assert "Traceback (most recent call last)" in captured.err
+
+
 class TestIntegrationPlanning:
     def test_prepared_candidate_gets_fresh_integration_t3_plan(self, catalog):
         plan = t3(catalog)

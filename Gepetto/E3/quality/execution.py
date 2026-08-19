@@ -27,6 +27,8 @@ import json
 import os
 import subprocess
 import sys
+import traceback
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Self, Sequence
@@ -262,6 +264,155 @@ def _batch_identity(batch: ProviderBatch) -> str:
     return f"batch:{identity.partition(':')[2][:20]}"
 
 
+# --- D8 terminal result contract ------------------------------------------
+# Every terminal path of this module -- success, failure, refusal, and crash
+# alike -- ends in exactly one of these blocks. Before D8 the module printed
+# nothing at all on PASS or FAIL (exit 1 was silent), so the wrapper's last
+# line was a *non-terminal* progress line and operators read it as the verdict.
+#
+# Four short lines, each standing alone: Windows PowerShell 5.1 hard-wraps a
+# child's output mid-phrase, so no reader may depend on two facts sharing a
+# line. The exit code and the receipt are the machine truth; the block is how
+# a human and a log scraper reach them without parsing prose.
+_RESULT_PASS = "PASS"
+_RESULT_FAIL = "FAIL"
+_RESULT_BLOCKED = "BLOCKED"
+_RESULT_ERROR = "ERROR"
+
+#: A crash is not a test failure. `ERROR` needs an exit code of its own, or an
+#: unexpected exception would be indistinguishable from a red batch (exit 1).
+EXIT_ERROR = 3
+
+# Which caller-supplied argument feeds each ExecutionContext field. The context
+# is an input to the catalog digest, so a wrong argument surfaces as "catalog
+# digest mismatch" -- an argument error dressed as catalog drift. Naming the
+# argument turns a dead end into a fix.
+DEVELOPMENT_CONTEXT_ARGUMENTS: Mapping[str, str] = {
+    "execution_owner": "--execution-owner",
+    "interpreter_identity": "--canonical-python",
+    "lane_id": "--lane",
+    "privilege": "--privilege",
+    "serialized": "--serialized",
+    "target_identity": "--target-identity",
+    "worktree_identity": "--lane-root",
+}
+
+
+def mint_run_id() -> str:
+    """A fresh identity for one standalone run; never empty."""
+    return f"run:{uuid.uuid4().hex}"
+
+
+def emit_result_block(
+    result: str,
+    exit_code: int,
+    run_id: str,
+    receipt_path: str = "",
+    *,
+    stream: Any = None,
+    suppressed: bool = False,
+) -> int:
+    """Print the D8 block and hand back the exit code, so callers can `return`.
+
+    Exactly one block per run reaches the operator. When a wrapper supplied the
+    run identity it is also the process that speaks last, so it owns the block
+    and this module stays quiet rather than printing a second, identical copy -
+    two blocks back to back read as two runs. Invoked directly, nothing else
+    will speak, so the block is printed here. Either way every terminal path
+    goes through this function and the exit code is unchanged.
+    """
+    if suppressed:
+        return exit_code
+    target = sys.stdout if stream is None else stream
+    print(f"RESULT={result}", file=target)
+    print(f"EXIT_CODE={exit_code}", file=target)
+    print(f"RUN_ID={run_id}", file=target)
+    print(f"RECEIPT_PATH={receipt_path}", file=target)
+    return exit_code
+
+
+def context_field_diff(
+    expected: ExecutionContext | None,
+    actual: ExecutionContext | None,
+    *,
+    expected_label: str = "plan",
+    actual_label: str = "actual",
+    arguments: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """One line per differing field, naming both values and, optionally, the argument.
+
+    Both sides are already `to_dict()`-able contracts (`contracts.py:499-508`), so
+    the diff is exhaustive by construction rather than a hand-maintained list -- a
+    field added to ExecutionContext later is reported without touching this code.
+    """
+    if expected is None or actual is None:
+        return ()
+    expected_fields = expected.to_dict()
+    actual_fields = actual.to_dict()
+    lines = []
+    for field in sorted(set(expected_fields) | set(actual_fields)):
+        expected_value = expected_fields.get(field)
+        actual_value = actual_fields.get(field)
+        if expected_value == actual_value:
+            continue
+        argument = (arguments or {}).get(field)
+        suffix = f"  [{argument}]" if argument else ""
+        lines.append(
+            f"  {field}: {expected_label}={expected_value!r} "
+            f"{actual_label}={actual_value!r}{suffix}"
+        )
+    return tuple(lines)
+
+
+def catalog_digest_causes(
+    plan: EvidencePlan,
+    catalog: EvidenceCatalog,
+    *,
+    arguments: Mapping[str, str] | None = None,
+) -> tuple[str, ...]:
+    """Separate 'you passed a different argument' from 'the catalog content moved'.
+
+    The execution context is folded into the catalog digest through the provider
+    contexts, so six caller arguments and the privilege label can each produce a
+    digest mismatch that looks exactly like semantic drift. The plan carries the
+    context it was built against (`batch.required_context`), so the two are
+    directly comparable and the real cause can be named.
+    """
+    causes: list[str] = []
+    seen: set[str] = set()
+    for batch in plan.batches:
+        try:
+            live_context = catalog.provider_context(batch.provider)
+        except ContractError:
+            line = f"  provider {batch.provider!r} is not offered by the live catalog"
+            if line not in seen:
+                seen.add(line)
+                causes.append(line)
+            continue
+        for line in context_field_diff(
+            batch.required_context,
+            live_context,
+            expected_label="plan",
+            actual_label="supplied",
+            arguments=arguments,
+        ):
+            if line not in seen:
+                seen.add(line)
+                causes.append(line)
+    if causes:
+        # Indented one level under their heading, so the enumerated causes read
+        # as the answer to it rather than as more top-level facts.
+        return (
+            "  supplied execution inputs that differ from the plan's:",
+            *(f"  {line}" for line in causes),
+            "  -> an argument mismatch, not catalog drift: correct the argument above",
+        )
+    return (
+        "  every supplied execution input matches the plan's; "
+        "the catalog content itself changed",
+    )
+
+
 def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> None:
     """Bind a syntactically valid plan to the complete live catalog."""
     if not isinstance(plan, EvidencePlan):
@@ -273,7 +424,14 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
     if plan.requested_gate not in (GateLevel.T1, GateLevel.T2):
         raise ContractError("development execution accepts T1/T2 plans only")
     if plan.catalog_digest != catalog.digest:
-        raise ContractError("plan catalog digest does not match live catalog content")
+        raise ContractError("\n".join((
+            "plan catalog digest does not match live catalog content",
+            f"  plan: {plan.catalog_digest}",
+            f"  live: {catalog.digest}",
+            *catalog_digest_causes(
+                plan, catalog, arguments=DEVELOPMENT_CONTEXT_ARGUMENTS
+            ),
+        )))
     selected = set(plan.family_ids)
     for family_id in selected:
         catalog.family(family_id)
@@ -426,7 +584,16 @@ def execute_plan_batch(
     if batch is None:
         raise ContractError(f"batch {batch_id!r} is not authorized by the EvidencePlan")
     if actual_context != batch.required_context:
-        raise ContractError("actual execution context does not match required batch context")
+        raise ContractError("\n".join((
+            "actual execution context does not match required batch context",
+            *context_field_diff(
+                batch.required_context,
+                actual_context,
+                expected_label="required",
+                actual_label="actual",
+                arguments=DEVELOPMENT_CONTEXT_ARGUMENTS,
+            ),
+        )))
     before = source_probe()
     validate_digest(before, field="fresh development identity")
     if before != plan.source_identity:
@@ -589,7 +756,21 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--serialized", required=True, choices=("true", "false"))
     parser.add_argument("--target-identity")
     parser.add_argument("--output", required=True, type=Path)
-    arguments = parser.parse_args(argv)
+    # Supplied by the wrapper so both blocks of one composed run carry the same
+    # identity; a direct invocation mints its own rather than reporting none.
+    parser.add_argument("--run-id")
+    try:
+        arguments = parser.parse_args(argv)
+    except SystemExit as usage_error:
+        # argparse refuses before anything runs. That is still a terminal path,
+        # and D8 makes no exception for it.
+        return emit_result_block(
+            _RESULT_BLOCKED, int(usage_error.code or 2), mint_run_id(), ""
+        )
+    # A supplied identity means a wrapper is composing this run and will speak
+    # last; see emit_result_block. Standalone, this module owns the block.
+    run_id = arguments.run_id or mint_run_id()
+    owned_by_wrapper = bool(arguments.run_id)
     try:
         lane_root = arguments.lane_root.resolve()
         canonical_python = arguments.canonical_python.resolve()
@@ -631,10 +812,29 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             ).development_identity,
         )
         _write_atomic(output, canonical_json(receipt.to_dict()) + b"\n", lane_root)
-        return 0 if receipt.provider_result.passed else 1
+        passed = receipt.provider_result.passed
+        return emit_result_block(
+            _RESULT_PASS if passed else _RESULT_FAIL,
+            0 if passed else 1,
+            run_id,
+            str(output),
+            suppressed=owned_by_wrapper,
+        )
     except ContractError as error:
         print(f"[BLOCKED] {error}", file=sys.stderr)
-        return 2
+        # A refusal writes no receipt, so the path is deliberately empty rather
+        # than pointing at a file that was never created.
+        return emit_result_block(
+            _RESULT_BLOCKED, 2, run_id, "", suppressed=owned_by_wrapper
+        )
+    except Exception:
+        # Anything that is not a ContractError is a defect in this module, not a
+        # verdict about the batch. The traceback is preserved -- swallowing it
+        # would leave the operator with a bare exit code and nothing to report.
+        traceback.print_exc()
+        return emit_result_block(
+            _RESULT_ERROR, EXIT_ERROR, run_id, "", suppressed=owned_by_wrapper
+        )
 
 
 if __name__ == "__main__":

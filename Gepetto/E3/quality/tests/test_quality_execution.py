@@ -22,6 +22,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,6 +58,7 @@ from Gepetto.E3.quality import (
     validate_development_plan,
     validate_plan_satisfaction,
 )
+from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
@@ -366,6 +369,212 @@ class TestOutcomeAndSatisfaction:
         receipt["schema_version"] = 2
         with pytest.raises(ContractError, match="unsupported"):
             ExecutionReceipt.from_dict(receipt)
+
+
+class TestMessagePrecision:
+    """AP-3 / concept 2.7. Each of these replays a real incident where the message
+    named a symptom and sent the operator hunting for the wrong cause."""
+
+    def owner_shifted(self, catalog, owner):
+        """The same catalog as the fixture, built for a different -ExecutionOwner."""
+        shifted = tuple(
+            ProviderContext(
+                item.provider, replace(item.required_context, execution_owner=owner)
+            )
+            for item in catalog.provider_contexts
+        )
+        return EvidenceCatalog(
+            catalog.schema_version, catalog.families, shifted,
+            catalog.owner_boundaries, catalog.irrelevant_surfaces,
+        )
+
+    def test_execution_owner_divergence_is_named_not_dressed_as_catalog_drift(self, catalog):
+        # Replay (3): one wrong -ExecutionOwner moves the catalog digest, and the
+        # message said the catalog no longer matched. It had not changed at all.
+        plan = plan_for(catalog)
+        with pytest.raises(ContractError) as raised:
+            validate_development_plan(plan, self.owner_shifted(catalog, "EX1"))
+        message = str(raised.value)
+        assert "plan catalog digest does not match live catalog content" in message
+        assert "execution_owner" in message
+        assert "'EX2/Codex'" in message and "'EX1'" in message
+        assert "--execution-owner" in message
+        assert "an argument mismatch, not catalog drift" in message
+
+    def test_unchanged_arguments_still_report_genuine_catalog_drift(self, catalog):
+        # The other side of the same message: when nothing the caller supplied
+        # differs, the catalog really did move, and the message must say so
+        # rather than blaming an argument.
+        plan = plan_for(catalog)
+        drifted = EvidenceCatalog(
+            catalog.schema_version,
+            catalog.families[:1] + catalog.families[2:],
+            catalog.provider_contexts,
+            (OwnerBoundary("E3", ("owned/",), ("test.pytest",), (), False),),
+            catalog.irrelevant_surfaces,
+        )
+        with pytest.raises(ContractError) as raised:
+            validate_development_plan(plan, drifted)
+        message = str(raised.value)
+        assert "the catalog content itself changed" in message
+        assert "--execution-owner" not in message
+
+    def test_privilege_mismatch_context_diff_names_the_field(self, catalog):
+        # Replay (4): a standard batch launched from an elevated shell said only
+        # that the context "does not match" -- with seven fields to choose from.
+        plan = plan_for(catalog)
+        batch = plan.batches[0]
+        elevated = replace(batch.required_context, privilege=PrivilegeLevel.ELEVATED)
+        with pytest.raises(ContractError) as raised:
+            execute(plan, catalog, actual=elevated)
+        message = str(raised.value)
+        assert "actual execution context does not match required batch context" in message
+        assert "privilege" in message
+        assert "'standard'" in message and "'elevated'" in message
+        assert "--privilege" in message
+
+    def test_the_diff_reports_every_differing_field_not_just_the_first(self, catalog):
+        plan = plan_for(catalog)
+        batch = plan.batches[0]
+        moved = replace(
+            batch.required_context,
+            privilege=PrivilegeLevel.ELEVATED,
+            execution_owner="EX9/Other",
+            serialized=True,
+        )
+        with pytest.raises(ContractError) as raised:
+            execute(plan, catalog, actual=moved)
+        message = str(raised.value)
+        for field in ("privilege", "execution_owner", "serialized"):
+            assert field in message, field
+
+
+class TestResultBlock:
+    """D8. Every terminal path of the module states what happened. It used to
+    print nothing at all on PASS *or* FAIL, so exit 1 was entirely silent."""
+
+    def cli_arguments(self, tmp_path, plan_path, output, *, run_id=None):
+        """Arguments for a STANDALONE run unless a run id is supplied.
+
+        A supplied --run-id means a wrapper is composing the run and owns the
+        block, so these replays default to standalone: that is the case where
+        this module must speak for itself.
+        """
+        lane_root = tmp_path / "lane"
+        lane_root.mkdir(exist_ok=True)
+        arguments = [
+            "--plan", str(plan_path),
+            "--gate", "T1",
+            "--batch", "batch:whatever",
+            "--lane-root", str(lane_root),
+            "--lane", "1",
+            "--canonical-python", sys.executable,
+            "--powershell", "pwsh.exe",
+            "--privilege", "standard",
+            "--execution-owner", "EX1",
+            "--serialized", "false",
+            "--output", str(output),
+        ]
+        if run_id is not None:
+            arguments += ["--run-id", run_id]
+        return arguments
+
+    def block(self, captured):
+        fields = {}
+        for line in captured.out.splitlines():
+            for key in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
+                if line.startswith(key + "="):
+                    fields[key] = line[len(key) + 1:]
+        return fields
+
+    def test_a_refusal_before_any_receipt_is_blocked_with_no_receipt_path(
+        self, tmp_path, capsys
+    ):
+        # Replay (6). The plan file does not exist, so the run is refused long
+        # before a provider could produce anything to point at.
+        code = execution_module._cli(self.cli_arguments(
+            tmp_path, tmp_path / "absent-plan.json", tmp_path / "receipt.json"
+        ))
+        fields = self.block(capsys.readouterr())
+        assert code == 2
+        assert fields["RESULT"] == "BLOCKED"
+        assert fields["EXIT_CODE"] == "2"
+        assert fields["RECEIPT_PATH"] == ""
+        assert fields["RUN_ID"].startswith("run:")
+
+    def test_a_failing_batch_is_visible_as_fail_and_still_names_its_receipt(
+        self, catalog, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (5). A red batch wrote its receipt and exited 1 in silence.
+        plan = plan_for(catalog)
+        plan_path = tmp_path / "plan.json"
+        plan_path.write_text(json.dumps(plan.to_dict()), encoding="utf-8")
+        output = tmp_path / "receipt.json"
+        failed = SimpleNamespace(
+            provider_result=SimpleNamespace(passed=False),
+            to_dict=lambda: {"stub": "receipt"},
+        )
+        monkeypatch.setattr(
+            execution_module, "execute_plan_batch", lambda **kwargs: failed
+        )
+        code = execution_module._cli(self.cli_arguments(tmp_path, plan_path, output))
+        fields = self.block(capsys.readouterr())
+        assert code == 1
+        assert fields["RESULT"] == "FAIL"
+        assert fields["EXIT_CODE"] == "1"
+        assert fields["RECEIPT_PATH"] == str(output)
+
+    def test_an_unexpected_exception_is_error_with_its_traceback_preserved(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (7). Only ContractError was handled; anything else escaped raw
+        # and exited 1 -- indistinguishable from a failing batch.
+        def boom(context):
+            raise RuntimeError("catalog construction defect")
+
+        monkeypatch.setattr(execution_module, "representative_catalog", boom)
+        code = execution_module._cli(self.cli_arguments(
+            tmp_path, tmp_path / "plan.json", tmp_path / "receipt.json"
+        ))
+        captured = capsys.readouterr()
+        fields = self.block(captured)
+        assert code == execution_module.EXIT_ERROR == 3
+        assert fields["RESULT"] == "ERROR"
+        assert fields["EXIT_CODE"] == "3"
+        assert fields["RECEIPT_PATH"] == ""
+        assert "RuntimeError: catalog construction defect" in captured.err
+        assert "Traceback (most recent call last)" in captured.err
+
+    def test_a_usage_error_still_produces_a_block(self, capsys):
+        code = execution_module._cli(["--gate", "T1"])
+        fields = self.block(capsys.readouterr())
+        assert code == 2
+        assert fields["RESULT"] == "BLOCKED"
+        assert fields["RUN_ID"].startswith("run:")
+
+    def test_a_composed_run_stays_quiet_so_the_wrapper_speaks_once(
+        self, tmp_path, capsys
+    ):
+        """One block per run reaches the operator.
+
+        The wrapper emits last and therefore owns the block; two identical
+        blocks back to back read as two runs. A supplied --run-id is the signal
+        that a wrapper is composing this one - the exit code is unchanged.
+        """
+        code = execution_module._cli(self.cli_arguments(
+            tmp_path, tmp_path / "absent-plan.json", tmp_path / "receipt.json",
+            run_id="run:supplied-by-the-wrapper",
+        ))
+        captured = capsys.readouterr()
+        assert code == 2
+        assert self.block(captured) == {}
+        # The cause is still reported; only the verdict line yields.
+        assert "[BLOCKED]" in captured.err
+
+    def test_a_run_without_a_supplied_id_mints_its_own(self):
+        first, second = execution_module.mint_run_id(), execution_module.mint_run_id()
+        assert first != second
+        assert first.startswith("run:") and len(first) > len("run:")
 
 
 def test_public_serialization_remains_deterministic(catalog):
