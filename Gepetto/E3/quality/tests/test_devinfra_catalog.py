@@ -22,6 +22,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -342,6 +345,80 @@ class TestDevInfraCatalogInvariants:
                 boundaries,
                 catalog.irrelevant_surfaces,
             )
+
+
+class TestLiveDeselectionInteraction:
+    """D21. `full_pytest` deselects the `live` marker, so a required member that
+    is live-marked would be silently dropped from a substituted run.
+
+    Measured on this tree (AP-4b): that case does NOT fail closed at runtime --
+    the batch still exits 0 because thousands of other tests pass, and the
+    deselected member is attested PASS without ever executing. Escalated for PL.
+    Until the provider learns to notice, the invariant is held HERE: no required
+    member may be live-marked, and this test goes red the day one is.
+    """
+
+    @staticmethod
+    def collect(*arguments: str) -> set[str]:
+        """Node ids pytest would select, via a real collect-only run."""
+        completed = subprocess.run(
+            [sys.executable, "-m", "pytest", "--collect-only", "-q",
+             "-p", "no:cacheprovider", *arguments],
+            cwd=str(Path(__file__).resolve().parents[4]),
+            capture_output=True, text=True, check=False,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[4])},
+        )
+        return {
+            line.strip() for line in completed.stdout.splitlines()
+            if "::" in line and not line.startswith(" ")
+        }
+
+    def test_no_required_member_is_live_marked(self, catalog):
+        """The invariant the runtime cannot yet enforce.
+
+        Every required pytest member is resolved against the set of live-marked
+        tests. A member naming a live test -- or a whole file whose tests are all
+        live -- would be deselected inside `full_pytest` and attested anyway.
+        """
+        live = self.collect("Gepetto", "-m", "live")
+        assert live, "the live marker must still select something, or this proves nothing"
+        live_files = {node.split("::")[0] for node in live}
+
+        offenders = []
+        for family in catalog.families:
+            for member in family.members:
+                if not member.required or member.provider != "pytest":
+                    continue
+                selector = member.id.removeprefix("pytest:")
+                path, separator, _ = selector.partition("::")
+                if separator and selector in live:
+                    offenders.append((family.id, selector, "names a live test"))
+                elif not separator and path in live_files:
+                    # The file is a member and holds live tests: the member still
+                    # runs, but its evidence is quietly thinner than it looks.
+                    remaining = self.collect(path, "-m", "not live")
+                    if not remaining:
+                        offenders.append((family.id, selector, "all tests live"))
+        assert offenders == [], offenders
+
+    def test_a_member_file_that_holds_live_tests_is_reported_not_hidden(self, catalog):
+        """`epoptis.dependency_reporting` names `test_world_state.py`, which holds
+        three live-marked tests. The member still executes, but the deselection
+        removes part of its evidence with no signal anywhere -- recorded here so
+        the next reader finds it stated rather than has to rediscover it.
+        """
+        live_files = {node.split("::")[0] for node in self.collect("Gepetto", "-m", "live")}
+        members = {
+            member.id.removeprefix("pytest:")
+            for family in catalog.families for member in family.members
+            if member.required and member.provider == "pytest"
+        }
+        overlapping = sorted(members & live_files)
+        assert overlapping == [
+            "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py"
+        ], overlapping
+        # It must still contribute real evidence, or it would be a vacuous member.
+        assert self.collect(overlapping[0], "-m", "not live")
 
 
 class TestDirectoryScopedFamilies:

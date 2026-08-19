@@ -225,11 +225,39 @@ class TestAuthorizationAndProviders:
             plan=plan, batch=batch, actual_context=batch.required_context,
             lane_root=Path("."), canonical_python=Path("python"), powershell_path=Path("pwsh"),
         )
-        assert "Gepetto/E3" in invocation.argv
+        # D21: the scope is the package, not a list of trees that can go stale.
+        assert "Gepetto" in invocation.argv
         assert batch.members[0].member_id == (
             "pytest:Gepetto/E3/quality/tests/test_quality_contracts.py"
         )
         assert POWERSHELL_SMOKE_PROVIDER not in invocation.argv
+
+    def test_full_pytest_deselects_live_and_nothing_else(self, catalog):
+        """D21's one declared exclusion, in the argv where it belongs.
+
+        Marker deselection rather than path surgery: a `live` test added anywhere
+        under Gepetto is excluded the day it lands, with no scope edit.
+        """
+        plan = plan_for(catalog, "unmapped.py")
+        batch = next(item for item in plan.batches if item.provider == FULL_PYTEST_PROVIDER)
+        invocation = build_provider_invocation(
+            plan=plan, batch=batch, actual_context=batch.required_context,
+            lane_root=Path("."), canonical_python=Path("python"), powershell_path=Path("pwsh"),
+        )
+        argv = list(invocation.argv)
+        assert argv.count("-m") == 2, argv          # `-m pytest` and `-m "not live"`
+        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", "not live"]
+        # The deselection is a marker expression, never a path exclusion: no
+        # test file or directory may be named in it.
+        assert "not live" == argv[-1] or "not live" in argv
+        assert not any(item.startswith("--ignore") or item.startswith("--deselect")
+                       for item in argv), argv
+
+    def test_the_scope_is_one_entry_so_it_cannot_go_stale(self):
+        """The point of D21: an enumerated scope silently omits every tree added
+        after it was written, and the omission is invisible because nothing fails."""
+        assert execution_module._FULL_PYTEST_SCOPE == ("Gepetto",)
+        assert execution_module._FULL_PYTEST_DESELECT == ("-m", "not live")
 
     def test_development_invocation_defers_xdist_to_lane_wrapper(self, catalog):
         plan = plan_for(catalog)

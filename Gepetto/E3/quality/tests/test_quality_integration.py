@@ -405,7 +405,11 @@ class TestProductionBundleCLI:
             "--batch", plan.batches[0].id, "--powershell", sys.executable,
             "--output", str(receipt_path),
         ]) == 0
-        assert "Gepetto/E3" in calls[0]
+        # D21: package-wide scope, with the live marker deselected. The T3 path
+        # builds its argv through the same helper, so the exclusion is not
+        # something a policy can opt out of.
+        assert "Gepetto" in calls[0]
+        assert ("-m", "not live") == tuple(calls[0][calls[0].index("Gepetto") + 1:][:2])
         assert calls[0][-3:] == ("-q", "-n", "auto")
         assert integration_module._cli([
             "assemble", *policy_args, "--plan", str(plan_path),

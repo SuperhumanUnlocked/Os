@@ -65,18 +65,17 @@ from .identity import (
 from .source import collect_development_changeset
 
 _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
-_FULL_PYTEST_SCOPE = (
-    "Gepetto/config/tests",
-    "Gepetto/EC",
-    "Gepetto/M2",
-    "Gepetto/persistence/tests",
-    "Gepetto/MK",
-    "Gepetto/tests",
-    "Gepetto/E3",
-    # Narrow, not "Gepetto/Epoptis": the reporting Family's evidence must be
-    # substitutable here, while the sibling live-marked host smoke stays out.
-    "Gepetto/Epoptis/dependency_reporting/tests",
-)
+# D21 (2026-08-19) inverted the polarity: default-INCLUDE the package, and name
+# what leaves instead of naming what enters. An enumerated scope silently omits
+# every tree added after it was written -- the omission is invisible precisely
+# because nothing fails. One entry cannot go stale.
+_FULL_PYTEST_SCOPE = ("Gepetto",)
+
+# The one declared exclusion, and the only mechanism allowed to make one: a test
+# marked `live` touches the real host (network, installed tools) and has no place
+# in a development gate. Marker deselection, not path surgery, so a live test
+# added anywhere is excluded the day it lands.
+_FULL_PYTEST_DESELECT = ("-m", "not live")
 _SUPPORTED_PROVIDERS = frozenset(
     _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER}
 )
@@ -524,7 +523,7 @@ def build_provider_invocation(
             )
         argv = (
             str(canonical_python), "-m", "pytest", *_FULL_PYTEST_SCOPE,
-            *pytest_policy,
+            *_FULL_PYTEST_DESELECT, *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
         if len(batch.members) != 1:
