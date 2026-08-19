@@ -23,9 +23,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.error import HTTPError, URLError
+from urllib.parse import unquote, urlsplit
+from urllib.request import Request, url2pathname, urlopen
 
 from inspect_ai import Task
 from inspect_ai import eval as inspect_eval
@@ -52,6 +56,9 @@ from .records import FailureOrigin
 
 _ENGINE_NAME = "inspect_ai"
 _OPENAI_COMPATIBLE_NO_AUTH_KEY = "not-required"
+_MODEL_INVENTORY_LIMIT = 1024 * 1024
+_PREFLIGHT_TIMEOUT_SECONDS = 10.0
+_FILE_URI_PREFIX = "file://"
 
 
 def _plain(value: Any) -> Any:
@@ -68,6 +75,32 @@ def _plain(value: Any) -> Any:
 def _identity(domain: str, payload: Mapping[str, Any]) -> str:
     framed = domain.encode("ascii") + b"\0" + canonical_json(payload)
     return f"sha256:{hashlib.sha256(framed).hexdigest()}"
+
+
+def _durable_log_path(name: Any) -> Path:
+    """Resolve one Inspect listing name, which is a file URI, to a local path."""
+    if not isinstance(name, str) or not name:
+        raise AssessmentExecutionError(
+            "Inspect durable evidence listing has no location"
+        )
+    if not name.lower().startswith(_FILE_URI_PREFIX):
+        if "://" in name:
+            raise AssessmentExecutionError(
+                f"Inspect durable evidence is not on a local filesystem: {name}"
+            )
+        return Path(name)
+    parts = urlsplit(name)
+    return Path(url2pathname(unquote(f"{parts.netloc}{parts.path}")))
+
+
+def _read_durable_log(log_path: Path) -> Any:
+    """Read the one persisted representation both execution and recovery map."""
+    try:
+        return read_eval_log(str(log_path))
+    except Exception as error:
+        raise AssessmentExecutionError(
+            f"Inspect durable log cannot be read: {log_path}: {error}"
+        ) from error
 
 
 def _file_digest(path: Path) -> str:
@@ -108,14 +141,156 @@ def _generate_config(subject: AssessmentSubject) -> GenerateConfig:
         ) from error
 
 
-def _inspect_model_name(subject: AssessmentSubject) -> str:
-    """Map Gepetto runtime authority to an Inspect provider-local model name."""
+def _provider_prefix(subject: AssessmentSubject) -> str:
     if subject.runtime == "vllm":
-        return f"vllm/{subject.model_artifact}"
+        return "vllm"
     if subject.runtime == "TensorRT-LLM":
-        return f"openai-api/tensorrt-llm/{subject.model_artifact}"
+        return "openai-api/tensorrt-llm"
     raise AssessmentExecutionError(
         f"Inspect adapter has no provider mapping for runtime {subject.runtime!r}"
+    )
+
+
+def _inspect_model_name(
+    subject: AssessmentSubject,
+    target: AssessmentExecutionTarget,
+) -> str:
+    """Map a preflight-bound provider-local id into the Inspect provider name."""
+    provider_model_id = target.provider_model_id
+    if not isinstance(provider_model_id, str) or not provider_model_id:
+        raise AssessmentExecutionError(
+            "execution target has no preflight-bound provider model id"
+        )
+    return f"{_provider_prefix(subject)}/{provider_model_id}"
+
+
+def _models_url(endpoint: str) -> str:
+    parts = urlsplit(endpoint)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        raise AssessmentExecutionError(
+            "execution target endpoint must be an absolute HTTP(S) URL"
+        )
+    if parts.query or parts.fragment:
+        raise AssessmentExecutionError(
+            "execution target endpoint must not contain query or fragment data"
+        )
+    return endpoint.rstrip("/") + "/models"
+
+
+def _live_model_inventory(
+    target: AssessmentExecutionTarget,
+) -> dict[str, Mapping[str, Any]]:
+    headers = {"Accept": "application/json"}
+    if target.api_key is not None:
+        headers["Authorization"] = f"Bearer {target.api_key}"
+    request = Request(_models_url(target.endpoint), headers=headers, method="GET")
+    try:
+        with urlopen(request, timeout=_PREFLIGHT_TIMEOUT_SECONDS) as response:
+            payload_bytes = response.read(_MODEL_INVENTORY_LIMIT + 1)
+    except HTTPError as error:
+        raise AssessmentExecutionError(
+            f"model inventory preflight returned HTTP {error.code}"
+        ) from error
+    except (URLError, OSError, TimeoutError) as error:
+        raise AssessmentExecutionError(
+            f"model inventory preflight could not reach endpoint: {error}"
+        ) from error
+    if len(payload_bytes) > _MODEL_INVENTORY_LIMIT:
+        raise AssessmentExecutionError("model inventory preflight response is too large")
+    try:
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise AssessmentExecutionError(
+            f"model inventory preflight returned invalid JSON: {error}"
+        ) from error
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    if not isinstance(data, list) or not data:
+        raise AssessmentExecutionError(
+            "model inventory preflight returned no model records"
+        )
+    inventory: dict[str, Mapping[str, Any]] = {}
+    for item in data:
+        model_id = item.get("id") if isinstance(item, Mapping) else None
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise AssessmentExecutionError(
+                "model inventory preflight contains an invalid model id"
+            )
+        if model_id in inventory:
+            raise AssessmentExecutionError(
+                "model inventory preflight contains duplicate model ids"
+            )
+        inventory[model_id] = item
+    return inventory
+
+
+def _positive_model_length(value: Any, *, field: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise AssessmentExecutionError(f"{field} must be a positive integer")
+    return value
+
+
+def _bind_live_model(
+    subject: AssessmentSubject,
+    target: AssessmentExecutionTarget,
+    live_models: Mapping[str, Mapping[str, Any]],
+) -> AssessmentExecutionTarget:
+    launch = _plain(subject.effective_launch_parameters)
+    declared = launch.get("served_model_name") if isinstance(launch, Mapping) else None
+    if declared is not None and (
+        not isinstance(declared, str) or not declared.strip()
+    ):
+        raise AssessmentExecutionError(
+            "subject served_model_name must be a non-empty string when declared"
+        )
+    live_model_ids = tuple(live_models)
+    if declared is not None:
+        if declared not in live_models:
+            raise AssessmentExecutionError(
+                f"declared served_model_name {declared!r} is absent from live "
+                f"model inventory {list(live_model_ids)!r}"
+            )
+        provider_model_id = declared
+    elif subject.model_artifact in live_models:
+        provider_model_id = subject.model_artifact
+    else:
+        raise AssessmentExecutionError(
+            f"model_artifact {subject.model_artifact!r} is absent from live model "
+            "inventory and subject declares no matching served_model_name"
+        )
+    declared_max = _positive_model_length(
+        launch.get("max_model_len") if isinstance(launch, Mapping) else None,
+        field="subject effective_launch_parameters.max_model_len",
+    )
+    live_max = _positive_model_length(
+        live_models[provider_model_id].get("max_model_len"),
+        field="live model max_model_len",
+    )
+    if declared_max is not None and live_max is not None and declared_max != live_max:
+        raise AssessmentExecutionError(
+            f"declared max_model_len {declared_max} conflicts with live value {live_max}"
+        )
+    provider_max_model_len = live_max if live_max is not None else declared_max
+    if (
+        target.provider_model_id is not None
+        and target.provider_model_id != provider_model_id
+    ):
+        raise AssessmentExecutionError(
+            "existing provider model binding conflicts with live preflight"
+        )
+    if (
+        target.provider_max_model_len is not None
+        and target.provider_max_model_len != provider_max_model_len
+    ):
+        raise AssessmentExecutionError(
+            "existing provider maximum model length conflicts with live preflight"
+        )
+    return AssessmentExecutionTarget(
+        endpoint=target.endpoint,
+        api_key=target.api_key,
+        provider_model_id=provider_model_id,
+        provider_max_model_len=provider_max_model_len,
     )
 
 
@@ -292,6 +467,29 @@ def _failure_semantics(error: Any | None) -> dict[str, Any] | None:
     return {"origin": origin.value, "timeout": timeout, "message": message}
 
 
+def _is_timeout_failure(value: Any) -> bool:
+    if isinstance(value, TimeoutError):
+        return True
+    plain = _plain(value)
+    if isinstance(plain, Mapping):
+        if plain.get("timeout") is True:
+            return True
+        return any(
+            _is_timeout_failure(plain[key])
+            for key in ("message", "detail", "type", "code", "name", "error")
+            if key in plain
+        )
+    if isinstance(plain, (list, tuple)):
+        return any(_is_timeout_failure(item) for item in plain)
+    if isinstance(plain, str):
+        rendered = plain.lower()
+        return "timeout" in rendered or "timed out" in rendered
+    if isinstance(value, Exception):
+        rendered = f"{type(value).__name__}: {value}".lower()
+        return "timeout" in rendered or "timed out" in rendered
+    return False
+
+
 def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
     """Return the same Gepetto failure taxonomy with or without a durable log."""
     plain = _plain(error)
@@ -301,22 +499,35 @@ def _classify_failure(error: Any) -> tuple[FailureOrigin, bool, str]:
         or plain is None
         else str(error).lower()
     )
-    timeout = "timeout" in rendered or "timed out" in rendered
+    timeout = _is_timeout_failure(error)
     markers = (
         "provider", "connection", "unavailable", "cuda", "out of memory",
-        "oom", "runtime", "timeout", "timed out",
+        "oom", "runtime", "timeout", "timed out", "http", "status_code",
+        "model does not exist",
     )
     origin = (
         FailureOrigin.TRANSPORT_RUNTIME
         if any(item in rendered for item in markers)
         else FailureOrigin.HARNESS
     )
-    message = error.get("message") if isinstance(error, Mapping) else str(error)
+    message = plain.get("message") if isinstance(plain, Mapping) else str(error)
+    if not isinstance(message, str):
+        message = canonical_json(message).decode("utf-8")
     return origin, timeout, message
 
 
 class InspectExecutionEngine:
     """Execute or recover one Inspect task behind the Gepetto boundary."""
+
+    def preflight_target(
+        self,
+        *,
+        subject: AssessmentSubject,
+        target: AssessmentExecutionTarget,
+    ) -> AssessmentExecutionTarget:
+        """Reach the endpoint and bind its provider-local model before a run."""
+        self.validate_target(subject=subject, target=target)
+        return _bind_live_model(subject, target, _live_model_inventory(target))
 
     def validate_target(
         self,
@@ -332,7 +543,7 @@ class InspectExecutionEngine:
                 "target must be an AssessmentExecutionTarget"
             )
         _generate_config(subject)
-        _inspect_model_name(subject)
+        _provider_prefix(subject)
 
     def recover_completed(
         self,
@@ -362,13 +573,8 @@ class InspectExecutionEngine:
 
         candidates: list[tuple[Any, Path]] = []
         for info in sorted(logs, key=lambda item: item.name):
-            log_path = Path(info.name)
-            try:
-                log = read_eval_log(info)
-            except Exception as error:
-                raise AssessmentExecutionError(
-                    f"Inspect durable log cannot be read: {log_path}: {error}"
-                ) from error
+            log_path = _durable_log_path(getattr(info, "name", None))
+            log = _read_durable_log(log_path)
             status = getattr(log, "status", None)
             status_value = getattr(status, "value", status)
             if status_value == "started":
@@ -425,7 +631,7 @@ class InspectExecutionEngine:
         sample_target = _sample_target(task)
         evidence_dir = Path(evidence_dir)
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        model_name = _inspect_model_name(subject)
+        model_name = _inspect_model_name(subject, target)
         try:
             model = get_model(
                 model_name,
@@ -480,11 +686,10 @@ class InspectExecutionEngine:
             raise AssessmentExecutionError(
                 f"Inspect returned {len(logs)} logs for one assessment task"
             )
-        log = logs[0]
-        location = getattr(log, "location", None)
+        location = getattr(logs[0], "location", None)
         if not isinstance(location, str) or not location:
             raise AssessmentExecutionError("Inspect result has no durable log location")
-        log_path = Path(location)
+        log_path = _durable_log_path(location)
         if not log_path.is_absolute():
             log_path = evidence_dir / log_path
         if not log_path.is_file():
@@ -494,7 +699,7 @@ class InspectExecutionEngine:
         return self._map_result(
             subject=subject,
             task=task,
-            log=log,
+            log=_read_durable_log(log_path),
             log_path=log_path,
         )
 

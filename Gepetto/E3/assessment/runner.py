@@ -22,15 +22,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 from .baseline_store import (
     DEFAULT_BASELINE_PATH,
-    append_record,
-    create_record,
-    read_records,
+    REPOSITORY_ROOT,
+    BaselineStoreError,
+    create_run_records,
+    replace_active_run,
+    validate_run,
 )
 from .contracts import (
     AssessmentResult,
@@ -48,6 +54,19 @@ from .inventory import V1TaskInventory, v1_task_inventory
 from .scoring import evaluate_task, measure_result
 
 _SCOPE_MANIFEST = ".assessment-v1-scope.json"
+_CANDIDATE_ARTEFACT = ".assessment-v1-candidate.json"
+_CANDIDATE_SCHEMA_VERSION = 1
+_CANDIDATE_FIELDS = frozenset(
+    {
+        "assessment_run_identity",
+        "evidence_scope",
+        "inventory_identity",
+        "records",
+        "runtime_profile_id",
+        "schema_version",
+        "subject_identity",
+    }
+)
 
 
 class AssessmentRunnerError(RuntimeError):
@@ -95,6 +114,8 @@ class AssessmentRunSummary:
 
     subject_identity: str
     inventory_identity: str
+    runtime_profile_id: str
+    assessment_run_identity: str
     evidence_scope: str
     task_total: int
     pass_count: int
@@ -103,10 +124,12 @@ class AssessmentRunSummary:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "assessment_run_identity": self.assessment_run_identity,
             "evidence_scope": self.evidence_scope,
             "fail_count": self.fail_count,
             "inventory_identity": self.inventory_identity,
             "pass_count": self.pass_count,
+            "runtime_profile_id": self.runtime_profile_id,
             "subject_identity": self.subject_identity,
             "task_total": self.task_total,
             "tasks": [task.to_dict() for task in self.tasks],
@@ -117,10 +140,43 @@ class AssessmentRunSummary:
             f"{task.task_id}={task.outcome.upper()}" for task in self.tasks
         )
         return (
-            f"Assessment V1 subject={self.subject_identity} "
+            f"Assessment V1 candidate slot={self.runtime_profile_id} "
+            f"subject={self.subject_identity} run={self.assessment_run_identity} "
             f"inventory={self.inventory_identity} scope={self.evidence_scope} "
             f"tasks={self.task_total} pass={self.pass_count} fail={self.fail_count} "
             f"| {outcomes}"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class AssessmentSelectionSummary:
+    """Outcome of one explicit Canonical Review selection."""
+
+    runtime_profile_id: str
+    subject_identity: str
+    assessment_run_identity: str
+    evidence_scope: str
+    baseline_path: str
+    record_total: int
+    changed: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "assessment_run_identity": self.assessment_run_identity,
+            "baseline_path": self.baseline_path,
+            "changed": self.changed,
+            "evidence_scope": self.evidence_scope,
+            "record_total": self.record_total,
+            "runtime_profile_id": self.runtime_profile_id,
+            "subject_identity": self.subject_identity,
+        }
+
+    def render_human(self) -> str:
+        state = "selected" if self.changed else "already selected"
+        return (
+            f"Assessment V1 {state} slot={self.runtime_profile_id} "
+            f"run={self.assessment_run_identity} records={self.record_total} "
+            f"baseline={self.baseline_path}"
         )
 
 
@@ -268,27 +324,99 @@ def _recovery_source(
     return location
 
 
-def _persist_result(
+def _candidate_payload(
     *,
     subject: AssessmentSubject,
     inventory: V1TaskInventory,
-    task: AssessmentTask,
-    result: AssessmentResult,
-    source_location: Path,
-    baseline_path: Path,
-) -> None:
-    evaluation = evaluate_task(task=task, result=result)
-    measurement = measure_result(result=result, evaluation=evaluation)
-    record = create_record(
-        subject=subject,
-        inventory=inventory,
-        task=task,
-        result=result,
-        evaluation=evaluation,
-        measurement=measurement,
-        source_location=source_location,
-    )
-    append_record(record, baseline_path)
+    evidence_root: Path,
+    records: tuple[dict[str, Any], ...],
+) -> dict[str, Any]:
+    return {
+        "assessment_run_identity": records[0]["assessment_run_identity"],
+        "evidence_scope": str(evidence_root),
+        "inventory_identity": inventory.inventory_identity,
+        "records": list(records),
+        "runtime_profile_id": subject.runtime_profile_id,
+        "schema_version": _CANDIDATE_SCHEMA_VERSION,
+        "subject_identity": subject.subject_identity,
+    }
+
+
+def _write_candidate(root: Path, payload: Mapping[str, Any]) -> None:
+    """Persist the candidate run inside its own evidence scope, atomically."""
+    body = canonical_json(payload) + bytes([10])
+    artefact = root / _CANDIDATE_ARTEFACT
+    temporary_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=root, prefix=f".{_CANDIDATE_ARTEFACT}.", delete=False
+        ) as temporary:
+            temporary_name = temporary.name
+            temporary.write(body)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_name, artefact)
+    finally:
+        if temporary_name is not None and os.path.exists(temporary_name):
+            os.unlink(temporary_name)
+
+
+def read_candidate(evidence_root: str | Path) -> dict[str, Any]:
+    """Read the candidate run persisted in one evidence scope."""
+    artefact = Path(evidence_root).resolve() / _CANDIDATE_ARTEFACT
+    if not artefact.is_file():
+        raise AssessmentRunnerError(
+            f"evidence scope holds no completed candidate run: {artefact}"
+        )
+    try:
+        payload = json.loads(artefact.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise AssessmentRunnerError(
+            f"candidate run artefact cannot be read: {artefact}: {error}"
+        ) from error
+    if not isinstance(payload, Mapping) or set(payload) != _CANDIDATE_FIELDS:
+        missing = sorted(_CANDIDATE_FIELDS - set(payload or ()))
+        unknown = sorted(set(payload or ()) - _CANDIDATE_FIELDS)
+        raise AssessmentRunnerError(
+            f"candidate run artefact fields do not match the candidate contract; "
+            f"missing={missing}, unknown={unknown}: {artefact}"
+        )
+    if payload["schema_version"] != _CANDIDATE_SCHEMA_VERSION:
+        raise AssessmentRunnerError(
+            f"unsupported candidate schema version: {artefact}"
+        )
+    if not isinstance(payload["records"], list):
+        raise AssessmentRunnerError(f"candidate records must be a list: {artefact}")
+    return dict(payload)
+
+
+def _candidate_source(record: Mapping[str, Any], *, scope: Path) -> Path:
+    """Resolve one candidate record's durable log inside its own evidence scope."""
+    raw = Path(record["source_location"])
+    location = raw if raw.is_absolute() else scope / raw
+    resolved = location.resolve()
+    try:
+        resolved.relative_to(scope)
+    except ValueError as error:
+        raise AssessmentRunnerError(
+            f"candidate evidence escapes its evidence scope: {raw}"
+        ) from error
+    if resolved.is_dir():
+        logs = sorted(item for item in resolved.iterdir() if item.is_file())
+        if len(logs) != 1:
+            raise AssessmentRunnerError(
+                f"candidate evidence directory must hold exactly one log: {resolved}"
+            )
+        resolved = logs[0]
+    if not resolved.is_file():
+        raise AssessmentRunnerError(f"candidate evidence does not exist: {resolved}")
+    digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
+    if f"sha256:{digest}" != record["log_identity"]:
+        raise AssessmentRunnerError(
+            f"candidate evidence {resolved} hashes to sha256:{digest}, "
+            f"not the recorded {record['log_identity']}"
+        )
+    return resolved
 
 
 def _summary(
@@ -296,46 +424,32 @@ def _summary(
     subject: AssessmentSubject,
     inventory: V1TaskInventory,
     evidence_root: Path,
-    baseline_path: Path,
+    records: tuple[dict[str, Any], ...],
 ) -> AssessmentRunSummary:
-    records = read_records(baseline_path)
-    tasks: list[AssessmentTaskRunSummary] = []
-    for entry in inventory.entries:
-        task = entry.task
-        matches = _task_scope_records(
-            records,
-            subject=subject,
-            inventory=inventory,
-            task=task,
-            evidence_root=evidence_root,
+    tasks = tuple(
+        AssessmentTaskRunSummary(
+            task_id=record["task_id"],
+            task_identity=record["task_identity"],
+            run_id=record["run_id"],
+            status="completed",
+            outcome="pass" if record["task_success"] else "fail",
+            baseline_record_identity=record["baseline_record_identity"],
+            result_identity=record["result_identity"],
+            failure_origin=record["failure_origin"],
         )
-        if len(matches) != 1:
-            raise AssessmentRunnerError(
-                f"persisted outcome is missing for task {task.task_id!r}"
-            )
-        record = matches[0]
-        tasks.append(
-            AssessmentTaskRunSummary(
-                task_id=record["task_id"],
-                task_identity=record["task_identity"],
-                run_id=record["run_id"],
-                status="completed",
-                outcome="pass" if record["task_success"] else "fail",
-                baseline_record_identity=record["baseline_record_identity"],
-                result_identity=record["result_identity"],
-                failure_origin=record["failure_origin"],
-            )
-        )
-    frozen = tuple(tasks)
-    passed = sum(task.outcome == "pass" for task in frozen)
+        for record in records
+    )
+    passed = sum(task.outcome == "pass" for task in tasks)
     return AssessmentRunSummary(
         subject_identity=subject.subject_identity,
         inventory_identity=inventory.inventory_identity,
+        runtime_profile_id=subject.runtime_profile_id,
+        assessment_run_identity=records[0]["assessment_run_identity"],
         evidence_scope=str(evidence_root),
-        task_total=len(frozen),
+        task_total=len(tasks),
         pass_count=passed,
-        fail_count=len(frozen) - passed,
-        tasks=frozen,
+        fail_count=len(tasks) - passed,
+        tasks=tasks,
     )
 
 
@@ -345,10 +459,14 @@ def run_v1_assessment(
     endpoint: str,
     evidence_root: str | Path,
     api_key: str | None = None,
-    baseline_path: str | Path = DEFAULT_BASELINE_PATH,
     engine: AssessmentExecutionEngine | None = None,
 ) -> AssessmentRunSummary:
-    """Run or resume all six V1 tasks and return persisted canonical outcomes."""
+    """Run or resume all six V1 tasks and persist one candidate run.
+
+    The active baseline is never written here. A completed scope is a candidate
+    until Canonical Review selects it through `select_v1_assessment`; durable
+    Inspect logs inside the scope remain the recovery authority for a resume.
+    """
     bound_subject = _construct_subject(subject)
     try:
         target = AssessmentExecutionTarget(endpoint=endpoint, api_key=api_key)
@@ -363,36 +481,31 @@ def run_v1_assessment(
             "engine must implement the AssessmentExecutionEngine boundary"
         )
     try:
-        selected_engine.validate_target(subject=bound_subject, target=target)
+        target = selected_engine.preflight_target(
+            subject=bound_subject,
+            target=target,
+        )
+        if not isinstance(target, AssessmentExecutionTarget):
+            raise AssessmentExecutionError(
+                "execution preflight returned a non-canonical target"
+            )
     except Exception as error:
         raise AssessmentRunnerError(
-            f"execution target validation failed: {error}"
+            f"execution target preflight failed: {error}"
         ) from error
 
     root = Path(evidence_root).resolve()
     if root.exists() and not root.is_dir():
         raise AssessmentRunnerError(f"evidence_root is not a directory: {root}")
     _bind_scope(root, subject=bound_subject, inventory=inventory)
-    baseline = Path(baseline_path)
 
+    outcomes: dict[str, dict[str, Any]] = {}
     for entry in inventory.entries:
         task = entry.task
-        phase = "baseline lookup"
+        phase = "durable recovery"
         try:
-            records = read_records(baseline)
-            existing = _task_scope_records(
-                records,
-                subject=bound_subject,
-                inventory=inventory,
-                task=task,
-                evidence_root=root,
-            )
-            if existing:
-                continue
-
             evidence_dir = (root / task.task_id).resolve()
             evidence_dir.mkdir(parents=True, exist_ok=True)
-            phase = "durable recovery"
             recovery = selected_engine.recover_completed(
                 subject=bound_subject,
                 task=task,
@@ -418,24 +531,121 @@ def run_v1_assessment(
                     evidence_dir=evidence_dir,
                 )
 
-            phase = "scoring and persistence"
+            phase = "scoring"
             _validate_result(result, subject=bound_subject, task=task)
-            _persist_result(
-                subject=bound_subject,
-                inventory=inventory,
-                task=task,
-                result=result,
-                source_location=source_location,
-                baseline_path=baseline,
-            )
+            evaluation = evaluate_task(task=task, result=result)
+            outcomes[task.task_identity] = {
+                "result": result,
+                "evaluation": evaluation,
+                "measurement": measure_result(result=result, evaluation=evaluation),
+                "source_location": source_location,
+            }
         except Exception as error:
             if isinstance(error, AssessmentTaskRunError):
                 raise
             raise AssessmentTaskRunError(task.task_id, phase, error) from error
 
+    try:
+        records = create_run_records(
+            subject=bound_subject,
+            inventory=inventory,
+            outcomes=outcomes,
+        )
+        _write_candidate(
+            root,
+            _candidate_payload(
+                subject=bound_subject,
+                inventory=inventory,
+                evidence_root=root,
+                records=records,
+            ),
+        )
+    except Exception as error:
+        raise AssessmentRunnerError(
+            f"the completed candidate run could not be persisted: {error}"
+        ) from error
+
     return _summary(
         subject=bound_subject,
         inventory=inventory,
         evidence_root=root,
-        baseline_path=baseline,
+        records=records,
+    )
+
+
+def select_v1_assessment(
+    *,
+    evidence_root: str | Path,
+    baseline_path: str | Path = DEFAULT_BASELINE_PATH,
+    repository_root: str | Path = REPOSITORY_ROOT,
+) -> AssessmentSelectionSummary:
+    """Apply one explicit Canonical Review selection to the active baseline.
+
+    This never compares candidates and never picks a newest or best run: the
+    caller has already decided, and this only proves that decision is internally
+    consistent and applies it atomically to the candidate's own profile slot.
+
+    Everything is proven before the baseline is touched: the candidate's own
+    top-level metadata must agree with its records, its declared scope must be
+    the scope being selected, and every record's durable log must live inside
+    that scope and still hash to its recorded identity. Selected locations are
+    then normalized to repository-relative paths so active truth stays
+    self-contained.
+    """
+    root = Path(evidence_root).resolve()
+    repository = Path(repository_root).resolve()
+    candidate = read_candidate(root)
+    inventory = v1_task_inventory()
+    try:
+        records = validate_run(candidate["records"], inventory=inventory)
+    except BaselineStoreError as error:
+        raise AssessmentRunnerError(
+            f"candidate run cannot be selected: {error}"
+        ) from error
+    if candidate["inventory_identity"] != inventory.inventory_identity:
+        raise AssessmentRunnerError("candidate run is bound to another task inventory")
+    for field in (
+        "runtime_profile_id",
+        "subject_identity",
+        "inventory_identity",
+        "assessment_run_identity",
+    ):
+        if candidate[field] != records[0][field]:
+            raise AssessmentRunnerError(
+                f"candidate {field} disagrees with its own records: "
+                f"{candidate[field]!r} declared, {records[0][field]!r} recorded"
+            )
+    if Path(candidate["evidence_scope"]).resolve() != root:
+        raise AssessmentRunnerError(
+            f"candidate declares evidence scope {candidate['evidence_scope']}, "
+            f"which is not the scope being selected: {root}"
+        )
+
+    normalized: list[dict[str, Any]] = []
+    for record in records:
+        source = _candidate_source(record, scope=root)
+        try:
+            durable = source.relative_to(repository)
+        except ValueError as error:
+            raise AssessmentRunnerError(
+                f"selected evidence must live inside the repository so active "
+                f"truth stays self-contained: {source}"
+            ) from error
+        normalized.append({**record, "source_location": str(durable)})
+
+    baseline = Path(baseline_path)
+    try:
+        replaced = replace_active_run(normalized, baseline, inventory=inventory)
+    except BaselineStoreError as error:
+        raise AssessmentRunnerError(
+            f"candidate run cannot be selected: {error}"
+        ) from error
+    return AssessmentSelectionSummary(
+        runtime_profile_id=records[0]["runtime_profile_id"],
+        subject_identity=records[0]["subject_identity"],
+        assessment_run_identity=records[0]["assessment_run_identity"],
+        evidence_scope=str(root),
+        baseline_path=str(baseline),
+        record_total=len(normalized),
+        changed=replaced,
     )

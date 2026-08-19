@@ -54,13 +54,17 @@ from .records import (
     FailureOrigin,
     MeasurementObservation,
     TaskEvaluation,
+    assessment_run_identity,
 )
 from .runner import (
     AssessmentRunnerError,
     AssessmentRunSummary,
+    AssessmentSelectionSummary,
     AssessmentTaskRunError,
     AssessmentTaskRunSummary,
+    read_candidate,
     run_v1_assessment,
+    select_v1_assessment,
 )
 from .scoring import AssessmentEvaluationError, evaluate_task, measure_result
 
@@ -77,6 +81,7 @@ __all__ = [
     "AssessmentResult",
     "AssessmentRunnerError",
     "AssessmentRunSummary",
+    "AssessmentSelectionSummary",
     "AssessmentSubject",
     "AssessmentTask",
     "AssessmentTaskRunError",
@@ -92,11 +97,14 @@ __all__ = [
     "TaskClassification",
     "TaskInventoryEntry",
     "TaskEvaluation",
+    "assessment_run_identity",
     "V1TaskInventory",
     "canonical_json",
     "evaluate_task",
     "measure_result",
+    "read_candidate",
     "run_v1_assessment",
+    "select_v1_assessment",
     "scale_context_task",
     "serialize",
     "v1_task_inventory",

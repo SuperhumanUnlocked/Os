@@ -66,6 +66,8 @@ class AssessmentExecutionTarget:
 
     endpoint: str
     api_key: str | None = field(default=None, repr=False)
+    provider_model_id: str | None = None
+    provider_max_model_len: int | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.endpoint, str) or not self.endpoint.strip():
@@ -76,11 +78,33 @@ class AssessmentExecutionTarget:
             raise AssessmentExecutionError(
                 "execution target api_key must be null or non-empty"
             )
+        if self.provider_model_id is not None and (
+            not isinstance(self.provider_model_id, str)
+            or not self.provider_model_id.strip()
+        ):
+            raise AssessmentExecutionError(
+                "execution target provider_model_id must be null or non-empty"
+            )
+        if self.provider_max_model_len is not None and (
+            isinstance(self.provider_max_model_len, bool)
+            or not isinstance(self.provider_max_model_len, int)
+            or self.provider_max_model_len <= 0
+        ):
+            raise AssessmentExecutionError(
+                "execution target provider_max_model_len must be null or positive"
+            )
 
 
 @runtime_checkable
 class AssessmentExecutionEngine(Protocol):
-    """Validate, recover, or execute through one replaceable engine adapter."""
+    """Preflight, validate, recover, or execute through one engine adapter."""
+
+    def preflight_target(
+        self,
+        *,
+        subject: AssessmentSubject,
+        target: AssessmentExecutionTarget,
+    ) -> AssessmentExecutionTarget: ...
 
     def validate_target(
         self,

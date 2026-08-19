@@ -90,6 +90,42 @@ def _identity(domain: str, payload: Mapping[str, Any]) -> str:
     return f"sha256:{hashlib.sha256(framed).hexdigest()}"
 
 
+def assessment_run_identity(
+    *,
+    subject_identity: str,
+    inventory_identity: str,
+    task_results: Any,
+) -> str:
+    """Derive the content identity of one complete Assessment run.
+
+    External-engine `run_id` values identify single task executions, so a
+    six-task Assessment carries this separate identity instead. It is derived
+    only from the bound Subject, the bound Inventory and the ordered complete
+    set of `(task_identity, result_identity)` pairs; paths, timestamps and
+    engine grouping IDs are never authority.
+    """
+    pairs = tuple(tuple(pair) for pair in task_results)
+    if not pairs:
+        raise ContractError("assessment run identity requires task results")
+    for pair in pairs:
+        if len(pair) != 2 or any(
+            not isinstance(item, str) or not item.strip() for item in pair
+        ):
+            raise ContractError(
+                "assessment run identity requires (task_identity, result_identity) pairs"
+            )
+    if len({task for task, _result in pairs}) != len(pairs):
+        raise ContractError("assessment run identity repeats a task")
+    payload = {
+        "inventory_identity": inventory_identity,
+        "subject_identity": subject_identity,
+        "task_results": [
+            {"result_identity": result, "task_identity": task} for task, result in pairs
+        ],
+    }
+    return _identity("assessment-run-v1", payload)
+
+
 @dataclass(frozen=True, slots=True)
 class TaskEvaluation:
     subject_identity: str

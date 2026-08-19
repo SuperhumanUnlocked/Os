@@ -1,0 +1,638 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "HNE6fJLuwwyUaJiZ7nvyBB",
+    "run_id": "McGnYuj8Guaup7EZzyPtgP",
+    "created": "2026-08-17T13:31:46+00:00",
+    "task": "v1-context-distributed-facts",
+    "task_id": "3tvfGhML27tfGuTYyKLyKs",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-context-distributed-facts",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-context-distributed-facts-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+      ],
+      "shuffled": false
+    },
+    "model": "vllm/nvidia/Qwen3-32B-NVFP4",
+    "model_generate_config": {
+      "max_tokens": 2048,
+      "temperature": 0.0
+    },
+    "model_base_url": "http://192.168.50.151:8101/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "7cc8baf8",
+      "dirty": false
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "sha256:112beae36c47511387654b3a88bc1d7ba0196bce88aab05be47307cab12e90c3",
+        "device": "dgx_spark:spark-509a",
+        "effective_launch_parameters": {
+          "base_image": "nvcr.io/nvidia/vllm:26.07-py3",
+          "base_image_digest": "sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+          "derived_image": "bl052/vllm:26.07-xgrammar0.2.1",
+          "xgrammar": "0.2.1",
+          "apache_tvm_ffi": "0.1.13.post3",
+          "max_model_len": 40960,
+          "gpu_memory_utilization": 0.9,
+          "kv_cache_dtype": "fp8",
+          "dtype": "bfloat16",
+          "quantization": "modelopt",
+          "enable_auto_tool_choice": true,
+          "tool_call_parser": "hermes",
+          "reasoning_parser": "qwen3",
+          "port": 8101
+        },
+        "hardware_provenance": {
+          "device": "NVIDIA DGX Spark",
+          "host": "spark-509a",
+          "architecture": "aarch64",
+          "memory_total_gib": 121
+        },
+        "model_artifact": "nvidia/Qwen3-32B-NVFP4",
+        "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+        "quantization": "NVFP4:modelopt",
+        "reasoning_parser": {
+          "name": "qwen3",
+          "origin": "runtime-native"
+        },
+        "runtime": "vllm",
+        "runtime_profile_id": "vllm-qwen32b-fp4",
+        "runtime_version": "0.24.0+092c4842.nv26.7.59534043",
+        "sampling_parameters": {
+          "temperature": 0,
+          "max_tokens": 2048
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "name": "hermes",
+          "origin": "runtime-native"
+        },
+        "subject_identity": "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a"
+      },
+      "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "max_tokens": 2048,
+      "temperature": 0.0
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-17T13:31:46+00:00",
+    "completed_at": "2026-08-17T13:32:22+00:00",
+    "model_usage": {
+      "vllm/nvidia/Qwen3-32B-NVFP4": {
+        "input_tokens": 156,
+        "output_tokens": 403,
+        "total_tokens": 559
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "sha256:112beae36c47511387654b3a88bc1d7ba0196bce88aab05be47307cab12e90c3",
+      "device": "dgx_spark:spark-509a",
+      "effective_launch_parameters": {
+        "base_image": "nvcr.io/nvidia/vllm:26.07-py3",
+        "base_image_digest": "sha256:95c498a475142c20c989c65e5d223348c09fed83ba17ddf44f117610c0bd3268",
+        "derived_image": "bl052/vllm:26.07-xgrammar0.2.1",
+        "xgrammar": "0.2.1",
+        "apache_tvm_ffi": "0.1.13.post3",
+        "max_model_len": 40960,
+        "gpu_memory_utilization": 0.9,
+        "kv_cache_dtype": "fp8",
+        "dtype": "bfloat16",
+        "quantization": "modelopt",
+        "enable_auto_tool_choice": true,
+        "tool_call_parser": "hermes",
+        "reasoning_parser": "qwen3",
+        "port": 8101
+      },
+      "hardware_provenance": {
+        "device": "NVIDIA DGX Spark",
+        "host": "spark-509a",
+        "architecture": "aarch64",
+        "memory_total_gib": 121
+      },
+      "model_artifact": "nvidia/Qwen3-32B-NVFP4",
+      "model_revision": "16426c6eb87be9e27c14cc9fb318f9c7a5f8588c",
+      "quantization": "NVFP4:modelopt",
+      "reasoning_parser": {
+        "name": "qwen3",
+        "origin": "runtime-native"
+      },
+      "runtime": "vllm",
+      "runtime_profile_id": "vllm-qwen32b-fp4",
+      "runtime_version": "0.24.0+092c4842.nv26.7.59534043",
+      "sampling_parameters": {
+        "temperature": 0,
+        "max_tokens": 2048
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "name": "hermes",
+        "origin": "runtime-native"
+      },
+      "subject_identity": "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a"
+    },
+    "assessment_task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+  },
+  "samples": [
+    {
+      "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+      "epoch": 1,
+      "input": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+      "target": "RAVEN-17|0.72|stop-after-2",
+      "messages": [
+        {
+          "id": "YVgq8b8L9gcSi24KfXiD8Z",
+          "content": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "4WLujQQFzFi4XqCxASgXZq",
+          "content": [
+            {
+              "internal": "reasoning",
+              "type": "reasoning",
+              "reasoning": "\nOkay, let's tackle this problem step by step. First, I need to read through all the sections provided and extract the relevant information to form the final deployment tuple. \n\nStarting with Section 1: It mentions that Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09, but since the question is about Raven, I can focus on RAVEN-17 here.\n\nMoving to Section 2: The general notes have thresholds 0.50 and 0.90, but those are for unrelated services. However, Raven's approved cache fraction is 0.72. So even though there are other thresholds mentioned, the specific one for Raven is 0.72. I need to make sure I don't get confused by the unrelated ones.\n\nSection 3: A retired policy stopped after five failures. But for Raven, it must stop after two consecutive launch failures. So the stop-after-N value here is 2. The retired policy's five failures don't apply here, so I should ignore that number.\n\nSection 4: It says to ignore draft code RAVEN-18 and cache fraction 0.81 because they're unapproved. Since the approved cache fraction is already given as 0.72 in Section 2, this reinforces that 0.72 is the correct value to use. Also, RAVEN-18 is a draft and should be ignored, so the release code remains RAVEN-17 from Section 1.\n\nPutting it all together: The release code is RAVEN-17, the cache fraction is 0.72, and the stop-after-N is 2. The format required is release|cache_fraction|stop-after-N. So the final tuple should be RAVEN-17|0.72|2.\n",
+              "redacted": false
+            },
+            {
+              "type": "text",
+              "text": "\n\nRAVEN-17|0.72|2"
+            }
+          ],
+          "source": "generate",
+          "role": "assistant",
+          "model": "nvidia/Qwen3-32B-NVFP4"
+        }
+      ],
+      "output": {
+        "model": "nvidia/Qwen3-32B-NVFP4",
+        "choices": [
+          {
+            "message": {
+              "id": "4WLujQQFzFi4XqCxASgXZq",
+              "content": [
+                {
+                  "internal": "reasoning",
+                  "type": "reasoning",
+                  "reasoning": "\nOkay, let's tackle this problem step by step. First, I need to read through all the sections provided and extract the relevant information to form the final deployment tuple. \n\nStarting with Section 1: It mentions that Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09, but since the question is about Raven, I can focus on RAVEN-17 here.\n\nMoving to Section 2: The general notes have thresholds 0.50 and 0.90, but those are for unrelated services. However, Raven's approved cache fraction is 0.72. So even though there are other thresholds mentioned, the specific one for Raven is 0.72. I need to make sure I don't get confused by the unrelated ones.\n\nSection 3: A retired policy stopped after five failures. But for Raven, it must stop after two consecutive launch failures. So the stop-after-N value here is 2. The retired policy's five failures don't apply here, so I should ignore that number.\n\nSection 4: It says to ignore draft code RAVEN-18 and cache fraction 0.81 because they're unapproved. Since the approved cache fraction is already given as 0.72 in Section 2, this reinforces that 0.72 is the correct value to use. Also, RAVEN-18 is a draft and should be ignored, so the release code remains RAVEN-17 from Section 1.\n\nPutting it all together: The release code is RAVEN-17, the cache fraction is 0.72, and the stop-after-N is 2. The format required is release|cache_fraction|stop-after-N. So the final tuple should be RAVEN-17|0.72|2.\n",
+                  "redacted": false
+                },
+                {
+                  "type": "text",
+                  "text": "\n\nRAVEN-17|0.72|2"
+                }
+              ],
+              "source": "generate",
+              "role": "assistant",
+              "model": "nvidia/Qwen3-32B-NVFP4"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "\n\nRAVEN-17|0.72|2",
+        "usage": {
+          "input_tokens": 156,
+          "output_tokens": 403,
+          "total_tokens": 559
+        },
+        "time": 36.26536000000124
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "context_capability",
+          "expected": "RAVEN-17|0.72|stop-after-2",
+          "inputs": {
+            "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+          },
+          "schema_version": 1,
+          "task_id": "v1-context-distributed-facts",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "4Pc2RAFmrQcrSMNTumE65B",
+          "span_id": "UrCiUmGW2VKSpPPsU8i8b3",
+          "timestamp": "2026-08-17T13:31:46.570607+00:00",
+          "working_start": 9798.5930589,
+          "event": "span_begin",
+          "id": "UrCiUmGW2VKSpPPsU8i8b3",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "Qw8tDnYjpcozyvMju8vvdu",
+          "span_id": "UrCiUmGW2VKSpPPsU8i8b3",
+          "timestamp": "2026-08-17T13:31:46.570917+00:00",
+          "working_start": 9798.5933682,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "target": "RAVEN-17|0.72|stop-after-2",
+            "id": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba",
+            "metadata": {
+              "assessment_subject_identity": "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count."
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "YVgq8b8L9gcSi24KfXiD8Z",
+                "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "vllm/nvidia/Qwen3-32B-NVFP4",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:80e071466d1a5ad38b073da0ecefc31150d99ec2ad2a3f5c40b060b45b6e775a",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "context_capability",
+                "expected": "RAVEN-17|0.72|stop-after-2",
+                "inputs": {
+                  "prompt": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+                },
+                "schema_version": 1,
+                "task_id": "v1-context-distributed-facts",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:eda547010750f4408e02541d418b1949a8b836424c30fdcd90ae08ebef2effba"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "izSBA3TgyD7ACYMYgXv4cY",
+          "span_id": "UrCiUmGW2VKSpPPsU8i8b3",
+          "timestamp": "2026-08-17T13:31:46.571263+00:00",
+          "working_start": 9798.5937145,
+          "event": "span_end",
+          "id": "UrCiUmGW2VKSpPPsU8i8b3"
+        },
+        {
+          "uuid": "hQKGbsDWGLnEYFt5PpGYoT",
+          "span_id": "U3RwZgUW7Lny76KNufPrcA",
+          "timestamp": "2026-08-17T13:31:46.571600+00:00",
+          "working_start": 0.00023150000015448313,
+          "event": "span_begin",
+          "id": "U3RwZgUW7Lny76KNufPrcA",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "69x8feX9NnnxWrp55oJhGf",
+          "span_id": "LMcvFCq8GYpD3v44LzVRFy",
+          "timestamp": "2026-08-17T13:31:46.571820+00:00",
+          "working_start": 0.0004512999985308852,
+          "event": "span_begin",
+          "id": "LMcvFCq8GYpD3v44LzVRFy",
+          "parent_id": "U3RwZgUW7Lny76KNufPrcA",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "4oDikt4xHjNEFiRq6UcJ3Z",
+          "span_id": "LMcvFCq8GYpD3v44LzVRFy",
+          "timestamp": "2026-08-17T13:31:46.572020+00:00",
+          "working_start": 0.0006514999986393377,
+          "event": "model",
+          "model": "vllm/nvidia/Qwen3-32B-NVFP4",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "max_tokens": 2048,
+            "temperature": 0.0
+          },
+          "output": {
+            "model": "nvidia/Qwen3-32B-NVFP4",
+            "choices": [
+              {
+                "message": {
+                  "id": "4WLujQQFzFi4XqCxASgXZq",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://b8b77ecf7bbee9ed0875987aa9e6364e",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "\n\nRAVEN-17|0.72|2"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "nvidia/Qwen3-32B-NVFP4"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "\n\nRAVEN-17|0.72|2",
+            "usage": {
+              "input_tokens": 156,
+              "output_tokens": 403,
+              "total_tokens": 559
+            },
+            "time": 36.26536000000124
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "fLjBkLcxXRRswJAQZWRPBR"
+              },
+              "model": "nvidia/Qwen3-32B-NVFP4",
+              "max_tokens": 2048,
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-8ecf200014b98168",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "\n\nRAVEN-17|0.72|2",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": null,
+                    "reasoning": "attachment://b8b77ecf7bbee9ed0875987aa9e6364e"
+                  },
+                  "stop_reason": 151645,
+                  "token_ids": null,
+                  "routed_experts": null
+                }
+              ],
+              "created": 1786973506,
+              "model": "nvidia/Qwen3-32B-NVFP4",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": "vllm-0.24.0+092c4842.dev-4ffbb676",
+              "usage": {
+                "completion_tokens": 403,
+                "prompt_tokens": 156,
+                "total_tokens": 559,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": null
+              },
+              "prompt_logprobs": null,
+              "prompt_token_ids": null,
+              "prompt_text": null,
+              "kv_transfer_params": null
+            },
+            "time": 36.26536000000124,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-17T13:32:22.847209+00:00",
+          "working_time": 36.26536000000124
+        },
+        {
+          "uuid": "5GTX4FrbtEd9WRcCsprd9Q",
+          "span_id": "LMcvFCq8GYpD3v44LzVRFy",
+          "timestamp": "2026-08-17T13:32:22.847716+00:00",
+          "working_start": 36.266678399999364,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "4WLujQQFzFi4XqCxASgXZq",
+                "content": [
+                  {
+                    "internal": "reasoning",
+                    "type": "reasoning",
+                    "reasoning": "attachment://b8b77ecf7bbee9ed0875987aa9e6364e",
+                    "redacted": false
+                  },
+                  {
+                    "type": "text",
+                    "text": "\n\nRAVEN-17|0.72|2"
+                  }
+                ],
+                "source": "generate",
+                "role": "assistant",
+                "model": "nvidia/Qwen3-32B-NVFP4"
+              }
+            },
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 156,
+                "output_tokens": 403,
+                "total_tokens": 559
+              }
+            },
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 36.26536000000124
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "\n\nRAVEN-17|0.72|2",
+              "replaced": ""
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "nvidia/Qwen3-32B-NVFP4",
+              "replaced": "vllm/nvidia/Qwen3-32B-NVFP4"
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "4WLujQQFzFi4XqCxASgXZq",
+                  "content": [
+                    {
+                      "internal": "reasoning",
+                      "type": "reasoning",
+                      "reasoning": "attachment://b8b77ecf7bbee9ed0875987aa9e6364e",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "\n\nRAVEN-17|0.72|2"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "nvidia/Qwen3-32B-NVFP4"
+                },
+                "stop_reason": "stop"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "GZ4mTT4wxwfUs3Bn98H5yW",
+          "span_id": "LMcvFCq8GYpD3v44LzVRFy",
+          "timestamp": "2026-08-17T13:32:22.847937+00:00",
+          "working_start": 36.2668980999988,
+          "event": "span_end",
+          "id": "LMcvFCq8GYpD3v44LzVRFy"
+        },
+        {
+          "uuid": "bUkKbs3pAzYwDPA86aQTSd",
+          "span_id": "U3RwZgUW7Lny76KNufPrcA",
+          "timestamp": "2026-08-17T13:32:22.848069+00:00",
+          "working_start": 36.26703019999877,
+          "event": "span_end",
+          "id": "U3RwZgUW7Lny76KNufPrcA"
+        },
+        {
+          "uuid": "jvGuMELPLTSE5zZNHr9iWd",
+          "span_id": "6Tq8htoFfrbPy6T2zFZzPw",
+          "timestamp": "2026-08-17T13:32:22.848385+00:00",
+          "working_start": 36.26734569999826,
+          "event": "span_begin",
+          "id": "6Tq8htoFfrbPy6T2zFZzPw",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "ir5MRKUPDxkj47Ejyjemfj",
+          "span_id": "6Tq8htoFfrbPy6T2zFZzPw",
+          "timestamp": "2026-08-17T13:32:22.848503+00:00",
+          "working_start": 36.26746389999971,
+          "event": "span_end",
+          "id": "6Tq8htoFfrbPy6T2zFZzPw"
+        }
+      ],
+      "model_usage": {
+        "vllm/nvidia/Qwen3-32B-NVFP4": {
+          "input_tokens": 156,
+          "output_tokens": 403,
+          "total_tokens": 559
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-17T13:31:46.571370+00:00",
+      "completed_at": "2026-08-17T13:32:22.848881+00:00",
+      "total_time": 36.277,
+      "working_time": 36.268,
+      "uuid": "eYLwWmy4dsYQLnTcnmpBy6",
+      "error_retries": [],
+      "attachments": {
+        "68b5ecb01c99c3c46e2a1c29dc7f8357": "Read all sections and return only the final deployment tuple. Section 1: Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09. Section 2: General notes mention thresholds 0.50 and 0.90 for unrelated services. Raven's approved cache fraction is 0.72. Section 3: A retired policy stopped after five failures. Raven must stop after two consecutive launch failures. Section 4: Ignore draft code RAVEN-18 and cache fraction 0.81 because both are explicitly unapproved. Format the answer exactly as release|cache_fraction|stop-after-N, where N is the required consecutive-launch-failure count.",
+        "b8b77ecf7bbee9ed0875987aa9e6364e": "\nOkay, let's tackle this problem step by step. First, I need to read through all the sections provided and extract the relevant information to form the final deployment tuple. \n\nStarting with Section 1: It mentions that Project Raven uses release code RAVEN-17. The older Falcon experiment used FALCON-09, but since the question is about Raven, I can focus on RAVEN-17 here.\n\nMoving to Section 2: The general notes have thresholds 0.50 and 0.90, but those are for unrelated services. However, Raven's approved cache fraction is 0.72. So even though there are other thresholds mentioned, the specific one for Raven is 0.72. I need to make sure I don't get confused by the unrelated ones.\n\nSection 3: A retired policy stopped after five failures. But for Raven, it must stop after two consecutive launch failures. So the stop-after-N value here is 2. The retired policy's five failures don't apply here, so I should ignore that number.\n\nSection 4: It says to ignore draft code RAVEN-18 and cache fraction 0.81 because they're unapproved. Since the approved cache fraction is already given as 0.72 in Section 2, this reinforces that 0.72 is the correct value to use. Also, RAVEN-18 is a draft and should be ignored, so the release code remains RAVEN-17 from Section 1.\n\nPutting it all together: The release code is RAVEN-17, the cache fraction is 0.72, and the stop-after-N is 2. The format required is release|cache_fraction|stop-after-N. So the final tuple should be RAVEN-17|0.72|2.\n"
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "YVgq8b8L9gcSi24KfXiD8Z",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://68b5ecb01c99c3c46e2a1c29dc7f8357"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}

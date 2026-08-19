@@ -12,6 +12,8 @@
 
 # JSON/YAML: LF
 *.json text eol=lf
+# JSONL evidence: LF (baseline digests are byte-exact)
+*.jsonl text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
 

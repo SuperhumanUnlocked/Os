@@ -1,0 +1,636 @@
+{
+  "version": 2,
+  "status": "success",
+  "eval": {
+    "eval_id": "9ckibCWgLRUkkjKNFEG7Zh",
+    "run_id": "CKB35UBc8wVEJujo38J3xf",
+    "created": "2026-08-17T21:24:30+00:00",
+    "task": "v1-operational-correctness-anchor",
+    "task_id": "bfNyfvDM8WUrw3qUU9q74g",
+    "task_version": "1.0.0",
+    "task_display_name": "v1-operational-correctness-anchor",
+    "task_attribs": {},
+    "task_args": {},
+    "task_args_passed": {},
+    "dataset": {
+      "name": "gepetto-v1-operational-correctness-anchor-1.0.0",
+      "samples": 1,
+      "sample_ids": [
+        "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+      ],
+      "shuffled": false
+    },
+    "model": "openai-api/tensorrt-llm/openai/gpt-oss-120b",
+    "model_generate_config": {
+      "temperature": 0.0
+    },
+    "model_base_url": "http://192.168.50.151:8102/v1",
+    "model_args": {},
+    "config": {
+      "epochs": 1,
+      "fail_on_error": true,
+      "continue_on_fail": false,
+      "score_on_error": false,
+      "sandbox_cleanup": true,
+      "log_samples": true,
+      "log_realtime": true,
+      "log_images": true,
+      "score_display": true
+    },
+    "revision": {
+      "type": "git",
+      "origin": "git@github.com:SuperhumanUnlocked/Gepetto.git",
+      "commit": "8193b228",
+      "dirty": true
+    },
+    "packages": {
+      "inspect_ai": "0.3.258"
+    },
+    "metadata": {
+      "assessment_subject": {
+        "container_identity": "sha256:ca404c729b4cb6b1e5a2faf1e8b0307fd68041fb3af70a98af8e63b005c3d319",
+        "device": "DGX-Spark",
+        "effective_launch_parameters": {
+          "max_seq_len": 131072,
+          "max_num_tokens": 131072,
+          "max_batch_size": 1,
+          "free_gpu_memory_fraction": 0.9,
+          "trust_remote_code": true
+        },
+        "hardware_provenance": {
+          "host": "Spark",
+          "device_class": "NVIDIA DGX Spark"
+        },
+        "model_artifact": "openai/gpt-oss-120b",
+        "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+        "quantization": "mxfp4",
+        "reasoning_parser": {
+          "mode": "runtime_native",
+          "implementation": "gpt_oss"
+        },
+        "runtime": "TensorRT-LLM",
+        "runtime_profile_id": "trt-gptoss120b-rc25-bl052",
+        "runtime_version": "1.3.0rc25.dev2026081200",
+        "sampling_parameters": {
+          "temperature": 0
+        },
+        "schema_version": 1,
+        "tool_parser": {
+          "mode": "runtime_native",
+          "implementation": "gpt-oss-harmony"
+        },
+        "subject_identity": "sha256:e525eac7fb840eddad19549aafd580eaffd01190f40d677cd3d00681148c4218"
+      },
+      "assessment_task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+    }
+  },
+  "plan": {
+    "name": "plan",
+    "steps": [
+      {
+        "solver": "generate",
+        "params": {
+          "tool_calls": "loop"
+        },
+        "params_passed": {}
+      }
+    ],
+    "config": {
+      "temperature": 0.0
+    }
+  },
+  "results": {
+    "total_samples": 1,
+    "completed_samples": 1,
+    "scores": []
+  },
+  "stats": {
+    "started_at": "2026-08-17T21:24:30+00:00",
+    "completed_at": "2026-08-17T21:24:32+00:00",
+    "model_usage": {
+      "openai-api/tensorrt-llm/openai/gpt-oss-120b": {
+        "input_tokens": 45,
+        "output_tokens": 45,
+        "total_tokens": 158,
+        "input_tokens_cache_read": 68
+      }
+    },
+    "role_usage": {},
+    "connection_limit_history": []
+  },
+  "invalidated": false,
+  "tags": [],
+  "metadata": {
+    "assessment_subject": {
+      "container_identity": "sha256:ca404c729b4cb6b1e5a2faf1e8b0307fd68041fb3af70a98af8e63b005c3d319",
+      "device": "DGX-Spark",
+      "effective_launch_parameters": {
+        "max_seq_len": 131072,
+        "max_num_tokens": 131072,
+        "max_batch_size": 1,
+        "free_gpu_memory_fraction": 0.9,
+        "trust_remote_code": true
+      },
+      "hardware_provenance": {
+        "host": "Spark",
+        "device_class": "NVIDIA DGX Spark"
+      },
+      "model_artifact": "openai/gpt-oss-120b",
+      "model_revision": "b5c939de8f754692c1647ca79fbf85e8c1e70f8a",
+      "quantization": "mxfp4",
+      "reasoning_parser": {
+        "mode": "runtime_native",
+        "implementation": "gpt_oss"
+      },
+      "runtime": "TensorRT-LLM",
+      "runtime_profile_id": "trt-gptoss120b-rc25-bl052",
+      "runtime_version": "1.3.0rc25.dev2026081200",
+      "sampling_parameters": {
+        "temperature": 0
+      },
+      "schema_version": 1,
+      "tool_parser": {
+        "mode": "runtime_native",
+        "implementation": "gpt-oss-harmony"
+      },
+      "subject_identity": "sha256:e525eac7fb840eddad19549aafd580eaffd01190f40d677cd3d00681148c4218"
+    },
+    "assessment_task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+  },
+  "samples": [
+    {
+      "id": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5",
+      "epoch": 1,
+      "input": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+      "target": [
+        "b",
+        "c"
+      ],
+      "messages": [
+        {
+          "id": "2tSePgdPMdP6yFbtHz4CBJ",
+          "content": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+          "source": "input",
+          "role": "user"
+        },
+        {
+          "id": "SQdPEQStSkNiZPq8tNiwZJ",
+          "content": [
+            {
+              "internal": "reasoning_content",
+              "type": "reasoning",
+              "reasoning": "We need output JSON array of ids where retryable true, sorted ascending. ids: c, b => sorted ascending alphabetical: [\"b\",\"c\"].",
+              "redacted": false
+            },
+            {
+              "type": "text",
+              "text": "[\"b\",\"c\"]"
+            }
+          ],
+          "source": "generate",
+          "role": "assistant",
+          "model": "openai/gpt-oss-120b"
+        }
+      ],
+      "output": {
+        "model": "openai/gpt-oss-120b",
+        "choices": [
+          {
+            "message": {
+              "id": "SQdPEQStSkNiZPq8tNiwZJ",
+              "content": [
+                {
+                  "internal": "reasoning_content",
+                  "type": "reasoning",
+                  "reasoning": "We need output JSON array of ids where retryable true, sorted ascending. ids: c, b => sorted ascending alphabetical: [\"b\",\"c\"].",
+                  "redacted": false
+                },
+                {
+                  "type": "text",
+                  "text": "[\"b\",\"c\"]"
+                }
+              ],
+              "source": "generate",
+              "role": "assistant",
+              "model": "openai/gpt-oss-120b"
+            },
+            "stop_reason": "stop"
+          }
+        ],
+        "completion": "[\"b\",\"c\"]",
+        "usage": {
+          "input_tokens": 45,
+          "output_tokens": 45,
+          "total_tokens": 158,
+          "input_tokens_cache_read": 68
+        },
+        "time": 1.533520299999509
+      },
+      "scores": {},
+      "metadata": {
+        "assessment_subject_identity": "sha256:e525eac7fb840eddad19549aafd580eaffd01190f40d677cd3d00681148c4218",
+        "assessment_task": {
+          "assets": {},
+          "dimension": "operational_performance_resilience",
+          "expected": [
+            "b",
+            "c"
+          ],
+          "inputs": {
+            "prompt": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending."
+          },
+          "schema_version": 1,
+          "task_id": "v1-operational-correctness-anchor",
+          "task_version": "1.0.0",
+          "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+        }
+      },
+      "store": {},
+      "events": [
+        {
+          "uuid": "dPz6PTXC9WFtvaLc2TDQhW",
+          "span_id": "BMEA6Nz2BcGaDe5pznqAfH",
+          "timestamp": "2026-08-17T21:24:30.719750+00:00",
+          "working_start": 38163.5068605,
+          "event": "span_begin",
+          "id": "BMEA6Nz2BcGaDe5pznqAfH",
+          "type": "init",
+          "name": "init"
+        },
+        {
+          "uuid": "oCy7NnHogoe6YN4HNGoyev",
+          "span_id": "BMEA6Nz2BcGaDe5pznqAfH",
+          "timestamp": "2026-08-17T21:24:30.720037+00:00",
+          "working_start": 38163.5071461,
+          "event": "sample_init",
+          "sample": {
+            "input": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+            "target": [
+              "b",
+              "c"
+            ],
+            "id": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5",
+            "metadata": {
+              "assessment_subject_identity": "sha256:e525eac7fb840eddad19549aafd580eaffd01190f40d677cd3d00681148c4218",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "operational_performance_resilience",
+                "expected": [
+                  "b",
+                  "c"
+                ],
+                "inputs": {
+                  "prompt": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending."
+                },
+                "schema_version": 1,
+                "task_id": "v1-operational-correctness-anchor",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+              }
+            }
+          },
+          "state": {
+            "messages": [
+              {
+                "id": "2tSePgdPMdP6yFbtHz4CBJ",
+                "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+                "source": "input",
+                "role": "user"
+              }
+            ],
+            "tools": [],
+            "tool_choice": null,
+            "store": {},
+            "output": {
+              "model": "openai-api/tensorrt-llm/openai/gpt-oss-120b",
+              "choices": [],
+              "completion": ""
+            },
+            "completed": false,
+            "metadata": {
+              "assessment_subject_identity": "sha256:e525eac7fb840eddad19549aafd580eaffd01190f40d677cd3d00681148c4218",
+              "assessment_task": {
+                "assets": {},
+                "dimension": "operational_performance_resilience",
+                "expected": [
+                  "b",
+                  "c"
+                ],
+                "inputs": {
+                  "prompt": "attachment://6dabed9ede0ef71c8667b6aa0994317c"
+                },
+                "schema_version": 1,
+                "task_id": "v1-operational-correctness-anchor",
+                "task_version": "1.0.0",
+                "task_identity": "sha256:88923f8e988461d0e58cb99e51cefc2bfb9e57b669084a1443af4fac3743b5a5"
+              }
+            }
+          }
+        },
+        {
+          "uuid": "T4be88mChqMfPyNKNBsLeH",
+          "span_id": "BMEA6Nz2BcGaDe5pznqAfH",
+          "timestamp": "2026-08-17T21:24:30.720421+00:00",
+          "working_start": 38163.5075299,
+          "event": "span_end",
+          "id": "BMEA6Nz2BcGaDe5pznqAfH"
+        },
+        {
+          "uuid": "j6GRnYqRzXpGDH97Yz8mQC",
+          "span_id": "BvEroALmmqV6dfbydeYUHw",
+          "timestamp": "2026-08-17T21:24:30.720849+00:00",
+          "working_start": 0.00024030000349739566,
+          "event": "span_begin",
+          "id": "BvEroALmmqV6dfbydeYUHw",
+          "type": "solvers",
+          "name": "solvers"
+        },
+        {
+          "uuid": "nX59bivYsozgAGVHzNEhk4",
+          "span_id": "cRk6ou67ZmHWNHX4VZ6Gv7",
+          "timestamp": "2026-08-17T21:24:30.720981+00:00",
+          "working_start": 0.0003719000014825724,
+          "event": "span_begin",
+          "id": "cRk6ou67ZmHWNHX4VZ6Gv7",
+          "parent_id": "BvEroALmmqV6dfbydeYUHw",
+          "type": "solver",
+          "name": "generate"
+        },
+        {
+          "uuid": "SEShYHGBih3vjKEd7Mbyn5",
+          "span_id": "cRk6ou67ZmHWNHX4VZ6Gv7",
+          "timestamp": "2026-08-17T21:24:30.721154+00:00",
+          "working_start": 0.0005454999991343357,
+          "event": "model",
+          "model": "openai-api/tensorrt-llm/openai/gpt-oss-120b",
+          "input": [],
+          "input_refs": [
+            [
+              0,
+              1
+            ]
+          ],
+          "tools": [],
+          "tool_choice": "none",
+          "config": {
+            "temperature": 0.0
+          },
+          "output": {
+            "model": "openai/gpt-oss-120b",
+            "choices": [
+              {
+                "message": {
+                  "id": "SQdPEQStSkNiZPq8tNiwZJ",
+                  "content": [
+                    {
+                      "internal": "reasoning_content",
+                      "type": "reasoning",
+                      "reasoning": "attachment://ac59922742708bf8fbf9e506934b2e98",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "[\"b\",\"c\"]"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            ],
+            "completion": "[\"b\",\"c\"]",
+            "usage": {
+              "input_tokens": 45,
+              "output_tokens": 45,
+              "total_tokens": 158,
+              "input_tokens_cache_read": 68
+            },
+            "time": 1.533520299999509
+          },
+          "call": {
+            "request": {
+              "tools": null,
+              "tool_choice": null,
+              "extra_headers": {
+                "x-irid": "YTue5cQpNcaTmTPNaPmeTi"
+              },
+              "model": "openai/gpt-oss-120b",
+              "temperature": 0.0
+            },
+            "response": {
+              "id": "chatcmpl-98cb40669bee46b08776d55cac02bc86",
+              "choices": [
+                {
+                  "finish_reason": "stop",
+                  "index": 0,
+                  "logprobs": null,
+                  "message": {
+                    "content": "[\"b\",\"c\"]",
+                    "refusal": null,
+                    "role": "assistant",
+                    "annotations": null,
+                    "audio": null,
+                    "function_call": null,
+                    "tool_calls": [],
+                    "reasoning_content": "attachment://ac59922742708bf8fbf9e506934b2e98",
+                    "reasoning": "attachment://ac59922742708bf8fbf9e506934b2e98"
+                  },
+                  "stop_reason": null,
+                  "mm_embedding_handle": null,
+                  "disaggregated_params": null,
+                  "avg_decoded_tokens_per_iter": null
+                }
+              ],
+              "created": 1787001872,
+              "model": "openai/gpt-oss-120b",
+              "object": "chat.completion",
+              "moderation": null,
+              "service_tier": null,
+              "system_fingerprint": null,
+              "usage": {
+                "completion_tokens": 45,
+                "prompt_tokens": 113,
+                "total_tokens": 158,
+                "completion_tokens_details": null,
+                "prompt_tokens_details": {
+                  "audio_tokens": null,
+                  "cache_write_tokens": null,
+                  "cached_tokens": 68,
+                  "image_tokens": null,
+                  "text_tokens": null
+                }
+              },
+              "prompt_token_ids": null,
+              "prompt_token_ids_b64": null
+            },
+            "time": 1.533520299999509,
+            "call_refs": [
+              [
+                0,
+                1
+              ]
+            ],
+            "call_key": "messages"
+          },
+          "completed": "2026-08-17T21:24:32.258964+00:00",
+          "working_time": 1.533520299999509
+        },
+        {
+          "uuid": "EqzEYjKCWgJs89DfdM2jaK",
+          "span_id": "cRk6ou67ZmHWNHX4VZ6Gv7",
+          "timestamp": "2026-08-17T21:24:32.259435+00:00",
+          "working_start": 1.5346815000011702,
+          "event": "state",
+          "changes": [
+            {
+              "op": "add",
+              "path": "/messages/1",
+              "value": {
+                "id": "SQdPEQStSkNiZPq8tNiwZJ",
+                "content": [
+                  {
+                    "internal": "reasoning_content",
+                    "type": "reasoning",
+                    "reasoning": "attachment://ac59922742708bf8fbf9e506934b2e98",
+                    "redacted": false
+                  },
+                  {
+                    "type": "text",
+                    "text": "[\"b\",\"c\"]"
+                  }
+                ],
+                "source": "generate",
+                "role": "assistant",
+                "model": "openai/gpt-oss-120b"
+              }
+            },
+            {
+              "op": "add",
+              "path": "/output/time",
+              "value": 1.533520299999509
+            },
+            {
+              "op": "add",
+              "path": "/output/usage",
+              "value": {
+                "input_tokens": 45,
+                "output_tokens": 45,
+                "total_tokens": 158,
+                "input_tokens_cache_read": 68
+              }
+            },
+            {
+              "op": "replace",
+              "path": "/output/completion",
+              "value": "[\"b\",\"c\"]",
+              "replaced": ""
+            },
+            {
+              "op": "replace",
+              "path": "/output/model",
+              "value": "openai/gpt-oss-120b",
+              "replaced": "openai-api/tensorrt-llm/openai/gpt-oss-120b"
+            },
+            {
+              "op": "add",
+              "path": "/output/choices/0",
+              "value": {
+                "message": {
+                  "id": "SQdPEQStSkNiZPq8tNiwZJ",
+                  "content": [
+                    {
+                      "internal": "reasoning_content",
+                      "type": "reasoning",
+                      "reasoning": "attachment://ac59922742708bf8fbf9e506934b2e98",
+                      "redacted": false
+                    },
+                    {
+                      "type": "text",
+                      "text": "[\"b\",\"c\"]"
+                    }
+                  ],
+                  "source": "generate",
+                  "role": "assistant",
+                  "model": "openai/gpt-oss-120b"
+                },
+                "stop_reason": "stop"
+              }
+            }
+          ]
+        },
+        {
+          "uuid": "Co6GzFGBQki6edKVuaC2Da",
+          "span_id": "cRk6ou67ZmHWNHX4VZ6Gv7",
+          "timestamp": "2026-08-17T21:24:32.259702+00:00",
+          "working_start": 1.5349480000004405,
+          "event": "span_end",
+          "id": "cRk6ou67ZmHWNHX4VZ6Gv7"
+        },
+        {
+          "uuid": "eMerfV5iGn6vLQii2jSiSW",
+          "span_id": "BvEroALmmqV6dfbydeYUHw",
+          "timestamp": "2026-08-17T21:24:32.259902+00:00",
+          "working_start": 1.535148000002664,
+          "event": "span_end",
+          "id": "BvEroALmmqV6dfbydeYUHw"
+        },
+        {
+          "uuid": "Y8b38RW95e7fQnCWznyGD9",
+          "span_id": "HTWEDR92WXJxvTUMMSgVJs",
+          "timestamp": "2026-08-17T21:24:32.260261+00:00",
+          "working_start": 1.5355067000054987,
+          "event": "span_begin",
+          "id": "HTWEDR92WXJxvTUMMSgVJs",
+          "type": "scorers",
+          "name": "scorers"
+        },
+        {
+          "uuid": "Fwk55WSUChn3mZdMQrNAEc",
+          "span_id": "HTWEDR92WXJxvTUMMSgVJs",
+          "timestamp": "2026-08-17T21:24:32.260378+00:00",
+          "working_start": 1.5356237000014517,
+          "event": "span_end",
+          "id": "HTWEDR92WXJxvTUMMSgVJs"
+        }
+      ],
+      "model_usage": {
+        "openai-api/tensorrt-llm/openai/gpt-oss-120b": {
+          "input_tokens": 45,
+          "output_tokens": 45,
+          "total_tokens": 158,
+          "input_tokens_cache_read": 68
+        }
+      },
+      "role_usage": {},
+      "started_at": "2026-08-17T21:24:30.720611+00:00",
+      "completed_at": "2026-08-17T21:24:32.260671+00:00",
+      "total_time": 1.54,
+      "working_time": 1.536,
+      "uuid": "3icmGr7DYTmzrhXUDGKhpC",
+      "error_retries": [],
+      "attachments": {
+        "6dabed9ede0ef71c8667b6aa0994317c": "Given events [{\"id\":\"a\",\"retryable\":false},{\"id\":\"c\",\"retryable\":true},{\"id\":\"b\",\"retryable\":true}], return only a JSON array of retryable ids sorted ascending.",
+        "ac59922742708bf8fbf9e506934b2e98": "We need output JSON array of ids where retryable true, sorted ascending. ids: c, b => sorted ascending alphabetical: [\"b\",\"c\"]."
+      },
+      "events_data": {
+        "messages": [
+          {
+            "id": "2tSePgdPMdP6yFbtHz4CBJ",
+            "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c",
+            "source": "input",
+            "role": "user"
+          }
+        ],
+        "calls": [
+          {
+            "role": "user",
+            "content": "attachment://6dabed9ede0ef71c8667b6aa0994317c"
+          }
+        ]
+      },
+      "turn_count": 1
+    }
+  ]
+}
