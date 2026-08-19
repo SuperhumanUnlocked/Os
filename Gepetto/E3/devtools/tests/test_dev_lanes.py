@@ -118,6 +118,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/contracts.py",
     "Gepetto/E3/quality/catalog.py",
     "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_scoped.py",
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
@@ -195,6 +196,7 @@ class Lanes:
         for rel in (
             "Gepetto/config/tests", "Gepetto/EC", "Gepetto/M2",
             "Gepetto/persistence/tests", "Gepetto/MK", "Gepetto/tests",
+            "Gepetto/Epoptis/dependency_reporting/tests",
         ):
             (self.repo / rel).mkdir(parents=True, exist_ok=True)
         (self.repo / "seed.txt").write_text("seed\n", encoding="utf-8")

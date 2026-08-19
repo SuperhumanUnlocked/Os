@@ -29,9 +29,11 @@ import pytest
 
 from Gepetto.E3.quality import (
     DEV_INFRA_FAMILY_IDS,
+    SCOPED_FAMILY_IDS,
     ChangeKind,
     ChangeSet,
     ContractError,
+    EdgeQuality,
     EvidenceCatalog,
     ExecutionContext,
     GateLevel,
@@ -84,7 +86,10 @@ def entry(
     deleted = kind is ChangeKind.DELETED
     return SnapshotEntry(
         path=path,
-        area=SnapshotArea.WORKTREE,
+        area=(
+            SnapshotArea.UNTRACKED if kind is ChangeKind.UNTRACKED
+            else SnapshotArea.WORKTREE
+        ),
         kind=kind,
         content_digest=None if deleted else digest_content(path.encode()),
         file_mode=None if deleted else "100644",
@@ -282,7 +287,7 @@ class TestDevInfraCatalogInvariants:
             "Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"
         )
         assert e3.blocking_family_ids == tuple(sorted(
-            DEV_INFRA_FAMILY_IDS + ("assessment.contracts",)
+            DEV_INFRA_FAMILY_IDS + ("assessment.contracts",) + SCOPED_FAMILY_IDS
         ))
         assert catalog.boundary("S1").complete is False
         assert len(catalog.boundary("S1").blocking_family_ids) == 13
@@ -337,3 +342,106 @@ class TestDevInfraCatalogInvariants:
                 boundaries,
                 catalog.irrelevant_surfaces,
             )
+
+
+class TestDirectoryScopedFamilies:
+    def test_both_families_are_registered_as_derivable_complete_e3_evidence(self, catalog):
+        for family_id in SCOPED_FAMILY_IDS:
+            family = catalog.family(family_id)
+            assert family.owner == "E3"
+            assert family.fallback == "OWNER:E3"
+            assert family.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+            assert family.semantic_proof_required is True
+            required = tuple(member for member in family.members if member.required)
+            assert required
+            for member in required:
+                assert member.provider == "pytest"
+                assert Path(member.id.removeprefix("pytest:")).exists()
+
+    def test_drill_family_selects_its_whole_directory(self, catalog):
+        members = catalog.family("dev.lifecycle_drill_surface").members
+        assert [member.id for member in members] == ["pytest:Gepetto/E3/tests"]
+        assert Path("Gepetto/E3/tests").is_dir()
+
+    def test_reporting_family_enumerates_modules_and_excludes_the_live_smoke(self, catalog):
+        selectors = [
+            member.id.removeprefix("pytest:")
+            for member in catalog.family("epoptis.dependency_reporting").members
+        ]
+        directory = Path("Gepetto/Epoptis/dependency_reporting/tests")
+        assert all(Path(selector).is_file() for selector in selectors)
+        # Provider argv carries no marker deselection, so live-marked evidence would
+        # actually execute against the real host in a routine gate.
+        assert "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py" not in selectors
+        offline = {
+            path.as_posix() for path in directory.glob("test_*.py")
+            if path.name != "test_live_smoke.py"
+        }
+        assert set(selectors) == offline
+
+    def test_glob_triggers_reach_paths_that_do_not_exist_yet(self, catalog):
+        expected = {
+            "Gepetto/E3/tests/drill_harness.py": "dev.lifecycle_drill_surface",
+            "Gepetto/E3/tests/nested/test_future_drill.py": "dev.lifecycle_drill_surface",
+            "Gepetto/Epoptis/dependency_reporting/observe.py": "epoptis.dependency_reporting",
+            "Gepetto/Epoptis/dependency_reporting/tests/test_future.py":
+                "epoptis.dependency_reporting",
+        }
+        for path, family_id in expected.items():
+            matched = {
+                family.id for family in catalog.families
+                if any(
+                    trigger.endswith("/**") and path.startswith(trigger[:-2])
+                    for trigger in family.triggers
+                )
+            }
+            assert matched == {family_id}, path
+
+    def test_neighbouring_surfaces_stay_outside_the_globs(self, catalog):
+        for path in (
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+            "Gepetto/E3/testsuite/test_x.py",
+            "Gepetto/Epoptis/other_module/thing.py",
+        ):
+            assert not any(
+                trigger.endswith("/**") and path.startswith(trigger[:-2])
+                for family in catalog.families
+                for trigger in family.triggers
+                if family.id in SCOPED_FAMILY_IDS
+            ), path
+
+    @pytest.mark.parametrize(
+        ("path", "family_id"),
+        [
+            ("Gepetto/E3/tests/test_drill_harness.py", "dev.lifecycle_drill_surface"),
+            ("Gepetto/E3/tests/nested/test_future_drill.py", "dev.lifecycle_drill_surface"),
+            ("Gepetto/Epoptis/dependency_reporting/observe.py", "epoptis.dependency_reporting"),
+            (
+                "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
+                "epoptis.dependency_reporting",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("kind", [ChangeKind.MODIFIED, ChangeKind.UNTRACKED])
+    def test_scoped_change_derives_bounded_t1(self, catalog, path, family_id, kind):
+        plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == (family_id,)
+        assert plan.reasons == ()
+        assert len(plan.batches) == 1
+        batch = plan.batches[0]
+        assert batch.provider == "pytest"
+        assert batch.required_context.privilege is PrivilegeLevel.STANDARD
+
+    def test_introduced_structural_path_still_broadens_under_a_glob_trigger(self, catalog):
+        # A glob can never satisfy the planner's introduced-completeness check, which
+        # demands an exact trigger. New drill directories must therefore avoid the
+        # structural token set (contracts/providers/adapters/routes) or pay GLOBAL.
+        path = "Gepetto/E3/tests/contracts/test_new_shape.py"
+        plan = plan_development(
+            changeset(catalog, entry(path, kind=ChangeKind.UNTRACKED)), catalog
+        )
+        assert plan.requested_gate is GateLevel.T2
+        assert tuple(reason.code for reason in plan.reasons) == (
+            ReasonCode.STRUCTURAL_EXPANSION,
+        )

@@ -71,6 +71,9 @@ _FULL_PYTEST_SCOPE = (
     "Gepetto/MK",
     "Gepetto/tests",
     "Gepetto/E3",
+    # Narrow, not "Gepetto/Epoptis": the reporting Family's evidence must be
+    # substitutable here, while the sibling live-marked host smoke stays out.
+    "Gepetto/Epoptis/dependency_reporting/tests",
 )
 _SUPPORTED_PROVIDERS = frozenset(
     _PYTEST_PROVIDERS | {FULL_PYTEST_PROVIDER, POWERSHELL_SMOKE_PROVIDER}
