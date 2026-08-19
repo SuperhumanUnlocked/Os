@@ -578,6 +578,31 @@ class DrillRepo:
             local_tracking_tip=self.tracking_tip(ref),
         )
 
+    def merge_into_origin_master(self, branch: str, *, fetch: bool = True) -> str:
+        """Land ``branch``'s work on ``origin/master``, the way integration does.
+
+        Done through the side clone, for two reasons: the merge must be out of
+        band (the drill repo's HEAD and index stay untouched), and the drill
+        repo's own ``pre-push`` hook refuses a master push without an integration
+        lock -- correctly, since that is the guard under test elsewhere.
+
+        Produces the retirement-pending shape of master.md 2.10.5: a lane branch
+        whose commits are all contained in ``origin/master``.
+        """
+        side = self._ensure_side()
+        self.git(side, "switch", "-C", DEFAULT_BRANCH, "--no-track",
+                 f"refs/remotes/origin/{DEFAULT_BRANCH}")
+        stamp = self._next_stamp()
+        self.git(
+            side, "merge", "--no-ff", "-m", f"integrate {branch}",
+            f"refs/remotes/origin/{branch}",
+            env_extra={"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp},
+        )
+        self.git(side, "push", "origin", DEFAULT_BRANCH)
+        if fetch:
+            self.fetch()
+        return self.out(side, "rev-parse", "HEAD")
+
     def scenario_behind_own_upstream(
         self, name: str = "lane/behind", *, commits: int = 2
     ) -> DrillState:
@@ -704,6 +729,21 @@ class DrillRepo:
         snapshot["@checked-out"] = self.checked_out
         snapshot["@status"] = self.out(self.root, "status", "--porcelain")
         return snapshot
+
+    def fetch_record(self) -> str:
+        """FETCH_HEAD's content and mtime -- proof of whether a fetch ran.
+
+        Deliberately NOT part of ``snapshot_refs``: a fetch is a *permitted*
+        mutation for the commands that declare it (``prepare`` fetches before it
+        does anything else), so folding this into the general oracle would make
+        those drills fail for doing exactly what they are allowed to do. A
+        command that claims to be read-only is held to this one separately.
+        """
+        fetch_head = self.common_dir / "FETCH_HEAD"
+        if not fetch_head.is_file():
+            return "(absent)"
+        stat = fetch_head.stat()
+        return f"{stat.st_mtime_ns}:{fetch_head.read_text(encoding='utf-8')}"
 
     # --- worktree helpers ------------------------------------------------
 

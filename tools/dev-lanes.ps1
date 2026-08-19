@@ -56,7 +56,11 @@ param(
     [string]$Remote = 'origin',
     [string]$EvidencePlanPath,
     [string]$EvidenceBundlePath,
-    [string]$ExecutionOwner
+    [string]$ExecutionOwner,
+
+    <# status only. Performs exactly one named mutation - fetch --prune <remote> -
+       and is refused outright while an integration run is in flight (D10). #>
+    [switch]$Fetch
 )
 
 Set-StrictMode -Version 2.0
@@ -87,16 +91,24 @@ function Write-Warn($msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad($msg) { Write-Host "  [BLOCK] $msg" -ForegroundColor Red }
 
 function Invoke-Git {
-    <# Read or write git in $script:Root. Returns stdout; throws on failure
-       unless -AllowFail. Never called with a forbidden verb. #>
-    param([string[]]$GitArgs, [switch]$AllowFail)
+    <# Read or write git in $script:Root, or in -At for a linked worktree.
+       Returns stdout; throws on failure unless -AllowFail. Never called with a
+       forbidden verb.
+
+       -At exists because worktree-local facts (HEAD, the index, porcelain
+       status) are NOT shared between worktrees: asking the primary lane about
+       lane 2's dirtiness answers the wrong question. Refs are shared, so ref
+       reads stay on $script:Root. #>
+    param([string[]]$GitArgs, [switch]$AllowFail, [string]$At = '')
     # git reports progress on stderr ("Switched to branch ..."); with
     # ErrorActionPreference=Stop PowerShell would promote that to a terminating
     # error. Only the exit code decides success here.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & git -C $script:Root @GitArgs 2>&1
+        $cwd = $script:Root
+        if ($At) { $cwd = $At }
+        $out = & git -C $cwd @GitArgs 2>&1
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
@@ -109,12 +121,19 @@ function Invoke-Git {
     return $text.Trim()
 }
 
-function Get-LockPath {
+function Get-CommonDir {
+    <# The directory shared by every worktree of this repository. Both the
+       integration lock and FETCH_HEAD live here, which is why a fetch in one
+       worktree is freshness evidence for all of them. #>
     $common = Invoke-Git @('rev-parse', '--git-common-dir')
     if (-not [System.IO.Path]::IsPathRooted($common)) {
         $common = Join-Path $script:Root $common
     }
-    return (Join-Path ((Resolve-Path -LiteralPath $common).Path) $LOCK_NAME)
+    return (Resolve-Path -LiteralPath $common).Path
+}
+
+function Get-LockPath {
+    return (Join-Path (Get-CommonDir) $LOCK_NAME)
 }
 
 function Read-Lock {
@@ -560,10 +579,12 @@ function Test-MaintenanceBranch {
 }
 
 function Invoke-DepSurface {
-    param([string]$branch, [string]$base)
+    param([string]$branch, [string]$base, [switch]$Quiet)
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py)) {
-        Write-Warn "canonical python not found ($py) - dependency surface NOT checked"
+        if (-not $Quiet) {
+            Write-Warn "canonical python not found ($py) - dependency surface NOT checked"
+        }
         return 'UNKNOWN'
     }
     <# Diff the branch under integration, never the worktree HEAD - the primary
@@ -572,10 +593,27 @@ function Invoke-DepSurface {
        master attributes master's own dependency commits to the lane (concept 2.3). #>
     $out = & $py -m Gepetto.E3.devtools.dep_surface --repo-root $script:Root --ref-range "$base..$branch" 2>&1
     $code = $LASTEXITCODE
-    foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
+    if (-not $Quiet) {
+        foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
+    }
     if ($code -eq 0) { return 'CLEAN' }
     if ($code -eq 1) { return 'UNDECLARED' }
     return 'UNKNOWN'
+}
+
+function Get-DepSurfaceVerdict {
+    <# The dependency-surface classification, with no output and no policy.
+
+       Extracted so `status` and `prepare` cannot drift into two opinions: the
+       gate below and the projection in Cmd-Status both read THIS verdict.
+       CLEAN | DECLARED_MAINTENANCE | UNDECLARED | UNKNOWN - the Maintenance
+       token is what separates the second from the third, exactly as before. #>
+    param([string]$branch, [string]$base, [switch]$Quiet)
+    $verdict = Invoke-DepSurface -branch $branch -base $base -Quiet:$Quiet
+    if ($verdict -eq 'UNDECLARED' -and (Test-MaintenanceBranch -branch $branch)) {
+        return 'DECLARED_MAINTENANCE'
+    }
+    return $verdict
 }
 
 function Get-DepSurfaceProblem {
@@ -584,16 +622,16 @@ function Get-DepSurfaceProblem {
        the surface is acceptable, otherwise the problem text. #>
     param([string]$branch, [string]$base)
     $range = $base + '..' + $branch
-    $verdict = Invoke-DepSurface -branch $branch -base $base
+    $verdict = Get-DepSurfaceVerdict -branch $branch -base $base
     if ($verdict -eq 'CLEAN') {
         Write-Ok "dependency surface CLEAN ($range)"
         return ''
     }
+    if ($verdict -eq 'DECLARED_MAINTENANCE') {
+        Write-Ok "dependency surface UNDECLARED but branch is a Maintenance lane ($range)"
+        return ''
+    }
     if ($verdict -eq 'UNDECLARED') {
-        if (Test-MaintenanceBranch -branch $branch) {
-            Write-Ok "dependency surface UNDECLARED but branch is a Maintenance lane ($range)"
-            return ''
-        }
         Write-Bad "UNDECLARED_DEPENDENCY_MAINTENANCE on $range (use a Lane<n>_Maintenance_... branch)"
         return 'UNDECLARED_DEPENDENCY_MAINTENANCE'
     }
@@ -713,22 +751,306 @@ function Invoke-Preflight {
 # commands
 # ============================================================================
 
-function Cmd-Status {
-    $lock = Read-Lock
-    Write-Host "lock file : $script:LockPath"
+function Get-Worktrees {
+    <# Every worktree of this repository, in git's own order.
+
+       `git worktree list` is the enumeration source (master.md 2.10.5): there is
+       no lane-state document, and a lane IS a worktree. Reading it means a lane
+       added or removed outside this tool appears without anyone updating a list. #>
+    $raw = Invoke-Git @('worktree', 'list', '--porcelain')
+    $items = @()
+    $current = $null
+    foreach ($line in ($raw -split "`n")) {
+        $t = $line.Trim()
+        if ($t.StartsWith('worktree ')) {
+            if ($null -ne $current) { $items += $current }
+            # git prints forward slashes even on Windows; normalise so the
+            # block header and ROOT are visibly the same kind of path.
+            $reported = $t.Substring(9)
+            try { $reported = [System.IO.Path]::GetFullPath($reported) } catch { }
+            $current = [pscustomobject]@{
+                Path = $reported; Branch = ''; Detached = $false; Bare = $false
+            }
+        } elseif ($null -ne $current) {
+            if ($t -ceq 'bare') { $current.Bare = $true }
+            elseif ($t -ceq 'detached') { $current.Detached = $true }
+            elseif ($t.StartsWith('branch refs/heads/')) {
+                $current.Branch = $t.Substring(18)
+            }
+        }
+    }
+    if ($null -ne $current) { $items += $current }
+    return $items
+}
+
+function Get-FetchEvidence {
+    <# What this repository can actually PROVE about its own freshness.
+
+       FETCH_HEAD's mtime is the only local record that a fetch ran at all. It
+       does not prove WHICH refs were fetched, and nothing local can - so the
+       field is named after the evidence rather than after the conclusion, and a
+       missing FETCH_HEAD reports UNPROVEN instead of implying currency
+       (concept 2.10, IST honesty). #>
+    $path = Join-Path (Get-CommonDir) 'FETCH_HEAD'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        return [pscustomobject]@{ Proven = $false; Stamp = ''; Age = '' }
+    }
+    $written = (Get-Item -LiteralPath $path).LastWriteTimeUtc
+    $span = ([DateTime]::UtcNow - $written)
+    $age = '{0}h{1:00}m' -f [int]$span.TotalHours, $span.Minutes
+    return [pscustomobject]@{
+        Proven = $true
+        Stamp  = $written.ToString('yyyy-MM-ddTHH:mm:ssZ')
+        Age    = $age
+    }
+}
+
+function Get-AheadBehind([string]$branch, [string]$other) {
+    <# "<behind> <ahead>" measured with the symmetric range, so one call answers
+       both directions and neither is inferred from the other. #>
+    $raw = Invoke-Git @('rev-list', '--left-right', '--count', ($other + '...' + $branch)) -AllowFail
+    if ($script:LastGitExit -ne 0) { return $null }
+    $parts = ([string]$raw).Trim() -split '\s+'
+    if ($parts.Count -lt 2) { return $null }
+    return [pscustomobject]@{ Behind = [int]$parts[0]; Ahead = [int]$parts[1] }
+}
+
+function Get-ExclusiveCount([string]$base, [string]$branch) {
+    $raw = Invoke-Git @('rev-list', '--count', ($base + '..' + $branch)) -AllowFail
+    if ($script:LastGitExit -ne 0) { return -1 }
+    return [int](([string]$raw).Trim())
+}
+
+function Get-BranchType([string]$branch) {
+    <# Lane<n>_<Type>_BL<number>_<name>; the type segment and nothing else. This
+       is a NAME token, never an authorization - see the DECLARED line. #>
+    if (-not $branch) { return 'NONE' }
+    if ($branch -ceq $MasterRef) { return 'master' }
+    $segments = $branch -split '_'
+    if ($segments.Count -lt 2) { return 'UNSTRUCTURED' }
+    return $segments[1]
+}
+
+function Write-Field([string]$key, [string]$value) {
+    <# One short KEY: value per line. Windows PowerShell 5.1 hard-wraps long
+       output mid-phrase, so no two facts ever share a line (AP-2 section 9). #>
+    Write-Host ("  {0}: {1}" -f $key, $value)
+}
+
+function Write-LaneBlock($worktree, $fresh, $lock) {
+    Write-Host ""
+    Write-Host ("=== worktree " + $worktree.Path + " ===") -ForegroundColor Cyan
+
+    # D7 in the output, not just in the code: a reader must be able to see which
+    # lines git asserted and which ones this tool concluded.
+    Write-Host "  -- observed (git) --" -ForegroundColor DarkGray
+    $branch = $worktree.Branch
+    if ($worktree.Bare) {
+        Write-Field 'BRANCH' '(bare)'
+        return
+    }
+    if ($worktree.Detached -or -not $branch) {
+        Write-Field 'BRANCH' 'DETACHED'
+        Write-Field 'HEAD_SHA' (Invoke-Git @('rev-parse', 'HEAD') -At $worktree.Path)
+        Write-Field 'NOTE' 'detached HEAD carries no lane verdicts'
+        return
+    }
+
+    Write-Field 'BRANCH' $branch
+    Write-Field 'BRANCH_TYPE' (Get-BranchType $branch)
+
+    $porcelain = Invoke-Git @('--no-optional-locks', 'status', '--porcelain') -At $worktree.Path
+    if ([string]::IsNullOrWhiteSpace($porcelain)) {
+        Write-Field 'WORKTREE_STATE' 'CLEAN'
+    } else {
+        $count = @($porcelain -split "`n" | Where-Object { $_.Trim() }).Count
+        Write-Field 'WORKTREE_STATE' ("DIRTY ($count entr" + $(if ($count -eq 1) { 'y' } else { 'ies' }) + ")")
+    }
+
+    $head = Get-RefSha ('refs/heads/' + $branch)
+    Write-Field 'HEAD_SHA' $head
+
+    $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', ($branch + '@{upstream}')) -AllowFail
+    if ($script:LastGitExit -ne 0) { $upstream = '' }
+    $upstream = ([string]$upstream).Trim()
+    if (-not $upstream) {
+        Write-Field 'UPSTREAM' 'NONE'
+    } else {
+        Write-Field 'UPSTREAM' $upstream
+        $upstreamSha = Get-RefSha $upstream
+        if (-not $upstreamSha) {
+            Write-Field 'UPSTREAM_SHA' 'UNRESOLVABLE'
+        } else {
+            Write-Field 'UPSTREAM_SHA' $upstreamSha
+        }
+        $expected = $Remote + '/' + $branch
+        if ($upstream -cne $expected) {
+            Write-Field 'UPSTREAM_EXPECTED' ($expected + ' (MISMATCH)')
+        }
+    }
+
+    # Local master is never a base: a stale local master silently rewrites every
+    # verdict below (concept 2.3, and the BL-121 skipped-sync incident).
+    $originMaster = $Remote + '/' + $MasterRef
+    $originMasterSha = Get-RefSha $originMaster
+    Write-Field 'ORIGIN_MASTER' $originMaster
+    if (-not $originMasterSha) {
+        Write-Field 'ORIGIN_MASTER_SHA' 'UNRESOLVABLE'
+    } else {
+        Write-Field 'ORIGIN_MASTER_SHA' $originMasterSha
+    }
+
+    Write-Host "  -- derived (computed here) --" -ForegroundColor DarkGray
+    # Every verdict from here down is remote-relative, so each one carries the
+    # freshness qualifier rather than trusting the reader to remember it.
+    $qualifier = ''
+    if (-not $fresh.Proven) { $qualifier = ' (UNVERIFIED_FRESHNESS)' }
+
+    if ($branch -ceq $MasterRef) {
+        Write-Field 'LANE_VERDICTS' 'n/a (master is not a lane branch)'
+    } elseif (-not $originMasterSha) {
+        Write-Field 'LANE_VERDICTS' ('UNDERIVABLE (no ' + $originMaster + ')' + $qualifier)
+    } else {
+        if ($upstream) {
+            $tracking = Get-AheadBehind $branch $upstream
+            if ($null -eq $tracking) {
+                Write-Field 'UPSTREAM_STATE' ('UNMEASURABLE' + $qualifier)
+            } elseif ($tracking.Ahead -eq 0 -and $tracking.Behind -eq 0) {
+                Write-Field 'UPSTREAM_STATE' ('LEVEL' + $qualifier)
+            } else {
+                Write-Field 'UPSTREAM_STATE' (
+                    ('AHEAD {0} BEHIND {1}' -f $tracking.Ahead, $tracking.Behind) + $qualifier)
+            }
+        }
+
+        $exclusiveLocal = Get-ExclusiveCount $originMaster $branch
+        Write-Field 'EXCLUSIVE_COMMITS' ([string]$exclusiveLocal + $qualifier)
+
+        $contains = Test-Ancestor $originMaster ('refs/heads/' + $branch)
+        if ($contains) {
+            Write-Field 'CONTAINS_ORIGIN_MASTER' ('yes' + $qualifier)
+        } else {
+            Write-Field 'CONTAINS_ORIGIN_MASTER' ('no' + $qualifier)
+        }
+
+        # A branch that is behind origin/master but carries no unmerged work is
+        # exempt from the sync and goes straight to retirement (master.md 2.10.5,
+        # retirement-pending exemption). The two verdicts are therefore exclusive.
+        if ((-not $contains) -and $exclusiveLocal -gt 0) {
+            Write-Field 'SYNC_REQUIRED' ('yes' + $qualifier)
+        } else {
+            Write-Field 'SYNC_REQUIRED' ('no' + $qualifier)
+        }
+
+        # Retirement needs the double containment proof of master.md 2.10.6:
+        # the local tip AND the remote tip each carry zero commits outside
+        # origin/master. An unpushed local-only branch is deliberately not
+        # eligible - there is no remote tip to prove anything about.
+        $remoteRef = $Remote + '/' + $branch
+        $remoteSha = Get-RefSha $remoteRef
+        if ($exclusiveLocal -ne 0) {
+            Write-Field 'RETIREMENT_ELIGIBLE' ('no (local carries ' + $exclusiveLocal + ' exclusive)' + $qualifier)
+        } elseif (-not $remoteSha) {
+            Write-Field 'RETIREMENT_ELIGIBLE' ('no (no ' + $remoteRef + ' to prove)' + $qualifier)
+        } else {
+            $exclusiveRemote = Get-ExclusiveCount $originMaster $remoteRef
+            if ($exclusiveRemote -eq 0) {
+                Write-Field 'RETIREMENT_ELIGIBLE' ('yes' + $qualifier)
+            } else {
+                Write-Field 'RETIREMENT_ELIGIBLE' ('no (remote carries ' + $exclusiveRemote + ' exclusive)' + $qualifier)
+            }
+        }
+
+        $dep = Get-DepSurfaceVerdict -branch $branch -base $originMaster -Quiet
+        Write-Field 'DEP_SURFACE' ($dep + $qualifier)
+    }
+
+    # --- integration phase, from the lock ---------------------------------
     if ($null -eq $lock) {
-        Write-Host "phase     : $PHASE_IDLE (no lock)"
-        return $EXIT_OK
+        Write-Field 'PHASE' $PHASE_IDLE
+    } elseif ($lock.branch -ceq $branch) {
+        Write-Field 'PHASE' ([string]$lock.phase + ' (this branch)')
+    } else {
+        Write-Field 'PHASE' ([string]$lock.phase + ' (holder: ' + [string]$lock.branch + ')')
     }
-    Write-Host "phase     : $($lock.phase)"
-    Write-Host "lane      : $($lock.lane)"
-    Write-Host "branch    : $($lock.branch)"
-    if ($null -ne $lock.PSObject.Properties['return_branch']) {
-        Write-Host "return    : $($lock.return_branch)"
+}
+
+function Cmd-Status {
+    <# The lane-state projection: Observed git facts and Derived verdicts, one
+       block per worktree, read-only unless -Fetch is given (D7, D10).
+
+       Every value printed here is recomputed from git on this run. Nothing is
+       cached, and nothing is read from a PM document - see the DECLARED line for
+       the boundary this tool refuses to cross. #>
+    $lock = Read-Lock
+
+    if ($Fetch) {
+        # D10: a fetch mid-run moves origin/master under proofs the run already
+        # recorded, so the mutation is refused and the lock-bound state is shown
+        # instead. The refusal is the answer, so it is also the exit code.
+        if ($null -ne $lock -and $lock.phase -cne $PHASE_IDLE) {
+            Write-Bad ("-Fetch refused: integration phase is " + [string]$lock.phase)
+            Write-Host "          A fetch would move $Remote/$MasterRef under the proofs this run" -ForegroundColor Yellow
+            Write-Host "          already recorded. Showing the lock-bound state instead." -ForegroundColor Yellow
+            $script:FetchRefused = $true
+        } else {
+            Write-Step "fetch --prune $Remote"
+            Invoke-Git @('fetch', '--prune', $Remote) | Out-Null
+            $script:FetchPerformed = $true
+        }
     }
-    Write-Host "master sha: $($lock.tested_master_sha)"
-    Write-Host "since     : $($lock.timestamp_utc)"
-    if ($lock.candidate) { Write-Host "candidate : $($lock.candidate)" }
+
+    $fresh = Get-FetchEvidence
+
+    Write-Host ""
+    Write-Host "=== repository ===" -ForegroundColor Cyan
+    Write-Field 'ROOT' $script:Root
+    Write-Field 'REMOTE' $Remote
+    if ($script:FetchPerformed) {
+        Write-Field 'FETCH_THIS_RUN' ('yes (fetch --prune ' + $Remote + ')')
+    } else {
+        Write-Field 'FETCH_THIS_RUN' 'no (read-only)'
+    }
+    if ($fresh.Proven) {
+        Write-Field 'FETCH_EVIDENCE' ('FETCH_HEAD ' + $fresh.Stamp + ' (age ' + $fresh.Age + ')')
+        Write-Field 'REMOTE_BASIS' 'PROVEN (a fetch ran; which refs it covered is not recorded)'
+    } else {
+        Write-Field 'FETCH_EVIDENCE' 'none (no FETCH_HEAD in the common dir)'
+        Write-Field 'REMOTE_BASIS' 'UNPROVEN (remote-relative verdicts marked UNVERIFIED_FRESHNESS)'
+    }
+    Write-Field 'LOCK_FILE' $script:LockPath
+    if ($null -eq $lock) {
+        Write-Field 'PHASE_SOURCE' 'integration lock (absent)'
+    } else {
+        Write-Field 'PHASE_SOURCE' 'integration lock'
+        Write-Field 'OPERATION' 'integrate'
+        Write-Field 'LOCK_LANE' ([string]$lock.lane)
+        Write-Field 'LOCK_BRANCH' ([string]$lock.branch)
+        if ($null -ne $lock.PSObject.Properties['return_branch']) {
+            Write-Field 'LOCK_RETURN_BRANCH' ([string]$lock.return_branch)
+        }
+        Write-Field 'LOCK_TESTED_MASTER' ([string]$lock.tested_master_sha)
+        # ConvertFrom-Json parses the stored ISO stamp into a DateTime, which
+        # then renders in the operator's locale - a UTC fact displayed as local
+        # text. Put it back in the form it was written in.
+        $since = $lock.timestamp_utc
+        if ($since -is [DateTime]) {
+            $since = $since.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        }
+        Write-Field 'LOCK_SINCE' ([string]$since)
+        if ($lock.candidate) { Write-Field 'LOCK_CANDIDATE' ([string]$lock.candidate) }
+    }
+    # D7. The tool reports what git can prove and stops there. Assignment and
+    # Maintenance approval are organizational authority, not technical facts, and
+    # a tool that guessed at them would be inventing permission.
+    Write-Field 'DECLARED' 'not asserted by this tool - see D:\Gepetto_PM (master.md 2.10, BacklogMaster.md)'
+
+    foreach ($worktree in (Get-Worktrees)) {
+        Write-LaneBlock $worktree $fresh $lock
+    }
+
+    Write-Host ""
+    if ($script:FetchRefused) { return $EXIT_BLOCKED }
     return $EXIT_OK
 }
 
@@ -1019,6 +1341,10 @@ if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
 }
 $script:Root = (Resolve-Path -LiteralPath $RepoRoot).Path
 $script:LastGitExit = 0
+# Assigned only on the branches that take them, but read unconditionally when
+# status reports itself - and Set-StrictMode 2.0 throws on an unassigned read.
+$script:FetchPerformed = $false
+$script:FetchRefused = $false
 
 try {
     $script:LockPath = Get-LockPath
