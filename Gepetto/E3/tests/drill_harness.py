@@ -24,12 +24,16 @@
 
 """Disposable git universes for lane-lifecycle drills.
 
-Containment is structural, not policed: every path this module touches is derived
+Containment is structural, not policed: every path this module *writes* is derived
 from the ``tmp_path`` handed to :class:`DrillRepo`, no builder changes the process
 cwd or environment, and every git call runs with ``-C`` plus a sanitized env whose
 global/system config is redirected into that same ``tmp_path``. The live lane root
-is therefore unreachable from here by construction, which is what satisfies the
+is therefore unwritable from here by construction, which is what satisfies the
 ``_external_output`` semantics the T3 path enforces elsewhere.
+
+:meth:`DrillRepo.mirror_lane_root` is the one builder that *reads* the live lane
+root -- it has to, because a drill that drives ``dev-lanes.ps1`` needs a repo that
+is a genuine lane root. It copies out only; nothing is ever written back.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -70,6 +75,44 @@ _CLOCK_STEP = 60
 
 _AUTHOR_NAME = "Gepetto Drill"
 _AUTHOR_EMAIL = "drill@example.invalid"
+
+LANE_ROOT = Path(__file__).resolve().parents[3]
+
+# What dev-lanes.ps1 actually reaches for inside the repo it is pointed at: the
+# devtools it shells out to, and the quality package those import transitively.
+MIRRORED_MODULES: tuple[str, ...] = (
+    "Gepetto/__init__.py",
+    "Gepetto/E3/__init__.py",
+    "Gepetto/E3/devtools/__init__.py",
+    "Gepetto/E3/devtools/dep_surface.py",
+    "Gepetto/E3/devtools/env_guard.py",
+    "Gepetto/E3/devtools/provenance.py",
+    "Gepetto/E3/quality/__init__.py",
+    "Gepetto/E3/quality/catalog.py",
+    "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_scoped.py",
+    "Gepetto/E3/quality/catalog_shared.py",
+    "Gepetto/E3/quality/contracts.py",
+    "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/identity.py",
+    "Gepetto/E3/quality/integration.py",
+    "Gepetto/E3/quality/planner.py",
+    "Gepetto/E3/quality/source.py",
+)
+HOOK_NAMES: tuple[str, ...] = ("prepare-commit-msg", "pre-push")
+HOOKS_PATH = ".githooks"
+MASTER_GUARD_AUDIT_LOG = "gepetto-master-guard.audit.log"
+
+# A lane root is expected to contain these; pytest selectors resolve against them.
+_SCOPE_PLACEHOLDERS: tuple[str, ...] = (
+    "Gepetto/config/tests",
+    "Gepetto/EC",
+    "Gepetto/M2",
+    "Gepetto/persistence/tests",
+    "Gepetto/MK",
+    "Gepetto/tests",
+    "Gepetto/Epoptis/dependency_reporting/tests",
+)
 
 # A fixed name list, never a scan: a future preview install must not silently
 # become a mandatory drill platform. AP-1 only probes; AP-2+ drive these.
@@ -171,6 +214,18 @@ class ControlStateFacts:
 
 
 @dataclass(frozen=True, slots=True)
+class LaneRootFacts:
+    """What a mirrored temp repo now is: a real lane root dev-lanes.ps1 can drive."""
+
+    root: Path
+    hooks_path: Path
+    canonical_python: Path
+    audit_log: Path
+    mirrored: tuple[str, ...]
+    tip: str
+
+
+@dataclass(frozen=True, slots=True)
 class ShellEdition:
     """An installed PowerShell edition. AP-2+ parametrize the drill matrix over these."""
 
@@ -202,6 +257,12 @@ POWERSHELL_EDITIONS = powershell_editions()
 requires_powershell = pytest.mark.skipif(
     not POWERSHELL_EDITIONS, reason="no PowerShell edition available"
 )
+
+
+def _first_edition() -> ShellEdition:
+    if not POWERSHELL_EDITIONS:
+        raise DrillError("no PowerShell edition available")
+    return POWERSHELL_EDITIONS[0]
 
 
 def _process_start_time(pid: int) -> str:
@@ -530,6 +591,119 @@ class DrillRepo:
         self.lane_branch(name)
         advance = self.advance_origin(DEFAULT_BRANCH, commits=commits)
         return DrillState(self.facts(), self.branch_facts(name), advance)
+
+    # --- lane root -------------------------------------------------------
+
+    def mirror_lane_root(
+        self,
+        *,
+        source: Path = LANE_ROOT,
+        hooks: bool = True,
+        canonical_python: bool = True,
+        message: str = "mirror lane root",
+    ) -> LaneRootFacts:
+        """Turn the temp repo into a lane root ``dev-lanes.ps1`` can be pointed at.
+
+        Reads the live lane root and writes only into ``tmp_path``. The mirror is
+        deliberately partial -- just the modules the tool shells out to plus the
+        hooks -- so a drill stays fast and a drift in some unrelated package cannot
+        change a drill verdict.
+        """
+        source = Path(source).resolve()
+        for relative in MIRRORED_MODULES:
+            origin = source / relative
+            if not origin.is_file():
+                raise DrillError(f"lane root {source} has no {relative}")
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(origin, target)
+        # The mirrored tree is not an installable project; dev-lanes only needs a
+        # file here so the repo looks like a lane root rather than a bare package.
+        self.write("pyproject.toml", '[project]\nname = "drill-lane-root"\nversion = "0"\n')
+        for relative in _SCOPE_PLACEHOLDERS:
+            (self.root / relative).mkdir(parents=True, exist_ok=True)
+            (self.root / relative / ".gitkeep").write_text("", encoding="utf-8")
+
+        hooks_dir = self.root / HOOKS_PATH
+        if hooks:
+            hooks_dir.mkdir(parents=True, exist_ok=True)
+            attributes = source / HOOKS_PATH / ".gitattributes"
+            if attributes.is_file():
+                shutil.copy2(attributes, hooks_dir / ".gitattributes")
+            for name in HOOK_NAMES:
+                origin = source / HOOKS_PATH / name
+                if not origin.is_file():
+                    raise DrillError(f"lane root {source} has no {HOOKS_PATH}/{name}")
+                target = hooks_dir / name
+                shutil.copy2(origin, target)
+                target.chmod(0o755)
+
+        python_path = self.root / ".venv" / "Scripts" / "python.exe"
+        if canonical_python:
+            python_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(sys.executable, python_path)
+            config = Path(sys.prefix) / "pyvenv.cfg"
+            if config.is_file():
+                shutil.copy2(config, python_path.parent.parent / "pyvenv.cfg")
+
+        self.git(self.root, "add", "-A")
+        if hooks:
+            for name in HOOK_NAMES:
+                # The activation check reads the *staged* mode, not the filesystem
+                # bit, and Windows checkouts do not carry one.
+                self.git(self.root, "update-index", "--chmod=+x", f"{HOOKS_PATH}/{name}")
+        tip = self.commit(message)
+        self.git(self.root, "push", "origin", self.checked_out)
+        if hooks:
+            self.git(self.root, "config", "--local", "core.hooksPath", HOOKS_PATH)
+        return LaneRootFacts(
+            root=self.root,
+            hooks_path=hooks_dir,
+            canonical_python=python_path,
+            audit_log=self.common_dir / MASTER_GUARD_AUDIT_LOG,
+            mirrored=MIRRORED_MODULES,
+            tip=tip,
+        )
+
+    def run_dev_lanes(
+        self,
+        command: str,
+        *extra: str,
+        shell: ShellEdition | None = None,
+        env_extra: dict[str, str] | None = None,
+        tool: Path = LANE_ROOT / "tools" / "dev-lanes.ps1",
+    ) -> subprocess.CompletedProcess[str]:
+        """Drive the live ``dev-lanes.ps1`` against this temp repo.
+
+        The tool is read from the lane root but every path it is given points into
+        ``tmp_path``, and ``PYTHONPATH`` is pinned to the temp repo so the mirrored
+        modules -- not the lane root's -- are the ones under test.
+        """
+        edition = shell if shell is not None else _first_edition()
+        env = {**self._env, "PYTHONPATH": str(self.root)}
+        env.pop("GEPETTO_HOOK_SELFTEST", None)
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(
+            [
+                str(edition.path), "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", str(tool),
+                command, "-RepoRoot", str(self.root), *extra,
+            ],
+            capture_output=True, text=True, cwd=str(self.root), env=env, check=False,
+        )
+
+    def snapshot_refs(self) -> dict[str, str]:
+        """Every ref plus HEAD and worktree state -- the mutation-freeness oracle."""
+        listed = self.out(self.root, "for-each-ref", "--format=%(refname) %(objectname)")
+        snapshot = {
+            line.split(" ", 1)[0]: line.split(" ", 1)[1]
+            for line in listed.splitlines() if " " in line
+        }
+        snapshot["HEAD"] = self.sha("HEAD")
+        snapshot["@checked-out"] = self.checked_out
+        snapshot["@status"] = self.out(self.root, "status", "--porcelain")
+        return snapshot
 
     # --- worktree helpers ------------------------------------------------
 

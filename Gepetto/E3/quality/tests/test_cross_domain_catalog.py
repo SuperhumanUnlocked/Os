@@ -303,7 +303,7 @@ class TestCrossDomainCatalogInvariants:
         e3 = catalog.boundary("E3")
         assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
         assert (len(m2.blocking_family_ids), m2.complete) == (27, False)
-        assert (len(e3.blocking_family_ids), e3.complete) == (13, False)
+        assert (len(e3.blocking_family_ids), e3.complete) == (14, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)

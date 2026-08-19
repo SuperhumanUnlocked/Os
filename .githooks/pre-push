@@ -1,6 +1,16 @@
 #!/bin/sh
 # Local defense-in-depth for master push ranges. git push --no-verify bypasses it.
 
+# D12 self-test: prove this hook loads and that its master guard is wired, then
+# leave before any policy branch or audit write. Never skipped on state -- the
+# report has the same shape whether or not the guard would engage here.
+if [ "${GEPETTO_HOOK_SELFTEST:-}" = 1 ]; then
+    selftest_branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || selftest_branch=
+    echo "GEPETTO_HOOK_SELFTEST ok hook=pre-push guard=refs/heads/master branch=${selftest_branch:-<detached>}"
+    cat >/dev/null
+    exit 0
+fi
+
 audit_break_glass() {
     common=$(git rev-parse --git-common-dir 2>/dev/null) || common=.git
     case "$common" in /*|[A-Za-z]:/*) ;; *) common="$(pwd)/$common" ;; esac

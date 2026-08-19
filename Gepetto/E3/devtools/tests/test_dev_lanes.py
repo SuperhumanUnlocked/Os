@@ -103,6 +103,21 @@ pytestmark = [
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
 
+# D14's target-integrity gate requires origin/master to be an ancestor of the target
+# before `prepare` merges, and fast-forwards master to origin/master immediately after.
+# The merge base then *is* master, so a three-way merge with nothing on the master side
+# cannot conflict: EXIT_CONFLICT and the restore-after-conflict paths are unreachable
+# through the normal flow, and the drills below can no longer build their precondition.
+# The code stays as defence in depth. Disposition -- keep, delete, or reorder the gate --
+# is AP-5's call (PL ruling D20, option alpha, 2026-08-18), not this module's.
+_D14_CONFLICT_UNREACHABLE = pytest.mark.xfail(
+    reason=(
+        "D14 target integrity makes prepare's merge-conflict path structurally "
+        "unreachable; disposition owner AP-5 per PL ruling D20"
+    ),
+    strict=True,
+)
+
 # The guard shells out to `python -m Gepetto.E3.devtools.*`; a disposable repo
 # therefore needs a real (tiny) copy of that package to be a genuine lane root.
 _MIRRORED = (
@@ -480,6 +495,18 @@ class LinkedLanes(Lanes):
         _git(self.repo, "fetch", "origin")
         _git(self.repo, "merge", "--ff-only", "origin/master")
 
+    def sync_target_to_origin_master(self):
+        """Bring the TARGET up to origin/master in its own worktree.
+
+        The D14 target-integrity gate runs before return-branch freshness, so a
+        test that advances master and still wants to reach the return-branch logic
+        has to sync the target first -- otherwise the gate legitimately blocks and
+        the behaviour under test is never reached.
+        """
+        _git(self.target_worktree, "fetch", "origin")
+        _git(self.target_worktree, "merge", "--no-ff", "--no-edit", "origin/master")
+        _git(self.target_worktree, "push", "origin", self.branch)
+
     def install_master_switch_blocker_hook(self):
         blocker = self.repo.parent / "conflict-return-blocker"
         hook = self.repo / ".githooks" / "post-checkout"
@@ -656,6 +683,7 @@ class TestReturnBranchFreshness:
     ):
         remote_before = linked_lanes.sha(f"origin/{linked_lanes.return_branch}")
         linked_lanes.commit_on_master("new-master.txt", "new\n", "advance master")
+        linked_lanes.sync_target_to_origin_master()
 
         first = linked_lanes.run("prepare")
         origin_master = linked_lanes.sha("origin/master")
@@ -680,6 +708,7 @@ class TestReturnBranchFreshness:
         _git(linked_lanes.repo, "push")
         before = linked_lanes.sha("HEAD")
         linked_lanes.commit_on_master("master-only.txt", "master\n", "advance master")
+        linked_lanes.sync_target_to_origin_master()
 
         result = linked_lanes.run("prepare")
         assert result.returncode == EXIT_BLOCKED
@@ -842,6 +871,7 @@ class TestVerifyGuardsContinued:
 
 
 class TestConflict:
+    @_D14_CONFLICT_UNREACHABLE
     def test_conflict_auto_aborts_back_to_idle(self, linked_lanes):
         linked_lanes.commit_on_master(
             "feature.txt", "master's version\n", "conflicting master change"
@@ -918,6 +948,7 @@ class TestLinkedWorktreeReturnBranch:
         assert linked_lanes.current_branch() == linked_lanes.return_branch
         assert linked_lanes.phase() == "IDLE"
 
+    @_D14_CONFLICT_UNREACHABLE
     def test_conflict_restores_return_branch_not_foreign_target(self, linked_lanes):
         linked_lanes.commit_on_master(
             "feature.txt", "master's version\n", "conflicting master change"
@@ -963,6 +994,7 @@ class TestLinkedWorktreeReturnBranch:
         assert lock["return_branch"] == linked_lanes.return_branch
         assert linked_lanes.current_branch() == "master"
 
+    @_D14_CONFLICT_UNREACHABLE
     def test_conflict_failed_return_reports_incomplete_recovery(self, linked_lanes):
         linked_lanes.commit_on_master(
             "feature.txt", "master's version\n", "conflicting master change"

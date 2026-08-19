@@ -260,23 +260,132 @@ function Test-HookActivation {
             return $false
         }
     }
-    Invoke-Git @('hook', 'run', 'prepare-commit-msg', '--', 'NUL') -AllowFail | Out-Null
-    if ($script:LastGitExit -ne 0) {
-        Write-Bad 'master guard unusable: prepare-commit-msg smoke failed'
-        return $false
+    <# D12: hooks run only in their side-effect-free self-test mode. The previous
+       smoke executed real policy code, which on master + break-glass appends the
+       audit log - a write out of a read-only preflight. The marker line is
+       required, so a hook that ignored the mode cannot pass as activated. #>
+    $hadSelfTest = Test-Path Env:\GEPETTO_HOOK_SELFTEST
+    $previousSelfTest = ''
+    if ($hadSelfTest) { $previousSelfTest = $env:GEPETTO_HOOK_SELFTEST }
+    $env:GEPETTO_HOOK_SELFTEST = '1'
+    try {
+        $probes = @(
+            @{ Name = 'prepare-commit-msg'
+               Call = @('hook', 'run', 'prepare-commit-msg', '--', 'NUL') },
+            @{ Name = 'pre-push'
+               Call = @('hook', 'run', '--to-stdin=NUL', 'pre-push', '--', 'origin', $Remote) }
+        )
+        foreach ($probe in $probes) {
+            $reported = Invoke-Git $probe.Call -AllowFail
+            if ($script:LastGitExit -ne 0) {
+                Write-Bad "master guard unusable: $($probe.Name) self-test failed"
+                return $false
+            }
+            $marker = 'GEPETTO_HOOK_SELFTEST ok hook=' + $probe.Name + ' guard=refs/heads/master'
+            <# Windows PowerShell surfaces git's hook output as an ErrorRecord and
+               Out-String hard-wraps it at the console width, so the marker arrives
+               split across lines. Whitespace is normalised before matching; the
+               whole marker is still required. #>
+            $flat = ([string]$reported) -replace '\s+', ' '
+            if ($flat -notmatch [regex]::Escape($marker)) {
+                Write-Bad "master guard unusable: $($probe.Name) reported no self-test marker"
+                return $false
+            }
+        }
+    } finally {
+        if ($hadSelfTest) { $env:GEPETTO_HOOK_SELFTEST = $previousSelfTest }
+        else { Remove-Item Env:\GEPETTO_HOOK_SELFTEST -ErrorAction SilentlyContinue }
     }
-    Invoke-Git @('hook', 'run', '--to-stdin=NUL', 'pre-push', '--', 'origin', $Remote) -AllowFail | Out-Null
-    if ($script:LastGitExit -ne 0) {
-        Write-Bad 'master guard unusable: pre-push smoke failed'
-        return $false
-    }
-    Write-Ok 'master guards active (.githooks)'
+    Write-Ok 'master guards active (.githooks, self-test mode)'
     return $true
 }
 
 function Test-Ancestor([string]$older, [string]$newer) {
     Invoke-Git @('merge-base', '--is-ancestor', $older, $newer) -AllowFail | Out-Null
     return ($script:LastGitExit -eq 0)
+}
+
+function Get-RefSha([string]$ref) {
+    <# '' means "does not resolve". Callers decide explicitly instead of letting
+       an unresolvable ref fall through -AllowFail as a false verdict. #>
+    $sha = Invoke-Git @('rev-parse', '--verify', '--quiet', $ref) -AllowFail
+    if ($script:LastGitExit -ne 0) { return '' }
+    return ([string]$sha).Trim()
+}
+
+function Test-TargetIntegrity([string]$branch) {
+    <# D14. Three conditions on the INTEGRATION TARGET, proven after the fetch and
+       before any further mutation. Every command here is read-only: rev-parse,
+       rev-list, merge-base. The target was never tested before - the two
+       Test-Ancestor call sites both measure the RETURN branch (concept 2.1). #>
+    $originMaster = $Remote + '/' + $MasterRef
+    $expectedUpstream = $Remote + '/' + $branch
+    Write-Step "target integrity ($branch)"
+
+    if (-not (Get-RefSha ('refs/heads/' + $branch))) {
+        Write-Bad "target branch '$branch' does not resolve to a local branch"
+        Write-Host "        Operator command: git -C $script:Root fetch $Remote ; git -C $script:Root branch $branch $expectedUpstream" -ForegroundColor Yellow
+        return $false
+    }
+
+    $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', ($branch + '@{upstream}')) -AllowFail
+    if ($script:LastGitExit -ne 0 -or -not $upstream) {
+        Write-Bad "target '$branch' has no upstream; expected '$expectedUpstream'"
+        Write-Host "        Operator command: git -C $script:Root push -u $Remote $branch" -ForegroundColor Yellow
+        return $false
+    }
+    $upstream = ([string]$upstream).Trim()
+    if ($upstream -cne $expectedUpstream) {
+        Write-Bad "target '$branch' tracks '$upstream'; expected '$expectedUpstream'"
+        if (Get-RefSha ('refs/remotes/' + $expectedUpstream)) {
+            Write-Host "        Operator command: git -C $script:Root branch --set-upstream-to=$expectedUpstream $branch" -ForegroundColor Yellow
+        } else {
+            Write-Host "        Operator command: git -C $script:Root push -u $Remote $branch" -ForegroundColor Yellow
+        }
+        return $false
+    }
+    Write-Ok "target upstream: $upstream"
+
+    $counts = Invoke-Git @('rev-list', '--left-right', '--count', ($branch + '...' + $upstream)) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "cannot measure target '$branch' against '$upstream'"
+        Write-Host "        Operator command: git -C $script:Root fetch $Remote" -ForegroundColor Yellow
+        return $false
+    }
+    $parts = @(-split ([string]$counts))
+    if ($parts.Count -ne 2) {
+        Write-Bad "unreadable ahead/behind measurement for target '$branch' against '$upstream'"
+        return $false
+    }
+    $ahead = [int]$parts[0]
+    $behind = [int]$parts[1]
+    if ($ahead -ne 0 -or $behind -ne 0) {
+        Write-Bad "target '$branch' is not level with '$upstream' (ahead $ahead, behind $behind)"
+        if ($ahead -gt 0) {
+            Write-Host "        Operator command: git -C $script:Root push $Remote $branch" -ForegroundColor Yellow
+        }
+        if ($behind -gt 0) {
+            Write-Host "        Operator command: git -C $script:Root fetch $Remote ${branch}:${branch}" -ForegroundColor Yellow
+        }
+        return $false
+    }
+    Write-Ok "target level with $upstream (ahead 0, behind 0)"
+
+    if (-not (Get-RefSha ('refs/remotes/' + $originMaster))) {
+        Write-Bad "cannot resolve $originMaster after fetch"
+        Write-Host "        Operator command: git -C $script:Root fetch $Remote" -ForegroundColor Yellow
+        return $false
+    }
+    if (-not (Test-Ancestor $originMaster $branch)) {
+        $missing = Invoke-Git @('rev-list', '--count', ($branch + '..' + $originMaster)) -AllowFail
+        if ($script:LastGitExit -ne 0) { $missing = '?' }
+        Write-Bad "target '$branch' does not contain $originMaster ($missing commit(s) missing) - SYNC REQUIRED"
+        Write-Host "        Operator command (master.md 2.10.6, in the worktree holding '$branch'):" -ForegroundColor Yellow
+        Write-Host "          git fetch $Remote ; git merge --no-ff --no-commit $originMaster ; git commit --no-edit ; git push" -ForegroundColor Yellow
+        return $false
+    }
+    Write-Ok "target contains $originMaster"
+    return $true
 }
 
 function Test-ReturnBranchFreshness([string]$returnBranch) {
@@ -451,20 +560,45 @@ function Test-MaintenanceBranch {
 }
 
 function Invoke-DepSurface {
-    param([string]$branch)
+    param([string]$branch, [string]$base)
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py)) {
         Write-Warn "canonical python not found ($py) - dependency surface NOT checked"
         return 'UNKNOWN'
     }
     <# Diff the branch under integration, never the worktree HEAD - the primary
-       worktree usually holds a different branch while integrating a foreign lane. #>
-    $out = & $py -m Gepetto.E3.devtools.dep_surface --repo-root $script:Root --ref-range "$MasterRef..$branch" 2>&1
+       worktree usually holds a different branch while integrating a foreign lane.
+       The base is supplied by the caller and is never local master: a stale local
+       master attributes master's own dependency commits to the lane (concept 2.3). #>
+    $out = & $py -m Gepetto.E3.devtools.dep_surface --repo-root $script:Root --ref-range "$base..$branch" 2>&1
     $code = $LASTEXITCODE
     foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray }
     if ($code -eq 0) { return 'CLEAN' }
     if ($code -eq 1) { return 'UNDECLARED' }
     return 'UNKNOWN'
+}
+
+function Get-DepSurfaceProblem {
+    <# One decision shared by the advisory preflight run and the binding
+       post-fetch run. Maintenance-token semantics are unchanged. Returns '' when
+       the surface is acceptable, otherwise the problem text. #>
+    param([string]$branch, [string]$base)
+    $range = $base + '..' + $branch
+    $verdict = Invoke-DepSurface -branch $branch -base $base
+    if ($verdict -eq 'CLEAN') {
+        Write-Ok "dependency surface CLEAN ($range)"
+        return ''
+    }
+    if ($verdict -eq 'UNDECLARED') {
+        if (Test-MaintenanceBranch -branch $branch) {
+            Write-Ok "dependency surface UNDECLARED but branch is a Maintenance lane ($range)"
+            return ''
+        }
+        Write-Bad "UNDECLARED_DEPENDENCY_MAINTENANCE on $range (use a Lane<n>_Maintenance_... branch)"
+        return 'UNDECLARED_DEPENDENCY_MAINTENANCE'
+    }
+    Write-Bad "dependency surface could not be determined on $range"
+    return 'dependency surface could not be determined'
 }
 
 function Invoke-Provenance {
@@ -508,18 +642,27 @@ function Invoke-Preflight {
 
     if (-not (Test-HookActivation)) { $problems += 'master guards inactive or unusable' }
 
-    $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', ($branch + '@{upstream}')) -AllowFail
-    if ($script:LastGitExit -ne 0 -or -not $upstream) {
-        $problems += "branch '$branch' has no upstream"
-        Write-Bad "branch '$branch' has no upstream"
+    <# A target that does not exist has no upstream either, and reporting only the
+       missing upstream sends the operator to the wrong repair (concept 2.7 cause
+       collapse). The real cause is named first; the same text is what the D14
+       gate reports post-fetch. #>
+    if (-not (Get-RefSha ('refs/heads/' + $branch))) {
+        $problems += "target branch '$branch' does not resolve to a local branch"
+        Write-Bad "target branch '$branch' does not resolve to a local branch"
     } else {
-        Write-Ok "upstream: $upstream"
-        $ahead = Invoke-Git @('rev-list', '--count', ($upstream + '..' + $branch))
-        if ([int]$ahead -gt 0) {
-            $problems += "$ahead unpushed commit(s) on '$branch'"
-            Write-Bad "$ahead unpushed commit(s) on '$branch'"
+        $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', '--symbolic-full-name', ($branch + '@{upstream}')) -AllowFail
+        if ($script:LastGitExit -ne 0 -or -not $upstream) {
+            $problems += "branch '$branch' has no upstream"
+            Write-Bad "branch '$branch' has no upstream"
         } else {
-            Write-Ok 'no unpushed commits'
+            Write-Ok "upstream: $upstream"
+            $ahead = Invoke-Git @('rev-list', '--count', ($upstream + '..' + $branch))
+            if ([int]$ahead -gt 0) {
+                $problems += "$ahead unpushed commit(s) on '$branch'"
+                Write-Bad "$ahead unpushed commit(s) on '$branch'"
+            } else {
+                Write-Ok 'no unpushed commits'
+            }
         }
     }
 
@@ -547,20 +690,11 @@ function Invoke-Preflight {
         Write-Ok 'no integration lock'
     }
 
-    $verdict = Invoke-DepSurface -branch $branch
-    if ($verdict -eq 'CLEAN') {
-        Write-Ok 'dependency surface CLEAN'
-    } elseif ($verdict -eq 'UNDECLARED') {
-        if (Test-MaintenanceBranch -branch $branch) {
-            Write-Ok 'dependency surface UNDECLARED but branch is a Maintenance lane'
-        } else {
-            $problems += 'UNDECLARED_DEPENDENCY_MAINTENANCE'
-            Write-Bad 'UNDECLARED_DEPENDENCY_MAINTENANCE (use a Lane<n>_Maintenance_... branch)'
-        }
-    } else {
-        $problems += 'dependency surface could not be determined'
-        Write-Bad 'dependency surface could not be determined'
-    }
+    <# Advisory occurrence: preflight runs before the fetch, so origin/master may
+       lag the real remote. prepare re-runs this as the binding verdict once the
+       fetch has landed. #>
+    $depProblem = Get-DepSurfaceProblem -branch $branch -base ($Remote + '/' + $MasterRef)
+    if ($depProblem) { $problems += $depProblem }
 
     if (Invoke-Provenance) { Write-Ok 'provenance PASS' }
     else { $problems += 'provenance FAIL'; Write-Bad 'provenance FAIL' }
@@ -627,6 +761,15 @@ function Cmd-Prepare {
     }
     if ((Get-CheckedOutBranch) -cne $returnBranch) {
         Write-Bad 'integration return branch changed during fetch'
+        return $EXIT_BLOCKED
+    }
+    <# D14 + concept 2.3: the last point at which nothing has been mutated yet and
+       origin/master is already fresh. Both checks are read-only, so a block here
+       leaves the worktree exactly as the fetch found it. #>
+    if (-not (Test-TargetIntegrity $branch)) {
+        return $EXIT_BLOCKED
+    }
+    if (Get-DepSurfaceProblem -branch $branch -base ($Remote + '/' + $MasterRef)) {
         return $EXIT_BLOCKED
     }
     if (-not (Test-ReturnBranchFreshness $returnBranch)) {

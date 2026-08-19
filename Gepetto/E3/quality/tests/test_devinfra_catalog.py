@@ -345,7 +345,7 @@ class TestDevInfraCatalogInvariants:
 
 
 class TestDirectoryScopedFamilies:
-    def test_both_families_are_registered_as_derivable_complete_e3_evidence(self, catalog):
+    def test_every_scoped_family_is_registered_as_derivable_complete_e3_evidence(self, catalog):
         for family_id in SCOPED_FAMILY_IDS:
             family = catalog.family(family_id)
             assert family.owner == "E3"
@@ -356,12 +356,52 @@ class TestDirectoryScopedFamilies:
             assert required
             for member in required:
                 assert member.provider == "pytest"
-                assert Path(member.id.removeprefix("pytest:")).exists()
+                # Selectors are file, directory, or `<file>::<test>` node ids.
+                assert Path(member.id.removeprefix("pytest:").partition("::")[0]).exists()
 
     def test_drill_family_selects_its_whole_directory(self, catalog):
         members = catalog.family("dev.lifecycle_drill_surface").members
         assert [member.id for member in members] == ["pytest:Gepetto/E3/tests"]
         assert Path("Gepetto/E3/tests").is_dir()
+
+    def test_hook_family_names_live_hook_drills_and_nothing_else(self, catalog):
+        family = catalog.family("dev.master_guard_hooks")
+        assert family.triggers == (".githooks/**",)
+        module = Path("Gepetto/E3/tests/test_lifecycle_drills.py")
+        defined = {
+            line.partition("(")[0].removeprefix("def ")
+            for line in module.read_text(encoding="utf-8").splitlines()
+            if line.startswith("def ")
+        }
+        selected = []
+        for member in family.members:
+            path, separator, node = member.id.removeprefix("pytest:").partition("::")
+            # A node id that no longer resolves would silently select nothing and the
+            # gate would pass vacuously, so the function must be proven present.
+            assert separator == "::", member.id
+            assert Path(path) == module
+            assert node in defined, node
+            selected.append(node)
+        # Exactly the AP-2 hook drills: the target-integrity and dependency-surface
+        # drills in the same module prove nothing about hook behaviour.
+        assert selected == [
+            "test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
+            "test_the_same_conditions_do_write_when_the_hook_runs_for_real",
+            "test_direct_master_commit_is_still_blocked_by_the_real_hook",
+            "test_hook_self_test_mode_is_wired_into_both_hooks",
+        ]
+
+    def test_hook_family_covers_every_hook_in_the_directory(self, catalog):
+        triggers = tuple(catalog.family("dev.master_guard_hooks").triggers)
+        hooks = sorted(
+            path.as_posix() for path in Path(".githooks").iterdir() if path.is_file()
+        )
+        assert ".githooks/pre-push" in hooks and ".githooks/prepare-commit-msg" in hooks
+        for path in hooks + [".githooks/pre-commit", ".githooks/nested/hook"]:
+            assert any(
+                trigger.endswith("/**") and path.startswith(trigger[:-2])
+                for trigger in triggers
+            ), path
 
     def test_reporting_family_enumerates_modules_and_excludes_the_live_smoke(self, catalog):
         selectors = [
@@ -383,6 +423,8 @@ class TestDirectoryScopedFamilies:
         expected = {
             "Gepetto/E3/tests/drill_harness.py": "dev.lifecycle_drill_surface",
             "Gepetto/E3/tests/nested/test_future_drill.py": "dev.lifecycle_drill_surface",
+            ".githooks/pre-commit": "dev.master_guard_hooks",
+            ".githooks/nested/helper.sh": "dev.master_guard_hooks",
             "Gepetto/Epoptis/dependency_reporting/observe.py": "epoptis.dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting/tests/test_future.py":
                 "epoptis.dependency_reporting",
@@ -402,6 +444,8 @@ class TestDirectoryScopedFamilies:
             "Gepetto/E3/devtools/tests/test_dev_lanes.py",
             "Gepetto/E3/testsuite/test_x.py",
             "Gepetto/Epoptis/other_module/thing.py",
+            ".github/workflows/ci.yml",
+            ".githooks.disabled/pre-push",
         ):
             assert not any(
                 trigger.endswith("/**") and path.startswith(trigger[:-2])
@@ -415,6 +459,9 @@ class TestDirectoryScopedFamilies:
         [
             ("Gepetto/E3/tests/test_drill_harness.py", "dev.lifecycle_drill_surface"),
             ("Gepetto/E3/tests/nested/test_future_drill.py", "dev.lifecycle_drill_surface"),
+            (".githooks/pre-push", "dev.master_guard_hooks"),
+            (".githooks/prepare-commit-msg", "dev.master_guard_hooks"),
+            (".githooks/pre-commit", "dev.master_guard_hooks"),
             ("Gepetto/Epoptis/dependency_reporting/observe.py", "epoptis.dependency_reporting"),
             (
                 "Gepetto/Epoptis/dependency_reporting/tests/test_world_state.py",
@@ -432,6 +479,36 @@ class TestDirectoryScopedFamilies:
         batch = plan.batches[0]
         assert batch.provider == "pytest"
         assert batch.required_context.privilege is PrivilegeLevel.STANDARD
+
+    def test_a_hooks_only_changeset_is_bounded_t1_with_no_unmapped_path(self, catalog):
+        plan = plan_development(changeset(
+            catalog,
+            entry(".githooks/pre-push"),
+            entry(".githooks/prepare-commit-msg"),
+            entry(".githooks/pre-commit", kind=ChangeKind.UNTRACKED),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("dev.master_guard_hooks",)
+        assert plan.reasons == ()
+        assert len(plan.batches) == 1
+        assert plan.batches[0].provider == "pytest"
+        assert len(plan.batches[0].members) == 4
+
+    def test_hooks_plus_an_incomplete_owner_surface_still_broadens_to_global(self, catalog):
+        # The hook Family removes UNMAPPED_CHANGED_PATH, but it cannot make T1 reachable
+        # for a changeset that also touches tools/: dev-lanes.ps1 only carries INCOMPLETE
+        # Families, and E3's boundary is declared incomplete, so that path alone is GLOBAL.
+        plan = plan_development(changeset(
+            catalog,
+            entry(".githooks/pre-push"),
+            entry("tools/dev-lanes.ps1"),
+        ), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert [(reason.code, reason.affected_surface) for reason in plan.reasons] == [
+            (ReasonCode.INCOMPLETE_EDGE, "tools/dev-lanes.ps1"),
+        ]
+        assert plan.family_ids == tuple(sorted(family.id for family in catalog.families))
+        assert "dev.master_guard_hooks" in plan.family_ids
 
     def test_introduced_structural_path_still_broadens_under_a_glob_trigger(self, catalog):
         # A glob can never satisfy the planner's introduced-completeness check, which
