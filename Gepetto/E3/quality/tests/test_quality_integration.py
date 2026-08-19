@@ -442,7 +442,7 @@ class TestProductionBundleCLI:
         )
         assert receipt_value.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
 
-    def test_execution_requires_exact_integrating_dev_lanes_lock(
+    def test_execution_requires_exact_integrating_dev_lanes_run_state(
         self, tmp_path, monkeypatch
     ):
         root = tmp_path / "candidate"
@@ -456,20 +456,60 @@ class TestProductionBundleCLI:
                 returncode=0, stdout=".git\n", stderr=""
             ),
         )
-        lock = {
+        state = {
             "schema_version": 1,
+            "operation_kind": "integrate",
             "phase": "INTEGRATING",
-            "candidate": CANDIDATE,
-            "t3_plan_digest": plan.plan_digest,
-            "t3_catalog_digest": plan.catalog_digest,
-            "t3_policy": IntegrationPolicy.OFF.value,
+            "integrate": {
+                "candidate": CANDIDATE,
+                "plan": {
+                    "plan_digest": plan.plan_digest,
+                    "catalog_digest": plan.catalog_digest,
+                },
+                "policy": IntegrationPolicy.OFF.value,
+            },
         }
-        monkeypatch.setattr(integration_module, "_json_object", lambda path: lock)
+        monkeypatch.setattr(integration_module, "_json_object", lambda path: state)
         integration_module._require_locked_plan(
             root, plan, CANDIDATE, IntegrationPolicy.OFF
         )
-        lock["phase"] = "VERIFIED"
+        state["phase"] = "VERIFIED"
         with pytest.raises(ContractError, match="does not authorize"):
+            integration_module._require_locked_plan(
+                root, plan, CANDIDATE, IntegrationPolicy.OFF
+            )
+
+    @pytest.mark.parametrize(
+        "kind", ["sync", "retire"], ids=["sync", "retire"]
+    )
+    def test_a_foreign_operation_kind_never_authorizes_a_t3_batch(
+        self, tmp_path, monkeypatch, kind
+    ):
+        """The discriminator is load-bearing, not decoration.
+
+        AP-6/AP-7 add run kinds that also pause with an open index. None of them
+        authorizes T3 evidence, and reading the payload off the wrong kind must
+        be a refusal rather than a KeyError or, worse, a pass.
+        """
+        root = tmp_path / "candidate"
+        root.mkdir()
+        catalog = production_catalog(root)
+        plan = plan_integration(changeset(catalog), catalog, CANDIDATE)
+        monkeypatch.setattr(
+            integration_module.subprocess,
+            "run",
+            lambda *args, **kwargs: SimpleNamespace(
+                returncode=0, stdout=".git\n", stderr=""
+            ),
+        )
+        state = {
+            "schema_version": 1,
+            "operation_kind": kind,
+            "phase": "INTEGRATING",
+            kind: {"branch": "Lane1_Feature_BL999_Whatever"},
+        }
+        monkeypatch.setattr(integration_module, "_json_object", lambda path: state)
+        with pytest.raises(ContractError, match="operation_kind"):
             integration_module._require_locked_plan(
                 root, plan, CANDIDATE, IntegrationPolicy.OFF
             )

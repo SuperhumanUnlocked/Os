@@ -58,6 +58,8 @@ except ImportError:  # harness stays importable if the dev group ever drops psut
 
 DEFAULT_BRANCH = "master"
 CONTROL_STATE_FILENAME = "gepetto-run-state.json"
+CONTROL_STATE_ARCHIVE_DIRNAME = "gepetto-run-archive"
+LEGACY_LOCK_FILENAME = "gepetto-integration.lock"
 CONTROL_STATE_SCHEMA_VERSION = 1
 
 # Concept sec.3 "Discriminated run state" common block. AP-5 owns the per-kind
@@ -266,12 +268,20 @@ def _first_edition() -> ShellEdition:
 
 
 def _process_start_time(pid: int) -> str:
+    """The stamp format the controller itself writes (ISO-8601 UTC, ms).
+
+    Both sides of the D6 owner check have to be comparable, and the controller is
+    the one that has to write it from .NET -- so the harness follows its format
+    rather than psutil's epoch float, which the controller could only read as
+    "unparseable" and therefore as "cannot prove".
+    """
     if psutil is None:
         return "unavailable"
     try:
-        return f"{psutil.Process(pid).create_time():.6f}"
+        started = datetime.fromtimestamp(psutil.Process(pid).create_time(), UTC)
     except (psutil.Error, OSError):
         return "unavailable"
+    return started.strftime("%Y-%m-%dT%H:%M:%S.") + f"{started.microsecond // 1000:03d}Z"
 
 
 def current_owner() -> OwnerIdentity:
@@ -294,7 +304,7 @@ def foreign_owner(
     return OwnerIdentity(
         mine.pid + 1 if pid is None else pid,
         f"not-{mine.host}" if host is None else host,
-        "0.000000" if process_start_time is None else process_start_time,
+        "2020-01-01T00:00:00.000Z" if process_start_time is None else process_start_time,
     )
 
 
@@ -843,6 +853,105 @@ class DrillRepo:
             return False
         path.unlink()
         return True
+
+    # --- integrate-kind control state (AP-5) -----------------------------
+
+    def write_integrate_state(
+        self,
+        *,
+        branch: str,
+        return_branch: str,
+        phase: str = "INTEGRATING",
+        run_id: str = "run:" + "0" * 32,
+        owner: OwnerIdentity | None = None,
+        candidate: str | None = "0" * 64,
+        plan: dict[str, object] | None = None,
+        policy: str | None = "require_full_pytest",
+        batches: tuple[dict[str, object], ...] = (),
+        hash_overrides: dict[str, object] | None = None,
+        common_overrides: dict[str, object] | None = None,
+    ) -> ControlStateFacts:
+        """A complete, schema-valid ``integrate`` control state.
+
+        The controller validates the whole common block before it will act, so a
+        drill that hand-wrote a partial state would be exercising the validator
+        instead of the case it means to build. Overrides exist to break exactly
+        one field at a time on purpose.
+        """
+        effective_owner = current_owner() if owner is None else owner
+        hashes: dict[str, object] = {
+            "head": self.sha("HEAD"),
+            "target_tip": self.maybe_sha(f"refs/heads/{branch}"),
+            "return_tip": self.maybe_sha(f"refs/heads/{return_branch}"),
+            "origin_master": self.tracking_tip(DEFAULT_BRANCH),
+            "index_state": "CLEAN",
+        }
+        hashes.update(hash_overrides or {})
+        payload: dict[str, object] = {
+            "schema_version": CONTROL_STATE_SCHEMA_VERSION,
+            "run_id": run_id,
+            "operation_kind": "integrate",
+            "phase": phase,
+            "owner": effective_owner.to_dict(),
+            "state_hashes": hashes,
+            "timestamps": {"created": _iso(_BASE_EPOCH), "updated": _iso(_BASE_EPOCH)},
+            "integrate": {
+                "lane": str(self.root),
+                "branch": branch,
+                "return_branch": return_branch,
+                "candidate": candidate,
+                "plan": plan,
+                "policy": policy,
+                "batches": list(batches),
+            },
+        }
+        payload.update(common_overrides or {})
+        path = self.control_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return ControlStateFacts(
+            path=path,
+            run_id=run_id,
+            operation_kind="integrate",
+            phase=phase,
+            owner=effective_owner,
+            payload=payload,
+        )
+
+    def archived_states(self) -> dict[str, dict[str, object]]:
+        """Every closed run, keyed by archive file name."""
+        directory = self.common_dir / CONTROL_STATE_ARCHIVE_DIRNAME
+        if not directory.is_dir():
+            return {}
+        found: dict[str, dict[str, object]] = {}
+        for entry in sorted(directory.iterdir()):
+            if not entry.is_file():
+                continue
+            try:
+                found[entry.name] = json.loads(entry.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+        return found
+
+    def write_legacy_lock(self, **fields: object) -> Path:
+        """The pre-BL-129 flat lock, for the migration/refusal drills."""
+        data: dict[str, object] = {
+            "schema_version": 1,
+            "lane": str(self.root),
+            "branch": DEFAULT_BRANCH,
+            "return_branch": DEFAULT_BRANCH,
+            "tested_master_sha": self.sha("HEAD"),
+            "phase": "INTEGRATING",
+            "timestamp_utc": _iso(_BASE_EPOCH),
+            "candidate": "0" * 64,
+            "t3_plan_digest": None,
+            "t3_catalog_digest": None,
+            "t3_policy": "require_full_pytest",
+        }
+        data.update(fields)
+        path = self.common_dir / LEGACY_LOCK_FILENAME
+        path.write_text(json.dumps(data), encoding="ascii")
+        return path
 
 
 def build_drill_repo(tmp_path: Path, *, name: str = "work", commits: int = 3) -> DrillRepo:

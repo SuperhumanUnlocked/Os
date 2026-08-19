@@ -78,6 +78,12 @@ from .identity import (
 from .planner import plan_development
 from .source import collect_development_changeset
 
+#: The dev-lanes run control state, in the git common dir. Named here as well
+#: as in the controller because the two arrive independently and must agree -
+#: a T3 batch that authorized itself against a file the controller no longer
+#: writes would be proving nothing.
+CONTROL_STATE_FILENAME = "gepetto-run-state.json"
+
 
 def _default_runner(
     argv: tuple[str, ...], cwd: Path
@@ -624,7 +630,7 @@ def _require_locked_plan(
     candidate: str,
     policy: IntegrationPolicy,
 ) -> None:
-    """Prove execution is inside the dev-lanes serialized integration lock."""
+    """Prove execution is inside the dev-lanes serialized run control state."""
     completed = subprocess.run(
         ("git", "-C", str(root), "rev-parse", "--git-common-dir"),
         capture_output=True,
@@ -633,27 +639,44 @@ def _require_locked_plan(
     )
     if completed.returncode != 0:
         raise ContractError(
-            f"cannot resolve integration lock directory: {completed.stderr.strip()}"
+            f"cannot resolve run control state directory: {completed.stderr.strip()}"
         )
     common = Path(completed.stdout.strip())
     if not common.is_absolute():
         common = root / common
-    lock_path = common.resolve() / "gepetto-integration.lock"
-    lock = _json_object(lock_path)
+    state_path = common.resolve() / CONTROL_STATE_FILENAME
+    state = _json_object(state_path)
+    # The common block discriminates; the payload carries the integrate facts.
+    # Reading the payload through .get keeps a foreign operation_kind a
+    # mismatch report rather than a KeyError.
+    payload = state.get("integrate")
+    if not isinstance(payload, dict):
+        payload = {}
+    plan_record = payload.get("plan")
+    if not isinstance(plan_record, dict):
+        plan_record = {}
+    found = {
+        "schema_version": state.get("schema_version"),
+        "operation_kind": state.get("operation_kind"),
+        "phase": state.get("phase"),
+        "candidate": payload.get("candidate"),
+        "plan_digest": plan_record.get("plan_digest"),
+        "catalog_digest": plan_record.get("catalog_digest"),
+        "policy": payload.get("policy"),
+    }
     expected = {
         "schema_version": SCHEMA_VERSION,
+        "operation_kind": "integrate",
         "phase": "INTEGRATING",
         "candidate": candidate,
-        "t3_plan_digest": plan.plan_digest,
-        "t3_catalog_digest": plan.catalog_digest,
-        "t3_policy": policy.value,
+        "plan_digest": plan.plan_digest,
+        "catalog_digest": plan.catalog_digest,
+        "policy": policy.value,
     }
-    mismatches = [
-        field for field, value in expected.items() if lock.get(field) != value
-    ]
+    mismatches = [field for field, value in expected.items() if found[field] != value]
     if mismatches:
         raise ContractError(
-            f"dev-lanes integration lock does not authorize T3 operation: {mismatches}"
+            f"dev-lanes run control state does not authorize T3 operation: {mismatches}"
         )
 
 
@@ -695,6 +718,10 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             "BLOCKED", int(usage_error.code or 2), mint_run_id(), ""
         )
     run_id = arguments.run_id or mint_run_id()
+    # A supplied --run-id means a wrapper composed this run and speaks last, so
+    # it owns the block; two blocks back to back read as two runs. Same handshake
+    # as execution.py:772 -- dev-lanes.ps1 is the wrapper on the T3 paths.
+    owned_by_wrapper = bool(arguments.run_id)
     receipt_path = ""
     try:
         root = arguments.repo_root.resolve()
@@ -768,7 +795,10 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
             print(f"OUTCOME={receipt.provider_result.outcome.value}")
             if receipt.provider_result.outcome is not ProviderOutcome.PASS:
-                return emit_result_block("FAIL", 1, run_id, receipt_path)
+                return emit_result_block(
+                    "FAIL", 1, run_id, receipt_path,
+                    suppressed=owned_by_wrapper,
+                )
         elif arguments.command == "assemble":
             plan = EvidencePlan.from_dict(_json_object(arguments.plan))
             _require_locked_plan(root, plan, live_candidate, policy)
@@ -804,15 +834,22 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             )
             _fresh_candidate(root, live_candidate)
             print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
-        return emit_result_block("PASS", 0, run_id, receipt_path)
+        return emit_result_block(
+            "PASS", 0, run_id, receipt_path, suppressed=owned_by_wrapper
+        )
     except (ContractError, OSError) as error:
         print(f"[BLOCKED] {error}", file=sys.stderr)
-        return emit_result_block("BLOCKED", 2, run_id, "")
+        return emit_result_block(
+            "BLOCKED", 2, run_id, "", suppressed=owned_by_wrapper
+        )
     except Exception:
         # A defect here is not a verdict about the candidate. The traceback is
         # preserved so the failure can be reported rather than guessed at.
         traceback.print_exc()
-        return emit_result_block("ERROR", EXIT_ERROR, run_id, receipt_path)
+        return emit_result_block(
+            "ERROR", EXIT_ERROR, run_id, receipt_path,
+            suppressed=owned_by_wrapper,
+        )
 
 
 if __name__ == "__main__":

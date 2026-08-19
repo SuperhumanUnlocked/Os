@@ -24,6 +24,7 @@ import ctypes
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -102,21 +103,6 @@ pytestmark = [
     pytest.mark.skipif(shutil.which("git") is None, reason="git not available"),
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
-
-# D14's target-integrity gate requires origin/master to be an ancestor of the target
-# before `prepare` merges, and fast-forwards master to origin/master immediately after.
-# The merge base then *is* master, so a three-way merge with nothing on the master side
-# cannot conflict: EXIT_CONFLICT and the restore-after-conflict paths are unreachable
-# through the normal flow, and the drills below can no longer build their precondition.
-# The code stays as defence in depth. Disposition -- keep, delete, or reorder the gate --
-# is AP-5's call (PL ruling D20, option alpha, 2026-08-18), not this module's.
-_D14_CONFLICT_UNREACHABLE = pytest.mark.xfail(
-    reason=(
-        "D14 target integrity makes prepare's merge-conflict path structurally "
-        "unreachable; disposition owner AP-5 per PL ruling D20"
-    ),
-    strict=True,
-)
 
 # The guard shells out to `python -m Gepetto.E3.devtools.*`; a disposable repo
 # therefore needs a real (tiny) copy of that package to be a genuine lane root.
@@ -295,23 +281,46 @@ class Lanes:
         _git(self.repo, "push", "-u", "origin", new_name)
         self.branch = new_name
 
-    # --- lock helpers ---
+    # --- control-state helpers ---
     @property
-    def lock_path(self):
+    def common_dir(self):
         common = _git(self.repo, "rev-parse", "--git-common-dir").stdout.strip()
         p = Path(common)
         if not p.is_absolute():
             p = self.repo / p
-        return p / "gepetto-integration.lock"
+        return p
 
-    def lock(self):
-        if not self.lock_path.is_file():
+    @property
+    def state_path(self):
+        return self.common_dir / "gepetto-run-state.json"
+
+    @property
+    def archive_dir(self):
+        return self.common_dir / "gepetto-run-archive"
+
+    def state(self):
+        if not self.state_path.is_file():
             return None
-        return json.loads(self.lock_path.read_text(encoding="utf-8"))
+        return json.loads(self.state_path.read_text(encoding="utf-8"))
+
+    def payload(self):
+        """The `integrate` half of the discriminated state; None when idle."""
+        state = self.state()
+        return None if state is None else state["integrate"]
 
     def phase(self):
-        lock = self.lock()
-        return "IDLE" if lock is None else lock["phase"]
+        state = self.state()
+        return "IDLE" if state is None else state["phase"]
+
+    def archived_states(self):
+        """Every closed run, keyed by archive file name."""
+        if not self.archive_dir.is_dir():
+            return {}
+        return {
+            entry.name: json.loads(entry.read_text(encoding="utf-8"))
+            for entry in sorted(self.archive_dir.iterdir())
+            if entry.is_file()
+        }
 
     # --- driver ---
     def raw_run(self, command, *extra):
@@ -369,27 +378,50 @@ class Lanes:
             self.canonical_python.write_text("not a Windows executable\n", encoding="utf-8")
             self.canonical_python.chmod(0o755)
 
-    def write_lock(self, **overrides):
+    def write_state(self, *, payload_overrides=None, hash_overrides=None, **overrides):
+        """A complete, schema-valid control state -- the controller refuses an
+        incomplete one, so a fixture that hand-writes a partial state would be
+        testing the validator instead of the case it means to build."""
         data = {
             "schema_version": 1,
-            "lane": str(self.repo),
-            "branch": self.branch,
-            "return_branch": self.branch,
-            "tested_master_sha": self.sha("HEAD"),
+            "run_id": "run:" + "0" * 32,
+            "operation_kind": "integrate",
             "phase": "VERIFIED",
-            "timestamp_utc": "2026-08-09T00:00:00Z",
-            "candidate": "0" * 64,
-            "t3_plan_digest": None,
-            "t3_catalog_digest": None,
-            "t3_policy": "require_full_pytest",
+            "owner": {
+                "pid": os.getpid(),
+                "host": socket.gethostname(),
+                "process_start_time": "2026-08-09T00:00:00.000Z",
+            },
+            "state_hashes": {
+                "head": self.sha("HEAD"),
+                "target_tip": self.sha("HEAD"),
+                "return_tip": self.sha("HEAD"),
+                "origin_master": self.sha("HEAD"),
+                "index_state": "CLEAN",
+            },
+            "timestamps": {
+                "created": "2026-08-09T00:00:00Z",
+                "updated": "2026-08-09T00:00:00Z",
+            },
+            "integrate": {
+                "lane": str(self.repo),
+                "branch": self.branch,
+                "return_branch": self.branch,
+                "candidate": "0" * 64,
+                "plan": None,
+                "policy": "require_full_pytest",
+                "batches": [],
+            },
         }
+        data["state_hashes"].update(hash_overrides or {})
+        data["integrate"].update(payload_overrides or {})
         data.update(overrides)
-        self.lock_path.write_text(json.dumps(data), encoding="ascii")
+        self.state_path.write_text(json.dumps(data), encoding="ascii")
         return data
 
     @property
     def audit_path(self):
-        return self.lock_path.parent / "gepetto-master-guard.audit.log"
+        return self.common_dir / "gepetto-master-guard.audit.log"
 
     def evidence_paths(self):
         return self.repo.parent / "t3-plan.json", self.repo.parent / "t3-bundle.json"
@@ -426,19 +458,19 @@ class Lanes:
             if batch.required_context.privilege is PrivilegeLevel.STANDARD
         )
         catalog = representative_catalog(standard)
-        policy = IntegrationPolicy(self.lock()["t3_policy"])
+        policy = IntegrationPolicy(self.payload()["policy"])
         receipts = tuple(
             execute_integration_batch(
                 plan=plan,
                 catalog=catalog,
-                candidate_fingerprint=self.lock()["candidate"],
+                candidate_fingerprint=self.payload()["candidate"],
                 policy=policy,
                 batch_id=batch.id,
                 actual_context=batch.required_context,
                 lane_root=self.repo,
                 canonical_python=Path(sys.executable),
                 powershell_path=Path(self.shell.path),
-                candidate_probe=lambda: self.lock()["candidate"],
+                candidate_probe=lambda: self.payload()["candidate"],
                 runner=lambda argv, cwd: type(
                     "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
                 )(),
@@ -506,6 +538,51 @@ class LinkedLanes(Lanes):
         _git(self.target_worktree, "fetch", "origin")
         _git(self.target_worktree, "merge", "--no-ff", "--no-edit", "origin/master")
         _git(self.target_worktree, "push", "origin", self.branch)
+
+    def install_merge_blocker_hook(self, *, also_block_return=False):
+        """Make `prepare`'s merge fail for a reason that is NOT a content conflict.
+
+        D14 makes a content conflict structurally unreachable -- once origin/master
+        is contained in the target and master is fast-forwarded, the merge base IS
+        master and the master side of the merge is empty. The restore machinery
+        therefore has to be reached the way it will really be reached: a merge git
+        refuses. An untracked file on the master side that the merge would have to
+        overwrite does exactly that, and git aborts before recording MERGE_HEAD --
+        which is also why the D16 contract has to tolerate "no merge to abort".
+
+        The file is planted by a post-checkout hook rather than up front, because
+        preflight legitimately blocks on an untracked file: it appears only once
+        the tool is already on master, and the same hook removes it on the way
+        back out so the restore can still be PROVEN clean.
+        """
+        blocker = self.repo.parent / "merge-return-blocker"
+        repo = self.repo.as_posix()
+        hook = self.repo / ".githooks" / "post-checkout"
+        exclude = self.repo / ".git" / "info" / "exclude"
+        with exclude.open("a", encoding="utf-8") as stream:
+            stream.write("\n.githooks/post-checkout\n")
+        also = ""
+        if also_block_return:
+            also = "\n".join((
+                '  if [ ! -d "%s" ]; then' % blocker.as_posix(),
+                '    git -C "%s" worktree add "%s" "%s" >/dev/null 2>&1 || exit 1'
+                % (repo, blocker.as_posix(), self.return_branch),
+                "  fi",
+                "",
+            ))
+        hook.write_text("\n".join((
+            "#!/bin/sh",
+            'branch=$(git -C "%s" symbolic-ref --short HEAD 2>/dev/null)' % repo,
+            'if [ "$branch" = "master" ]; then',
+            '  echo master-side-untracked-blocker > "%s/feature.txt"' % repo,
+            also + "else",
+            '  rm -f "%s/feature.txt"' % repo,
+            "fi",
+            "exit 0",
+            "",
+        )), encoding="utf-8")
+        hook.chmod(0o755)
+        return blocker
 
     def install_master_switch_blocker_hook(self):
         blocker = self.repo.parent / "conflict-return-blocker"
@@ -611,12 +688,15 @@ class TestHappyPath:
     def test_prepare_stages_a_candidate_and_locks(self, lanes):
         r = lanes.run("prepare")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
-        lock = lanes.lock()
-        assert lock["phase"] == "INTEGRATING"
-        assert lock["branch"] == lanes.branch
-        assert lock["return_branch"] == lanes.branch
-        assert lock["tested_master_sha"] == lanes.sha("master")
-        assert len(lock["candidate"]) == 64
+        state = lanes.state()
+        payload = lanes.payload()
+        assert state["phase"] == "INTEGRATING"
+        assert state["operation_kind"] == "integrate"
+        assert payload["branch"] == lanes.branch
+        assert payload["return_branch"] == lanes.branch
+        assert state["state_hashes"]["head"] == lanes.sha("master")
+        assert state["state_hashes"]["index_state"] == "MERGING"
+        assert len(payload["candidate"]) == 64
         assert lanes.current_branch() == "master"
         assert "ancestry A" in r.stdout
 
@@ -633,7 +713,7 @@ class TestHappyPath:
         r = lanes.run("release")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert lanes.phase() == "IDLE"
-        assert not lanes.lock_path.exists()
+        assert not lanes.state_path.exists()
 
     def test_status_reports_each_phase(self, lanes):
         assert "IDLE" in lanes.run("status").stdout
@@ -694,7 +774,7 @@ class TestReturnBranchFreshness:
         assert linked_lanes.current_branch() == linked_lanes.return_branch
         assert linked_lanes.sha("HEAD") == origin_master
         assert linked_lanes.sha(f"origin/{linked_lanes.return_branch}") == remote_before
-        assert linked_lanes.lock() is None
+        assert linked_lanes.state() is None
         assert not linked_lanes.evidence_paths()[0].exists()
 
         retry = linked_lanes.run("prepare")
@@ -716,7 +796,7 @@ class TestReturnBranchFreshness:
         assert "Operator command:" in result.stdout
         assert linked_lanes.current_branch() == linked_lanes.return_branch
         assert linked_lanes.sha("HEAD") == before
-        assert linked_lanes.lock() is None
+        assert linked_lanes.state() is None
 
     def test_undeclared_dependency_change_is_blocked(self, lanes):
         lanes.write("uv.lock", "version = 1\n")
@@ -763,25 +843,24 @@ class TestReturnBranchFreshness:
         assert "UNDECLARED_DEPENDENCY_MAINTENANCE" in r.stdout
 
 
-class TestLockContention:
-    def test_second_prepare_is_blocked_and_first_lock_survives(self, lanes):
+class TestRunContention:
+    def test_second_prepare_is_blocked_and_the_first_run_survives(self, lanes):
         assert lanes.run("prepare").returncode == EXIT_OK
-        before = lanes.lock()
+        before = lanes.state()
         r = lanes.run("prepare")
         assert r.returncode == EXIT_ILLEGAL
-        assert lanes.lock() == before
+        assert lanes.state() == before
 
-    def test_preflight_reports_an_existing_lock(self, lanes):
+    def test_preflight_reports_an_active_run(self, lanes):
         lanes.run("prepare")
         lanes.run("abort")
-        lanes.lock_path.write_text(json.dumps({
-            "schema_version": 1, "lane": "other", "branch": "feature/other",
-            "tested_master_sha": "deadbeef", "phase": "INTEGRATING",
-            "timestamp_utc": "2026-08-05T00:00:00Z", "candidate": None,
-        }), encoding="utf-8")
+        lanes.write_state(
+            phase="INTEGRATING",
+            payload_overrides={"lane": "other", "branch": "feature/other"},
+        )
         r = lanes.run("preflight")
         assert r.returncode == EXIT_BLOCKED
-        assert "lock held by lane 'other'" in r.stdout
+        assert "held by 'other'" in r.stdout
 
 
 class TestVerifyGuards:
@@ -802,7 +881,7 @@ class TestCanonicalCandidateFingerprint:
         prepared, plan_path = fingerprint_lanes.prepare_evidence()
         assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
         assert plan_path.is_file()
-        locked = fingerprint_lanes.lock()["candidate"]
+        locked = fingerprint_lanes.payload()["candidate"]
         assert len(locked) == 64
         assert all(character in "0123456789abcdef" for character in locked)
         assert fingerprint_lanes.canonical_candidate_fingerprint() == locked
@@ -824,7 +903,7 @@ class TestCanonicalCandidateFingerprint:
         )
         assert result.returncode == EXIT_BLOCKED
         assert "canonical python not found" in result.stdout
-        assert fingerprint_lanes.lock() is None
+        assert fingerprint_lanes.state() is None
         assert not plan_path.exists()
         assert fingerprint_lanes.current_branch() == fingerprint_lanes.branch
 
@@ -841,7 +920,7 @@ class TestCanonicalCandidateFingerprint:
         )
         assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
         assert "canonical candidate fingerprint production failed" in result.stdout
-        assert fingerprint_lanes.lock() is None
+        assert fingerprint_lanes.state() is None
         assert not plan_path.exists()
         assert fingerprint_lanes.current_branch() == fingerprint_lanes.branch
 
@@ -866,23 +945,158 @@ class TestVerifyGuardsContinued:
         lanes.commit_on_master("other-lane.txt", "raced\n", "another lane released first")
         r = lanes.run("verify")
         assert r.returncode == EXIT_BLOCKED
-        assert "moved since prepare" in r.stdout
+        assert "state-hash binding broken" in r.stdout
+        assert "origin/master moved since the run recorded it" in r.stdout
         assert lanes.phase() == "INTEGRATING"
 
 
-class TestConflict:
-    @_D14_CONFLICT_UNREACHABLE
-    def test_conflict_auto_aborts_back_to_idle(self, linked_lanes):
-        linked_lanes.commit_on_master(
-            "feature.txt", "master's version\n", "conflicting master change"
+def _result_block(result):
+    """The D8 block as an orchestrator reads it.
+
+    Only unindented lines count: a wrapped child's output is indented for the
+    operator, and the contract is that the controller speaks exactly once.
+    """
+    block = {}
+    seen = 0
+    for line in (result.stdout + result.stderr).splitlines():
+        key, separator, value = line.partition("=")
+        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
+            continue
+        seen += key == "RESULT"
+        block[key] = value.strip()
+    assert seen == 1, "expected exactly one RESULT line, saw %d" % seen
+    return block
+
+
+class TestControlStateLifecycle:
+    """MUST 4: every command of a real integrate run, green on the control state.
+
+    One run id threads through all of them -- that is what makes the operator's
+    four separate invocations one auditable run rather than four events.
+    """
+
+    def test_the_whole_run_walks_one_control_state_and_ends_archived(self, lanes):
+        idle = lanes.run("status")
+        assert idle.returncode == EXIT_OK, idle.stdout + idle.stderr
+        assert "PHASE_SOURCE: control state (absent)" in idle.stdout
+        assert lanes.run("preflight").returncode == EXIT_OK
+
+        prepared = lanes.run("prepare")
+        assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
+        run_id = lanes.state()["run_id"]
+        assert _result_block(prepared)["RUN_ID"] == run_id
+
+        integrating = lanes.run("status")
+        assert integrating.returncode == EXIT_OK
+        assert f"RUN_ID: {run_id}" in integrating.stdout
+        assert "OPERATION: integrate" in integrating.stdout
+        assert "RUN_PHASE: INTEGRATING" in integrating.stdout
+        assert "RUN_BOUND_INDEX_STATE: MERGING" in integrating.stdout
+
+        verified = lanes.run("verify")
+        assert verified.returncode == EXIT_OK, verified.stdout + verified.stderr
+        block = _result_block(verified)
+        assert block["RESULT"] == "PASS"
+        assert block["RUN_ID"] == run_id
+        _, bundle_path = lanes.evidence_paths()
+        assert block["RECEIPT_PATH"] == str(bundle_path)
+        assert lanes.state()["phase"] == "VERIFIED"
+        assert lanes.state()["run_id"] == run_id
+
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        released = lanes.run("release")
+        assert released.returncode == EXIT_OK, released.stdout + released.stderr
+        assert _result_block(released)["RUN_ID"] == run_id
+        assert lanes.state() is None
+        archived = list(lanes.archived_states().values())
+        assert [(entry["run_id"], entry["phase"]) for entry in archived] == [
+            (run_id, "RELEASED")
+        ]
+
+    def test_verify_does_not_need_the_plan_path_retyped(self, lanes):
+        """The run recorded where its plan is; retyping it is the transcription
+        vector this BL exists to close, so verify reads it instead of asking."""
+        assert lanes.run("prepare").returncode == EXIT_OK
+        plan_path, _ = lanes.evidence_paths()
+        bundle_path = lanes.write_passing_bundle(plan_path)
+
+        verified = lanes.raw_run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
         )
-        linked_lanes.sync_return_to_origin_master()
+
+        assert verified.returncode == EXIT_OK, verified.stdout + verified.stderr
+        assert lanes.state()["phase"] == "VERIFIED"
+
+    def test_a_verify_pointed_at_a_different_plan_is_refused(self, lanes):
+        assert lanes.run("prepare").returncode == EXIT_OK
+        plan_path, _ = lanes.evidence_paths()
+        bundle_path = lanes.write_passing_bundle(plan_path)
+        decoy = plan_path.parent / "decoy-plan.json"
+        decoy.write_text(plan_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+        verified = lanes.raw_run(
+            "verify",
+            "-CanonicalPython", sys.executable,
+            "-EvidencePlanPath", str(decoy),
+            "-EvidenceBundlePath", str(bundle_path),
+            "-ExecutionOwner", "PL/Operator",
+        )
+
+        assert verified.returncode == EXIT_BLOCKED, verified.stdout + verified.stderr
+        assert "does not match the plan this run locked" in verified.stdout
+        assert lanes.state()["phase"] == "INTEGRATING"
+
+    def test_release_refuses_a_merge_of_the_wrong_target_tip(self, lanes):
+        """D5 at the one pause point where HEAD is supposed to have moved: the
+        binding is proven through the merge commit's parents, both of them."""
+        assert lanes.run("prepare").returncode == EXIT_OK
+        assert lanes.run("verify").returncode == EXIT_OK
+        recorded = lanes.state()["state_hashes"]["target_tip"]
+        assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
+        # Rewrite the merge with a second parent the run never verified.
+        tree = lanes.sha("HEAD^{tree}")
+        first = lanes.sha("HEAD^1")
+        other = _git(
+            lanes.repo, "commit-tree", tree, "-p", first, "-m", "unverified side",
+        ).stdout.strip()
+        forged = _git(
+            lanes.repo, "commit-tree", tree, "-p", first, "-p", other, "-m", "forged",
+        ).stdout.strip()
+        _git(lanes.repo, "reset", "--soft", forged)
+
+        released = lanes.run("release")
+
+        assert released.returncode == EXIT_BLOCKED, released.stdout + released.stderr
+        assert "second parent" in released.stdout
+        assert recorded in released.stdout
+        assert lanes.state()["phase"] == "VERIFIED"
+
+
+class TestMergeFailure:
+    """D20 disposition (AP-5). The conflict path is unreachable behind D14, but
+    the restore machinery it guarded is not dead: every non-conflict merge
+    failure lands on it too. These three cases reach it through an injected
+    merge failure and hold it to the D16 abort contract."""
+
+    def test_merge_failure_auto_aborts_and_closes_the_run(self, linked_lanes):
+        linked_lanes.install_merge_blocker_hook()
         r = linked_lanes.run("prepare")
         assert r.returncode == EXIT_CONFLICT, r.stdout + r.stderr
-        assert "merge conflict" in r.stdout
+        assert "merge %s failed" % linked_lanes.branch in r.stdout
+        # D8: the operator sees WHICH check caught them, not a generic verdict.
+        assert "untracked working tree files would be overwritten" in r.stdout
+        # D16 step 1, tolerated: git never recorded MERGE_HEAD for a merge it
+        # refused, so there is nothing to abort -- and that is not a failure.
+        assert "no merge in progress" in r.stdout
+        assert "worktree clean" in r.stdout
         assert linked_lanes.phase() == "IDLE"
-        assert not linked_lanes.lock_path.exists()
+        assert not linked_lanes.state_path.exists()
         assert linked_lanes.current_branch() == linked_lanes.return_branch
+        archived = list(linked_lanes.archived_states().values())
+        assert [state["phase"] for state in archived] == ["ABORTED"]
 
 
 class TestIllegalPhase:
@@ -931,9 +1145,9 @@ class TestLinkedWorktreeReturnBranch:
     ):
         prepared = linked_lanes.run("prepare")
         assert prepared.returncode == EXIT_OK, prepared.stdout + prepared.stderr
-        lock = linked_lanes.lock()
-        assert lock["branch"] == linked_lanes.branch
-        assert lock["return_branch"] == linked_lanes.return_branch
+        payload = linked_lanes.payload()
+        assert payload["branch"] == linked_lanes.branch
+        assert payload["return_branch"] == linked_lanes.return_branch
         assert linked_lanes.current_branch() == "master"
         assert (
             _git(
@@ -948,29 +1162,30 @@ class TestLinkedWorktreeReturnBranch:
         assert linked_lanes.current_branch() == linked_lanes.return_branch
         assert linked_lanes.phase() == "IDLE"
 
-    @_D14_CONFLICT_UNREACHABLE
-    def test_conflict_restores_return_branch_not_foreign_target(self, linked_lanes):
-        linked_lanes.commit_on_master(
-            "feature.txt", "master's version\n", "conflicting master change"
-        )
-        linked_lanes.sync_return_to_origin_master()
+    def test_merge_failure_restores_return_branch_not_foreign_target(
+        self, linked_lanes
+    ):
+        before = linked_lanes.sha(linked_lanes.return_branch)
+        linked_lanes.install_merge_blocker_hook()
         result = linked_lanes.run("prepare")
         assert result.returncode == EXIT_CONFLICT, result.stdout + result.stderr
         assert "restoring return branch" in result.stdout
         assert linked_lanes.current_branch() == linked_lanes.return_branch
+        assert linked_lanes.sha(linked_lanes.return_branch) == before
         assert linked_lanes.phase() == "IDLE"
 
     def test_failed_explicit_abort_return_preserves_lock(self, linked_lanes):
         assert linked_lanes.run("prepare").returncode == EXIT_OK
-        before = linked_lanes.lock()
+        before = linked_lanes.state()
         linked_lanes.add_return_branch_blocker("abort-return-blocker")
 
         aborted = linked_lanes.run("abort")
         assert aborted.returncode == EXIT_BLOCKED
         assert "could not restore return branch" in aborted.stdout
-        assert "lock retained for recovery" in aborted.stdout
-        assert "ABORTED -> IDLE" not in aborted.stdout
-        assert linked_lanes.lock() == before
+        assert "Control state retained for recovery" in aborted.stdout
+        assert "run closed" not in aborted.stdout
+        assert not linked_lanes.archived_states()
+        assert linked_lanes.state() == before
         assert linked_lanes.phase() == "INTEGRATING"
         assert linked_lanes.current_branch() == "master"
 
@@ -986,27 +1201,39 @@ class TestLinkedWorktreeReturnBranch:
         assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
         assert "candidate-bound T3 plan creation failed" in result.stdout
         assert "could not restore return branch" in result.stdout
-        assert "lock retained for recovery" in result.stdout
-        assert "ABORTED -> IDLE" not in result.stdout
-        lock = linked_lanes.lock()
-        assert lock is not None
-        assert lock["phase"] == "INTEGRATING"
-        assert lock["return_branch"] == linked_lanes.return_branch
+        assert "Control state retained for recovery" in result.stdout
+        assert "run closed" not in result.stdout
+        state = linked_lanes.state()
+        assert state is not None
+        assert state["phase"] == "INTEGRATING"
+        assert state["integrate"]["return_branch"] == linked_lanes.return_branch
         assert linked_lanes.current_branch() == "master"
 
-    @_D14_CONFLICT_UNREACHABLE
-    def test_conflict_failed_return_reports_incomplete_recovery(self, linked_lanes):
-        linked_lanes.commit_on_master(
-            "feature.txt", "master's version\n", "conflicting master change"
-        )
-        linked_lanes.sync_return_to_origin_master()
-        linked_lanes.install_master_switch_blocker_hook()
+    def test_merge_failure_with_a_blocked_return_preserves_the_run(
+        self, linked_lanes
+    ):
+        """The case the pre-BL-129 lock could not represent at all.
+
+        The merge failed AND the return branch could not be restored, so the lane
+        is stranded on master. Before AP-5 no lock existed yet at this point and
+        the tool reported "Recovery is incomplete; no durable integration lock was
+        created" -- an unrecoverable state with no record of it. Acquisition now
+        precedes the first mutation, so the run survives to be recovered.
+        """
+        linked_lanes.install_merge_blocker_hook(also_block_return=True)
         result = linked_lanes.run("prepare")
         assert result.returncode == EXIT_BLOCKED, result.stdout + result.stderr
         assert "could not restore return branch" in result.stdout
-        assert "Recovery is incomplete" in result.stdout
-        assert "ABORTED -> IDLE" not in result.stdout
-        assert linked_lanes.lock() is None
+        assert "Control state retained for recovery" in result.stdout
+        assert "run closed" not in result.stdout
+        state = linked_lanes.state()
+        assert state is not None
+        assert state["phase"] == "INTEGRATING"
+        assert state["integrate"]["return_branch"] == linked_lanes.return_branch
+        assert state["state_hashes"]["return_tip"] == linked_lanes.sha(
+            linked_lanes.return_branch
+        )
+        assert not linked_lanes.archived_states()
         assert linked_lanes.current_branch() == "master"
 
     def test_release_prints_return_branch_not_foreign_target(self, linked_lanes):
@@ -1037,12 +1264,17 @@ class TestCandidateBoundT3:
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         assert "BATCH=" in result.stdout
         assert "integration 'assemble' command" in result.stdout
-        lock = lanes.lock()
+        state = lanes.state()
+        payload = lanes.payload()
         plan = EvidencePlan.from_dict(json.loads(plan_path.read_text(encoding="utf-8")))
-        assert lock["phase"] == "INTEGRATING"
-        assert lock["t3_plan_digest"] == plan.plan_digest
-        assert lock["t3_catalog_digest"] == plan.catalog_digest
-        assert lock["t3_policy"] == "require_full_pytest"
+        assert state["phase"] == "INTEGRATING"
+        assert payload["plan"]["path"] == str(plan_path)
+        assert payload["plan"]["plan_digest"] == plan.plan_digest
+        assert payload["plan"]["catalog_digest"] == plan.catalog_digest
+        assert payload["policy"] == "require_full_pytest"
+        assert [batch["id"] for batch in payload["batches"]] == [
+            batch.id for batch in plan.batches
+        ]
         assert plan.requested_gate.value == "T3"
         assert plan.lifecycle.value == "integration"
 
@@ -1069,7 +1301,7 @@ class TestCandidateBoundT3:
         assert result.returncode == EXIT_OK, result.stdout + result.stderr
         verify = lanes.raw_run("verify")
         assert verify.returncode == EXIT_ILLEGAL
-        assert "verify requires -EvidencePlanPath" in verify.stdout
+        assert "verify requires -EvidenceBundlePath" in verify.stdout
         assert lanes.phase() == "INTEGRATING"
 
 
@@ -1081,7 +1313,7 @@ class TestCandidateValidationAndProductionWorkflow:
             json.loads(plan_path.read_text(encoding="utf-8"))
         )
         assert plan.requested_gate.value == "T3"
-        assert production_lanes.lock()["t3_policy"] == "require_full_pytest"
+        assert production_lanes.payload()["policy"] == "require_full_pytest"
         assert any(batch.provider == "full_pytest" for batch in plan.batches)
 
         env = dict(os.environ)
@@ -1089,7 +1321,7 @@ class TestCandidateValidationAndProductionWorkflow:
         entry = "Gepetto.E3.quality.integration"
         common = [
             "--repo-root", str(production_lanes.repo),
-            "--candidate", production_lanes.lock()["candidate"],
+            "--candidate", production_lanes.payload()["candidate"],
             "--execution-owner", "PL/Operator",
             "--policy", "require_full_pytest",
         ]
@@ -1291,11 +1523,11 @@ class TestMasterCommitGuard:
         assert lanes.run("prepare").returncode == EXIT_OK
         assert lanes.run("verify").returncode == EXIT_OK
         if lock_state == "missing":
-            lanes.lock_path.unlink()
+            lanes.state_path.unlink()
         elif lock_state == "corrupt":
-            lanes.lock_path.write_text("{broken", encoding="ascii")
+            lanes.state_path.write_text("{broken", encoding="ascii")
         else:
-            lanes.write_lock(schema_version=2)
+            lanes.write_state(schema_version=2)
         result = lanes.run_git("commit", "--no-edit")
         assert result.returncode != EXIT_OK
         assert "BLOCK:" in result.stderr
@@ -1375,7 +1607,7 @@ class TestMasterPushGuard:
         assert lanes.run_git("commit", "-m", "direct", env=bypass).returncode == EXIT_OK
         tested = lanes.sha("HEAD")
         _git(lanes.repo, "merge", "--no-ff", "--no-commit", lanes.branch)
-        lanes.write_lock(tested_master_sha=tested)
+        lanes.write_state(hash_overrides={"head": tested})
         assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
         pushed = lanes.run_git("push", "origin", "master")
         assert pushed.returncode != EXIT_OK
@@ -1387,11 +1619,11 @@ class TestMasterPushGuard:
         assert lanes.run("verify").returncode == EXIT_OK
         assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
         if lock_state == "missing":
-            lanes.lock_path.unlink()
+            lanes.state_path.unlink()
         elif lock_state == "corrupt":
-            lanes.lock_path.write_text("{broken", encoding="ascii")
+            lanes.state_path.write_text("{broken", encoding="ascii")
         else:
-            lanes.write_lock(schema_version=99)
+            lanes.write_state(schema_version=99)
         pushed = lanes.run_git("push", "origin", "master")
         assert pushed.returncode != EXIT_OK
         assert "BLOCK:" in pushed.stderr
@@ -1400,7 +1632,7 @@ class TestMasterPushGuard:
         assert lanes.run("prepare").returncode == EXIT_OK
         assert lanes.run("verify").returncode == EXIT_OK
         assert lanes.run_git("commit", "--no-edit").returncode == EXIT_OK
-        lanes.lock_path.write_text("{broken", encoding="ascii")
+        lanes.state_path.write_text("{broken", encoding="ascii")
         refused = lanes.run_git(
             "push", "origin", "master", env={"GEPETTO_MASTER_GUARD": "break-glass"}
         )

@@ -25,7 +25,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -623,33 +622,28 @@ def test_stale_local_master_changes_no_verdict(lane: DrillRepo) -> None:
 
 # --- (i.c/d) -Fetch: one named mutation, refused mid-run -------------------
 
-def test_fetch_is_refused_while_an_integration_run_holds_the_lock(
+def test_fetch_is_refused_while_an_integration_run_holds_the_lane(
     lane: DrillRepo,
 ) -> None:
+    # The run `prepare` acquired IS the state under test; hand-writing one here
+    # would prove the fixture rather than the controller.
     _prepare(lane)
-    lock = lane.common_dir / "gepetto-integration.lock"
-    lock.write_text(
-        json.dumps({
-            "schema_version": 1, "lane": "1", "branch": TARGET,
-            "return_branch": RETURN_BRANCH, "tested_master_sha": lane.sha(ORIGIN_MASTER),
-            "phase": "INTEGRATING",
-            "timestamp_utc": "2026-08-19T00:00:00Z", "candidate": None,
-        }),
-        encoding="utf-8",
-    )
     baseline = _read_only_baseline(lane)
 
     result = _status(lane, "-Fetch")
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text
-    assert "[BLOCK] -Fetch refused: integration phase is INTEGRATING" in text
-    # D10: the refusal is not a silence -- the lock-bound state is still shown.
+    assert "[BLOCK] -Fetch refused: active run phase is INTEGRATING" in text
+    # D10: the refusal is not a silence -- the run-bound state is still shown.
     fields = _fields(result)
     assert fields["FETCH_THIS_RUN"] == "no (read-only)"
-    assert fields["PHASE_SOURCE"] == "integration lock"
-    assert fields["LOCK_BRANCH"] == TARGET
-    assert fields["LOCK_RETURN_BRANCH"] == RETURN_BRANCH
+    assert fields["PHASE_SOURCE"] == "control state"
+    assert fields["OPERATION"] == "integrate"
+    assert fields["RUN_PHASE"] == "INTEGRATING"
+    assert fields["RUN_BRANCH"] == TARGET
+    assert fields["RUN_RETURN_BRANCH"] == RETURN_BRANCH
+    assert fields["RUN_ID"] == lane.read_control_state()["run_id"]
     # `prepare` leaves the integration worktree on master, so the lock's holder
     # is named from there rather than claimed by whatever is checked out.
     assert _lane_block(result, DEFAULT_BRANCH)["PHASE"] == f"INTEGRATING (holder: {TARGET})"

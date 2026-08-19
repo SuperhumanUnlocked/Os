@@ -8,10 +8,15 @@
     commits, pushes, resets, cleans, stashes, forces, or resolves conflicts.
     Commit and push lines are PRINTED for the operator to run.
 
+    Run state lives in a discriminated control state in the git common dir,
+    acquired by exclusive create and rewritten atomically thereafter; exactly one
+    run is active and terminal runs are archived out of the active slot.
+
     States: IDLE -> INTEGRATING -> VERIFIED -> RELEASED
             INTEGRATING/VERIFIED -> ABORTED -> IDLE
-    A command invoked in an illegal phase is a hard error and leaves the lock
-    untouched.
+    A command invoked in an illegal phase is a hard error and leaves the control
+    state untouched. Every terminal path prints RESULT/EXIT_CODE/RUN_ID/
+    RECEIPT_PATH.
 
     Prepare always creates and locks a fresh candidate-bound T3 EvidencePlan.
     Authorized batches are executed and assembled between prepare and verify.
@@ -19,7 +24,7 @@
     the candidate can enter VERIFIED.
 
 .PARAMETER Command
-    status | preflight | prepare | verify | abort | release
+    status | preflight | prepare | verify | abort | release | recover <action>
 
 .PARAMETER RepoRoot
     Worktree to act on. Default: current directory.
@@ -32,10 +37,16 @@
     <RepoRoot>\.venv\Scripts\python.exe, falling back to D:\Gepetto_Os's.
 
 .PARAMETER EvidencePlanPath
-    Required destination for prepare and exact locked plan for verify.
+    Destination for prepare. For verify it is optional and, when given, must
+    equal the path the run recorded - the run already knows where its plan is.
 
 .PARAMETER EvidenceBundlePath
     Transient exact T3 bundle required by verify.
+
+.PARAMETER OutputRoot
+    Payload root for a run's evidence when no explicit path is given
+    (<OutputRoot>\<run-id>\evidence-plan.json). Must lie outside the worktree;
+    only control data ever goes into the git common dir.
 
 .PARAMETER ExecutionOwner
     Explicit execution-owner identity used by the live E3 catalog context.
@@ -46,8 +57,15 @@
 
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('status', 'preflight', 'prepare', 'verify', 'abort', 'release')]
+    [ValidateSet('status', 'preflight', 'prepare', 'verify', 'abort', 'release', 'recover')]
     [string]$Command,
+
+    <# recover only. Deliberately not a free string: 'resume' and 'abort' are
+       named in D6 but land in AP-7, and an option that is listed before it works
+       is worse than one that is absent. #>
+    [Parameter(Position = 1)]
+    [ValidateSet('lock')]
+    [string]$RecoveryAction,
 
     [string]$RepoRoot = '.',
     [string]$Branch,
@@ -56,6 +74,7 @@ param(
     [string]$Remote = 'origin',
     [string]$EvidencePlanPath,
     [string]$EvidenceBundlePath,
+    [string]$OutputRoot,
     [string]$ExecutionOwner,
 
     <# status only. Performs exactly one named mutation - fetch --prune <remote> -
@@ -66,8 +85,11 @@ param(
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
-$SCHEMA_VERSION = 1
-$LOCK_NAME = 'gepetto-integration.lock'
+$CONTROL_SCHEMA_VERSION = 1
+$CONTROL_STATE_NAME = 'gepetto-run-state.json'
+$CONTROL_ARCHIVE_DIR = 'gepetto-run-archive'
+$LEGACY_LOCK_NAME = 'gepetto-integration.lock'
+$KIND_INTEGRATE = 'integrate'
 $PHASE_IDLE = 'IDLE'
 $PHASE_INTEGRATING = 'INTEGRATING'
 $PHASE_VERIFIED = 'VERIFIED'
@@ -89,6 +111,47 @@ function Write-Step($msg) { Write-Host "[*] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg) { Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad($msg) { Write-Host "  [BLOCK] $msg" -ForegroundColor Red }
+
+function Exit-Controller {
+    <#
+        D8: the single terminal exit of this controller. Every command path ends
+        here - PASS, refusal, or crash - so an orchestrator reads four fields
+        instead of guessing from prose, and a refusal is distinguishable from a
+        red run by more than an exit code nobody sees.
+
+        Four short self-contained lines: Windows PowerShell 5.1 hard-wraps
+        console output mid-phrase, so no fact may share a line with another.
+
+        RESULT is not derived from the exit code, because the codes predate the
+        contract and are unchanged by it: 1/2/3 are all refusals (BLOCKED) and an
+        unexpected exception also leaves 1, which only RESULT=ERROR separates.
+        FAIL is reserved for a rendered verdict and this tool renders none - it
+        completes, refuses, or crashes.
+    #>
+    param(
+        [Parameter(Mandatory = $true)][int]$Code,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('PASS', 'FAIL', 'BLOCKED', 'ERROR')]
+        [string]$Result,
+        [string]$ReceiptPath = ''
+    )
+    $runId = $script:InvocationRunId
+    if ($script:BoundRunId) { $runId = $script:BoundRunId }
+    Write-Host ''
+    Write-Host "RESULT=$Result"
+    Write-Host "EXIT_CODE=$Code"
+    Write-Host "RUN_ID=$runId"
+    Write-Host "RECEIPT_PATH=$ReceiptPath"
+    exit $Code
+}
+
+function Set-BoundRunId($state) {
+    <# From here on the block names the RUN, not this invocation: a run spans
+       several operator commands, and correlating them is the whole point. #>
+    if ($null -ne $state -and $null -ne $state.PSObject.Properties['run_id'] -and $state.run_id) {
+        $script:BoundRunId = [string]$state.run_id
+    }
+}
 
 function Invoke-Git {
     <# Read or write git in $script:Root, or in -At for a linked worktree.
@@ -123,7 +186,7 @@ function Invoke-Git {
 
 function Get-CommonDir {
     <# The directory shared by every worktree of this repository. Both the
-       integration lock and FETCH_HEAD live here, which is why a fetch in one
+       run control state and FETCH_HEAD live here, which is why a fetch in one
        worktree is freshness evidence for all of them. #>
     $common = Invoke-Git @('rev-parse', '--git-common-dir')
     if (-not [System.IO.Path]::IsPathRooted($common)) {
@@ -132,52 +195,276 @@ function Get-CommonDir {
     return (Resolve-Path -LiteralPath $common).Path
 }
 
-function Get-LockPath {
-    return (Join-Path (Get-CommonDir) $LOCK_NAME)
+function Get-ControlStatePath {
+    return (Join-Path (Get-CommonDir) $CONTROL_STATE_NAME)
 }
 
-function Read-Lock {
-    if (-not (Test-Path -LiteralPath $script:LockPath)) { return $null }
+function Get-LegacyLockPath {
+    return (Join-Path (Get-CommonDir) $LEGACY_LOCK_NAME)
+}
+
+function Get-WorktreeGitDir {
+    <# THIS worktree's git dir, which is where MERGE_HEAD lives. Not the common
+       dir: a linked worktree's merge state sits in .git/worktrees/<name>/, so
+       asking the common dir answers about the main worktree instead. #>
+    $dir = Invoke-Git @('rev-parse', '--absolute-git-dir')
+    return ([string]$dir).Trim()
+}
+
+function New-RunId {
+    return ('run:' + [guid]::NewGuid().ToString('N'))
+}
+
+function Get-UtcStamp {
+    return (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+function Get-OwnerIdentity {
+    <# The triple D6 recovery is decided on. Start time is what separates "the
+       owner is still running" from "some other process inherited its PID"; a
+       PID alone has never been an identity. #>
+    $started = 'unavailable'
     try {
-        return (Get-Content -LiteralPath $script:LockPath -Raw | ConvertFrom-Json)
+        $started = (Get-Process -Id $PID).StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
     } catch {
-        throw "Integration lock is unreadable/corrupt: $script:LockPath"
+        $started = 'unavailable'
     }
-}
-
-function Write-Lock($lock) {
-    $lock | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:LockPath -Encoding ASCII
-}
-
-function Clear-Lock {
-    if (Test-Path -LiteralPath $script:LockPath) {
-        Remove-Item -LiteralPath $script:LockPath -Force
-    }
-}
-
-function New-Lock($lane, $branch, $returnBranch, $masterSha, $phase) {
     return [pscustomobject]@{
-        schema_version    = $SCHEMA_VERSION
-        lane              = $lane
-        branch            = $branch
-        return_branch     = $returnBranch
-        tested_master_sha = $masterSha
-        phase             = $phase
-        timestamp_utc     = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        candidate         = $null
-        t3_plan_digest    = $null
-        t3_catalog_digest = $null
-        t3_policy         = $null
+        pid                = $PID
+        host               = [System.Net.Dns]::GetHostName()
+        process_start_time = $started
     }
 }
 
-function Assert-Phase($lock, [string[]]$Allowed) {
+function Get-IndexStateClass {
+    <# The merge/index class a pause point binds to (D5). MERGE_HEAD is the only
+       durable record that a merge is open; unmerged index entries separate a
+       stopped-clean merge from a conflicted one. #>
+    if (-not (Test-Path -LiteralPath (Join-Path (Get-WorktreeGitDir) 'MERGE_HEAD'))) {
+        return 'CLEAN'
+    }
+    $unmerged = Invoke-Git @('diff', '--name-only', '--diff-filter=U') -AllowFail
+    if ($script:LastGitExit -eq 0 -and -not [string]::IsNullOrWhiteSpace($unmerged)) {
+        return 'MERGING_CONFLICTED'
+    }
+    return 'MERGING'
+}
+
+function New-StateHashes([string]$targetBranch, [string]$returnBranch) {
+    <# D5: everything the run depends on, read live, at the moment the run pauses.
+       '' means "did not resolve" - a continuing step must be able to tell an
+       absent ref from a ref that happens to match. #>
+    return [pscustomobject]@{
+        head          = (Get-RefSha 'HEAD')
+        target_tip    = (Get-RefSha ('refs/heads/' + $targetBranch))
+        return_tip    = (Get-RefSha ('refs/heads/' + $returnBranch))
+        origin_master = (Get-RefSha ($Remote + '/' + $MasterRef))
+        index_state   = (Get-IndexStateClass)
+    }
+}
+
+function New-ControlState {
+    <# The common block is exactly the seven keys of concept sec.3; everything
+       else hangs off the operation_kind's own payload key. A later kind adds a
+       sibling payload, it never reshapes what is above it. #>
+    param(
+        [string]$Kind, [string]$Phase, [string]$Lane,
+        [string]$Branch, [string]$ReturnBranch, $Hashes
+    )
+    $now = Get-UtcStamp
+    $state = [pscustomobject]@{
+        schema_version = $CONTROL_SCHEMA_VERSION
+        run_id         = (New-RunId)
+        operation_kind = $Kind
+        phase          = $Phase
+        owner          = (Get-OwnerIdentity)
+        state_hashes   = $Hashes
+        timestamps     = [pscustomobject]@{ created = $now; updated = $now }
+    }
+    $payload = [pscustomobject]@{
+        lane          = $Lane
+        branch        = $Branch
+        return_branch = $ReturnBranch
+        candidate     = $null
+        plan          = $null
+        policy        = $null
+        batches       = @()
+    }
+    Add-Member -InputObject $state -NotePropertyName $Kind -NotePropertyValue $payload
+    return $state
+}
+
+function Get-StatePayload($state) {
+    <# The discriminated half. An unknown kind yields $null, and every caller
+       treats that as a refusal: a state this build cannot interpret must not be
+       acted on, and guessing at its shape is how a schema stops being one. #>
+    if ($null -eq $state) { return $null }
+    if ($null -eq $state.PSObject.Properties['operation_kind']) { return $null }
+    $kind = [string]$state.operation_kind
+    if ($kind -cne $KIND_INTEGRATE) { return $null }
+    if ($null -eq $state.PSObject.Properties[$kind]) { return $null }
+    return $state.$kind
+}
+
+function ConvertTo-StateJson($state) {
+    return ($state | ConvertTo-Json -Depth 8)
+}
+
+function New-ControlStateAcquisition($state) {
+    <# Atomic acquisition (D3): CreateNew is the exclusive-create the filesystem
+       itself arbitrates, so two acquirers racing on one common dir cannot both
+       win. A rewrite could never do this - it would overwrite the other run's
+       state and leave both processes believing they hold the lock. #>
+    $payload = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-StateJson $state) + [Environment]::NewLine)
+    try {
+        $stream = [System.IO.File]::Open(
+            $script:StatePath, [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    } catch [System.IO.IOException] {
+        return $false
+    }
+    try {
+        $stream.Write($payload, 0, $payload.Length)
+        $stream.Flush($true)
+    } finally {
+        $stream.Dispose()
+    }
+    return $true
+}
+
+function Write-ControlState($state) {
+    <# Atomic rewrite of an already-acquired state: write beside it, then replace
+       in one filesystem operation, so a reader never sees a half-written run. #>
+    $state.timestamps.updated = Get-UtcStamp
+    $temporary = $script:StatePath + '.' + $PID + '.tmp'
+    [System.IO.File]::WriteAllText($temporary, (ConvertTo-StateJson $state) + [Environment]::NewLine)
+    if (Test-Path -LiteralPath $script:StatePath) {
+        [System.IO.File]::Replace($temporary, $script:StatePath, [NullString]::Value)
+    } else {
+        [System.IO.File]::Move($temporary, $script:StatePath)
+    }
+}
+
+function Read-ControlState {
+    <# $null = no active run. A present-but-unreadable state is never treated as
+       absent - that would let a corrupt file be overwritten by a fresh run - and
+       never as a crash either: it is a refusal, and refusals name their cause.
+
+       The common block is validated here, once, so every caller downstream can
+       read the seven keys without re-proving they exist. #>
+    if (-not (Test-Path -LiteralPath $script:StatePath)) { return $null }
+    $state = $null
+    try {
+        $state = (Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json)
+    } catch {
+        Write-Bad "control state is unreadable/corrupt: $script:StatePath"
+        Write-Host "        $($_.Exception.Message)" -ForegroundColor Gray
+        Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+    }
+    foreach ($key in @('schema_version', 'run_id', 'operation_kind', 'phase',
+                       'owner', 'state_hashes', 'timestamps')) {
+        if ($null -eq $state.PSObject.Properties[$key]) {
+            Write-Bad "control state is missing the required field '$key': $script:StatePath"
+            Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+        }
+    }
+    foreach ($key in @('pid', 'host', 'process_start_time')) {
+        if ($null -eq $state.owner.PSObject.Properties[$key]) {
+            Write-Bad "control state owner is missing '$key': $script:StatePath"
+            Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+        }
+    }
+    foreach ($key in @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state')) {
+        if ($null -eq $state.state_hashes.PSObject.Properties[$key]) {
+            Write-Bad "control state state_hashes is missing '$key': $script:StatePath"
+            Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+        }
+    }
+    if ([int]$state.schema_version -ne $CONTROL_SCHEMA_VERSION) {
+        Write-Bad ("control state schema_version $($state.schema_version) is not understood " +
+                   "by this build (expects $CONTROL_SCHEMA_VERSION): $script:StatePath")
+        Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+    }
+    return $state
+}
+
+function Close-ControlState($state, [string]$TerminalPhase) {
+    <# Terminal states leave the active slot and are archived, so the next run can
+       acquire while the closed one stays readable evidence (D3). #>
+    $state.phase = $TerminalPhase
+    $state.timestamps.updated = Get-UtcStamp
+    $archiveDir = Join-Path (Get-CommonDir) $CONTROL_ARCHIVE_DIR
+    if (-not (Test-Path -LiteralPath $archiveDir)) {
+        New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+    }
+    $safeRun = ([string]$state.run_id) -replace '[^0-9A-Za-z._-]', '-'
+    $archive = Join-Path $archiveDir ($safeRun + '.json')
+    [System.IO.File]::WriteAllText($archive, (ConvertTo-StateJson $state) + [Environment]::NewLine)
+    if (Test-Path -LiteralPath $script:StatePath) {
+        Remove-Item -LiteralPath $script:StatePath -Force
+    }
+    Write-Ok "run $($state.run_id) closed $TerminalPhase and archived: $archive"
+    return $archive
+}
+
+function Test-StateHashBinding($state, [string]$Continuation, [string[]]$Fields) {
+    <# D5. Every continuing step re-reads git first and refuses on any drift,
+       naming the ref that moved. Adoption is never an option: the proofs the run
+       already recorded were taken against the recorded SHAs, so a step that
+       silently re-based them would certify evidence it never checked. #>
+    $recorded = $state.state_hashes
+    $payload = Get-StatePayload $state
+    $live = New-StateHashes ([string]$payload.branch) ([string]$payload.return_branch)
+    $labels = @{
+        head          = 'HEAD'
+        target_tip    = ('refs/heads/' + [string]$payload.branch)
+        return_tip    = ('refs/heads/' + [string]$payload.return_branch)
+        origin_master = ($Remote + '/' + $MasterRef)
+        index_state   = 'merge/index state'
+    }
+    $diverged = @()
+    foreach ($field in $Fields) {
+        $was = ''
+        if ($null -ne $recorded.PSObject.Properties[$field]) { $was = [string]$recorded.$field }
+        $now = [string]$live.$field
+        if ($was -cne $now) {
+            $diverged += ('{0} moved since the run recorded it ({1} -> {2})' -f $labels[$field], $was, $now)
+        }
+    }
+    if ($diverged.Count -eq 0) {
+        Write-Ok "state-hash binding holds ($($Fields -join ', '))"
+        return $true
+    }
+    Write-Bad "state-hash binding broken - '$Continuation' refuses to continue"
+    foreach ($line in $diverged) { Write-Host "        $line" -ForegroundColor Red }
+    Write-Host "        Out-of-band Git is never adopted. Exits: 'abort', or 'recover lock'." -ForegroundColor Yellow
+    return $false
+}
+
+function Assert-NoLegacyLock {
+    <# The pre-BL-129 lock is a flat file with no run id, no owner and no state
+       hashes, so no command can continue on it - and none may ignore it either,
+       because an active legacy run is a real run. Named migration only. #>
+    $legacy = Get-LegacyLockPath
+    if (-not (Test-Path -LiteralPath $legacy)) { return }
+    Write-Bad "legacy integration lock present (pre-BL-129 format): $legacy"
+    Write-Host "        It carries no run id, owner or state hashes, so no command can" -ForegroundColor Yellow
+    Write-Host "        continue on it and none of them will silently discard it." -ForegroundColor Yellow
+    Write-Host "        Named migration: dev-lanes.ps1 recover lock -RepoRoot $script:Root" -ForegroundColor Yellow
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+
+function Assert-Phase($state, [string[]]$Allowed) {
     $current = $PHASE_IDLE
-    if ($null -ne $lock) { $current = $lock.phase }
+    if ($null -ne $state) { $current = [string]$state.phase }
     if ($Allowed -notcontains $current) {
         Write-Bad "illegal phase: '$Command' requires $($Allowed -join '/'), current phase is '$current'"
-        Write-Host "        Lock untouched: $script:LockPath" -ForegroundColor Gray
-        exit $EXIT_ILLEGAL
+        Write-Host "        Control state untouched: $script:StatePath" -ForegroundColor Gray
+        Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+    }
+    if ($null -ne $state -and $null -eq (Get-StatePayload $state)) {
+        Write-Bad "active run has operation_kind '$($state.operation_kind)', which this build cannot act on"
+        Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
     }
     return $current
 }
@@ -443,48 +730,130 @@ function Test-ReturnBranchFreshness([string]$returnBranch) {
     return $false
 }
 
-function Get-ValidatedReturnBranch($lock) {
-    if ($null -eq $lock.PSObject.Properties['return_branch']) { return '' }
-    $candidate = ([string]$lock.return_branch).Trim()
+function Get-ValidatedReturnBranch($state) {
+    $payload = Get-StatePayload $state
+    if ($null -eq $payload) { return '' }
+    if ($null -eq $payload.PSObject.Properties['return_branch']) { return '' }
+    $candidate = ([string]$payload.return_branch).Trim()
     if (-not (Test-LocalBranch $candidate)) { return '' }
     return $candidate
 }
 
-function Restore-ReturnBranch([string]$returnBranch, [switch]$LockExists) {
-    Invoke-Git @('switch', $returnBranch) -AllowFail | Out-Null
-    $restored = (
-        $script:LastGitExit -eq 0 -and
-        (Get-CheckedOutBranch) -ceq $returnBranch
-    )
-    if ($restored) {
-        Write-Ok "back on $returnBranch"
-        return $true
+function Invoke-AbortContract($state) {
+    <#
+        D16 in one place, so the explicit `abort` command and every failure path
+        of `prepare` restore identically instead of two dialects drifting apart.
+
+        (1) merge --abort, TOLERATED when no merge is open: a merge that failed
+            before git recorded MERGE_HEAD (an index lock, an untracked file in
+            the way) leaves nothing to abort, and treating that as a failure
+            would strand the run one step short of a clean restore.
+        (2) switch to the RECORDED return branch - never the branch that happens
+            to be checked out, never the integration target.
+        (3) prove it: tip == the pre-run SHA the run recorded, worktree clean.
+            Abort is not journal deletion; without this it would only be a claim.
+        (4) only then close and archive.
+
+        Any failure returns $false with the control state PRESERVED, because a
+        worktree that could not be proven restored is exactly the state a
+        recovery needs to still be able to read. No reset --hard (D17).
+    #>
+    $returnBranch = Get-ValidatedReturnBranch $state
+    if (-not $returnBranch) {
+        Write-Bad 'control state has no valid non-master return branch'
+        Write-Host "        Control state retained: $script:StatePath" -ForegroundColor Yellow
+        return $false
     }
-    Write-Bad "could not restore return branch '$returnBranch'"
-    if ($LockExists) {
-        Write-Host "        Integration lock retained for recovery: $script:LockPath" -ForegroundColor Yellow
+
+    if (Test-Path -LiteralPath (Join-Path (Get-WorktreeGitDir) 'MERGE_HEAD')) {
+        $aborted = Invoke-Git @('merge', '--abort') -AllowFail
+        if ($script:LastGitExit -ne 0) {
+            Write-Bad 'merge --abort failed; control state retained for recovery'
+            foreach ($line in ($aborted -split "`n")) {
+                if ($line.Trim()) { Write-Host "        $($line.Trim())" -ForegroundColor Gray }
+            }
+            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
+            return $false
+        }
+        Write-Ok 'merge aborted'
     } else {
-        Write-Host '        Recovery is incomplete; no durable integration lock was created.' -ForegroundColor Yellow
+        Write-Ok 'no merge in progress (merge --abort not required)'
     }
-    Write-Host "        Manual recovery required: git -C $script:Root switch $returnBranch" -ForegroundColor Yellow
-    return $false
+
+    Invoke-Git @('switch', $returnBranch) -AllowFail | Out-Null
+    if ($script:LastGitExit -ne 0 -or (Get-CheckedOutBranch) -cne $returnBranch) {
+        Write-Bad "could not restore return branch '$returnBranch'"
+        Write-Host "        Control state retained for recovery: $script:StatePath" -ForegroundColor Yellow
+        Write-Host "        Manual recovery required: git -C $script:Root switch $returnBranch" -ForegroundColor Yellow
+        return $false
+    }
+    Write-Ok "back on $returnBranch"
+
+    $recorded = ''
+    if ($null -ne $state.state_hashes.PSObject.Properties['return_tip']) {
+        $recorded = [string]$state.state_hashes.return_tip
+    }
+    $problems = @()
+    if (-not $recorded) {
+        $problems += 'the run recorded no pre-run SHA for the return branch'
+    } else {
+        $live = Get-RefSha ('refs/heads/' + $returnBranch)
+        if ($live -cne $recorded) {
+            $problems += "'$returnBranch' is at $live, not the recorded pre-run SHA $recorded"
+        }
+    }
+    if (-not (Test-CleanWorktree)) { $problems += 'worktree is not clean after restore' }
+
+    if ($problems.Count -gt 0) {
+        Write-Bad 'abort could not PROVE the pre-run state was restored'
+        foreach ($problem in $problems) { Write-Host "        $problem" -ForegroundColor Red }
+        Write-Host "        Control state retained for recovery: $script:StatePath" -ForegroundColor Yellow
+        return $false
+    }
+    Write-Ok "return branch verified at pre-run SHA $recorded, worktree clean"
+
+    Close-ControlState $state $PHASE_ABORTED | Out-Null
+    return $true
 }
 
-function Invoke-T3Plan($lock) {
+function Get-PlanBatchRecord($plan) {
+    <# What the run needs to remember about the plan it locked: enough to name a
+       batch later without re-reading a file the operator may have moved. #>
+    $records = @()
+    if ($null -eq $plan.PSObject.Properties['batches']) { return , $records }
+    foreach ($batch in $plan.batches) {
+        $privilege = ''
+        if ($null -ne $batch.PSObject.Properties['required_context']) {
+            $privilege = [string]$batch.required_context.privilege
+        }
+        $records += [pscustomobject]@{
+            id        = [string]$batch.id
+            provider  = [string]$batch.provider
+            privilege = $privilege
+        }
+    }
+    return , $records
+}
+
+function Invoke-T3Plan($state) {
+    $payload = Get-StatePayload $state
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
         Write-Bad "canonical python not found ($py) - T3 plan NOT created"
         return $false
     }
     $entry = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
+    <# D8: the controller speaks last and owns the block, so the child is handed
+       this run's id and stays quiet - two blocks read as two runs. --run-id is a
+       top-level option of that parser, so it has to precede the subcommand. #>
     $t3Args = @(
-        '-c', $entry, 'plan',
+        '-c', $entry, '--run-id', $state.run_id, 'plan',
         '--repo-root', $script:Root,
-        '--candidate', $lock.candidate,
+        '--candidate', $payload.candidate,
         '--execution-owner', $ExecutionOwner,
         '--policy', $PRODUCTION_T3_POLICY,
         '--master-ref', $MasterRef,
-        '--output', $EvidencePlanPath
+        '--output', $script:PlanPath
     )
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -500,22 +869,27 @@ function Invoke-T3Plan($lock) {
         return $false
     }
     try {
-        $plan = Get-Content -LiteralPath $EvidencePlanPath -Raw | ConvertFrom-Json
-        $lock.t3_plan_digest = $plan.plan_digest
-        $lock.t3_catalog_digest = $plan.catalog_digest
-        $lock.t3_policy = $PRODUCTION_T3_POLICY
-        Write-Lock $lock
+        $plan = Get-Content -LiteralPath $script:PlanPath -Raw | ConvertFrom-Json
+        $payload.plan = [pscustomobject]@{
+            path           = $script:PlanPath
+            plan_digest    = $plan.plan_digest
+            catalog_digest = $plan.catalog_digest
+        }
+        $payload.policy = $PRODUCTION_T3_POLICY
+        $payload.batches = (Get-PlanBatchRecord $plan)
+        Write-ControlState $state
     } catch {
         Write-Bad "created T3 plan is unreadable: $($_.Exception.Message)"
         return $false
     }
-    Write-Ok "fresh T3 plan $($lock.t3_plan_digest.Substring(0,19))"
+    Write-Ok "fresh T3 plan $($payload.plan.plan_digest.Substring(0,19))"
     return $true
 }
 
-function Invoke-T3Validation($lock, [string]$candidate) {
-    if (-not (Test-Path -LiteralPath $EvidencePlanPath -PathType Leaf)) {
-        Write-Bad "T3 EvidencePlan not found: $EvidencePlanPath"
+function Invoke-T3Validation($state, [string]$candidate) {
+    $payload = Get-StatePayload $state
+    if (-not (Test-Path -LiteralPath $script:PlanPath -PathType Leaf)) {
+        Write-Bad "T3 EvidencePlan not found: $script:PlanPath"
         return $false
     }
     if (-not (Test-Path -LiteralPath $EvidenceBundlePath -PathType Leaf)) {
@@ -523,16 +897,16 @@ function Invoke-T3Validation($lock, [string]$candidate) {
         return $false
     }
     try {
-        $plan = Get-Content -LiteralPath $EvidencePlanPath -Raw | ConvertFrom-Json
+        $plan = Get-Content -LiteralPath $script:PlanPath -Raw | ConvertFrom-Json
     } catch {
         Write-Bad "T3 EvidencePlan is unreadable: $($_.Exception.Message)"
         return $false
     }
-    if ($plan.plan_digest -ne $lock.t3_plan_digest) {
+    if ($plan.plan_digest -ne $payload.plan.plan_digest) {
         Write-Bad 'T3 EvidencePlan does not match the plan recorded at prepare'
         return $false
     }
-    if ($plan.catalog_digest -ne $lock.t3_catalog_digest) {
+    if ($plan.catalog_digest -ne $payload.plan.catalog_digest) {
         Write-Bad 'T3 EvidencePlan catalog does not match the catalog recorded at prepare'
         return $false
     }
@@ -543,12 +917,12 @@ function Invoke-T3Validation($lock, [string]$candidate) {
     }
     $entry = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
     $t3Args = @(
-        '-c', $entry, 'validate',
+        '-c', $entry, '--run-id', $state.run_id, 'validate',
         '--repo-root', $script:Root,
         '--candidate', $candidate,
         '--execution-owner', $ExecutionOwner,
-        '--policy', $lock.t3_policy,
-        '--plan', $EvidencePlanPath,
+        '--policy', $payload.policy,
+        '--plan', $script:PlanPath,
         '--bundle', $EvidenceBundlePath
     )
     $previous = $ErrorActionPreference
@@ -720,12 +1094,15 @@ function Invoke-Preflight {
         Write-Ok "$MasterRef unoccupied"
     }
 
-    $existing = Read-Lock
+    $existing = Read-ControlState
     if ($null -ne $existing) {
-        $problems += "integration lock held by lane '$($existing.lane)' (phase $($existing.phase))"
-        Write-Bad "integration lock held by lane '$($existing.lane)' (phase $($existing.phase))"
+        $holder = [string]$existing.operation_kind
+        $existingPayload = Get-StatePayload $existing
+        if ($null -ne $existingPayload) { $holder = [string]$existingPayload.lane }
+        $problems += "active run '$($existing.run_id)' held by '$holder' (phase $($existing.phase))"
+        Write-Bad "active run '$($existing.run_id)' held by '$holder' (phase $($existing.phase))"
     } else {
-        Write-Ok 'no integration lock'
+        Write-Ok 'no active run'
     }
 
     <# Advisory occurrence: preflight runs before the fetch, so origin/master may
@@ -837,7 +1214,7 @@ function Write-Field([string]$key, [string]$value) {
     Write-Host ("  {0}: {1}" -f $key, $value)
 }
 
-function Write-LaneBlock($worktree, $fresh, $lock) {
+function Write-LaneBlock($worktree, $fresh, $state) {
     Write-Host ""
     Write-Host ("=== worktree " + $worktree.Path + " ===") -ForegroundColor Cyan
 
@@ -965,14 +1342,75 @@ function Write-LaneBlock($worktree, $fresh, $lock) {
         Write-Field 'DEP_SURFACE' ($dep + $qualifier)
     }
 
-    # --- integration phase, from the lock ---------------------------------
-    if ($null -eq $lock) {
+    # --- run phase, from the control state ---------------------------------
+    $payload = Get-StatePayload $state
+    if ($null -eq $state) {
         Write-Field 'PHASE' $PHASE_IDLE
-    } elseif ($lock.branch -ceq $branch) {
-        Write-Field 'PHASE' ([string]$lock.phase + ' (this branch)')
+    } elseif ($null -eq $payload) {
+        Write-Field 'PHASE' ([string]$state.phase + ' (kind ' + [string]$state.operation_kind + ', not interpretable here)')
+    } elseif ([string]$payload.branch -ceq $branch) {
+        Write-Field 'PHASE' ([string]$state.phase + ' (this branch)')
     } else {
-        Write-Field 'PHASE' ([string]$lock.phase + ' (holder: ' + [string]$lock.branch + ')')
+        Write-Field 'PHASE' ([string]$state.phase + ' (holder: ' + [string]$payload.branch + ')')
     }
+}
+
+function Write-RunStateFields($state) {
+    <# The control state, one fact per line. Field names say RUN, not LOCK: the
+       artifact is a run's control state and a projection that keeps calling it a
+       lock is the doc drift this BL exists to remove (concept 2.11). #>
+    Write-Field 'RUN_STATE_FILE' $script:StatePath
+    $legacy = Get-LegacyLockPath
+    if (Test-Path -LiteralPath $legacy) {
+        Write-Field 'LEGACY_LOCK' ('PRESENT - migration required: ' + $legacy)
+    }
+    if ($null -eq $state) {
+        Write-Field 'PHASE_SOURCE' 'control state (absent)'
+        return
+    }
+    Write-Field 'PHASE_SOURCE' 'control state'
+    Write-Field 'RUN_ID' ([string]$state.run_id)
+    Write-Field 'OPERATION' ([string]$state.operation_kind)
+    Write-Field 'RUN_PHASE' ([string]$state.phase)
+    Write-Field 'RUN_OWNER_PID' ([string]$state.owner.pid)
+    Write-Field 'RUN_OWNER_HOST' ([string]$state.owner.host)
+    Write-Field 'RUN_OWNER_STARTED' ([string]$state.owner.process_start_time)
+    Write-Field 'RUN_CREATED' (Format-StoredStamp $state.timestamps.created)
+    Write-Field 'RUN_UPDATED' (Format-StoredStamp $state.timestamps.updated)
+    foreach ($field in @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state')) {
+        if ($null -ne $state.state_hashes.PSObject.Properties[$field]) {
+            Write-Field ('RUN_BOUND_' + $field.ToUpperInvariant()) ([string]$state.state_hashes.$field)
+        }
+    }
+    $payload = Get-StatePayload $state
+    if ($null -eq $payload) {
+        Write-Field 'RUN_PAYLOAD' ('not interpretable by this build (kind ' + [string]$state.operation_kind + ')')
+        return
+    }
+    Write-Field 'RUN_LANE' ([string]$payload.lane)
+    Write-Field 'RUN_BRANCH' ([string]$payload.branch)
+    Write-Field 'RUN_RETURN_BRANCH' ([string]$payload.return_branch)
+    if ($payload.candidate) { Write-Field 'RUN_CANDIDATE' ([string]$payload.candidate) }
+    if ($payload.policy) { Write-Field 'RUN_POLICY' ([string]$payload.policy) }
+    if ($payload.plan) {
+        Write-Field 'RUN_PLAN_PATH' ([string]$payload.plan.path)
+        Write-Field 'RUN_PLAN_DIGEST' ([string]$payload.plan.plan_digest)
+        Write-Field 'RUN_CATALOG_DIGEST' ([string]$payload.plan.catalog_digest)
+    }
+    foreach ($batch in @($payload.batches)) {
+        if ($null -eq $batch) { continue }
+        Write-Field 'RUN_BATCH' ("{0} {1} {2}" -f $batch.id, $batch.provider, $batch.privilege)
+    }
+}
+
+function Format-StoredStamp($value) {
+    <# ConvertFrom-Json turns a stored ISO stamp into a DateTime, which then
+       renders in the operator's locale - a UTC fact displayed as local text.
+       Put it back in the form it was written in. #>
+    if ($value -is [DateTime]) {
+        return $value.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    return [string]$value
 }
 
 function Cmd-Status {
@@ -982,16 +1420,17 @@ function Cmd-Status {
        Every value printed here is recomputed from git on this run. Nothing is
        cached, and nothing is read from a PM document - see the DECLARED line for
        the boundary this tool refuses to cross. #>
-    $lock = Read-Lock
+    $state = Read-ControlState
+    Set-BoundRunId $state
 
     if ($Fetch) {
         # D10: a fetch mid-run moves origin/master under proofs the run already
-        # recorded, so the mutation is refused and the lock-bound state is shown
+        # recorded, so the mutation is refused and the run-bound state is shown
         # instead. The refusal is the answer, so it is also the exit code.
-        if ($null -ne $lock -and $lock.phase -cne $PHASE_IDLE) {
-            Write-Bad ("-Fetch refused: integration phase is " + [string]$lock.phase)
+        if ($null -ne $state -and $state.phase -cne $PHASE_IDLE) {
+            Write-Bad ("-Fetch refused: active run phase is " + [string]$state.phase)
             Write-Host "          A fetch would move $Remote/$MasterRef under the proofs this run" -ForegroundColor Yellow
-            Write-Host "          already recorded. Showing the lock-bound state instead." -ForegroundColor Yellow
+            Write-Host "          already recorded. Showing the run-bound state instead." -ForegroundColor Yellow
             $script:FetchRefused = $true
         } else {
             Write-Step "fetch --prune $Remote"
@@ -1018,35 +1457,14 @@ function Cmd-Status {
         Write-Field 'FETCH_EVIDENCE' 'none (no FETCH_HEAD in the common dir)'
         Write-Field 'REMOTE_BASIS' 'UNPROVEN (remote-relative verdicts marked UNVERIFIED_FRESHNESS)'
     }
-    Write-Field 'LOCK_FILE' $script:LockPath
-    if ($null -eq $lock) {
-        Write-Field 'PHASE_SOURCE' 'integration lock (absent)'
-    } else {
-        Write-Field 'PHASE_SOURCE' 'integration lock'
-        Write-Field 'OPERATION' 'integrate'
-        Write-Field 'LOCK_LANE' ([string]$lock.lane)
-        Write-Field 'LOCK_BRANCH' ([string]$lock.branch)
-        if ($null -ne $lock.PSObject.Properties['return_branch']) {
-            Write-Field 'LOCK_RETURN_BRANCH' ([string]$lock.return_branch)
-        }
-        Write-Field 'LOCK_TESTED_MASTER' ([string]$lock.tested_master_sha)
-        # ConvertFrom-Json parses the stored ISO stamp into a DateTime, which
-        # then renders in the operator's locale - a UTC fact displayed as local
-        # text. Put it back in the form it was written in.
-        $since = $lock.timestamp_utc
-        if ($since -is [DateTime]) {
-            $since = $since.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        }
-        Write-Field 'LOCK_SINCE' ([string]$since)
-        if ($lock.candidate) { Write-Field 'LOCK_CANDIDATE' ([string]$lock.candidate) }
-    }
+    Write-RunStateFields $state
     # D7. The tool reports what git can prove and stops there. Assignment and
     # Maintenance approval are organizational authority, not technical facts, and
     # a tool that guessed at them would be inventing permission.
     Write-Field 'DECLARED' 'not asserted by this tool - see D:\Gepetto_PM (master.md 2.10, BacklogMaster.md)'
 
     foreach ($worktree in (Get-Worktrees)) {
-        Write-LaneBlock $worktree $fresh $lock
+        Write-LaneBlock $worktree $fresh $state
     }
 
     Write-Host ""
@@ -1054,19 +1472,64 @@ function Cmd-Status {
     return $EXIT_OK
 }
 
+function Write-GitDetail($text) {
+    <# D8: when a Git operation fails at mutation time the operator sees WHICH
+       check caught them, not a generic controller verdict. #>
+    foreach ($line in (([string]$text) -split "`n")) {
+        if ($line.Trim()) { Write-Host "        $($line.Trim())" -ForegroundColor Gray }
+    }
+}
+
+function Test-ExternalOutput([string]$path, [string]$label) {
+    <# _external_output (execution.py:721): evidence never lands inside the
+       worktree it attests to, or the candidate would contain its own proof. #>
+    $full = [System.IO.Path]::GetFullPath($path)
+    $root = [System.IO.Path]::GetFullPath($script:Root)
+    if (-not $root.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+        $root = $root + [System.IO.Path]::DirectorySeparatorChar
+    }
+    if ($full.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Write-Bad "$label must be outside the source worktree: $full"
+        Write-Host "        Worktree: $script:Root" -ForegroundColor Yellow
+        Write-Host "        Use -OutputRoot, or a path under $env:TEMP." -ForegroundColor Yellow
+        return $false
+    }
+    return $true
+}
+
+function Resolve-PlanPath {
+    <# One resolved plan path per run, from the explicit path or from -OutputRoot,
+       so the payload lands where D3 says it may and the run records where that
+       was. Returns '' when the caller gave the controller nothing to resolve. #>
+    if ($EvidencePlanPath) { return [System.IO.Path]::GetFullPath($EvidencePlanPath) }
+    if ($OutputRoot) {
+        $safeRun = $script:InvocationRunId -replace '[^0-9A-Za-z._-]', '-'
+        return [System.IO.Path]::GetFullPath((Join-Path (Join-Path $OutputRoot $safeRun) 'evidence-plan.json'))
+    }
+    return ''
+}
+
 function Cmd-Prepare {
     param([string]$branch)
-    $lock = Read-Lock
-    Assert-Phase $lock @($PHASE_IDLE) | Out-Null
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    Assert-Phase $state @($PHASE_IDLE) | Out-Null
 
-    if (-not $EvidencePlanPath -or -not $ExecutionOwner) {
+    if (-not $ExecutionOwner) {
         Write-Bad 'prepare requires -EvidencePlanPath and -ExecutionOwner'
+        return $EXIT_ILLEGAL
+    }
+    $script:PlanPath = Resolve-PlanPath
+    if (-not $script:PlanPath) {
+        Write-Bad 'prepare requires -EvidencePlanPath and -ExecutionOwner'
+        Write-Host '        (-OutputRoot may stand in for -EvidencePlanPath)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
     if ($EvidenceBundlePath) {
         Write-Bad '-EvidenceBundlePath is valid only for verify'
         return $EXIT_ILLEGAL
     }
+    if (-not (Test-ExternalOutput $script:PlanPath 'T3 EvidencePlan')) { return $EXIT_ILLEGAL }
 
     $returnBranch = Get-CheckedOutBranch
     if (-not (Invoke-Preflight -branch $branch)) { return $EXIT_BLOCKED }
@@ -1094,75 +1557,87 @@ function Cmd-Prepare {
     if (Get-DepSurfaceProblem -branch $branch -base ($Remote + '/' + $MasterRef)) {
         return $EXIT_BLOCKED
     }
+    <# Runs BEFORE acquisition on purpose: this is the one gate that may still
+       fast-forward the return branch, and a run must not record a pre-run SHA it
+       is about to move itself. On a ff it blocks and demands a retry, so the
+       acquiring run always sees a settled return branch. #>
     if (-not (Test-ReturnBranchFreshness $returnBranch)) {
         return $EXIT_BLOCKED
     }
 
+    <# D3 acquisition, placed at the mutation boundary: from here the run owns the
+       lane, and D16 has a recorded return branch and pre-run SHA to restore to.
+       The pre-BL-129 lock was created only AFTER a successful merge, which left
+       every failure between switch and fingerprint with no record at all. #>
+    Write-Step 'acquire control state'
+    $state = New-ControlState -Kind $KIND_INTEGRATE -Phase $PHASE_INTEGRATING `
+        -Lane $script:Root -Branch $branch -ReturnBranch $returnBranch `
+        -Hashes (New-StateHashes $branch $returnBranch)
+    $state.run_id = $script:InvocationRunId
+    if (-not (New-ControlStateAcquisition $state)) {
+        Write-Bad "another run acquired the control state first: $script:StatePath"
+        return $EXIT_BLOCKED
+    }
+    Set-BoundRunId $state
+    $payload = Get-StatePayload $state
+    Write-Ok "run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))"
+
     Write-Step "switch to $MasterRef"
-    Invoke-Git @('switch', $MasterRef) | Out-Null
+    $switched = Invoke-Git @('switch', $MasterRef) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "could not switch to $MasterRef"
+        Write-GitDetail $switched
+        if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
+        return $EXIT_BLOCKED
+    }
 
     Write-Step "fast-forward $MasterRef"
-    Invoke-Git @('merge', '--ff-only', ($Remote + '/' + $MasterRef)) -AllowFail | Out-Null
+    $ff = Invoke-Git @('merge', '--ff-only', ($Remote + '/' + $MasterRef)) -AllowFail
     if ($script:LastGitExit -ne 0) {
         Write-Bad "$MasterRef could not be fast-forwarded - diverged from $Remote"
-        if (-not (Restore-ReturnBranch $returnBranch)) {
-            return $EXIT_BLOCKED
-        }
+        Write-GitDetail $ff
+        if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         return $EXIT_BLOCKED
     }
     $masterSha = Invoke-Git @('rev-parse', $MasterRef)
     Write-Ok "$MasterRef at $masterSha"
 
     Write-Step "merge $branch --no-ff --no-commit"
-    Invoke-Git @('merge', '--no-ff', '--no-commit', $branch) -AllowFail | Out-Null
+    $merged = Invoke-Git @('merge', '--no-ff', '--no-commit', $branch) -AllowFail
     if ($script:LastGitExit -ne 0) {
-        Write-Bad "merge conflict - aborting and restoring return branch '$returnBranch'"
-        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        if ($script:LastGitExit -ne 0) {
-            Write-Bad 'merge abort failed; recovery is incomplete'
-            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
-            return $EXIT_BLOCKED
-        }
-        if (-not (Restore-ReturnBranch $returnBranch)) {
-            return $EXIT_BLOCKED
-        }
-        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (no lock created)" -ForegroundColor Yellow
+        <# D14 makes a content conflict structurally unreachable here, but a merge
+           can still fail for reasons that are not conflicts - a held index lock,
+           an untracked file in the way. Both land here and both are restored by
+           the same D16 contract, which is why it tolerates "no merge to abort". #>
+        Write-Bad "merge $branch failed - restoring return branch '$returnBranch'"
+        Write-GitDetail $merged
+        if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
+        Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Yellow
         return $EXIT_CONFLICT
     }
 
     $candidate = Get-CandidateFingerprint
     if (-not $candidate) {
-        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        if ($script:LastGitExit -ne 0) {
-            Write-Bad 'candidate abort failed after fingerprint failure'
-            Write-Host "        Manual recovery required in $script:Root" -ForegroundColor Yellow
-            return $EXIT_BLOCKED
-        }
-        if (-not (Restore-ReturnBranch $returnBranch)) {
-            return $EXIT_BLOCKED
-        }
-        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (no lock created)" -ForegroundColor Yellow
+        if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
+        Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Yellow
         return $EXIT_BLOCKED
     }
-    $lock = New-Lock $script:Root $branch $returnBranch $masterSha $PHASE_INTEGRATING
-    $lock.candidate = $candidate
-    Write-Lock $lock
-    Write-Ok "candidate fingerprint $($lock.candidate.Substring(0,12))"
+    $payload.candidate = $candidate
+    $state.state_hashes = New-StateHashes $branch $returnBranch
+    Write-ControlState $state
+    Write-Ok "candidate fingerprint $($candidate.Substring(0,12))"
+
     Write-Step 'create fresh candidate-bound T3 EvidencePlan'
-    if (-not (Invoke-T3Plan $lock)) {
-        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        if ($script:LastGitExit -ne 0) {
-            Write-Bad 'candidate abort failed; integration lock retained for recovery'
-            Write-Host "        Manual recovery required; lock: $script:LockPath" -ForegroundColor Yellow
-            return $EXIT_BLOCKED
-        }
-        if (-not (Restore-ReturnBranch $returnBranch -LockExists)) {
-            return $EXIT_BLOCKED
-        }
-        Clear-Lock
-        Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+    if (-not (Invoke-T3Plan $state)) {
+        if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
+        Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Yellow
         return $EXIT_BLOCKED
     }
+
+    <# The pause point: what the next command binds to is re-read here, after the
+       last mutation, not inherited from the acquisition snapshot (D5). #>
+    $state.state_hashes = New-StateHashes $branch $returnBranch
+    Write-ControlState $state
     Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
     Write-Host ""
     Write-Host "Next: execute each printed T3 batch with 'python -m Gepetto.E3.quality.integration execute'," -ForegroundColor Gray
@@ -1171,30 +1646,48 @@ function Cmd-Prepare {
 }
 
 function Cmd-Verify {
-    $lock = Read-Lock
-    Assert-Phase $lock @($PHASE_INTEGRATING) | Out-Null
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    Assert-Phase $state @($PHASE_INTEGRATING) | Out-Null
+    Set-BoundRunId $state
+    $payload = Get-StatePayload $state
     $problems = @()
-    if (-not (Get-ValidatedReturnBranch $lock)) {
-        Write-Bad 'integration lock has no valid non-master return branch'
+    if (-not (Get-ValidatedReturnBranch $state)) {
+        Write-Bad 'control state has no valid non-master return branch'
         return $EXIT_ILLEGAL
     }
-    if (-not $lock.t3_plan_digest -or -not $lock.t3_catalog_digest) {
-        Write-Bad 'integration lock has no candidate-bound T3 EvidencePlan'
+    if ($null -eq $payload.plan -or -not $payload.plan.plan_digest -or -not $payload.plan.catalog_digest) {
+        Write-Bad 'control state has no candidate-bound T3 EvidencePlan'
         return $EXIT_ILLEGAL
     }
-    if ($lock.t3_policy -ne $PRODUCTION_T3_POLICY) {
-        Write-Bad 'integration lock does not carry the mandatory production T3 policy'
+    if ($payload.policy -ne $PRODUCTION_T3_POLICY) {
+        Write-Bad 'control state does not carry the mandatory production T3 policy'
         return $EXIT_ILLEGAL
     }
-    if (-not $EvidencePlanPath -or -not $EvidenceBundlePath -or -not $ExecutionOwner) {
-        Write-Bad 'verify requires -EvidencePlanPath, -EvidenceBundlePath, and -ExecutionOwner'
+    if (-not $EvidenceBundlePath -or -not $ExecutionOwner) {
+        Write-Bad 'verify requires -EvidenceBundlePath and -ExecutionOwner'
+        Write-Host '        (-EvidencePlanPath is optional: the run recorded its plan path)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
+    <# The plan path is a RECORDED fact of the run, so verify does not need it
+       retyped - and if it is retyped it must agree. Re-pointing verify at a
+       different plan file is the transcription vector this BL exists to close. #>
+    $recordedPlan = [string]$payload.plan.path
+    if ($EvidencePlanPath) {
+        $given = [System.IO.Path]::GetFullPath($EvidencePlanPath)
+        if ($given -ne $recordedPlan) {
+            Write-Bad '-EvidencePlanPath does not match the plan this run locked'
+            Write-Host "        recorded: $recordedPlan" -ForegroundColor Red
+            Write-Host "        given:    $given" -ForegroundColor Red
+            return $EXIT_BLOCKED
+        }
+    }
+    $script:PlanPath = $recordedPlan
 
     Write-Step 'verify staged candidate'
 
     $current = Get-CandidateFingerprint
-    if ($current -ne $lock.candidate) {
+    if ($current -ne $payload.candidate) {
         $problems += 'candidate fingerprint changed since prepare'
         Write-Bad 'candidate fingerprint changed since prepare'
     } else {
@@ -1225,80 +1718,68 @@ function Cmd-Verify {
         Write-Ok 'no new untracked files'
     }
 
-    Write-Step "fetch $Remote (origin/$MasterRef race check)"
+    <# D5: the fetch comes first so the comparison is against the real remote, and
+       every ref the run bound to is re-read - not just origin/master. An
+       out-of-band commit on HEAD or on the target moves proofs this run already
+       recorded just as surely as a race on master does. #>
+    Write-Step "fetch $Remote (state-hash re-read)"
     Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
-    $originSha = Invoke-Git @('rev-parse', ($Remote + '/' + $MasterRef)) -AllowFail
-    if ($script:LastGitExit -eq 0 -and $originSha -ne $lock.tested_master_sha) {
-        $problems += "$Remote/$MasterRef moved since prepare ($($lock.tested_master_sha) -> $originSha)"
-        Write-Bad "$Remote/$MasterRef moved since prepare"
-    } else {
-        Write-Ok "$Remote/$MasterRef unchanged"
+    if (-not (Test-StateHashBinding $state 'verify' @('head', 'target_tip', 'origin_master'))) {
+        $problems += 'state-hash binding broken'
     }
 
     if ($problems.Count -gt 0) {
         Write-Host ""
         Write-Host "VERIFY FAILED ($($problems.Count)):" -ForegroundColor Red
-        foreach ($p in $problems) { Write-Host "  - $p" -ForegroundColor Red }
-        Write-Host "Lock stays at $PHASE_INTEGRATING. Fix, or run 'abort'." -ForegroundColor Gray
+        foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Red }
+        Write-Host "Run stays at $PHASE_INTEGRATING. Fix, or run 'abort'." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
 
     Write-Step 'validate candidate-bound T3 evidence bundle'
-    if (-not (Invoke-T3Validation $lock $current)) {
-        Write-Host "Lock stays at $PHASE_INTEGRATING. Fix evidence, or run 'abort'." -ForegroundColor Gray
+    if (-not (Invoke-T3Validation $state $current)) {
+        Write-Host "Run stays at $PHASE_INTEGRATING. Fix evidence, or run 'abort'." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
 
-    $lock.phase = $PHASE_VERIFIED
-    $lock.timestamp_utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-    Write-Lock $lock
+    $state.phase = $PHASE_VERIFIED
+    $state.state_hashes = New-StateHashes ([string]$payload.branch) ([string]$payload.return_branch)
+    Write-ControlState $state
+    $script:ReceiptPath = [System.IO.Path]::GetFullPath($EvidenceBundlePath)
     Write-Host "phase: $PHASE_VERIFIED" -ForegroundColor Green
     Write-Host ""
     Write-Host "Operator commands (this tool never runs them):" -ForegroundColor Gray
     Write-Host "  git -C $script:Root commit --no-edit" -ForegroundColor White
     Write-Host "  git -C $script:Root push $Remote $MasterRef" -ForegroundColor White
-    Write-Host "  .\tools\dev-lanes.ps1 release -Branch $($lock.branch)" -ForegroundColor White
+    Write-Host "  .\tools\dev-lanes.ps1 release -Branch $($payload.branch)" -ForegroundColor White
     return $EXIT_OK
 }
 
 function Cmd-Abort {
-    $lock = Read-Lock
-    Assert-Phase $lock @($PHASE_INTEGRATING, $PHASE_VERIFIED) | Out-Null
-    $returnBranch = Get-ValidatedReturnBranch $lock
-    if (-not $returnBranch) {
-        Write-Bad 'integration lock has no valid non-master return branch'
-        return $EXIT_ILLEGAL
-    }
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    Assert-Phase $state @($PHASE_INTEGRATING, $PHASE_VERIFIED) | Out-Null
+    Set-BoundRunId $state
 
-    Write-Step 'abort integration'
-    $mergeHead = Join-Path (Split-Path -Parent $script:LockPath) 'MERGE_HEAD'
-    if (Test-Path -LiteralPath $mergeHead) {
-        Invoke-Git @('merge', '--abort') -AllowFail | Out-Null
-        if ($script:LastGitExit -ne 0) {
-            Write-Bad 'merge abort failed; integration lock retained for recovery'
-            Write-Host "        Manual recovery required; lock: $script:LockPath" -ForegroundColor Yellow
-            return $EXIT_BLOCKED
-        }
-        Write-Ok 'merge aborted'
-    } else {
-        Write-Ok 'no merge in progress'
-    }
-
-    if (-not (Restore-ReturnBranch $returnBranch -LockExists)) {
-        return $EXIT_BLOCKED
-    }
-
-    Clear-Lock
-    Write-Host "phase: $PHASE_ABORTED -> $PHASE_IDLE (lock cleared)" -ForegroundColor Yellow
+    <# D16/D18: `integrate` publishes nothing - D17 permits it fetch, switch,
+       fast-forward and merge, and no commit, push or delete - so abort's domain
+       is the whole run right up to `release`. No state-hash gate here: abort is
+       the exit from a diverged state, not another step that needs one. #>
+    Write-Step 'abort run'
+    if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
+    Write-Host "phase: $PHASE_ABORTED (run closed and archived)" -ForegroundColor Yellow
     return $EXIT_OK
 }
 
 function Cmd-Release {
-    $lock = Read-Lock
-    Assert-Phase $lock @($PHASE_VERIFIED) | Out-Null
-    $returnBranch = Get-ValidatedReturnBranch $lock
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    Assert-Phase $state @($PHASE_VERIFIED) | Out-Null
+    Set-BoundRunId $state
+    $payload = Get-StatePayload $state
+    $returnBranch = Get-ValidatedReturnBranch $state
     if (-not $returnBranch) {
-        Write-Bad 'integration lock has no valid non-master return branch'
+        Write-Bad 'control state has no valid non-master return branch'
         return $EXIT_ILLEGAL
     }
 
@@ -1310,21 +1791,30 @@ function Cmd-Release {
         Write-Host "        Run 'git commit --no-edit' first, then release." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
-    if ($parents[1] -ne $lock.tested_master_sha) {
-        Write-Bad "merge commit's first parent $($parents[1]) != tested master $($lock.tested_master_sha)"
+    <# D5 at the one pause point where HEAD is SUPPOSED to have moved: the
+       operator's commit is the expected mutation, so the binding is proven
+       through the merge commit's parents instead of through HEAD itself. Both
+       recorded SHAs are checked - a merge of the right master with the wrong
+       target tip is exactly as wrong as the reverse. #>
+    if ($parents[1] -ne $state.state_hashes.head) {
+        Write-Bad "merge commit's first parent $($parents[1]) != the master this run tested $($state.state_hashes.head)"
         return $EXIT_BLOCKED
     }
-    Write-Ok "merge commit $head on top of tested master"
+    if ($parents[2] -ne $state.state_hashes.target_tip) {
+        Write-Bad "merge commit's second parent $($parents[2]) != the target tip this run merged $($state.state_hashes.target_tip)"
+        return $EXIT_BLOCKED
+    }
+    Write-Ok "merge commit $head on top of the tested master, carrying the verified target tip"
 
     $current = Get-CandidateFingerprint
-    if ($current -ne $lock.candidate) {
+    if ($current -ne $payload.candidate) {
         Write-Bad 'released tree does not match the verified candidate fingerprint'
         return $EXIT_BLOCKED
     }
     Write-Ok 'candidate fingerprint matches'
 
-    Clear-Lock
-    Write-Host "phase: $PHASE_RELEASED (lock cleared)" -ForegroundColor Green
+    Close-ControlState $state $PHASE_RELEASED | Out-Null
+    Write-Host "phase: $PHASE_RELEASED (run closed and archived)" -ForegroundColor Green
     Write-Host ""
     Write-Host "Leave master:" -ForegroundColor Gray
     Write-Host "  git -C $script:Root switch $returnBranch" -ForegroundColor White
@@ -1332,25 +1822,265 @@ function Cmd-Release {
 }
 
 # ============================================================================
+# recovery (D6)
+# ============================================================================
+
+function Test-RecordedOwner($owner) {
+    <#
+        Is the process that acquired this run still running? Three fields decide
+        it and elapsed time decides nothing: a run that paused overnight is not
+        abandoned, and a run whose PID was recycled ten seconds ago is.
+
+        Decided=$false means "cannot prove either way", which is a refusal, not a
+        default. Alive=$true is the other refusal. Only a PROVEN dead owner opens
+        the door, and even then the Git inspection still has to agree.
+    #>
+    $mine = Get-OwnerIdentity
+    $recordedHost = [string]$owner.host
+    if ($recordedHost -ine $mine.host) {
+        return [pscustomobject]@{
+            Decided = $false; Alive = $false
+            Reason  = "owner recorded on host '$recordedHost'; liveness is not inspectable from '$($mine.host)'"
+        }
+    }
+    $recordedPid = 0
+    if (-not [int]::TryParse([string]$owner.pid, [ref]$recordedPid) -or $recordedPid -le 0) {
+        return [pscustomobject]@{
+            Decided = $false; Alive = $false
+            Reason  = "owner pid '$($owner.pid)' is not a pid"
+        }
+    }
+    $process = Get-Process -Id $recordedPid -ErrorAction SilentlyContinue
+    if ($null -eq $process) {
+        return [pscustomobject]@{
+            Decided = $true; Alive = $false
+            Reason  = "pid $recordedPid is not running"
+        }
+    }
+    $recordedStart = [string]$owner.process_start_time
+    $liveStart = ''
+    try {
+        $liveStart = $process.StartTime.ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+    } catch {
+        $liveStart = ''
+    }
+    if (-not $liveStart) {
+        return [pscustomobject]@{
+            Decided = $false; Alive = $false
+            Reason  = "pid $recordedPid is running but its start time is not readable"
+        }
+    }
+    $parsedRecorded = [datetime]::MinValue
+    $culture = [System.Globalization.CultureInfo]::InvariantCulture
+    $styles = [System.Globalization.DateTimeStyles]::AdjustToUniversal -bor
+              [System.Globalization.DateTimeStyles]::AssumeUniversal
+    if (-not [datetime]::TryParse($recordedStart, $culture, $styles, [ref]$parsedRecorded)) {
+        return [pscustomobject]@{
+            Decided = $false; Alive = $false
+            Reason  = "recorded process_start_time '$recordedStart' is unreadable, so pid $recordedPid cannot be identified"
+        }
+    }
+    $parsedLive = [datetime]::Parse($liveStart, $culture, $styles)
+    <# Two clocks and two APIs wrote these stamps; a second of slack keeps a
+       formatting difference from being reported as a different process, and a
+       recycled PID is never a second old. #>
+    if ([math]::Abs(($parsedLive - $parsedRecorded).TotalSeconds) -le 1.5) {
+        return [pscustomobject]@{
+            Decided = $true; Alive = $true
+            Reason  = "pid $recordedPid is running and started at $liveStart, as recorded"
+        }
+    }
+    return [pscustomobject]@{
+        Decided = $true; Alive = $false
+        Reason  = ("pid $recordedPid is running but started at $liveStart, not the recorded " +
+                   "$recordedStart - the recorded process is gone and its pid was reused")
+    }
+}
+
+function Show-GitResidue {
+    <# The second half of D6's proof. A dead owner says the run has no process; it
+       says nothing about what the run left in the worktree, and recovering a lock
+       without looking would hand the next command a repository mid-merge. #>
+    $indexState = Get-IndexStateClass
+    Write-Field 'LIVE_BRANCH' (Get-CheckedOutBranch)
+    Write-Field 'LIVE_HEAD' (Get-RefSha 'HEAD')
+    Write-Field 'LIVE_INDEX_STATE' $indexState
+    if (Test-CleanWorktree) {
+        Write-Field 'LIVE_WORKTREE' 'CLEAN'
+    } else {
+        Write-Field 'LIVE_WORKTREE' 'DIRTY'
+    }
+    return $indexState
+}
+
+function Convert-LegacyLock {
+    <# The named migration Assert-NoLegacyLock points at. Everything the legacy
+       file actually recorded is carried over; everything it never recorded is
+       re-derived from live Git and PRINTED, so no hash is adopted silently
+       (D5). The legacy file is archived, never deleted. #>
+    $legacy = Get-LegacyLockPath
+    Write-Step 'migrate legacy integration lock'
+    try {
+        $old = Get-Content -LiteralPath $legacy -Raw | ConvertFrom-Json
+    } catch {
+        Write-Bad "legacy lock is unreadable/corrupt: $legacy"
+        Write-Host '        Nothing can be migrated from it. Inspect it by hand.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    if (Test-Path -LiteralPath $script:StatePath) {
+        Write-Bad 'both a legacy lock and an active control state exist'
+        Write-Host "        legacy:  $legacy" -ForegroundColor Red
+        Write-Host "        control: $script:StatePath" -ForegroundColor Red
+        Write-Host '        Two runs cannot be active. Resolve by hand; nothing was changed.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    $branch = ''
+    $returnBranch = ''
+    if ($null -ne $old.PSObject.Properties['branch']) { $branch = ([string]$old.branch).Trim() }
+    if ($null -ne $old.PSObject.Properties['return_branch']) { $returnBranch = ([string]$old.return_branch).Trim() }
+    $phase = ''
+    if ($null -ne $old.PSObject.Properties['phase']) { $phase = ([string]$old.phase).Trim() }
+    if (@($PHASE_INTEGRATING, $PHASE_VERIFIED) -notcontains $phase) {
+        Write-Bad "legacy lock is in phase '$phase', which is not a continuable run"
+        Write-Host "        Remove it by hand once you have checked the worktree: $legacy" -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    if (-not (Test-LocalBranch $returnBranch)) {
+        Write-Bad "legacy lock's return branch '$returnBranch' is not a valid local branch"
+        return $EXIT_BLOCKED
+    }
+
+    $hashes = New-StateHashes $branch $returnBranch
+    Write-Warn 'the legacy lock recorded no state hashes; these are RE-DERIVED from live Git now:'
+    foreach ($field in @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state')) {
+        Write-Field ('MIGRATED_' + $field.ToUpperInvariant()) ([string]$hashes.$field)
+    }
+    Write-Warn 'the pre-run SHA D16 restores to is therefore the CURRENT return-branch tip, not a recorded one'
+
+    $state = New-ControlState -Kind $KIND_INTEGRATE -Phase $phase -Lane $script:Root `
+        -Branch $branch -ReturnBranch $returnBranch -Hashes $hashes
+    $state.run_id = $script:InvocationRunId
+    $payload = Get-StatePayload $state
+    if ($null -ne $old.PSObject.Properties['candidate']) { $payload.candidate = $old.candidate }
+    if ($null -ne $old.PSObject.Properties['t3_policy']) { $payload.policy = $old.t3_policy }
+    if ($null -ne $old.PSObject.Properties['t3_plan_digest'] -and $old.t3_plan_digest) {
+        $payload.plan = [pscustomobject]@{
+            path           = ''
+            plan_digest    = $old.t3_plan_digest
+            catalog_digest = $old.t3_catalog_digest
+        }
+        Write-Warn 'the legacy lock recorded no plan PATH; pass -EvidencePlanPath to verify'
+    }
+    if (-not (New-ControlStateAcquisition $state)) {
+        Write-Bad "another run acquired the control state during migration: $script:StatePath"
+        return $EXIT_BLOCKED
+    }
+    Set-BoundRunId $state
+
+    $archiveDir = Join-Path (Get-CommonDir) $CONTROL_ARCHIVE_DIR
+    if (-not (Test-Path -LiteralPath $archiveDir)) {
+        New-Item -ItemType Directory -Path $archiveDir -Force | Out-Null
+    }
+    $archived = Join-Path $archiveDir ($LEGACY_LOCK_NAME + '.migrated-' + ($script:InvocationRunId -replace '[^0-9A-Za-z._-]', '-'))
+    Move-Item -LiteralPath $legacy -Destination $archived -Force
+    Write-Ok "legacy lock archived: $archived"
+    Write-Ok "run $($state.run_id) now holds the lane at phase $phase"
+    Show-GitResidue | Out-Null
+    return $EXIT_OK
+}
+
+function Cmd-RecoverLock {
+    <#
+        D6: recovery, not override. This command answers exactly one question -
+        may this lane's control state change hands - and it answers it with the
+        owner triple plus live Git, never with a timeout. It re-owns; it never
+        decides what happens next. `abort` (and, from AP-7, `resume`) do that,
+        and they run their full normal guard pass.
+    #>
+    if (Test-Path -LiteralPath (Get-LegacyLockPath)) {
+        return (Convert-LegacyLock)
+    }
+    $state = Read-ControlState
+    if ($null -eq $state) {
+        Write-Bad "no active run to recover: $script:StatePath"
+        return $EXIT_ILLEGAL
+    }
+    Set-BoundRunId $state
+    if ($null -eq (Get-StatePayload $state)) {
+        Write-Bad "active run has operation_kind '$($state.operation_kind)', which this build cannot act on"
+        return $EXIT_ILLEGAL
+    }
+
+    Write-Step "inspect run $($state.run_id) (phase $($state.phase))"
+    $verdict = Test-RecordedOwner $state.owner
+    Write-Field 'OWNER_PID' ([string]$state.owner.pid)
+    Write-Field 'OWNER_HOST' ([string]$state.owner.host)
+    Write-Field 'OWNER_STARTED' ([string]$state.owner.process_start_time)
+    Write-Field 'OWNER_VERDICT' $verdict.Reason
+    $indexState = Show-GitResidue
+
+    if (-not $verdict.Decided) {
+        Write-Bad 'the recorded owner cannot be PROVEN gone - the lock does not change hands'
+        Write-Host '        Elapsed time is never evidence here (D6).' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    if ($verdict.Alive) {
+        Write-Bad 'the recorded owner is still running - the lock does not change hands'
+        Write-Host '        Let that run finish, or stop it, before recovering.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+
+    $recordedIndex = ''
+    if ($null -ne $state.state_hashes.PSObject.Properties['index_state']) {
+        $recordedIndex = [string]$state.state_hashes.index_state
+    }
+    if ($indexState -cne $recordedIndex) {
+        Write-Bad "live merge/index state '$indexState' is not the '$recordedIndex' this run recorded"
+        Write-Host '        The owner is gone but the repository is not where the run left it;' -ForegroundColor Yellow
+        Write-Host '        that is out-of-band Git and is never adopted (D5). Resolve by hand.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+
+    $state.owner = Get-OwnerIdentity
+    Write-ControlState $state
+    Write-Ok "owner proven gone; run $($state.run_id) re-owned by pid $($state.owner.pid)"
+    Write-Host ""
+    Write-Host 'Recovery is not a decision. Choose one, and it runs the full guard pass:' -ForegroundColor Gray
+    Write-Host "  .\tools\dev-lanes.ps1 abort -RepoRoot $script:Root" -ForegroundColor White
+    Write-Host "  .\tools\dev-lanes.ps1 verify -RepoRoot $script:Root ..." -ForegroundColor White
+    return $EXIT_OK
+}
+
+# ============================================================================
 # main
 # ============================================================================
 
-if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
-    Write-Bad "repo root not found: $RepoRoot"
-    exit $EXIT_ILLEGAL
-}
-$script:Root = (Resolve-Path -LiteralPath $RepoRoot).Path
+# D8: minted before anything can refuse, so even an invocation that never reaches
+# a control state carries an identity the orchestrator can correlate. Once a run
+# is read or acquired, Set-BoundRunId promotes the RUN's id over this one.
+$script:InvocationRunId = 'run:' + [guid]::NewGuid().ToString('N')
+$script:BoundRunId = ''
+$script:ReceiptPath = ''
+$script:PlanPath = ''
 $script:LastGitExit = 0
 # Assigned only on the branches that take them, but read unconditionally when
 # status reports itself - and Set-StrictMode 2.0 throws on an unassigned read.
 $script:FetchPerformed = $false
 $script:FetchRefused = $false
 
+if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
+    Write-Bad "repo root not found: $RepoRoot"
+    $script:Root = $RepoRoot
+    $script:StatePath = ''
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+$script:Root = (Resolve-Path -LiteralPath $RepoRoot).Path
+
 try {
-    $script:LockPath = Get-LockPath
+    $script:StatePath = Get-ControlStatePath
 } catch {
     Write-Bad "not a git repository: $script:Root"
-    exit $EXIT_ILLEGAL
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 
 if (-not $Branch) {
@@ -1358,16 +2088,42 @@ if (-not $Branch) {
 }
 
 if (($Command -notin @('prepare', 'verify')) -and
-    ($EvidencePlanPath -or $EvidenceBundlePath -or $ExecutionOwner)) {
+    ($EvidencePlanPath -or $EvidenceBundlePath -or $OutputRoot -or $ExecutionOwner)) {
     Write-Bad "T3 evidence parameters are not valid for '$Command'"
-    exit $EXIT_ILLEGAL
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+if ($Command -cne 'recover' -and $RecoveryAction) {
+    Write-Bad "a recovery action is valid only for 'recover'"
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+if ($Command -ceq 'recover' -and -not $RecoveryAction) {
+    Write-Bad "recover requires an action: lock"
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 
-switch ($Command) {
-    'status'    { exit (Cmd-Status) }
-    'preflight' { if (Invoke-Preflight -branch $Branch) { exit $EXIT_OK } else { exit $EXIT_BLOCKED } }
-    'prepare'   { exit (Cmd-Prepare -branch $Branch) }
-    'verify'    { exit (Cmd-Verify) }
-    'abort'     { exit (Cmd-Abort) }
-    'release'   { exit (Cmd-Release) }
+# One try around the dispatch, so an unexpected exception is a REPORTED crash
+# rather than a raw PowerShell trace with no result block behind it. The exit
+# code stays 1, exactly what an unhandled exception produced before; RESULT is
+# what separates the two (D8).
+try {
+    $code = $EXIT_ILLEGAL
+    switch ($Command) {
+        'status'    { $code = Cmd-Status }
+        'preflight' {
+            if (Invoke-Preflight -branch $Branch) { $code = $EXIT_OK } else { $code = $EXIT_BLOCKED }
+        }
+        'prepare'   { $code = Cmd-Prepare -branch $Branch }
+        'verify'    { $code = Cmd-Verify }
+        'abort'     { $code = Cmd-Abort }
+        'release'   { $code = Cmd-Release }
+        'recover'   { $code = Cmd-RecoverLock }
+    }
+} catch {
+    Write-Bad "unexpected controller failure: $($_.Exception.Message)"
+    Write-Host "        $($_.ScriptStackTrace)" -ForegroundColor Gray
+    Exit-Controller -Code $EXIT_BLOCKED -Result 'ERROR'
 }
+
+$result = 'BLOCKED'
+if ($code -eq $EXIT_OK) { $result = 'PASS' }
+Exit-Controller -Code $code -Result $result -ReceiptPath $script:ReceiptPath
