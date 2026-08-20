@@ -63,6 +63,7 @@ from Gepetto.E3.quality import (
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
 from Gepetto.E3.quality.execution import ExecutionReceipt, execute_plan_batch
+from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv
 
 CANDIDATE = "a" * 64
 FOREIGN_CANDIDATE = "b" * 64
@@ -173,6 +174,11 @@ def t3(catalog, path="bounded.py", policy=IntegrationPolicy.OFF):
 
 
 def receipt(plan, catalog, batch, *, policy=IntegrationPolicy.OFF, code=0, probe=None):
+    def runner(argv, cwd):
+        if code == 0:
+            write_covering_trace_from_argv(argv, batch)
+        return SimpleNamespace(returncode=code, stdout="ok", stderr="")
+
     return execute_integration_batch(
         plan=plan,
         catalog=catalog,
@@ -184,9 +190,7 @@ def receipt(plan, catalog, batch, *, policy=IntegrationPolicy.OFF, code=0, probe
         canonical_python=Path(r"D:\python.exe"),
         powershell_path=Path("pwsh.exe"),
         candidate_probe=probe or (lambda: CANDIDATE),
-        runner=lambda argv, cwd: SimpleNamespace(
-            returncode=code, stdout="ok", stderr=""
-        ),
+        runner=runner,
     )
 
 
@@ -397,8 +401,10 @@ class TestProductionBundleCLI:
         calls = []
         monkeypatch.setattr(
             integration_module, "_default_runner",
-            lambda argv, cwd: calls.append(argv) or SimpleNamespace(
-                returncode=0, stdout="ok", stderr=""
+            lambda argv, cwd: (
+                calls.append(argv)
+                or write_covering_trace_from_argv(argv, plan.batches[0])
+                or SimpleNamespace(returncode=0, stdout="ok", stderr="")
             ),
         )
         receipt_path = tmp_path / "full-receipt.json"
@@ -695,8 +701,10 @@ class TestIntegrationPlanning:
             canonical_python=Path(r"D:\python.exe"),
             powershell_path=Path("pwsh.exe"),
             candidate_probe=lambda: CANDIDATE,
-            runner=lambda argv, cwd: calls.append(argv) or SimpleNamespace(
-                returncode=0, stdout="ok", stderr=""
+            runner=lambda argv, cwd: (
+                calls.append(argv)
+                or write_covering_trace_from_argv(argv, plan.batches[0])
+                or SimpleNamespace(returncode=0, stdout="ok", stderr="")
             ),
         )
         assert any(item.startswith("--basetemp=") for item in calls[0])
@@ -751,8 +759,9 @@ class TestBundleValidation:
             canonical_python=Path(r"D:\python.exe"),
             powershell_path=Path("pwsh.exe"),
             source_probe=lambda: development.source_identity,
-            runner=lambda argv, cwd: SimpleNamespace(
-                returncode=0, stdout="ok", stderr=""
+            runner=lambda argv, cwd: (
+                write_covering_trace_from_argv(argv, dev_batch)
+                or SimpleNamespace(returncode=0, stdout="ok", stderr="")
             ),
         )
         plan = t3(catalog)

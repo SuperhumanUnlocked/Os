@@ -41,6 +41,10 @@ from Gepetto.E3.quality import (
     execute_integration_batch,
     representative_catalog,
 )
+from Gepetto.E3.quality.member_coverage import (
+    plant_member_stubs,
+    write_covering_trace_from_argv,
+)
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
@@ -141,6 +145,8 @@ _MIRRORED = (
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/gepetto_node_trace.py",
+    "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )
@@ -221,6 +227,7 @@ class Lanes:
         ):
             (self.repo / rel).mkdir(parents=True, exist_ok=True)
         (self.repo / "seed.txt").write_text("seed\n", encoding="utf-8")
+        plant_member_stubs(self.repo)
         _git(self.repo, "add", "-A")
         for name in _HOOKS:
             _git(self.repo, "update-index", "--chmod=+x", f".githooks/{name}")
@@ -491,9 +498,12 @@ class Lanes:
                 canonical_python=Path(sys.executable),
                 powershell_path=Path(self.shell.path),
                 candidate_probe=lambda: self.payload()["candidate"],
-                runner=lambda argv, cwd: type(
-                    "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
-                )(),
+                runner=lambda argv, cwd, _batch=batch: (
+                    write_covering_trace_from_argv(argv, _batch)
+                    or type(
+                        "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
+                    )()
+                ),
             )
             for batch in plan.batches
             if batch.provider != omit_provider

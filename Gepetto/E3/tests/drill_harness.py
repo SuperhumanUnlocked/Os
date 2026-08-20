@@ -105,6 +105,8 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/quality/execution.py",
     "Gepetto/E3/quality/identity.py",
     "Gepetto/E3/quality/integration.py",
+    "Gepetto/E3/quality/gepetto_node_trace.py",
+    "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/source.py",
 )
@@ -695,6 +697,8 @@ class DrillRepo:
         # around its own repository's guards would be drilling nothing.
         if provider_stub:
             self.write(PROVIDER_STUB_PATH, PROVIDER_STUB_SOURCE)
+            from Gepetto.E3.quality.member_coverage import plant_member_stubs
+            plant_member_stubs(self.root)
 
         hooks_dir = self.root / HOOKS_PATH
         if hooks:
@@ -1104,6 +1108,18 @@ class DrillRepo:
                 f"{sys.version_info.major}.{sys.version_info.minor}"
             ),
         )
+        batch = next((item for item in plan.batches if item.id == batch_id), None)
+        if batch is None:
+            raise DrillError(f"plan has no batch {batch_id}")
+        from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv
+
+        def runner(argv, cwd):
+            if returncode == 0:
+                write_covering_trace_from_argv(argv, batch)
+            return subprocess.CompletedProcess(
+                list(argv), returncode, "provider stand-in", ""
+            )
+
         receipt = execute_integration_batch(
             plan=plan,
             catalog=_catalog(root, execution_owner),
@@ -1114,9 +1130,7 @@ class DrillRepo:
             lane_root=root,
             canonical_python=Path(canonical_python).resolve(),
             powershell_path=Path(_first_edition().path),
-            runner=lambda argv, cwd: subprocess.CompletedProcess(
-                list(argv), returncode, "provider stand-in", ""
-            ),
+            runner=runner,
         )
         target = self.receipt_path(batch_id)
         target.parent.mkdir(parents=True, exist_ok=True)
