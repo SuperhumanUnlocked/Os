@@ -70,7 +70,8 @@ from Gepetto.E3.tests.drill_harness import (
 pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
-EXIT_BLOCKED = 1
+# One code per D8 verdict; the refusal names are call-site intent.
+EXIT_BLOCKED = 2
 EXIT_ILLEGAL = 2
 
 LANE = "Lane1_Feature_BL999_Drill_Lane"
@@ -961,6 +962,40 @@ def test_every_new_terminal_path_emits_the_result_block(
     assert block["EXIT_CODE"] == str(exit_code)
     assert block["RUN_ID"].startswith("run:")
     assert block["RECEIPT_PATH"] == ""
+
+
+def test_every_refusal_exits_two_whatever_guard_produced_it(
+    retirable: DrillRepo, tmp_path: Path
+) -> None:
+    """The unified exit contract: RESULT=BLOCKED pairs with EXIT_CODE=2, always.
+
+    Four different guards refuse below -- a completed preview carrying a blocking
+    verdict, a live worktree occupancy, an invocation that never made sense, and a
+    phase gate with no run to act on -- and the operator gets one code for all
+    four. A blocking preview used to exit 1 and a malformed invocation 2, so the
+    same answer read as two different things depending on which guard caught it
+    first, and an orchestrator branching on the code branched on the guard.
+
+    Asserted as the literal 2, not as EXIT_BLOCKED: a contract a test can restate
+    by editing its own constant is not pinned to anything.
+    """
+    occupied = build_drill_repo(tmp_path, name="occupied", commits=2)
+    occupied.mirror_lane_root()
+    occupied.lane_branch(LANE)
+    occupied.merge_into_origin_master(LANE)
+
+    shapes = {
+        "blocking preview": _retire(retirable, "Lane1_Bugfix_BL1_Name"),
+        "worktree occupancy": _retire(occupied, LANE, "-Apply"),
+        "malformed invocation": retirable.run_dev_lanes("retire", "-Apply"),
+        "no run to recover": _recover(retirable, "resume", "-Apply"),
+    }
+
+    for name, result in shapes.items():
+        block = _result_block(result)
+        assert block["RESULT"] == "BLOCKED", (name, _output(result))
+        assert block["EXIT_CODE"] == "2", (name, _output(result))
+        assert result.returncode == 2, (name, _output(result))
 
 
 # --- (i) D17 as a static property of the implementation -------------------

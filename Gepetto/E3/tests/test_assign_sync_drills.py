@@ -74,9 +74,10 @@ from Gepetto.E3.tests.drill_harness import (
 pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
-EXIT_BLOCKED = 1
+# One code per D8 verdict; the refusal names are call-site intent.
+EXIT_BLOCKED = 2
 EXIT_ILLEGAL = 2
-EXIT_CONFLICT = 3
+EXIT_CONFLICT = 2
 
 LANE = "Lane1_Feature_BL999_Drill_Lane"
 NEW_LANE = "Lane2_Feature_BL998_Drill_Successor"

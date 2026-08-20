@@ -57,7 +57,7 @@ from Gepetto.E3.tests.drill_harness import (
 pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
-EXIT_BLOCKED = 1
+EXIT_BLOCKED = 2
 
 TARGET = "Lane1_Feature_BL999_Drill_Target"
 RETURN_BRANCH = "Lane1_Feature_BL998_Drill_Return"

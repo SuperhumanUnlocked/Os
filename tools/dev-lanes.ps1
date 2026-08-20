@@ -23,7 +23,8 @@
                                    -> ABORTED -> IDLE
     A command invoked in an illegal phase is a hard error and leaves the control
     state untouched. Every terminal path prints RESULT/EXIT_CODE/RUN_ID/
-    RECEIPT_PATH.
+    RECEIPT_PATH, with EXIT_CODE 0 PASS / 2 BLOCKED / 3 ERROR (1 FAIL is
+    reserved: this tool renders no verdict).
 
     MUTATION MATRIX (D17) - the invariant this header used to state as a blanket
     "never commits, pushes, resets, cleans, stashes, forces, or resolves
@@ -288,10 +289,26 @@ $BRANCH_GRAMMAR = '^Lane(?<lane>[1-9][0-9]*)_(?<type>[A-Za-z]+)_BL(?<bl>[0-9]+)_
 $BRANCH_TYPES = @('Feature', 'Maintenance')
 
 # --- exit codes -------------------------------------------------------------
+<# The exit code IS the D8 RESULT, one code per verdict and no second dialect:
+
+     0 PASS   1 FAIL   2 BLOCKED   3 ERROR
+
+   the same mapping tools\lane-exec.ps1 speaks, so an orchestrator reads one
+   contract across the gate and the controller instead of two.
+
+   1 is reserved and never returned here: FAIL is a rendered verdict and this
+   tool renders none - it completes, refuses, or crashes.
+
+   A refusal is a refusal whichever guard produced it, so BLOCKED has exactly one
+   code. The two names below are call-site intent, not two outcomes: EXIT_BLOCKED
+   reads as "a precondition said no", EXIT_ILLEGAL as "wrong phase, or an
+   invocation that never made sense". A merge conflict had a third code and a
+   third name until the contract was unified; it was always a refusal, and it is
+   EXIT_BLOCKED now. #>
 $EXIT_OK = 0
-$EXIT_BLOCKED = 1     # a precondition said no
-$EXIT_ILLEGAL = 2     # wrong phase / bad invocation
-$EXIT_CONFLICT = 3    # merge conflict, auto-aborted
+$EXIT_BLOCKED = 2     # a precondition said no
+$EXIT_ILLEGAL = 2     # wrong phase / bad invocation - the same verdict, named
+$EXIT_ERROR = 3       # the controller itself failed
 
 # ============================================================================
 # helpers
@@ -312,11 +329,11 @@ function Exit-Controller {
         Four short self-contained lines: Windows PowerShell 5.1 hard-wraps
         console output mid-phrase, so no fact may share a line with another.
 
-        RESULT is not derived from the exit code, because the codes predate the
-        contract and are unchanged by it: 1/2/3 are all refusals (BLOCKED) and an
-        unexpected exception also leaves 1, which only RESULT=ERROR separates.
-        FAIL is reserved for a rendered verdict and this tool renders none - it
-        completes, refuses, or crashes.
+        RESULT and the exit code now say the same thing: 0 PASS, 2 BLOCKED,
+        3 ERROR, with 1 (FAIL) reserved for a rendered verdict this tool never
+        produces. Both are printed anyway - the block is what an orchestrator
+        parses, and a shell that swallows the code (`pwsh -Command` collapses any
+        non-zero to 1) must not be able to lose the verdict with it.
     #>
     param(
         [Parameter(Mandatory = $true)][int]$Code,
@@ -1789,7 +1806,7 @@ function Cmd-Status {
     # D7. The tool reports what git can prove and stops there. Assignment and
     # Maintenance approval are organizational authority, not technical facts, and
     # a tool that guessed at them would be inventing permission.
-    Write-Field 'DECLARED' 'not asserted by this tool - see D:\Gepetto_PM (master.md 2.10, BacklogMaster.md)'
+    Write-Field 'DECLARED' 'not asserted by this tool - see D:\Gepetto_PM (master.md 2.10, Core\Backlog.md)'
 
     foreach ($worktree in (Get-Worktrees)) {
         Write-LaneBlock $worktree $fresh $state
@@ -1955,7 +1972,7 @@ function Cmd-Prepare {
         Write-GitDetail $merged
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         Write-Host "phase: $PHASE_ABORTED (run closed)" -ForegroundColor Yellow
-        return $EXIT_CONFLICT
+        return $EXIT_BLOCKED
     }
 
     $candidate = Get-CandidateFingerprint
@@ -3385,7 +3402,7 @@ function Cmd-SyncPrepare {
         Write-Host "    .\tools\dev-lanes.ps1 sync prepare -RepoRoot $script:Root -Apply" -ForegroundColor White
         Write-Host '  or give up on this sync:' -ForegroundColor Gray
         Write-Host "    .\tools\dev-lanes.ps1 abort -RepoRoot $script:Root" -ForegroundColor White
-        return $EXIT_CONFLICT
+        return $EXIT_BLOCKED
     }
 
     if ($mergeExit -ne 0) {
@@ -4862,7 +4879,7 @@ try {
 } catch {
     Write-Bad "unexpected controller failure: $($_.Exception.Message)"
     Write-Host "        $($_.ScriptStackTrace)" -ForegroundColor Gray
-    Exit-Controller -Code $EXIT_BLOCKED -Result 'ERROR'
+    Exit-Controller -Code $EXIT_ERROR -Result 'ERROR'
 }
 
 $result = 'BLOCKED'

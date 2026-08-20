@@ -145,7 +145,9 @@ _MIRRORED = (
     "Gepetto/E3/quality/integration.py",
 )
 
-EXIT_OK, EXIT_BLOCKED, EXIT_ILLEGAL, EXIT_CONFLICT = 0, 1, 2, 3
+# One code per D8 verdict: 0 PASS / 2 BLOCKED / 3 ERROR, 1 FAIL reserved.
+# The three refusal names are call-site intent; the controller has one code.
+EXIT_OK, EXIT_BLOCKED, EXIT_ILLEGAL, EXIT_CONFLICT = 0, 2, 2, 2
 
 
 def _elevated():

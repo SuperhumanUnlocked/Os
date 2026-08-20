@@ -69,8 +69,10 @@ from Gepetto.E3.tests.drill_harness import (
 pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
-EXIT_BLOCKED = 1
+# One code per D8 verdict; the refusal names are call-site intent.
+EXIT_BLOCKED = 2
 EXIT_ILLEGAL = 2
+EXIT_ERROR = 3
 
 TARGET = "Lane1_Feature_BL999_Drill_Target"
 RETURN_BRANCH = "Lane1_Feature_BL998_Drill_Return"
@@ -424,7 +426,9 @@ def test_every_terminal_path_of_prepare_and_abort_emits_the_block(
     crashed = lane.run_dev_lanes("abort")
     block = _result_block(crashed)
     assert block["RESULT"] == "ERROR", _output(crashed)
-    assert block["EXIT_CODE"] == str(EXIT_BLOCKED)
+    # ERROR no longer shares a code with anything: 3 is its own, and 1 would
+    # have read as the FAIL verdict this tool never renders.
+    assert block["EXIT_CODE"] == str(EXIT_ERROR)
     assert block["RUN_ID"] == _state(lane)["run_id"]
     assert "unexpected controller failure" in _output(crashed)
 

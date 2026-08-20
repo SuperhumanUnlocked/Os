@@ -225,11 +225,11 @@ def _bind_scope(
     try:
         with manifest.open("xb") as stream:
             stream.write(payload)
-    except FileExistsError:
+    except FileExistsError as error:
         if not manifest.is_file() or manifest.read_bytes() != payload:
             raise AssessmentRunnerError(
                 f"evidence_root was concurrently bound to another scope: {root}"
-            )
+            ) from error
 
 
 def _inside_scope(location: str | Path, root: Path) -> Path | None:
