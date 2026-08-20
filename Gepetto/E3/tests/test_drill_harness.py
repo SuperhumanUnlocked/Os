@@ -21,7 +21,7 @@
 # DependsOn: ["pytest"]
 # ---
 
-"""Self-tests for the BL-129 temp-repo drill harness."""
+"""Self-tests for the temp-repo drill harness."""
 
 from __future__ import annotations
 
@@ -289,7 +289,7 @@ def test_builders_leave_cwd_and_environment_unchanged(tmp_path: Path) -> None:
     assert race.fetched is False
 
 
-# --- PowerShell probe (AP-2+ platform axis) -------------------------------
+# --- PowerShell probe -----------------------------------------------------
 
 def test_powershell_probe_reports_resolvable_editions() -> None:
     editions = powershell_editions()
@@ -298,4 +298,4 @@ def test_powershell_probe_reports_resolvable_editions() -> None:
     for edition in editions:
         assert edition.path.is_file()
     if not editions:
-        pytest.skip("no PowerShell edition installed; AP-2+ drills will skip here")
+        pytest.skip("no PowerShell edition installed; the drills that need one skip")

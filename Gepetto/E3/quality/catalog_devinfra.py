@@ -109,13 +109,13 @@ T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
-# AP-5b. The lane-lifecycle Families are enumerated against two evidence bodies
+# The lane-lifecycle Families are enumerated against two evidence bodies
 # and nothing else. test_dev_lanes.py is the PS 5.1/7.x subprocess matrix; the
-# AP-2/AP-5a drills under Gepetto/E3/tests reach the states the matrix cannot
+# drills under Gepetto/E3/tests reach the states the matrix cannot
 # reproduce in place -- a stale target, a foreign upstream, a legacy lock, a dead
 # lock owner, an injected merge failure, out-of-band movement mid-run.
 #
-# Granularity follows the AP-4c precedent: a container is named whole when every
+# Granularity rule: a container is named whole when every
 # case inside it proves the same Family property, and is broken down to node ids
 # only where it straddles two Families. TestReturnBranchFreshness, TestHappyPath
 # and TestIllegalPhase straddle; nothing else does.
@@ -192,10 +192,10 @@ _STATE_MACHINE_DRILLS: tuple[str, ...] = (
     f"{LIFECYCLE_DRILLS}::test_freshness_is_stamped_and_never_implied",
     f"{LIFECYCLE_DRILLS}::test_status_never_asserts_declared_authority",
     # Whole module: every case in it drills one discriminated control state --
-    # acquisition, the pre-BL-129 lock, the D5 binding, D16 abort, the D8 result
+    # acquisition, the legacy lock, the D5 binding, D16 abort, the D8 result
     # contract, D6 lock recovery. None of it proves anything else.
     CONTROL_STATE_DRILLS,
-    # AP-8, same rule and the same reason it is named here rather than left to
+    # Same rule and the same reason it is named here rather than left to
     # dev.lifecycle_drill_surface: every case drives `integrate start|elevated|
     # continue` through the phases of one integrate run, and the trigger that has
     # to reach them is `tools/dev-lanes.ps1`. Without this line the orchestration
@@ -225,7 +225,7 @@ _MUTATION_SENTINEL_EVIDENCE: tuple[str, ...] = (
 
 
 def devinfra_families() -> tuple[EvidenceFamily, ...]:
-    """Build the frozen AP-2d Families without filesystem-dependent state."""
+    """Build the frozen Families without filesystem-dependent state."""
     lane_exec = LANE_EXEC_TESTS
     dev_lanes = DEV_LANES_TESTS
     return (

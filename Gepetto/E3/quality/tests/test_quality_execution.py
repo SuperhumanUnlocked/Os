@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Adversarial AP-3 provider authorization, context, source mutation, catalog, receipt, and satisfaction proofs."
+# Summary: "Adversarial provider authorization, context, source mutation, catalog, receipt, and satisfaction proofs."
 # DocID: "bl118-quality-execution-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityExecution"]
@@ -441,7 +441,7 @@ class TestOutcomeAndSatisfaction:
 
 
 class TestMessagePrecision:
-    """AP-3 / concept 2.7. Each of these replays a real incident where the message
+    """Concept 2.7. Each of these replays a real incident where the message
     named a symptom and sent the operator hunting for the wrong cause."""
 
     def owner_shifted(self, catalog, owner):

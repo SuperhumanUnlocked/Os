@@ -23,7 +23,7 @@
 # DependsOn: ["pytest"]
 # ---
 
-"""Drills for the BL-129 T3 orchestration (AP-8).
+"""Drills for the T3 orchestration.
 
 What is real here and what is simulated, stated once so no case has to imply it:
 the controller, the T3 CLI, git, PowerShell and the provider runs are real, and
@@ -59,6 +59,21 @@ from Gepetto.E3.tests.drill_harness import (
     requires_git,
     requires_powershell,
 )
+from Gepetto.E3.tests.drill_harness import (
+    dead_pid as _dead_pid,
+)
+from Gepetto.E3.tests.drill_harness import (
+    out_of_band_commit as _out_of_band_commit,
+)
+from Gepetto.E3.tests.drill_harness import (
+    output as _output,
+)
+from Gepetto.E3.tests.drill_harness import (
+    read_state as _state,
+)
+from Gepetto.E3.tests.drill_harness import (
+    result_block as _result_block,
+)
 
 # D26/E2, as for the rest of this tree: every case builds a throwaway repository,
 # drives a real PowerShell child and executes a real provider run.
@@ -83,30 +98,6 @@ UNMAPPED_SURFACE = "unmapped-lane-change.txt"
 
 
 # --- shared plumbing -------------------------------------------------------
-
-def _output(result) -> str:
-    return result.stdout + result.stderr
-
-
-def _result_block(result) -> dict[str, str]:
-    """The D8 block, parsed the way an orchestrator is supposed to parse it.
-
-    Exactly one block per run is part of the contract -- an orchestration that
-    spawns four T3 children could easily leak theirs -- so two is a finding here
-    rather than something to tolerate.
-    """
-    block: dict[str, str] = {}
-    seen = 0
-    for line in _output(result).splitlines():
-        key, separator, value = line.partition("=")
-        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
-            continue
-        if key == "RESULT":
-            seen += 1
-        block[key] = value.strip()
-    assert seen == 1, f"expected exactly one RESULT line, saw {seen}"
-    return block
-
 
 def _lane(tmp_path: Path, surface: str, *, name: str = "work") -> DrillRepo:
     repo = build_drill_repo(tmp_path, name=name, commits=2)
@@ -160,10 +151,6 @@ def _continue(repo: DrillRepo, *extra: str):
     )
 
 
-def _state(repo: DrillRepo) -> dict | None:
-    return repo.read_control_state()
-
-
 def _batches(repo: DrillRepo, privilege: str) -> tuple[dict, ...]:
     return tuple(
         batch for batch in repo.plan_batches() if batch["privilege"] == privilege
@@ -202,29 +189,6 @@ def _plant_elevated_receipt(repo: DrillRepo) -> Path:
         execution_owner=OWNER,
         canonical_python=Path(sys.executable),
     )
-
-
-def _out_of_band_commit(repo: DrillRepo, ref: str) -> str:
-    """A real commit written straight onto a ref, with no worktree involved."""
-    tree = repo.out(repo.root, "rev-parse", f"{ref}^{{tree}}")
-    parent = repo.sha(ref)
-    created = repo.out(
-        repo.root, "commit-tree", tree, "-p", parent, "-m", "out-of-band move",
-    ).strip()
-    repo.git(repo.root, "update-ref", ref, created)
-    return created
-
-
-def _dead_pid() -> int:
-    finished = subprocess.Popen(
-        [sys.executable, "-c", "pass"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    finished.wait(timeout=60)
-    import psutil
-
-    assert not psutil.pid_exists(finished.pid), "pid was recycled immediately"
-    return finished.pid
 
 
 def _orphan_the_run(repo: DrillRepo) -> None:
@@ -588,7 +552,7 @@ def test_abort_mid_orchestration_restores_the_pre_run_state(lane: DrillRepo) -> 
 def test_recover_after_a_killed_start_routes_to_the_orchestrated_continuation(
     lane: DrillRepo,
 ) -> None:
-    """AP-7 routing, on a run this AP created. The route is the command the run's
+    """Recovery routing, on an orchestrated run. The route is the command the run's
     OWN entry point defines -- `verify` would ask for a bundle nothing assembled."""
     assert _start(lane).returncode == EXIT_OK
     _orphan_the_run(lane)

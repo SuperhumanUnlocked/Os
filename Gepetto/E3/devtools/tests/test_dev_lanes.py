@@ -1094,7 +1094,7 @@ class TestControlStateLifecycle:
 
 
 class TestMergeFailure:
-    """D20 disposition (AP-5). The conflict path is unreachable behind D14, but
+    """The conflict path is unreachable behind D14, but
     the restore machinery it guarded is not dead: every non-conflict merge
     failure lands on it too. This case reaches it through an injected merge
     failure and holds it to the D16 abort contract.
@@ -1233,11 +1233,11 @@ class TestLinkedWorktreeReturnBranch:
     def test_merge_failure_with_a_blocked_return_preserves_the_run(
         self, linked_lanes
     ):
-        """The case the pre-BL-129 lock could not represent at all.
+        """The case the legacy lock could not represent at all.
 
         The merge failed AND the return branch could not be restored, so the lane
-        is stranded on master. Before AP-5 no lock existed yet at this point and
-        the tool reported "Recovery is incomplete; no durable integration lock was
+        is stranded on master. The tool used to hold no record at this point and
+        reported "Recovery is incomplete; no durable integration lock was
         created" -- an unrecoverable state with no record of it. Acquisition now
         precedes the first mutation, so the run survives to be recovered.
         """

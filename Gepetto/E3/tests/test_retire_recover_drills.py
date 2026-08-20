@@ -12,8 +12,8 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the AP-7
-#   commands: `retire` with its double containment proof, its leased remote delete
+#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
+#   `retire` and `recover` commands: `retire` with its double containment proof, its leased remote delete
 #   and the lease race that refuses it, the D18 pending state its local `-d` can
 #   land in and the verified continuation out of it, `-D` never attempted; and
 #   `recover lock|resume|abort` -- the D6 owner proof, the state-hash gate on
@@ -24,27 +24,42 @@
 # DependsOn: ["pytest", "psutil"]
 # ---
 
-"""Drills for the BL-129 retire and recover lifecycle commands."""
+"""Drills for the retire and recover lifecycle commands."""
 
 from __future__ import annotations
 
 import json
 import re
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from Gepetto.E3.tests.drill_harness import (
     DEFAULT_BRANCH,
-    LANE_ROOT,
     DrillRepo,
     OwnerIdentity,
     build_drill_repo,
     current_owner,
     requires_git,
     requires_powershell,
+)
+from Gepetto.E3.tests.drill_harness import (
+    break_push as _break_push,
+)
+from Gepetto.E3.tests.drill_harness import (
+    controller_executable_lines as _executable_lines,
+)
+from Gepetto.E3.tests.drill_harness import (
+    dead_pid as _dead_pid,
+)
+from Gepetto.E3.tests.drill_harness import (
+    output as _output,
+)
+from Gepetto.E3.tests.drill_harness import (
+    read_state as _state,
+)
+from Gepetto.E3.tests.drill_harness import (
+    result_block as _result_block,
 )
 
 # D26/E2. Same reasoning as the sibling drill modules: every case here builds a
@@ -62,7 +77,6 @@ LANE = "Lane1_Feature_BL999_Drill_Lane"
 OTHER_LANE = "Lane2_Feature_BL998_Drill_Other"
 RETURN_BRANCH = "Lane1_Feature_BL997_Drill_Return"
 ORIGIN_MASTER = f"origin/{DEFAULT_BRANCH}"
-TOOL = LANE_ROOT / "tools" / "dev-lanes.ps1"
 
 PHASE_RETIRING = "RETIRING"
 PHASE_RETIRE_PENDING = "RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE"
@@ -70,25 +84,6 @@ PHASE_ASSIGN_PENDING = "ASSIGN_LOCAL_CREATED_PENDING_PUSH"
 
 
 # --- shared plumbing -------------------------------------------------------
-
-def _output(result) -> str:
-    return result.stdout + result.stderr
-
-
-def _result_block(result) -> dict[str, str]:
-    """The D8 block, parsed the way an orchestrator is supposed to parse it."""
-    block: dict[str, str] = {}
-    seen = 0
-    for line in _output(result).splitlines():
-        key, separator, value = line.partition("=")
-        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
-            continue
-        if key == "RESULT":
-            seen += 1
-        block[key] = value.strip()
-    assert seen == 1, f"expected exactly one RESULT line, saw {seen}"
-    return block
-
 
 def _snapshot(repo: DrillRepo) -> dict[str, str]:
     """Baseline taken past the fetch these commands perform themselves.
@@ -119,10 +114,6 @@ def _recover(repo: DrillRepo, action: str, *extra: str):
     return repo.run_dev_lanes("recover", action, *extra)
 
 
-def _state(repo: DrillRepo) -> dict | None:
-    return repo.read_control_state()
-
-
 def _remote_has(repo: DrillRepo, branch: str) -> bool:
     """Read the bare origin itself, not a remote-tracking ref this repo fetched.
 
@@ -132,21 +123,6 @@ def _remote_has(repo: DrillRepo, branch: str) -> bool:
     """
     listed = repo.out(repo.origin, "for-each-ref", "--format=%(refname)", "refs/heads")
     return f"refs/heads/{branch}" in listed.splitlines()
-
-
-def _dead_pid() -> int:
-    """A pid on this host that is provably not running any more."""
-    finished = subprocess.Popen(
-        [sys.executable, "-c", "pass"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    finished.wait(timeout=60)
-    try:
-        import psutil
-    except ImportError:  # pragma: no cover - psutil is a harness dependency
-        return finished.pid
-    assert not psutil.pid_exists(finished.pid), "pid was recycled immediately"
-    return finished.pid
 
 
 def _orphan(repo: DrillRepo, *, owner: OwnerIdentity | None = None) -> dict:
@@ -166,12 +142,6 @@ def _orphan(repo: DrillRepo, *, owner: OwnerIdentity | None = None) -> dict:
         json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     return state
-
-
-def _break_push(repo: DrillRepo) -> None:
-    """Make push fail while fetch keeps working (the D18 pending-state lever)."""
-    repo.git(repo.root, "config", "--local", "remote.origin.pushurl",
-             str(repo.base / "no-such-remote.git"))
 
 
 def _reject_push(repo: DrillRepo) -> None:
@@ -472,8 +442,9 @@ def test_status_renders_the_retire_run_the_control_state_holds(
 ) -> None:
     """`status` is a projection of the run, never a second source of it.
 
-    The retirement verdict itself is AP-4's and is derived per worktree; what AP-7
-    adds is the retire-kind payload, and a phase the projection could not render
+    The retirement verdict itself belongs to `status` and is derived per worktree;
+    what `retire` adds is the retire-kind payload, and a phase the projection
+    could not render
     would be a phase the operator can only read as raw JSON.
     """
     lane_tip = unmergeable.sha(f"refs/heads/{LANE}")
@@ -834,7 +805,16 @@ def test_resume_routes_an_integrate_run_to_its_own_next_command(
     assert "owner proven gone" in text
     assert f"resume authorized for integrate at phase {phase}" in text
     assert f"RESUME_ROUTE: .\\tools\\dev-lanes.ps1 {expected}" in text
-    assert _state(lane)["owner"]["pid"] != facts.owner.pid, "the lock changed hands"
+    # The whole triple, not the pid: D6 identifies an owner by pid + host + start
+    # time precisely because a pid is reusable, and under a parallel gate Windows
+    # really does hand the dead pid to the very shell that performs the recovery.
+    # Comparing the number alone reports that as "the lock did not change hands".
+    handed_to = _state(lane)["owner"]
+    assert (
+        handed_to["pid"], handed_to["host"], handed_to["process_start_time"]
+    ) != (
+        facts.owner.pid, facts.owner.host, facts.owner.process_start_time
+    ), "the lock changed hands"
     assert _state(lane)["phase"] == phase, "resume re-owns; it does not advance the run"
 
 
@@ -943,8 +923,8 @@ def test_the_options_block_names_exactly_the_recoveries_the_phase_has(
 def test_retire_takes_no_second_action_token(lane: DrillRepo) -> None:
     """The token set is validated against the command, not just against itself.
 
-    The `recover` half of that rule is drilled beside `sync` in the AP-6 module;
-    this is the command AP-7 adds to it.
+    The `recover` half of that rule is drilled beside `sync` in the assign/sync
+    module; this is `retire`'s own case.
     """
     result = lane.run_dev_lanes("retire", "lock")
     text = _output(result)
@@ -988,41 +968,6 @@ def test_every_new_terminal_path_emits_the_result_block(
 _MESSAGE_LINE = re.compile(
     r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
 )
-
-
-def _tool_source() -> str:
-    return TOOL.read_text(encoding="utf-8")
-
-
-def _executable_lines() -> list[tuple[str, str]]:
-    """(function name, line) for every line that is neither comment nor message.
-
-    Comment bodies legitimately NAME the forbidden verbs -- the header matrix
-    lists them and several comments explain why a rollback is not attempted -- so
-    a grep over the raw file would fail on the tool's own documentation.
-    """
-    lines: list[tuple[str, str]] = []
-    current = "<top level>"
-    in_block_comment = False
-    for raw in _tool_source().splitlines():
-        stripped = raw.strip()
-        if in_block_comment:
-            if "#>" in stripped:
-                in_block_comment = False
-            continue
-        if stripped.startswith("<#"):
-            if "#>" not in stripped:
-                in_block_comment = True
-            continue
-        if stripped.startswith("#"):
-            continue
-        match = re.match(r"function\s+([A-Za-z][\w-]*)", stripped)
-        if match:
-            current = match.group(1)
-        if _MESSAGE_LINE.search(raw):
-            continue
-        lines.append((current, raw))
-    return lines
 
 
 @pytest.mark.parametrize(

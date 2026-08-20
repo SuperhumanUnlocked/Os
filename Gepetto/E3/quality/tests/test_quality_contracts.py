@@ -18,7 +18,7 @@
 # DependsOn: ["pip:pytest"]
 # ---
 
-"""Adversarial tests for BL-118 AP-1 contracts and identity primitives."""
+"""Adversarial tests for the evidence contracts and identity primitives."""
 
 from __future__ import annotations
 

@@ -616,8 +616,8 @@ def result_block(result):
     """The D8 block as a dict, or None if the run never emitted one.
 
     Whitespace is normalized per line before matching: Windows PowerShell 5.1
-    hard-wraps a child's output at console width, and AP-2 lost half a day to a
-    marker that arrived split across two lines. Each D8 line is short enough to
+    hard-wraps a child's output at console width, and a marker that arrives split
+    across two lines has cost half a day before now. Each D8 line is short enough to
     survive on its own, and this reader does not assume it.
     """
     fields = {}
@@ -673,7 +673,7 @@ class TestResultContract:
     def test_no_non_terminal_line_can_be_read_as_the_verdict(self, launcher, lane):
         """The live confusion this fixes: the provenance child printed a bare
         'PASS' immediately before a failing run ended, and it was read as the
-        result twice (AP-1b, AP-2)."""
+        result twice."""
         r = run_tool(launcher, lane, "exit 1")
         lines = [" ".join(raw.split()) for raw in r.stdout.splitlines()]
         assert "[*] Provenance: OK" in lines, r.stdout

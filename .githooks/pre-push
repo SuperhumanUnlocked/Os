@@ -60,9 +60,9 @@ while read local_ref local_sha remote_ref remote_sha; do
     }
     resolve_canonical_python || exit 1
     common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 1
-    lock="$common/gepetto-run-state.json"
-    [ -r "$lock" ] || { echo 'BLOCK: readable VERIFIED run control state required for master push' >&2; exit 1; }
-    parsed=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("operation_kind")=="integrate" and d.get("phase")=="VERIFIED"; s=(d.get("state_hashes") or {}).get("head"); c=(d.get("integrate") or {}).get("candidate"); ok=lambda x,n:isinstance(x,str) and len(x)==n and all(y in "0123456789abcdef" for y in x); assert ok(s,40) and ok(c,64); print(s+"|"+c)' "$lock" 2>/dev/null) || {
+    state="$common/gepetto-run-state.json"
+    [ -r "$state" ] || { echo 'BLOCK: readable VERIFIED run control state required for master push' >&2; exit 1; }
+    parsed=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("operation_kind")=="integrate" and d.get("phase")=="VERIFIED"; s=(d.get("state_hashes") or {}).get("head"); c=(d.get("integrate") or {}).get("candidate"); ok=lambda x,n:isinstance(x,str) and len(x)==n and all(y in "0123456789abcdef" for y in x); assert ok(s,40) and ok(c,64); print(s+"|"+c)' "$state" 2>/dev/null) || {
         echo 'BLOCK: corrupt, unknown-schema, or non-VERIFIED run control state' >&2; exit 1;
     }
     tested=${parsed%%|*}

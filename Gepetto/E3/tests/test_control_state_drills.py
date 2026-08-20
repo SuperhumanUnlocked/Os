@@ -12,8 +12,8 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the AP-5
-#   control state: atomic create-new acquisition under contention, the one-active
+#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
+#   discriminated control state: atomic create-new acquisition under contention, the one-active
 #   invariant, archival of terminal runs, the named legacy-lock migration, D5
 #   state-hash binding, the D16 abort contract, the D8 result block on every
 #   terminal path, and the D6 owner check behind `recover lock`.
@@ -23,13 +23,11 @@
 # DependsOn: ["pytest", "psutil"]
 # ---
 
-"""Drills for the BL-129 discriminated run control state."""
+"""Drills for the discriminated run control state."""
 
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -45,6 +43,21 @@ from Gepetto.E3.tests.drill_harness import (
     foreign_owner,
     requires_git,
     requires_powershell,
+)
+from Gepetto.E3.tests.drill_harness import (
+    dead_pid as _dead_pid,
+)
+from Gepetto.E3.tests.drill_harness import (
+    out_of_band_commit as _out_of_band_commit,
+)
+from Gepetto.E3.tests.drill_harness import (
+    output as _output,
+)
+from Gepetto.E3.tests.drill_harness import (
+    read_state as _state,
+)
+from Gepetto.E3.tests.drill_harness import (
+    result_block as _result_block,
 )
 
 # D26/E2. The drill tree measures 409.7 s standalone: every case here builds a
@@ -65,29 +78,6 @@ ORIGIN_MASTER = f"origin/{DEFAULT_BRANCH}"
 
 
 # --- shared plumbing -------------------------------------------------------
-
-def _output(result) -> str:
-    return result.stdout + result.stderr
-
-
-def _result_block(result) -> dict[str, str]:
-    """The D8 block, parsed the way an orchestrator is supposed to parse it.
-
-    Exactly one block per run is part of the contract, so two would be a finding
-    rather than something to tolerate.
-    """
-    block: dict[str, str] = {}
-    seen = 0
-    for line in _output(result).splitlines():
-        key, separator, value = line.partition("=")
-        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
-            continue
-        if key == "RESULT":
-            seen += 1
-        block[key] = value.strip()
-    assert seen == 1, f"expected exactly one RESULT line, saw {seen}"
-    return block
-
 
 @pytest.fixture
 def lane(tmp_path: Path) -> DrillRepo:
@@ -119,40 +109,6 @@ def _verify(repo: DrillRepo, *, bundle: str = "drill-bundle.json"):
     )
 
 
-def _state(repo: DrillRepo) -> dict | None:
-    return repo.read_control_state()
-
-
-def _out_of_band_commit(repo: DrillRepo, ref: str) -> str:
-    """A real commit written straight onto a ref, with no worktree involved.
-
-    That is precisely what "out of band" means here: something moved a ref the
-    run had already bound to, and the run did not do it.
-    """
-    tree = repo.out(repo.root, "rev-parse", f"{ref}^{{tree}}")
-    parent = repo.sha(ref)
-    created = repo.out(
-        repo.root, "commit-tree", tree, "-p", parent, "-m", "out-of-band move",
-    ).strip()
-    repo.git(repo.root, "update-ref", ref, created)
-    return created
-
-
-def _dead_pid() -> int:
-    """A pid on this host that is provably not running any more."""
-    finished = subprocess.Popen(
-        [sys.executable, "-c", "pass"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
-    finished.wait(timeout=60)
-    try:
-        import psutil
-    except ImportError:  # pragma: no cover - psutil is a harness dependency
-        return finished.pid
-    assert not psutil.pid_exists(finished.pid), "pid was recycled immediately"
-    return finished.pid
-
-
 # --- (a) acquisition ------------------------------------------------------
 
 def test_concurrent_acquirers_produce_exactly_one_run(lane: DrillRepo) -> None:
@@ -170,7 +126,7 @@ def test_concurrent_acquirers_produce_exactly_one_run(lane: DrillRepo) -> None:
 
     blocks = [_result_block(result) for result in results]
     winners = [
-        block for block, result in zip(blocks, results)
+        block for block, result in zip(blocks, results, strict=True)
         if result.returncode == EXIT_OK
     ]
     assert len(winners) == 1, [
@@ -210,9 +166,9 @@ def test_the_common_block_is_exactly_the_declared_shape(lane: DrillRepo) -> None
         "head", "target_tip", "return_tip", "origin_master", "index_state",
     }
     # The discriminated half hangs off the kind's own key, so a later kind adds
-    # a sibling instead of reshaping anything above it. AP-8 added the four fields
-    # the orchestration needs; `prepare` writes them too (as null/'prepare'), so
-    # the shape does not depend on which entry point opened the run.
+    # a sibling instead of reshaping anything above it. The four orchestration
+    # fields are written by `prepare` too (as null/'prepare'), so the shape does
+    # not depend on which entry point opened the run.
     assert set(state["integrate"]) == {
         "lane", "branch", "return_branch", "candidate", "plan", "policy", "batches",
         "entry", "execution_owner", "payload_root", "bundle",
@@ -270,7 +226,7 @@ def test_a_terminal_run_is_archived_out_of_the_active_slot(lane: DrillRepo) -> N
     assert [(entry["run_id"], entry["phase"]) for entry in closed] == [(run_id, "ABORTED")]
 
 
-# --- (b) the pre-BL-129 lock ----------------------------------------------
+# --- (b) the legacy lock --------------------------------------------------
 
 @pytest.mark.parametrize("command", ["prepare", "abort", "verify"])
 def test_a_legacy_lock_is_never_silently_ignored(lane: DrillRepo, command: str) -> None:

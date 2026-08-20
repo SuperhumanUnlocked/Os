@@ -364,9 +364,9 @@ def context_field_diff(
 ) -> tuple[str, ...]:
     """One line per differing field, naming both values and, optionally, the argument.
 
-    Both sides are already `to_dict()`-able contracts (`contracts.py:499-508`), so
-    the diff is exhaustive by construction rather than a hand-maintained list -- a
-    field added to ExecutionContext later is reported without touching this code.
+    Both sides are already `to_dict()`-able contracts, so the diff is exhaustive
+    by construction rather than a hand-maintained list -- a field added to
+    ExecutionContext later is reported without touching this code.
     """
     if expected is None or actual is None:
         return ()

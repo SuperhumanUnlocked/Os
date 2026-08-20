@@ -246,7 +246,7 @@ def test_the_liveness_group_carries_no_judgement_vocabulary():
 def test_no_module_computes_a_drift_duration():
     """MUST 7 — a date may be printed; an elapsed time may not be derived.
 
-    The computed report age was deleted in AP-4c because a duration baked at
+    The computed report age was deleted because a duration baked at
     render time is a claim the file cannot keep true. Adding release dates is
     exactly the change that would tempt one back, so the absence is asserted
     rather than assumed.

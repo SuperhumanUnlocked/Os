@@ -26,9 +26,8 @@ nevertheless where they spend their time. Each `generate_report` call:
 * greps the whole repository (`consumers.scan`, `rglob` over every file), and
 * spawns ~25 real host probes (`probes.run_argv` -> `subprocess.run`).
 
-That is ~9 s a test, twenty times over: ~500 subprocess spawns per run, measured
-in BL-129 AP-4d, where it was also measured to inflate a further 1.47x when the
-gate's own test families run alongside it.
+That is ~9 s a test, twenty times over: ~500 subprocess spawns per run, measured,
+and inflating a further 1.47x when the gate's own test families run alongside it.
 
 **This is a cache, not a fake.** The first call in a process is the real thing;
 every later caller with the same input receives exactly what it returned. No

@@ -12,7 +12,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Disposable temp-repo fixture builders for the BL-129 lane-lifecycle drills:
+#   Disposable temp-repo fixture builders for the lane-lifecycle drills:
 #   bare origin + seeded master, lane branches with correct/wrong/absent upstream,
 #   behind-upstream and stale-target states, out-of-band remote-ref advance,
 #   control-state JSON in the git common dir, a collectible provider stub so a real
@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -64,9 +65,9 @@ CONTROL_STATE_ARCHIVE_DIRNAME = "gepetto-run-archive"
 LEGACY_LOCK_FILENAME = "gepetto-integration.lock"
 CONTROL_STATE_SCHEMA_VERSION = 1
 
-# Concept sec.3 "Discriminated run state" common block. AP-5 owns the per-kind
-# payload and the final on-disk name; AP-1 fixes only the common keys so drills
-# written now keep their meaning when AP-5 lands.
+# Concept sec.3 "Discriminated run state" common block: the seven keys every
+# operation_kind carries, which the controller validates in full before it will
+# act on a state. The per-kind payload hangs off the kind's own key.
 CONTROL_STATE_COMMON_KEYS = (
     "schema_version", "run_id", "operation_kind", "phase", "owner",
     "state_hashes", "timestamps",
@@ -81,6 +82,10 @@ _AUTHOR_NAME = "Gepetto Drill"
 _AUTHOR_EMAIL = "drill@example.invalid"
 
 LANE_ROOT = Path(__file__).resolve().parents[3]
+
+# The controller under drill. Named once: three modules used to spell this
+# same path out for themselves.
+CONTROLLER = LANE_ROOT / "tools" / "dev-lanes.ps1"
 
 # What dev-lanes.ps1 actually reaches for inside the repo it is pointed at: the
 # devtools it shells out to, and the quality package those import transitively.
@@ -139,7 +144,7 @@ _SCOPE_PLACEHOLDERS: tuple[str, ...] = (
 )
 
 # A fixed name list, never a scan: a future preview install must not silently
-# become a mandatory drill platform. AP-1 only probes; AP-2+ drive these.
+# become a mandatory drill platform.
 _EDITIONS = ("pwsh", "powershell")
 
 git_path = shutil.which("git")
@@ -251,7 +256,11 @@ class LaneRootFacts:
 
 @dataclass(frozen=True, slots=True)
 class ShellEdition:
-    """An installed PowerShell edition. AP-2+ parametrize the drill matrix over these."""
+    """An installed PowerShell edition, deduplicated by resolved path.
+
+    The drills run on the first one; the tuple exists so `requires_powershell`
+    can tell "none installed" from "one installed under two names".
+    """
 
     name: str
     path: Path
@@ -319,7 +328,7 @@ def foreign_owner(
 ) -> OwnerIdentity:
     """An owner triple differing from this process in all three fields.
 
-    Whether the PID is *live* is a separate axis (AP-5's lock false-positive drill);
+    Whether the PID is *live* is a separate axis (the lock false-positive drill);
     pass ``pid`` explicitly when that distinction is what a drill tests.
     """
     mine = current_owner()
@@ -732,9 +741,8 @@ class DrillRepo:
         self,
         command: str,
         *extra: str,
-        shell: ShellEdition | None = None,
         env_extra: dict[str, str] | None = None,
-        tool: Path = LANE_ROOT / "tools" / "dev-lanes.ps1",
+        tool: Path = CONTROLLER,
     ) -> subprocess.CompletedProcess[str]:
         """Drive the live ``dev-lanes.ps1`` against this temp repo.
 
@@ -742,7 +750,7 @@ class DrillRepo:
         ``tmp_path``, and ``PYTHONPATH`` is pinned to the temp repo so the mirrored
         modules -- not the lane root's -- are the ones under test.
         """
-        edition = shell if shell is not None else _first_edition()
+        edition = _first_edition()
         env = {**self._env, "PYTHONPATH": str(self.root)}
         env.pop("GEPETTO_HOOK_SELFTEST", None)
         if env_extra:
@@ -839,9 +847,9 @@ class DrillRepo:
     ) -> ControlStateFacts:
         """(g) Write the common-block control state into the git common dir.
 
-        ``operation_kind`` stays a free-form string until AP-5 discriminates it, and
-        the timestamps default to the fixed drill clock so a written state is
-        byte-reproducible.
+        ``operation_kind`` is free-form here -- the discriminated integrate state
+        has its own builder below -- and the timestamps default to the fixed drill
+        clock so a written state is byte-reproducible.
         """
         effective_owner = current_owner() if owner is None else owner
         payload: dict[str, object] = {
@@ -882,7 +890,7 @@ class DrillRepo:
         path.unlink()
         return True
 
-    # --- integrate-kind control state (AP-5) -----------------------------
+    # --- integrate-kind control state ------------------------------------
 
     def write_integrate_state(
         self,
@@ -954,7 +962,7 @@ class DrillRepo:
             payload=payload,
         )
 
-    # --- T3 payload convention (AP-8) ------------------------------------
+    # --- T3 payload convention -------------------------------------------
 
     def payload_root(self) -> Path:
         """The directory the run's plan, receipts and bundle share (D3)."""
@@ -998,7 +1006,6 @@ class DrillRepo:
         execution_owner: str,
         canonical_python: Path,
         returncode: int = 0,
-        candidate: str | None = None,
     ) -> Path:
         """Stand in for the elevated shell a drill process cannot open.
 
@@ -1041,9 +1048,9 @@ class DrillRepo:
         payload = state["integrate"]
         plan = EvidencePlan.from_dict(_json_object(Path(str(payload["plan"]["path"]))))
         root = self.root.resolve()
-        fingerprint = candidate or str(payload["candidate"])
+        fingerprint = str(payload["candidate"])
         live = candidate_fingerprint(root)
-        if candidate is None and live != fingerprint:
+        if live != fingerprint:
             raise DrillError(
                 f"the candidate moved before the elevated stand-in ran: {live} != {fingerprint}"
             )
@@ -1090,7 +1097,7 @@ class DrillRepo:
         return found
 
     def write_legacy_lock(self, **fields: object) -> Path:
-        """The pre-BL-129 flat lock, for the migration/refusal drills."""
+        """The legacy flat lock, for the migration/refusal drills."""
         data: dict[str, object] = {
             "schema_version": 1,
             "lane": str(self.root),
@@ -1115,3 +1122,150 @@ def build_drill_repo(tmp_path: Path, *, name: str = "work", commits: int = 3) ->
     repo = DrillRepo(tmp_path, name=name)
     repo.build(commits=commits)
     return repo
+
+
+# ============================================================================
+# shared drill helpers
+# ============================================================================
+# Every drill module in this package needs the same handful of operations, and
+# each used to carry its own byte-identical copy: five of `output`, four
+# of `result_block`, three of the mutation-freeness pair. They live here because
+# this is the module all of them already import, and because a contract parser
+# that exists five times is five places for the contract to drift apart.
+
+
+def output(result) -> str:
+    """stdout and stderr of a controller run, as one text."""
+    return result.stdout + result.stderr
+
+
+def result_block(result) -> dict[str, str]:
+    """The D8 block, parsed the way an orchestrator is supposed to parse it.
+
+    Exactly one block per run is part of the contract -- a command that composes
+    several children could easily leak theirs -- so two is a finding rather than
+    something to tolerate.
+    """
+    block: dict[str, str] = {}
+    seen = 0
+    for line in output(result).splitlines():
+        key, separator, value = line.partition("=")
+        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
+            continue
+        if key == "RESULT":
+            seen += 1
+        block[key] = value.strip()
+    assert seen == 1, f"expected exactly one RESULT line, saw {seen}"
+    return block
+
+
+def read_state(repo: DrillRepo) -> dict[str, object] | None:
+    """The active control state, or None when the lane holds no run."""
+    return repo.read_control_state()
+
+
+def snapshot_after_fetch(repo: DrillRepo) -> dict[str, str]:
+    """Baseline taken past the fetch the command under test performs itself.
+
+    That fetch is a declared mutation and precedes the gate; taking the baseline
+    after it is what makes the comparison a statement about the gate.
+    """
+    repo.fetch()
+    return repo.snapshot_refs()
+
+
+def assert_no_mutation(repo: DrillRepo, before: dict[str, str]) -> None:
+    """A blocked guard run must leave every ref, HEAD and the worktree untouched."""
+    after = repo.snapshot_refs()
+    assert after == before, {
+        key: (before.get(key), after.get(key))
+        for key in set(before) | set(after)
+        if before.get(key) != after.get(key)
+    }
+
+
+def out_of_band_commit(repo: DrillRepo, ref: str) -> str:
+    """A real commit written straight onto a ref, with no worktree involved.
+
+    That is precisely what "out of band" means here: something moved a ref the
+    run had already bound to, and the run did not do it.
+    """
+    tree = repo.out(repo.root, "rev-parse", f"{ref}^{{tree}}")
+    parent = repo.sha(ref)
+    created = repo.out(
+        repo.root, "commit-tree", tree, "-p", parent, "-m", "out-of-band move",
+    ).strip()
+    repo.git(repo.root, "update-ref", ref, created)
+    return created
+
+
+def dead_pid() -> int:
+    """A pid on this host that is provably not running any more."""
+    finished = subprocess.Popen(
+        [sys.executable, "-c", "pass"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    finished.wait(timeout=60)
+    if psutil is None:  # pragma: no cover - psutil is a harness dependency
+        return finished.pid
+    assert not psutil.pid_exists(finished.pid), "pid was recycled immediately"
+    return finished.pid
+
+
+def break_push(repo: DrillRepo) -> None:
+    """Make push fail while fetch keeps working.
+
+    `pushurl` is the only knob that separates the two directions, which is what
+    this needs: a D18 pending state is reached by a push that fails *after* a
+    successful fetch and a successful local mutation, and a broken fetch would
+    stop the run one step earlier -- in a completely different code path.
+    """
+    repo.git(repo.root, "config", "--local", "remote.origin.pushurl",
+             str(repo.base / "no-such-remote.git"))
+
+
+def restore_push(repo: DrillRepo) -> None:
+    """Undo :func:`break_push`, for the drills that continue past the failure."""
+    repo.git(repo.root, "config", "--local", "--unset", "remote.origin.pushurl")
+
+
+def controller_source() -> str:
+    return CONTROLLER.read_text(encoding="utf-8")
+
+
+_MESSAGE_LINE = re.compile(
+    r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
+)
+
+
+def controller_executable_lines() -> list[tuple[str, str]]:
+    """(function name, line) for every line that is neither comment nor message.
+
+    Comment bodies legitimately *name* the forbidden verbs -- the header matrix
+    lists them, and several comments explain why a rollback is not attempted --
+    so a grep over the raw file would fail on the tool's own documentation. So do
+    the operator commands the tool PRINTS: a refusal that names `git clean` as
+    the thing it will not do must not read as the tool doing it.
+    """
+    lines: list[tuple[str, str]] = []
+    current = "<top level>"
+    in_block_comment = False
+    for raw in controller_source().splitlines():
+        stripped = raw.strip()
+        if in_block_comment:
+            if "#>" in stripped:
+                in_block_comment = False
+            continue
+        if stripped.startswith("<#"):
+            if "#>" not in stripped:
+                in_block_comment = True
+            continue
+        if stripped.startswith("#"):
+            continue
+        match = re.match(r"function\s+([A-Za-z][\w-]*)", stripped)
+        if match:
+            current = match.group(1)
+        if _MESSAGE_LINE.search(raw):
+            continue
+        lines.append((current, raw))
+    return lines

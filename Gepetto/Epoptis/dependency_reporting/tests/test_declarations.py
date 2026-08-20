@@ -90,7 +90,7 @@ def test_no_manifest_row_uses_pep440_and_both_worlds_stay_none():
 def test_a_manifest_without_pep440_is_rejected_before_anything_is_observed(
     good_doc, manifest_factory, tmp_path
 ):
-    """Caught by the AP-4c drift fixtures, and worth keeping caught.
+    """Caught by the drift fixtures, and worth keeping caught.
 
     The caps used to be resolved lazily, inside whichever world happened to be
     observed first, so a manifest missing the scheme raised a ManifestError from

@@ -491,7 +491,7 @@ class TestProductionBundleCLI:
     ):
         """The discriminator is load-bearing, not decoration.
 
-        AP-6/AP-7 add run kinds that also pause with an open index. None of them
+        Other run kinds also pause with an open index. None of them
         authorizes T3 evidence, and reading the payload off the wrong kind must
         be a refusal rather than a KeyError or, worse, a pass.
         """
@@ -520,7 +520,7 @@ class TestProductionBundleCLI:
 
 
 class TestCandidateMessagePrecision:
-    """AP-3 / concept 2.7 (a). Both faults produced the same dead-end message
+    """Concept 2.7 (a). Both faults produced the same dead-end message
     before: an operator who pasted the wrong 64-hex value and one who pasted a
     12-hex abbreviation were told the same thing and could not tell which had
     happened."""
@@ -613,8 +613,8 @@ class TestIntegrationResultBlock:
         assert f"RECEIPT_PATH={receipt_path}" in out
 
     def test_the_fingerprint_query_stays_blockless(self, tmp_path, monkeypatch, capsys):
-        """dev-lanes.ps1:189 requires stdout to be exactly one 64-hex line and
-        refuses `prepare` otherwise, so this subcommand must never gain a block."""
+        """dev-lanes.ps1's Get-CandidateFingerprint requires stdout to be exactly
+        one 64-hex line, so this subcommand must never gain a block."""
         monkeypatch.setattr(
             integration_module, "candidate_fingerprint", lambda root: CANDIDATE
         )

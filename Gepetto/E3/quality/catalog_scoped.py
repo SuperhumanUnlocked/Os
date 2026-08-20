@@ -43,7 +43,7 @@ SCOPED_FAMILY_IDS: tuple[str, ...] = (
 _REPORTING_TESTS = "Gepetto/Epoptis/dependency_reporting/tests"
 _LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 _WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
-# AP-5b. The hook Family triggers on the whole .githooks directory, and
+# The hook Family triggers on the whole .githooks directory, and
 # .gitattributes lives in it: the bytes contract for the hooks is part of what a
 # change there can break, so the case that proves it has to be a member. It was
 # not, which left the Family claiming DERIVABLE_COMPLETE for a surface whose
@@ -181,7 +181,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             ".githooks",
             (),
             # Every member of this Family drives a real hook through a real shell,
-            # so the whole set carries `process`: the four AP-2 drills in the
+            # so the whole set carries `process`: the four hook drills in the
             # lifecycle module (D26/E2 marked that tree) and the checkout-bytes
             # case in the dev-lanes matrix.
             process_selectors=(
@@ -191,7 +191,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 f"{_LIFECYCLE_DRILLS}::test_hook_self_test_mode_is_wired_into_both_hooks",
                 _HOOK_CHECKOUT_CONTRACT,
             ),
-            # AP-5c. The checkout-bytes case lives in the dev-lanes matrix module,
+            # The checkout-bytes case lives in the dev-lanes matrix module,
             # and provenance gates it on this Family's triggers -- so this Family
             # has to name that module, or an edit to the case itself would never
             # trigger the only Family that binds it.

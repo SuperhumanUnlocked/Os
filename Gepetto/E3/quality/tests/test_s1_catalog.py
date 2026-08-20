@@ -137,7 +137,7 @@ class TestRelocation:
 
     @pytest.mark.parametrize("path", [
         "Gepetto/E3/quality/catalog.py",
-        # AP-5c. The catalog has been several modules for some APs; each of them
+        # The catalog is several modules; each of them
         # defines Family triggers and marker declarations, so each is a catalog
         # change. Reporting them as ordinary shared surfaces was harmless while
         # GLOBAL swept everything and is not harmless now that D26 lets a plan

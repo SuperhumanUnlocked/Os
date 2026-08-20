@@ -61,10 +61,10 @@ resolve_canonical_python || exit 1
 common=$(git rev-parse --git-common-dir 2>/dev/null) || {
     echo 'BLOCK: cannot locate run control state' >&2; exit 1;
 }
-lock="$common/gepetto-run-state.json"
-[ -r "$lock" ] || { echo 'BLOCK: readable VERIFIED run control state required' >&2; exit 1; }
+state="$common/gepetto-run-state.json"
+[ -r "$state" ] || { echo 'BLOCK: readable VERIFIED run control state required' >&2; exit 1; }
 
-tested=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("operation_kind")=="integrate" and d.get("phase")=="VERIFIED"; s=(d.get("state_hashes") or {}).get("head"); assert isinstance(s,str) and len(s)==40 and all(c in "0123456789abcdef" for c in s); print(s)' "$lock" 2>/dev/null) || {
+tested=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("operation_kind")=="integrate" and d.get("phase")=="VERIFIED"; s=(d.get("state_hashes") or {}).get("head"); assert isinstance(s,str) and len(s)==40 and all(c in "0123456789abcdef" for c in s); print(s)' "$state" 2>/dev/null) || {
     echo 'BLOCK: corrupt, unknown-schema, or non-VERIFIED run control state' >&2; exit 1;
 }
 [ -f "$common/MERGE_HEAD" ] || { echo 'BLOCK: MERGE_HEAD required' >&2; exit 1; }

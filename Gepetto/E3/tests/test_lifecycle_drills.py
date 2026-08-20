@@ -21,7 +21,7 @@
 # DependsOn: ["pytest"]
 # ---
 
-"""Drills for the BL-129 mutation-free guard additions."""
+"""Drills for the mutation-free guard additions."""
 
 from __future__ import annotations
 
@@ -38,6 +38,15 @@ from Gepetto.E3.tests.drill_harness import (
     requires_git,
     requires_powershell,
 )
+from Gepetto.E3.tests.drill_harness import (
+    assert_no_mutation as _assert_no_mutation,
+)
+from Gepetto.E3.tests.drill_harness import (
+    output as _output,
+)
+from Gepetto.E3.tests.drill_harness import (
+    snapshot_after_fetch as _snapshot,
+)
 
 # D26/E2. The drill tree measures 409.7 s standalone: every case here builds a
 # throwaway repository and drives tools/dev-lanes.ps1 through a real PowerShell
@@ -53,10 +62,6 @@ EXIT_BLOCKED = 1
 TARGET = "Lane1_Feature_BL999_Drill_Target"
 RETURN_BRANCH = "Lane1_Feature_BL998_Drill_Return"
 ORIGIN_MASTER = f"origin/{DEFAULT_BRANCH}"
-
-
-def _output(result) -> str:
-    return result.stdout + result.stderr
 
 
 @pytest.fixture
@@ -76,26 +81,6 @@ def _prepare(repo: DrillRepo, *, branch: str = TARGET):
         "-EvidencePlanPath", str(repo.base / "drill-plan.json"),
         "-ExecutionOwner", "EX1",
     )
-
-
-def _snapshot(repo: DrillRepo) -> dict[str, str]:
-    """Baseline taken past the fetch prepare performs itself (dev-lanes.ps1:623).
-
-    The fetch is a declared mutation of `prepare` and precedes the gate; taking the
-    baseline after it is what makes the comparison a statement about the gate.
-    """
-    repo.fetch()
-    return repo.snapshot_refs()
-
-
-def _assert_no_mutation(repo: DrillRepo, before: dict[str, str]) -> None:
-    """A blocked guard run must leave every ref, HEAD and the worktree untouched."""
-    after = repo.snapshot_refs()
-    assert after == before, {
-        key: (before.get(key), after.get(key))
-        for key in set(before) | set(after)
-        if before.get(key) != after.get(key)
-    }
 
 
 # --- (a) stale target -----------------------------------------------------
@@ -337,8 +322,8 @@ def _fields(result) -> dict[str, str]:
     """The KEY: value lines of a status run, whitespace-normalised.
 
     Windows PowerShell 5.1 hard-wraps child output mid-phrase, so every line is
-    collapsed before it is matched -- AP-2 lost half a day to a marker that
-    arrived split in two.
+    collapsed before it is matched -- a marker that arrives split in two has
+    cost half a day before now.
     """
     fields: dict[str, str] = {}
     for raw in _output(result).splitlines():
@@ -571,7 +556,7 @@ def test_a_maintenance_lane_declares_the_same_change(lane: DrillRepo) -> None:
 def test_master_authored_dependency_change_is_not_charged_to_the_lane(
     lane: DrillRepo,
 ) -> None:
-    """The AP-2 fixture, now read through status: a dependency commit that came
+    """The same fixture, read through status: a dependency commit that came
     from master must not appear on the lane's surface (concept 2.3)."""
     branch = "Lane9_Feature_BL909_Clean"
     lane.lane_branch(branch)

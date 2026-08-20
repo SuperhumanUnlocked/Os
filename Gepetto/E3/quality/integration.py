@@ -745,16 +745,16 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     run_id = arguments.run_id or mint_run_id()
     # A supplied --run-id means a wrapper composed this run and speaks last, so
     # it owns the block; two blocks back to back read as two runs. Same handshake
-    # as execution.py:772 -- dev-lanes.ps1 is the wrapper on the T3 paths.
+    # as execution.py's own _cli -- dev-lanes.ps1 is the wrapper on the T3 paths.
     owned_by_wrapper = bool(arguments.run_id)
     receipt_path = ""
     try:
         root = arguments.repo_root.resolve()
         if arguments.command == "fingerprint":
-            # Deliberately blockless. This subcommand is a value query, not a
-            # gate: `dev-lanes.ps1:189` requires stdout to be exactly one line
-            # matching ^[0-9a-f]{64}$ and refuses `prepare` otherwise. A D8
-            # block here would be four extra lines and would break `prepare`.
+            # Deliberately blockless. This subcommand is a value query, not
+            # a gate: dev-lanes.ps1's Get-CandidateFingerprint requires stdout to
+            # be exactly one line matching ^[0-9a-f]{64}$ and refuses `prepare`
+            # otherwise. A D8 block would be four extra lines and break that.
             print(candidate_fingerprint(root))
             return 0
         supplied_candidate = _candidate(arguments.candidate)

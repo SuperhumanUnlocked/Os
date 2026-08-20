@@ -500,7 +500,7 @@ function New-IntegratePayload {
        written them. Named here so the shape lives in one place instead of being
        re-typed at each construction site.
 
-       AP-8 adds the four the orchestration needs and `prepare` leaves null: which
+       The last four are what the orchestration needs and `prepare` leaves null: which
        command opened the run, the owner identity every later step would otherwise
        ask for again, the directory the payload convention hangs off, and the
        bundle once one exists. They are written by BOTH entry points, so the shape
@@ -683,7 +683,7 @@ function Test-StateHashBinding($state, [string]$Continuation, [string[]]$Fields)
 }
 
 function Assert-NoLegacyLock {
-    <# The pre-BL-129 lock is a flat file with no run id, no owner and no state
+    <# The legacy lock is a flat file with no run id, no owner and no state
        hashes, so no command can continue on it - and none may ignore it either,
        because an active legacy run is a real run. Named migration only. #>
     $legacy = Get-LegacyLockPath
@@ -1496,7 +1496,7 @@ function Get-BranchType([string]$branch) {
 
 function Write-Field([string]$key, [string]$value) {
     <# One short KEY: value per line. Windows PowerShell 5.1 hard-wraps long
-       output mid-phrase, so no two facts ever share a line (AP-2 section 9). #>
+       output mid-phrase, so no two facts ever share a line. #>
     Write-Host ("  {0}: {1}" -f $key, $value)
 }
 
@@ -1553,7 +1553,7 @@ function Write-LaneBlock($worktree, $fresh, $state) {
     }
 
     # Local master is never a base: a stale local master silently rewrites every
-    # verdict below (concept 2.3, and the BL-121 skipped-sync incident).
+    # verdict below (concept 2.3); a skipped sync is how that went wrong before.
     $originMaster = $Remote + '/' + $MasterRef
     $originMasterSha = Get-RefSha $originMaster
     Write-Field 'ORIGIN_MASTER' $originMaster
@@ -1809,8 +1809,8 @@ function Write-GitDetail($text) {
 }
 
 function Test-ExternalOutput([string]$path, [string]$label) {
-    <# _external_output (execution.py:721): evidence never lands inside the
-       worktree it attests to, or the candidate would contain its own proof. #>
+    <# execution.py::_external_output: evidence never lands inside the worktree
+       it attests to, or the candidate would contain its own proof. #>
     $full = [System.IO.Path]::GetFullPath($path)
     $root = [System.IO.Path]::GetFullPath($script:Root)
     if (-not $root.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
@@ -1902,7 +1902,7 @@ function Cmd-Prepare {
 
     <# D3 acquisition, placed at the mutation boundary: from here the run owns the
        lane, and D16 has a recorded return branch and pre-run SHA to restore to.
-       The pre-BL-129 lock was created only AFTER a successful merge, which left
+       The legacy lock was created only AFTER a successful merge, which left
        every failure between switch and fingerprint with no record at all. #>
     Write-Step 'acquire control state'
     $state = New-ControlState -Kind $KIND_INTEGRATE -Phase $PHASE_INTEGRATING `
@@ -2014,9 +2014,9 @@ function Cmd-Verify {
         Write-Bad 'control state does not carry the mandatory production T3 policy'
         return $EXIT_ILLEGAL
     }
-    <# The owner is a RECORDED fact of the run from AP-8 onwards, so verify asks
-       for it only when the run never wrote one - a pre-AP-8 state, or one this
-       build did not open. An explicitly given owner still wins, and still has to
+    <# The owner is a RECORDED fact of the run, so verify asks for it only when
+       the run never wrote one - a state an older build opened, or one this build
+       did not open at all. An explicitly given owner still wins, and still has to
        match what the catalog context was built with, or the T3 CLI refuses. #>
     $owner = $ExecutionOwner
     if (-not $owner) { $owner = Get-PayloadField $payload 'execution_owner' }
@@ -2201,9 +2201,9 @@ function Cmd-Release {
 
 function Get-ShellPrivilege {
     <#
-        The privilege THIS shell actually holds, measured the way integration.py
-        measures it (integration.py:614): an administrator token, never a claim
-        and never an argument. '' means the measurement itself failed, which is a
+        The privilege THIS shell actually holds, measured the way
+        integration.py::_actual_privilege measures it: an administrator token,
+        never a claim and never an argument. '' means the measurement failed, a
         refusal - a controller that guessed here would be choosing the execution
         context master.md 6.2 says is a binding provider property.
     #>
@@ -2238,7 +2238,7 @@ function Test-ShellPrivilege([string]$Required, [string]$Command) {
 function Get-PayloadDirectory($state) {
     <# The one directory a run's payload lives in (D3): plan, receipts, bundle.
        Recorded at acquisition; derived from the plan path for a run opened by an
-       older build, so a state written before AP-8 is still readable. #>
+       older build, so a state written by an older build is still readable. #>
     $payload = Get-StatePayload $state
     $recorded = Get-PayloadField $payload 'payload_root'
     if ($recorded) { return $recorded }
@@ -2463,7 +2463,8 @@ function Complete-Integration($state) {
 function Invoke-IntegrateOrchestration($state) {
     <#
         The body `integrate start` and `integrate continue` share, so re-entry is
-        the same code as first entry (concept AP-8: partial completion + resume).
+        the same code as first entry: a run interrupted between two batches
+        continues instead of restarting.
 
         The recorded state hashes are NOT refreshed at the pause. Nothing between
         the prepared candidate and here is allowed to move a ref, so re-reading

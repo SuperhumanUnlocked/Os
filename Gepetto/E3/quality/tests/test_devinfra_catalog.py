@@ -186,7 +186,7 @@ class TestDevInfraFamilies:
         family = catalog.family("dev.mutation_sentinel")
         assert family.owner == "E3"
         assert "after evidence invalidates verification" in family.property
-        # AP-5b added the T3 fingerprint module to the trigger set: the candidate
+        # The T3 fingerprint module is in the trigger set: the candidate
         # identity the sentinel compares against is computed there, so a change to
         # it can move the very value that decides whether verify still holds.
         assert family.triggers == (
@@ -219,7 +219,7 @@ class TestDevInfraPlanning:
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
 
     def test_incomplete_unknown_and_structural_impact_broaden_safely(self, catalog):
-        # AP-5b closed the dependency-surface edge, so the surface that used to
+        # The dependency-surface edge is closed, so the surface that used to
         # stand for INCOMPLETE here is now bounded. The unmapped neighbour below
         # is what still proves the fail-closed path.
         incomplete_path = "Gepetto/E3/devtools/dep_surface.py"
@@ -422,7 +422,7 @@ class TestLiveDeselectionInteraction:
     """D21. `full_pytest` deselects the `live` marker, so a required member that
     is live-marked would be silently dropped from a substituted run.
 
-    Measured on this tree (AP-4b): that case does NOT fail closed at runtime --
+    Measured on this tree: that case does NOT fail closed at runtime --
     the batch still exits 0 because thousands of other tests pass, and the
     deselected member is attested PASS without ever executing. Escalated for PL.
     Until the provider learns to notice, the invariant is held HERE: no required
@@ -462,7 +462,7 @@ class TestLiveDeselectionInteraction:
     def test_no_required_member_names_a_file_that_holds_live_tests(self, catalog):
         """D22-b closed the last one.
 
-        AP-4b measured `epoptis.dependency_reporting` naming `test_world_state.py`
+        Measured: `epoptis.dependency_reporting` named `test_world_state.py`
         whole while three of its tests were deselected -- the receipt credited
         more than the run produced. A file-level member of a mixed module is
         exactly that defect, so none may exist.
@@ -530,10 +530,10 @@ class TestDirectoryScopedFamilies:
             for line in module.read_text(encoding="utf-8").splitlines()
             if line.startswith("def ")
         }
-        # AP-5b. The .githooks trigger covers .gitattributes too, and the bytes
+        # The .githooks trigger covers .gitattributes too, and the bytes
         # contract it governs is proven in the dev-lanes matrix, not in the drill
-        # module -- so the Family names one case from each body. AP-5c added that
-        # module to the triggers: provenance gates the case on this Family's
+        # module -- so the Family names one case from each body. That module is in
+        # the triggers because provenance gates the case on this Family's
         # triggers, so an edit to the case itself has to reach this Family.
         checkout_contract = (
             "Gepetto/E3/devtools/tests/test_dev_lanes.py"
@@ -555,7 +555,7 @@ class TestDirectoryScopedFamilies:
             assert Path(path) == module
             assert node in defined, node
             selected.append(node)
-        # Exactly the AP-2 hook drills: the target-integrity and dependency-surface
+        # Exactly the hook drills: the target-integrity and dependency-surface
         # drills in the same module prove nothing about hook behaviour.
         assert selected == [
             "test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
@@ -684,7 +684,7 @@ class TestDirectoryScopedFamilies:
         assert len(plan.batches[0].members) == 5
 
     def test_hooks_plus_dev_lanes_is_now_bounded_t1(self, catalog):
-        """AP-5b (D25). Until this AP the same changeset was GLOBAL: every Family
+        """The same changeset used to be GLOBAL: every Family
         `tools/dev-lanes.ps1` triggered was INCOMPLETE, and E3's containment
         boundary is declared incomplete, so one tooling edit swept the repository.
         Completing the four lane-lifecycle Families removes the only reason, and
@@ -750,7 +750,7 @@ CONTROL_STATE_MODULE = "Gepetto/E3/tests/test_control_state_drills.py"
 
 
 class TestLaneLifecycleFamilyCompletion:
-    """AP-5b (D25). The four Families `tools/dev-lanes.ps1` triggers were three
+    """The four Families `tools/dev-lanes.ps1` triggers were three
     INCOMPLETE edges and one complete one, which made every edit to the tool a
     GLOBAL sweep. They are complete now, and completeness is a claim about
     evidence, so each proof below is measured against what pytest collects rather
@@ -827,7 +827,7 @@ class TestLaneLifecycleFamilyCompletion:
         assert {node: names for node, names in owners.items() if len(names) > 1} == {}
 
     def test_the_drills_are_named_where_they_drill_and_nowhere_else(self, catalog):
-        """The AP-2/AP-5a drills reach the states the matrix cannot reproduce in
+        """The drills reach the states the matrix cannot reproduce in
         place. Same partition rule, across the three Families that draw on the
         lifecycle drill module -- the hook Family owns the four hook drills, the
         dependency Family the five dependency ones, the state machine the rest."""

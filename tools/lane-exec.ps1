@@ -360,7 +360,7 @@ if ($NonPrimary) { $provenanceArgs += '--non-primary' }
 Write-Host "[*] Provenance: $LaneRoot" -ForegroundColor Cyan
 # The provenance module reports itself with a bare "PASS" on stdout. Streamed
 # straight through, that word became the last thing an operator saw before a
-# failing run ended - it was read as the run's verdict twice in AP-1b/AP-2.
+# failing run ended - and it has twice been read as that run's verdict.
 # It is a NON-TERMINAL check, so its output is captured and restated under this
 # script's own prefix; only Complete-Run may print a verdict.
 $provenanceOutput = @(& $CanonicalPython @provenanceArgs)

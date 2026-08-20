@@ -106,7 +106,7 @@ def _structural(path: str) -> bool:
 
 
 def _special_global_reason(path: str) -> ReasonCode | None:
-    # AP-5c. `CATALOG_CHANGE` named one file, from when the catalog was one file.
+    # `CATALOG_CHANGE` named one file, from when the catalog was one file.
     # It has been `catalog.py` plus `catalog_devinfra`/`catalog_scoped`/
     # `catalog_shared` for several APs, and those modules are where Family
     # triggers and marker declarations actually live -- so an edit to them was

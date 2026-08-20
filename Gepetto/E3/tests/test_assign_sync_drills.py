@@ -12,8 +12,8 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the AP-6
-#   lifecycle commands: `assign` and `sync prepare|finalize`, the D4 preview/apply
+#   Drives tools/dev-lanes.ps1 against disposable repositories to prove the
+#   lifecycle commands `assign` and `sync prepare|finalize`, the D4 preview/apply
 #   split, both D18 partial-mutation states, the SYNC_CONFLICT decision point and
 #   its D16 abort, the index/tree digest that binds a sync to what was verified,
 #   and the D17 mutation matrix as a static property of the implementation.
@@ -23,7 +23,7 @@
 # DependsOn: ["pytest"]
 # ---
 
-"""Drills for the BL-129 assign and sync lifecycle commands."""
+"""Drills for the assign and sync lifecycle commands."""
 
 from __future__ import annotations
 
@@ -35,12 +35,35 @@ import pytest
 from Gepetto.E3.tests.drill_harness import (
     CONTROL_STATE_ARCHIVE_DIRNAME,
     DEFAULT_BRANCH,
-    LANE_ROOT,
     DrillRepo,
     Upstream,
     build_drill_repo,
     requires_git,
     requires_powershell,
+)
+from Gepetto.E3.tests.drill_harness import (
+    assert_no_mutation as _assert_no_mutation,
+)
+from Gepetto.E3.tests.drill_harness import (
+    break_push as _break_push,
+)
+from Gepetto.E3.tests.drill_harness import (
+    controller_executable_lines as _executable_lines,
+)
+from Gepetto.E3.tests.drill_harness import (
+    controller_source as _tool_source,
+)
+from Gepetto.E3.tests.drill_harness import (
+    output as _output,
+)
+from Gepetto.E3.tests.drill_harness import (
+    restore_push as _restore_push,
+)
+from Gepetto.E3.tests.drill_harness import (
+    result_block as _result_block,
+)
+from Gepetto.E3.tests.drill_harness import (
+    snapshot_after_fetch as _snapshot,
 )
 
 # D26/E2. Same reasoning as the sibling drill modules: every case here builds a
@@ -58,7 +81,6 @@ EXIT_CONFLICT = 3
 LANE = "Lane1_Feature_BL999_Drill_Lane"
 NEW_LANE = "Lane2_Feature_BL998_Drill_Successor"
 ORIGIN_MASTER = f"origin/{DEFAULT_BRANCH}"
-TOOL = LANE_ROOT / "tools" / "dev-lanes.ps1"
 
 PHASE_ASSIGN_PENDING = "ASSIGN_LOCAL_CREATED_PENDING_PUSH"
 PHASE_SYNC_PENDING = "SYNC_COMMITTED_PENDING_PUSH"
@@ -70,46 +92,6 @@ CONTESTED = "seed-0.txt"
 
 # --- shared plumbing -------------------------------------------------------
 
-def _output(result) -> str:
-    return result.stdout + result.stderr
-
-
-def _result_block(result) -> dict[str, str]:
-    """The D8 block, parsed the way an orchestrator is supposed to parse it."""
-    block: dict[str, str] = {}
-    seen = 0
-    for line in _output(result).splitlines():
-        key, separator, value = line.partition("=")
-        if not separator or key not in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
-            continue
-        if key == "RESULT":
-            seen += 1
-        block[key] = value.strip()
-    assert seen == 1, f"expected exactly one RESULT line, saw {seen}"
-    return block
-
-
-def _snapshot(repo: DrillRepo) -> dict[str, str]:
-    """Baseline taken past the fetch these commands perform themselves.
-
-    A fetch is a declared mutation of both `assign` and `sync` (D17) and precedes
-    every gate they run, so a baseline taken before it would make each comparison
-    a statement about the fetch instead of about the gate.
-    """
-    repo.fetch()
-    return repo.snapshot_refs()
-
-
-def _assert_no_mutation(repo: DrillRepo, before: dict[str, str]) -> None:
-    """Every ref, HEAD and the worktree exactly as they were."""
-    after = repo.snapshot_refs()
-    assert after == before, {
-        key: (before.get(key), after.get(key))
-        for key in set(before) | set(after)
-        if before.get(key) != after.get(key)
-    }
-
-
 def _assign(repo: DrillRepo, name: str = NEW_LANE, *extra: str):
     return repo.run_dev_lanes("assign", "-NewBranch", name, *extra)
 
@@ -120,22 +102,6 @@ def _sync_prepare(repo: DrillRepo, *extra: str):
 
 def _sync_finalize(repo: DrillRepo, *extra: str):
     return repo.run_dev_lanes("sync", "finalize", *extra)
-
-
-def _break_push(repo: DrillRepo) -> None:
-    """Make push fail while fetch keeps working.
-
-    `pushurl` is the only knob that separates the two directions, which is what
-    this needs: the D18 pending state is reached by a push that fails *after* a
-    successful fetch and a successful local mutation, and a broken fetch would
-    stop the run one step earlier -- in a completely different code path.
-    """
-    repo.git(repo.root, "config", "--local", "remote.origin.pushurl",
-             str(repo.base / "no-such-remote.git"))
-
-
-def _restore_push(repo: DrillRepo) -> None:
-    repo.git(repo.root, "config", "--local", "--unset", "remote.origin.pushurl")
 
 
 def _conflicting_master_commit(repo: DrillRepo, text: str) -> str:
@@ -917,10 +883,6 @@ def test_every_new_terminal_path_emits_the_result_block(
 
 # --- (i) D17 as a static property of the implementation -------------------
 
-def _tool_source() -> str:
-    return TOOL.read_text(encoding="utf-8")
-
-
 # Lines that PRODUCE OPERATOR TEXT rather than run git. The tool legitimately
 # reports 'clean' as a worktree verdict and prints `commit`/`push` command lines
 # for the operator to read, so a grep that did not separate code from prose would
@@ -928,37 +890,6 @@ def _tool_source() -> str:
 _MESSAGE_LINE = re.compile(
     r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
 )
-
-
-def _executable_lines() -> list[tuple[str, str]]:
-    """(function name, line) for every line that is neither comment nor message.
-
-    Comment bodies legitimately *name* the forbidden verbs -- the header matrix
-    lists them, and several comments explain why a rollback is not attempted --
-    so a grep over the raw file would fail on the tool's own documentation.
-    """
-    lines: list[tuple[str, str]] = []
-    current = "<top level>"
-    in_block_comment = False
-    for raw in _tool_source().splitlines():
-        stripped = raw.strip()
-        if in_block_comment:
-            if "#>" in stripped:
-                in_block_comment = False
-            continue
-        if stripped.startswith("<#"):
-            if "#>" not in stripped:
-                in_block_comment = True
-            continue
-        if stripped.startswith("#"):
-            continue
-        match = re.match(r"function\s+([A-Za-z][\w-]*)", stripped)
-        if match:
-            current = match.group(1)
-        if _MESSAGE_LINE.search(raw):
-            continue
-        lines.append((current, raw))
-    return lines
 
 
 def test_git_is_only_reachable_through_the_single_wrapper() -> None:

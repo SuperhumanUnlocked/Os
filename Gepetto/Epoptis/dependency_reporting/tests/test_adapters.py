@@ -173,7 +173,7 @@ def test_only_prereleases_yields_no_version_and_says_why():
 def test_any_adapter_exception_degrades_to_unknown(tmp_path):
     """The escalation condition, made structurally impossible.
 
-    A live AP-4b run raised ModuleNotFoundError from inside an HTTP client
+    A live run raised ModuleNotFoundError from inside an HTTP client
     because the project environment was incomplete. No narrow except clause
     would have caught that, so degradation is enforced at the dispatch seam.
     """
@@ -212,7 +212,7 @@ class _OfflineAdapters(ad.AdapterSet):
     """Every upstream lookup fails the way a disconnected machine fails.
 
     Both entry points are overridden. `lookup_package` is the direct-declaration
-    path added in AP-4d, and leaving it live would have put PyPI on the offline
+    path, and leaving it live would have put PyPI on the offline
     suite's critical path — 23 HTTPS requests to prove something about a regex.
     """
 
@@ -292,7 +292,7 @@ def _broken_manager_report(tmp_path) -> dict:
 
 
 def test_broken_manager_gives_children_unknown_plus_manager_failed(tmp_path):
-    """The AP-4b-ADD3 replacement for the cascade_failure verdict.
+    """The replacement for the cascade_failure verdict.
 
     A blind manager no longer invents a comparison value of its own. The
     comparison is plainly `unknown` — nobody asked — and the reason lives in
