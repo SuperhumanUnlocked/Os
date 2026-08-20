@@ -46,6 +46,7 @@ from .contracts import (
     MemberRole,
     PrivilegeLevel,
     catalog_digest,
+    require_reachable_marker_exempt_evidence,
 )
 from .identity import ContractError, require_schema, require_text, strict_object
 
@@ -175,6 +176,8 @@ class EvidenceCatalog:
         } - set(providers))
         if missing_providers:
             raise ContractError(f"catalog has no context for providers {missing_providers}")
+
+        require_reachable_marker_exempt_evidence(self.families)
 
         if not isinstance(self.owner_boundaries, tuple) or not all(
             isinstance(item, OwnerBoundary) for item in self.owner_boundaries

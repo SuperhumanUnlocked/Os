@@ -114,6 +114,7 @@ def _family(
     selectors: tuple[str, ...],
     *,
     process_selectors: tuple[str, ...] = (),
+    extra_triggers: tuple[str, ...] = (),
 ) -> EvidenceFamily:
     return EvidenceFamily(
         schema_version=SCHEMA_VERSION,
@@ -121,7 +122,7 @@ def _family(
         property=property,
         owner="E3",
         category=category,
-        triggers=(f"{trigger_prefix}/**",),
+        triggers=(f"{trigger_prefix}/**", *extra_triggers),
         edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
         fallback="OWNER:E3",
         semantic_proof_required=True,
@@ -166,20 +167,35 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             "Lane-lifecycle drills reproduce every guarded git state in disposable repositories without touching live lane state.",
             "lifecycle_drill_surface",
             "Gepetto/E3/tests",
-            ("Gepetto/E3/tests",),
+            (),
+            # D26/E2. The whole tree is `process`-marked, so the directory member
+            # declares it. The glob trigger covers the directory by construction,
+            # which is exactly the completeness the marker requires: any edit under
+            # this prefix triggers this Family and the drills really run.
+            process_selectors=("Gepetto/E3/tests",),
         ),
         _family(
             "dev.master_guard_hooks",
             "Repository hooks enforce the master guard for real, report activation in self-test mode, and write audit evidence only when they are not self-testing.",
             "master_guard_hooks",
             ".githooks",
-            (
+            (),
+            # Every member of this Family drives a real hook through a real shell,
+            # so the whole set carries `process`: the four AP-2 drills in the
+            # lifecycle module (D26/E2 marked that tree) and the checkout-bytes
+            # case in the dev-lanes matrix.
+            process_selectors=(
                 f"{_LIFECYCLE_DRILLS}::test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
                 f"{_LIFECYCLE_DRILLS}::test_the_same_conditions_do_write_when_the_hook_runs_for_real",
                 f"{_LIFECYCLE_DRILLS}::test_direct_master_commit_is_still_blocked_by_the_real_hook",
                 f"{_LIFECYCLE_DRILLS}::test_hook_self_test_mode_is_wired_into_both_hooks",
+                _HOOK_CHECKOUT_CONTRACT,
             ),
-            process_selectors=(_HOOK_CHECKOUT_CONTRACT,),
+            # AP-5c. The checkout-bytes case lives in the dev-lanes matrix module,
+            # and provenance gates it on this Family's triggers -- so this Family
+            # has to name that module, or an edit to the case itself would never
+            # trigger the only Family that binds it.
+            extra_triggers=(DEV_LANES_TESTS,),
         ),
         _family(
             "epoptis.dependency_reporting",

@@ -54,6 +54,7 @@ from .contracts import (
     ProviderBatch,
     ProviderOutcome,
     ProviderResult,
+    member_is_bound,
 )
 from .execution import (
     EXIT_ERROR,
@@ -218,6 +219,7 @@ def plan_integration(
     if not isinstance(policy, IntegrationPolicy):
         raise ContractError("policy must be an IntegrationPolicy")
     architecture = plan_development(changeset, catalog)
+    triggered_family_ids = architecture.triggered_family_ids
     batches = list(architecture.batches)
     if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
         batches = [
@@ -231,6 +233,7 @@ def plan_integration(
         source_identity=integration_identity(candidate_fingerprint, catalog.digest),
         catalog_digest=catalog.digest,
         family_ids=architecture.family_ids,
+        triggered_family_ids=triggered_family_ids,
         reasons=architecture.reasons,
         batches=tuple(batches),
     )
@@ -265,11 +268,16 @@ def validate_integration_plan(
     selected = set(plan.family_ids)
     for family_id in selected:
         catalog.family(family_id)
+    # D26 applies identically at T3: a candidate diff that touches tooling
+    # triggers those Families, and one that does not leaves their marker-exempt
+    # evidence unclaimed. The policy batch below still binds and executes the
+    # complete catalog, so acceptance loses nothing -- provenance only decides
+    # what the plan is obliged to prove.
     expected = {
         (family_id, member.id): member.provider
         for family_id in selected
         for member in catalog.family(family_id).members
-        if member.required
+        if member_is_bound(member, family_triggered=plan.triggered(family_id))
     }
     covered: dict[tuple[str, str], str] = {}
     full_batches = tuple(batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER)

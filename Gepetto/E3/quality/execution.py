@@ -53,6 +53,7 @@ from .contracts import (
     ProviderBatch,
     ProviderOutcome,
     ProviderResult,
+    member_is_bound,
 )
 from .identity import (
     ContractError,
@@ -457,11 +458,15 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
     selected = set(plan.family_ids)
     for family_id in selected:
         catalog.family(family_id)
+    # D26. The plan's completeness claim, member by member, read through the
+    # provenance the plan itself recorded. A swept Family's marker-exempt
+    # evidence is outside the claim, so it is neither expected here nor allowed
+    # in a batch below -- both directions of "never attest what did not run".
     expected = {
         (family_id, member.id)
         for family_id in selected
         for member in catalog.family(family_id).members
-        if member.required
+        if member_is_bound(member, family_triggered=plan.triggered(family_id))
     }
     actual: set[tuple[str, str]] = set()
     for batch in plan.batches:
@@ -482,6 +487,12 @@ def validate_development_plan(plan: EvidencePlan, catalog: EvidenceCatalog) -> N
             member = next((item for item in family.members if item.id == reference.member_id), None)
             if member is None or not member.required:
                 raise ContractError(f"batch references unknown or optional member {key!r}")
+            if not member_is_bound(member, family_triggered=plan.triggered(reference.family_id)):
+                raise ContractError(
+                    f"batch {batch.id!r} binds marker-exempt member {reference.member_id!r} "
+                    f"of Family {reference.family_id!r}, which this plan records as swept "
+                    "rather than triggered; a plan may not execute evidence it does not claim"
+                )
             if batch.provider == FULL_PYTEST_PROVIDER:
                 if member.provider != PYTEST_PROVIDER:
                     raise ContractError("Full pytest may substitute only ordinary pytest members")

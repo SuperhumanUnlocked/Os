@@ -64,14 +64,16 @@ def _member(
     )
 
 
-def _matrix_member(selector: str) -> EvidenceMember:
-    """A member of the `process`-marked dev-lanes matrix.
+def _process_member(selector: str) -> EvidenceMember:
+    """A member whose tests carry the `process` marker.
 
     Declaring the marker is what keeps the member honest: a substituting
     development Full-pytest run deselects `process`, so planning must not fold
-    this member into that run. It stays on its own standard batch and executes.
-    The declaration is not maintained by hand -- the catalog test measures each
-    member against the markers pytest actually reports and fails on any drift.
+    this member into that run. Since D26 the declaration does more -- it is also
+    what provenance gates, so this member is claimed only when a changed path
+    pointed at its Family. The declaration is not maintained by hand: the catalog
+    test measures each member against the markers pytest actually reports and
+    fails on any drift, in either direction.
     """
     return _member(selector, deselected_markers=("process",))
 
@@ -292,8 +294,8 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             EdgeQuality.DERIVABLE_COMPLETE,
             (
                 _member("Gepetto/E3/devtools/tests/test_dep_surface.py"),
-                *(_matrix_member(selector) for selector in _DEPENDENCY_SURFACE_EVIDENCE),
-                *(_member(selector) for selector in _DEPENDENCY_SURFACE_DRILLS),
+                *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_EVIDENCE),
+                *(_process_member(selector) for selector in _DEPENDENCY_SURFACE_DRILLS),
             ),
         ),
         _family(
@@ -314,8 +316,8 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
-                *(_matrix_member(selector) for selector in _STATE_MACHINE_EVIDENCE),
-                *(_member(selector) for selector in _STATE_MACHINE_DRILLS),
+                *(_process_member(selector) for selector in _STATE_MACHINE_EVIDENCE),
+                *(_process_member(selector) for selector in _STATE_MACHINE_DRILLS),
             ),
         ),
         _family(
@@ -329,7 +331,7 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
                 QUALITY_INTEGRATION,
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
-            tuple(_matrix_member(selector) for selector in _GATE_EVIDENCE),
+            tuple(_process_member(selector) for selector in _GATE_EVIDENCE),
         ),
         _family(
             "dev.mutation_sentinel",
@@ -338,7 +340,7 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
             EdgeQuality.DERIVABLE_COMPLETE,
             tuple(
-                _matrix_member(selector) for selector in _MUTATION_SENTINEL_EVIDENCE
+                _process_member(selector) for selector in _MUTATION_SENTINEL_EVIDENCE
             ),
         ),
     )

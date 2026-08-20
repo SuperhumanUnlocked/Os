@@ -35,6 +35,7 @@ from .catalog import (
 )
 from .contracts import (
     DESELECTABLE_MARKERS,
+    PLAN_SCHEMA_VERSION,
     SCHEMA_VERSION,
     Attestation,
     ChangeKind,
@@ -58,7 +59,11 @@ from .contracts import (
     SnapshotArea,
     SnapshotEntry,
     catalog_digest,
+    member_is_bound,
+    selector_path,
     serialize,
+    trigger_covers_member,
+    trigger_matches,
 )
 from .identity import ContractError, digest_content
 from .planner import plan_development
@@ -91,7 +96,8 @@ def __getattr__(name):
     return value
 
 __all__ = [
-    "DESELECTABLE_MARKERS",
+    "DESELECTABLE_MARKERS", "PLAN_SCHEMA_VERSION", "member_is_bound",
+    "selector_path", "trigger_covers_member", "trigger_matches",
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
     "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
     "ExecutionContext", "ExecutionReceipt", "IntegrationBundle", "IntegrationPolicy",

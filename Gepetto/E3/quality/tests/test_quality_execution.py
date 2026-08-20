@@ -282,6 +282,7 @@ class TestAuthorizationAndProviders:
             source_identity=development.source_identity,
             catalog_digest=development.catalog_digest,
             family_ids=development.family_ids,
+            triggered_family_ids=development.triggered_family_ids,
             reasons=development.reasons,
             batches=development.batches,
         )

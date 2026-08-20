@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, ClassVar, Self
@@ -44,6 +45,117 @@ SCHEMA_VERSION = 1
 # tuple is the single source of the deselection vocabulary: execution derives the
 # provider's own `-m` expression from it, so the two cannot drift apart.
 DESELECTABLE_MARKERS: tuple[str, ...] = ("live", "process")
+
+# D26. The EvidencePlan carries per-Family selection provenance, which every
+# earlier plan lacks. A v1 plan is not a v2 plan missing a field -- it is a plan
+# whose `process` evidence cannot be told apart from swept evidence, so it is
+# refused rather than reinterpreted. Only the plan moved; every other contract in
+# this module is still v1, which is why this version is its own.
+PLAN_SCHEMA_VERSION = 2
+
+
+def require_plan_schema(value: Any) -> int:
+    """Accept only the current plan schema; name the migration for older ones."""
+    if type(value) is not int:
+        raise ContractError("EvidencePlan schema_version must be an integer")
+    if value == PLAN_SCHEMA_VERSION:
+        return value
+    if value < PLAN_SCHEMA_VERSION:
+        raise ContractError(
+            f"EvidencePlan schema_version {value} predates selection provenance "
+            f"(D26); supported=[{PLAN_SCHEMA_VERSION}]. A v{value} plan records no "
+            "per-Family provenance, so which `process` evidence it binds cannot be "
+            "recovered from it. Rebuild the plan with plan_development(...) against "
+            "the current catalog; it is never reinterpreted as "
+            f"v{PLAN_SCHEMA_VERSION}."
+        )
+    raise ContractError(
+        f"unsupported EvidencePlan schema_version {value}; "
+        f"supported=[{PLAN_SCHEMA_VERSION}]"
+    )
+
+
+def trigger_matches(trigger: str, path: str) -> bool:
+    """Whether a changed repository path activates a Family trigger.
+
+    The one definition, shared by planning and by the catalog's own guards, so a
+    Family cannot be selected under one reading of its triggers and audited under
+    another.
+    """
+    if trigger.endswith("/**"):
+        return path.startswith(trigger[:-2])
+    return path == trigger
+
+
+def trigger_covers_member(trigger: str, selector_path: str) -> bool:
+    """Whether a trigger covers the file or directory a member selects.
+
+    Distinct from `trigger_matches` because a member may select the directory a
+    glob trigger names (`Gepetto/E3/tests` under `Gepetto/E3/tests/**`), which is
+    not a *changed path* the trigger would ever see and so has no business
+    widening the planner's matcher.
+    """
+    if trigger.endswith("/**"):
+        prefix = trigger[:-2]
+        return selector_path == prefix.rstrip("/") or selector_path.startswith(prefix)
+    return selector_path == trigger
+
+
+def selector_path(member_id: str) -> str:
+    """The repository file or directory a member selects, without its node id."""
+    return member_id.partition(":")[2].partition("::")[0].replace("\\", "/")
+
+
+def require_reachable_marker_exempt_evidence(families: "Sequence[EvidenceFamily]") -> None:
+    """D26 honesty condition, catalog half: no marker-exempt evidence may be
+    unreachable from every trigger that could bind it.
+
+    Provenance gates such evidence on Family triggers, so a path hosting it must
+    be named by the triggers of at least one Family that binds it. Then editing
+    that path always triggers a Family which really executes it -- the evidence
+    may be attributed to a different Family than the one whose member you were
+    reading, but it never silently fails to run.
+
+    Stated over the catalog rather than over one Family because that is where it
+    is true: `dev.integration_candidate_state_machine` names drill nodes whose
+    directory it deliberately does not trigger on (a drill edit must not cost the
+    dev-lanes matrix), and `dev.lifecycle_drill_surface` is what makes those nodes
+    reachable.
+    """
+    binders = [
+        (family, selector_path(member.id))
+        for family in families
+        for member in family.members
+        if member.required and member.deselected_markers
+    ]
+    unreachable = sorted({
+        f"{family.id}:{path}"
+        for family, path in binders
+        if not any(
+            (other == path or path.startswith(other + "/"))
+            and any(trigger_covers_member(trigger, path) for trigger in binder.triggers)
+            for binder, other in binders
+        )
+    })
+    if unreachable:
+        raise ContractError(
+            "catalog has marker-exempt evidence no Family trigger can reach "
+            f"{unreachable}; a change to that path would skip it under every plan"
+        )
+
+
+def member_is_bound(member: "EvidenceMember", *, family_triggered: bool) -> bool:
+    """Whether a plan over this Family claims this member as required evidence.
+
+    D26, and the single place the rule is written. A member carrying a marker a
+    substituting run deselects is claimed only when something in the changeset
+    actually pointed at its Family: TRIGGERED means executed and attested,
+    untriggered means neither. Members without such a marker are unaffected --
+    provenance narrows nothing that a full run really executes.
+    """
+    if not member.required:
+        return False
+    return family_triggered or not member.deselected_markers
 
 
 class _ClosedEnum(str, Enum):
@@ -265,6 +377,19 @@ class EvidenceFamily:
             member.role is MemberRole.NON_VACUITY for member in required
         ):
             raise ContractError("required non-vacuity evidence is missing")
+        # D26 honesty condition, enforced rather than assumed. Marker-exempt
+        # evidence is gated on Family triggers, so it may only sit on a Family
+        # whose edge is provably complete: gating an INCOMPLETE edge on its own
+        # triggers would let a change it admits it cannot map skip the evidence
+        # that change most needs.
+        marked = sorted(
+            member.id for member in required if member.deselected_markers
+        )
+        if marked and self.edge_quality is not EdgeQuality.DERIVABLE_COMPLETE:
+            raise ContractError(
+                f"family {self.id!r} is {self.edge_quality.value} and may not carry "
+                f"marker-exempt evidence {marked}; only DERIVABLE_COMPLETE Families may"
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -733,12 +858,13 @@ class EvidencePlan:
     source_identity: str
     catalog_digest: str
     family_ids: tuple[str, ...]
+    triggered_family_ids: tuple[str, ...]
     reasons: tuple[PlanReason, ...]
     batches: tuple[ProviderBatch, ...]
     plan_digest: str
 
     def __post_init__(self) -> None:
-        require_schema(self.schema_version, contract="EvidencePlan")
+        require_plan_schema(self.schema_version)
         if not isinstance(self.requested_gate, GateLevel):
             raise ContractError("plan.requested_gate must be a GateLevel")
         if not isinstance(self.lifecycle, PlanLifecycle):
@@ -750,6 +876,21 @@ class EvidencePlan:
         ):
             raise ContractError("plan.family_ids must be a tuple of non-empty strings")
         _unique(self.family_ids, field="plan.family_ids")
+        # D26. Provenance: the selected Families a changed path actually pointed
+        # at, as opposed to those the GLOBAL fallback swept in. It decides one
+        # thing only -- whether this plan claims the Family's marker-exempt
+        # evidence -- and it is recorded rather than recomputed because the
+        # validators never see the ChangeSet the planner read.
+        if not isinstance(self.triggered_family_ids, tuple) or not all(
+            isinstance(value, str) and value for value in self.triggered_family_ids
+        ):
+            raise ContractError("plan.triggered_family_ids must be a tuple of non-empty strings")
+        _unique(self.triggered_family_ids, field="plan.triggered_family_ids")
+        foreign = sorted(set(self.triggered_family_ids) - set(self.family_ids))
+        if foreign:
+            raise ContractError(
+                f"plan.triggered_family_ids names unselected Families {foreign}"
+            )
         if not isinstance(self.reasons, tuple) or not all(
             isinstance(reason, PlanReason) for reason in self.reasons
         ):
@@ -763,7 +904,7 @@ class EvidencePlan:
             raise ContractError("plan.batches must be a tuple of ProviderBatch")
         _unique(tuple(batch.id for batch in self.batches), field="plan batch ids")
         validate_digest(self.plan_digest, field="plan.plan_digest")
-        if self.plan_digest != digest_payload("evidence-plan-v1", self._payload()):
+        if self.plan_digest != digest_payload("evidence-plan-v2", self._payload()):
             raise ContractError("plan_digest does not match plan content")
 
     def _payload(self) -> dict[str, Any]:
@@ -778,7 +919,12 @@ class EvidencePlan:
             "requested_gate": self.requested_gate.value,
             "schema_version": self.schema_version,
             "source_identity": self.source_identity,
+            "triggered_family_ids": sorted(self.triggered_family_ids),
         }
+
+    def triggered(self, family_id: str) -> bool:
+        """Whether a changed path pointed at this Family, or the sweep forced it."""
+        return family_id in self.triggered_family_ids
 
     @classmethod
     def create(
@@ -789,6 +935,7 @@ class EvidencePlan:
         source_identity: str,
         catalog_digest: str,
         family_ids: tuple[str, ...],
+        triggered_family_ids: tuple[str, ...],
         reasons: tuple[PlanReason, ...],
         batches: tuple[ProviderBatch, ...],
     ) -> Self:
@@ -801,43 +948,52 @@ class EvidencePlan:
         if not all(isinstance(reason, PlanReason) for reason in reasons):
             raise ContractError("plan.reasons must be a tuple of PlanReason")
         fields = (
-            SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
+            PLAN_SCHEMA_VERSION, gate, plan_lifecycle, source_identity, catalog_digest,
             tuple(sorted(family_ids)),
+            tuple(sorted(triggered_family_ids)),
             tuple(sorted(reasons, key=lambda item: item.sort_key())),
             tuple(sorted(batches, key=lambda item: item.id)),
         )
         payload = {
-            "batches": [batch.to_dict() for batch in fields[7]],
+            "batches": [batch.to_dict() for batch in fields[8]],
             "catalog_digest": catalog_digest,
             "family_ids": list(fields[5]),
             "lifecycle": plan_lifecycle.value,
-            "reasons": [reason.to_dict() for reason in fields[6]],
+            "reasons": [reason.to_dict() for reason in fields[7]],
             "requested_gate": gate.value,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": PLAN_SCHEMA_VERSION,
             "source_identity": source_identity,
+            "triggered_family_ids": list(fields[6]),
         }
-        return cls(*fields, digest_payload("evidence-plan-v1", payload))
+        return cls(*fields, digest_payload("evidence-plan-v2", payload))
 
     def to_dict(self) -> dict[str, Any]:
         return self._payload() | {"plan_digest": self.plan_digest}
 
     @classmethod
     def from_dict(cls, value: Any) -> Self:
+        # Version before shape. A pre-provenance plan is missing a required field,
+        # and reporting that first would tell the operator to add one -- exactly
+        # the reinterpretation D26 forbids. The version says what the file is.
+        if isinstance(value, Mapping) and "schema_version" in value:
+            require_plan_schema(value["schema_version"])
         item = strict_object(
             value,
             required=(
                 "schema_version", "requested_gate", "lifecycle", "source_identity",
-                "catalog_digest", "family_ids", "reasons", "batches", "plan_digest",
+                "catalog_digest", "family_ids", "triggered_family_ids", "reasons",
+                "batches", "plan_digest",
             ),
             contract="EvidencePlan",
         )
         return cls(
-            require_schema(item["schema_version"], contract="EvidencePlan"),
+            require_plan_schema(item["schema_version"]),
             GateLevel.parse(item["requested_gate"], field="gate level"),
             PlanLifecycle.parse(item["lifecycle"], field="plan lifecycle"),
             validate_digest(item["source_identity"], field="plan.source_identity"),
             validate_digest(item["catalog_digest"], field="plan.catalog_digest"),
             tuple(_sequence(item["family_ids"], field="plan.family_ids")),
+            tuple(_sequence(item["triggered_family_ids"], field="plan.triggered_family_ids")),
             tuple(PlanReason.from_dict(reason) for reason in _sequence(
                 item["reasons"], field="plan.reasons"
             )),

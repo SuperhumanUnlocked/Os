@@ -96,7 +96,9 @@ def family(
         "E3",
         "integration_test",
         (trigger,),
-        EdgeQuality.EXPLICIT,
+        # D26: marker-exempt evidence is legal only on a complete edge, because
+        # provenance gates it on this Family's own triggers.
+        EdgeQuality.DERIVABLE_COMPLETE if deselected_markers else EdgeQuality.EXPLICIT,
         "GLOBAL",
         role is not MemberRole.DIAGNOSTIC,
         False,
@@ -855,7 +857,7 @@ class TestIntegrationMarkerDeselection:
     def test_the_policy_batch_binds_the_process_matrix_it_will_execute(self, catalog):
         heavy = family(
             "bounded.process",
-            "process.py",
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
             "pytest:Gepetto/E3/devtools/tests/test_dev_lanes.py::TestAbort",
             deselected_markers=("process",),
         )
@@ -866,9 +868,10 @@ class TestIntegrationMarkerDeselection:
             catalog.owner_boundaries,
         )
         plan = plan_integration(
-            changeset(extended, "unmapped.py"), extended, CANDIDATE,
-            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+            changeset(extended, "Gepetto/E3/devtools/tests/test_dev_lanes.py"),
+            extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
+        assert "bounded.process" in plan.triggered_family_ids
         full = next(
             batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER
         )
@@ -892,7 +895,7 @@ class TestIntegrationMarkerDeselection:
         outright -- so the refusal is proven against a catalog that does."""
         dropped = family(
             "bounded.live",
-            "live.py",
+            "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
             "pytest:Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
             deselected_markers=("live",),
         )
@@ -903,10 +906,37 @@ class TestIntegrationMarkerDeselection:
             catalog.owner_boundaries,
         )
         plan = plan_integration(
-            changeset(extended, "unmapped.py"), extended, CANDIDATE,
-            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+            changeset(extended, "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py"),
+            extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
         )
         with pytest.raises(ContractError, match="cannot attest member"):
             validate_integration_plan(
                 plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
             )
+
+    def test_an_untriggered_process_family_is_not_claimed_at_t3_either(self, catalog):
+        """Provenance applies identically at T3. A candidate diff that touches no
+        tooling leaves the matrix unclaimed -- the policy batch still executes it
+        as part of the complete catalog, but the plan does not oblige itself to
+        prove evidence nothing pointed at."""
+        heavy = family(
+            "bounded.process",
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+            "pytest:Gepetto/E3/devtools/tests/test_dev_lanes.py::TestAbort",
+            deselected_markers=("process",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (heavy,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "unmapped.py"), extended, CANDIDATE,
+            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        assert "bounded.process" in plan.family_ids
+        assert "bounded.process" not in plan.triggered_family_ids
+        validate_integration_plan(
+            plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )

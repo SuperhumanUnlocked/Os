@@ -253,7 +253,7 @@ class TestCrossDomainPlanning:
         assert plan.requested_gate is GateLevel.T2
         assert set(plan.family_ids) == {family.id for family in catalog.families}
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
         assert_global_substitution_shape(catalog, plan)
         assert "cross.target_smoke" in plan.family_ids
@@ -294,7 +294,7 @@ class TestCrossDomainPlanning:
             ReasonCode.STRUCTURAL_EXPANSION,
         )
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest", "pytest_elevated"
+            "full_pytest", "pytest_elevated"
         }
         assert_global_substitution_shape(catalog, plan)
 

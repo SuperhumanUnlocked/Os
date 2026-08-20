@@ -47,7 +47,13 @@ from Gepetto.E3.tests.drill_harness import (
     requires_powershell,
 )
 
-pytestmark = [requires_git, requires_powershell]
+# D26/E2. The drill tree measures 409.7 s standalone: every case here builds a
+# throwaway repository and drives tools/dev-lanes.ps1 through a real PowerShell
+# child, exactly as the dev-lanes matrix does. Same production cost, same marker.
+# Module-level and tree-wide, because dev.lifecycle_drill_surface binds this
+# directory as one member -- a tree where only some modules carried the marker
+# would be a member the substituting run executes in part and attests in whole.
+pytestmark = [pytest.mark.process, requires_git, requires_powershell]
 
 EXIT_OK = 0
 EXIT_BLOCKED = 1
