@@ -296,7 +296,7 @@ def test_recover_lock_migrates_a_legacy_lock_and_names_what_it_re_derived(
         branch=TARGET, return_branch=RETURN_BRANCH, phase="INTEGRATING",
     )
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
@@ -323,7 +323,7 @@ def test_a_legacy_lock_beside_an_active_run_is_refused_not_merged(
     before = _state(lane)
     lane.write_legacy_lock(branch=TARGET, return_branch=RETURN_BRANCH)
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
 
     assert result.returncode == EXIT_BLOCKED, _output(result)
     assert "Two runs cannot be active" in _output(result)
@@ -490,7 +490,7 @@ def _idle_state(repo: DrillRepo, owner: OwnerIdentity, **kwargs):
 def test_recover_refuses_while_the_recorded_owner_is_running(lane: DrillRepo) -> None:
     _idle_state(lane, current_owner())
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text
@@ -509,7 +509,7 @@ def test_a_recycled_pid_is_not_the_owner(lane: DrillRepo) -> None:
     recycled = OwnerIdentity(mine.pid, mine.host, "2020-01-01T00:00:00.000Z")
     _idle_state(lane, recycled)
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
@@ -522,7 +522,7 @@ def test_a_dead_owner_hands_the_lock_over(lane: DrillRepo) -> None:
     mine = current_owner()
     _idle_state(lane, OwnerIdentity(_dead_pid(), mine.host, mine.process_start_time))
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
@@ -546,7 +546,7 @@ def test_an_unprovable_owner_is_a_refusal_not_a_default(
 ) -> None:
     _idle_state(lane, owner_factory())
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text
@@ -566,7 +566,7 @@ def test_a_dead_owner_with_unexpected_git_residue_is_still_refused(
         hash_overrides={"index_state": "MERGING"},
     )
 
-    result = lane.run_dev_lanes("recover", "lock")
+    result = lane.run_dev_lanes("recover", "lock", "-Apply")
     text = _output(result)
 
     assert result.returncode == EXIT_BLOCKED, text

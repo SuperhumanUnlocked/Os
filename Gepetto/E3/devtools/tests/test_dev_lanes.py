@@ -23,6 +23,7 @@
 import ctypes
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -44,6 +45,15 @@ from Gepetto.E3.quality import (
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "dev-lanes.ps1"
 _HOOKS = ("prepare-commit-msg", "pre-push")
+
+# Lines that PRODUCE OPERATOR TEXT rather than run git. The tool legitimately
+# writes 'clean' as a worktree verdict and prints `commit`/`push` command lines
+# for the operator, so a grep for forbidden verbs that did not separate code from
+# prose would fail on the tool's own messages and prove nothing about its
+# behaviour.
+_MESSAGE_LINE = re.compile(
+    r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
+)
 
 # PowerShell 7 is the canonical automation shell; Windows PowerShell 5.1 stays a
 # tested compatibility platform (operator ruling 2026-08-06). Both get the whole
@@ -1086,8 +1096,11 @@ class TestControlStateLifecycle:
 class TestMergeFailure:
     """D20 disposition (AP-5). The conflict path is unreachable behind D14, but
     the restore machinery it guarded is not dead: every non-conflict merge
-    failure lands on it too. These three cases reach it through an injected
-    merge failure and hold it to the D16 abort contract."""
+    failure lands on it too. This case reaches it through an injected merge
+    failure and holds it to the D16 abort contract.
+
+    Content conflicts themselves are drilled where D20 says they belong -- lane
+    sync -- in Gepetto/E3/tests/test_assign_sync_drills.py."""
 
     def test_merge_failure_auto_aborts_and_closes_the_run(self, linked_lanes):
         linked_lanes.install_merge_blocker_hook()
@@ -1677,13 +1690,23 @@ class TestMasterPushGuard:
         assert allowed.returncode == EXIT_OK, (allowed.stdout + allowed.stderr).decode()
 
 class TestForbiddenVerbs:
-    def test_tool_never_issues_a_mutating_verb(self):
-        """The operator commits and pushes; the tool only prints those lines."""
+    """D17 replaced the blanket invariant with a per-command mutation matrix.
+
+    `assign` pushes and `sync finalize` commits and pushes, both by design, so
+    "the operator commits and pushes; the tool only prints those lines" is no
+    longer true and is not asserted here. What survives unchanged is the matrix's
+    absolute row: the verbs forbidden for every command, without exception.
+    Containment of the publication verbs to the functions the matrix names is
+    drilled beside the lifecycle commands, in
+    Gepetto/E3/tests/test_assign_sync_drills.py.
+    """
+
+    def test_tool_never_issues_a_forbidden_mutation(self):
         text = _TOOL.read_text(encoding="utf-8")
         code = "\n".join(
             line for line in text.split("\n")
-            if not line.strip().startswith("#") and "Write-Host" not in line
+            if not line.strip().startswith("#") and not _MESSAGE_LINE.search(line)
         )
-        for verb in ("'commit'", "'push'", "'reset'", "'clean'", "'stash'",
-                     "'--force'", "'-D'", "'cherry-pick'", "'rebase'"):
+        for verb in ("'reset'", "'--hard'", "'clean'", "'stash'", "'--force'",
+                     "'--force-with-lease'", "'-D'", "'cherry-pick'", "'rebase'"):
             assert verb not in code, f"dev-lanes.ps1 must never issue git {verb}"
