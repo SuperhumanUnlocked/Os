@@ -319,6 +319,60 @@ function Write-Ok($msg) { Write-Host "  [OK] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "  [WARN] $msg" -ForegroundColor Yellow }
 function Write-Bad($msg) { Write-Host "  [BLOCK] $msg" -ForegroundColor Red }
 
+function Write-ResultLine {
+    <#
+        The verdict line, coloured: green PASS, red FAIL and BLOCKED, yellow
+        ERROR. Cosmetic, and only that - the verdict becomes recognisable at a
+        glance instead of after finding and reading one word among four lines.
+
+        The colour is console STATE, never bytes. The write itself is the same
+        Write-Host it always was; the console attribute is set around it and
+        restored after it, so a redirected or piped run - which is how the
+        orchestrator and every drill read this block - captures exactly the
+        bytes it captured before. `-ForegroundColor` would hand the colour to
+        the host and let the HOST choose a rendering, and on a VT terminal that
+        rendering is escape sequences written into the same stream as the text.
+        Both editions strip them again when the stream is redirected, so that
+        spelling would capture clean today too - but that is host policy
+        ($PSStyle.OutputRendering), not a property of this block, and this block
+        is parsed by machine. Setting the attribute keeps the colour out of the
+        stream by construction instead of by permission.
+
+        Nothing attached to a console means no colour and no failure: the set is
+        skipped when the stream is redirected, and a host that refuses it anyway
+        is caught rather than turned into a crash about colour. The restore runs
+        in `finally`, so not even an exception mid-write can leak green into the
+        operator's next prompt.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('PASS', 'FAIL', 'BLOCKED', 'ERROR')]
+        [string]$Result
+    )
+    $colour = switch ($Result) {
+        'PASS' { [ConsoleColor]::Green }
+        'FAIL' { [ConsoleColor]::Red }
+        'BLOCKED' { [ConsoleColor]::Red }
+        'ERROR' { [ConsoleColor]::Yellow }
+    }
+    $restore = $null
+    if (-not [Console]::IsOutputRedirected) {
+        try {
+            $restore = [Console]::ForegroundColor
+            [Console]::ForegroundColor = $colour
+        } catch {
+            $restore = $null
+        }
+    }
+    try {
+        Write-Host "RESULT=$Result"
+    } finally {
+        if ($null -ne $restore) {
+            try { [Console]::ForegroundColor = $restore } catch { }
+        }
+    }
+}
+
 function Exit-Controller {
     <#
         D8: the single terminal exit of this controller. Every command path ends
@@ -345,7 +399,7 @@ function Exit-Controller {
     $runId = $script:InvocationRunId
     if ($script:BoundRunId) { $runId = $script:BoundRunId }
     Write-Host ''
-    Write-Host "RESULT=$Result"
+    Write-ResultLine -Result $Result
     Write-Host "EXIT_CODE=$Code"
     Write-Host "RUN_ID=$runId"
     Write-Host "RECEIPT_PATH=$ReceiptPath"

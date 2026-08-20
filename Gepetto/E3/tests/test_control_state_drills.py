@@ -36,8 +36,10 @@ import pytest
 from Gepetto.E3.tests.drill_harness import (
     CONTROL_STATE_ARCHIVE_DIRNAME,
     DEFAULT_BRANCH,
+    POWERSHELL_EDITIONS,
     DrillRepo,
     OwnerIdentity,
+    ShellEdition,
     build_drill_repo,
     current_owner,
     foreign_owner,
@@ -431,6 +433,89 @@ def test_every_terminal_path_of_prepare_and_abort_emits_the_block(
     assert block["EXIT_CODE"] == str(EXIT_ERROR)
     assert block["RUN_ID"] == _state(lane)["run_id"]
     assert "unexpected controller failure" in _output(crashed)
+
+
+# The block is machine-parsed - by the orchestrator, and by every drill in this
+# tree through `result_block` - so the AP-11.5 colour on the RESULT line is only
+# allowed to exist as console state. These are the bytes the readers already
+# depend on, recorded against the uncoloured emitter and asserted unchanged.
+_RECORDED_RESULT_LINE: dict[str, bytes] = {
+    "PASS": b"RESULT=PASS",
+    "FAIL": b"RESULT=FAIL",
+    "BLOCKED": b"RESULT=BLOCKED",
+    "ERROR": b"RESULT=ERROR",
+}
+# PowerShell 7 terminates a redirected host line with CRLF and 5.1 with LF. That
+# is the edition's choice, not the controller's, so both are recorded - but the
+# terminator must still be one of them, which an escape sequence appended to the
+# line would not be.
+_RECORDED_TERMINATORS = (b"\r\n", b"\n")
+_ESCAPE = b"\x1b"
+
+
+def _recorded_block(
+    verdict: str, exit_code: int, run_id: bytes, receipt: bytes = b"",
+) -> list[bytes]:
+    """The four block lines, byte for byte, as they were before the colour."""
+    return [
+        _RECORDED_RESULT_LINE[verdict],
+        b"EXIT_CODE=" + str(exit_code).encode("ascii"),
+        b"RUN_ID=" + run_id,
+        b"RECEIPT_PATH=" + receipt,
+    ]
+
+
+def _assert_block_bytes(
+    captured, verdict: str, exit_code: int, receipt: bytes = b"",
+) -> None:
+    """The captured run ends in exactly the recorded block and nothing else.
+
+    RUN_ID is the one field taken from the run itself -- it is a fresh guid per
+    invocation and cannot be recorded -- so it is read back and re-asserted in
+    place, which still fails if the line is duplicated, reordered or decorated.
+    """
+    stream = captured.stdout + captured.stderr
+    assert captured.returncode == exit_code, stream
+    assert _ESCAPE not in stream, ("ANSI escape in a machine-parsed block", stream)
+    assert stream.count(b"RESULT=") == 1, stream
+    lines = captured.stdout.splitlines()
+    run_id = next(
+        line[len(b"RUN_ID="):] for line in lines if line.startswith(b"RUN_ID=")
+    )
+    assert lines[-4:] == _recorded_block(verdict, exit_code, run_id, receipt), lines[-6:]
+    assert captured.stdout.endswith(_RECORDED_TERMINATORS), captured.stdout[-16:]
+
+
+@pytest.mark.parametrize(
+    "edition", POWERSHELL_EDITIONS, ids=lambda edition: edition.name,
+)
+def test_the_captured_block_is_byte_identical_under_both_editions(
+    lane: DrillRepo, edition: ShellEdition,
+) -> None:
+    """AP-11.5: the RESULT line renders coloured, and captures uncoloured.
+
+    Colour is console state here, never bytes -- a `-ForegroundColor` rendering
+    or a second `Write-Host` line would be visible in exactly this capture, and
+    would break both the orchestrator and every reader in this tree. Text mode
+    would not see it: it decodes, and it collapses CRLF, so the comparison is
+    made on the raw bytes of a PASS, a BLOCKED and an ERROR path.
+    """
+    _assert_block_bytes(
+        lane.run_dev_lanes_bytes("status", edition=edition), "PASS", EXIT_OK,
+    )
+    _assert_block_bytes(
+        lane.run_dev_lanes_bytes("abort", edition=edition), "BLOCKED", EXIT_ILLEGAL,
+    )
+
+    assert _prepare(lane).returncode == EXIT_OK
+    # The same unexpected filesystem condition the D8 case above uses: an ERROR
+    # the tool never tests for is exactly the path that must still be readable.
+    (lane.common_dir / CONTROL_STATE_ARCHIVE_DIRNAME).write_text(
+        "not a dir", encoding="utf-8",
+    )
+    _assert_block_bytes(
+        lane.run_dev_lanes_bytes("abort", edition=edition), "ERROR", EXIT_ERROR,
+    )
 
 
 def test_a_stateless_command_still_carries_a_correlatable_run_id(

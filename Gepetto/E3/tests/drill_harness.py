@@ -737,6 +737,32 @@ class DrillRepo:
             tip=tip,
         )
 
+    def _dev_lanes_invocation(
+        self,
+        command: str,
+        *extra: str,
+        env_extra: dict[str, str] | None = None,
+        tool: Path = CONTROLLER,
+        edition: ShellEdition | None = None,
+    ) -> tuple[list[str], dict[str, str]]:
+        """The exact argv and environment a controller drill runs with.
+
+        Split out so the text and the bytes reader below are provably the same
+        run: a byte-identity drill that built its own command line would be
+        comparing two different invocations and calling the difference a defect.
+        """
+        chosen = edition or _first_edition()
+        env = {**self._env, "PYTHONPATH": str(self.root)}
+        env.pop("GEPETTO_HOOK_SELFTEST", None)
+        if env_extra:
+            env.update(env_extra)
+        argv = [
+            str(chosen.path), "-NoProfile", "-NonInteractive",
+            "-ExecutionPolicy", "Bypass", "-File", str(tool),
+            command, "-RepoRoot", str(self.root), *extra,
+        ]
+        return argv, env
+
     def run_dev_lanes(
         self,
         command: str,
@@ -750,18 +776,34 @@ class DrillRepo:
         ``tmp_path``, and ``PYTHONPATH`` is pinned to the temp repo so the mirrored
         modules -- not the lane root's -- are the ones under test.
         """
-        edition = _first_edition()
-        env = {**self._env, "PYTHONPATH": str(self.root)}
-        env.pop("GEPETTO_HOOK_SELFTEST", None)
-        if env_extra:
-            env.update(env_extra)
+        argv, env = self._dev_lanes_invocation(
+            command, *extra, env_extra=env_extra, tool=tool,
+        )
         return subprocess.run(
-            [
-                str(edition.path), "-NoProfile", "-NonInteractive",
-                "-ExecutionPolicy", "Bypass", "-File", str(tool),
-                command, "-RepoRoot", str(self.root), *extra,
-            ],
-            capture_output=True, text=True, cwd=str(self.root), env=env, check=False,
+            argv, capture_output=True, text=True, cwd=str(self.root), env=env,
+            check=False,
+        )
+
+    def run_dev_lanes_bytes(
+        self,
+        command: str,
+        *extra: str,
+        env_extra: dict[str, str] | None = None,
+        tool: Path = CONTROLLER,
+        edition: ShellEdition | None = None,
+    ) -> subprocess.CompletedProcess[bytes]:
+        """The same run as :meth:`run_dev_lanes`, captured as raw bytes.
+
+        Text mode is the wrong instrument for a byte question: it decodes, and it
+        collapses CRLF to LF, so an escape sequence smuggled into the result block
+        could survive the assertion that says there is none. The edition is a
+        parameter here because the block is captured by both of them.
+        """
+        argv, env = self._dev_lanes_invocation(
+            command, *extra, env_extra=env_extra, tool=tool, edition=edition,
+        )
+        return subprocess.run(
+            argv, capture_output=True, cwd=str(self.root), env=env, check=False,
         )
 
     def snapshot_refs(self) -> dict[str, str]:

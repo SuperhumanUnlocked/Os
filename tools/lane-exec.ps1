@@ -149,6 +149,51 @@ $Basetemp = ''
 # block and the child's block name one run rather than two.
 $RunId = 'run:' + [guid]::NewGuid().ToString('N')
 
+function Write-ResultLine {
+    <#
+        The verdict line, coloured: green PASS, red FAIL and BLOCKED, yellow
+        ERROR. The twin of the controller's helper, and deliberately a copy -
+        this script is launched on its own and shares no module with it, exactly
+        as the result block it belongs to is already a copy.
+
+        The colour is console STATE, never bytes. The write is the same
+        Write-Host it always was and the console attribute is set around it, so
+        a redirected or piped run - which is how the orchestrator and this
+        tool's own suite read the block - captures the bytes it captured before.
+        `-ForegroundColor` would let the host choose the rendering instead, and
+        on a VT terminal that rendering is escape sequences in the same stream
+        as the text. The restore runs in `finally` so no colour survives the
+        line, and a host with no console to set is skipped rather than raised.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('PASS', 'FAIL', 'BLOCKED', 'ERROR')]
+        [string]$Result
+    )
+    $colour = switch ($Result) {
+        'PASS' { [ConsoleColor]::Green }
+        'FAIL' { [ConsoleColor]::Red }
+        'BLOCKED' { [ConsoleColor]::Red }
+        'ERROR' { [ConsoleColor]::Yellow }
+    }
+    $restore = $null
+    if (-not [Console]::IsOutputRedirected) {
+        try {
+            $restore = [Console]::ForegroundColor
+            [Console]::ForegroundColor = $colour
+        } catch {
+            $restore = $null
+        }
+    }
+    try {
+        Write-Host "RESULT=$Result"
+    } finally {
+        if ($null -ne $restore) {
+            try { [Console]::ForegroundColor = $restore } catch { }
+        }
+    }
+}
+
 function Complete-Run {
     <#
         The single terminal exit of this script. Every path ends here, whether it
@@ -168,7 +213,7 @@ function Complete-Run {
         [string]$ReceiptPath = ''
     )
     if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
-    Write-Host "RESULT=$Result"
+    Write-ResultLine -Result $Result
     Write-Host "EXIT_CODE=$ExitCode"
     Write-Host "RUN_ID=$RunId"
     Write-Host "RECEIPT_PATH=$ReceiptPath"
