@@ -105,6 +105,7 @@ LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
 DEV_LANES_TESTS = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
 LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
+T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
@@ -194,6 +195,12 @@ _STATE_MACHINE_DRILLS: tuple[str, ...] = (
     # acquisition, the pre-BL-129 lock, the D5 binding, D16 abort, the D8 result
     # contract, D6 lock recovery. None of it proves anything else.
     CONTROL_STATE_DRILLS,
+    # AP-8, same rule and the same reason it is named here rather than left to
+    # dev.lifecycle_drill_surface: every case drives `integrate start|elevated|
+    # continue` through the phases of one integrate run, and the trigger that has
+    # to reach them is `tools/dev-lanes.ps1`. Without this line the orchestration
+    # would only be drilled when somebody edited a drill.
+    T3_ORCHESTRATION_DRILLS,
 )
 
 # Reaching VERIFIED: the candidate-bound T3 plan, the policy that binds Full

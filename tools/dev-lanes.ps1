@@ -44,6 +44,14 @@
       prepare         fetch <remote>; switch <master>; merge --ff-only
                       merge --no-ff --no-commit <branch>
                       merge --ff-only <remote>/<master> on a stale return branch
+      integrate start
+                      everything `prepare` may do, and nothing beyond it: the
+                      batch runs and the bundle assembly are child processes
+      integrate elevated
+                      (none - it executes one authorized batch and writes a
+                      receipt outside the worktree)
+      integrate continue
+                      fetch <remote>          - the state-hash re-read, as verify
       verify          fetch <remote>
       abort           merge --abort; switch <recorded return branch>
       release         (none)
@@ -74,6 +82,22 @@
     Verify independently validates the exact complete IntegrationBundle before
     the candidate can enter VERIFIED.
 
+    `integrate start` is that same ladder driven end to end (D9): it prepares,
+    then runs every batch THIS shell's measured privilege authorizes, and for the
+    rest prints one command whose only value is the run id - the run already holds
+    the fingerprint, the plan path, the policy, the owner and the batch id, so
+    none of them is transported by hand again. The fully resolved arguments are
+    echoed beside it, marked display-only, because a value that can be copied is a
+    value that can be mistyped. `integrate elevated` executes the handed-off
+    batches in the shell that holds the privilege; `integrate continue` finds the
+    receipts through the run's own payload convention, assembles and verifies. A
+    plan with no elevated batch never pauses at all.
+
+    The pause is not a new phase: the run stays INTEGRATING with per-batch state,
+    so `abort`, `recover` and the T3 CLI's own control-state check keep working
+    across it unchanged, and out-of-band Git during the wait is caught by the same
+    D5 binding every other continuation proves.
+
     Published mutations get declared intermediate phases (D18):
     ASSIGN_LOCAL_CREATED_PENDING_PUSH, SYNC_COMMITTED_PENDING_PUSH and
     RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE allow only verified continuation
@@ -82,13 +106,14 @@
     otherwise would fabricate one.
 
 .PARAMETER Command
-    status | preflight | assign | sync <action> | prepare | verify | abort |
-    release | retire | recover <action>
+    status | preflight | assign | sync <action> | integrate <action> | prepare |
+    verify | abort | release | retire | recover <action>
 
 .PARAMETER Action
-    Second positional token. `sync` takes prepare | finalize; `recover` takes
-    lock | resume | abort - D6's three recoveries and nothing else. Deliberately
-    not a free string, and validated against the command it follows.
+    Second positional token. `sync` takes prepare | finalize; `integrate` takes
+    start | continue | elevated; `recover` takes lock | resume | abort - D6's
+    three recoveries and nothing else. Deliberately not a free string, and
+    validated against the command it follows.
 
 .PARAMETER RepoRoot
     Worktree to act on. Default: current directory.
@@ -125,6 +150,14 @@
 
 .PARAMETER ExecutionOwner
     Explicit execution-owner identity used by the live E3 catalog context.
+    `integrate start` records it, so no later step of that run asks for it again.
+
+.PARAMETER RunId
+    `integrate elevated` only, and mandatory there: the run the elevated shell is
+    continuing. It is the WHOLE payload of the handoff (D9) - everything else that
+    invocation needs is already recorded in the run it names - and it is checked
+    against the run this repository is actually holding, so a stale or mistyped id
+    is a refusal rather than a foreign execution.
 
 .NOTES
     PowerShell 5.1 compatible: no ternary, no ?? operator, no && chaining.
@@ -132,8 +165,8 @@
 
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('status', 'preflight', 'assign', 'sync', 'prepare', 'verify',
-                 'abort', 'release', 'retire', 'recover')]
+    [ValidateSet('status', 'preflight', 'assign', 'sync', 'integrate', 'prepare',
+                 'verify', 'abort', 'release', 'retire', 'recover')]
     [string]$Command,
 
     <# The second positional token: 'sync prepare|finalize' and
@@ -142,7 +175,8 @@ param(
        meaning nor phase and a controller that accepted the wrong pairing would be
        choosing a default where the operator named nothing. #>
     [Parameter(Position = 1)]
-    [ValidateSet('lock', 'resume', 'abort', 'prepare', 'finalize')]
+    [ValidateSet('lock', 'resume', 'abort', 'prepare', 'finalize',
+                 'start', 'continue', 'elevated')]
     [string]$Action,
 
     [string]$RepoRoot = '.',
@@ -166,6 +200,11 @@ param(
     [string]$EvidenceBundlePath,
     [string]$OutputRoot,
     [string]$ExecutionOwner,
+
+    <# `integrate elevated` only. The single value the D9 handoff transports, and
+       the only one it needs to: everything else that invocation requires is
+       recorded in the run this names. #>
+    [string]$RunId,
 
     <# status only. Performs exactly one named mutation - fetch --prune <remote> -
        and is refused outright while an integration run is in flight (D10). #>
@@ -216,6 +255,30 @@ $PENDING_PHASES = @($PHASE_ASSIGN_PENDING_PUSH, $PHASE_SYNC_PENDING_PUSH,
 $ABORTABLE_PHASES = @($PHASE_INTEGRATING, $PHASE_VERIFIED, $PHASE_SYNC_PREPARING,
                       $PHASE_SYNC_PREPARED, $PHASE_SYNC_CONFLICT)
 $PRODUCTION_T3_POLICY = 'require_full_pytest'
+
+<# Which command opened the integrate run. `prepare` leaves the operator driving
+   the T3 CLI by hand (master.md 6.4); `integrate start` owns the whole ladder, so
+   its run has a continuation the other one does not - and offering that
+   continuation to a hand-driven run would promise receipts nothing ever wrote. #>
+$ENTRY_PREPARE = 'prepare'
+$ENTRY_INTEGRATE = 'integrate'
+<# The payload convention under -OutputRoot (D3): a run's evidence plan, its
+   per-batch receipts and its bundle share one directory, so no evidence path is
+   ever an argument anyone has to compose. #>
+$RECEIPT_NAME_PREFIX = 'receipt-'
+$BUNDLE_NAME = 'evidence-bundle.json'
+$PRIVILEGE_STANDARD = 'standard'
+$PRIVILEGE_ELEVATED = 'elevated'
+<# Per-batch state: the granularity `status` reports and the orchestration reads.
+   PASS means this controller ran the batch and the T3 CLI reported PASS. RECEIVED
+   means a receipt sits at the run's conventional path that this controller did
+   not write - evidence to be VALIDATED, never evidence to be trusted, and the
+   unchanged assemble is what decides. #>
+$BATCH_PENDING = 'PENDING'
+$BATCH_AWAITING = 'AWAITING_ELEVATED'
+$BATCH_PASS = 'PASS'
+$BATCH_RECEIVED = 'RECEIVED'
+$BATCH_FAIL = 'FAIL'
 
 <# master.md 2.10.1: Lane<n>_<Type>_BL<number>_<BL_name>, underscores only. The
    <Type> token is guard-significant - Test-MaintenanceBranch reads exactly this
@@ -435,13 +498,41 @@ function New-ControlState {
 function New-IntegratePayload {
     <# The integrate payload's own fields, in the order the schema has always
        written them. Named here so the shape lives in one place instead of being
-       re-typed at each construction site. #>
+       re-typed at each construction site.
+
+       AP-8 adds the four the orchestration needs and `prepare` leaves null: which
+       command opened the run, the owner identity every later step would otherwise
+       ask for again, the directory the payload convention hangs off, and the
+       bundle once one exists. They are written by BOTH entry points, so the shape
+       does not depend on which one ran - a state whose keys varied by entry would
+       make every reader guess. #>
     return ([ordered]@{
-        candidate = $null
-        plan      = $null
-        policy    = $null
-        batches   = @()
+        candidate       = $null
+        plan            = $null
+        policy          = $null
+        batches         = @()
+        entry           = $null
+        execution_owner = $null
+        payload_root    = $null
+        bundle          = $null
     })
+}
+
+function Get-PayloadField($payload, [string]$name) {
+    <# '' for a field this state does not carry. Set-StrictMode 2.0 throws on an
+       unassigned property read, and a state written by an older build is a
+       missing field, not a crash. #>
+    if ($null -eq $payload) { return '' }
+    if ($null -eq $payload.PSObject.Properties[$name]) { return '' }
+    return [string]$payload.$name
+}
+
+function Set-PayloadField($payload, [string]$name, $value) {
+    if ($null -eq $payload.PSObject.Properties[$name]) {
+        Add-Member -InputObject $payload -NotePropertyName $name -NotePropertyValue $value
+    } else {
+        $payload.$name = $value
+    }
 }
 
 function Get-StatePayload($state) {
@@ -605,10 +696,16 @@ function Assert-NoLegacyLock {
 }
 
 function Assert-Phase($state, [string[]]$Allowed) {
+    <# D8: bind the RUN before the refusal, not after it. An illegal-phase block
+       is exactly the moment correlation matters - the operator ran the wrong
+       command on a run that exists - and a block naming this invocation instead
+       would leave that refusal unattached to the run it was about. With no state
+       there is no run and the minted invocation id stands. #>
+    Set-BoundRunId $state
     $current = $PHASE_IDLE
     if ($null -ne $state) { $current = [string]$state.phase }
     if ($Allowed -notcontains $current) {
-        Write-Bad "illegal phase: '$Command' requires $($Allowed -join '/'), current phase is '$current'"
+        Write-Bad "illegal phase: '$script:CommandLabel' requires $($Allowed -join '/'), current phase is '$current'"
         Write-Host "        Control state untouched: $script:StatePath" -ForegroundColor Gray
         Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
     }
@@ -619,31 +716,73 @@ function Assert-Phase($state, [string[]]$Allowed) {
     return $current
 }
 
-function Get-CandidateFingerprint {
-    <# Python owns the one canonical staged-index fingerprint algorithm. #>
+<# The `python -c` entry every T3 subcommand is reached through. `--run-id` is a
+   TOP-LEVEL option of that parser, so it has to precede the subcommand, and the
+   `-c` form keeps runpy out of the picture for a module that is also imported. #>
+$INTEGRATION_ENTRY = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
+
+function Invoke-CanonicalPython {
+    <#
+        One convention for every python child this controller spawns: the
+        canonical interpreter, this worktree on PYTHONPATH, git's own progress
+        chatter demoted from a terminating error, and the child's output relayed
+        under the controller's own indent.
+
+        PYTHONPATH is set HERE rather than demanded of the operator. A shell
+        variable someone has to remember before the tool works is exactly the kind
+        of transported value this BL removes - and the elevated shell the D9
+        handoff opens has no way of inheriting it. The worktree is PREPENDED, never
+        substituted, so an operator's own entries survive the call.
+
+        Returns the child's exit code and its output; every caller decides what a
+        non-zero code means for the step it was running.
+    #>
+    param([string[]]$Arguments, [switch]$Quiet)
     $py = Resolve-CanonicalPython
     if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
-        Write-Bad "canonical python not found ($py) - candidate fingerprint unavailable"
-        return ''
+        Write-Bad "canonical python not found ($py)"
+        return [pscustomobject]@{ Code = -1; Lines = @() }
     }
-    $fingerprintArgs = @(
-        '-m', 'Gepetto.E3.quality.integration', 'fingerprint',
-        '--repo-root', $script:Root
-    )
+    $hadPath = Test-Path Env:\PYTHONPATH
+    $previousPath = ''
+    if ($hadPath) { $previousPath = [string]$env:PYTHONPATH }
+    if ($previousPath) {
+        $env:PYTHONPATH = $script:Root + [System.IO.Path]::PathSeparator + $previousPath
+    } else {
+        $env:PYTHONPATH = $script:Root
+    }
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = @(& $py @fingerprintArgs 2>&1)
+        $out = @(& $py @Arguments 2>&1)
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $previous
+        if ($hadPath) { $env:PYTHONPATH = $previousPath }
+        else { Remove-Item Env:\PYTHONPATH -ErrorAction SilentlyContinue }
+    }
+    if (-not $Quiet) {
+        foreach ($line in $out) { Write-Host "      $line" -ForegroundColor Gray }
+    }
+    return [pscustomobject]@{ Code = $code; Lines = @($out) }
+}
+
+function Get-CandidateFingerprint {
+    <# Python owns the one canonical staged-index fingerprint algorithm. #>
+    $run = Invoke-CanonicalPython @(
+        '-m', 'Gepetto.E3.quality.integration', 'fingerprint',
+        '--repo-root', $script:Root
+    ) -Quiet
+    if ($run.Code -eq -1) {
+        Write-Host '        candidate fingerprint unavailable' -ForegroundColor Yellow
+        return ''
     }
     $lines = @(
-        $out | ForEach-Object { ([string]$_).Trim() } |
+        $run.Lines | ForEach-Object { ([string]$_).Trim() } |
             Where-Object { $_ }
     )
     if (
-        $code -ne 0 -or
+        $run.Code -ne 0 -or
         $lines.Count -ne 1 -or
         $lines[0] -cnotmatch '^[0-9a-f]{64}$'
     ) {
@@ -968,7 +1107,11 @@ function Invoke-AbortContract($state) {
 
 function Get-PlanBatchRecord($plan) {
     <# What the run needs to remember about the plan it locked: enough to name a
-       batch later without re-reading a file the operator may have moved. #>
+       batch later without re-reading a file the operator may have moved, and
+       enough for `status` to say where each one stands. The status starts PENDING
+       for every batch including the elevated ones - `AWAITING_ELEVATED` is a
+       statement about a handoff that has actually been printed, and a run that
+       never reached the handoff must not claim it did. #>
     $records = @()
     if ($null -eq $plan.PSObject.Properties['batches']) { return , $records }
     foreach ($batch in $plan.batches) {
@@ -980,24 +1123,33 @@ function Get-PlanBatchRecord($plan) {
             id        = [string]$batch.id
             provider  = [string]$batch.provider
             privilege = $privilege
+            status    = $BATCH_PENDING
+            receipt   = ''
         }
     }
     return , $records
 }
 
+function Get-BatchField($batch, [string]$name) {
+    if ($null -eq $batch) { return '' }
+    if ($null -eq $batch.PSObject.Properties[$name]) { return '' }
+    return [string]$batch.$name
+}
+
+function Set-BatchField($batch, [string]$name, [string]$value) {
+    if ($null -eq $batch.PSObject.Properties[$name]) {
+        Add-Member -InputObject $batch -NotePropertyName $name -NotePropertyValue $value
+    } else {
+        $batch.$name = $value
+    }
+}
+
 function Invoke-T3Plan($state) {
     $payload = Get-StatePayload $state
-    $py = Resolve-CanonicalPython
-    if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
-        Write-Bad "canonical python not found ($py) - T3 plan NOT created"
-        return $false
-    }
-    $entry = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
     <# D8: the controller speaks last and owns the block, so the child is handed
-       this run's id and stays quiet - two blocks read as two runs. --run-id is a
-       top-level option of that parser, so it has to precede the subcommand. #>
-    $t3Args = @(
-        '-c', $entry, '--run-id', $state.run_id, 'plan',
+       this run's id and stays quiet - two blocks read as two runs. #>
+    $run = Invoke-CanonicalPython @(
+        '-c', $INTEGRATION_ENTRY, '--run-id', $state.run_id, 'plan',
         '--repo-root', $script:Root,
         '--candidate', $payload.candidate,
         '--execution-owner', $ExecutionOwner,
@@ -1005,17 +1157,12 @@ function Invoke-T3Plan($state) {
         '--master-ref', $MasterRef,
         '--output', $script:PlanPath
     )
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $out = & $py @t3Args 2>&1
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previous
+    if ($run.Code -eq -1) {
+        Write-Host '        T3 plan NOT created' -ForegroundColor Yellow
+        return $false
     }
-    foreach ($line in $out) { Write-Host "      $line" -ForegroundColor Gray }
-    if ($code -ne 0) {
-        Write-Bad "candidate-bound T3 plan creation failed (exit $code)"
+    if ($run.Code -ne 0) {
+        Write-Bad "candidate-bound T3 plan creation failed (exit $($run.Code))"
         return $false
     }
     try {
@@ -1036,14 +1183,14 @@ function Invoke-T3Plan($state) {
     return $true
 }
 
-function Invoke-T3Validation($state, [string]$candidate) {
+function Invoke-T3Validation($state, [string]$candidate, [string]$owner) {
     $payload = Get-StatePayload $state
     if (-not (Test-Path -LiteralPath $script:PlanPath -PathType Leaf)) {
         Write-Bad "T3 EvidencePlan not found: $script:PlanPath"
         return $false
     }
-    if (-not (Test-Path -LiteralPath $EvidenceBundlePath -PathType Leaf)) {
-        Write-Bad "T3 evidence bundle not found: $EvidenceBundlePath"
+    if (-not (Test-Path -LiteralPath $script:BundlePath -PathType Leaf)) {
+        Write-Bad "T3 evidence bundle not found: $script:BundlePath"
         return $false
     }
     try {
@@ -1060,32 +1207,21 @@ function Invoke-T3Validation($state, [string]$candidate) {
         Write-Bad 'T3 EvidencePlan catalog does not match the catalog recorded at prepare'
         return $false
     }
-    $py = Resolve-CanonicalPython
-    if (-not (Test-Path -LiteralPath $py -PathType Leaf)) {
-        Write-Bad "canonical python not found ($py) - T3 bundle NOT validated"
-        return $false
-    }
-    $entry = 'from Gepetto.E3.quality.integration import _cli; raise SystemExit(_cli())'
-    $t3Args = @(
-        '-c', $entry, '--run-id', $state.run_id, 'validate',
+    $run = Invoke-CanonicalPython @(
+        '-c', $INTEGRATION_ENTRY, '--run-id', $state.run_id, 'validate',
         '--repo-root', $script:Root,
         '--candidate', $candidate,
-        '--execution-owner', $ExecutionOwner,
+        '--execution-owner', $owner,
         '--policy', $payload.policy,
         '--plan', $script:PlanPath,
-        '--bundle', $EvidenceBundlePath
+        '--bundle', $script:BundlePath
     )
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
-    try {
-        $out = & $py @t3Args 2>&1
-        $code = $LASTEXITCODE
-    } finally {
-        $ErrorActionPreference = $previous
+    if ($run.Code -eq -1) {
+        Write-Host '        T3 bundle NOT validated' -ForegroundColor Yellow
+        return $false
     }
-    foreach ($line in $out) { Write-Host "      $line" -ForegroundColor Gray }
-    if ($code -ne 0) {
-        Write-Bad "candidate-bound T3 bundle validation failed (exit $code)"
+    if ($run.Code -ne 0) {
+        Write-Bad "candidate-bound T3 bundle validation failed (exit $($run.Code))"
         return $false
     }
     Write-Ok 'candidate-bound T3 evidence bundle PASS'
@@ -1572,9 +1708,26 @@ function Write-RunStateFields($state) {
         Write-Field 'RUN_PLAN_DIGEST' ([string]$payload.plan.plan_digest)
         Write-Field 'RUN_CATALOG_DIGEST' ([string]$payload.plan.catalog_digest)
     }
+    if (Get-PayloadField $payload 'entry') {
+        Write-Field 'RUN_ENTRY' (Get-PayloadField $payload 'entry')
+    }
+    if (Get-PayloadField $payload 'execution_owner') {
+        Write-Field 'RUN_EXECUTION_OWNER' (Get-PayloadField $payload 'execution_owner')
+    }
+    if (Get-PayloadField $payload 'payload_root') {
+        Write-Field 'RUN_PAYLOAD_ROOT' (Get-PayloadField $payload 'payload_root')
+    }
+    if (Get-PayloadField $payload 'bundle') {
+        Write-Field 'RUN_BUNDLE' (Get-PayloadField $payload 'bundle')
+    }
+    <# Per batch, not per run: during an elevated pause the run is INTEGRATING and
+       the only thing that distinguishes "still running" from "waiting for a
+       different shell" is this line. #>
     foreach ($batch in @($payload.batches)) {
         if ($null -eq $batch) { continue }
-        Write-Field 'RUN_BATCH' ("{0} {1} {2}" -f $batch.id, $batch.provider, $batch.privilege)
+        Write-Field 'RUN_BATCH' ("{0} {1} {2} {3}" -f
+            (Get-BatchField $batch 'id'), (Get-BatchField $batch 'provider'),
+            (Get-BatchField $batch 'privilege'), (Get-BatchField $batch 'status'))
     }
 }
 
@@ -1685,18 +1838,25 @@ function Resolve-PlanPath {
 }
 
 function Cmd-Prepare {
-    param([string]$branch)
+    <# -Orchestrated is `integrate start` standing here: the ladder is identical
+       (D4 gives the integration commands no dry-run layer and no second dialect),
+       and the switch changes only what the run RECORDS about itself and who
+       prints the next step. A separate copy of this ladder would be the second
+       set of guards D2 rejected. #>
+    param([string]$branch, [switch]$Orchestrated)
     Assert-NoLegacyLock
     $state = Read-ControlState
     Assert-Phase $state @($PHASE_IDLE) | Out-Null
 
+    $label = 'prepare'
+    if ($Orchestrated) { $label = 'integrate start' }
     if (-not $ExecutionOwner) {
-        Write-Bad 'prepare requires -EvidencePlanPath and -ExecutionOwner'
+        Write-Bad "$label requires -EvidencePlanPath and -ExecutionOwner"
         return $EXIT_ILLEGAL
     }
     $script:PlanPath = Resolve-PlanPath
     if (-not $script:PlanPath) {
-        Write-Bad 'prepare requires -EvidencePlanPath and -ExecutionOwner'
+        Write-Bad "$label requires -EvidencePlanPath and -ExecutionOwner"
         Write-Host '        (-OutputRoot may stand in for -EvidencePlanPath)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
@@ -1755,6 +1915,13 @@ function Cmd-Prepare {
     }
     Set-BoundRunId $state
     $payload = Get-StatePayload $state
+    <# Recorded at acquisition, not at the pause: every later step of the run reads
+       the owner and the payload directory from here instead of being handed them,
+       and a run that died between here and the pause must still be readable. #>
+    if ($Orchestrated) { Set-PayloadField $payload 'entry' $ENTRY_INTEGRATE }
+    else { Set-PayloadField $payload 'entry' $ENTRY_PREPARE }
+    Set-PayloadField $payload 'execution_owner' $ExecutionOwner
+    Set-PayloadField $payload 'payload_root' (Split-Path -Parent $script:PlanPath)
     Write-Ok "run $($state.run_id) acquired (return branch $returnBranch at $($state.state_hashes.return_tip))"
 
     Write-Step "switch to $MasterRef"
@@ -1813,6 +1980,8 @@ function Cmd-Prepare {
        last mutation, not inherited from the acquisition snapshot (D5). #>
     $state.state_hashes = New-StateHashes $branch $returnBranch
     Write-ControlState $state
+    $script:RunState = $state
+    if ($Orchestrated) { return $EXIT_OK }
     Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
     Write-Host ""
     Write-Host "Next: execute each printed T3 batch with 'python -m Gepetto.E3.quality.integration execute'," -ForegroundColor Gray
@@ -1821,6 +1990,12 @@ function Cmd-Prepare {
 }
 
 function Cmd-Verify {
+    <# -BundlePath is how `integrate continue` hands over the bundle it just
+       assembled. It defaults to the operator's -EvidenceBundlePath, so the
+       hand-driven path (master.md 6.4) is byte for byte the one it always was and
+       the orchestrated path proves the candidate through the same function rather
+       than through a second, shorter one. #>
+    param([string]$BundlePath = $EvidenceBundlePath)
     Assert-NoLegacyLock
     $state = Read-ControlState
     Assert-Phase $state @($PHASE_INTEGRATING) | Out-Null
@@ -1839,11 +2014,18 @@ function Cmd-Verify {
         Write-Bad 'control state does not carry the mandatory production T3 policy'
         return $EXIT_ILLEGAL
     }
-    if (-not $EvidenceBundlePath -or -not $ExecutionOwner) {
+    <# The owner is a RECORDED fact of the run from AP-8 onwards, so verify asks
+       for it only when the run never wrote one - a pre-AP-8 state, or one this
+       build did not open. An explicitly given owner still wins, and still has to
+       match what the catalog context was built with, or the T3 CLI refuses. #>
+    $owner = $ExecutionOwner
+    if (-not $owner) { $owner = Get-PayloadField $payload 'execution_owner' }
+    if (-not $BundlePath -or -not $owner) {
         Write-Bad 'verify requires -EvidenceBundlePath and -ExecutionOwner'
         Write-Host '        (-EvidencePlanPath is optional: the run recorded its plan path)' -ForegroundColor Gray
         return $EXIT_ILLEGAL
     }
+    $script:BundlePath = [System.IO.Path]::GetFullPath($BundlePath)
     <# The plan path is a RECORDED fact of the run, so verify does not need it
        retyped - and if it is retyped it must agree. Re-pointing verify at a
        different plan file is the transcription vector this BL exists to close. #>
@@ -1912,7 +2094,7 @@ function Cmd-Verify {
     }
 
     Write-Step 'validate candidate-bound T3 evidence bundle'
-    if (-not (Invoke-T3Validation $state $current)) {
+    if (-not (Invoke-T3Validation $state $current $owner)) {
         Write-Host "Run stays at $PHASE_INTEGRATING. Fix evidence, or run 'abort'." -ForegroundColor Gray
         return $EXIT_BLOCKED
     }
@@ -1920,7 +2102,7 @@ function Cmd-Verify {
     $state.phase = $PHASE_VERIFIED
     $state.state_hashes = New-StateHashes ([string]$payload.branch) ([string]$payload.return_branch)
     Write-ControlState $state
-    $script:ReceiptPath = [System.IO.Path]::GetFullPath($EvidenceBundlePath)
+    $script:ReceiptPath = $script:BundlePath
     Write-Host "phase: $PHASE_VERIFIED" -ForegroundColor Green
     Write-Host ""
     Write-Host "Operator commands (this tool never runs them):" -ForegroundColor Gray
@@ -2012,6 +2194,437 @@ function Cmd-Release {
     Write-Host "  git -C $script:Root switch $returnBranch" -ForegroundColor White
     return $EXIT_OK
 }
+
+# ============================================================================
+# T3 orchestration - integrate start | elevated | continue (D9)
+# ============================================================================
+
+function Get-ShellPrivilege {
+    <#
+        The privilege THIS shell actually holds, measured the way integration.py
+        measures it (integration.py:614): an administrator token, never a claim
+        and never an argument. '' means the measurement itself failed, which is a
+        refusal - a controller that guessed here would be choosing the execution
+        context master.md 6.2 says is a binding provider property.
+    #>
+    try {
+        $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object System.Security.Principal.WindowsPrincipal($identity)
+        if ($principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            return $PRIVILEGE_ELEVATED
+        }
+        return $PRIVILEGE_STANDARD
+    } catch {
+        Write-Bad "cannot determine this shell's execution privilege: $($_.Exception.Message)"
+        Write-Host '        A batch run in an unproven context is not evidence (master.md 6.2).' -ForegroundColor Yellow
+        return ''
+    }
+}
+
+function Test-ShellPrivilege([string]$Required, [string]$Command) {
+    <# One refusal for both directions. A STANDARD batch run from an elevated
+       shell is exactly as worthless as an ELEVATED batch run from a standard one
+       - master.md 6.2 makes execution authority a property of the BATCH - so the
+       controller refuses before it spends a provider run finding out. #>
+    $actual = Get-ShellPrivilege
+    if (-not $actual) { return $false }
+    if ($actual -ceq $Required) { return $true }
+    Write-Bad "'$Command' must run at $($Required.ToUpperInvariant()) privilege; this shell holds $($actual.ToUpperInvariant())"
+    Write-Host '        Execution authority belongs to the batch, not to the gate (master.md 6.2):' -ForegroundColor Yellow
+    Write-Host '        a batch executed in the wrong context does not count as evidence.' -ForegroundColor Yellow
+    return $false
+}
+
+function Get-PayloadDirectory($state) {
+    <# The one directory a run's payload lives in (D3): plan, receipts, bundle.
+       Recorded at acquisition; derived from the plan path for a run opened by an
+       older build, so a state written before AP-8 is still readable. #>
+    $payload = Get-StatePayload $state
+    $recorded = Get-PayloadField $payload 'payload_root'
+    if ($recorded) { return $recorded }
+    if ($null -eq $payload.PSObject.Properties['plan'] -or $null -eq $payload.plan) { return '' }
+    $planPath = [string]$payload.plan.path
+    if (-not $planPath) { return '' }
+    return (Split-Path -Parent $planPath)
+}
+
+function Get-BatchReceiptPath($state, $batch) {
+    <# The receipt path is a CONVENTION, not an argument: derived from the run's
+       payload directory and the batch's own id, so the same path is computed by
+       the shell that writes it and by the shell that reads it, and neither of them
+       ever asks anyone to type it. #>
+    $directory = Get-PayloadDirectory $state
+    if (-not $directory) { return '' }
+    $safe = (Get-BatchField $batch 'id') -replace '[^0-9A-Za-z._-]', '-'
+    if (-not $safe) { return '' }
+    return [System.IO.Path]::GetFullPath((Join-Path $directory ($RECEIPT_NAME_PREFIX + $safe + '.json')))
+}
+
+function Get-RunBundlePath($state) {
+    $directory = Get-PayloadDirectory $state
+    if (-not $directory) { return '' }
+    return [System.IO.Path]::GetFullPath((Join-Path $directory $BUNDLE_NAME))
+}
+
+function Get-ElevatedCommand($state) {
+    <# D9, the whole point: the only value in this line is the run id. No
+       fingerprint, no digest, no plan path, no receipt path, no batch id, no
+       owner - the run holds all of them and the elevated shell reads them from
+       it. The script and the worktree are named because an elevated shell starts
+       in neither, and both are printed resolved, so nothing is composed. #>
+    return ("& '{0}' integrate elevated -RepoRoot '{1}' -RunId {2}" -f
+        $script:ToolPath, $script:Root, [string]$state.run_id)
+}
+
+function Get-ContinueCommand {
+    <# Same shape and the same claim: a continuation carries no value at all,
+       because the repository is holding exactly one run and that run knows the
+       rest. #>
+    return ("& '{0}' integrate continue -RepoRoot '{1}'" -f $script:ToolPath, $script:Root)
+}
+
+function Test-OrchestratedRun($state, [string]$command) {
+    $payload = Get-StatePayload $state
+    if ([string]$state.operation_kind -cne $KIND_INTEGRATE) {
+        Write-Bad "'$command' acts only on an integrate run; this one is '$($state.operation_kind)'"
+        return $false
+    }
+    if ((Get-PayloadField $payload 'entry') -cne $ENTRY_INTEGRATE) {
+        Write-Bad "'$command' continues a run opened by 'integrate start'; this one was opened by 'prepare'"
+        Write-Host '        A hand-driven run has no recorded payload convention, so there are no' -ForegroundColor Yellow
+        Write-Host '        receipts to find. Finish it the way it was started (master.md 6.4):' -ForegroundColor Yellow
+        Write-Host '        execute each printed batch, assemble, then run verify with the bundle.' -ForegroundColor Yellow
+        return $false
+    }
+    return $true
+}
+
+function Write-BatchLine($batch) {
+    <# ELEVATED_BATCH, not BATCH: the T3 `plan` subcommand already prints a BATCH=
+       line with a different field set, and two different records under one key is
+       how a parser starts guessing. #>
+    Write-Host ("ELEVATED_BATCH={0} PROVIDER={1} PRIVILEGE={2} STATUS={3}" -f
+        (Get-BatchField $batch 'id'), (Get-BatchField $batch 'provider'),
+        (Get-BatchField $batch 'privilege'), (Get-BatchField $batch 'status'))
+}
+
+function Write-ElevatedHandoff($state, $pending) {
+    <#
+        D9. Two things, and the line between them is the contract:
+
+        ELEVATED_COMMAND is what the operator RUNS. It is one line and it carries
+        one value.
+
+        The echo under each batch is what the run RESOLVED that line to. It exists
+        so the handoff stays auditable - so a reader can see which candidate and
+        which plan the elevated shell will bind to - and it is display-only,
+        because every value in it is one the operator would otherwise have had to
+        transport. --powershell is absent by construction: the elevated shell is
+        the only process that can name its own executable, so that argument is
+        structurally unknowable here and is resolved there.
+    #>
+    Write-Host ''
+    Write-Host "  -- elevated handoff (D9): $($pending.Count) batch(es) this shell may not run --" -ForegroundColor Yellow
+    Write-Host '     Open an ELEVATED PowerShell and run exactly this one line.' -ForegroundColor Gray
+    Write-Host ''
+    Write-Host ("ELEVATED_COMMAND=" + (Get-ElevatedCommand $state)) -ForegroundColor White
+    Write-Host ''
+    $payload = Get-StatePayload $state
+    foreach ($batch in $pending) {
+        Write-BatchLine $batch
+        Write-Host '     -- display only: what the run id above already resolves to --' -ForegroundColor DarkGray
+        $echo = [ordered]@{
+            '--repo-root'       = $script:Root
+            '--candidate'       = (Get-PayloadField $payload 'candidate')
+            '--execution-owner' = (Get-PayloadField $payload 'execution_owner')
+            '--policy'          = (Get-PayloadField $payload 'policy')
+            '--plan'            = ([string]$payload.plan.path)
+            '--batch'           = (Get-BatchField $batch 'id')
+            '--output'          = (Get-BatchReceiptPath $state $batch)
+            '--powershell'      = '(resolved by the elevated shell itself)'
+        }
+        foreach ($key in $echo.Keys) {
+            Write-Host ("       {0,-18} {1}" -f $key, $echo[$key]) -ForegroundColor DarkGray
+        }
+    }
+}
+
+function Invoke-IntegrateBatch($state, $batch) {
+    <# One authorized batch, through the unchanged T3 CLI. Every argument comes
+       from the run; the only value this function contributes is the executable of
+       the shell it is standing in, which is the one thing the run cannot know. #>
+    $payload = Get-StatePayload $state
+    $id = Get-BatchField $batch 'id'
+    $receipt = Get-BatchReceiptPath $state $batch
+    if (-not $receipt) {
+        Write-Bad "the run records no payload directory, so batch $id has no receipt path"
+        return $false
+    }
+    if (-not (Test-ExternalOutput $receipt 'T3 receipt')) { return $false }
+    $directory = Split-Path -Parent $receipt
+    if (-not (Test-Path -LiteralPath $directory)) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    }
+    $shell = ''
+    try { $shell = [string](Get-Process -Id $PID).Path } catch { $shell = '' }
+    if (-not $shell) {
+        Write-Bad 'cannot resolve this PowerShell executable for the provider context'
+        return $false
+    }
+    Write-Step ("execute {0} ({1}, {2})" -f $id, (Get-BatchField $batch 'provider'), (Get-BatchField $batch 'privilege'))
+    $run = Invoke-CanonicalPython @(
+        '-c', $INTEGRATION_ENTRY, '--run-id', [string]$state.run_id, 'execute',
+        '--repo-root', $script:Root,
+        '--candidate', (Get-PayloadField $payload 'candidate'),
+        '--execution-owner', (Get-PayloadField $payload 'execution_owner'),
+        '--policy', (Get-PayloadField $payload 'policy'),
+        '--plan', ([string]$payload.plan.path),
+        '--batch', $id,
+        '--powershell', $shell,
+        '--output', $receipt
+    )
+    if ($run.Code -ne 0) {
+        Set-BatchField $batch 'status' $BATCH_FAIL
+        Set-BatchField $batch 'receipt' ''
+        Write-Bad "T3 batch $id did not PASS (exit $($run.Code))"
+        return $false
+    }
+    Set-BatchField $batch 'status' $BATCH_PASS
+    Set-BatchField $batch 'receipt' $receipt
+    <# D8: this invocation's evidence artifact. A `start` that pauses at the
+       handoff, and every `integrate elevated`, produce a receipt and no bundle -
+       naming nothing there would lose the only file the invocation wrote. #>
+    $script:ReceiptPath = $receipt
+    Write-Ok "batch $id PASS"
+    Write-Host "        receipt: $receipt" -ForegroundColor Gray
+    return $true
+}
+
+function Complete-Integration($state) {
+    <#
+        The receipts are LOCATED, never handed over: each batch's path is the run's
+        own convention, so a wrong paste cannot reach this step and a receipt that
+        is present but foreign is refused by the unchanged assemble - which
+        re-derives the candidate, re-validates the plan and re-checks that every
+        attestation belongs to the batch it claims. Nothing here trusts a file for
+        sitting in the right place.
+    #>
+    $payload = Get-StatePayload $state
+    $receipts = @()
+    $missing = @()
+    foreach ($batch in @($payload.batches)) {
+        $receipt = Get-BatchReceiptPath $state $batch
+        if (-not $receipt -or -not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            $missing += (Get-BatchField $batch 'id')
+            continue
+        }
+        $receipts += $receipt
+    }
+    if ($missing.Count -gt 0) {
+        Write-Bad "this run has no receipt for $($missing.Count) of its batches"
+        foreach ($id in $missing) { Write-Host "        $id" -ForegroundColor Red }
+        return $EXIT_BLOCKED
+    }
+    $bundle = Get-RunBundlePath $state
+    if (-not $bundle) {
+        Write-Bad 'the run records no payload directory, so it has no bundle path'
+        return $EXIT_ILLEGAL
+    }
+    if (-not (Test-ExternalOutput $bundle 'T3 evidence bundle')) { return $EXIT_ILLEGAL }
+
+    Write-Step 'assemble the exact candidate-bound T3 bundle'
+    $assembleArgs = @(
+        '-c', $INTEGRATION_ENTRY, '--run-id', [string]$state.run_id, 'assemble',
+        '--repo-root', $script:Root,
+        '--candidate', (Get-PayloadField $payload 'candidate'),
+        '--execution-owner', (Get-PayloadField $payload 'execution_owner'),
+        '--policy', (Get-PayloadField $payload 'policy'),
+        '--plan', ([string]$payload.plan.path)
+    )
+    foreach ($receipt in $receipts) { $assembleArgs += @('--receipt', $receipt) }
+    $assembleArgs += @('--output', $bundle)
+    $run = Invoke-CanonicalPython $assembleArgs
+    if ($run.Code -ne 0) {
+        Write-Bad "candidate-bound T3 bundle assembly failed (exit $($run.Code))"
+        Write-Host "Run stays at $PHASE_INTEGRATING. Fix the evidence, or run 'abort'." -ForegroundColor Gray
+        return $EXIT_BLOCKED
+    }
+    Set-PayloadField $payload 'bundle' $bundle
+    Write-ControlState $state
+    Write-Ok "bundle assembled: $bundle"
+
+    <# Verify is not re-implemented here. The candidate check, the mutation
+       sentinels, the D5 re-read and the independent bundle validation are the
+       same function the hand-driven path calls, so the orchestrated run cannot
+       reach VERIFIED on a shorter proof than the manual one. #>
+    return (Cmd-Verify -BundlePath $bundle)
+}
+
+function Invoke-IntegrateOrchestration($state) {
+    <#
+        The body `integrate start` and `integrate continue` share, so re-entry is
+        the same code as first entry (concept AP-8: partial completion + resume).
+
+        The recorded state hashes are NOT refreshed at the pause. Nothing between
+        the prepared candidate and here is allowed to move a ref, so re-reading
+        them would only ever absorb an out-of-band move the next step exists to
+        catch - the D5 rule is that drift surfaces, never that it settles.
+    #>
+    $payload = Get-StatePayload $state
+    $batches = @($payload.batches)
+    if ($batches.Count -eq 0) {
+        Write-Bad 'the run recorded no T3 provider batches'
+        return $EXIT_BLOCKED
+    }
+
+    Write-Step "run the batches this shell is authorized for ($($batches.Count) in the plan)"
+    foreach ($batch in $batches) {
+        if ((Get-BatchField $batch 'privilege') -cne $PRIVILEGE_STANDARD) { continue }
+        $receipt = Get-BatchReceiptPath $state $batch
+        if ($receipt -and (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            Write-Ok "batch $(Get-BatchField $batch 'id') already receipted by this run"
+            continue
+        }
+        if (-not (Invoke-IntegrateBatch $state $batch)) {
+            Write-ControlState $state
+            Write-Host "Run stays at $PHASE_INTEGRATING. Fix, or run 'abort'." -ForegroundColor Gray
+            return $EXIT_BLOCKED
+        }
+        Write-ControlState $state
+    }
+
+    <# What is left is what this shell's privilege cannot execute. A receipt that
+       is already present is counted as present and nothing more: whether it is
+       ACCEPTABLE is assemble's verdict, not this loop's. #>
+    $pending = @()
+    foreach ($batch in $batches) {
+        if ((Get-BatchField $batch 'privilege') -ceq $PRIVILEGE_STANDARD) { continue }
+        $receipt = Get-BatchReceiptPath $state $batch
+        if ($receipt -and (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            if ((Get-BatchField $batch 'status') -cne $BATCH_PASS) {
+                Set-BatchField $batch 'status' $BATCH_RECEIVED
+                Set-BatchField $batch 'receipt' $receipt
+            }
+            continue
+        }
+        Set-BatchField $batch 'status' $BATCH_AWAITING
+        $pending += $batch
+    }
+
+    if ($pending.Count -gt 0) {
+        Write-ControlState $state
+        Write-Host ''
+        Write-Host "phase: $PHASE_INTEGRATING (paused - $($pending.Count) elevated batch(es) awaited)" -ForegroundColor Yellow
+        Write-ElevatedHandoff $state $pending
+        Write-Host ''
+        Write-Host 'When the elevated run has finished, continue in THIS shell:' -ForegroundColor Gray
+        Write-Host ("  " + (Get-ContinueCommand)) -ForegroundColor White
+        return $EXIT_OK
+    }
+
+    Write-ControlState $state
+    return (Complete-Integration $state)
+}
+
+function Cmd-IntegrateStart {
+    param([string]$branch)
+    if (-not (Test-ShellPrivilege $PRIVILEGE_STANDARD 'integrate start')) { return $EXIT_ILLEGAL }
+    $code = Cmd-Prepare -branch $branch -Orchestrated
+    if ($code -ne $EXIT_OK) { return $code }
+    Write-Host "phase: $PHASE_INTEGRATING" -ForegroundColor Green
+    return (Invoke-IntegrateOrchestration $script:RunState)
+}
+
+function Cmd-IntegrateContinue {
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    Assert-Phase $state @($PHASE_INTEGRATING) | Out-Null
+    Set-BoundRunId $state
+    if (-not (Test-OrchestratedRun $state 'integrate continue')) { return $EXIT_ILLEGAL }
+    if ($RunId -and $RunId -cne [string]$state.run_id) {
+        Write-Bad '-RunId does not name the run this repository is holding'
+        Write-Host "        given:  $RunId" -ForegroundColor Red
+        Write-Host "        active: $($state.run_id)" -ForegroundColor Red
+        return $EXIT_BLOCKED
+    }
+    if (-not (Test-ShellPrivilege $PRIVILEGE_STANDARD 'integrate continue')) { return $EXIT_ILLEGAL }
+    <# D5, before anything is assembled. The wait is a pause point, and Git during
+       a pause is exactly what this BL refuses to absorb: the fetch makes the
+       comparison against the real remote, and every ref the run bound to is
+       re-read, not just the one that usually moves. #>
+    Write-Step "fetch $Remote (state-hash re-read)"
+    Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
+    if (-not (Test-StateHashBinding $state 'integrate continue' `
+              @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state'))) {
+        return $EXIT_BLOCKED
+    }
+    return (Invoke-IntegrateOrchestration $state)
+}
+
+function Cmd-IntegrateElevated {
+    <#
+        The other side of the D9 handoff. It is handed one value and proves
+        everything else for itself: that the id names the run this repository is
+        actually holding, that the shell really is elevated, and that the run is
+        still bound to the Git state it recorded. Only then does it execute, and
+        it executes through the same unchanged CLI every other batch goes through.
+    #>
+    Assert-NoLegacyLock
+    if (-not $RunId) {
+        Write-Bad "'integrate elevated' requires -RunId"
+        Write-Host '        It is the only value the handoff carries; run the printed line verbatim.' -ForegroundColor Yellow
+        return $EXIT_ILLEGAL
+    }
+    $state = Read-ControlState
+    if ($null -eq $state) {
+        Write-Bad "no active run in this repository: $script:StatePath"
+        Write-Host "        -RunId $RunId names a run this repository is not holding." -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    Assert-Phase $state @($PHASE_INTEGRATING) | Out-Null
+    Set-BoundRunId $state
+    if ($RunId -cne [string]$state.run_id) {
+        Write-Bad '-RunId does not name the run this repository is holding'
+        Write-Host "        given:  $RunId" -ForegroundColor Red
+        Write-Host "        active: $($state.run_id)" -ForegroundColor Red
+        Write-Host '        Nothing was executed. Re-read the handoff line from the run that printed it.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    if (-not (Test-OrchestratedRun $state 'integrate elevated')) { return $EXIT_ILLEGAL }
+    if (-not (Test-ShellPrivilege $PRIVILEGE_ELEVATED 'integrate elevated')) { return $EXIT_ILLEGAL }
+    if (-not (Test-StateHashBinding $state 'integrate elevated' `
+              @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state'))) {
+        return $EXIT_BLOCKED
+    }
+
+    $payload = Get-StatePayload $state
+    $pending = @()
+    foreach ($batch in @($payload.batches)) {
+        if ((Get-BatchField $batch 'privilege') -cne $PRIVILEGE_ELEVATED) { continue }
+        $receipt = Get-BatchReceiptPath $state $batch
+        if ($receipt -and (Test-Path -LiteralPath $receipt -PathType Leaf)) { continue }
+        $pending += $batch
+    }
+    if ($pending.Count -eq 0) {
+        Write-Bad 'this run has no elevated batch awaiting a receipt'
+        Write-Host ("        Continue it instead: " + (Get-ContinueCommand)) -ForegroundColor Yellow
+        return $EXIT_ILLEGAL
+    }
+    foreach ($batch in $pending) {
+        if (-not (Invoke-IntegrateBatch $state $batch)) {
+            Write-ControlState $state
+            Write-Host "Run stays at $PHASE_INTEGRATING. Fix, or abort in the standard shell." -ForegroundColor Gray
+            return $EXIT_BLOCKED
+        }
+        Write-ControlState $state
+    }
+    Write-Host "phase: $PHASE_INTEGRATING ($($pending.Count) elevated batch(es) receipted)" -ForegroundColor Green
+    Write-Host ''
+    Write-Host 'Back in the STANDARD shell, finish the run:' -ForegroundColor Gray
+    Write-Host ("  " + (Get-ContinueCommand)) -ForegroundColor White
+    return $EXIT_OK
+}
+
 
 # ============================================================================
 # lifecycle commands - assign, sync (D2, D4, D17, D18)
@@ -3674,7 +4287,16 @@ function Get-RecoveryRoute($state) {
         if ($phase -ceq $PHASE_INTEGRATING) {
             $route.ResumeAvailable = $true
             $route.Fields = @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state')
-            $route.ResumeCommand = "$tool verify$root -EvidenceBundlePath <the exact T3 bundle>"
+            <# The continuation is the one the run's OWN entry point defines. An
+               orchestrated run resumes through `integrate continue`, which re-runs
+               whatever batches are still missing and assembles from the run's own
+               payload convention; a hand-driven run has no such convention, so
+               offering it that command would promise receipts nobody wrote. #>
+            if ((Get-PayloadField $payload 'entry') -ceq $ENTRY_INTEGRATE) {
+                $route.ResumeCommand = "$tool integrate continue$root"
+            } else {
+                $route.ResumeCommand = "$tool verify$root -EvidenceBundlePath <the exact T3 bundle>"
+            }
         } elseif ($phase -ceq $PHASE_VERIFIED) {
             $route.ResumeAvailable = $true
             $route.Fields = @('head', 'target_tip', 'return_tip', 'origin_master', 'index_state')
@@ -4102,7 +4724,19 @@ $script:InvocationRunId = 'run:' + [guid]::NewGuid().ToString('N')
 $script:BoundRunId = ''
 $script:ReceiptPath = ''
 $script:PlanPath = ''
+$script:BundlePath = ''
 $script:LastGitExit = 0
+<# The state `integrate start` hands to the orchestration without re-reading it
+   from disk, and the resolved path of THIS script - which is what the D9 handoff
+   prints, because the elevated shell has to be told which controller to run and
+   the one that is running is the only honest answer. #>
+$script:RunState = $null
+$script:ToolPath = $PSCommandPath
+<# What the operator typed, for the messages that quote it back. A two-token
+   command refused as '$Command' alone would name a command that does not exist:
+   there is no bare `integrate`, only `integrate start|continue|elevated`. #>
+$script:CommandLabel = $Command
+if ($Action) { $script:CommandLabel = "$Command $Action" }
 # Assigned only on the branches that take them, but read unconditionally when
 # status reports itself - and Set-StrictMode 2.0 throws on an unassigned read.
 $script:FetchPerformed = $false
@@ -4115,6 +4749,9 @@ if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
     Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 $script:Root = (Resolve-Path -LiteralPath $RepoRoot).Path
+if (-not $script:ToolPath) {
+    $script:ToolPath = Join-Path (Join-Path $script:Root 'tools') 'dev-lanes.ps1'
+}
 
 try {
     $script:StatePath = Get-ControlStatePath
@@ -4131,9 +4768,32 @@ if (-not $Branch) {
     $Branch = Invoke-Git @('rev-parse', '--abbrev-ref', 'HEAD')
 }
 
-if (($Command -notin @('prepare', 'verify')) -and
+if (($Command -notin @('prepare', 'verify', 'integrate')) -and
     ($EvidencePlanPath -or $EvidenceBundlePath -or $OutputRoot -or $ExecutionOwner)) {
     Write-Bad "T3 evidence parameters are not valid for '$Command'"
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+<# `integrate start` opens the run, so it is the one action that still takes the
+   plan destination and the owner. Its continuations take neither: the run
+   recorded both, and a continuation that accepted them again would re-open the
+   transcription vector this command exists to close (D9). #>
+if ($Command -ceq 'integrate' -and $Action -cne 'start' -and
+    ($EvidencePlanPath -or $EvidenceBundlePath -or $OutputRoot -or $ExecutionOwner)) {
+    Write-Bad "T3 evidence parameters are not valid for 'integrate $Action'"
+    Write-Host '        The run already records its plan, its payload root and its owner.' -ForegroundColor Yellow
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+if ($Command -ceq 'integrate' -and $EvidenceBundlePath) {
+    Write-Bad '-EvidenceBundlePath is valid only for verify'
+    Write-Host '        An orchestrated run assembles its bundle where its receipts live.' -ForegroundColor Yellow
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+if ($RunId -and $Command -cne 'integrate') {
+    Write-Bad "-RunId is valid only for 'integrate elevated' and 'integrate continue'"
+    Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+}
+if ($RunId -and $Command -ceq 'integrate' -and $Action -ceq 'start') {
+    Write-Bad "-RunId is not valid for 'integrate start': that command mints the run"
     Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 <# The second positional token is validated against the command as well as
@@ -4147,6 +4807,11 @@ if ($Command -ceq 'recover') {
 } elseif ($Command -ceq 'sync') {
     if (@('prepare', 'finalize') -cnotcontains $Action) {
         Write-Bad "sync requires an action: prepare | finalize"
+        Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
+    }
+} elseif ($Command -ceq 'integrate') {
+    if (@('start', 'continue', 'elevated') -cnotcontains $Action) {
+        Write-Bad "integrate requires an action: start | continue | elevated"
         Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
     }
 } elseif ($Action) {
@@ -4178,6 +4843,11 @@ try {
         }
         'prepare'   { $code = Cmd-Prepare -branch $Branch }
         'verify'    { $code = Cmd-Verify }
+        'integrate' {
+            if ($Action -ceq 'start') { $code = Cmd-IntegrateStart -branch $Branch }
+            elseif ($Action -ceq 'elevated') { $code = Cmd-IntegrateElevated }
+            else { $code = Cmd-IntegrateContinue }
+        }
         'abort'     { $code = Cmd-Abort }
         'release'   { $code = Cmd-Release }
         'recover'   { $code = Cmd-Recover -action $Action }

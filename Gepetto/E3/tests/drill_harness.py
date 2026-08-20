@@ -14,8 +14,10 @@
 # Summary: >
 #   Disposable temp-repo fixture builders for the BL-129 lane-lifecycle drills:
 #   bare origin + seeded master, lane branches with correct/wrong/absent upstream,
-#   behind-upstream and stale-target states, out-of-band remote-ref advance, and
-#   control-state JSON in the git common dir. Every path stays under tmp_path.
+#   behind-upstream and stale-target states, out-of-band remote-ref advance,
+#   control-state JSON in the git common dir, a collectible provider stub so a real
+#   T3 batch can execute, and the elevated-shell stand-in a drill cannot open for
+#   itself. Every path stays under tmp_path.
 # DocID: "bl129-drill-harness-v1"
 # Visibility: "Visible"
 # Calls: []
@@ -101,6 +103,26 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/source.py",
 )
+# The T3 payload convention dev-lanes.ps1 derives receipt and bundle paths from
+# (D3). Named here because a drill has to find the same files the controller
+# writes without being told where they are -- which is the property under test.
+RECEIPT_NAME_PREFIX = "receipt-"
+BUNDLE_NAME = "evidence-bundle.json"
+
+# A collectible, always-passing test planted inside the mirror so the Full-pytest
+# provider has something to execute. The mirror carries the modules dev-lanes
+# shells out to, not the suite that tests them, so without this the provider runs
+# `pytest Gepetto` over a tree with no tests and exits 5 -- a FAIL about the
+# fixture, not about the orchestration the drill is measuring.
+PROVIDER_STUB_PATH = "Gepetto/M2/tests/test_provider_stub.py"
+PROVIDER_STUB_SOURCE = (
+    "# Fixture-controlled provider evidence for the temp-repo T3 drills.\n"
+    "\n"
+    "\n"
+    "def test_provider_stub_executes() -> None:\n"
+    "    assert True\n"
+)
+
 HOOK_NAMES: tuple[str, ...] = ("prepare-commit-msg", "pre-push")
 HOOKS_PATH = ".githooks"
 MASTER_GUARD_AUDIT_LOG = "gepetto-master-guard.audit.log"
@@ -635,6 +657,7 @@ class DrillRepo:
         source: Path = LANE_ROOT,
         hooks: bool = True,
         canonical_python: bool = True,
+        provider_stub: bool = False,
         message: str = "mirror lane root",
     ) -> LaneRootFacts:
         """Turn the temp repo into a lane root ``dev-lanes.ps1`` can be pointed at.
@@ -658,6 +681,11 @@ class DrillRepo:
         for relative in _SCOPE_PLACEHOLDERS:
             (self.root / relative).mkdir(parents=True, exist_ok=True)
             (self.root / relative / ".gitkeep").write_text("", encoding="utf-8")
+        # Opt-in, and planted before the mirror commit rather than after: the
+        # master guard refuses a direct commit on master, and a drill that worked
+        # around its own repository's guards would be drilling nothing.
+        if provider_stub:
+            self.write(PROVIDER_STUB_PATH, PROVIDER_STUB_SOURCE)
 
         hooks_dir = self.root / HOOKS_PATH
         if hooks:
@@ -868,6 +896,10 @@ class DrillRepo:
         plan: dict[str, object] | None = None,
         policy: str | None = "require_full_pytest",
         batches: tuple[dict[str, object], ...] = (),
+        entry: str | None = "prepare",
+        execution_owner: str | None = None,
+        payload_root: str | None = None,
+        bundle: str | None = None,
         hash_overrides: dict[str, object] | None = None,
         common_overrides: dict[str, object] | None = None,
     ) -> ControlStateFacts:
@@ -903,6 +935,10 @@ class DrillRepo:
                 "plan": plan,
                 "policy": policy,
                 "batches": list(batches),
+                "entry": entry,
+                "execution_owner": execution_owner,
+                "payload_root": payload_root,
+                "bundle": bundle,
             },
         }
         payload.update(common_overrides or {})
@@ -917,6 +953,126 @@ class DrillRepo:
             owner=effective_owner,
             payload=payload,
         )
+
+    # --- T3 payload convention (AP-8) ------------------------------------
+
+    def payload_root(self) -> Path:
+        """The directory the run's plan, receipts and bundle share (D3)."""
+        state = self.read_control_state()
+        if state is None:
+            raise DrillError("no active run to read a payload root from")
+        payload = state["integrate"]
+        recorded = payload.get("payload_root")
+        if recorded:
+            return Path(str(recorded))
+        return Path(str(payload["plan"]["path"])).parent
+
+    def receipt_path(self, batch_id: str) -> Path:
+        """Where the controller puts -- and looks for -- one batch's receipt.
+
+        Derived the way ``dev-lanes.ps1`` derives it, and deliberately NOT read back
+        out of the control state: the property under test is that the two sides
+        agree by convention, so a drill that asked the run where it had put the file
+        would only be proving the run consistent with itself.
+        """
+        safe = "".join(
+            character if character.isalnum() or character in "._-" else "-"
+            for character in batch_id
+        )
+        return self.payload_root() / f"{RECEIPT_NAME_PREFIX}{safe}.json"
+
+    def bundle_path(self) -> Path:
+        return self.payload_root() / BUNDLE_NAME
+
+    def plan_batches(self) -> tuple[dict[str, object], ...]:
+        """The batch records the run locked, in plan order."""
+        state = self.read_control_state()
+        if state is None:
+            raise DrillError("no active run to read batches from")
+        return tuple(state["integrate"]["batches"])
+
+    def elevated_receipt(
+        self,
+        *,
+        batch_id: str,
+        execution_owner: str,
+        canonical_python: Path,
+        returncode: int = 0,
+        candidate: str | None = None,
+    ) -> Path:
+        """Stand in for the elevated shell a drill process cannot open.
+
+        A drill runs at standard privilege by construction -- the GLOBAL gate that
+        executes it is itself a STANDARD batch -- and ``integration.py`` MEASURES
+        the privilege of the process it is in rather than accepting a claim, which
+        is precisely the guard that must never grow a test seam. So what is
+        simulated here is the elevated *shell*, not the check: the production
+        ``execute_integration_batch`` is called with an ELEVATED execution context
+        and a fixture-controlled provider result, and the receipt it returns is a
+        real one -- same contract, same digests, same attestations, and the same
+        refusal from ``assemble`` if any of it is foreign to the plan.
+
+        What it does not prove is that a genuinely elevated process produces it;
+        that is proven by the AP's own gate, where the operator runs the printed
+        handoff for real. The receipt is written at the run's conventional path and
+        nothing else is touched -- the control state is deliberately left alone, so
+        ``integrate continue`` has to find the file through the payload convention
+        rather than through a status somebody set.
+        """
+        # Reaching into the CLI's own catalog/context builders on purpose: a
+        # re-implementation here would drift, and the receipt has to bind to the
+        # exact ExecutionContext the plan's batch requires or it is not evidence.
+        from dataclasses import replace as _replace
+
+        from Gepetto.E3.quality.contracts import EvidencePlan, PrivilegeLevel
+        from Gepetto.E3.quality.identity import canonical_json
+        from Gepetto.E3.quality.integration import (
+            IntegrationPolicy,
+            _actual_context,
+            _catalog,
+            _json_object,
+            candidate_fingerprint,
+            execute_integration_batch,
+        )
+
+        state = self.read_control_state()
+        if state is None:
+            raise DrillError("no active run to receipt an elevated batch for")
+        payload = state["integrate"]
+        plan = EvidencePlan.from_dict(_json_object(Path(str(payload["plan"]["path"]))))
+        root = self.root.resolve()
+        fingerprint = candidate or str(payload["candidate"])
+        live = candidate_fingerprint(root)
+        if candidate is None and live != fingerprint:
+            raise DrillError(
+                f"the candidate moved before the elevated stand-in ran: {live} != {fingerprint}"
+            )
+        context = _replace(
+            _actual_context(root, execution_owner),
+            privilege=PrivilegeLevel.ELEVATED,
+            interpreter_identity=(
+                f"{Path(canonical_python).resolve()}|"
+                f"{sys.version_info.major}.{sys.version_info.minor}"
+            ),
+        )
+        receipt = execute_integration_batch(
+            plan=plan,
+            catalog=_catalog(root, execution_owner),
+            candidate_fingerprint=fingerprint,
+            policy=IntegrationPolicy.parse(str(payload["policy"])),
+            batch_id=batch_id,
+            actual_context=context,
+            lane_root=root,
+            canonical_python=Path(canonical_python).resolve(),
+            powershell_path=Path(_first_edition().path),
+            runner=lambda argv, cwd: subprocess.CompletedProcess(
+                list(argv), returncode, "provider stand-in", ""
+            ),
+        )
+        target = self.receipt_path(batch_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(canonical_json(receipt.to_dict()) + b"\n")
+        return target
 
     def archived_states(self) -> dict[str, dict[str, object]]:
         """Every closed run, keyed by archive file name."""

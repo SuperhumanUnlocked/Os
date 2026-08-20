@@ -210,10 +210,15 @@ def test_the_common_block_is_exactly_the_declared_shape(lane: DrillRepo) -> None
         "head", "target_tip", "return_tip", "origin_master", "index_state",
     }
     # The discriminated half hangs off the kind's own key, so a later kind adds
-    # a sibling instead of reshaping anything above it.
+    # a sibling instead of reshaping anything above it. AP-8 added the four fields
+    # the orchestration needs; `prepare` writes them too (as null/'prepare'), so
+    # the shape does not depend on which entry point opened the run.
     assert set(state["integrate"]) == {
         "lane", "branch", "return_branch", "candidate", "plan", "policy", "batches",
+        "entry", "execution_owner", "payload_root", "bundle",
     }
+    assert state["integrate"]["entry"] == "prepare"
+    assert state["integrate"]["bundle"] is None
     assert state["owner"]["host"] == current_owner().host
     assert state["state_hashes"]["index_state"] == "MERGING"
 
@@ -526,8 +531,14 @@ def test_a_dead_owner_hands_the_lock_over(lane: DrillRepo) -> None:
     text = _output(result)
 
     assert result.returncode == EXIT_OK, text
-    assert "is not running" in text
     assert "owner proven gone" in text
+    # Windows may hand the pid to another process between the fixture proving it
+    # dead and the controller looking: under a parallel gate this tree spawns
+    # hundreds of short-lived processes. When that happens D6 proves the same
+    # thing through the start time instead, which is the branch the recycled-pid
+    # case above pins deliberately. Either proof satisfies this drill's claim --
+    # the recorded owner is gone -- and neither of them is elapsed time.
+    assert ("is not running" in text) or ("its pid was reused" in text), text
 
 
 @pytest.mark.parametrize(
