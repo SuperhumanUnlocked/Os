@@ -29,6 +29,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import traceback
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -53,13 +54,20 @@ from .contracts import (
     ProviderBatch,
     ProviderOutcome,
     ProviderResult,
+    member_is_bound,
 )
 from .execution import (
+    EXIT_ERROR,
     ExecutionReceipt,
     _batch_identity,
     _result_detail,
     _write_atomic,
     build_provider_invocation,
+    catalog_digest_causes,
+    context_field_diff,
+    emit_result_block,
+    full_pytest_deselected,
+    mint_run_id,
 )
 from .identity import (
     ContractError,
@@ -71,6 +79,12 @@ from .identity import (
 )
 from .planner import plan_development
 from .source import collect_development_changeset
+
+#: The dev-lanes run control state, in the git common dir. Named here as well
+#: as in the controller because the two arrive independently and must agree -
+#: a T3 batch that authorized itself against a file the controller no longer
+#: writes would be proving nothing.
+CONTROL_STATE_FILENAME = "gepetto-run-state.json"
 
 
 def _default_runner(
@@ -103,13 +117,34 @@ class IntegrationPolicy(str, Enum):
             ) from error
 
 
+# The T3 context is built entirely inside this module (`_catalog`, `:543`), so
+# only these three fields can be moved by a caller; everything else is fixed.
+# A digest mismatch therefore has exactly four possible causes -- these three
+# and genuine catalog content drift -- and the message names which one it is.
+INTEGRATION_CONTEXT_ARGUMENTS: Mapping[str, str] = {
+    "execution_owner": "--execution-owner",
+    "interpreter_identity": "the interpreter this module was launched with",
+    "worktree_identity": "--repo-root",
+}
+
+
 def _candidate(value: str) -> str:
-    if (
-        not isinstance(value, str)
-        or len(value) != 64
-        or any(character not in "0123456789abcdef" for character in value)
-    ):
-        raise ContractError("candidate fingerprint must be 64 lowercase hex characters")
+    # The shape path stays distinct from the supplied-vs-live mismatch below: a
+    # 12-hex prefix (the abbreviated sha an operator reads off a git log) is a
+    # malformed input, while a well-formed 64-hex value that simply is not the
+    # live candidate is a staleness question. Collapsing the two sent an operator
+    # hunting for drift when the real fault was a truncated paste.
+    if not isinstance(value, str):
+        raise ContractError(
+            "candidate fingerprint must be 64 lowercase hex characters; "
+            f"got {type(value).__name__}"
+        )
+    if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+        raise ContractError("\n".join((
+            "candidate fingerprint must be 64 lowercase hex characters",
+            f"  supplied: {value!r}",
+            f"  length:   {len(value)} (expected 64)",
+        )))
     return value
 
 
@@ -184,6 +219,7 @@ def plan_integration(
     if not isinstance(policy, IntegrationPolicy):
         raise ContractError("policy must be an IntegrationPolicy")
     architecture = plan_development(changeset, catalog)
+    triggered_family_ids = architecture.triggered_family_ids
     batches = list(architecture.batches)
     if policy is IntegrationPolicy.REQUIRE_FULL_PYTEST:
         batches = [
@@ -197,6 +233,7 @@ def plan_integration(
         source_identity=integration_identity(candidate_fingerprint, catalog.digest),
         catalog_digest=catalog.digest,
         family_ids=architecture.family_ids,
+        triggered_family_ids=triggered_family_ids,
         reasons=architecture.reasons,
         batches=tuple(batches),
     )
@@ -217,18 +254,30 @@ def validate_integration_plan(
     if plan.lifecycle is not PlanLifecycle.INTEGRATION or plan.requested_gate is not GateLevel.T3:
         raise ContractError("integration validation requires an INTEGRATION/T3 EvidencePlan")
     if plan.catalog_digest != catalog.digest:
-        raise ContractError("integration plan catalog digest does not match live catalog")
+        raise ContractError("\n".join((
+            "integration plan catalog digest does not match live catalog",
+            f"  plan: {plan.catalog_digest}",
+            f"  live: {catalog.digest}",
+            *catalog_digest_causes(
+                plan, catalog, arguments=INTEGRATION_CONTEXT_ARGUMENTS
+            ),
+        )))
     expected_identity = integration_identity(candidate_fingerprint, catalog.digest)
     if plan.source_identity != expected_identity:
         raise ContractError("integration plan is stale or foreign to the prepared candidate")
     selected = set(plan.family_ids)
     for family_id in selected:
         catalog.family(family_id)
+    # D26 applies identically at T3: a candidate diff that touches tooling
+    # triggers those Families, and one that does not leaves their marker-exempt
+    # evidence unclaimed. The policy batch below still binds and executes the
+    # complete catalog, so acceptance loses nothing -- provenance only decides
+    # what the plan is obliged to prove.
     expected = {
         (family_id, member.id): member.provider
         for family_id in selected
         for member in catalog.family(family_id).members
-        if member.required
+        if member_is_bound(member, family_triggered=plan.triggered(family_id))
     }
     covered: dict[tuple[str, str], str] = {}
     full_batches = tuple(batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER)
@@ -236,6 +285,17 @@ def validate_integration_plan(
         raise ContractError("integration plan contains multiple Full-pytest batches")
     all_pytest = {
         (item.family_id, item.member_id) for item in _all_pytest_references(catalog)
+    }
+    # D24. T3's Full-pytest run deselects less than a development one -- it must,
+    # because the policy batch binds the complete catalog -- but "less" is not
+    # "nothing", and a member carrying a marker this lifecycle still drops would
+    # be attested by a run that never executed it.
+    integration_dropped = full_pytest_deselected(PlanLifecycle.INTEGRATION)
+    undeselectable = {
+        (family.id, member.id)
+        for family in catalog.families
+        for member in family.members
+        if member.required and set(member.deselected_markers) & integration_dropped
     }
     for batch in plan.batches:
         if batch.id != _batch_identity(batch):
@@ -249,6 +309,11 @@ def validate_integration_plan(
                     raise ContractError("Full pytest may bind only catalogued ordinary pytest evidence")
                 if key in expected and expected[key] != PYTEST_PROVIDER:
                     raise ContractError("Full pytest cannot satisfy non-pytest evidence")
+                if key in undeselectable:
+                    raise ContractError(
+                        f"Full pytest cannot attest member {key!r}: the integration run "
+                        f"deselects {sorted(integration_dropped)}"
+                    )
             else:
                 if key not in expected or expected[key] != batch.provider:
                     raise ContractError(f"integration batch has unauthorized member {key!r}")
@@ -388,7 +453,16 @@ def execute_integration_batch(
     if batch is None:
         raise ContractError(f"batch {batch_id!r} is not authorized by the T3 plan")
     if actual_context != batch.required_context:
-        raise ContractError("actual execution context does not match T3 batch context")
+        raise ContractError("\n".join((
+            "actual execution context does not match T3 batch context",
+            *context_field_diff(
+                batch.required_context,
+                actual_context,
+                expected_label="required",
+                actual_label="actual",
+                arguments=INTEGRATION_CONTEXT_ARGUMENTS,
+            ),
+        )))
     probe = candidate_probe or (lambda: globals()["candidate_fingerprint"](lane_root))
     before = _candidate(probe())
     if integration_identity(before, catalog.digest) != plan.source_identity:
@@ -581,7 +655,7 @@ def _require_locked_plan(
     candidate: str,
     policy: IntegrationPolicy,
 ) -> None:
-    """Prove execution is inside the dev-lanes serialized integration lock."""
+    """Prove execution is inside the dev-lanes serialized run control state."""
     completed = subprocess.run(
         ("git", "-C", str(root), "rev-parse", "--git-common-dir"),
         capture_output=True,
@@ -590,27 +664,44 @@ def _require_locked_plan(
     )
     if completed.returncode != 0:
         raise ContractError(
-            f"cannot resolve integration lock directory: {completed.stderr.strip()}"
+            f"cannot resolve run control state directory: {completed.stderr.strip()}"
         )
     common = Path(completed.stdout.strip())
     if not common.is_absolute():
         common = root / common
-    lock_path = common.resolve() / "gepetto-integration.lock"
-    lock = _json_object(lock_path)
+    state_path = common.resolve() / CONTROL_STATE_FILENAME
+    state = _json_object(state_path)
+    # The common block discriminates; the payload carries the integrate facts.
+    # Reading the payload through .get keeps a foreign operation_kind a
+    # mismatch report rather than a KeyError.
+    payload = state.get("integrate")
+    if not isinstance(payload, dict):
+        payload = {}
+    plan_record = payload.get("plan")
+    if not isinstance(plan_record, dict):
+        plan_record = {}
+    found = {
+        "schema_version": state.get("schema_version"),
+        "operation_kind": state.get("operation_kind"),
+        "phase": state.get("phase"),
+        "candidate": payload.get("candidate"),
+        "plan_digest": plan_record.get("plan_digest"),
+        "catalog_digest": plan_record.get("catalog_digest"),
+        "policy": payload.get("policy"),
+    }
     expected = {
         "schema_version": SCHEMA_VERSION,
+        "operation_kind": "integrate",
         "phase": "INTEGRATING",
         "candidate": candidate,
-        "t3_plan_digest": plan.plan_digest,
-        "t3_catalog_digest": plan.catalog_digest,
-        "t3_policy": policy.value,
+        "plan_digest": plan.plan_digest,
+        "catalog_digest": plan.catalog_digest,
+        "policy": policy.value,
     }
-    mismatches = [
-        field for field, value in expected.items() if lock.get(field) != value
-    ]
+    mismatches = [field for field, value in expected.items() if found[field] != value]
     if mismatches:
         raise ContractError(
-            f"dev-lanes integration lock does not authorize T3 operation: {mismatches}"
+            f"dev-lanes run control state does not authorize T3 operation: {mismatches}"
         )
 
 
@@ -644,16 +735,42 @@ def _cli(argv: Sequence[str] | None = None) -> int:
     validation = subparsers.choices["validate"]
     validation.add_argument("--plan", required=True, type=Path)
     validation.add_argument("--bundle", required=True, type=Path)
-    arguments = parser.parse_args(argv)
+    parser.add_argument("--run-id")
+    try:
+        arguments = parser.parse_args(argv)
+    except SystemExit as usage_error:
+        return emit_result_block(
+            "BLOCKED", int(usage_error.code or 2), mint_run_id(), ""
+        )
+    run_id = arguments.run_id or mint_run_id()
+    # A supplied --run-id means a wrapper composed this run and speaks last, so
+    # it owns the block; two blocks back to back read as two runs. Same handshake
+    # as execution.py's own _cli -- dev-lanes.ps1 is the wrapper on the T3 paths.
+    owned_by_wrapper = bool(arguments.run_id)
+    receipt_path = ""
     try:
         root = arguments.repo_root.resolve()
         if arguments.command == "fingerprint":
+            # Deliberately blockless. This subcommand is a value query, not
+            # a gate: dev-lanes.ps1's Get-CandidateFingerprint requires stdout to
+            # be exactly one line matching ^[0-9a-f]{64}$ and refuses `prepare`
+            # otherwise. A D8 block would be four extra lines and break that.
             print(candidate_fingerprint(root))
             return 0
         supplied_candidate = _candidate(arguments.candidate)
         live_candidate = candidate_fingerprint(root)
         if supplied_candidate != live_candidate:
-            raise ContractError("prepared candidate fingerprint changed before T3 operation")
+            # Both values are well-formed 64-hex, so only printing them apart
+            # tells an operator whether the worktree moved or the wrong 64-hex
+            # value was pasted -- CANDIDATE_IDENTITY and the fingerprint are
+            # indistinguishable by shape.
+            raise ContractError("\n".join((
+                "prepared candidate fingerprint changed before T3 operation",
+                f"  supplied (--candidate): {supplied_candidate}",
+                f"  live (recomputed):      {live_candidate}",
+                "  a CANDIDATE_IDENTITY value is also 64 hex; pass the "
+                "fingerprint, not the plan's source identity",
+            )))
         policy = IntegrationPolicy.parse(arguments.policy)
         catalog = _catalog(root, arguments.execution_owner)
         if arguments.command == "plan":
@@ -697,10 +814,16 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             _write_atomic(
                 arguments.output, canonical_json(receipt.to_dict()) + b"\n", root
             )
+            receipt_path = str(arguments.output)
+            # RECEIPT_DIGEST/OUTCOME stay exactly as they were -- T3 consumers
+            # already parse them; the D8 block is added alongside, not instead.
             print(f"RECEIPT_DIGEST={receipt.receipt_digest}")
             print(f"OUTCOME={receipt.provider_result.outcome.value}")
             if receipt.provider_result.outcome is not ProviderOutcome.PASS:
-                return 1
+                return emit_result_block(
+                    "FAIL", 1, run_id, receipt_path,
+                    suppressed=owned_by_wrapper,
+                )
         elif arguments.command == "assemble":
             plan = EvidencePlan.from_dict(_json_object(arguments.plan))
             _require_locked_plan(root, plan, live_candidate, policy)
@@ -736,10 +859,22 @@ def _cli(argv: Sequence[str] | None = None) -> int:
             )
             _fresh_candidate(root, live_candidate)
             print(f"PASS: {len(attestations)} candidate-bound T3 attestations")
-        return 0
+        return emit_result_block(
+            "PASS", 0, run_id, receipt_path, suppressed=owned_by_wrapper
+        )
     except (ContractError, OSError) as error:
         print(f"[BLOCKED] {error}", file=sys.stderr)
-        return 2
+        return emit_result_block(
+            "BLOCKED", 2, run_id, "", suppressed=owned_by_wrapper
+        )
+    except Exception:
+        # A defect here is not a verdict about the candidate. The traceback is
+        # preserved so the failure can be reported rather than guessed at.
+        traceback.print_exc()
+        return emit_result_block(
+            "ERROR", EXIT_ERROR, run_id, receipt_path,
+            suppressed=owned_by_wrapper,
+        )
 
 
 if __name__ == "__main__":

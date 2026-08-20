@@ -87,6 +87,7 @@ def family(
     provider=PYTEST_PROVIDER,
     role=MemberRole.ORACLE,
     required=True,
+    deselected_markers=(),
 ):
     return EvidenceFamily(
         1,
@@ -95,12 +96,15 @@ def family(
         "E3",
         "integration_test",
         (trigger,),
-        EdgeQuality.EXPLICIT,
+        # D26: marker-exempt evidence is legal only on a complete edge, because
+        # provenance gates it on this Family's own triggers.
+        EdgeQuality.DERIVABLE_COMPLETE if deselected_markers else EdgeQuality.EXPLICIT,
         "GLOBAL",
         role is not MemberRole.DIAGNOSTIC,
         False,
         (EvidenceMember(
             member_id, provider, role, MemberDerivation.INDEPENDENT, required,
+            deselected_markers=deselected_markers,
         ),),
     )
 
@@ -405,7 +409,11 @@ class TestProductionBundleCLI:
             "--batch", plan.batches[0].id, "--powershell", sys.executable,
             "--output", str(receipt_path),
         ]) == 0
-        assert "Gepetto/E3" in calls[0]
+        # D21: package-wide scope, with the live marker deselected. The T3 path
+        # builds its argv through the same helper, so the exclusion is not
+        # something a policy can opt out of.
+        assert "Gepetto" in calls[0]
+        assert ("-m", "not live") == tuple(calls[0][calls[0].index("Gepetto") + 1:][:2])
         assert calls[0][-3:] == ("-q", "-n", "auto")
         assert integration_module._cli([
             "assemble", *policy_args, "--plan", str(plan_path),
@@ -438,7 +446,7 @@ class TestProductionBundleCLI:
         )
         assert receipt_value.provider_result.outcome is ProviderOutcome.EXECUTION_ERROR
 
-    def test_execution_requires_exact_integrating_dev_lanes_lock(
+    def test_execution_requires_exact_integrating_dev_lanes_run_state(
         self, tmp_path, monkeypatch
     ):
         root = tmp_path / "candidate"
@@ -452,23 +460,186 @@ class TestProductionBundleCLI:
                 returncode=0, stdout=".git\n", stderr=""
             ),
         )
-        lock = {
+        state = {
             "schema_version": 1,
+            "operation_kind": "integrate",
             "phase": "INTEGRATING",
-            "candidate": CANDIDATE,
-            "t3_plan_digest": plan.plan_digest,
-            "t3_catalog_digest": plan.catalog_digest,
-            "t3_policy": IntegrationPolicy.OFF.value,
+            "integrate": {
+                "candidate": CANDIDATE,
+                "plan": {
+                    "plan_digest": plan.plan_digest,
+                    "catalog_digest": plan.catalog_digest,
+                },
+                "policy": IntegrationPolicy.OFF.value,
+            },
         }
-        monkeypatch.setattr(integration_module, "_json_object", lambda path: lock)
+        monkeypatch.setattr(integration_module, "_json_object", lambda path: state)
         integration_module._require_locked_plan(
             root, plan, CANDIDATE, IntegrationPolicy.OFF
         )
-        lock["phase"] = "VERIFIED"
+        state["phase"] = "VERIFIED"
         with pytest.raises(ContractError, match="does not authorize"):
             integration_module._require_locked_plan(
                 root, plan, CANDIDATE, IntegrationPolicy.OFF
             )
+
+    @pytest.mark.parametrize(
+        "kind", ["sync", "retire"], ids=["sync", "retire"]
+    )
+    def test_a_foreign_operation_kind_never_authorizes_a_t3_batch(
+        self, tmp_path, monkeypatch, kind
+    ):
+        """The discriminator is load-bearing, not decoration.
+
+        Other run kinds also pause with an open index. None of them
+        authorizes T3 evidence, and reading the payload off the wrong kind must
+        be a refusal rather than a KeyError or, worse, a pass.
+        """
+        root = tmp_path / "candidate"
+        root.mkdir()
+        catalog = production_catalog(root)
+        plan = plan_integration(changeset(catalog), catalog, CANDIDATE)
+        monkeypatch.setattr(
+            integration_module.subprocess,
+            "run",
+            lambda *args, **kwargs: SimpleNamespace(
+                returncode=0, stdout=".git\n", stderr=""
+            ),
+        )
+        state = {
+            "schema_version": 1,
+            "operation_kind": kind,
+            "phase": "INTEGRATING",
+            kind: {"branch": "Lane1_Feature_BL999_Whatever"},
+        }
+        monkeypatch.setattr(integration_module, "_json_object", lambda path: state)
+        with pytest.raises(ContractError, match="operation_kind"):
+            integration_module._require_locked_plan(
+                root, plan, CANDIDATE, IntegrationPolicy.OFF
+            )
+
+
+class TestCandidateMessagePrecision:
+    """Concept 2.7 (a). Both faults produced the same dead-end message
+    before: an operator who pasted the wrong 64-hex value and one who pasted a
+    12-hex abbreviation were told the same thing and could not tell which had
+    happened."""
+
+    LIVE = "b" * 64
+
+    def test_wrong_full_length_value_prints_supplied_against_live(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (1): CANDIDATE_IDENTITY pasted where the fingerprint belongs.
+        # Both are 64 hex, so only printing them apart identifies the fault.
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        code = integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "prepared candidate fingerprint changed before T3 operation" in captured.err
+        assert f"supplied (--candidate): {CANDIDATE}" in captured.err
+        assert f"live (recomputed):      {self.LIVE}" in captured.err
+        assert "CANDIDATE_IDENTITY" in captured.err
+        # The shape complaint must NOT appear: this value is perfectly well formed.
+        assert "must be 64 lowercase hex characters" not in captured.err
+
+    def test_a_twelve_hex_abbreviation_takes_the_shape_path_instead(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        # Replay (2): the abbreviated sha an operator reads off a git log.
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        code = integration_module._cli([
+            "plan",
+            "--repo-root", str(tmp_path),
+            "--candidate", "abc123def456",
+            "--execution-owner", "PL/Operator",
+            "--policy", "off",
+            "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 2
+        assert "candidate fingerprint must be 64 lowercase hex characters" in captured.err
+        assert "length:   12 (expected 64)" in captured.err
+        assert "'abc123def456'" in captured.err
+        # Distinct from the staleness path: nothing was compared against live.
+        assert "changed before T3 operation" not in captured.err
+
+    def test_both_faults_end_in_a_blocked_result_block(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: self.LIVE
+        )
+        assert integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ]) == 2
+        out = capsys.readouterr().out
+        assert "RESULT=BLOCKED" in out
+        assert "EXIT_CODE=2" in out
+        assert "RECEIPT_PATH=" in out
+
+
+class TestIntegrationResultBlock:
+    """D8 on the T3 paths. RECEIPT_DIGEST/OUTCOME are untouched -- the block is
+    added alongside them, because existing T3 consumers already parse those."""
+
+    def test_a_successful_execute_keeps_its_old_lines_and_gains_the_block(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        root, catalog, plan, plan_path = TestProductionBundleCLI.prepare(
+            tmp_path, monkeypatch
+        )
+        receipt_path = tmp_path / "receipt.json"
+        code = integration_module._cli([
+            "execute", *cli_base(root), "--plan", str(plan_path),
+            "--batch", plan.batches[0].id, "--powershell", sys.executable,
+            "--output", str(receipt_path),
+        ])
+        out = capsys.readouterr().out
+        assert code == 0
+        assert "RECEIPT_DIGEST=" in out
+        assert "OUTCOME=PASS" in out
+        assert "RESULT=PASS" in out
+        assert "EXIT_CODE=0" in out
+        assert f"RECEIPT_PATH={receipt_path}" in out
+
+    def test_the_fingerprint_query_stays_blockless(self, tmp_path, monkeypatch, capsys):
+        """dev-lanes.ps1's Get-CandidateFingerprint requires stdout to be exactly
+        one 64-hex line, so this subcommand must never gain a block."""
+        monkeypatch.setattr(
+            integration_module, "candidate_fingerprint", lambda root: CANDIDATE
+        )
+        assert integration_module._cli(["fingerprint", "--repo-root", str(tmp_path)]) == 0
+        captured = capsys.readouterr()
+        assert captured.out == CANDIDATE + "\n"
+        assert "RESULT=" not in captured.out
+
+    def test_an_unexpected_exception_is_error_with_its_traceback(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        def boom(root):
+            raise RuntimeError("fingerprint probe defect")
+
+        monkeypatch.setattr(integration_module, "candidate_fingerprint", boom)
+        code = integration_module._cli([
+            "plan", *cli_base(tmp_path), "--master-ref", "master",
+            "--output", str(tmp_path / "plan.json"),
+        ])
+        captured = capsys.readouterr()
+        assert code == 3
+        assert "RESULT=ERROR" in captured.out
+        assert "EXIT_CODE=3" in captured.out
+        assert "RuntimeError: fingerprint probe defect" in captured.err
+        assert "Traceback (most recent call last)" in captured.err
 
 
 class TestIntegrationPlanning:
@@ -671,3 +842,101 @@ class TestBundleValidation:
         raw["schema_version"] = 2
         with pytest.raises(ContractError, match="unsupported"):
             IntegrationBundle.from_dict(raw)
+
+
+class TestIntegrationMarkerDeselection:
+    """D24 at the integration gate.
+
+    T3's policy batch binds the complete catalog to one Full-pytest run, so that
+    run deselects only `live` -- the `process` matrix is expensive, not unwanted,
+    and candidate acceptance is exactly the occasion to pay for it. What the
+    integration run still drops it still cannot attest, and that is proven here
+    rather than assumed from the argv.
+    """
+
+    def test_the_policy_batch_binds_the_process_matrix_it_will_execute(self, catalog):
+        heavy = family(
+            "bounded.process",
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+            "pytest:Gepetto/E3/devtools/tests/test_dev_lanes.py::TestAbort",
+            deselected_markers=("process",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (heavy,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "Gepetto/E3/devtools/tests/test_dev_lanes.py"),
+            extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        assert "bounded.process" in plan.triggered_family_ids
+        full = next(
+            batch for batch in plan.batches if batch.provider == FULL_PYTEST_PROVIDER
+        )
+        assert ("bounded.process", heavy.members[0].id) in {
+            (reference.family_id, reference.member_id) for reference in full.members
+        }
+        validate_integration_plan(
+            plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        # And the command it will run really does keep the matrix in.
+        argv = list(integration_module.build_provider_invocation(
+            plan=plan, batch=full, actual_context=full.required_context,
+            lane_root=Path("."), canonical_python=Path("python"),
+            powershell_path=Path("pwsh"),
+        ).argv)
+        assert argv[argv.index("Gepetto") + 1:argv.index("Gepetto") + 3] == ["-m", "not live"]
+
+    def test_a_member_the_integration_run_would_drop_cannot_be_bound_to_it(self, catalog):
+        """The `live` half, which the integration run does still deselect. No
+        real member declares it -- the catalog test forbids live evidence
+        outright -- so the refusal is proven against a catalog that does."""
+        dropped = family(
+            "bounded.live",
+            "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
+            "pytest:Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py",
+            deselected_markers=("live",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (dropped,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "Gepetto/Epoptis/dependency_reporting/tests/test_live_smoke.py"),
+            extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        with pytest.raises(ContractError, match="cannot attest member"):
+            validate_integration_plan(
+                plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+            )
+
+    def test_an_untriggered_process_family_is_not_claimed_at_t3_either(self, catalog):
+        """Provenance applies identically at T3. A candidate diff that touches no
+        tooling leaves the matrix unclaimed -- the policy batch still executes it
+        as part of the complete catalog, but the plan does not oblige itself to
+        prove evidence nothing pointed at."""
+        heavy = family(
+            "bounded.process",
+            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+            "pytest:Gepetto/E3/devtools/tests/test_dev_lanes.py::TestAbort",
+            deselected_markers=("process",),
+        )
+        extended = EvidenceCatalog(
+            1,
+            catalog.families + (heavy,),
+            catalog.provider_contexts,
+            catalog.owner_boundaries,
+        )
+        plan = plan_integration(
+            changeset(extended, "unmapped.py"), extended, CANDIDATE,
+            policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )
+        assert "bounded.process" in plan.family_ids
+        assert "bounded.process" not in plan.triggered_family_ids
+        validate_integration_plan(
+            plan, extended, CANDIDATE, policy=IntegrationPolicy.REQUIRE_FULL_PYTEST,
+        )

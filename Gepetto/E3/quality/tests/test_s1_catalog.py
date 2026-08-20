@@ -47,6 +47,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
+from Gepetto.E3.quality.tests import assert_global_substitution_shape
 
 EXPECTED_OWNERS = {
     "s1.workspace_path_containment": "S1",
@@ -134,16 +135,45 @@ class TestRelocation:
         assert Path("Gepetto", "E3", "quality", "contracts.py").is_file()
         assert importlib.util.find_spec("Gepetto.E3.quality") is not None
 
-    def test_e3_catalog_file_is_catalog_change(self, catalog):
-        path = "Gepetto/E3/quality/catalog.py"
+    @pytest.mark.parametrize("path", [
+        "Gepetto/E3/quality/catalog.py",
+        # The catalog is several modules; each of them
+        # defines Family triggers and marker declarations, so each is a catalog
+        # change. Reporting them as ordinary shared surfaces was harmless while
+        # GLOBAL swept everything and is not harmless now that D26 lets a plan
+        # skip evidence on the strength of a trigger.
+        "Gepetto/E3/quality/catalog_devinfra.py",
+        "Gepetto/E3/quality/catalog_scoped.py",
+        "Gepetto/E3/quality/catalog_shared.py",
+        "Gepetto/E3/quality/catalog/new.py",
+    ])
+    def test_every_catalog_module_is_a_catalog_change(self, catalog, path):
         plan = plan_development(changeset(catalog, entry(path)), catalog)
         assert plan.requested_gate is GateLevel.T2
         assert tuple((reason.code, reason.affected_surface) for reason in plan.reasons) == (
             (ReasonCode.CATALOG_CHANGE, path),
         )
+        # ...and CATALOG_CHANGE forces the conservative sweep, so every Family
+        # carrying marker-exempt evidence is TRIGGERED and really runs.
         assert {batch.provider for batch in plan.batches} == {
-            "full_pytest", "pytest_elevated"
+            "full_pytest", "pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
+        assert set(plan.triggered_family_ids) == {
+            family.id for family in catalog.families
+            if any(m.required and m.deselected_markers for m in family.members)
+        }
+
+    def test_a_neighbouring_quality_module_is_not_a_catalog_change(self, catalog):
+        """The prefix rule stops at the catalog: `catalog_devinfra.py` is one,
+        `contracts.py` beside it is a shared global surface (and forces the sweep
+        for its own reason, as a machinery path)."""
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/E3/quality/source.py")), catalog
+        )
+        assert tuple(reason.code for reason in plan.reasons) == (
+            ReasonCode.SHARED_GLOBAL_SURFACE,
+        )
 
 
 class TestFrozenFamilies:
@@ -221,6 +251,7 @@ class TestS1Planning:
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
     def test_bounded_s1_change_selects_only_complete_family(self, catalog):
         plan = plan_development(changeset(
@@ -251,6 +282,7 @@ class TestS1Planning:
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
     def test_owner_containment_requires_complete_s1_boundary(self, catalog):
         path = "Gepetto/EC/file_service/known_owner_neighbor.py"

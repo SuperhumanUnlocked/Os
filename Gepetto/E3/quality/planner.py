@@ -36,6 +36,8 @@ from .contracts import (
     PlanReason,
     ProviderBatch,
     ReasonCode,
+    member_is_bound,
+    trigger_matches,
 )
 from .identity import ContractError, digest_payload
 
@@ -45,6 +47,20 @@ _GLOBAL_TEST_INFRA = frozenset({
 _STRUCTURAL_COMPONENTS = frozenset({
     "adapter", "adapters", "contract", "contracts", "provider", "providers",
     "route", "routes",
+})
+
+# D26 conservative sweep, the fail-closed core of provenance. Provenance decides
+# what to skip by trusting Family triggers; these are exactly the changes that can
+# make that trust wrong. A catalog change can move a trigger, and a change to the
+# machinery below can change what a trigger means, so both force every Family that
+# carries marker-exempt evidence to count as TRIGGERED and pay full price.
+_CATALOG_MODULE = "Gepetto/E3/quality/catalog"
+_SWEEP_FORCING_REASONS = frozenset({ReasonCode.CATALOG_CHANGE})
+_SWEEP_FORCING_PATHS = frozenset({
+    "Gepetto/E3/quality/contracts.py",
+    "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/integration.py",
+    "Gepetto/E3/quality/planner.py",
 })
 
 
@@ -73,12 +89,6 @@ def _surfaces(changeset: ChangeSet) -> tuple[_Surface, ...]:
     return tuple(sorted(surfaces.values(), key=lambda item: item.sort_key()))
 
 
-def _trigger_matches(trigger: str, path: str) -> bool:
-    if trigger.endswith("/**"):
-        return path.startswith(trigger[:-2])
-    return path == trigger
-
-
 def _exact_trigger(trigger: str, path: str) -> bool:
     return not trigger.endswith("/**") and trigger == path
 
@@ -96,9 +106,18 @@ def _structural(path: str) -> bool:
 
 
 def _special_global_reason(path: str) -> ReasonCode | None:
-    if (
-        path == "Gepetto/E3/quality/catalog.py"
-        or path.startswith("Gepetto/E3/quality/catalog/")
+    # `CATALOG_CHANGE` named one file, from when the catalog was one file.
+    # It has been `catalog.py` plus `catalog_devinfra`/`catalog_scoped`/
+    # `catalog_shared` for several APs, and those modules are where Family
+    # triggers and marker declarations actually live -- so an edit to them was
+    # reported as an ordinary shared-surface change. Harmless while every GLOBAL
+    # plan swept everything; not harmless once D26 lets a plan skip evidence on
+    # the strength of a trigger, because the file that defines the trigger would
+    # be the one change that never forces the sweep.
+    if path.startswith(_CATALOG_MODULE) and (
+        path == f"{_CATALOG_MODULE}.py"
+        or path.startswith(f"{_CATALOG_MODULE}/")
+        or path.startswith(f"{_CATALOG_MODULE}_")
     ):
         return ReasonCode.CATALOG_CHANGE
     if path.startswith("Gepetto/E3/quality/"):
@@ -123,6 +142,7 @@ def _batch_id(provider: str, references: tuple[MemberRef, ...], context: object)
 def _batches(
     catalog: EvidenceCatalog,
     family_ids: set[str],
+    triggered_family_ids: set[str],
     *,
     full_pytest_substitution: bool,
 ) -> tuple[ProviderBatch, ...]:
@@ -130,12 +150,29 @@ def _batches(
     contexts: dict[tuple[str, bytes], object] = {}
     for family_id in sorted(family_ids):
         family = catalog.family(family_id)
+        triggered = family_id in triggered_family_ids
         for member in sorted(family.members, key=lambda item: item.id):
-            if not member.required:
+            # D26. A Family the GLOBAL fallback swept in was not pointed at by
+            # anything; its marker-exempt evidence is therefore not claimed by
+            # this plan at all -- not executed and not attested. Skipping it here
+            # is what makes the claim and the execution the same set. Every other
+            # member is bound exactly as before.
+            if not member_is_bound(member, family_triggered=triggered):
                 continue
+            # D24. Substitution is a superset argument: the full run is allowed
+            # to stand in for a member because it executes that member too. A
+            # member whose marker the full run deselects breaks that argument --
+            # the superset no longer contains it -- so it is exempted and stays
+            # an ordinary pytest batch that really runs it. Never silently folded
+            # in: the difference between GLOBAL costing one full run and GLOBAL
+            # costing one full run plus a small standard batch is the difference
+            # between attesting and pretending.
+            substitutable = (
+                member.provider == PYTEST_PROVIDER and not member.deselected_markers
+            )
             provider = (
                 FULL_PYTEST_PROVIDER
-                if full_pytest_substitution and member.provider == PYTEST_PROVIDER
+                if full_pytest_substitution and substitutable
                 else member.provider
             )
             context = catalog.provider_context(provider)
@@ -175,7 +212,22 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
     reasons: set[PlanReason] = set()
     global_fallback = False
 
-    for surface in _surfaces(changeset):
+    surfaces = _surfaces(changeset)
+    # Provenance is measured against the raw changed paths, deliberately outside
+    # the selection loop below: that loop short-circuits on globally-broadening
+    # surfaces before it ever looks at a trigger, and a path that broadens the
+    # gate can still be the very path a Family names. `Gepetto/E3/quality/
+    # execution.py` is exactly that -- SHARED_GLOBAL_SURFACE and a trigger of
+    # dev.gate_evidence_verified.
+    triggered: set[str] = {
+        family.id
+        for family in catalog.families
+        for surface in surfaces
+        if surface.path not in catalog.irrelevant_surfaces
+        and any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
+    }
+
+    for surface in surfaces:
         if surface.path in catalog.irrelevant_surfaces:
             continue
 
@@ -187,7 +239,7 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
 
         matching = tuple(
             family for family in catalog.families
-            if any(_trigger_matches(trigger, surface.path) for trigger in family.triggers)
+            if any(trigger_matches(trigger, surface.path) for trigger in family.triggers)
         )
         if matching:
             introduced_complete = any(
@@ -238,6 +290,18 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
                 global_fallback = True
                 break
 
+    # The conservative sweep. Reason- and path-based, evaluated once the reasons
+    # are known: if the catalog or the planning machinery itself moved, no trigger
+    # is trustworthy enough to skip on, so every Family carrying marker-exempt
+    # evidence counts as TRIGGERED and its matrix runs.
+    if any(reason.code in _SWEEP_FORCING_REASONS for reason in reasons) or any(
+        surface.path in _SWEEP_FORCING_PATHS for surface in surfaces
+    ):
+        triggered |= {
+            family.id for family in catalog.families
+            if any(member.required and member.deselected_markers for member in family.members)
+        }
+
     if global_fallback:
         selected = {family.id for family in catalog.families}
         level = GateLevel.T2
@@ -252,16 +316,19 @@ def plan_development(changeset: ChangeSet, catalog: EvidenceCatalog) -> Evidence
     else:
         level = GateLevel.T1
 
+    triggered &= selected
     return EvidencePlan.create(
         requested_gate=level,
         lifecycle=PlanLifecycle.DEVELOPMENT,
         source_identity=changeset.development_identity,
         catalog_digest=catalog.digest,
         family_ids=tuple(sorted(selected)),
+        triggered_family_ids=tuple(sorted(triggered)),
         reasons=tuple(sorted(reasons, key=lambda item: item.sort_key())),
         batches=_batches(
             catalog,
             selected,
+            triggered,
             full_pytest_substitution=global_fallback,
         ),
     )

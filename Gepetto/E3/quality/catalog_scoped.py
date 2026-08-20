@@ -1,0 +1,216 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "E3 Path-Scoped Evidence Families"
+# DocType: "Code"
+# CodeType: "Contract"
+# System: "Gepetto"
+# Component: "Gepetto.E3.ScopedCatalog"
+# FilePath: "Gepetto/E3/quality/catalog_scoped.py"
+# Layer: "Infrastructure"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "E3-owned evidence Families triggered by a path prefix: the lane-lifecycle drill surface, the repository git-hook surface, and the Epoptis dependency-reporting surface."
+# DocID: "bl129-e3-scoped-catalog-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityContracts"]
+# DependsOn: []
+# ---
+
+"""E3-owned Families whose trigger is a path prefix rather than named files."""
+
+from __future__ import annotations
+
+from .catalog_devinfra import DEV_LANES_TESTS
+from .contracts import (
+    SCHEMA_VERSION,
+    EdgeQuality,
+    EvidenceFamily,
+    EvidenceMember,
+    MemberDerivation,
+    MemberRole,
+)
+
+PYTEST_PROVIDER = "pytest"
+
+SCOPED_FAMILY_IDS: tuple[str, ...] = (
+    "dev.lifecycle_drill_surface",
+    "dev.master_guard_hooks",
+    "epoptis.dependency_reporting",
+)
+
+_REPORTING_TESTS = "Gepetto/Epoptis/dependency_reporting/tests"
+_LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
+_WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
+# The hook Family triggers on the whole .githooks directory, and
+# .gitattributes lives in it: the bytes contract for the hooks is part of what a
+# change there can break, so the case that proves it has to be a member. It was
+# not, which left the Family claiming DERIVABLE_COMPLETE for a surface whose
+# checkout normalization nothing in the selected set exercised.
+_HOOK_CHECKOUT_CONTRACT = (
+    f"{DEV_LANES_TESTS}::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
+)
+
+# D22-b. `test_world_state.py` holds three `live`-marked tests alongside its
+# offline ones, and D21's provider runs with `-m "not live"`. A file-level member
+# would therefore be credited with evidence the run never produced: the receipt
+# attests the whole file while pytest silently drops three of its tests. Naming
+# the offline tests instead makes the member set and the executed set the same
+# set, so nothing is attested that did not run.
+#
+# FUNCTION-level node ids, deliberately, not the 50 parametrised ones: a node id
+# carrying a parametrise argument (`[3.14-3.14.7-True]`) breaks the catalog every
+# time a case is added or a value is renamed, and each break costs a full
+# CATALOG_CHANGE gate. The live/offline split is clean at function granularity --
+# no function has both live and offline cases -- so these 26 select exactly the
+# 50 offline nodes and none of the 3 live ones. The catalog test proves that
+# against the live markers rather than trusting this comment.
+_WORLD_STATE_OFFLINE: tuple[str, ...] = (
+    "test_a_call_carrying_both_lock_modes_is_refused",
+    "test_a_call_with_neither_frozen_nor_locked_is_refused",
+    "test_a_conforming_environment_names_the_groups_it_was_projected_against",
+    "test_a_less_specific_pin_is_satisfied_by_any_matching_micro",
+    "test_a_missing_side_is_never_equal",
+    "test_a_non_uv_argv_is_refused",
+    "test_a_pin_the_environment_does_not_satisfy_violates",
+    "test_a_projection_that_could_not_be_taken_is_unknown_not_conforming",
+    "test_an_exact_environment_does_not_diverge",
+    "test_an_unreadable_version_gives_cannot_tell_not_no",
+    "test_every_argv_this_module_builds_passes_its_own_guard",
+    "test_every_reconciling_verb_is_refused",
+    "test_extraneous_is_reported_not_swallowed",
+    "test_flags_that_could_change_the_observed_state_are_refused",
+    "test_installed_distributions_reads_name_and_version_only",
+    "test_output_with_no_document_is_an_error_not_a_guess",
+    "test_pyvenv_contradiction_is_reported_rather_than_resolved",
+    "test_run_uv_cannot_bypass_the_guard",
+    "test_the_allowed_shape_passes",
+    "test_the_document_is_found_whichever_side_the_chatter_lands_on",
+    "test_the_four_sets_partition_the_union",
+    "test_the_null_observer_declines_loudly",
+    "test_the_required_flags_are_required",
+    "test_the_world_row_no_longer_reads_its_own_declaration_source",
+    "test_uv_lock_check_specifically_is_refused",
+    "test_versions_are_compared_by_pep_440_not_by_text",
+)
+
+
+def _member(selector: str, *, deselected_markers: tuple[str, ...] = ()) -> EvidenceMember:
+    return EvidenceMember(
+        f"{PYTEST_PROVIDER}:{selector}",
+        PYTEST_PROVIDER,
+        MemberRole.ORACLE,
+        MemberDerivation.INDEPENDENT,
+        deselected_markers=deselected_markers,
+    )
+
+
+def _family(
+    family_id: str,
+    property: str,
+    category: str,
+    trigger_prefix: str,
+    selectors: tuple[str, ...],
+    *,
+    process_selectors: tuple[str, ...] = (),
+    extra_triggers: tuple[str, ...] = (),
+) -> EvidenceFamily:
+    return EvidenceFamily(
+        schema_version=SCHEMA_VERSION,
+        id=family_id,
+        property=property,
+        owner="E3",
+        category=category,
+        triggers=(f"{trigger_prefix}/**", *extra_triggers),
+        edge_quality=EdgeQuality.DERIVABLE_COMPLETE,
+        fallback="OWNER:E3",
+        semantic_proof_required=True,
+        non_vacuity_required=False,
+        members=(
+            *(_member(selector) for selector in selectors),
+            *(
+                _member(selector, deselected_markers=("process",))
+                for selector in process_selectors
+            ),
+        ),
+    )
+
+
+def scoped_families() -> tuple[EvidenceFamily, ...]:
+    """Three Families whose trigger is a prefix, with deliberately different evidence shapes.
+
+    The drill Family selects its whole directory, so a drill written later is covered the
+    moment it lands -- no catalog edit, therefore no `CATALOG_CHANGE` broadening. The
+    reporting Family enumerates its modules instead, because that directory also holds a
+    `live`-marked host smoke that must never be pulled into a routine gate.
+
+    Since D21 the provider does carry marker deselection (`-m "not live"`), which
+    changed what enumeration has to protect against: not the smoke being pulled IN,
+    but a member being credited for tests silently dropped OUT. Hence D22-b -- the
+    one module that mixes live and offline tests is named test by test, so this
+    Family attests exactly what it executes.
+
+    The hook Family triggers on the whole `.githooks` directory -- a hook added later is
+    covered without a catalog edit -- but enumerates node ids, because the drill module it
+    draws from also holds the target-integrity and dependency-surface drills, which prove
+    nothing about hook behaviour and would triple a hook-only gate for no evidence.
+
+    A prefix trigger can never satisfy the planner's introduced-completeness check, which
+    demands an exact trigger. A newly added path that is also structural (an `adapters` /
+    `contracts` / `providers` / `routes` component) therefore still broadens to GLOBAL --
+    name new directories under these prefixes accordingly.
+    """
+    return (
+        _family(
+            "dev.lifecycle_drill_surface",
+            "Lane-lifecycle drills reproduce every guarded git state in disposable repositories without touching live lane state.",
+            "lifecycle_drill_surface",
+            "Gepetto/E3/tests",
+            (),
+            # D26/E2. The whole tree is `process`-marked, so the directory member
+            # declares it. The glob trigger covers the directory by construction,
+            # which is exactly the completeness the marker requires: any edit under
+            # this prefix triggers this Family and the drills really run.
+            process_selectors=("Gepetto/E3/tests",),
+        ),
+        _family(
+            "dev.master_guard_hooks",
+            "Repository hooks enforce the master guard for real, report activation in self-test mode, and write audit evidence only when they are not self-testing.",
+            "master_guard_hooks",
+            ".githooks",
+            (),
+            # Every member of this Family drives a real hook through a real shell,
+            # so the whole set carries `process`: the four hook drills in the
+            # lifecycle module (D26/E2 marked that tree) and the checkout-bytes
+            # case in the dev-lanes matrix.
+            process_selectors=(
+                f"{_LIFECYCLE_DRILLS}::test_hook_self_test_writes_no_audit_log_on_master_with_break_glass",
+                f"{_LIFECYCLE_DRILLS}::test_the_same_conditions_do_write_when_the_hook_runs_for_real",
+                f"{_LIFECYCLE_DRILLS}::test_direct_master_commit_is_still_blocked_by_the_real_hook",
+                f"{_LIFECYCLE_DRILLS}::test_hook_self_test_mode_is_wired_into_both_hooks",
+                _HOOK_CHECKOUT_CONTRACT,
+            ),
+            # The checkout-bytes case lives in the dev-lanes matrix module,
+            # and provenance gates it on this Family's triggers -- so this Family
+            # has to name that module, or an edit to the case itself would never
+            # trigger the only Family that binds it.
+            extra_triggers=(DEV_LANES_TESTS,),
+        ),
+        _family(
+            "epoptis.dependency_reporting",
+            "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference.",
+            "dependency_reporting",
+            "Gepetto/Epoptis/dependency_reporting",
+            (
+                f"{_REPORTING_TESTS}/test_adapters.py",
+                f"{_REPORTING_TESTS}/test_declarations.py",
+                f"{_REPORTING_TESTS}/test_liveness_and_output.py",
+                f"{_REPORTING_TESTS}/test_manifest_loader.py",
+                f"{_REPORTING_TESTS}/test_observation.py",
+                # File-level for the five modules that carry no live tests;
+                # node-level only where a file mixes the two (D22-b).
+                *(f"{_WORLD_STATE}::{name}" for name in _WORLD_STATE_OFFLINE),
+            ),
+        ),
+    )

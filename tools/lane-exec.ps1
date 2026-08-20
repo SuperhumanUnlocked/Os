@@ -138,6 +138,87 @@ $ValidGates = @('T0', 'T1', 'T2', 'NoTest')
 $TestGates = @('T0', 'T1', 'T2')
 $ValidLanes = @('1', '2')
 $BasetempRoot = 'D:\Temp'
+# Declared up here, not at the basetemp section, because Complete-Run reads it
+# and Complete-Run is reachable from the very first argument refusal - under
+# Set-StrictMode 2.0 an unassigned variable would throw inside the exit path.
+$Basetemp = ''
+
+# D8: one identity per run, minted here so it exists on every terminal path -
+# including the ones that refuse before any child is spawned. A plan-bound run
+# hands the same value to the execution module (`--run-id`), so the wrapper's
+# block and the child's block name one run rather than two.
+$RunId = 'run:' + [guid]::NewGuid().ToString('N')
+
+function Write-ResultLine {
+    <#
+        The verdict line, coloured: green PASS, red FAIL and BLOCKED, yellow
+        ERROR. The twin of the controller's helper, and deliberately a copy -
+        this script is launched on its own and shares no module with it, exactly
+        as the result block it belongs to is already a copy.
+
+        The colour is console STATE, never bytes. The write is the same
+        Write-Host it always was and the console attribute is set around it, so
+        a redirected or piped run - which is how the orchestrator and this
+        tool's own suite read the block - captures the bytes it captured before.
+        `-ForegroundColor` would let the host choose the rendering instead, and
+        on a VT terminal that rendering is escape sequences in the same stream
+        as the text. The restore runs in `finally` so no colour survives the
+        line, and a host with no console to set is skipped rather than raised.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('PASS', 'FAIL', 'BLOCKED', 'ERROR')]
+        [string]$Result
+    )
+    $colour = switch ($Result) {
+        'PASS' { [ConsoleColor]::Green }
+        'FAIL' { [ConsoleColor]::Red }
+        'BLOCKED' { [ConsoleColor]::Red }
+        'ERROR' { [ConsoleColor]::Yellow }
+    }
+    $restore = $null
+    if (-not [Console]::IsOutputRedirected) {
+        try {
+            $restore = [Console]::ForegroundColor
+            [Console]::ForegroundColor = $colour
+        } catch {
+            $restore = $null
+        }
+    }
+    try {
+        Write-Host "RESULT=$Result"
+    } finally {
+        if ($null -ne $restore) {
+            try { [Console]::ForegroundColor = $restore } catch { }
+        }
+    }
+}
+
+function Complete-Run {
+    <#
+        The single terminal exit of this script. Every path ends here, whether it
+        passed, failed, was refused, or crashed - before D8 a refusal and a red
+        batch were told apart only by an exit code nobody could see, and the last
+        line on screen was a *progress* line that operators read as the verdict.
+
+        Four short, self-contained lines. Windows PowerShell 5.1 hard-wraps child
+        output mid-phrase, so no fact may share a line with another; the exit code
+        and the receipt remain the machine truth behind them.
+    #>
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('PASS', 'FAIL', 'BLOCKED', 'ERROR')]
+        [string]$Result,
+        [Parameter(Mandatory = $true)][int]$ExitCode,
+        [string]$ReceiptPath = ''
+    )
+    if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
+    Write-ResultLine -Result $Result
+    Write-Host "EXIT_CODE=$ExitCode"
+    Write-Host "RUN_ID=$RunId"
+    Write-Host "RECEIPT_PATH=$ReceiptPath"
+    exit $ExitCode
+}
 
 function Block {
     param([Parameter(Mandatory = $true)][string[]]$Reason)
@@ -146,7 +227,7 @@ function Block {
         Write-Host "          $($Reason[$i])" -ForegroundColor Yellow
     }
     Write-Host "          Command NOT executed." -ForegroundColor Red
-    exit 2
+    Complete-Run -Result BLOCKED -ExitCode 2
 }
 
 $GateGiven = ''
@@ -254,7 +335,7 @@ if ($TestGates -contains $GateName) {
 # === 4. lane binding ===
 if (-not (Test-Path -LiteralPath $LaneRoot -PathType Container)) {
     Write-Host "[FATAL] Lane root not found: $LaneRoot" -ForegroundColor Red
-    exit 2
+    Complete-Run -Result BLOCKED -ExitCode 2
 }
 $LaneRoot = (Resolve-Path -LiteralPath $LaneRoot).Path
 
@@ -264,7 +345,7 @@ if (-not $CanonicalPython) {
 if (-not (Test-Path -LiteralPath $CanonicalPython -PathType Leaf)) {
     Write-Host "[FATAL] Canonical interpreter not found: $CanonicalPython" -ForegroundColor Red
     Write-Host "        A non-primary lane owns no .venv (D23) - pass -CanonicalPython." -ForegroundColor Yellow
-    exit 2
+    Complete-Run -Result BLOCKED -ExitCode 2
 }
 $CanonicalPython = (Resolve-Path -LiteralPath $CanonicalPython).Path
 
@@ -303,7 +384,7 @@ if ($TestGates -contains $GateName) {
             Write-Host "        The name is separated per privilege level and lane, so this is" -ForegroundColor Yellow
             Write-Host "        not a foreign owner - something still holds the directory open." -ForegroundColor Yellow
             Write-Host "        Command NOT executed." -ForegroundColor Red
-            exit 2
+            Complete-Run -Result BLOCKED -ExitCode 2
         }
     }
 
@@ -322,13 +403,23 @@ $provenanceArgs = @('-m', 'Gepetto.E3.devtools.provenance', '--lane-root', $Lane
 if ($NonPrimary) { $provenanceArgs += '--non-primary' }
 
 Write-Host "[*] Provenance: $LaneRoot" -ForegroundColor Cyan
-& $CanonicalPython @provenanceArgs
+# The provenance module reports itself with a bare "PASS" on stdout. Streamed
+# straight through, that word became the last thing an operator saw before a
+# failing run ended - and it has twice been read as that run's verdict.
+# It is a NON-TERMINAL check, so its output is captured and restated under this
+# script's own prefix; only Complete-Run may print a verdict.
+$provenanceOutput = @(& $CanonicalPython @provenanceArgs)
 $provenanceExit = $LASTEXITCODE
 
 if ($provenanceExit -ne 0) {
     Write-Host "[BLOCKED] Provenance failed (exit $provenanceExit) - command NOT executed." -ForegroundColor Red
-    exit $provenanceExit
+    foreach ($line in $provenanceOutput) {
+        $text = ([string]$line).Trim()
+        if ($text) { Write-Host "          $text" -ForegroundColor Yellow }
+    }
+    Complete-Run -Result BLOCKED -ExitCode $provenanceExit
 }
+Write-Host "[*] Provenance: OK" -ForegroundColor Cyan
 
 # A bare "python" in -Command must never resolve to whatever PATH happens to
 # offer: lane 2 owns no .venv, so the system interpreter would silently run the
@@ -346,7 +437,7 @@ if ($PowerShellPath) {
     if (-not (Test-Path -LiteralPath $PowerShellPath -PathType Leaf)) {
         Write-Host "[FATAL] -PowerShellPath not found: $PowerShellPath" -ForegroundColor Red
         Write-Host "        Command NOT executed." -ForegroundColor Red
-        exit 2
+        Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = (Resolve-Path -LiteralPath $PowerShellPath).Path
 } else {
@@ -356,7 +447,7 @@ if ($PowerShellPath) {
         Write-Host "        PowerShell 7 is the canonical automation shell; there is no" -ForegroundColor Yellow
         Write-Host "        fallback to Windows PowerShell. Install it, or pass" -ForegroundColor Yellow
         Write-Host "        -PowerShellPath <absolute path>." -ForegroundColor Yellow
-        exit 2
+        Complete-Run -Result BLOCKED -ExitCode 2
     }
     $Pwsh = @($found)[0].Source
 }
@@ -378,7 +469,7 @@ if ($PwshMajor -lt 7) {
     Write-Host "[FATAL] Not a usable PowerShell 7 executable: $Pwsh" -ForegroundColor Red
     Write-Host "        Reported version: '$PwshVersion' - command NOT executed." -ForegroundColor Red
     Write-Host "        There is no fallback to Windows PowerShell." -ForegroundColor Yellow
-    exit 2
+    Complete-Run -Result BLOCKED -ExitCode 2
 }
 
 Write-Host "[*] Shell: $Pwsh (PowerShell $PwshVersion)" -ForegroundColor Cyan
@@ -397,7 +488,8 @@ if ($PlanBoundExecution) {
         '--privilege', $PrivilegeLabel,
         '--execution-owner', $ExecutionOwner,
         '--serialized', $serializedValue,
-        '--output', $AttestationOutput
+        '--output', $AttestationOutput,
+        '--run-id', $RunId
     )
     if ($TargetIdentity) { $executionArgs += @('--target-identity', $TargetIdentity) }
     Write-Host "[*] Running authorized ProviderBatch: $BatchId" -ForegroundColor Cyan
@@ -409,10 +501,31 @@ if ($PlanBoundExecution) {
     $ChildExit = $LASTEXITCODE
 }
 
-# The child needed the value; the caller must not keep it. Invoked in-process
-# (`.\lane-exec.ps1 ...` rather than `pwsh -File`), the assignment above outlives
-# the run, and the next run from that same shell would then see an inherited
-# PYTEST_ADDOPTS and refuse itself. The variable belongs to one run only.
-if ($Basetemp) { Remove-Item -LiteralPath 'env:PYTEST_ADDOPTS' -ErrorAction SilentlyContinue }
+# The exit code keeps its meaning exactly; the block only says out loud what it
+# already meant. A plan-bound child speaks the same codes as this script - 0 pass,
+# 1 red batch, 2 refusal, 3 defect - so the mapping is a translation, not a policy.
+# A caller-selected T0/NoTest command has no such contract: anything non-zero is
+# reported as FAIL, because the wrapper cannot tell a failing test from a crash.
+$ResultLabel = 'ERROR'
+if ($PlanBoundExecution) {
+    switch ($ChildExit) {
+        0 { $ResultLabel = 'PASS' }
+        1 { $ResultLabel = 'FAIL' }
+        2 { $ResultLabel = 'BLOCKED' }
+        default { $ResultLabel = 'ERROR' }
+    }
+} elseif ($ChildExit -eq 0) {
+    $ResultLabel = 'PASS'
+} else {
+    $ResultLabel = 'FAIL'
+}
 
-exit $ChildExit
+# Only a run that reached a provider can have produced a receipt, and only if the
+# file is really there - naming a path that was never written would be worse than
+# naming none. PYTEST_ADDOPTS is cleared inside Complete-Run, on every path.
+$ReceiptPath = ''
+if ($PlanBoundExecution -and $AttestationOutput -and (Test-Path -LiteralPath $AttestationOutput -PathType Leaf)) {
+    $ReceiptPath = (Resolve-Path -LiteralPath $AttestationOutput).Path
+}
+
+Complete-Run -Result $ResultLabel -ExitCode $ChildExit -ReceiptPath $ReceiptPath

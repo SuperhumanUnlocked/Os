@@ -30,6 +30,7 @@ from .catalog_devinfra import (
     ELEVATED_PYTEST_PROVIDER,
     devinfra_families,
 )
+from .catalog_scoped import SCOPED_FAMILY_IDS, scoped_families
 from .catalog_shared import (
     CROSS_DOMAIN_FAMILY_IDS,
     POWERSHELL_SMOKE_PROVIDER,
@@ -45,6 +46,7 @@ from .contracts import (
     MemberRole,
     PrivilegeLevel,
     catalog_digest,
+    require_reachable_marker_exempt_evidence,
 )
 from .identity import ContractError, require_schema, require_text, strict_object
 
@@ -174,6 +176,8 @@ class EvidenceCatalog:
         } - set(providers))
         if missing_providers:
             raise ContractError(f"catalog has no context for providers {missing_providers}")
+
+        require_reachable_marker_exempt_evidence(self.families)
 
         if not isinstance(self.owner_boundaries, tuple) or not all(
             isinstance(item, OwnerBoundary) for item in self.owner_boundaries
@@ -930,9 +934,11 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     m2_families = _m2_families()
     dev_families = devinfra_families()
     assessment_families = _assessment_families()
+    directory_scoped = scoped_families()
     shared_families = cross_domain_families()
     all_families = (
-        families + m2_families + dev_families + assessment_families + shared_families
+        families + m2_families + dev_families + assessment_families
+        + directory_scoped + shared_families
     )
     blocking_families = tuple(
         family for family in all_families

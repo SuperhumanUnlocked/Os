@@ -138,6 +138,7 @@ _MIRRORED = (
     "Gepetto/E3/quality/contracts.py",
     "Gepetto/E3/quality/catalog.py",
     "Gepetto/E3/quality/catalog_devinfra.py",
+    "Gepetto/E3/quality/catalog_scoped.py",
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
@@ -223,15 +224,13 @@ def launcher(request):
     return request.param
 
 
-def run_tool(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
-             env=None, addopts=None):
-    """Invoke the wrapper.
+def _tool_invocation(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
+                     env=None, addopts=None):
+    """The exact argv and environment one wrapper case runs with.
 
-    -Gate defaults to NoTest because every case that predates the execution
-    context is a plain command run, not a test run. PYTEST_ADDOPTS is stripped
-    from the child environment unless a case sets it on purpose: this suite is
-    itself run through the wrapper, so the ambient value belongs to the OUTER
-    run and inheriting it would make every inner case look like a bypass.
+    Split out so the text reader and the bytes reader below drive provably the
+    same invocation: a byte-identity case that assembled its own command line
+    would be comparing two different runs and calling the difference a defect.
     """
     # sys.executable IS the canonical interpreter under pytest; using it keeps the
     # test honest about which python the wrapper is asked to bind.
@@ -249,7 +248,39 @@ def run_tool(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
     if addopts is not None:
         child_env["PYTEST_ADDOPTS"] = addopts
 
+    return args, child_env
+
+
+def run_tool(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
+             env=None, addopts=None):
+    """Invoke the wrapper.
+
+    -Gate defaults to NoTest because every case that predates the execution
+    context is a plain command run, not a test run. PYTEST_ADDOPTS is stripped
+    from the child environment unless a case sets it on purpose: this suite is
+    itself run through the wrapper, so the ambient value belongs to the OUTER
+    run and inheriting it would make every inner case look like a bypass.
+    """
+    args, child_env = _tool_invocation(
+        launcher, lane, command, *extra,
+        gate=gate, lane_no=lane_no, env=env, addopts=addopts,
+    )
     return subprocess.run(args, capture_output=True, text=True, env=child_env)
+
+
+def run_tool_bytes(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
+                   env=None, addopts=None):
+    """The same invocation as :func:`run_tool`, captured as raw bytes.
+
+    Text mode is the wrong instrument for a byte question: it decodes, and it
+    collapses CRLF to LF, so a decoration smuggled into the result block could
+    survive the assertion that says there is none.
+    """
+    args, child_env = _tool_invocation(
+        launcher, lane, command, *extra,
+        gate=gate, lane_no=lane_no, env=env, addopts=addopts,
+    )
+    return subprocess.run(args, capture_output=True, env=child_env)
 
 
 def run_plan_tool(launcher, lane, plan_path, batch_id, output, *extra, gate="T1"):
@@ -607,6 +638,143 @@ class TestEvidencePlanCutover:
         else:
             assert r.returncode == EXIT_OK, r.stdout + r.stderr
             assert output.is_file()
+
+
+# === D8: the run always states its own result ===
+
+def result_block(result):
+    """The D8 block as a dict, or None if the run never emitted one.
+
+    Whitespace is normalized per line before matching: Windows PowerShell 5.1
+    hard-wraps a child's output at console width, and a marker that arrives split
+    across two lines has cost half a day before now. Each D8 line is short enough to
+    survive on its own, and this reader does not assume it.
+    """
+    fields = {}
+    for raw in result.stdout.splitlines():
+        line = " ".join(raw.split())
+        for key in ("RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"):
+            if line.startswith(key + "="):
+                fields[key] = line[len(key) + 1:]
+    return fields or None
+
+
+# The block is machine-parsed - by the orchestrator and by `result_block` above -
+# so the AP-11.5 colour on the RESULT line is only allowed to exist as console
+# state. These are the bytes those readers already depend on, recorded against
+# the uncoloured emitter and asserted unchanged.
+_RECORDED_RESULT_LINE = {
+    "PASS": b"RESULT=PASS",
+    "FAIL": b"RESULT=FAIL",
+    "BLOCKED": b"RESULT=BLOCKED",
+    "ERROR": b"RESULT=ERROR",
+}
+# PowerShell 7 terminates a redirected host line with CRLF and 5.1 with LF. That
+# is the launcher edition's choice, not the wrapper's, so both are recorded - but
+# the terminator must still be one of them, which an escape sequence appended to
+# the line would not be.
+_RECORDED_TERMINATORS = (b"\r\n", b"\n")
+_ESCAPE = b"\x1b"
+
+
+def recorded_block(verdict, exit_code, run_id, receipt=b""):
+    """The four block lines, byte for byte, as they were before the colour."""
+    return [
+        _RECORDED_RESULT_LINE[verdict],
+        b"EXIT_CODE=" + str(exit_code).encode("ascii"),
+        b"RUN_ID=" + run_id,
+        b"RECEIPT_PATH=" + receipt,
+    ]
+
+
+def assert_block_bytes(captured, verdict, exit_code, receipt=b""):
+    """The captured run ends in exactly the recorded block and nothing else.
+
+    RUN_ID is the one field read back out of the run -- it is a fresh guid per
+    invocation and cannot be recorded -- and it is re-asserted in place, which
+    still fails if the line is duplicated, reordered or decorated.
+    """
+    assert captured.returncode == exit_code, captured.stdout + captured.stderr
+    assert _ESCAPE not in captured.stdout, ("ANSI in a parsed block", captured.stdout)
+    assert captured.stdout.count(b"RESULT=") == 1, captured.stdout
+    lines = captured.stdout.splitlines()
+    run_id = next(
+        line[len(b"RUN_ID="):] for line in lines if line.startswith(b"RUN_ID=")
+    )
+    assert lines[-4:] == recorded_block(verdict, exit_code, run_id, receipt), lines[-6:]
+    assert captured.stdout.endswith(_RECORDED_TERMINATORS), captured.stdout[-16:]
+
+
+class TestResultContract:
+    """D8. Before this, the wrapper's last line was a *progress* line and the
+    execution module printed nothing at all on PASS or FAIL - a silent exit 1
+    was indistinguishable from a silent exit 0 unless you read $LASTEXITCODE."""
+
+    def test_a_successful_run_ends_in_pass_with_a_run_id(self, launcher, lane):
+        r = run_tool(launcher, lane, "python -V")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "PASS"
+        assert block["EXIT_CODE"] == "0"
+        assert block["RUN_ID"].startswith("run:")
+        assert len(block["RUN_ID"]) > len("run:")
+        assert r.returncode == EXIT_OK
+
+    def test_a_failing_command_is_reported_as_fail_not_silence(self, launcher, lane):
+        r = run_tool(launcher, lane, "exit 1")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "FAIL"
+        assert block["EXIT_CODE"] == "1"
+        assert r.returncode == 1
+
+    def test_a_refusal_is_blocked_and_names_no_receipt(self, launcher, lane):
+        # An argument refusal happens long before any provider could run, so a
+        # receipt path here would point at a file that was never written.
+        r = run_tool(launcher, lane, "python -V", gate="T0")
+        block = result_block(r)
+        assert block is not None, r.stdout + r.stderr
+        assert block["RESULT"] == "BLOCKED"
+        assert block["EXIT_CODE"] == "2"
+        assert block["RECEIPT_PATH"] == ""
+        assert r.returncode == EXIT_FATAL
+
+    def test_the_block_is_the_last_thing_the_wrapper_says(self, launcher, lane):
+        r = run_tool(launcher, lane, "python -V")
+        lines = [ln for ln in (raw.strip() for raw in r.stdout.splitlines()) if ln]
+        assert [ln.split("=")[0] for ln in lines[-4:]] == [
+            "RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"
+        ], r.stdout
+
+    def test_the_captured_block_is_byte_identical_under_both_editions(
+        self, launcher, lane,
+    ):
+        """AP-11.5: the RESULT line renders coloured, and captures uncoloured.
+
+        Colour is console state here, never bytes -- a `-ForegroundColor`
+        rendering or a second `Write-Host` line would land in exactly this
+        capture and break every reader of the block. The launcher parameter is
+        the axis that matters: the wrapper emits the block from the edition it
+        was started under, so both of them are measured.
+        """
+        assert_block_bytes(run_tool_bytes(launcher, lane, "python -V"), "PASS", 0)
+        assert_block_bytes(run_tool_bytes(launcher, lane, "exit 1"), "FAIL", 1)
+        # An argument refusal: BLOCKED long before a child could run.
+        assert_block_bytes(
+            run_tool_bytes(launcher, lane, "python -V", gate="T0"),
+            "BLOCKED", EXIT_FATAL,
+        )
+
+    def test_no_non_terminal_line_can_be_read_as_the_verdict(self, launcher, lane):
+        """The live confusion this fixes: the provenance child printed a bare
+        'PASS' immediately before a failing run ended, and it was read as the
+        result twice."""
+        r = run_tool(launcher, lane, "exit 1")
+        lines = [" ".join(raw.split()) for raw in r.stdout.splitlines()]
+        assert "[*] Provenance: OK" in lines, r.stdout
+        verdict_words = {"PASS", "FAIL", "BLOCKED", "ERROR"}
+        for line in lines[:-4]:
+            assert line not in verdict_words, (line, r.stdout)
 
 
 # === -Lane labels, -NonPrimary is the checked property, and they must agree ===

@@ -1,6 +1,16 @@
 #!/bin/sh
 # Local defense-in-depth for master push ranges. git push --no-verify bypasses it.
 
+# D12 self-test: prove this hook loads and that its master guard is wired, then
+# leave before any policy branch or audit write. Never skipped on state -- the
+# report has the same shape whether or not the guard would engage here.
+if [ "${GEPETTO_HOOK_SELFTEST:-}" = 1 ]; then
+    selftest_branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null) || selftest_branch=
+    echo "GEPETTO_HOOK_SELFTEST ok hook=pre-push guard=refs/heads/master branch=${selftest_branch:-<detached>}"
+    cat >/dev/null
+    exit 0
+fi
+
 audit_break_glass() {
     common=$(git rev-parse --git-common-dir 2>/dev/null) || common=.git
     case "$common" in /*|[A-Za-z]:/*) ;; *) common="$(pwd)/$common" ;; esac
@@ -50,10 +60,10 @@ while read local_ref local_sha remote_ref remote_sha; do
     }
     resolve_canonical_python || exit 1
     common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 1
-    lock="$common/gepetto-integration.lock"
-    [ -r "$lock" ] || { echo 'BLOCK: readable integration lock required for master push' >&2; exit 1; }
-    parsed=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("phase")=="VERIFIED"; s=d.get("tested_master_sha"); c=d.get("candidate"); ok=lambda x,n:isinstance(x,str) and len(x)==n and all(y in "0123456789abcdef" for y in x); assert ok(s,40) and ok(c,64); print(s+"|"+c)' "$lock" 2>/dev/null) || {
-        echo 'BLOCK: corrupt, unknown-schema, or non-VERIFIED integration lock' >&2; exit 1;
+    state="$common/gepetto-run-state.json"
+    [ -r "$state" ] || { echo 'BLOCK: readable VERIFIED run control state required for master push' >&2; exit 1; }
+    parsed=$("$canonical_python" -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="ascii")); v=d.get("schema_version") if type(d) is dict else None; assert type(v) is int and v==1 and d.get("operation_kind")=="integrate" and d.get("phase")=="VERIFIED"; s=(d.get("state_hashes") or {}).get("head"); c=(d.get("integrate") or {}).get("candidate"); ok=lambda x,n:isinstance(x,str) and len(x)==n and all(y in "0123456789abcdef" for y in x); assert ok(s,40) and ok(c,64); print(s+"|"+c)' "$state" 2>/dev/null) || {
+        echo 'BLOCK: corrupt, unknown-schema, or non-VERIFIED run control state' >&2; exit 1;
     }
     tested=${parsed%%|*}
     candidate=${parsed#*|}
@@ -69,7 +79,7 @@ while read local_ref local_sha remote_ref remote_sha; do
         echo 'BLOCK: master push tip is not a merge commit' >&2; exit 1;
     }
     [ "$first" = "$tested" ] || {
-        echo 'BLOCK: merge first parent does not equal tested_master_sha' >&2; exit 1;
+        echo 'BLOCK: merge first parent does not equal the master SHA the run bound to' >&2; exit 1;
     }
     git merge-base --is-ancestor "$remote_sha" "$local_sha" >/dev/null 2>&1 || {
         echo 'BLOCK: invalid master push range' >&2; exit 1;

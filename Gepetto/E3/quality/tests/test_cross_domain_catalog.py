@@ -48,6 +48,7 @@ from Gepetto.E3.quality import (
     representative_catalog,
     serialize,
 )
+from Gepetto.E3.quality.tests import assert_global_substitution_shape
 
 EXPECTED_IDS = (
     "cross.tool_catalog",
@@ -254,6 +255,7 @@ class TestCrossDomainPlanning:
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
         assert "cross.target_smoke" in plan.family_ids
 
     def test_bounded_complete_relation_selects_exact_evidence(self, catalog):
@@ -294,6 +296,7 @@ class TestCrossDomainPlanning:
         assert {batch.provider for batch in plan.batches} == {
             "full_pytest", "pytest_elevated"
         }
+        assert_global_substitution_shape(catalog, plan)
 
 
 class TestCrossDomainCatalogInvariants:
@@ -303,7 +306,7 @@ class TestCrossDomainCatalogInvariants:
         e3 = catalog.boundary("E3")
         assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
         assert (len(m2.blocking_family_ids), m2.complete) == (27, False)
-        assert (len(e3.blocking_family_ids), e3.complete) == (11, False)
+        assert (len(e3.blocking_family_ids), e3.complete) == (14, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)

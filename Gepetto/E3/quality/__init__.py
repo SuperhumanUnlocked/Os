@@ -27,12 +27,15 @@ from .catalog import (
     DEV_INFRA_FAMILY_IDS,
     M2_FAMILY_IDS,
     S1_FAMILY_IDS,
+    SCOPED_FAMILY_IDS,
     EvidenceCatalog,
     OwnerBoundary,
     ProviderContext,
     representative_catalog,
 )
 from .contracts import (
+    DESELECTABLE_MARKERS,
+    PLAN_SCHEMA_VERSION,
     SCHEMA_VERSION,
     Attestation,
     ChangeKind,
@@ -56,7 +59,11 @@ from .contracts import (
     SnapshotArea,
     SnapshotEntry,
     catalog_digest,
+    member_is_bound,
+    selector_path,
     serialize,
+    trigger_covers_member,
+    trigger_matches,
 )
 from .identity import ContractError, digest_content
 from .planner import plan_development
@@ -89,12 +96,15 @@ def __getattr__(name):
     return value
 
 __all__ = [
+    "DESELECTABLE_MARKERS", "PLAN_SCHEMA_VERSION", "member_is_bound",
+    "selector_path", "trigger_covers_member", "trigger_matches",
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
     "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
     "ExecutionContext", "ExecutionReceipt", "IntegrationBundle", "IntegrationPolicy",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderInvocation", "ProviderOutcome", "ProviderResult",
-    "M2_FAMILY_IDS", "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS", "SnapshotArea",
+    "M2_FAMILY_IDS", "OwnerBoundary", "ProviderContext", "ReasonCode", "S1_FAMILY_IDS",
+    "SCOPED_FAMILY_IDS", "SnapshotArea",
     "SnapshotEntry",
     "build_provider_invocation", "candidate_fingerprint", "catalog_digest",
     "collect_development_changeset", "digest_content", "execute_integration_batch",

@@ -40,6 +40,8 @@ from Gepetto.Epoptis.dependency_reporting.observe import compare_upstream
 from Gepetto.Epoptis.dependency_reporting.render import render_markdown
 from Gepetto.Epoptis.dependency_reporting.report import generate_report
 
+from . import host_observation_cache
+
 REAL_MANIFEST = Path(__file__).resolve().parent.parent / "dependency_manifest.yaml"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -49,6 +51,17 @@ PEP440_CAPS = frozenset({"equal", "behind", "ahead", "incomparable"})
 # --------------------------------------------------------------------------
 # MUST 1 / MUST 2 — the one authorised enum value, and where it may not go
 # --------------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _observe_host_once(monkeypatch):
+    """Take the repository scan and the host probes once per process (D23).
+
+    The tests in this module assert on how an observation is processed, so
+    replaying the first real one costs them nothing and saves ~9 s each. See
+    `host_observation_cache` for why this is a cache and not a fake.
+    """
+    host_observation_cache.install(monkeypatch)
 
 
 def test_pep440_is_registered_in_the_manifest_with_full_comparison():
@@ -77,7 +90,7 @@ def test_no_manifest_row_uses_pep440_and_both_worlds_stay_none():
 def test_a_manifest_without_pep440_is_rejected_before_anything_is_observed(
     good_doc, manifest_factory, tmp_path
 ):
-    """Caught by the AP-4c drift fixtures, and worth keeping caught.
+    """Caught by the drift fixtures, and worth keeping caught.
 
     The caps used to be resolved lazily, inside whichever world happened to be
     observed first, so a manifest missing the scheme raised a ManifestError from
