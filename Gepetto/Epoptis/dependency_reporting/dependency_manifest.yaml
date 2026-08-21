@@ -397,17 +397,19 @@ dependencies:
       regex: '^(\d+\.\d+\.\d+(?:\+[0-9a-f]+)?)'
     expected_sha:
       algorithm: sha256
-      value: "5e64a056f1d96786da0a6f8db1da5f5f4a03fd19a90d951a25cf2ca8d9093d00"
+      value: "2a2804933924e38a502d62b61f0266cb80d56d65744f4c29876b2bf9c1544356"
       artifact_kind: archive
-      artifact_name: "tunnel-client-v0.0.10-windows-amd64.zip"
-      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt:6"
+      artifact_name: "tunnel-client-v0.0.12-windows-amd64.zip"
+      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt:18"
       # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
-      # SHA256SUMS.txt digests archives only. E3 re-check of the upstream
-      # release assets (2026-08-16) confirms this is a property of the vendor's
-      # distribution, not an omission in the local drop: every published asset
-      # is an archive (*-all.tar.gz, *-all.zip, and per-platform *.zip) plus
-      # SHA256SUMS.txt and PUBLIC_URLS.txt. No bare executable is ever
-      # published, so no upstream digest for tunnel-client.exe exists to record.
+      # SHA256SUMS.txt digests archives only. EX1 re-check of the upstream
+      # v0.0.12 release assets (2026-08-21) confirms this is still a property
+      # of the vendor's distribution, not an omission in the local drop: the
+      # published set is archives (*-all.tar.gz, *-all.zip, per-platform *.zip,
+      # and source *.tar.gz) plus non-archive metadata files (SHA256SUMS.txt,
+      # PUBLIC_URLS.txt, *-licenses.txt, *.spdx.json, *-scan-manifest.json).
+      # No bare executable is ever published, so no upstream digest for
+      # tunnel-client.exe exists to record.
       # Integrity of the extracted exe is therefore unverifiable against vendor
       # truth by digest alone. Recorded under BL-121 F05.
       covers_installed_executable: false
