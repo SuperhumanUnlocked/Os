@@ -1285,8 +1285,16 @@ def restore_push(repo: DrillRepo) -> None:
     repo.git(repo.root, "config", "--local", "--unset", "remote.origin.pushurl")
 
 
+def controller_paths() -> tuple[Path, ...]:
+    """Facade plus every dotted sibling. Static greps must cover this set."""
+    tools = LANE_ROOT / "tools"
+    facade = tools / "dev-lanes.ps1"
+    siblings = tuple(sorted(tools.glob("dev-lanes.*.ps1")))
+    return (facade, *siblings)
+
+
 def controller_source() -> str:
-    return CONTROLLER.read_text(encoding="utf-8")
+    return "\n".join(path.read_text(encoding="utf-8") for path in controller_paths())
 
 
 _MESSAGE_LINE = re.compile(

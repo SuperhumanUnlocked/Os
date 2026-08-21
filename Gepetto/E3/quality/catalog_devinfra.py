@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen ten-Family E3 development-process evidence mapping with member-level privilege context classification."
+# Summary: "Frozen eleven-Family E3 development-process evidence mapping with member-level privilege context classification."
 # DocID: "bl118-e3-devinfra-catalog-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityContracts"]
@@ -45,6 +45,7 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.integration_candidate_state_machine",
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
+    "dev.lanes_fact_sheet_consistency",
 )
 
 
@@ -102,7 +103,34 @@ def _family(
 
 
 LANE_EXEC_TESTS = "Gepetto/E3/devtools/tests/test_lane_exec.py"
-DEV_LANES_TESTS = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+DEV_LANES_CONTROLLER: tuple[str, ...] = (
+    "tools/dev-lanes.ps1",
+    "tools/dev-lanes.core.ps1",
+    "tools/dev-lanes.preflight.ps1",
+    "tools/dev-lanes.status.ps1",
+    "tools/dev-lanes.integrate.ps1",
+    "tools/dev-lanes.lifecycle.ps1",
+    "tools/dev-lanes.recover.ps1",
+)
+DEV_LANES_FACT_SHEET = "tools/dev-lanes.FACT_SHEET.md"
+DEV_LANES_HARNESS = "Gepetto/E3/devtools/tests/dev_lanes_harness.py"
+DEV_LANES_STATE = "Gepetto/E3/devtools/tests/test_dev_lanes_state.py"
+DEV_LANES_GATE = "Gepetto/E3/devtools/tests/test_dev_lanes_gate.py"
+DEV_LANES_MUTATION = "Gepetto/E3/devtools/tests/test_dev_lanes_mutation.py"
+DEV_LANES_DEPENDENCY = "Gepetto/E3/devtools/tests/test_dev_lanes_dependency.py"
+DEV_LANES_HOOKS = "Gepetto/E3/devtools/tests/test_dev_lanes_hooks.py"
+DEV_LANES_FORBIDDEN = "Gepetto/E3/devtools/tests/test_dev_lanes_forbidden.py"
+DEV_LANES_FACT_SHEET_TESTS = (
+    "Gepetto/E3/devtools/tests/test_dev_lanes_fact_sheet.py"
+)
+DEV_LANES_MATRIX_MODULES: tuple[str, ...] = (
+    DEV_LANES_STATE,
+    DEV_LANES_GATE,
+    DEV_LANES_MUTATION,
+    DEV_LANES_DEPENDENCY,
+    DEV_LANES_HOOKS,
+    DEV_LANES_FORBIDDEN,
+)
 LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
 T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
@@ -110,15 +138,16 @@ QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
 # The lane-lifecycle Families are enumerated against two evidence bodies
-# and nothing else. test_dev_lanes.py is the PS 5.1/7.x subprocess matrix; the
-# drills under Gepetto/E3/tests reach the states the matrix cannot
-# reproduce in place -- a stale target, a foreign upstream, a legacy lock, a dead
-# lock owner, an injected merge failure, out-of-band movement mid-run.
+# and nothing else. The split test_dev_lanes_*.py modules are the PS 5.1/7.x
+# subprocess matrix; the drills under Gepetto/E3/tests reach the states the
+# matrix cannot reproduce in place -- a stale target, a foreign upstream, a
+# legacy lock, a dead lock owner, an injected merge failure, out-of-band
+# movement mid-run.
 #
 # Granularity rule: a container is named whole when every
 # case inside it proves the same Family property, and is broken down to node ids
 # only where it straddles two Families. TestReturnBranchFreshness, TestHappyPath
-# and TestIllegalPhase straddle; nothing else does.
+# and TestIllegalPhase straddle across files; nothing else does.
 #
 # The drill modules are deliberately NOT triggers of these Families. Editing a
 # drill changes evidence, not the tool, and dev.lifecycle_drill_surface already
@@ -131,10 +160,10 @@ QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 # the authority rule; the drills prove a change master authored is not charged to
 # the lane, and that a real lane-authored one still is.
 _DEPENDENCY_SURFACE_EVIDENCE: tuple[str, ...] = (
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_undeclared_dependency_change_is_blocked",
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_declared_dependency_maintenance_is_allowed",
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_maintenance_word_in_bl_name_does_not_authorize",
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_verdict_follows_the_named_branch_not_the_worktree",
+    f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_undeclared_dependency_change_is_blocked",
+    f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_declared_dependency_maintenance_is_allowed",
+    f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_maintenance_word_in_bl_name_does_not_authorize",
+    f"{DEV_LANES_DEPENDENCY}::TestReturnBranchFreshness::test_verdict_follows_the_named_branch_not_the_worktree",
 )
 _DEPENDENCY_SURFACE_DRILLS: tuple[str, ...] = (
     f"{LIFECYCLE_DRILLS}::test_dependency_moved_by_master_is_not_charged_to_the_target",
@@ -150,24 +179,24 @@ _DEPENDENCY_SURFACE_DRILLS: tuple[str, ...] = (
 # enforce is a phase predicate -- nothing reaches master unless the recorded run
 # says VERIFIED -- and a corrupt or missing lock is a state-machine fault.
 _STATE_MACHINE_EVIDENCE: tuple[str, ...] = (
-    f"{DEV_LANES_TESTS}::TestPreconditions",
-    f"{DEV_LANES_TESTS}::TestHappyPath::test_preflight_ok_on_a_clean_pushed_branch",
-    f"{DEV_LANES_TESTS}::TestHappyPath::test_prepare_stages_a_candidate_and_locks",
-    f"{DEV_LANES_TESTS}::TestHappyPath::test_release_after_operator_commit_clears_the_lock",
-    f"{DEV_LANES_TESTS}::TestHappyPath::test_status_reports_each_phase",
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_stale_return_fast_forwards_locally_then_requires_retry",
-    f"{DEV_LANES_TESTS}::TestReturnBranchFreshness::test_divergent_return_blocks_without_mutation",
-    f"{DEV_LANES_TESTS}::TestRunContention",
-    f"{DEV_LANES_TESTS}::TestControlStateLifecycle",
-    f"{DEV_LANES_TESTS}::TestMergeFailure",
-    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_release_without_verify",
-    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_abort_without_a_lock",
-    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_release_without_the_operator_commit_is_blocked",
-    f"{DEV_LANES_TESTS}::TestAbort",
-    f"{DEV_LANES_TESTS}::TestLinkedWorktreeReturnBranch",
-    f"{DEV_LANES_TESTS}::TestMasterCommitGuard",
-    f"{DEV_LANES_TESTS}::TestMasterPushGuard",
-    f"{DEV_LANES_TESTS}::TestForbiddenVerbs",
+    f"{DEV_LANES_STATE}::TestPreconditions",
+    f"{DEV_LANES_STATE}::TestHappyPath::test_preflight_ok_on_a_clean_pushed_branch",
+    f"{DEV_LANES_STATE}::TestHappyPath::test_prepare_stages_a_candidate_and_locks",
+    f"{DEV_LANES_STATE}::TestHappyPath::test_release_after_operator_commit_clears_the_lock",
+    f"{DEV_LANES_STATE}::TestHappyPath::test_status_reports_each_phase",
+    f"{DEV_LANES_STATE}::TestReturnBranchFreshness::test_stale_return_fast_forwards_locally_then_requires_retry",
+    f"{DEV_LANES_STATE}::TestReturnBranchFreshness::test_divergent_return_blocks_without_mutation",
+    f"{DEV_LANES_STATE}::TestRunContention",
+    f"{DEV_LANES_STATE}::TestControlStateLifecycle",
+    f"{DEV_LANES_STATE}::TestMergeFailure",
+    f"{DEV_LANES_STATE}::TestIllegalPhase::test_release_without_verify",
+    f"{DEV_LANES_STATE}::TestIllegalPhase::test_abort_without_a_lock",
+    f"{DEV_LANES_STATE}::TestIllegalPhase::test_release_without_the_operator_commit_is_blocked",
+    f"{DEV_LANES_STATE}::TestAbort",
+    f"{DEV_LANES_STATE}::TestLinkedWorktreeReturnBranch",
+    f"{DEV_LANES_STATE}::TestMasterCommitGuard",
+    f"{DEV_LANES_STATE}::TestMasterPushGuard",
+    f"{DEV_LANES_FORBIDDEN}::TestForbiddenVerbs",
 )
 # status is the read-only projection of the same control state, so its verdict
 # matrix belongs to the Family that owns the state -- as
@@ -208,26 +237,25 @@ _STATE_MACHINE_DRILLS: tuple[str, ...] = (
 # transition cases that make VERIFIED a consequence of accepted evidence rather
 # than of asking for it.
 _GATE_EVIDENCE: tuple[str, ...] = (
-    f"{DEV_LANES_TESTS}::TestHappyPath::test_verify_promotes_to_verified",
-    f"{DEV_LANES_TESTS}::TestIllegalPhase::test_verify_without_prepare",
-    f"{DEV_LANES_TESTS}::TestCandidateBoundT3",
-    f"{DEV_LANES_TESTS}::TestCandidateValidationAndProductionWorkflow",
+    f"{DEV_LANES_GATE}::TestHappyPath::test_verify_promotes_to_verified",
+    f"{DEV_LANES_GATE}::TestIllegalPhase::test_verify_without_prepare",
+    f"{DEV_LANES_GATE}::TestCandidateBoundT3",
+    f"{DEV_LANES_GATE}::TestCandidateValidationAndProductionWorkflow",
 )
 
 # Identity and mutation: the fingerprint is computed the same way twice, moves
 # when the index moves, and refuses to exist when it cannot be computed -- and
 # tracked, untracked or upstream movement after evidence invalidates verify.
 _MUTATION_SENTINEL_EVIDENCE: tuple[str, ...] = (
-    f"{DEV_LANES_TESTS}::TestVerifyGuards",
-    f"{DEV_LANES_TESTS}::TestVerifyGuardsContinued",
-    f"{DEV_LANES_TESTS}::TestCanonicalCandidateFingerprint",
+    f"{DEV_LANES_MUTATION}::TestVerifyGuards",
+    f"{DEV_LANES_MUTATION}::TestVerifyGuardsContinued",
+    f"{DEV_LANES_MUTATION}::TestCanonicalCandidateFingerprint",
 )
 
 
 def devinfra_families() -> tuple[EvidenceFamily, ...]:
     """Build the frozen Families without filesystem-dependent state."""
     lane_exec = LANE_EXEC_TESTS
-    dev_lanes = DEV_LANES_TESTS
     return (
         _family(
             "dev.lane_provenance",
@@ -295,8 +323,9 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             (
                 "Gepetto/E3/devtools/dep_surface.py",
                 "Gepetto/E3/devtools/tests/test_dep_surface.py",
-                "tools/dev-lanes.ps1",
-                dev_lanes,
+                *DEV_LANES_CONTROLLER,
+                DEV_LANES_HARNESS,
+                DEV_LANES_DEPENDENCY,
             ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
@@ -320,7 +349,13 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "dev.integration_candidate_state_machine",
             "Integration candidates move only through the declared lock, prepare, verify, abort, and release phases.",
             "integration_candidate_state_machine",
-            ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
+            (
+                *DEV_LANES_CONTROLLER,
+                DEV_LANES_HARNESS,
+                DEV_LANES_STATE,
+                DEV_LANES_FORBIDDEN,
+                QUALITY_INTEGRATION,
+            ),
             EdgeQuality.DERIVABLE_COMPLETE,
             (
                 *(_process_member(selector) for selector in _STATE_MACHINE_EVIDENCE),
@@ -332,8 +367,9 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "VERIFIED is reached only after candidate identity remains stable and declared gate evidence has been accepted.",
             "gate_evidence_verified",
             (
-                "tools/dev-lanes.ps1",
-                dev_lanes,
+                *DEV_LANES_CONTROLLER,
+                DEV_LANES_HARNESS,
+                DEV_LANES_GATE,
                 QUALITY_EXECUTION,
                 QUALITY_INTEGRATION,
             ),
@@ -344,10 +380,27 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             "dev.mutation_sentinel",
             "Tracked, untracked, staged-candidate, and upstream-master mutation after evidence invalidates verification.",
             "mutation_sentinel",
-            ("tools/dev-lanes.ps1", dev_lanes, QUALITY_INTEGRATION),
+            (
+                *DEV_LANES_CONTROLLER,
+                DEV_LANES_HARNESS,
+                DEV_LANES_MUTATION,
+                QUALITY_INTEGRATION,
+            ),
             EdgeQuality.DERIVABLE_COMPLETE,
             tuple(
                 _process_member(selector) for selector in _MUTATION_SENTINEL_EVIDENCE
             ),
+        ),
+        _family(
+            "dev.lanes_fact_sheet_consistency",
+            "The operating FACT_SHEET command, result, phase, recovery, and reference contracts match the live controller.",
+            "lanes_fact_sheet_consistency",
+            (
+                *DEV_LANES_CONTROLLER,
+                DEV_LANES_FACT_SHEET,
+                DEV_LANES_FACT_SHEET_TESTS,
+            ),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(DEV_LANES_FACT_SHEET_TESTS),),
         ),
     )

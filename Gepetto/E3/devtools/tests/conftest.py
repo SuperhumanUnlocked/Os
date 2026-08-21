@@ -24,6 +24,17 @@ from __future__ import annotations
 
 import pytest
 
+# Fixtures for the split dev-lanes matrix live in the harness module. Declared
+# here so every matrix file can request `lanes` / `shell` without importing the
+# fixture functions as pytest plugins from a nested conftest.
+from Gepetto.E3.devtools.tests.dev_lanes_harness import (  # noqa: F401
+    fingerprint_lanes,
+    lanes,
+    linked_lanes,
+    production_lanes,
+    shell,
+)
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """Register the ``process`` marker beside the tests that carry it.

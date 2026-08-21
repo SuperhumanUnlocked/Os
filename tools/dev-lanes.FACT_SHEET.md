@@ -77,6 +77,17 @@ RECEIPT_PATH=<path-or-empty>
 | `BLOCKED` | **2** | A refusal — whichever guard produced it. |
 | `ERROR` | **3** | The controller itself failed; the verdict is about the tool, not the repository. |
 
+Console colour of the `RESULT=` line (operator glance only):
+
+| RESULT | Colour |
+|---|---|
+| `PASS` | Green |
+| `FAIL` | Red |
+| `BLOCKED` | Red |
+| `ERROR` | Yellow |
+
+Colour is console state, never result bytes. Redirected or piped runs capture the same four lines they always did.
+
 One code per verdict, the same mapping `tools\lane-exec.ps1` speaks. **A refusal is a
 refusal whichever guard caught it** — a completed preview with a blocking verdict, a
 failed precondition, a wrong phase, a malformed invocation and a merge conflict all read
@@ -192,7 +203,7 @@ Real limits, so nobody discovers them at 2 a.m.
   needs `-Gate -Lane -CanonicalPython -EvidencePlanPath -BatchId -AttestationOutput
   -ExecutionOwner`. The D9 handoff removes transported values from the **T3 integrate**
   path only, because it is bound to a run's control state and a development gate has no
-  run. Closing this rides on BL-135's environment work.
+  run.
 - **`release` prints its return switch, it does not run it.** After `RELEASED` the tool
   prints `git switch <return branch>`; leaving master is the operator's step.
 - **There is no `selfcheck` command.** Nothing verifies the controller against its own
