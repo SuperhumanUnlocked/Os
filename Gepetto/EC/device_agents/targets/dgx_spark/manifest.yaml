@@ -26,7 +26,6 @@ layout:
   agent_root: /opt/gepetto/device-agent
   profiles_root: /opt/gepetto/profiles
 prerequisites:                  # EXPECTATIONS, checked by bootstrap, never created
-  uv_version: "0.11.28"         # host uv pin (D7); NOT a runtime-interpreter floor
   secrets_env: ~/.config/gepetto/secrets.env
   hf_cache: ~/trtllm/hf-cache
   docker_nvidia_runtime: required

@@ -202,8 +202,6 @@ dependencies:
         field: "[tool.uv] required-version"
       - source: "Gepetto/EC/device_agents/pyproject.toml:20"
         field: "[tool.uv] required-version"
-      - source: "Gepetto/EC/device_agents/targets/dgx_spark/manifest.yaml:29"
-        field: "prerequisites.uv_version (device-side expectation, not a host constraint)"
     version_check:
       strategy: cli_regex
       bin: uv

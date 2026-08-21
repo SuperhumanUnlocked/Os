@@ -20,6 +20,7 @@
 # ---
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -116,13 +117,13 @@ class _Proc:
         self.stderr = stderr
 
 
-def _fake_uv(stdout="uv 0.12.1\n", returncode=0, stderr=""):
+def _fake_uv(stdout="uv 0.12.5\n", returncode=0, stderr=""):
     def run(argv, **kwargs):
         return _Proc(returncode, stdout, stderr)
     return run
 
 
-def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.11.29"\n'):
+def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.12.2"\n'):
     p = tmp_path / "pyproject.toml"
     p.write_text(
         '[project]\nname = "gepetto-device-agent"\nversion = "0.0.0"\n' + tool_uv,
@@ -138,24 +139,25 @@ def _gate(tmp_path, monkeypatch, installed, tool_uv=None, returncode=0):
     return bv.main(["check-uv-version", "--pyproject", str(py), "--uv-bin", "/usr/bin/uv"])
 
 
-# 0.11.9 and 0.11.29 are the pair a string compare gets wrong; 0.12.1 is what
+# 0.11.9 and 0.12.2 are the pair a string compare gets wrong; 0.12.5 is what
 # the device actually reports and what this gate exists to let through.
+# Floors below the policy must be rejected regardless of how new they look.
 @pytest.mark.parametrize("installed, expected", [
     ("uv 0.11.9\n", 1),
     ("uv 0.11.27\n", 1),
-    ("uv 0.11.28\n", 1),   # previous floor, now below policy (BL-132 AP-3)
-    ("uv 0.11.29\n", 0),
-    ("uv 0.12.1\n", 0),
+    ("uv 0.11.28\n", 1),
+    ("uv 0.11.29\n", 1),   # previous floor, now below policy (BL-132 AP-4)
+    ("uv 0.12.2\n", 0),
     ("uv 1.0.0\n", 0),
 ])
 def test_check_uv_version_floor(tmp_path, monkeypatch, capsys, installed, expected):
     assert _gate(tmp_path, monkeypatch, installed) == expected
     if expected:
-        assert "below the bundle policy >=0.11.29" in capsys.readouterr().err
+        assert "below the bundle policy >=0.12.2" in capsys.readouterr().err
 
 
 def test_check_uv_version_accepts_version_with_build_suffix(tmp_path, monkeypatch):
-    assert _gate(tmp_path, monkeypatch, "uv 0.12.1 (a1b2c3d4 2026-08-01)\n") == 0
+    assert _gate(tmp_path, monkeypatch, "uv 0.12.5 (a1b2c3d4 2026-08-01)\n") == 0
 
 
 def test_check_uv_version_policy_file_missing(tmp_path, monkeypatch, capsys):
@@ -172,7 +174,7 @@ def test_check_uv_version_policy_key_missing(tmp_path, monkeypatch, capsys):
     assert "no [tool.uv] required-version" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("spec", ['"==0.11.29"', '"<0.12"', '"~=0.11.29"', '">=0.11"'])
+@pytest.mark.parametrize("spec", ['"==0.12.2"', '"<0.13"', '"~=0.12.2"', '">=0.12"'])
 def test_check_uv_version_rejects_non_minimum_operator(tmp_path, monkeypatch, capsys, spec):
     tool_uv = "[tool.uv]\nrequired-version = %s\n" % spec
     # Fail-closed even though the installed uv is far above any of these.
@@ -217,7 +219,36 @@ def test_activate_sh_delegates_the_uv_gate():
     text = (Path(bv.__file__).parent / "activate.sh").read_text(encoding="utf-8")
     assert "check-uv-version" in text
     assert "--pyproject" in text
-    assert "0.11.29" not in text, "activate.sh must read the floor from pyproject, not pin it"
+    assert "0.12.2" not in text, "activate.sh must read the floor from pyproject, not pin it"
+
+
+# === activate.sh holds no Python patch literal either (BL-132 AP-4) ===
+
+def _activate_sh() -> str:
+    return (Path(bv.__file__).parent / "activate.sh").read_text(encoding="utf-8")
+
+
+def test_activate_sh_pins_no_python_patch_version():
+    """The bundle's .python-version is the only patch truth.
+
+    activate.sh used to carry `uv python install 3.14.6` and `--python 3.14.6`,
+    a second copy of the pin that could silently disagree with the project it
+    was provisioning. No X.Y.Z literal may appear in the script at all.
+    """
+    found = re.findall(r"3\.\d+\.\d+", _activate_sh())
+    assert found == [], f"activate.sh must carry no Python patch literal, found {found}"
+
+
+def test_activate_sh_provisions_via_project_discovery_and_managed_python():
+    """uv resolves the interpreter from the staged project, not from a flag."""
+    text = _activate_sh()
+    assert 'python install --project "$STAGED_AGENT"' in text, (
+        "activate.sh must let uv discover the pin from the staged project"
+    )
+    assert "--managed-python" in text, "the staged sync must use uv-managed Python"
+    assert "--python " not in text, (
+        "an explicit --python request would override the project pin"
+    )
 
 
 # === health polling (mocked opener; zero real I/O) ===
