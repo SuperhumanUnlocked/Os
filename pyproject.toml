@@ -24,6 +24,7 @@ dev = [
 ]
 assessment = [
     "inspect-ai>=0.3.258",
+    "inspect-evals>=0.18.0",
     "openai>=2.45.0",
 ]
 
