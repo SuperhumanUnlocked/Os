@@ -550,10 +550,6 @@ class LinkedLanes(Lanes):
         _git(self.repo, "worktree", "add", str(blocker), self.return_branch)
         return blocker
 
-    def sync_return_to_origin_master(self):
-        _git(self.repo, "fetch", "origin")
-        _git(self.repo, "merge", "--ff-only", "origin/master")
-
     def sync_target_to_origin_master(self):
         """Bring the TARGET up to origin/master in its own worktree.
 
@@ -610,27 +606,6 @@ class LinkedLanes(Lanes):
         )), encoding="utf-8")
         hook.chmod(0o755)
         return blocker
-
-    def install_master_switch_blocker_hook(self):
-        blocker = self.repo.parent / "conflict-return-blocker"
-        hook = self.repo / ".githooks" / "post-checkout"
-        exclude = self.repo / ".git" / "info" / "exclude"
-        with exclude.open("a", encoding="utf-8") as stream:
-            stream.write("\n.githooks/post-checkout\n")
-        hook.write_text(
-            "#!/bin/sh\n"
-            f'branch=$(git -C "{self.repo.as_posix()}" symbolic-ref --short HEAD '
-            "2>/dev/null)\n"
-            'if [ "$branch" = "master" ] && '
-            f'[ ! -d "{blocker.as_posix()}" ]; then\n'
-            f'  git -C "{self.repo.as_posix()}" worktree add '
-            f'"{blocker.as_posix()}" "{self.return_branch}" >/dev/null 2>&1 '
-            "|| exit 1\n"
-            "fi\n"
-            "exit 0\n",
-            encoding="utf-8",
-        )
-        hook.chmod(0o755)
 
     def failing_plan_python(self):
         blocker = self.repo.parent / "plan-return-blocker"

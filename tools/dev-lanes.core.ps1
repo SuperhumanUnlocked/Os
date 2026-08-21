@@ -90,9 +90,7 @@ $BRANCH_TYPES = @('Feature', 'Maintenance')
    A refusal is a refusal whichever guard produced it, so BLOCKED has exactly one
    code. The two names below are call-site intent, not two outcomes: EXIT_BLOCKED
    reads as "a precondition said no", EXIT_ILLEGAL as "wrong phase, or an
-   invocation that never made sense". A merge conflict had a third code and a
-   third name until the contract was unified; it was always a refusal, and it is
-   EXIT_BLOCKED now. #>
+   invocation that never made sense". #>
 $EXIT_OK = 0
 $EXIT_BLOCKED = 2     # a precondition said no
 $EXIT_ILLEGAL = 2     # wrong phase / bad invocation - the same verdict, named
@@ -587,10 +585,9 @@ function Invoke-CanonicalPython {
         chatter demoted from a terminating error, and the child's output relayed
         under the controller's own indent.
 
-        PYTHONPATH is set HERE rather than demanded of the operator. A shell
-        variable someone has to remember before the tool works is exactly the kind
-        of transported value this BL removes - and the elevated shell the D9
-        handoff opens has no way of inheriting it. The worktree is PREPENDED, never
+        PYTHONPATH is set HERE rather than demanded of the operator: a shell
+        variable someone has to remember before the tool works cannot reach the
+        elevated shell the D9 handoff opens. The worktree is PREPENDED, never
         substituted, so an operator's own entries survive the call.
 
         Returns the child's exit code and its output; every caller decides what a
@@ -715,7 +712,6 @@ function Test-DetachedAt([string]$sha) {
 }
 
 function Get-MasterOccupant {
-    <# Path of any worktree that has $MasterRef checked out, else $null. #>
     $raw = Invoke-Git @('worktree', 'list', '--porcelain')
     $current = $null
     foreach ($line in ($raw -split "`n")) {
@@ -925,5 +921,3 @@ function Write-FetchEvidenceField([switch]$Fresh) {
         Write-Field 'FETCH_EVIDENCE' 'none - remote-relative verdicts are UNVERIFIED_FRESHNESS'
     }
 }
-
-# --- assign ----------------------------------------------------------------

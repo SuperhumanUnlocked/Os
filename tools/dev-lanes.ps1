@@ -257,9 +257,6 @@ foreach ($name in $script:ControllerSiblings) {
     . (Join-Path $script:ControllerHome $name)
 }
 
-# main
-# ============================================================================
-
 # D8: minted before anything can refuse, so even an invocation that never reaches
 # a control state carries an identity the orchestrator can correlate. Once a run
 # is read or acquired, Set-BoundRunId promotes the RUN's id over this one.
@@ -373,10 +370,8 @@ if ($Apply -and @('assign', 'sync', 'retire', 'park', 'recover') -cnotcontains $
     Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 
-# One try around the dispatch, so an unexpected exception is a REPORTED crash
-# rather than a raw PowerShell trace with no result block behind it. The exit
-# code stays 1, exactly what an unhandled exception produced before; RESULT is
-# what separates the two (D8).
+# One try around the dispatch so an unexpected exception is RESULT=ERROR /
+# EXIT_CODE=3, not a raw PowerShell trace with no result block (D8).
 try {
     $code = $EXIT_ILLEGAL
     switch ($Command) {

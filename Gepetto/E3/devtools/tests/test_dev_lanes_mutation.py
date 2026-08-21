@@ -18,7 +18,6 @@
 """Mutation-sentinel matrix against disposable git repositories."""
 
 import shutil
-import sys
 
 import pytest
 

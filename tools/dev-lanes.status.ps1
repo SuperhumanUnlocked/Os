@@ -215,7 +215,6 @@ function Write-LaneBlock($worktree, $fresh, $state) {
         Write-Field 'DEP_SURFACE' ($dep + $qualifier)
     }
 
-    # --- run phase, from the control state ---------------------------------
     $payload = Get-StatePayload $state
     if ($null -eq $state) {
         Write-Field 'PHASE' $PHASE_IDLE
@@ -229,9 +228,8 @@ function Write-LaneBlock($worktree, $fresh, $state) {
 }
 
 function Write-RunStateFields($state) {
-    <# The control state, one fact per line. Field names say RUN, not LOCK: the
-       artifact is a run's control state and a projection that keeps calling it a
-       lock is the doc drift this BL exists to remove (concept 2.11). #>
+    <# The control state, one fact per line. Field names say RUN, not LOCK:
+       the artifact is a run's control state (concept 2.11). #>
     Write-Field 'RUN_STATE_FILE' $script:StatePath
     $legacy = Get-LegacyLockPath
     if (Test-Path -LiteralPath $legacy) {

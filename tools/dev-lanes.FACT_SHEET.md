@@ -8,8 +8,6 @@ for what *may* be done; this describes what the tool *does*. Where they disagree
 `master.md` wins and this sheet is the thing that is wrong. Runtime truth is git plus
 the run control state; `status` is a projection of those, never their source.
 
-Everything below was verified against the live tool.
-
 ---
 
 ## 1. Command surface
@@ -34,7 +32,7 @@ out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
 | `recover abort` | Re-own, then restore the recorded pre-run state. |
 | `integrate start` | The whole T3 ladder: prepare, run every batch this shell may run, hand off the rest. |
 | `integrate elevated` | Run the handed-off batches in the shell that holds the privilege. Needs only `-RunId`. |
-| `integrate continue` | Find the receipts, assemble the bundle, verify — ending at `VERIFIED`. |
+| `integrate continue` | Fetch for the state-hash re-read, then resume orchestration: remaining standard batches, elevated handoff if still owed, or assemble and verify. |
 | `prepare` | Create the merge candidate and its candidate-bound T3 plan, hand-driven. |
 | `verify` | Validate the exact bundle against the exact candidate; promote to `VERIFIED`. |
 | `abort` | Undo a run that has published nothing, and prove the undo. |
@@ -124,7 +122,7 @@ A command invoked in an illegal phase is refused and **leaves the control state
 untouched**. Terminal runs are archived out of the active slot, so the next run can
 acquire while the closed one stays readable.
 
-### The three pending states, and `SYNC_CONFLICT`
+### Pending states, and `SYNC_CONFLICT`
 
 A pending state means a mutation has been performed that **may already have reached the
 remote**. There is no pre-run state to return to, so there is no rollback — only a
@@ -138,7 +136,7 @@ verified continuation, or escalation.
 | `PARK_DETACHED_PENDING_CLOSE` | Worktree already detached at the recorded SHA, run not yet archived | `park -RepoRoot <target> -Apply` again |
 | `SYNC_CONFLICT` | The merge left conflicts for a human | Resolve by hand, then `sync prepare -Apply` — or `abort` |
 
-`abort` is refused from the three pending states and says so. `SYNC_CONFLICT` is *not*
+`abort` is refused from the pending states and says so. `SYNC_CONFLICT` is *not*
 pending — nothing is published — so it can also be aborted.
 
 ---

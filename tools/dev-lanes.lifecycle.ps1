@@ -44,8 +44,8 @@ function Test-AssignPreconditions {
 
     <# Local and remote are named SEPARATELY. They fail for different reasons and
        are repaired differently - a local leftover is the operator's to remove, a
-       remote one means the branch is already assigned somewhere - and collapsing
-       them into "branch exists" is the message collapse this BL exists to undo. #>
+       remote one means the branch is already assigned somewhere - so they must
+       not collapse into a single "branch exists" line. #>
     $localSha = Get-RefSha ('refs/heads/' + $NewBranch)
     if ($localSha) {
         $problems += "local branch '$NewBranch' already exists"
@@ -1006,8 +1006,8 @@ function Test-RetirePreconditions {
         evaluated in one pass so the operator sees all of them, and the two
         containment measurements are reported SEPARATELY: a local tip carrying
         unmerged work and a remote tip carrying unmerged work are different
-        situations with different repairs, and a single "not contained" line
-        would be exactly the message collapse this BL exists to undo.
+        situations with different repairs, so they must not collapse into a
+        single "not contained" line.
     #>
     param([string]$Branch, [switch]$Fresh)
     $problems = @()
@@ -1894,7 +1894,3 @@ function Cmd-Park {
 
     return (Invoke-ParkDetach $state $baseSha)
 }
-
-# ============================================================================
-# recovery (D6)
-# ============================================================================

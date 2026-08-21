@@ -884,15 +884,6 @@ def test_every_new_terminal_path_emits_the_result_block(
 
 # --- (i) D17 as a static property of the implementation -------------------
 
-# Lines that PRODUCE OPERATOR TEXT rather than run git. The tool legitimately
-# reports 'clean' as a worktree verdict and prints `commit`/`push` command lines
-# for the operator to read, so a grep that did not separate code from prose would
-# fail on the tool's own messages and prove nothing about its behaviour.
-_MESSAGE_LINE = re.compile(
-    r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
-)
-
-
 def test_git_is_only_reachable_through_the_single_wrapper() -> None:
     """What makes the grep below exhaustive rather than a sample.
 

@@ -302,7 +302,7 @@ function Get-DepSurfaceVerdict {
        Extracted so `status` and `prepare` cannot drift into two opinions: the
        gate below and the projection in Cmd-Status both read THIS verdict.
        CLEAN | DECLARED_MAINTENANCE | UNDECLARED | UNKNOWN - the Maintenance
-       token is what separates the second from the third, exactly as before. #>
+       token is what separates the second from the third. #>
     param([string]$branch, [string]$base, [switch]$Quiet)
     $verdict = Invoke-DepSurface -branch $branch -base $base -Quiet:$Quiet
     if ($verdict -eq 'UNDECLARED' -and (Test-MaintenanceBranch -branch $branch)) {
@@ -351,7 +351,7 @@ function Invoke-Provenance {
 # ============================================================================
 
 function Invoke-Preflight {
-    param([string]$branch, [switch]$Quiet)
+    param([string]$branch)
     $problems = @()
 
     Write-Step "preflight ($branch)"
@@ -444,7 +444,3 @@ function Invoke-Preflight {
     Write-Host "PREFLIGHT OK" -ForegroundColor Green
     return $true
 }
-
-# ============================================================================
-# commands
-# ============================================================================

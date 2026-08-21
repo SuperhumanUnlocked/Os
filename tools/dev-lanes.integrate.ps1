@@ -315,7 +315,7 @@ function Cmd-Verify {
     $script:BundlePath = [System.IO.Path]::GetFullPath($BundlePath)
     <# The plan path is a RECORDED fact of the run, so verify does not need it
        retyped - and if it is retyped it must agree. Re-pointing verify at a
-       different plan file is the transcription vector this BL exists to close. #>
+       different plan file would reopen the transcription vector D9 closed. #>
     $recordedPlan = [string]$payload.plan.path
     if ($EvidencePlanPath) {
         $given = [System.IO.Path]::GetFullPath($EvidencePlanPath)
@@ -844,10 +844,9 @@ function Cmd-IntegrateContinue {
         return $EXIT_BLOCKED
     }
     if (-not (Test-ShellPrivilege $PRIVILEGE_STANDARD 'integrate continue')) { return $EXIT_ILLEGAL }
-    <# D5, before anything is assembled. The wait is a pause point, and Git during
-       a pause is exactly what this BL refuses to absorb: the fetch makes the
-       comparison against the real remote, and every ref the run bound to is
-       re-read, not just the one that usually moves. #>
+    <# D5, before anything is assembled. The wait is a pause point: the fetch
+       makes the comparison against the real remote, and every ref the run bound
+       to is re-read, not just the one that usually moves. #>
     Write-Step "fetch $Remote (state-hash re-read)"
     Invoke-Git @('fetch', $Remote) -AllowFail | Out-Null
     if (-not (Test-StateHashBinding $state 'integrate continue' `
@@ -920,8 +919,3 @@ function Cmd-IntegrateElevated {
     Write-Host ("  " + (Get-ContinueCommand)) -ForegroundColor White
     return $EXIT_OK
 }
-
-
-# ============================================================================
-# lifecycle commands - assign, sync (D2, D4, D17, D18)
-# ============================================================================

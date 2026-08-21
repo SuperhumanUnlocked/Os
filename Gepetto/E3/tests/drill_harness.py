@@ -83,8 +83,7 @@ _AUTHOR_EMAIL = "drill@example.invalid"
 
 LANE_ROOT = Path(__file__).resolve().parents[3]
 
-# The controller under drill. Named once: three modules used to spell this
-# same path out for themselves.
+# The controller under drill. Named once so every drill module shares the path.
 CONTROLLER = LANE_ROOT / "tools" / "dev-lanes.ps1"
 
 # What dev-lanes.ps1 actually reaches for inside the repo it is pointed at: the
@@ -1210,11 +1209,9 @@ def build_drill_repo(tmp_path: Path, *, name: str = "work", commits: int = 3) ->
 # ============================================================================
 # shared drill helpers
 # ============================================================================
-# Every drill module in this package needs the same handful of operations, and
-# each used to carry its own byte-identical copy: five of `output`, four
-# of `result_block`, three of the mutation-freeness pair. They live here because
-# this is the module all of them already import, and because a contract parser
-# that exists five times is five places for the contract to drift apart.
+# Shared by every drill module in this package. They live here because this is
+# the module all of them already import, and because a contract parser that
+# exists in each caller is several places for the D8 block to drift apart.
 
 
 def output(result) -> str:

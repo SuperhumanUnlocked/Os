@@ -41,9 +41,6 @@ from Gepetto.E3.tests.drill_harness import (
     requires_powershell,
 )
 from Gepetto.E3.tests.drill_harness import (
-    assert_no_mutation as _assert_no_mutation,
-)
-from Gepetto.E3.tests.drill_harness import (
     controller_executable_lines as _executable_lines,
 )
 from Gepetto.E3.tests.drill_harness import (
@@ -51,9 +48,6 @@ from Gepetto.E3.tests.drill_harness import (
 )
 from Gepetto.E3.tests.drill_harness import (
     output as _output,
-)
-from Gepetto.E3.tests.drill_harness import (
-    read_state as _state,
 )
 from Gepetto.E3.tests.drill_harness import (
     result_block as _result_block,
