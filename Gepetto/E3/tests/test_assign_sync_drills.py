@@ -791,7 +791,7 @@ def test_apply_is_refused_on_the_integration_commands(lane: DrillRepo) -> None:
     text = _output(result)
 
     assert result.returncode == EXIT_ILLEGAL, text
-    assert "-Apply is valid only for: assign, sync, retire, recover" in text
+    assert "-Apply is valid only for: assign, sync, retire, park, recover" in text
 
 
 @pytest.mark.parametrize(
@@ -938,7 +938,7 @@ def test_the_header_states_the_d17_mutation_matrix() -> None:
     header = _tool_source().split("#>", 1)[0]
     assert "MUTATION MATRIX (D17)" in header
     for command in ("status", "preflight", "assign", "sync prepare", "sync finalize",
-                    "prepare", "verify", "abort", "release", "retire",
+                    "prepare", "verify", "abort", "release", "retire", "park",
                     "recover lock", "recover resume", "recover abort"):
         assert re.search(rf"^\s+{re.escape(command)}\s{{2,}}", header, re.MULTILINE), command
     assert "FORBIDDEN FOR EVERY COMMAND, without exception:" in header

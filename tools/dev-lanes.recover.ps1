@@ -100,6 +100,23 @@ function Get-RecoveryRoute($state) {
         } else {
             $route.ResumeReason = "no continuation is defined from '$phase'"
         }
+    } elseif ($kind -ceq $KIND_PARK) {
+        $parkRoot = [string]$payload.lane
+        if (-not $parkRoot) { $parkRoot = $script:Root }
+        if ($phase -ceq $PHASE_PARK_PENDING_CLOSE) {
+            $route.ResumeAvailable = $true
+            $route.Fields = @('head', 'index_state')
+            $route.ResumeCommand = "$tool park -RepoRoot $parkRoot -Apply"
+        } elseif ($phase -ceq $PHASE_PARKING) {
+            $route.ResumeAvailable = $true
+            $route.Fields = @('head', 'index_state')
+            $route.ResumeCommand = "$tool park -RepoRoot $parkRoot -Apply"
+            <# PARKING is abortable only while HEAD has not detached; the abort
+               command itself re-proves that and refuses if the detach already
+               landed. #>
+        } else {
+            $route.ResumeReason = "no continuation is defined from '$phase'"
+        }
     } else {
         $route.ResumeReason = "operation_kind '$kind' has no continuation in this build"
     }
@@ -448,6 +465,9 @@ function Cmd-Recover {
 
     if ($action -ceq 'abort') {
         Write-Step 'abort run'
+        if ([string]$state.operation_kind -ceq $KIND_PARK) {
+            return (Invoke-ParkAbort $state)
+        }
         if (-not (Invoke-AbortContract $state)) { return $EXIT_BLOCKED }
         Write-Host "phase: $PHASE_ABORTED (run closed and archived)" -ForegroundColor Yellow
         return $EXIT_OK

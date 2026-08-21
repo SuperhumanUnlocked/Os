@@ -741,6 +741,18 @@ class DrillRepo:
             tip=tip,
         )
 
+    def add_worktree(self, name: str, branch: str) -> Path:
+        """Link a second worktree on ``branch``. ``branch`` must not already be
+        checked out in this repo -- git refuses a double occupancy."""
+        path = self.base / name
+        self.git(self.root, "worktree", "add", str(path), branch)
+        return path
+
+    def is_detached(self, *, repo: Path | None = None) -> bool:
+        cwd = self.root if repo is None else repo
+        result = self.git(cwd, "symbolic-ref", "-q", "HEAD", check=False)
+        return result.returncode != 0
+
     def _dev_lanes_invocation(
         self,
         command: str,
@@ -748,6 +760,7 @@ class DrillRepo:
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
         edition: ShellEdition | None = None,
+        repo_root: Path | None = None,
     ) -> tuple[list[str], dict[str, str]]:
         """The exact argv and environment a controller drill runs with.
 
@@ -760,10 +773,11 @@ class DrillRepo:
         env.pop("GEPETTO_HOOK_SELFTEST", None)
         if env_extra:
             env.update(env_extra)
+        root = self.root if repo_root is None else repo_root
         argv = [
             str(chosen.path), "-NoProfile", "-NonInteractive",
             "-ExecutionPolicy", "Bypass", "-File", str(tool),
-            command, "-RepoRoot", str(self.root), *extra,
+            command, "-RepoRoot", str(root), *extra,
         ]
         return argv, env
 
@@ -773,6 +787,7 @@ class DrillRepo:
         *extra: str,
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
+        repo_root: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Drive the live ``dev-lanes.ps1`` against this temp repo.
 
@@ -781,7 +796,7 @@ class DrillRepo:
         modules -- not the lane root's -- are the ones under test.
         """
         argv, env = self._dev_lanes_invocation(
-            command, *extra, env_extra=env_extra, tool=tool,
+            command, *extra, env_extra=env_extra, tool=tool, repo_root=repo_root,
         )
         return subprocess.run(
             argv, capture_output=True, text=True, cwd=str(self.root), env=env,
@@ -795,6 +810,7 @@ class DrillRepo:
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
         edition: ShellEdition | None = None,
+        repo_root: Path | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         """The same run as :meth:`run_dev_lanes`, captured as raw bytes.
 
@@ -805,21 +821,32 @@ class DrillRepo:
         """
         argv, env = self._dev_lanes_invocation(
             command, *extra, env_extra=env_extra, tool=tool, edition=edition,
+            repo_root=repo_root,
         )
         return subprocess.run(
             argv, capture_output=True, cwd=str(self.root), env=env, check=False,
         )
 
-    def snapshot_refs(self) -> dict[str, str]:
-        """Every ref plus HEAD and worktree state -- the mutation-freeness oracle."""
-        listed = self.out(self.root, "for-each-ref", "--format=%(refname) %(objectname)")
+    def snapshot_refs(self, *, repo: Path | None = None) -> dict[str, str]:
+        """Every ref plus HEAD, porcelain and in-progress Git -- the mutation-freeness oracle."""
+        cwd = self.root if repo is None else repo
+        listed = self.out(cwd, "for-each-ref", "--format=%(refname) %(objectname)")
         snapshot = {
             line.split(" ", 1)[0]: line.split(" ", 1)[1]
             for line in listed.splitlines() if " " in line
         }
-        snapshot["HEAD"] = self.sha("HEAD")
-        snapshot["@checked-out"] = self.checked_out
-        snapshot["@status"] = self.out(self.root, "status", "--porcelain")
+        snapshot["HEAD"] = self.sha("HEAD", repo=cwd)
+        abbrev = self.git(cwd, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+        snapshot["@checked-out"] = abbrev.stdout.strip() if abbrev.returncode == 0 else ""
+        snapshot["@status"] = self.out(cwd, "status", "--porcelain")
+        git_dir = Path(self.out(cwd, "rev-parse", "--absolute-git-dir"))
+        for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+            path = git_dir / name
+            snapshot[f"@{name}"] = (
+                path.read_text(encoding="utf-8") if path.is_file() else ""
+            )
+        for name in ("rebase-merge", "rebase-apply"):
+            snapshot[f"@{name}"] = "yes" if (git_dir / name).is_dir() else ""
         return snapshot
 
     def fetch_record(self) -> str:

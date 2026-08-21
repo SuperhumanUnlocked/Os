@@ -43,6 +43,7 @@ _COMMANDS = (
     "abort",
     "release",
     "retire",
+    "park",
     "recover",
 )
 _ACTIONS = {

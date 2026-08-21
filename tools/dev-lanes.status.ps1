@@ -276,6 +276,11 @@ function Write-RunStateFields($state) {
         Write-Field 'RUN_LEASE' ([string]$payload.lease)
         return
     }
+    if ($kind -ceq $KIND_PARK) {
+        Write-Field 'RUN_PARK_WORKTREE' ([string]$payload.worktree)
+        Write-Field 'RUN_PARKED_SHA' ([string]$payload.parked_sha)
+        return
+    }
     if ($kind -ceq $KIND_SYNC) {
         Write-Field 'RUN_BASE' ([string]$payload.base)
         if ($null -ne $payload.index) {

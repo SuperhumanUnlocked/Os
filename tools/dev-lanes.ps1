@@ -19,7 +19,8 @@
                                       (after the human resolution)
             IDLE -> RETIRING -> RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE
                                    -> RETIRED
-            INTEGRATING/VERIFIED/SYNC_PREPARING/SYNC_PREPARED/SYNC_CONFLICT
+            IDLE -> PARKING -> PARK_DETACHED_PENDING_CLOSE -> PARKED
+            INTEGRATING/VERIFIED/SYNC_PREPARING/SYNC_PREPARED/SYNC_CONFLICT/PARKING
                                    -> ABORTED -> IDLE
     A command invoked in an illegal phase is a hard error and leaves the control
     state untouched. Every terminal path prints RESULT/EXIT_CODE/RUN_ID/
@@ -60,6 +61,8 @@
                       push --force-with-lease=refs/heads/<branch>:<proved sha>
                            <remote> --delete <branch>
                       branch -d <branch>          - never -D, under any proof
+      park            fetch --prune <remote>
+                      switch --detach <origin/master sha>
       recover lock    control-state ownership only
       recover resume  control-state ownership only; the continuation is PRINTED,
                       never run here, so it keeps its own guard pass (D6)
@@ -100,15 +103,17 @@
     D5 binding every other continuation proves.
 
     Published mutations get declared intermediate phases (D18):
-    ASSIGN_LOCAL_CREATED_PENDING_PUSH, SYNC_COMMITTED_PENDING_PUSH and
-    RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE allow only verified continuation
-    or escalation - never automatic rollback, because a mutation that may already
-    have reached the remote has no safe pre-run state to return to and pretending
-    otherwise would fabricate one.
+    ASSIGN_LOCAL_CREATED_PENDING_PUSH, SYNC_COMMITTED_PENDING_PUSH,
+    RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE and PARK_DETACHED_PENDING_CLOSE
+    allow only verified continuation or escalation - never automatic rollback,
+    because a mutation that may already have reached the remote (or, for park,
+    already detached HEAD) has no safe pre-run state to return to and pretending
+    otherwise would fabricate one. Park abort is therefore valid only from
+    PARKING, before the detach; after detach the continuation is `park -Apply`.
 
 .PARAMETER Command
     status | preflight | assign | sync <action> | integrate <action> | prepare |
-    verify | abort | release | retire | recover <action>
+    verify | abort | release | retire | park | recover <action>
 
 .PARAMETER Action
     Second positional token. `sync` takes prepare | finalize; `integrate` takes
@@ -127,8 +132,8 @@
     assign only: the branch to create, `Lane<n>_<Type>_BL<number>_<BL_name>`.
 
 .PARAMETER Apply
-    Lifecycle and recovery commands (assign, sync, retire, recover) default to a
-    preview that prints the command list and a verdict per precondition and
+    Lifecycle and recovery commands (assign, sync, retire, park, recover) default
+    to a preview that prints the command list and a verdict per precondition and
     mutates nothing. -Apply re-proves every precondition itself and verifies the
     postconditions; the two modes share no verdict, only the code that produces
     one (D4). For `retire`, -Apply IS the operator's confirmation of intent.
@@ -167,7 +172,7 @@
 param(
     [Parameter(Mandatory = $true, Position = 0)]
     [ValidateSet('status', 'preflight', 'assign', 'sync', 'integrate', 'prepare',
-                 'verify', 'abort', 'release', 'retire', 'recover')]
+                 'verify', 'abort', 'release', 'retire', 'park', 'recover')]
     [string]$Command,
 
     <# The second positional token: 'sync prepare|finalize' and
@@ -361,8 +366,8 @@ if ($NewBranch -and $Command -cne 'assign') {
 <# D4 scopes preview/apply to the lifecycle and recovery commands. The
    integration commands keep the phase model as their safety mechanism - a merge
    preview is the merge - so they take no -Apply and never gain one. #>
-if ($Apply -and @('assign', 'sync', 'retire', 'recover') -cnotcontains $Command) {
-    Write-Bad "-Apply is valid only for: assign, sync, retire, recover"
+if ($Apply -and @('assign', 'sync', 'retire', 'park', 'recover') -cnotcontains $Command) {
+    Write-Bad "-Apply is valid only for: assign, sync, retire, park, recover"
     Exit-Controller -Code $EXIT_ILLEGAL -Result 'BLOCKED'
 }
 
@@ -388,6 +393,7 @@ try {
         'release'   { $code = Cmd-Release }
         'recover'   { $code = Cmd-Recover -action $Action }
         'retire'    { $code = Cmd-Retire -branch $Branch }
+        'park'      { $code = Cmd-Park }
         'assign'    { $code = Cmd-Assign -newBranch $NewBranch }
         'sync'      {
             if ($Action -ceq 'prepare') { $code = Cmd-SyncPrepare -branch $Branch }
@@ -402,4 +408,5 @@ try {
 
 $result = 'BLOCKED'
 if ($code -eq $EXIT_OK) { $result = 'PASS' }
+elseif ($code -eq $EXIT_ERROR) { $result = 'ERROR' }
 Exit-Controller -Code $code -Result $result -ReceiptPath $script:ReceiptPath

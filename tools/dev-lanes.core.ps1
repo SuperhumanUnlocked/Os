@@ -9,7 +9,8 @@ $KIND_INTEGRATE = 'integrate'
 $KIND_ASSIGN = 'assign'
 $KIND_SYNC = 'sync'
 $KIND_RETIRE = 'retire'
-$KNOWN_KINDS = @($KIND_INTEGRATE, $KIND_ASSIGN, $KIND_SYNC, $KIND_RETIRE)
+$KIND_PARK = 'park'
+$KNOWN_KINDS = @($KIND_INTEGRATE, $KIND_ASSIGN, $KIND_SYNC, $KIND_RETIRE, $KIND_PARK)
 $PHASE_IDLE = 'IDLE'
 $PHASE_INTEGRATING = 'INTEGRATING'
 $PHASE_VERIFIED = 'VERIFIED'
@@ -26,16 +27,22 @@ $PHASE_SYNCED = 'SYNCED'
 $PHASE_RETIRING = 'RETIRING'
 $PHASE_RETIRE_PENDING_LOCAL = 'RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE'
 $PHASE_RETIRED = 'RETIRED'
+$PHASE_PARKING = 'PARKING'
+$PHASE_PARK_PENDING_CLOSE = 'PARK_DETACHED_PENDING_CLOSE'
+$PHASE_PARKED = 'PARKED'
 <# D18. A run in one of these has performed a mutation that may already have
    reached the remote, so there is no pre-run state to return to: only verified
-   continuation or escalation, never abort and never rollback. #>
+   continuation or escalation, never abort and never rollback. Park's pending
+   close is the same shape locally: HEAD is already detached, so abort must not
+   switch back onto the vacated branch. #>
 $PENDING_PHASES = @($PHASE_ASSIGN_PENDING_PUSH, $PHASE_SYNC_PENDING_PUSH,
-                    $PHASE_RETIRE_PENDING_LOCAL)
+                    $PHASE_RETIRE_PENDING_LOCAL, $PHASE_PARK_PENDING_CLOSE)
 <# D16's domain, named once and read by both `abort` and `recover abort`: the
    phases whose run has published nothing, so a pre-run state still exists to be
-   restored. Everything else is D18's - continuation or escalation. #>
+   restored. Everything else is D18's - continuation or escalation. PARKING is
+   abortable only before the detach; park abort never reoccupies a vacated branch. #>
 $ABORTABLE_PHASES = @($PHASE_INTEGRATING, $PHASE_VERIFIED, $PHASE_SYNC_PREPARING,
-                      $PHASE_SYNC_PREPARED, $PHASE_SYNC_CONFLICT)
+                      $PHASE_SYNC_PREPARED, $PHASE_SYNC_CONFLICT, $PHASE_PARKING)
 $PRODUCTION_T3_POLICY = 'require_full_pytest'
 
 <# Which command opened the integrate run. `prepare` leaves the operator driving
@@ -650,6 +657,61 @@ function Get-CandidateFingerprint {
 function Test-CleanWorktree {
     $porcelain = Invoke-Git @('status', '--porcelain')
     return [string]::IsNullOrWhiteSpace($porcelain)
+}
+
+function Test-SameWorktreePath([string]$left, [string]$right) {
+    <# Worktree identity is a filesystem path, compared after GetFullPath so
+       git's forward slashes and Windows drive-letter case cannot disagree. #>
+    if (-not $left -or -not $right) { return $false }
+    $a = $left
+    $b = $right
+    try { $a = [System.IO.Path]::GetFullPath($left) } catch { }
+    try { $b = [System.IO.Path]::GetFullPath($right) } catch { }
+    $a = $a.TrimEnd('\', '/')
+    $b = $b.TrimEnd('\', '/')
+    return ($a -ieq $b)
+}
+
+function Get-RegisteredWorktree {
+    <# The -RepoRoot this invocation resolved, matched against `git worktree
+       list` of this repository. $null means the path is not a member of the
+       common-worktree set (a subdirectory, a foreign clone, a leftover dir). #>
+    foreach ($worktree in (Get-Worktrees)) {
+        if (Test-SameWorktreePath $worktree.Path $script:Root) { return $worktree }
+    }
+    return $null
+}
+
+function Get-GitInProgressKind {
+    <# Merge / sequenced replay / revert / bisect in THIS worktree's git dir.
+       Distinct from Get-IndexStateClass, which only classifies MERGE_HEAD for
+       D5 binding and must stay that way. Labels are not git argv tokens. #>
+    $gitDir = Get-WorktreeGitDir
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'MERGE_HEAD') -PathType Leaf) {
+        return 'MERGE'
+    }
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'rebase-merge') -PathType Container) {
+        return 'REBASE'
+    }
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'rebase-apply') -PathType Container) {
+        return 'REBASE'
+    }
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'CHERRY_PICK_HEAD') -PathType Leaf) {
+        return 'CHERRY_PICK'
+    }
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'REVERT_HEAD') -PathType Leaf) {
+        return 'REVERT'
+    }
+    if (Test-Path -LiteralPath (Join-Path $gitDir 'BISECT_LOG') -PathType Leaf) {
+        return 'BISECT'
+    }
+    return ''
+}
+
+function Test-DetachedAt([string]$sha) {
+    if (-not $sha) { return $false }
+    if (Get-CheckedOutBranch) { return $false }
+    return ((Get-RefSha 'HEAD') -ceq $sha)
 }
 
 function Get-MasterOccupant {

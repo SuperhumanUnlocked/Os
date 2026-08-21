@@ -27,6 +27,7 @@ out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
 | `sync prepare` | Fetch and merge `origin/master` into the lane branch, without committing. |
 | `sync finalize` | Commit and push exactly the sync that `sync prepare` staged. |
 | `retire` | Delete a landed lane branch: leased remote delete, then local `branch -d`. |
+| `park` | Detach a registered worktree at freshly proven `origin/master`. Releases occupancy; does not delete the branch. |
 | `recover lock` | Re-own a run whose owner is provably gone, and stop there. |
 | `recover resume` | Re-own, prove the run's state-hash binding, then **print** its continuation. |
 | `recover abort` | Re-own, then restore the recorded pre-run state. |
@@ -46,7 +47,7 @@ records which entry point opened it, and only offers the matching continuation.
 
 ## 2. Preview and `-Apply`
 
-`assign`, `sync`, `retire` and `recover` default to a **preview**: they print the exact
+`assign`, `sync`, `retire`, `park` and `recover` default to a **preview**: they print the exact
 command list and one verdict per precondition, and mutate nothing.
 
 **`-Apply` re-proves every precondition itself.** The preview's verdict is never carried
@@ -110,9 +111,10 @@ IDLE ─┬─ INTEGRATING ── VERIFIED ── RELEASED
       ├─ ASSIGNING ──── ASSIGN_LOCAL_CREATED_PENDING_PUSH ──── ASSIGNED
       ├─ SYNC_PREPARING ─┬─ SYNC_PREPARED ─ SYNC_COMMITTED_PENDING_PUSH ─ SYNCED
       │                  └─ SYNC_CONFLICT
-      └─ RETIRING ────── RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE ── RETIRED
+      ├─ RETIRING ────── RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE ── RETIRED
+      └─ PARKING ─────── PARK_DETACHED_PENDING_CLOSE ── PARKED
 
-  INTEGRATING · VERIFIED · SYNC_PREPARING · SYNC_PREPARED · SYNC_CONFLICT
+  INTEGRATING · VERIFIED · SYNC_PREPARING · SYNC_PREPARED · SYNC_CONFLICT · PARKING
        └── abort ──> ABORTED ──> IDLE
 ```
 
@@ -131,6 +133,7 @@ verified continuation, or escalation.
 | `ASSIGN_LOCAL_CREATED_PENDING_PUSH` | Branch created locally, push unproven | `assign -NewBranch <name> -Apply` again |
 | `SYNC_COMMITTED_PENDING_PUSH` | Sync committed, push unproven | `sync finalize -Apply` again |
 | `RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE` | Remote branch deleted, local `-d` outstanding | `retire -Branch <name> -Apply` again |
+| `PARK_DETACHED_PENDING_CLOSE` | Worktree already detached at the recorded SHA, run not yet archived | `park -RepoRoot <target> -Apply` again |
 | `SYNC_CONFLICT` | The merge left conflicts for a human | Resolve by hand, then `sync prepare -Apply` — or `abort` |
 
 `abort` is refused from the three pending states and says so. `SYNC_CONFLICT` is *not*
@@ -151,6 +154,10 @@ Remote-relative verdicts (`SYNC_REQUIRED`, `RETIREMENT_ELIGIBLE`, `UPSTREAM_STAT
 - **`-Fetch` is refused while a run is non-IDLE** and the refusal is the answer
   (`BLOCKED`/2): a fetch would move `origin/master` under proofs the run already
   recorded. The run-bound state is shown instead.
+- `park -Apply` also fetches, so **any non-IDLE run blocks park** before that fetch.
+  Policy refusals (unregistered worktree, dirty porcelain, merge/rebase/in-progress
+  Git, non-IDLE) are `BLOCKED` and mutate nothing. Fetch/resolve/checkout operational
+  failure is `ERROR`.
 
 Freshness is never implied. A fetch that ran is evidence; elapsed time is not.
 
@@ -183,9 +190,15 @@ migrates it by name.
 
 ## 7. `abort`
 
-`abort` is not journal deletion. It runs `git merge --abort` (tolerated when no merge is
-open), switches to the **recorded** return branch, then **proves** the tip equals the
-recorded pre-run SHA and the worktree is clean. Only then is the run closed and archived.
+`abort` is not journal deletion. For integrate/sync it runs `git merge --abort` (tolerated
+when no merge is open), switches to the **recorded** return branch, then **proves** the
+tip equals the recorded pre-run SHA and the worktree is clean. Only then is the run
+closed and archived.
+
+Park abort is the exception: it is valid only from `PARKING`, before the detach, and it
+closes the run **without** switching back onto the vacated branch. After detach,
+`PARK_DETACHED_PENDING_CLOSE` is pending — `abort` is refused; `park -Apply` on the same
+`-RepoRoot` proves clean detached HEAD at the recorded SHA and closes.
 
 Any failure of that proof leaves the control state in place and returns `BLOCKED` — the
 state a recovery needs to still be able to read.
@@ -196,6 +209,13 @@ state a recovery needs to still be able to read.
 
 Real limits, so nobody discovers them at 2 a.m.
 
+- **`park` detaches; it does not delete.** `-RepoRoot` must be a registered non-bare
+  worktree. The target ref is fixed `origin/master`. There is no worktree/target-ref
+  parameter and no `-ForceActive`. Re-parking a worktree already detached at the
+  freshly fetched `origin/master` is idempotent `PASS`. Parking the primary worktree
+  leaves it detached and integration-ineligible until a valid successor/non-master
+  branch is assigned or checked out. `retire` stays occupancy-detection-only and never
+  auto-parks.
 - **`retire` is grammar-only.** It refuses any branch that does not match
   `Lane<n>_<Type>_BL<number>_<Name>`. Branches created before that grammar existed are
   **explicit PL manual work** — the tool will not delete them, by design.

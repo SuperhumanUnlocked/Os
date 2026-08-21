@@ -133,6 +133,7 @@ DEV_LANES_MATRIX_MODULES: tuple[str, ...] = (
 )
 LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
+PARK_DRILLS = "Gepetto/E3/tests/test_park_drills.py"
 T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
@@ -224,6 +225,9 @@ _STATE_MACHINE_DRILLS: tuple[str, ...] = (
     # acquisition, the legacy lock, the D5 binding, D16 abort, the D8 result
     # contract, D6 lock recovery. None of it proves anything else.
     CONTROL_STATE_DRILLS,
+    # Whole module: every case drills the park lifecycle — policy before fetch,
+    # detach at origin/master, pending-close continuation, park→retire occupancy.
+    PARK_DRILLS,
     # Same rule and the same reason it is named here rather than left to
     # dev.lifecycle_drill_surface: every case drives `integrate start|elevated|
     # continue` through the phases of one integrate run, and the trigger that has

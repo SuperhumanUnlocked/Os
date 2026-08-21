@@ -1477,6 +1477,424 @@ function Cmd-Retire {
     return (Invoke-RetireRemoteDelete $state $branch)
 }
 
+# --- park ------------------------------------------------------------------
+
+function Get-ParkPlan([string]$originMasterSha) {
+    $originMaster = $Remote + '/' + $MasterRef
+    $target = $originMasterSha
+    if (-not $target) { $target = $originMaster }
+    return @(
+        "git -C $script:Root fetch --prune $Remote",
+        "git -C $script:Root rev-parse --verify $originMaster",
+        "git -C $script:Root switch --detach $target"
+    )
+}
+
+function Test-ParkPreconditions {
+    <# Remote-relative BASE plus HEAD. Policy (registered/clean/in-progress/IDLE)
+       is Test-ParkPolicyBeforeFetch so a BLOCKED verdict can be claimed before
+       fetch. #>
+    param([switch]$Fresh)
+    $problems = @()
+    $qualifier = ''
+    if (-not $Fresh) { $qualifier = ' (UNVERIFIED_FRESHNESS)' }
+    $originMaster = $Remote + '/' + $MasterRef
+
+    $baseSha = Get-RefSha ('refs/remotes/' + $originMaster)
+    if (-not $baseSha) {
+        if ($Fresh) {
+            $problems += "cannot resolve $originMaster after fetch"
+            Write-Verdict -Key 'BASE' -Ok $false -Detail "$originMaster does not resolve"
+        } else {
+            Write-Verdict -Key 'BASE' -Ok $false -Detail "$originMaster does not resolve$qualifier"
+        }
+    } else {
+        Write-Verdict -Key 'BASE' -Ok $true -Detail "$originMaster at $baseSha$qualifier"
+    }
+
+    $head = Get-RefSha 'HEAD'
+    $branch = Get-CheckedOutBranch
+    if (-not $branch) {
+        if ($baseSha -and $head -ceq $baseSha) {
+            Write-Verdict -Key 'HEAD' -Ok $true -Detail "already detached at $originMaster ($head)"
+        } else {
+            Write-Verdict -Key 'HEAD' -Ok $true -Detail "detached at $head"
+        }
+    } else {
+        Write-Verdict -Key 'HEAD' -Ok $true -Detail "on '$branch' at $head"
+    }
+
+    return [pscustomobject]@{ Problems = $problems; BaseSha = $baseSha }
+}
+
+function Test-ParkPolicyBeforeFetch {
+    <# The proofs that refuse before fetch. BASE is not a pre-fetch policy
+       failure: origin/master is resolved after the fetch. -SkipPhase is for a
+       PARKING continuation, which is already a run. #>
+    param([switch]$SkipPhase, [switch]$Fresh)
+    $problems = @()
+    Write-FetchEvidenceField -Fresh:$Fresh
+    $registered = Get-RegisteredWorktree
+    if ($null -eq $registered) {
+        $problems += "RepoRoot '$script:Root' is not a registered worktree of this repository"
+        Write-Verdict -Key 'REGISTERED' -Ok $false -Detail "not in git worktree list: $script:Root"
+        return $problems
+    }
+    if ($registered.Bare) {
+        $problems += "RepoRoot '$script:Root' is a bare repository, not a worktree"
+        Write-Verdict -Key 'REGISTERED' -Ok $false -Detail "bare: $script:Root"
+        return $problems
+    }
+    Write-Verdict -Key 'REGISTERED' -Ok $true -Detail $registered.Path
+
+    if (Test-CleanWorktree) {
+        Write-Verdict -Key 'WORKTREE' -Ok $true -Detail 'clean'
+    } else {
+        $problems += 'worktree has uncommitted changes'
+        Write-Verdict -Key 'WORKTREE' -Ok $false -Detail 'has uncommitted changes'
+    }
+
+    $inProgress = Get-GitInProgressKind
+    if ($inProgress) {
+        $problems += "git $inProgress is in progress"
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $false -Detail $inProgress
+    } else {
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $true -Detail 'none'
+    }
+
+    if (-not $SkipPhase) {
+        $state = Read-ControlState
+        $phase = $PHASE_IDLE
+        if ($null -ne $state) { $phase = [string]$state.phase }
+        if ($phase -cne $PHASE_IDLE) {
+            $problems += "controller is not IDLE (phase '$phase')"
+            Write-Verdict -Key 'PHASE' -Ok $false -Detail $phase
+        } else {
+            Write-Verdict -Key 'PHASE' -Ok $true -Detail $PHASE_IDLE
+        }
+    }
+    return $problems
+}
+
+function Invoke-ParkDetach($state, [string]$sha) {
+    <# Detach THIS worktree at the SHA this run resolved. Named-branch checkout
+       is not a park mutation. On success the pending-close phase is persisted
+       before any later step can crash, so abort cannot reoccupy the old branch. #>
+    $payload = Get-StatePayload $state
+    $returnBranch = [string]$payload.return_branch
+
+    Write-Step "switch --detach $sha"
+    $switched = Invoke-Git @('switch', '--detach', $sha) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "switch --detach $sha failed - HEAD was not moved"
+        Write-GitDetail $switched
+        Write-Host "        The run stays at $PHASE_PARKING; abort may close it." -ForegroundColor Yellow
+        Write-Host "        Verified continuation:" -ForegroundColor Yellow
+        Write-Host "          .\tools\dev-lanes.ps1 park -RepoRoot $script:Root -Apply" -ForegroundColor White
+        return $EXIT_ERROR
+    }
+
+    $state.phase = $PHASE_PARK_PENDING_CLOSE
+    Set-PayloadField $payload 'parked_sha' $sha
+    $state.state_hashes = New-StateHashes ([string]$payload.branch) $returnBranch
+    $state.state_hashes.head = (Get-RefSha 'HEAD')
+    Write-ControlState $state
+    Write-Ok "phase: $PHASE_PARK_PENDING_CLOSE (detached at $sha)"
+
+    return (Invoke-ParkClose $state $sha)
+}
+
+function Invoke-ParkClose($state, [string]$sha) {
+    <# Prove the detach, then archive. Reached by a first attempt and by a
+       verified continuation alike. Never checks out the vacated branch. #>
+    $payload = Get-StatePayload $state
+    $problems = @()
+
+    Write-Step 'prove the park'
+    if (-not (Test-DetachedAt $sha)) {
+        $live = Get-RefSha 'HEAD'
+        $branch = Get-CheckedOutBranch
+        if ($branch) {
+            $problems += "HEAD is on '$branch' at $live, not detached at $sha"
+            Write-Verdict -Key 'DETACHED' -Ok $false -Detail "on '$branch'"
+        } else {
+            $problems += "HEAD is detached at $live, not the parked SHA $sha"
+            Write-Verdict -Key 'DETACHED' -Ok $false -Detail "$live is not $sha"
+        }
+    } else {
+        Write-Verdict -Key 'DETACHED' -Ok $true -Detail "HEAD $sha"
+    }
+
+    $originMaster = $Remote + '/' + $MasterRef
+    $liveMaster = Get-RefSha ('refs/remotes/' + $originMaster)
+    if ($liveMaster -and $liveMaster -cne $sha) {
+        Write-Warn "$originMaster is now $liveMaster; this run parked $sha"
+    }
+
+    if (-not (Test-CleanWorktree)) {
+        $problems += 'worktree is not clean after the park'
+        Write-Verdict -Key 'WORKTREE' -Ok $false -Detail 'not clean'
+    } else {
+        Write-Verdict -Key 'WORKTREE' -Ok $true -Detail 'clean'
+    }
+
+    $inProgress = Get-GitInProgressKind
+    if ($inProgress) {
+        $problems += "git $inProgress is in progress after the park"
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $false -Detail $inProgress
+    } else {
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $true -Detail 'none'
+    }
+
+    if ($problems.Count -gt 0) {
+        Write-Host ''
+        Write-Host "PARK POSTCONDITIONS FAILED ($($problems.Count)):" -ForegroundColor Red
+        foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Red }
+        Write-Host "Run stays at $PHASE_PARK_PENDING_CLOSE; the vacated branch is not" -ForegroundColor Yellow
+        Write-Host 'reoccupied. Re-run park -Apply to close, or escalate.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+
+    Write-Field 'PARKED_WORKTREE' $script:Root
+    Write-Field 'PARKED_SHA' $sha
+    Write-Field 'PARKED_FROM' ([string]$payload.return_branch)
+    Close-ControlState $state $PHASE_PARKED | Out-Null
+    Write-Host "phase: $PHASE_PARKED (run closed and archived)" -ForegroundColor Green
+    return $EXIT_OK
+}
+
+function Invoke-ParkContinuation($state) {
+    <# D18 forward exit after detach: prove clean detached HEAD at the recorded
+       SHA and close. Never fetches (the SHA is already bound) and never checks
+       out the vacated branch. #>
+    Set-BoundRunId $state
+    $payload = Get-StatePayload $state
+    $recordedRoot = [string]$payload.lane
+    $recordedSha = [string]$payload.parked_sha
+    if (-not (Test-SameWorktreePath $recordedRoot $script:Root)) {
+        Write-Bad "the pending run is parking '$recordedRoot', not '$script:Root'"
+        Write-Host '        A continuation continues its own worktree; it never adopts another path.' -ForegroundColor Yellow
+        return $EXIT_ILLEGAL
+    }
+    if (-not $Apply) {
+        Write-Step "park $script:Root (preview - continuation of $($state.run_id))"
+        Write-Field 'RUN_PHASE' $PHASE_PARK_PENDING_CLOSE
+        Write-Field 'RUN_PARKED_SHA' $recordedSha
+        Write-PlannedCommands @(
+            "(prove HEAD is detached at $recordedSha and the worktree is clean, then archive)"
+        )
+        return (Complete-Preview @())
+    }
+
+    Write-Step "continue $($state.run_id) from $PHASE_PARK_PENDING_CLOSE"
+    if (-not (Test-StateHashBinding $state 'park' @('head', 'index_state'))) {
+        return $EXIT_BLOCKED
+    }
+    $problems = @()
+    if (-not (Test-CleanWorktree)) {
+        $problems += 'worktree is not clean'
+        Write-Verdict -Key 'WORKTREE' -Ok $false -Detail 'has uncommitted changes'
+    } else {
+        Write-Verdict -Key 'WORKTREE' -Ok $true -Detail 'clean'
+    }
+    $inProgress = Get-GitInProgressKind
+    if ($inProgress) {
+        $problems += "git $inProgress is in progress"
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $false -Detail $inProgress
+    } else {
+        Write-Verdict -Key 'GIT_IN_PROGRESS' -Ok $true -Detail 'none'
+    }
+    if ($problems.Count -gt 0) {
+        Write-Host ''
+        Write-Host "CONTINUATION BLOCKED ($($problems.Count)):" -ForegroundColor Red
+        foreach ($problem in $problems) { Write-Host "  - $problem" -ForegroundColor Red }
+        return $EXIT_BLOCKED
+    }
+    return (Invoke-ParkClose $state $recordedSha)
+}
+
+function Invoke-ParkInterrupted($state) {
+    <# PARKING: acquired, fetch/checkout may or may not have happened. Abort is
+       still valid while HEAD has not detached. Continuation re-proves, fetches,
+       and detaches; it never checks out the vacated branch. #>
+    Set-BoundRunId $state
+    $payload = Get-StatePayload $state
+    $recordedRoot = [string]$payload.lane
+    if (-not (Test-SameWorktreePath $recordedRoot $script:Root)) {
+        Write-Bad "the interrupted run is parking '$recordedRoot', not '$script:Root'"
+        Write-Host '        A continuation continues its own worktree; it never adopts another path.' -ForegroundColor Yellow
+        return $EXIT_ILLEGAL
+    }
+    if (-not $Apply) {
+        Write-Step "park $script:Root (preview - interrupted run $($state.run_id))"
+        Write-Field 'RUN_PHASE' $PHASE_PARKING
+        Write-PlannedCommands (Get-ParkPlan ([string]$payload.parked_sha))
+        return (Complete-Preview @())
+    }
+
+    Write-Step "continue $($state.run_id) from $PHASE_PARKING"
+    $policy = @(Test-ParkPolicyBeforeFetch -SkipPhase)
+    if ($policy.Count -gt 0) {
+        Write-Host ''
+        Write-Host "PARK CONTINUATION BLOCKED ($($policy.Count)):" -ForegroundColor Red
+        foreach ($problem in $policy) { Write-Host "  - $problem" -ForegroundColor Red }
+        return $EXIT_BLOCKED
+    }
+
+    Write-Step "fetch --prune $Remote"
+    $fetched = Invoke-Git @('fetch', '--prune', $Remote) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "fetch --prune $Remote failed"
+        Write-GitDetail $fetched
+        return $EXIT_ERROR
+    }
+    $originMaster = $Remote + '/' + $MasterRef
+    $baseSha = Get-RefSha ('refs/remotes/' + $originMaster)
+    if (-not $baseSha) {
+        Write-Bad "cannot resolve $originMaster after fetch"
+        return $EXIT_ERROR
+    }
+    Set-PayloadField $payload 'parked_sha' $baseSha
+    Write-ControlState $state
+
+    if (Test-DetachedAt $baseSha) {
+        Write-Ok "HEAD already detached at $baseSha"
+        $state.phase = $PHASE_PARK_PENDING_CLOSE
+        $state.state_hashes = New-StateHashes ([string]$payload.branch) ([string]$payload.return_branch)
+        $state.state_hashes.head = $baseSha
+        Write-ControlState $state
+        return (Invoke-ParkClose $state $baseSha)
+    }
+    return (Invoke-ParkDetach $state $baseSha)
+}
+
+function Invoke-ParkAbort($state) {
+    <# Close a PARKING run that has not detached. If this run already detached
+       HEAD at the recorded parked SHA, abort is refused: that is pending-close,
+       not restore, and the vacated branch is not reoccupied. #>
+    $payload = Get-StatePayload $state
+    $recordedSha = Get-PayloadField $payload 'parked_sha'
+    $head = Get-RefSha 'HEAD'
+    if ($recordedSha -and (Test-DetachedAt $recordedSha)) {
+        Write-Bad "abort is not valid: HEAD is already detached at the parked SHA $recordedSha"
+        Write-Host '        The vacated branch is not reoccupied. Continue:' -ForegroundColor Yellow
+        Write-Host "          .\tools\dev-lanes.ps1 park -RepoRoot $script:Root -Apply" -ForegroundColor White
+        return $EXIT_ILLEGAL
+    }
+
+    $recordedHead = ''
+    if ($null -ne $state.state_hashes.PSObject.Properties['head']) {
+        $recordedHead = [string]$state.state_hashes.head
+    }
+    if ($recordedHead -and $head -cne $recordedHead) {
+        Write-Bad "HEAD is $head, not the recorded pre-park SHA $recordedHead"
+        Write-Host '        Out-of-band Git is never adopted. Control state retained.' -ForegroundColor Yellow
+        Write-Host '        Park abort never checks out the vacated branch.' -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    if (-not (Test-CleanWorktree)) {
+        Write-Bad 'worktree is not clean; park abort will not close over dirt'
+        return $EXIT_BLOCKED
+    }
+    Close-ControlState $state $PHASE_ABORTED | Out-Null
+    Write-Ok 'park aborted before detach; HEAD and the vacated branch are untouched'
+    Write-Host "phase: $PHASE_ABORTED (run closed and archived)" -ForegroundColor Yellow
+    return $EXIT_OK
+}
+
+function Cmd-Park {
+    Assert-NoLegacyLock
+    $state = Read-ControlState
+    if ($null -ne $state -and [string]$state.operation_kind -ceq $KIND_PARK) {
+        if ([string]$state.phase -ceq $PHASE_PARK_PENDING_CLOSE) {
+            return (Invoke-ParkContinuation $state)
+        }
+        if ([string]$state.phase -ceq $PHASE_PARKING) {
+            return (Invoke-ParkInterrupted $state)
+        }
+    }
+    Assert-Phase $state @($PHASE_IDLE) | Out-Null
+
+    $originMaster = $Remote + '/' + $MasterRef
+    if (-not $Apply) {
+        Write-Step "park $script:Root (preview - nothing is mutated)"
+        $policy = @(Test-ParkPolicyBeforeFetch)
+        $verdict = Test-ParkPreconditions
+        Write-PlannedCommands (Get-ParkPlan $verdict.BaseSha)
+        <# Missing origin/master is resolved after fetch, not a preview policy. #>
+        $blocked = @($policy)
+        return (Complete-Preview $blocked)
+    }
+
+    Write-Step "park $script:Root (-Apply)"
+    $policy = @(Test-ParkPolicyBeforeFetch)
+    if ($policy.Count -gt 0) {
+        Write-Host ''
+        Write-Host "PARK BLOCKED ($($policy.Count)):" -ForegroundColor Red
+        foreach ($problem in $policy) { Write-Host "  - $problem" -ForegroundColor Red }
+        Write-Host 'Nothing was fetched or checked out.' -ForegroundColor Gray
+        return $EXIT_BLOCKED
+    }
+
+    $returnBranch = Get-CheckedOutBranch
+    $branchForState = $returnBranch
+    if (-not $branchForState) { $branchForState = $MasterRef }
+
+    Write-Step 'acquire control state'
+    $state = New-ControlState -Kind $KIND_PARK -Phase $PHASE_PARKING `
+        -Lane $script:Root -Branch $branchForState -ReturnBranch $returnBranch `
+        -Hashes (New-StateHashes $branchForState $returnBranch) `
+        -Extra ([ordered]@{
+            parked_sha = ''
+            worktree   = $script:Root
+        })
+    $state.run_id = $script:InvocationRunId
+    if (-not (New-ControlStateAcquisition $state)) {
+        Write-Bad "another run acquired the control state first: $script:StatePath"
+        return $EXIT_BLOCKED
+    }
+    Set-BoundRunId $state
+    Write-Ok "run $($state.run_id) acquired"
+
+    Write-Step "fetch --prune $Remote"
+    $fetched = Invoke-Git @('fetch', '--prune', $Remote) -AllowFail
+    if ($script:LastGitExit -ne 0) {
+        Write-Bad "fetch --prune $Remote failed - HEAD was not moved"
+        Write-GitDetail $fetched
+        Write-Host "        The run stays at $PHASE_PARKING; abort may close it." -ForegroundColor Yellow
+        return $EXIT_ERROR
+    }
+
+    $freshPolicy = @(Test-ParkPolicyBeforeFetch -SkipPhase -Fresh)
+    $verdict = Test-ParkPreconditions -Fresh
+    if ($freshPolicy.Count -gt 0) {
+        Write-Host ''
+        Write-Host "PARK BLOCKED after fetch ($($freshPolicy.Count)):" -ForegroundColor Red
+        foreach ($problem in $freshPolicy) { Write-Host "  - $problem" -ForegroundColor Red }
+        Write-Host "HEAD was not moved. The run stays at $PHASE_PARKING; abort may close it." -ForegroundColor Yellow
+        return $EXIT_BLOCKED
+    }
+    $baseSha = [string]$verdict.BaseSha
+    if (-not $baseSha) {
+        Write-Bad "cannot resolve $originMaster after fetch"
+        return $EXIT_ERROR
+    }
+    $payload = Get-StatePayload $state
+    Set-PayloadField $payload 'parked_sha' $baseSha
+    Write-ControlState $state
+
+    if (Test-DetachedAt $baseSha) {
+        Write-Ok "already detached at $originMaster ($baseSha) - park is idempotent"
+        Close-ControlState $state $PHASE_PARKED | Out-Null
+        Write-Field 'PARKED_WORKTREE' $script:Root
+        Write-Field 'PARKED_SHA' $baseSha
+        Write-Host "phase: $PHASE_PARKED (run closed and archived)" -ForegroundColor Green
+        return $EXIT_OK
+    }
+
+    return (Invoke-ParkDetach $state $baseSha)
+}
+
 # ============================================================================
 # recovery (D6)
 # ============================================================================

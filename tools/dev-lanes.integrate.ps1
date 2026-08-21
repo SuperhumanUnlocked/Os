@@ -417,6 +417,14 @@ function Cmd-Abort {
     Assert-Phase $state $ABORTABLE_PHASES | Out-Null
     Set-BoundRunId $state
 
+    <# Park abort is not the merge-restore contract: before detach it only
+       closes, and after detach it is not abortable at all. Switching back onto
+       the vacated branch would silently reoccupy it. #>
+    if ([string]$state.operation_kind -ceq $KIND_PARK) {
+        Write-Step 'abort park run'
+        return (Invoke-ParkAbort $state)
+    }
+
     <# D16/D18: neither `integrate` nor `sync prepare` publishes anything - D17
        permits them fetch, switch, fast-forward and merge, and no commit, push or
        delete - so abort's domain runs right up to `release` and to `sync
