@@ -333,53 +333,66 @@ dependencies:
 
   - id: caddy
     class: vendor-binary
-    manager_ref: null
-    # The one unmanaged-finding row. See the manager_ref defence lower down.
-    unmanaged_reason: unmanaged-finding
-    acquisition_kind: manual
-    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy"
+    manager_ref: winget
+    # BL-132 AP-2 is the new PM ruling the previous manager_ref defence required:
+    # acquisition itself changed. Caddy is now installed and upgraded by winget
+    # (package CaddyServer.Caddy, portable) into the location runtime.json already
+    # names, so the edge now asserts a maintenance path that genuinely exists.
+    # unmanaged_reason is dropped with it — the row is no longer an unmanaged leaf.
+    acquisition_kind: winget
+    install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy/runtime"
+    # The winget payload owns runtime/ outright. The parent EC/caddy holds only
+    # repo-owned control files (Caddyfile) and docs (README.md), so a portable
+    # install can never overwrite tracked content (BL-132 AP-2 WO-2).
     declared_constraints:
-      - source: "Gepetto/EC/caddy/README.md:32"
-        field: "documented vendored version"
+      - source: "Gepetto/setup.ps1:848"
+        field: "$CaddyPinnedVersion (exact version provisioning pins to)"
+      - source: "Gepetto/EC/caddy/README.md:33"
+        field: "documented installed version"
       - source: "Gepetto/config/runtime.json:5"
         field: "paths.caddy_bin (location contract, not a version constraint)"
     version_check:
       strategy: cli_regex
-      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy/caddy.exe"
+      bin: "%GEPETTO_OS_ROOT%/Gepetto/EC/caddy/runtime/caddy.exe"
       args: ["version"]
       regex: '^v(\d+\.\d+\.\d+)'
     expected_sha:
       algorithm: sha256
-      value: "4465d5a6c5392f2a9fdce6d2e44cf70dccd7a4b2541c90ef4d6bf005ea29ed78"
-      artifact_kind: tracked-binary
-      provenance: "Gepetto/EC/caddy/README.md:40"
+      value: "1708333f79e274c7697285afe6d592ab39314e0b131e9ec6bea08ad27df62ebf"
+      artifact_kind: archive
+      artifact_name: "caddy_2.11.4_windows_amd64.zip"
+      provenance: "winget manifest CaddyServer.Caddy 2.11.4 (InstallerSha256); mirrored at Gepetto/EC/caddy/README.md"
+      # The digest now governs the upstream archive winget verifies on install,
+      # not a git-tracked blob. The extracted caddy.exe has no vendor-published
+      # digest, so the installed executable is not pinned against vendor truth.
+      covers_installed_executable: false
     latest_source: "github:caddyserver/caddy"
     version_scheme: semver
     prerequisite_notes:
-      - "The binary itself is tracked in git (git ls-files lists Gepetto/EC/caddy/caddy.exe), so expected_sha governs a versioned artifact rather than a downloaded one — hence artifact_kind tracked-binary."
-      - ".gitignore:84 names Gepetto/tools/caddy/caddy.exe, a path that does not exist; it does not cover the real location. Recorded under BL-121 F03, not resolved here."
-      - "Started by Gepetto/Start_Gepetto_Workbench.ps1; requires the GEPETTO_* environment variables listed at Gepetto/EC/caddy/README.md:17-24."
+      - "Machine-local install output, not repository content: .gitignore covers the whole Gepetto/EC/caddy/runtime/ directory rather than individual vendor files, so a changed archive payload cannot leak into tracked state. The former Gepetto/tools/caddy/caddy.exe entry named a path that never existed and was removed (BL-121 F03, resolved under BL-132 AP-2)."
+      - "Provisioned by Gepetto/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Gepetto launches Caddy by absolute path and never through the winget PATH alias."
+      - "Started by Gepetto/Start_Gepetto_Workbench.ps1; requires the GEPETTO_* environment variables listed in Gepetto/EC/caddy/README.md, including GEPETTO_CADDY_HOST, which the Caddyfile bind directive consumes."
     aliases: ["CaddyServer.Caddy", "Caddy"]
-    # manager_ref STAYS null. This is a PM ruling (BL-121 F14), not an omission,
-    # and it is the one null on the graph that is easiest to "correct" by
-    # mistake — the annotation below shows a winget package for caddy exists,
-    # which makes manager_ref: winget look obviously right. It is not. Nothing
-    # currently acquires or updates this binary; it is a hand-placed, git-
-    # tracked artifact. Keeping the edge absent is what makes the unmanaged
-    # leaf visible in the graph instead of hiding it behind a manager that has
-    # never touched it. Setting it would assert a maintenance path that does
-    # not exist. Change it only on a new PM ruling that also changes how the
-    # artifact is actually acquired.
+    # The BL-121 F14 null-edge ruling ended here. It permitted exactly one exit:
+    # "a new PM ruling that also changes how the artifact is actually acquired."
+    # BL-132 AP-2 is that ruling and that change — winget now installs and
+    # upgrades this binary, so the edge describes a real maintenance path rather
+    # than hiding an unmanaged leaf behind a manager that had never touched it.
     source_annotation: >
-      E3 fact check 2026-08-16 — acquisition channel is broader than the
-      vendored drop suggests. `winget show --id Caddy.Caddy --exact` returns
-      "No package found matching input criteria", but `winget search caddy`
-      resolves id CaddyServer.Caddy. A winget-managed acquisition path
-      therefore EXISTS for this dependency even though the current artifact was
-      obtained manually (README.md:34, caddyserver.com/download, 2026-01-24).
-      Recorded as a channel observation only; no acquisition change is implied
-      or recommended by this manifest. See the manager_ref comment above: the
-      existence of that channel is precisely why the null edge is deliberate.
+      EX1 re-check 2026-08-21 (BL-132 AP-2). `winget show --id CaddyServer.Caddy
+      --exact` resolves stable 2.11.4, installer type portable (zip), installer
+      URL github.com/caddyserver/caddy/releases/download/v2.11.4/
+      caddy_2.11.4_windows_amd64.zip — the official caddyserver release asset,
+      not a re-host. Installed with --location resolving to paths.caddy_bin's
+      directory; `winget list --id CaddyServer.Caddy --exact` reports 2.11.4
+      from source winget, and `winget upgrade` reports no newer version. The
+      channel this row observed in 2026-08-16 is now the acquisition path.
+      WO-2 re-check 2026-08-21: registration migrated from the shared parent
+      directory to EC/caddy/runtime/ and reinstalled at the exact pinned version
+      2.11.4. Uninstall from the shared directory required --force, because the
+      portable package considered the directory modified once its own README.md
+      had been replaced by the repo's — the concrete reason ownership is now
+      directory-separated.
 
   - id: tunnel-client
     class: vendor-binary

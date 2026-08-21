@@ -81,7 +81,14 @@ package-lock.json
 # Tools (3rd party binaries)
 # ============================================
 tools/structurizr-cli/
-Gepetto/tools/caddy/caddy.exe
+# Caddy is a winget-managed portable package (BL-132 AP-2). Its entire payload
+# lives in EC/caddy/runtime/ so package-manager and repository ownership are
+# directory-separated: winget owns everything below runtime/, the repo owns
+# Caddyfile and README.md in the parent. Ignoring the directory rather than
+# individual vendor files means a changed archive payload cannot leak into
+# tracked state. Replaces the former Gepetto/tools/caddy/caddy.exe entry,
+# which named a path that has never existed.
+Gepetto/EC/caddy/runtime/
 
 # ============================================
 # Secrets (NEVER commit!)

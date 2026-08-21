@@ -126,17 +126,33 @@ function Request-UserApproval([string]$Prompt) {
     return ($response -match '^[Yy]')
 }
 
-function Invoke-WingetInstall([string]$PackageId) {
+function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Version) {
     Write-Host "  [..] Installing $PackageId..." -ForegroundColor Yellow
     Write-Host "       (If winget hangs: Ctrl+C, then re-run setup.ps1)" -ForegroundColor Gray
     Write-Log "winget install: $PackageId"
 
-    $proc = Start-Process -FilePath "winget" -ArgumentList @(
+    $wgArgs = @(
         "install", "--id", $PackageId,
         "--accept-source-agreements",
         "--accept-package-agreements",
         "--silent"
-    ) -NoNewWindow -Wait -PassThru
+    )
+    # Portable packages (e.g. CaddyServer.Caddy) must land on the path Gepetto already
+    # resolves from runtime.json, not wherever winget would default to. Callers that
+    # pass no -Location keep the previous behaviour unchanged.
+    if ($Location) {
+        $wgArgs += @("--location", $Location)
+        Write-Log "winget install location: $Location"
+    }
+    # Pinning the version makes provisioning reproducible: a fresh machine gets the
+    # version this repo was verified against, not whatever is current that day.
+    # Callers that pass no -Version keep resolving to the package's latest.
+    if ($Version) {
+        $wgArgs += @("--version", $Version)
+        Write-Log "winget install version: $Version"
+    }
+
+    $proc = Start-Process -FilePath "winget" -ArgumentList $wgArgs -NoNewWindow -Wait -PassThru
 
     $exitCode = $proc.ExitCode
     Write-Log "winget exit code: $exitCode for $PackageId"
@@ -159,7 +175,8 @@ function Show-AvailableUpdates {
     # No automatic parsing/matching — just honest, transparent output.
     # Returns $true if winget ran successfully, $false otherwise.
     $trackedKeywords = @("Python.Python", "OpenJS.NodeJS", "Git.Git",
-                         "Microsoft.WindowsTerminal", "Microsoft.PowerShell")
+                         "Microsoft.WindowsTerminal", "Microsoft.PowerShell",
+                         "CaddyServer.Caddy")
 
     try {
         Write-Host "  [..] Checking for available updates..." -ForegroundColor Yellow
@@ -819,20 +836,51 @@ foreach ($dir in $DirsToCreate) {
 }
 Write-Host "  [OK] var/log/, var/data/ exist." -ForegroundColor Green
 
-# Caddy binary
-$CaddyBin = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "caddy.exe"
+# Caddy binary + Caddyfile.
+# Both come from runtime.json (the marker file already validated above), which is the
+# single source of truth for these locations. Rebuilding the paths here would create a
+# second truth that silently drifts the next time the layout moves.
+$RuntimeConfig   = Get-Content $MarkerFile -Raw | ConvertFrom-Json
+$CaddyBin        = Join-Path $BundleRoot $RuntimeConfig.paths.caddy_bin
+$CaddyRuntimeDir = Split-Path $CaddyBin
+# Version this repo is verified against (BL-132 AP-2). Bump deliberately, together
+# with Gepetto/EC/caddy/README.md and the Epoptis caddy row.
+$CaddyPinnedVersion = "2.11.4"
 if (Test-Path $CaddyBin) {
     Write-Host "  [OK] Caddy binary found." -ForegroundColor Green
     Write-Log "Caddy binary: $CaddyBin"
 } else {
     Write-Host "  [WARN] Caddy not found: $CaddyBin" -ForegroundColor Yellow
-    Write-Host "         Download from https://caddyserver.com/download" -ForegroundColor Gray
     Write-Log "WARN: Caddy binary not found at $CaddyBin"
-    $script:Warns += "Caddy binary not found (download from caddyserver.com)"
+
+    # Caddy is a winget-managed portable package (BL-132 AP-2). The whole package
+    # payload is installed into paths.caddy_bin's directory (EC/caddy/runtime/), which
+    # winget owns outright — the repo owns only Caddyfile and README.md one level up.
+    # A portable install extracts the entire archive, so sharing that directory with
+    # tracked files lets vendor members overwrite them. Version is pinned so a fresh
+    # machine reproduces the version this repo was verified against.
+    $caddyResolved = $false
+    if ($WingetAvailable) {
+        if (Request-UserApproval "Install Caddy $CaddyPinnedVersion via winget into $CaddyRuntimeDir?") {
+            $installed = Invoke-WingetInstall "CaddyServer.Caddy" $CaddyRuntimeDir $CaddyPinnedVersion
+            if ($installed -and (Test-Path $CaddyBin)) {
+                $caddyVer = (& $CaddyBin version 2>$null | Select-Object -First 1)
+                Write-Host "  [OK] Caddy installed: $caddyVer" -ForegroundColor Green
+                Write-Log "Caddy installed via winget: $caddyVer"
+                $caddyResolved = $true
+            }
+        }
+    }
+    if (-not $caddyResolved) {
+        if (-not $WingetAvailable) {
+            Write-Host "         Install: winget install --id CaddyServer.Caddy --exact --version $CaddyPinnedVersion --location $CaddyRuntimeDir" -ForegroundColor Gray
+        }
+        $script:Warns += "Caddy binary not found (winget install --id CaddyServer.Caddy)"
+    }
 }
 
 # Caddyfile
-$Caddyfile = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "Caddyfile"
+$Caddyfile = Join-Path $BundleRoot $RuntimeConfig.paths.caddyfile
 if (Test-Path $Caddyfile) {
     Write-Host "  [OK] Caddyfile found." -ForegroundColor Green
     Write-Log "Caddyfile: $Caddyfile"

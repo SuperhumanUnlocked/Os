@@ -2,7 +2,7 @@
   "paths": {
     "logs_dir": "var/log",
     "data_dir": "var/data",
-    "caddy_bin": "EC/caddy/caddy.exe",
+    "caddy_bin": "EC/caddy/runtime/caddy.exe",
     "caddyfile": "EC/caddy/Caddyfile",
     "ui_root": "EC/ui"
   },
