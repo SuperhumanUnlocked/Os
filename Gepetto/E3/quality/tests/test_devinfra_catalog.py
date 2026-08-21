@@ -765,6 +765,7 @@ DEV_LANES_MATRIX = DEV_LANES_MATRIX_MODULES
 LIFECYCLE_DRILL_MODULE = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_MODULE = "Gepetto/E3/tests/test_control_state_drills.py"
 PARK_DRILL_MODULE = "Gepetto/E3/tests/test_park_drills.py"
+SELFCHECK_DRILL_MODULE = "Gepetto/E3/tests/test_selfcheck_drills.py"
 
 
 class TestLaneLifecycleFamilyCompletion:
@@ -885,6 +886,11 @@ class TestLaneLifecycleFamilyCompletion:
         assert PARK_DRILL_MODULE in state_machine
         assert not any(
             selector.startswith(PARK_DRILL_MODULE + "::") for selector in state_machine
+        )
+        assert SELFCHECK_DRILL_MODULE in state_machine
+        assert not any(
+            selector.startswith(SELFCHECK_DRILL_MODULE + "::")
+            for selector in state_machine
         )
 
     def test_every_member_selector_still_resolves_to_collected_evidence(self, catalog):
@@ -1180,6 +1186,7 @@ class TestSelectionProvenance:
         assert LIFECYCLE_DRILL_MODULE in files
         assert CONTROL_STATE_MODULE in files
         assert PARK_DRILL_MODULE in files
+        assert SELFCHECK_DRILL_MODULE in files
         assert DEV_LANES_FACT_SHEET_TESTS in files
 
     def test_a_drill_change_triggers_its_own_prefix_and_nothing_heavier(self, catalog):

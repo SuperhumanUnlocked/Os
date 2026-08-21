@@ -35,6 +35,7 @@
     the mutations listed for it; anything unlisted is forbidden FOR THAT COMMAND.
 
       status          fetch --prune <remote>, and only with -Fetch
+      selfcheck       (none)
       preflight       (none)
       assign          fetch --prune <remote>
                       switch -c <new-branch> --no-track <remote>/<master>
@@ -112,8 +113,8 @@
     PARKING, before the detach; after detach the continuation is `park -Apply`.
 
 .PARAMETER Command
-    status | preflight | assign | sync <action> | integrate <action> | prepare |
-    verify | abort | release | retire | park | recover <action>
+    status | selfcheck | preflight | assign | sync <action> | integrate <action> |
+    prepare | verify | abort | release | retire | park | recover <action>
 
 .PARAMETER Action
     Second positional token. `sync` takes prepare | finalize; `integrate` takes
@@ -171,8 +172,8 @@
 
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('status', 'preflight', 'assign', 'sync', 'integrate', 'prepare',
-                 'verify', 'abort', 'release', 'retire', 'park', 'recover')]
+    [ValidateSet('status', 'selfcheck', 'preflight', 'assign', 'sync', 'integrate',
+                 'prepare', 'verify', 'abort', 'release', 'retire', 'park', 'recover')]
     [string]$Command,
 
     <# The second positional token: 'sync prepare|finalize' and
@@ -234,6 +235,7 @@ $script:ControllerSiblings = @(
     'dev-lanes.core.ps1',
     'dev-lanes.preflight.ps1',
     'dev-lanes.status.ps1',
+    'dev-lanes.selfcheck.ps1',
     'dev-lanes.integrate.ps1',
     'dev-lanes.lifecycle.ps1',
     'dev-lanes.recover.ps1'
@@ -379,6 +381,7 @@ try {
     $code = $EXIT_ILLEGAL
     switch ($Command) {
         'status'    { $code = Cmd-Status }
+        'selfcheck' { $code = Cmd-Selfcheck }
         'preflight' {
             if (Invoke-Preflight -branch $Branch) { $code = $EXIT_OK } else { $code = $EXIT_BLOCKED }
         }

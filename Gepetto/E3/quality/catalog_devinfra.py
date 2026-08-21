@@ -108,6 +108,7 @@ DEV_LANES_CONTROLLER: tuple[str, ...] = (
     "tools/dev-lanes.core.ps1",
     "tools/dev-lanes.preflight.ps1",
     "tools/dev-lanes.status.ps1",
+    "tools/dev-lanes.selfcheck.ps1",
     "tools/dev-lanes.integrate.ps1",
     "tools/dev-lanes.lifecycle.ps1",
     "tools/dev-lanes.recover.ps1",
@@ -134,6 +135,7 @@ DEV_LANES_MATRIX_MODULES: tuple[str, ...] = (
 LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_DRILLS = "Gepetto/E3/tests/test_control_state_drills.py"
 PARK_DRILLS = "Gepetto/E3/tests/test_park_drills.py"
+SELFCHECK_DRILLS = "Gepetto/E3/tests/test_selfcheck_drills.py"
 T3_ORCHESTRATION_DRILLS = "Gepetto/E3/tests/test_t3_orchestration_drills.py"
 QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
@@ -228,6 +230,9 @@ _STATE_MACHINE_DRILLS: tuple[str, ...] = (
     # Whole module: every case drills the park lifecycle — policy before fetch,
     # detach at origin/master, pending-close continuation, park→retire occupancy.
     PARK_DRILLS,
+    # Whole module: every case drills read-only selfcheck — production vs
+    # independent plain-Git agreement, injected disagreement, and zero mutation.
+    SELFCHECK_DRILLS,
     # Same rule and the same reason it is named here rather than left to
     # dev.lifecycle_drill_surface: every case drives `integrate start|elevated|
     # continue` through the phases of one integrate run, and the trigger that has

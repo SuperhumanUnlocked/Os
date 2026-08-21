@@ -333,6 +333,198 @@ function Format-StoredStamp($value) {
     return [string]$value
 }
 
+function New-StatusLaneModel([string]$Path) {
+    <# Structured production-status facts for one worktree. Empty string means
+       the projection omitted that field (bare, detached, or not derived). #>
+    return [pscustomobject]@{
+        Path                 = $Path
+        Kind                 = ''
+        Branch               = ''
+        HeadSha              = ''
+        Note                 = ''
+        BranchType           = ''
+        WorktreeState        = ''
+        Upstream             = ''
+        UpstreamSha          = ''
+        UpstreamExpected     = ''
+        OriginMaster         = ''
+        OriginMasterSha      = ''
+        LaneVerdicts         = ''
+        UpstreamState        = ''
+        ExclusiveCommits     = ''
+        ContainsOriginMaster = ''
+        SyncRequired         = ''
+        RetirementEligible   = ''
+        DepSurface           = ''
+        Phase                = ''
+    }
+}
+
+function Get-ProductionLaneModel($worktree, $fresh, $state) {
+    <# The production status derivation as structured values, using the same
+       helpers Write-LaneBlock uses. Compared by selfcheck before any render. #>
+    $lane = New-StatusLaneModel $worktree.Path
+    $branch = $worktree.Branch
+    if ($worktree.Bare) {
+        $lane.Kind = 'bare'
+        $lane.Branch = '(bare)'
+        return $lane
+    }
+    if ($worktree.Detached -or -not $branch) {
+        $lane.Kind = 'detached'
+        $lane.Branch = 'DETACHED'
+        $lane.HeadSha = Invoke-Git @('rev-parse', 'HEAD') -At $worktree.Path
+        $lane.Note = 'detached HEAD carries no lane verdicts'
+        return $lane
+    }
+
+    $lane.Kind = 'named'
+    $lane.Branch = $branch
+    $lane.BranchType = Get-BranchType $branch
+
+    $porcelain = Invoke-Git @('--no-optional-locks', 'status', '--porcelain') -At $worktree.Path
+    if ([string]::IsNullOrWhiteSpace($porcelain)) {
+        $lane.WorktreeState = 'CLEAN'
+    } else {
+        $count = @($porcelain -split "`n" | Where-Object { $_.Trim() }).Count
+        $lane.WorktreeState = ("DIRTY ($count entr" + $(if ($count -eq 1) { 'y' } else { 'ies' }) + ")")
+    }
+
+    $lane.HeadSha = Get-RefSha ('refs/heads/' + $branch)
+
+    $upstream = Invoke-Git @('rev-parse', '--abbrev-ref', ($branch + '@{upstream}')) -AllowFail
+    if ($script:LastGitExit -ne 0) { $upstream = '' }
+    $upstream = ([string]$upstream).Trim()
+    if (-not $upstream) {
+        $lane.Upstream = 'NONE'
+    } else {
+        $lane.Upstream = $upstream
+        $upstreamSha = Get-RefSha $upstream
+        if (-not $upstreamSha) {
+            $lane.UpstreamSha = 'UNRESOLVABLE'
+        } else {
+            $lane.UpstreamSha = $upstreamSha
+        }
+        $expected = $Remote + '/' + $branch
+        if ($upstream -cne $expected) {
+            $lane.UpstreamExpected = ($expected + ' (MISMATCH)')
+        }
+    }
+
+    $originMaster = $Remote + '/' + $MasterRef
+    $originMasterSha = Get-RefSha $originMaster
+    $lane.OriginMaster = $originMaster
+    if (-not $originMasterSha) {
+        $lane.OriginMasterSha = 'UNRESOLVABLE'
+    } else {
+        $lane.OriginMasterSha = $originMasterSha
+    }
+
+    if ($branch -ceq $MasterRef) {
+        $lane.LaneVerdicts = 'n/a (master is not a lane branch)'
+    } elseif (-not $originMasterSha) {
+        $lane.LaneVerdicts = ('UNDERIVABLE (no ' + $originMaster + ')')
+    } else {
+        if ($upstream) {
+            $tracking = Get-AheadBehind $branch $upstream
+            if ($null -eq $tracking) {
+                $lane.UpstreamState = 'UNMEASURABLE'
+            } elseif ($tracking.Ahead -eq 0 -and $tracking.Behind -eq 0) {
+                $lane.UpstreamState = 'LEVEL'
+            } else {
+                $lane.UpstreamState = ('AHEAD {0} BEHIND {1}' -f $tracking.Ahead, $tracking.Behind)
+            }
+        }
+
+        $exclusiveLocal = Get-ExclusiveCount $originMaster $branch
+        $lane.ExclusiveCommits = [string]$exclusiveLocal
+
+        $contains = Test-Ancestor $originMaster ('refs/heads/' + $branch)
+        if ($contains) {
+            $lane.ContainsOriginMaster = 'yes'
+        } else {
+            $lane.ContainsOriginMaster = 'no'
+        }
+
+        if ((-not $contains) -and $exclusiveLocal -gt 0) {
+            $lane.SyncRequired = 'yes'
+        } else {
+            $lane.SyncRequired = 'no'
+        }
+
+        $remoteRef = $Remote + '/' + $branch
+        $remoteSha = Get-RefSha $remoteRef
+        if ($exclusiveLocal -ne 0) {
+            $lane.RetirementEligible = ('no (local carries ' + $exclusiveLocal + ' exclusive)')
+        } elseif (-not $remoteSha) {
+            $lane.RetirementEligible = ('no (no ' + $remoteRef + ' to prove)')
+        } else {
+            $exclusiveRemote = Get-ExclusiveCount $originMaster $remoteRef
+            if ($exclusiveRemote -eq 0) {
+                $lane.RetirementEligible = 'yes'
+            } else {
+                $lane.RetirementEligible = ('no (remote carries ' + $exclusiveRemote + ' exclusive)')
+            }
+        }
+
+        $lane.DepSurface = Get-DepSurfaceVerdict -branch $branch -base $originMaster -Quiet
+    }
+
+    $payload = Get-StatePayload $state
+    if ($null -eq $state) {
+        $lane.Phase = $PHASE_IDLE
+    } elseif ($null -eq $payload) {
+        $lane.Phase = ([string]$state.phase + ' (kind ' + [string]$state.operation_kind + ', not interpretable here)')
+    } elseif ([string]$payload.branch -ceq $branch) {
+        $lane.Phase = ([string]$state.phase + ' (this branch)')
+    } else {
+        $lane.Phase = ([string]$state.phase + ' (holder: ' + [string]$payload.branch + ')')
+    }
+    return $lane
+}
+
+function Get-ProductionStatusModel {
+    <# Side A of selfcheck: existing production status derivation, structured. #>
+    $state = Read-ControlState
+    Set-BoundRunId $state
+    $fresh = Get-FetchEvidence
+    $lanes = New-Object System.Collections.ArrayList
+    foreach ($wt in @(Get-Worktrees)) {
+        [void]$lanes.Add((Get-ProductionLaneModel $wt $fresh $state))
+    }
+    $fetchProven = 'no'
+    $stamp = ''
+    $remoteBasis = 'UNPROVEN'
+    if ($fresh.Proven) {
+        $fetchProven = 'yes'
+        $stamp = [string]$fresh.Stamp
+        $remoteBasis = 'PROVEN'
+    }
+    $phaseSource = 'control state (absent)'
+    $runPhase = $PHASE_IDLE
+    $operation = ''
+    $runId = ''
+    if ($null -ne $state) {
+        $phaseSource = 'control state'
+        $runPhase = [string]$state.phase
+        $operation = [string]$state.operation_kind
+        $runId = [string]$state.run_id
+    }
+    return [pscustomobject]@{
+        Root         = $script:Root
+        Remote       = $Remote
+        FetchThisRun = 'no (read-only)'
+        FetchProven  = $fetchProven
+        FetchStamp   = $stamp
+        RemoteBasis  = $remoteBasis
+        PhaseSource  = $phaseSource
+        RunPhase     = $runPhase
+        Operation    = $operation
+        RunId        = $runId
+        Lanes        = @($lanes.ToArray())
+    }
+}
+
 function Cmd-Status {
     <# The lane-state projection: Observed git facts and Derived verdicts, one
        block per worktree, read-only unless -Fetch is given (D7, D10).

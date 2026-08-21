@@ -34,6 +34,7 @@ _SHEET = _REPO_ROOT / DEV_LANES_FACT_SHEET
 
 _COMMANDS = (
     "status",
+    "selfcheck",
     "preflight",
     "assign",
     "sync",
@@ -160,3 +161,41 @@ class TestFactSheetBoundedContract:
         assert 'Write-Host "RESULT=$Result"' in controller
         assert 'Write-Host "RESULT=$Result" -ForegroundColor' not in controller
         assert "BL-135" not in sheet
+
+    def test_selfcheck_is_read_only_cross_check_not_authority(self):
+        sheet = _sheet()
+        controller = _controller()
+        assert "There is no `selfcheck` command." not in sheet
+        assert "independent plain-Git" in sheet
+        assert "does not infer or assert PM assignment" in sheet
+        assert "Cmd-Selfcheck" in controller
+        forbidden = (
+            "Get-AheadBehind",
+            "Get-ExclusiveCount",
+            "Get-BranchType",
+            "Test-Ancestor",
+            "Get-DepSurfaceVerdict",
+            "Invoke-DepSurface",
+            "Test-MaintenanceBranch",
+            "Get-Worktrees",
+            "Get-FetchEvidence",
+            "Write-LaneBlock",
+            "Get-StatePayload",
+            "Read-ControlState",
+            "Get-RefSha",
+            "Get-PayloadField",
+            "Get-BatchField",
+            "Get-CommonDir",
+        )
+        sibling = (_REPO_ROOT / "tools" / "dev-lanes.selfcheck.ps1").read_text(
+            encoding="utf-8"
+        )
+        code = "\n".join(
+            line for line in sibling.splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        for name in forbidden:
+            assert name not in code, name
+        assert "Get-ProductionStatusModel" in code
+        assert "Invoke-Git" in code
+        assert "GEPETTO_DEV_LANES_SELFCHECK_INJECT" in code

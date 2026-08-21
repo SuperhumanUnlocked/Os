@@ -21,7 +21,8 @@ out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
 
 | Command | Purpose |
 |---|---|
-| `status` | Read-only projection of every worktree: observed git facts, derived verdicts, and the active run. The one command that is always safe. |
+| `status` | Read-only projection of every worktree: observed git facts, derived verdicts, and the active run. Always safe unless `-Fetch`. |
+| `selfcheck` | Read-only cross-check of the status derivation against an independent plain-Git oracle. Structured facts, never console scraping. Agreement is `PASS`; a disagreement is `BLOCKED` and names the differing fact. Never fetches, never mutates, never asserts assignment or Maintenance authority. |
 | `preflight` | The integration preconditions on their own, without starting anything. |
 | `assign` | Create a lane branch from `origin/master` and push it with upstream. |
 | `sync prepare` | Fetch and merge `origin/master` into the lane branch, without committing. |
@@ -48,7 +49,8 @@ records which entry point opened it, and only offers the matching continuation.
 ## 2. Preview and `-Apply`
 
 `assign`, `sync`, `retire`, `park` and `recover` default to a **preview**: they print the exact
-command list and one verdict per precondition, and mutate nothing.
+command list and one verdict per precondition, and mutate nothing. `status`, `selfcheck` and
+`preflight` take no `-Apply`.
 
 **`-Apply` re-proves every precondition itself.** The preview's verdict is never carried
 over — a preview is a statement about the repository a moment ago. For `retire`,
@@ -226,8 +228,11 @@ Real limits, so nobody discovers them at 2 a.m.
   run.
 - **`release` prints its return switch, it does not run it.** After `RELEASED` the tool
   prints `git switch <return branch>`; leaving master is the operator's step.
-- **There is no `selfcheck` command.** Nothing verifies the controller against its own
-  documented surface. That andock sits with BL-136.
+- **`selfcheck` is a cross-check, not an authority.** It compares the production status
+  derivation with an independent plain-Git derivation and stops at technical Git/controller
+  facts. It does not fetch, does not mutate, and does not infer or assert PM assignment,
+  BL ownership, Maintenance authorization, or operating-mode policy. A named disagreement
+  is `BLOCKED` / 2, never `FAIL`.
 - **The controller never commits or pushes on the integration path.** The merge commit,
   the master push and `release` stay human — that is the accountability point.
 

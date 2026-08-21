@@ -937,9 +937,9 @@ def test_the_publication_verbs_appear_only_where_the_matrix_allows_them() -> Non
 def test_the_header_states_the_d17_mutation_matrix() -> None:
     header = _tool_source().split("#>", 1)[0]
     assert "MUTATION MATRIX (D17)" in header
-    for command in ("status", "preflight", "assign", "sync prepare", "sync finalize",
-                    "prepare", "verify", "abort", "release", "retire", "park",
-                    "recover lock", "recover resume", "recover abort"):
+    for command in ("status", "selfcheck", "preflight", "assign", "sync prepare",
+                    "sync finalize", "prepare", "verify", "abort", "release",
+                    "retire", "park", "recover lock", "recover resume", "recover abort"):
         assert re.search(rf"^\s+{re.escape(command)}\s{{2,}}", header, re.MULTILINE), command
     assert "FORBIDDEN FOR EVERY COMMAND, without exception:" in header
     assert "reset --hard | clean | stash | unleased force-push | branch -D" in header
