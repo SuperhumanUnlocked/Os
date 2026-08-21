@@ -81,26 +81,8 @@ def app_with_session_request(tmp_path):
     data_dir.mkdir()
     apply_access_migrations(data_dir / "access.db")
 
-    config_content = """
-service:
-  name: "Test Access Service"
-  version: "1.0.0"
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: true
-mcp:
-  enabled: false
-sessions:
-  timeout_minutes: 240
-confirmations:
-  default_timeout_minutes: 60
-logging:
-  level: "INFO"
-"""
-    (config_dir / "service.yaml").write_text(config_content)
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
+    # Ops routers mount unconditionally, as production does.
 
     governance_db = provision_test_governance_db(
         tmp_path,

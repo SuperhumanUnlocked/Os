@@ -58,7 +58,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Iterable
 
-import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
@@ -73,31 +72,6 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 # ============================================
 # Test Helpers
 # ============================================
-
-def _write_service_yaml(config_dir: Path, workspace: Path) -> None:
-    """The resolver sources IP bindings from governance.db, so
-    service.yaml no longer carries allowed_ips / ip_client_binding. Only the
-    non-auth http fields remain; ops.enabled = True so all routers mount.
-    """
-    cfg = {
-        "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "sessions": {"timeout_minutes": 240},
-        "confirmations": {"default_timeout_minutes": 60},
-        "logging": {
-            "level": "INFO",
-        },
-        "http": {
-            "enabled": True,
-            "host": "127.0.0.1",
-            "port": 8100,
-            "ops": {
-                "enabled": True,
-            },
-            "mcp": {"enabled": False},
-        },
-    }
-    (config_dir / "service.yaml").write_text(yaml.dump(cfg))
-
 
 def _make_app(
     tmp_path: Path,
@@ -117,7 +91,7 @@ def _make_app(
     (workspace / "data").mkdir()
     apply_access_migrations(workspace / "data" / "access.db")
 
-    _write_service_yaml(config_dir, workspace)
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
 
     # bootstrap-only base (internal_0) + the internal roster this
     # harness binds below, provisioned via create_client. seed_ip_bindings then

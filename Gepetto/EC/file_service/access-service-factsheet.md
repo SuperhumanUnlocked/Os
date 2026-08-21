@@ -88,7 +88,7 @@
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`, BL-05X) + payload files (see below)  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
-**Config:** `EC/file_service/config/service.yaml` (runtime)
+**Config:** none. Network topology comes from `config/runtime.json` via the canonical Gepetto config loader; identity/auth/workspace from `governance.db`; timing defaults are code constants (BL-132 AP-2A retired `service.yaml`).
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
@@ -120,21 +120,29 @@ Client slots are fixed (7 total) and live in `MK/governance/data/governance.db`.
 Per-slot flags read from `governance.db.clients`:
 - `read_auto_approve` (bool) — if True, bypasses session gate for read operations
 - `write_auto_approve` (bool) — if True, write/append/edit/delete execute directly; otherwise pending_confirmation
-- `workspace_root` (str, nullable) — per-client filesystem root; falls back to `service.yaml.workspace.root` when null
+- `workspace_root` (str, nullable) — per-client filesystem root; there is no global fallback root (the global root and its config block are retired)
 - `governance_authorized` (bool) — enables Ops endpoints (`/ops/*`) for this slot
 - `visible_in_ui` (bool) — controls visibility in Governance Panel
 
 Flags are mutated through `GovernanceTooling` (the sole writer for governance.db) — via the `/ops/clients/*` endpoints or the MK admin CLI. Changes apply to new operations only (INV-4).
 
-### Service Config (`EC/file_service/config/service.yaml`)
+### Configuration Sources (BL-132 AP-2A — `service.yaml` fully retired)
 
-| Key | Purpose |
-|-----|---------|
-| `sessions.timeout_minutes` | Session TTL (default: 240 = 4h) |
-| `confirmations.default_timeout_minutes` | Pending write timeout (default: 60) |
-| `http.port` | HTTP API port (default: 8100) |
+There is no Access-local config file. Every value has exactly one owner:
 
-**Identity/auth (BL-062 AP-4):** `http.allowed_ips` and `http.ip_client_binding` are **removed** — the auth gate resolves identity from `governance.db` `client_bindings` (internal = `ip_allowlist`, external/MCP = `process_anchor` via `ACCESS_ADAPTER_ANCHOR`). Provision via `python -m Gepetto.MK.governance apply-topology`. `service.yaml` no longer carries auth data.
+| Value | Owner |
+|-------|-------|
+| Access host/port | `config/runtime.json` `services.access` via `Gepetto.config.loader.load_config()` — `GEPETTO_ACCESS_HOST` / `GEPETTO_ACCESS_PORT` override as usual |
+| Client identity, auth, per-slot `workspace_root` | `governance.db` (`clients`, `client_bindings`) |
+| Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
+| Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |
+| Stale-approved grace (300 s) | `Gepetto.EC.file_service.pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS` |
+
+The production bind is therefore `services.access.host` — loopback `127.0.0.1` today, not the wildcard the retired file carried.
+
+Ops routes (`/ops/*`) are mounted unconditionally, which is what the production app always did; the retired `http.ops.enabled` flag never gated it. Authorization is unchanged and enforced per request.
+
+**Identity/auth (BL-062 AP-4):** the auth gate resolves identity from `governance.db` `client_bindings` (internal = `ip_allowlist`, external/MCP = `process_anchor` via `ACCESS_ADAPTER_ANCHOR`). Provision via `python -m Gepetto.MK.governance apply-topology`.
 
 ---
 
@@ -191,8 +199,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - Existence checks MUST occur BEFORE session gate (prevents spurious session requests)
 - Write/append/edit/delete with `write_auto_approve=False` MUST produce pending_confirmation; with `write_auto_approve=True` MUST execute directly
 - Workspace root change via `/ops/clients/{slot_id}/workspace_root` MUST scope side-effects to that slot only: increment root_revision, revoke that slot's session, reject that slot's pending writes, cancel that slot's pending session request
-- Per-client `workspace_root` falls back to `service.yaml.workspace.root` when NULL
-- `reload_config()` MUST NOT re-instantiate ConfirmationHub (preserves queue state)
+- Per-client `workspace_root` has no global fallback; there is no service-wide root
 - `GovernanceTooling` MUST be the sole writer to `governance.db`; all other code (including S1) reads via `MKStore`
 - Audit log MUST be append-only; MCP MUST NOT write to stdout
 - HTTP MUST enforce IP allowlist; non-whitelisted IPs = 403
@@ -210,7 +217,7 @@ Decision flow uses a single governance source (governance.db via MKStore) for al
 - **Writes gated by `write_auto_approve`** → If False, write/append/edit/delete go through ConfirmationHub regardless of channel (MCP or HTTP)
 - **Edit dry_run is free** → No confirmation needed, returns diff preview
 - **Delete is files only** → Directory delete = denied
-- **Per-slot `workspace_root` scoping** → Each slot has its own root; if NULL, falls back to `service.yaml.workspace.root`
+- **Per-slot `workspace_root` scoping** → Each slot has its own root; there is no global fallback root
 - **Workspace root change is per-slot, not global** → Only the target slot's session/pending state is invalidated; other slots untouched
 - **Existence checks BEFORE session gate** → Read non-existent file = denied (no session request)
 - **IP whitelist strict** → HTTP requests from unlisted IPs = 403
@@ -244,7 +251,7 @@ Basetemp authority is master.md §3 (lane-private names); the value above is the
 
 ```
 Gepetto/EC/file_service/                # S1: File Operations
-├── access_service.py                   # Core + Gatekeeper (check_access, reload_config)
+├── access_service.py                   # Core + Gatekeeper (check_access)
 ├── file_ops.py                         # File operations + limits + edit logic
 ├── write_executor.py                   # Write/append/edit/delete execution
 ├── adapters/
@@ -261,8 +268,6 @@ Gepetto/EC/file_service/                # S1: File Operations
 │       ├── governance.py               # GovernanceClientDTO + 5 response wrappers for /ops/clients/*
 │       └── sessions.py                 # PendingRequestDTO + ActiveSessionDTO + 11 response wrappers for /ops/pending/* and /ops/sessions/*
 ├── config/
-│   ├── service.yaml                    # Runtime config (gitignored)
-│   ├── service.yaml.template           # Template for new installs
 │   └── claude_desktop_mcp.json.template
 ├── data/                               # Runtime (gitignored)
 │   ├── access.db                       # Sessions, session_requests, workspace_config, pending_writes

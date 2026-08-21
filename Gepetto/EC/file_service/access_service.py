@@ -28,7 +28,6 @@
 #   - "Gepetto.EC.FileService.WriteExecutor"
 #   - "Gepetto.MK.Governance.Store"
 # DependsOn:
-#   - "pip:pyyaml"
 # ---
 
 """
@@ -48,7 +47,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Literal, Optional
 
-import yaml
 
 from Gepetto.EC.contracts.governance_vocab import (
     ApprovalMode,
@@ -247,13 +245,11 @@ class AccessService:
                 / "MK" / "governance" / "data" / "governance.db"
             )
         
-        # Load YAML configuration.
+        # No file-backed service config (BL-132 AP-2A). Network topology lives in
+        # config/runtime.json, identity/auth/workspace in governance.db, and the
+        # remaining timing defaults each have one explicit code owner.
         # MKStore is the source of truth for client identity, authz flags,
         # approvals, and limits (no zone-based policy).
-        self.service_config = self._load_yaml('service.yaml')
-        
-        session_timeout = self.service_config['sessions']['timeout_minutes']
-        
         # Data directory setup (BEFORE component init)
         # relative to config_dir parent (not code location!)
         # This makes paths testable - tests can use temp config_dir
@@ -264,7 +260,9 @@ class AccessService:
         db_file = data_dir / "access.db"
         self.session_store = SQLiteSessionStore(db_file)
         self.session_request_store = SQLiteSessionRequestStore(db_file)
-        self.session_manager = SessionManager(self.session_store, session_timeout)
+        # Session TTL owner: SessionManager's own DEFAULT_SESSION_TIMEOUT_MINUTES
+        # (240). Not restated here — a second literal is how the two drift apart.
+        self.session_manager = SessionManager(self.session_store)
         
         cleaned_exec = self.session_request_store.cleanup_old_executed(hours=24)
         if cleaned_exec > 0:
@@ -293,19 +291,15 @@ class AccessService:
             file_ops=self.file_ops,
         )
         
-        # Resolve the stale-approved grace ONCE and inject it into both consumers
-        # (startup reaper + Hub read-path projection) so they can never disagree
-        # and no second/shadow default exists.
-        stale_approved_grace_seconds = self.service_config.get(
-            'confirmations', {}
-        ).get(
-            'stale_approved_grace_seconds', DEFAULT_STALE_APPROVED_GRACE_SECONDS
-        )
+        # Stale-approved grace owner: pending_maintenance.
+        # DEFAULT_STALE_APPROVED_GRACE_SECONDS (300 s). Injected into both
+        # consumers (startup reaper + Hub read-path projection) from that single
+        # place so they can never disagree.
+        stale_approved_grace_seconds = DEFAULT_STALE_APPROVED_GRACE_SECONDS
 
         self.confirmation_hub = ConfirmationHub(
             db_file=db_file,
             payload_dir=payload_dir,
-            config=self.service_config,
             write_executor=self.write_executor,
             stale_approved_grace_seconds=stale_approved_grace_seconds,
         )
@@ -324,11 +318,6 @@ class AccessService:
                 self.confirmation_hub.payload_dir,
                 grace_seconds=stale_approved_grace_seconds,
             )
-    
-    def _load_yaml(self, filename: str) -> Dict:
-        path = os.path.join(self.config_dir, filename)
-        with open(path, 'r', encoding='utf-8') as f:
-            return yaml.safe_load(f)
     
     def apply_workspace_root_change_for_client(
         self,
@@ -932,8 +921,9 @@ def test_config_loading():
     try:
         service = AccessService()
         
-        print("✅ Service Config Loaded")
-        print(f"   Session Timeout: {service.service_config['sessions']['timeout_minutes']} minutes")
+        print("✅ Service Constructed")
+        print(f"   Session Timeout: "
+              f"{int(service.session_manager.timeout_delta.total_seconds() // 60)} minutes")
         
         # Clients come from MKStore
         all_clients = service.mk_store.list_clients()

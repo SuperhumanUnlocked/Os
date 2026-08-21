@@ -46,7 +46,6 @@ store constructors.
 import sqlite3
 from pathlib import Path
 
-import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import apply_access_migrations
@@ -54,15 +53,13 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 
 
 def _build_min_config(workspace: Path) -> Path:
-    """Write a minimal service.yaml inside workspace/config and return config_dir."""
+    """Create workspace/config and return it.
+
+    No service.yaml is written: AccessService has no file-backed config
+    (BL-132 AP-2A). The directory still anchors the ephemeral data dir.
+    """
     config_dir = workspace / "config"
     config_dir.mkdir()
-    svc = {
-        "service": {"name": "Bootstrap Test", "version": "1.0.0"},
-        "sessions": {"timeout_minutes": 240},
-        "logging": {"level": "INFO"},
-    }
-    (config_dir / "service.yaml").write_text(yaml.dump(svc))
     return config_dir
 
 

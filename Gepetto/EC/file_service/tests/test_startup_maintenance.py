@@ -50,7 +50,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import yaml as _yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.pending_maintenance import (
@@ -181,30 +180,42 @@ def test_reconcile_respects_custom_grace_seconds(temp_workspace):
     assert svc.confirmation_hub.store.get("req_g_custom").status == "failed"
 
 
-def test_access_service_reads_config_grace_key(temp_workspace):
-    """AccessService plumbs confirmations.stale_approved_grace_seconds end-to-end.
+def test_access_service_injects_canonical_grace(temp_workspace):
+    """AccessService injects the canonical grace into both consumers.
 
-    Rewrite service.yaml with a small grace, insert a row approved 120 s ago
-    (within the 300 s default but past the configured 60 s), and construct with
-    run_startup_maintenance=True -> the row is reconciled, proving the config key
-    is read and injected into the reaper (not a hardcoded default).
+    The service.yaml key that used to carry this value is retired (BL-132
+    AP-2A); pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS is now the
+    single owner. Insert a row approved beyond that window and construct with
+    run_startup_maintenance=True -> the row is reconciled, proving the constant
+    reaches the startup reaper; the Hub read-path projection sees the same value.
     """
-    config_path = temp_workspace["config_dir"] / "service.yaml"
-    cfg = _yaml.safe_load(config_path.read_text())
-    cfg["confirmations"] = {
-        "default_timeout_minutes": 60,
-        "stale_approved_grace_seconds": 60,
-    }
-    config_path.write_text(_yaml.dump(cfg))
-
     svc_setup = _build_service(temp_workspace)
-    _insert_pending(svc_setup, "req_cfg01", status="approved",
-                    resolved_at=datetime.now(timezone.utc) - timedelta(seconds=120))
+    _insert_pending(
+        svc_setup, "req_cfg01", status="approved",
+        resolved_at=datetime.now(timezone.utc)
+        - timedelta(seconds=DEFAULT_STALE_APPROVED_GRACE_SECONDS + 60),
+    )
 
     svc_on = _build_service(temp_workspace, run_startup_maintenance=True)
     assert svc_on.confirmation_hub.store.get("req_cfg01").status == "failed"
-    # The injected grace also reaches the Hub read-path projection.
-    assert svc_on.confirmation_hub._stale_approved_grace_seconds == 60
+    # One value, both consumers -- reaper and Hub read-path projection.
+    assert (
+        svc_on.confirmation_hub._stale_approved_grace_seconds
+        == DEFAULT_STALE_APPROVED_GRACE_SECONDS
+    )
+
+
+def test_access_service_preserves_fresh_approved_within_grace(temp_workspace):
+    """A row approved inside the canonical window survives startup maintenance."""
+    svc_setup = _build_service(temp_workspace)
+    _insert_pending(
+        svc_setup, "req_cfg02", status="approved",
+        resolved_at=datetime.now(timezone.utc)
+        - timedelta(seconds=DEFAULT_STALE_APPROVED_GRACE_SECONDS - 60),
+    )
+
+    svc_on = _build_service(temp_workspace, run_startup_maintenance=True)
+    assert svc_on.confirmation_hub.store.get("req_cfg02").status == "approved"
 
 
 def test_default_grace_constant_is_300(temp_workspace):

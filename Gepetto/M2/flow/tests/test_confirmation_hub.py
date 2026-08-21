@@ -93,15 +93,6 @@ def temp_dir(tmp_path):
 
 
 @pytest.fixture
-def mock_config():
-    return {
-        "confirmations": {
-            "default_timeout_minutes": 60
-        }
-    }
-
-
-@pytest.fixture
 def mock_write_executor():
     executor = Mock(spec=WriteExecutor)
     executor.execute_from_event = Mock(return_value={"status": "success", "bytes_written": 100})
@@ -109,11 +100,10 @@ def mock_write_executor():
 
 
 @pytest.fixture
-def confirmation_hub(temp_dir, mock_config, mock_write_executor):
+def confirmation_hub(temp_dir, mock_write_executor):
     return ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
-        config=mock_config,
         write_executor=mock_write_executor,
     )
 
@@ -953,7 +943,7 @@ def test_no_db_transaction_spans_executor_call(
     assert lock_acquired["ok"] is True, "a write lock was held across the executor call"
 
 
-def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_config):
+def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir):
     """Concurrent edit+delete on one target => deterministic terminals, no crash.
 
     Uses a REAL WriteExecutor (file_ops emulated) so the actual P0/P1/P2 path
@@ -983,7 +973,6 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
     hub = ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
-        config=mock_config,
         write_executor=WriteExecutor(file_ops=file_ops),
     )
 
@@ -1027,11 +1016,10 @@ def test_d4_concurrent_edit_vs_delete_deterministic_terminals(temp_dir, mock_con
 # ============================================================================
 
 
-def _hub_with_grace(temp_dir, mock_config, grace_seconds):
+def _hub_with_grace(temp_dir, grace_seconds):
     return ConfirmationHub(
         db_file=temp_dir["db_file"],
         payload_dir=temp_dir["payload_dir"],
-        config=mock_config,
         write_executor=Mock(spec=WriteExecutor),
         stale_approved_grace_seconds=grace_seconds,
     )
@@ -1049,9 +1037,9 @@ def _strand_approved(hub, request_id, *, seconds_ago):
     assert hub.store.get(request_id).status == "approved"
 
 
-def test_get_request_projects_stale_approved_without_writing(temp_dir, mock_config):
+def test_get_request_projects_stale_approved_without_writing(temp_dir):
     """Stale 'approved' -> terminal 'failed' projection on get_request, no DB write."""
-    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=60)
+    hub = _hub_with_grace(temp_dir, grace_seconds=60)
     request_id = hub.create_request(
         client_id="external_1", action="write", path="stale.txt",
         content="content", client_root_at_request=CLIENT_ROOT,
@@ -1071,9 +1059,9 @@ def test_get_request_projects_stale_approved_without_writing(temp_dir, mock_conf
     assert hub.store.get(request_id).status == "approved"
 
 
-def test_get_request_fresh_approved_not_projected(temp_dir, mock_config):
+def test_get_request_fresh_approved_not_projected(temp_dir):
     """An 'approved' row within grace keeps outcome=None (not projected)."""
-    hub = _hub_with_grace(temp_dir, mock_config, grace_seconds=300)
+    hub = _hub_with_grace(temp_dir, grace_seconds=300)
     request_id = hub.create_request(
         client_id="external_1", action="write", path="fresh.txt",
         content="content", client_root_at_request=CLIENT_ROOT,
@@ -1093,7 +1081,7 @@ def test_get_request_projection_disabled_without_injected_grace(
     The Hub carries no stale-approved default of its own; without an injected
     grace the read path keeps its plain outcome=None behavior for 'approved'.
     """
-    # confirmation_hub fixture builds with mock_config (no grace) -> None.
+    # confirmation_hub fixture builds without a grace value -> None.
     assert confirmation_hub._stale_approved_grace_seconds is None
     request_id = confirmation_hub.create_request(
         client_id="external_1", action="write", path="nograce.txt",

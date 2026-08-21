@@ -35,7 +35,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
 
 from Gepetto.EC.file_service.access_service import AccessService
 from Gepetto.EC.file_service.test_support import (
@@ -68,14 +67,8 @@ def ws(tmp_path):
     config_dir = workspace / "config"
     config_dir.mkdir()
 
-    svc = {
-        "service": {"name": "Test", "version": "1.0.0"},
-        "sessions": {"timeout_minutes": 240},
-        "logging": {
-            "level": "INFO",
-        },
-    }
-    (config_dir / "service.yaml").write_text(yaml.dump(svc))
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
+    # config_dir still anchors the ephemeral data dir holding access.db.
 
     governance_db = provision_test_governance_db(
         tmp_path,
@@ -205,7 +198,6 @@ class TestDualPathWriteEndpoints:
         self.config_dir = self.workspace / "config"
         self.config_dir.mkdir()
 
-        self._create_configs()
 
         # Slot mapping: auto_client -> internal_2, confirm_client -> internal_3.
         self.governance_db = provision_test_governance_db(
@@ -244,25 +236,6 @@ class TestDualPathWriteEndpoints:
 
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
-
-    def _create_configs(self):
-        svc = {
-            "service": {"name": "Test", "version": "1.0.0"},
-            "http": {
-                "enabled": True,
-                "host": "0.0.0.0",
-                "port": 8100,
-                "ops": {
-                    "enabled": True,
-                },
-            },
-            "sessions": {"timeout_minutes": 240},
-            "confirmations": {"default_timeout_minutes": 60},
-            "logging": {
-                "level": "INFO",
-            },
-        }
-        (self.config_dir / "service.yaml").write_text(yaml.dump(svc))
 
     # --- /access_write ---
 

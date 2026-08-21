@@ -22,7 +22,6 @@
 # DependsOn:
 #   - "pip:fastapi"
 #   - "pip:uvicorn"
-#   - "pip:pyyaml"
 # ---
 
 """
@@ -41,15 +40,15 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import Depends, FastAPI, Request
+from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from Gepetto.config.loader import load_config
 from Gepetto.M2.flow.operation_router import OperationRouter
 
 from ..access_service import AccessService
 from ..identity_resolver import ip_allowlisted
 from .http_common import extract_and_validate_worker_self
-from .http_deps import get_config
 
 # Note: check_actor_non_identity is imported directly by the M2/flow
 # router that needs it; http_adapter does not call it.
@@ -59,6 +58,18 @@ from .http_endpoints_ops_pending import router as ops_pending_router
 from .http_endpoints_ops_sessions import router as ops_sessions_router
 
 
+def _access_bind() -> tuple[str, int]:
+    """Access host/port from the canonical Gepetto config loader.
+
+    runtime.json ``services.access`` is the sole network-topology truth; the
+    loader applies runtime.local.json and the GEPETTO_ACCESS_HOST /
+    GEPETTO_ACCESS_PORT ENV overrides. Resolved here once so no caller parses a
+    second copy or restates a literal.
+    """
+    access = load_config()["services"]["access"]
+    return access["host"], int(access["port"])
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     config_path = Path(__file__).parent.parent / "config"
@@ -66,9 +77,6 @@ async def lifespan(app: FastAPI):
         config_path,
         run_startup_maintenance=True,
     )
-    # Use raw service_config dict, not the Config object!
-    app.state.config = app.state.access_service.service_config
-
     # One OperationRouter per adapter process, sharing the AccessService's
     # file_ops + confirmation_hub. The HTTP lifecycle is static: the router
     # is built once and never rebuilt (no runtime config reload).
@@ -80,14 +88,12 @@ async def lifespan(app: FastAPI):
         write_executor=_svc.write_executor,
     )
     
-    host = app.state.config["http"]["host"]
-    port = app.state.config["http"]["port"]
-
+    host, port = _access_bind()
     print("Access Service HTTP Adapter starting...")
     print(f"  Listening: {host}:{port}")
     print("  IP allowlist: governance.db client_bindings (BL-062 AP-4)")
     
-    _register_ops_routes(app)
+    _register_ops_routes()
     
     yield
 
@@ -182,11 +188,8 @@ def _worker_self_workspace_root(request: Request) -> str | None:
 
 
 @app.get("/health")
-async def health(
-    request: Request,
-    config: dict = Depends(get_config)
-):
-    # Allowlist is governance.db client_bindings, not service.yaml.
+async def health(request: Request):
+    # Allowlist is governance.db client_bindings (the durable SoT).
     mk_store = request.app.state.access_service.mk_store
     ip_allowlist_count = sum(
         1 for b in mk_store.list_all_active_bindings()
@@ -196,7 +199,10 @@ async def health(
         "status": "healthy",
         "service": "Gepetto Access Service",
         "version": "1.0.0",
-        "http_enabled": config["http"]["enabled"],
+        # Constant by construction: this handler only answers when the HTTP
+        # adapter is serving. Previously read from service.yaml http.enabled,
+        # whose only production value was true. Payload contract unchanged.
+        "http_enabled": True,
         "ip_allowlist_count": ip_allowlist_count,
     }
     # Present ONLY for an authenticated worker-self caller; absent otherwise,
@@ -208,15 +214,14 @@ async def health(
 
 
 
-def _register_ops_routes(app_instance: FastAPI):
-    """Emit the startup ENABLED/DISABLED log line for Ops endpoints."""
-    config = app_instance.state.config
-    ops_enabled = config.get('http', {}).get('ops', {}).get('enabled', False)
-    
-    if not ops_enabled:
-        print("  Ops endpoints: DISABLED (routes not mounted)")
-        return
-    
+def _register_ops_routes():
+    """Emit the startup log line for Ops endpoints.
+
+    Ops routes are mounted unconditionally at app construction, which is what
+    production has always done -- the retired service.yaml http.ops.enabled flag
+    only ever gated this log line and the create_app test path. Authorization is
+    unaffected: it is enforced per-request from governance.db.
+    """
     print("  Ops endpoints: ENABLED")
 
 
@@ -251,8 +256,6 @@ def create_app(
         mk_db_path=mk_db_path,
         run_startup_maintenance=True,
     )
-    new_app.state.config = new_app.state.access_service.service_config
-
     # OperationRouter built synchronously alongside the
     # service (same static-lifecycle rationale as the lifespan path).
     _svc = new_app.state.access_service
@@ -288,25 +291,17 @@ def create_app(
     new_app.get("/health")(health)
     new_app.include_router(fileops_router)
 
-    ops_enabled = new_app.state.config.get('http', {}).get('ops', {}).get('enabled', False)
-    if ops_enabled:
-        new_app.include_router(ops_pending_router)
-        new_app.include_router(ops_sessions_router)
-        new_app.include_router(ops_clients_router)
-    _register_ops_routes(new_app)
+    # Same unconditional mount as the production ``app`` above.
+    new_app.include_router(ops_pending_router)
+    new_app.include_router(ops_sessions_router)
+    new_app.include_router(ops_clients_router)
+    _register_ops_routes()
     
     return new_app
 
 
 def main():
-    import yaml
-
-    config_path = Path(__file__).parent.parent / "config" / "service.yaml"
-    with open(config_path) as f:
-        config = yaml.safe_load(f)
-
-    host = config["http"]["host"]
-    port = config["http"]["port"]
+    host, port = _access_bind()
 
     uvicorn.run(
         app,

@@ -48,22 +48,9 @@ def access_service(temp_workspace):
     config_dir = temp_workspace / "config"
     config_dir.mkdir()
 
-    (config_dir / "service.yaml").write_text(f"""
-workspace:
-  root: {str(temp_workspace).replace(chr(92), '/')}
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
+    # config_dir still anchors the ephemeral data dir holding access.db.
 
-sessions:
-  timeout_minutes: 30
-
-http:
-  host: 0.0.0.0
-  port: 8100
-  allowed_ips: ["127.0.0.1"]
-
-logging:
-  level: INFO
-""")
-    
     # clients.yaml replaced by ephemeral governance.db.
     # Legacy-ID test_external -> external_1 (kanonisch, external semantics).
     governance_db = provision_test_governance_db(

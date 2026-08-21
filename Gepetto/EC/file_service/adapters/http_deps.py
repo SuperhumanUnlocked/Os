@@ -27,10 +27,6 @@ testable and avoids wildcard app.state access.
 from fastapi import Request
 
 
-def get_config(request: Request):
-    return request.app.state.config
-
-
 def get_operation_router(request: Request):
     """OperationRouter from app.state. HTTP read/write handlers consume
     route_read / route_write instead of reimplementing routing inline
