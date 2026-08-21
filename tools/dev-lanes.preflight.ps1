@@ -335,15 +335,21 @@ function Get-DepSurfaceProblem {
 }
 
 function Invoke-Provenance {
-    $py = Resolve-CanonicalPython
-    if (-not (Test-Path -LiteralPath $py)) {
-        Write-Warn "canonical python not found ($py) - provenance NOT checked"
+    <# Provenance runs as a controller-owned Python child: the central
+       invoker prepends the lane root on PYTHONPATH for the child and
+       restores the parent environment afterwards. Quiet so a PASS stays
+       silent; failure lines are relayed here, matching the previous
+       non-PASS visibility. Missing canonical Python is already Write-Bad
+       inside the invoker (Code -1) and remains non-PASS. #>
+    $run = Invoke-CanonicalPython @(
+        '-m', 'Gepetto.E3.devtools.provenance',
+        '--lane-root', $script:Root
+    ) -Quiet
+    if ($run.Code -ne 0) {
+        foreach ($l in $run.Lines) { Write-Host "      $l" -ForegroundColor Gray }
         return $false
     }
-    $out = & $py -m Gepetto.E3.devtools.provenance --lane-root $script:Root 2>&1
-    $code = $LASTEXITCODE
-    if ($code -ne 0) { foreach ($l in $out) { Write-Host "      $l" -ForegroundColor Gray } }
-    return ($code -eq 0)
+    return $true
 }
 
 # ============================================================================

@@ -250,15 +250,16 @@ git commit -m "<type>(<scope>): <subject>"
 git push
 ```
 
-**2 — prove the worktree is clean and the branch is level**
+**2 — confirm `status` projection: clean, level, idle**
 
 ```powershell
 cd D:\Gepetto_Os
-git status --porcelain          # must print nothing
 .\tools\dev-lanes.ps1 status -RepoRoot D:\Gepetto_Os
 ```
 
-`WORKTREE_STATE: CLEAN`, `UPSTREAM_STATE: LEVEL`, `PHASE: IDLE`.
+`WORKTREE_STATE: CLEAN`, `UPSTREAM_STATE: LEVEL`, `PHASE: IDLE`. `status` derives WORKTREE_STATE; there is no separate `git status --porcelain` Golden-Path step. `integrate start` independently re-proves a clean worktree in binding preflight.
+
+Controller-owned Python children (provenance, dep_surface, T3) are launched through `Invoke-CanonicalPython`, which prepends the lane root on the child's PYTHONPATH and restores the parent environment afterwards. No manual `$env:PYTHONPATH` bootstrap.
 
 **3 — start the run**
 
