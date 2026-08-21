@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Frozen ten-Family DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
+# Summary: "Frozen eleven-Family DevInfra catalog proofs for ownership, context isolation, containment, identity, and refactor stability."
 # DocID: "bl118-e3-devinfra-catalog-tests-v1"
 # Visibility: "Visible"
 # Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
@@ -58,6 +58,14 @@ from Gepetto.E3.quality import (
     validate_development_plan,
 )
 from Gepetto.E3.quality import execution as execution_module
+from Gepetto.E3.quality.catalog_devinfra import (
+    DEV_LANES_CONTROLLER,
+    DEV_LANES_FACT_SHEET_TESTS,
+    DEV_LANES_HARNESS,
+    DEV_LANES_HOOKS,
+    DEV_LANES_MATRIX_MODULES,
+    DEV_LANES_MUTATION,
+)
 from Gepetto.E3.quality.tests import (
     assert_global_substitution_shape,
     marker_exempt_members,
@@ -74,6 +82,7 @@ EXPECTED_IDS = (
     "dev.integration_candidate_state_machine",
     "dev.gate_evidence_verified",
     "dev.mutation_sentinel",
+    "dev.lanes_fact_sheet_consistency",
 )
 
 
@@ -136,9 +145,9 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
-    def test_exact_frozen_ten_family_set_and_e3_ownership(self, catalog):
+    def test_exact_frozen_eleven_family_set_and_e3_ownership(self, catalog):
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 10
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 11
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3"}
 
@@ -189,11 +198,12 @@ class TestDevInfraFamilies:
         # The T3 fingerprint module is in the trigger set: the candidate
         # identity the sentinel compares against is computed there, so a change to
         # it can move the very value that decides whether verify still holds.
-        assert family.triggers == (
-            "Gepetto/E3/devtools/tests/test_dev_lanes.py",
+        assert family.triggers == tuple(sorted((
+            *DEV_LANES_CONTROLLER,
+            DEV_LANES_HARNESS,
+            DEV_LANES_MUTATION,
             "Gepetto/E3/quality/integration.py",
-            "tools/dev-lanes.ps1",
-        )
+        )))
         assert {member.id.removeprefix("pytest:").rpartition("::")[2] for member in family.members} == {
             "TestVerifyGuards", "TestVerifyGuardsContinued", "TestCanonicalCandidateFingerprint",
         }
@@ -536,10 +546,12 @@ class TestDirectoryScopedFamilies:
         # the triggers because provenance gates the case on this Family's
         # triggers, so an edit to the case itself has to reach this Family.
         checkout_contract = (
-            "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+            f"{DEV_LANES_HOOKS}"
             "::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
         )
-        assert family.triggers == (".githooks/**", DEV_LANES_MATRIX)
+        assert family.triggers == tuple(sorted((
+            ".githooks/**", DEV_LANES_HOOKS, DEV_LANES_HARNESS,
+        )))
         selected = []
         for member in family.members:
             selector = member.id.removeprefix("pytest:")
@@ -701,6 +713,7 @@ class TestDirectoryScopedFamilies:
             "dev.dependency_surface_preflight",
             "dev.gate_evidence_verified",
             "dev.integration_candidate_state_machine",
+            "dev.lanes_fact_sheet_consistency",
             "dev.master_guard_hooks",
             "dev.mutation_sentinel",
         )
@@ -744,9 +757,15 @@ LANE_LIFECYCLE_FAMILY_IDS = (
     "dev.integration_candidate_state_machine",
     "dev.mutation_sentinel",
 )
-DEV_LANES_MATRIX = "Gepetto/E3/devtools/tests/test_dev_lanes.py"
+DEV_LANES_FACADE_FAMILY_IDS = tuple(sorted((
+    *LANE_LIFECYCLE_FAMILY_IDS,
+    "dev.lanes_fact_sheet_consistency",
+)))
+DEV_LANES_MATRIX = DEV_LANES_MATRIX_MODULES
 LIFECYCLE_DRILL_MODULE = "Gepetto/E3/tests/test_lifecycle_drills.py"
 CONTROL_STATE_MODULE = "Gepetto/E3/tests/test_control_state_drills.py"
+PARK_DRILL_MODULE = "Gepetto/E3/tests/test_park_drills.py"
+SELFCHECK_DRILL_MODULE = "Gepetto/E3/tests/test_selfcheck_drills.py"
 
 
 class TestLaneLifecycleFamilyCompletion:
@@ -766,7 +785,8 @@ class TestLaneLifecycleFamilyCompletion:
             assert any(
                 member.required and member.role is not None for member in family.members
             ), family_id
-            assert "tools/dev-lanes.ps1" in family.triggers, family_id
+            for surface in DEV_LANES_CONTROLLER:
+                assert surface in family.triggers, (family_id, surface)
 
     def test_no_lane_lifecycle_family_edge_is_left_incomplete(self, catalog):
         # The planner reaches T1 only when EVERY Family a surface triggers is
@@ -781,7 +801,10 @@ class TestLaneLifecycleFamilyCompletion:
         # Measured against the script: dev-lanes.ps1 shells out to the T3 module
         # for the candidate fingerprint, the candidate-bound plan and the bundle
         # check, so that module is part of what these properties depend on.
-        script = (REPO_ROOT / "tools" / "dev-lanes.ps1").read_text(encoding="utf-8")
+        script = "\n".join(
+            (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for rel in DEV_LANES_CONTROLLER
+        )
         assert "Gepetto.E3.quality.integration" in script
         for family_id in (
             "dev.integration_candidate_state_machine",
@@ -808,16 +831,19 @@ class TestLaneLifecycleFamilyCompletion:
         contract lives in this module but proves a `.githooks` property, so it is
         owned there. Excluding it would leave that case unowned, which is the very
         defect this proof exists to catch."""
-        module_nodes = {
-            node for node in collect(DEV_LANES_MATRIX)
-            if node.startswith(DEV_LANES_MATRIX + "::")
-        }
+        module_nodes = set()
+        for module in DEV_LANES_MATRIX:
+            module_nodes.update(
+                node for node in collect(module)
+                if node.startswith(module + "::")
+            )
         assert module_nodes, "the matrix must collect, or this proves nothing"
         owners: dict[str, list[str]] = {}
         for family_id in (*LANE_LIFECYCLE_FAMILY_IDS, "dev.master_guard_hooks"):
             for member in catalog.family(family_id).members:
                 selector = member.id.removeprefix("pytest:")
-                if not selector.startswith(DEV_LANES_MATRIX):
+                if not any(selector == module or selector.startswith(module + "::")
+                           for module in DEV_LANES_MATRIX):
                     continue
                 hit = {node for node in module_nodes if selects(selector, node)}
                 assert hit, (family_id, selector, "selects nothing")
@@ -857,6 +883,15 @@ class TestLaneLifecycleFamilyCompletion:
         assert not any(
             selector.startswith(CONTROL_STATE_MODULE + "::") for selector in state_machine
         )
+        assert PARK_DRILL_MODULE in state_machine
+        assert not any(
+            selector.startswith(PARK_DRILL_MODULE + "::") for selector in state_machine
+        )
+        assert SELFCHECK_DRILL_MODULE in state_machine
+        assert not any(
+            selector.startswith(SELFCHECK_DRILL_MODULE + "::")
+            for selector in state_machine
+        )
 
     def test_every_member_selector_still_resolves_to_collected_evidence(self, catalog):
         """A node id that stopped resolving selects nothing, and a batch that
@@ -873,11 +908,12 @@ class TestLaneLifecycleFamilyCompletion:
         ]
         assert unresolved == []
 
-    def test_a_dev_lanes_only_changeset_is_bounded_t1(self, catalog):
-        plan = plan_development(changeset(catalog, entry("tools/dev-lanes.ps1")), catalog)
+    @pytest.mark.parametrize("surface", DEV_LANES_CONTROLLER)
+    def test_a_dev_lanes_only_changeset_is_bounded_t1(self, catalog, surface):
+        plan = plan_development(changeset(catalog, entry(surface)), catalog)
         assert plan.requested_gate is GateLevel.T1
         assert plan.reasons == ()
-        assert plan.family_ids == LANE_LIFECYCLE_FAMILY_IDS
+        assert plan.family_ids == DEV_LANES_FACADE_FAMILY_IDS
         assert [batch.provider for batch in plan.batches] == ["pytest"]
 
 
@@ -935,7 +971,7 @@ class TestProcessDeselectionInvariant:
         assert {family_id for family_id, _ in exempt} == set(
             LANE_LIFECYCLE_FAMILY_IDS
         ) | {"dev.master_guard_hooks", "dev.lifecycle_drill_surface"}
-        bodies = {DEV_LANES_MATRIX, "Gepetto/E3/tests"}
+        bodies = set(DEV_LANES_MATRIX) | {"Gepetto/E3/tests"}
         for _family, member_id in exempt:
             path = member_id.removeprefix("pytest:").partition("::")[0]
             assert any(
@@ -1140,15 +1176,18 @@ class TestSelectionProvenance:
     def test_a_dev_lanes_change_triggers_and_runs_both_subprocess_bodies(self, catalog):
         plan = plan_development(changeset(catalog, entry("tools/dev-lanes.ps1")), catalog)
         assert plan.requested_gate is GateLevel.T1
-        assert plan.triggered_family_ids == LANE_LIFECYCLE_FAMILY_IDS
+        assert plan.triggered_family_ids == DEV_LANES_FACADE_FAMILY_IDS
         assert [batch.provider for batch in plan.batches] == ["pytest"]
         files = {
             reference.member_id.removeprefix("pytest:").partition("::")[0]
             for reference in plan.batches[0].members
         }
-        assert DEV_LANES_MATRIX in files
+        assert {DEV_LANES_HOOKS} == set(DEV_LANES_MATRIX) - files
         assert LIFECYCLE_DRILL_MODULE in files
         assert CONTROL_STATE_MODULE in files
+        assert PARK_DRILL_MODULE in files
+        assert SELFCHECK_DRILL_MODULE in files
+        assert DEV_LANES_FACT_SHEET_TESTS in files
 
     def test_a_drill_change_triggers_its_own_prefix_and_nothing_heavier(self, catalog):
         plan = plan_development(
@@ -1163,10 +1202,11 @@ class TestSelectionProvenance:
         ]
         # The dev-lanes matrix is not pulled in by a drill edit -- the whole point
         # of leaving the drill modules out of the lane-lifecycle triggers.
-        assert DEV_LANES_MATRIX not in {
+        bound_files = {
             reference.member_id.removeprefix("pytest:").partition("::")[0]
             for reference in plan.batches[0].members
         }
+        assert set(DEV_LANES_MATRIX).isdisjoint(bound_files)
 
     @pytest.mark.parametrize("path", CATALOG_MODULES + MACHINERY_MODULES)
     def test_every_forcing_condition_sweeps_every_process_family(self, catalog, path):

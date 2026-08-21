@@ -65,6 +65,10 @@ from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog import FULL_PYTEST_PROVIDER, PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_devinfra import ELEVATED_PYTEST_PROVIDER
 from Gepetto.E3.quality.catalog_shared import POWERSHELL_SMOKE_PROVIDER
+from Gepetto.E3.quality.member_coverage import (
+    PLUGIN_MODULE,
+    write_covering_trace_from_argv,
+)
 
 
 def context(*, privilege=PrivilegeLevel.STANDARD):
@@ -158,6 +162,14 @@ def passing(returncode=0, stdout="ok", stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
+def covering_pass(batch, returncode=0, stdout="ok", stderr=""):
+    def runner(argv, cwd):
+        if returncode == 0:
+            write_covering_trace_from_argv(argv, batch)
+        return passing(returncode, stdout, stderr)
+    return runner
+
+
 def execute(plan, catalog, batch=None, *, actual=None, probe=None, runner=None, gate=None):
     selected = batch or plan.batches[0]
     return execute_plan_batch(
@@ -170,7 +182,7 @@ def execute(plan, catalog, batch=None, *, actual=None, probe=None, runner=None, 
         canonical_python=Path(r"D:\Gepetto_Os\.venv\Scripts\python.exe"),
         powershell_path=Path("pwsh.exe"),
         source_probe=probe or (lambda: plan.source_identity),
-        runner=runner or (lambda argv, cwd: passing()),
+        runner=runner or covering_pass(selected),
     )
 
 
@@ -180,10 +192,15 @@ class TestAuthorizationAndProviders:
         calls = []
         receipt = execute(
             plan, catalog,
-            runner=lambda argv, cwd: calls.append((argv, cwd)) or passing(),
+            runner=lambda argv, cwd: (
+                calls.append((argv, cwd))
+                or write_covering_trace_from_argv(argv, plan.batches[0])
+                or passing()
+            ),
         )
         assert len(calls) == 1
         assert calls[0][0][1:3] == ("-m", "pytest")
+        assert PLUGIN_MODULE in calls[0][0]
         assert "Gepetto/E3/quality/tests/test_quality_contracts.py" in calls[0][0]
         assert receipt.provider_result.outcome is ProviderOutcome.PASS
         assert {(item.family_id, item.member_id) for item in receipt.attestations} == {

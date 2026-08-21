@@ -22,7 +22,7 @@
 
 from __future__ import annotations
 
-from .catalog_devinfra import DEV_LANES_TESTS
+from .catalog_devinfra import DEV_LANES_HARNESS, DEV_LANES_HOOKS
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -49,7 +49,7 @@ _WORLD_STATE = f"{_REPORTING_TESTS}/test_world_state.py"
 # not, which left the Family claiming DERIVABLE_COMPLETE for a surface whose
 # checkout normalization nothing in the selected set exercised.
 _HOOK_CHECKOUT_CONTRACT = (
-    f"{DEV_LANES_TESTS}::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
+    f"{DEV_LANES_HOOKS}::TestHookCheckoutContract::test_fresh_autocrlf_clone_keeps_posix_hook_bytes"
 )
 
 # D22-b. `test_world_state.py` holds three `live`-marked tests alongside its
@@ -195,7 +195,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # and provenance gates it on this Family's triggers -- so this Family
             # has to name that module, or an edit to the case itself would never
             # trigger the only Family that binds it.
-            extra_triggers=(DEV_LANES_TESTS,),
+            extra_triggers=(DEV_LANES_HOOKS, DEV_LANES_HARNESS),
         ),
         _family(
             "epoptis.dependency_reporting",

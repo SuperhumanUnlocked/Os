@@ -64,6 +64,12 @@ from .identity import (
     strict_object,
     validate_digest,
 )
+from .member_coverage import (
+    enforce_bound_member_coverage,
+    prepare_node_trace,
+    provider_environment,
+    trace_plugin_argv,
+)
 from .source import collect_development_changeset
 
 _PYTEST_PROVIDERS = frozenset({PYTEST_PROVIDER, ELEVATED_PYTEST_PROVIDER})
@@ -556,7 +562,10 @@ def build_provider_invocation(
     if batch.provider in _PYTEST_PROVIDERS:
         prefix = "pytest" if batch.provider == PYTEST_PROVIDER else "pytest-elevated"
         selectors = tuple(sorted({_selector(item.member_id, prefix) for item in batch.members}))
-        argv = (str(canonical_python), "-m", "pytest", *selectors, *pytest_policy)
+        argv = (
+            str(canonical_python), "-m", "pytest", *trace_plugin_argv(plan, batch),
+            *selectors, *pytest_policy,
+        )
     elif batch.provider == FULL_PYTEST_PROVIDER:
         selectors = tuple(_selector(item.member_id, "pytest") for item in batch.members)
         uncovered = sorted(
@@ -572,8 +581,9 @@ def build_provider_invocation(
                 f"Full pytest scope does not cover substituted selectors {uncovered}"
             )
         argv = (
-            str(canonical_python), "-m", "pytest", *_FULL_PYTEST_SCOPE,
-            *_full_pytest_deselect_argv(plan.lifecycle), *pytest_policy,
+            str(canonical_python), "-m", "pytest", *trace_plugin_argv(plan, batch),
+            *_FULL_PYTEST_SCOPE, *_full_pytest_deselect_argv(plan.lifecycle),
+            *pytest_policy,
         )
     elif batch.provider == POWERSHELL_SMOKE_PROVIDER:
         if len(batch.members) != 1:
@@ -600,7 +610,14 @@ SourceProbe = Callable[[], str]
 
 
 def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, check=False)
+    return subprocess.run(
+        argv,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=provider_environment(cwd, inherit_addopts=True),
+    )
 
 
 def _result_detail(completed: Any) -> str:
@@ -657,6 +674,7 @@ def execute_plan_batch(
         powershell_path=powershell_path,
         parallel_pytest=False,
     )
+    prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
     try:
@@ -680,6 +698,7 @@ def execute_plan_batch(
     if after != plan.source_identity:
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "development identity changed during provider execution"
+    enforce_bound_member_coverage(plan, batch, outcome)
 
     result = ProviderResult(
         SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail

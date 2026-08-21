@@ -8,8 +8,6 @@ for what *may* be done; this describes what the tool *does*. Where they disagree
 `master.md` wins and this sheet is the thing that is wrong. Runtime truth is git plus
 the run control state; `status` is a projection of those, never their source.
 
-Everything below was verified against the live tool.
-
 ---
 
 ## 1. Command surface
@@ -21,18 +19,20 @@ out in `-RepoRoot` — except for `retire`, which never guesses what it deletes.
 
 | Command | Purpose |
 |---|---|
-| `status` | Read-only projection of every worktree: observed git facts, derived verdicts, and the active run. The one command that is always safe. |
+| `status` | Read-only projection of every worktree: observed git facts, derived verdicts, and the active run. Always safe unless `-Fetch`. |
+| `selfcheck` | Read-only cross-check of the status derivation against an independent plain-Git oracle. Structured facts, never console scraping. Agreement is `PASS`; a disagreement is `BLOCKED` and names the differing fact. Never fetches, never mutates, never asserts assignment or Maintenance authority. |
 | `preflight` | The integration preconditions on their own, without starting anything. |
 | `assign` | Create a lane branch from `origin/master` and push it with upstream. |
 | `sync prepare` | Fetch and merge `origin/master` into the lane branch, without committing. |
 | `sync finalize` | Commit and push exactly the sync that `sync prepare` staged. |
 | `retire` | Delete a landed lane branch: leased remote delete, then local `branch -d`. |
+| `park` | Detach a registered worktree at freshly proven `origin/master`. Releases occupancy; does not delete the branch. |
 | `recover lock` | Re-own a run whose owner is provably gone, and stop there. |
 | `recover resume` | Re-own, prove the run's state-hash binding, then **print** its continuation. |
 | `recover abort` | Re-own, then restore the recorded pre-run state. |
 | `integrate start` | The whole T3 ladder: prepare, run every batch this shell may run, hand off the rest. |
 | `integrate elevated` | Run the handed-off batches in the shell that holds the privilege. Needs only `-RunId`. |
-| `integrate continue` | Find the receipts, assemble the bundle, verify — ending at `VERIFIED`. |
+| `integrate continue` | Fetch for the state-hash re-read, then resume orchestration: remaining standard batches, elevated handoff if still owed, or assemble and verify. |
 | `prepare` | Create the merge candidate and its candidate-bound T3 plan, hand-driven. |
 | `verify` | Validate the exact bundle against the exact candidate; promote to `VERIFIED`. |
 | `abort` | Undo a run that has published nothing, and prove the undo. |
@@ -46,8 +46,9 @@ records which entry point opened it, and only offers the matching continuation.
 
 ## 2. Preview and `-Apply`
 
-`assign`, `sync`, `retire` and `recover` default to a **preview**: they print the exact
-command list and one verdict per precondition, and mutate nothing.
+`assign`, `sync`, `retire`, `park` and `recover` default to a **preview**: they print the exact
+command list and one verdict per precondition, and mutate nothing. `status`, `selfcheck` and
+`preflight` take no `-Apply`.
 
 **`-Apply` re-proves every precondition itself.** The preview's verdict is never carried
 over — a preview is a statement about the repository a moment ago. For `retire`,
@@ -77,6 +78,17 @@ RECEIPT_PATH=<path-or-empty>
 | `BLOCKED` | **2** | A refusal — whichever guard produced it. |
 | `ERROR` | **3** | The controller itself failed; the verdict is about the tool, not the repository. |
 
+Console colour of the `RESULT=` line (operator glance only):
+
+| RESULT | Colour |
+|---|---|
+| `PASS` | Green |
+| `FAIL` | Red |
+| `BLOCKED` | Red |
+| `ERROR` | Yellow |
+
+Colour is console state, never result bytes. Redirected or piped runs capture the same four lines they always did.
+
 One code per verdict, the same mapping `tools\lane-exec.ps1` speaks. **A refusal is a
 refusal whichever guard caught it** — a completed preview with a blocking verdict, a
 failed precondition, a wrong phase, a malformed invocation and a merge conflict all read
@@ -99,9 +111,10 @@ IDLE ─┬─ INTEGRATING ── VERIFIED ── RELEASED
       ├─ ASSIGNING ──── ASSIGN_LOCAL_CREATED_PENDING_PUSH ──── ASSIGNED
       ├─ SYNC_PREPARING ─┬─ SYNC_PREPARED ─ SYNC_COMMITTED_PENDING_PUSH ─ SYNCED
       │                  └─ SYNC_CONFLICT
-      └─ RETIRING ────── RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE ── RETIRED
+      ├─ RETIRING ────── RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE ── RETIRED
+      └─ PARKING ─────── PARK_DETACHED_PENDING_CLOSE ── PARKED
 
-  INTEGRATING · VERIFIED · SYNC_PREPARING · SYNC_PREPARED · SYNC_CONFLICT
+  INTEGRATING · VERIFIED · SYNC_PREPARING · SYNC_PREPARED · SYNC_CONFLICT · PARKING
        └── abort ──> ABORTED ──> IDLE
 ```
 
@@ -109,7 +122,7 @@ A command invoked in an illegal phase is refused and **leaves the control state
 untouched**. Terminal runs are archived out of the active slot, so the next run can
 acquire while the closed one stays readable.
 
-### The three pending states, and `SYNC_CONFLICT`
+### Pending states, and `SYNC_CONFLICT`
 
 A pending state means a mutation has been performed that **may already have reached the
 remote**. There is no pre-run state to return to, so there is no rollback — only a
@@ -120,9 +133,10 @@ verified continuation, or escalation.
 | `ASSIGN_LOCAL_CREATED_PENDING_PUSH` | Branch created locally, push unproven | `assign -NewBranch <name> -Apply` again |
 | `SYNC_COMMITTED_PENDING_PUSH` | Sync committed, push unproven | `sync finalize -Apply` again |
 | `RETIRE_REMOTE_DELETED_PENDING_LOCAL_DELETE` | Remote branch deleted, local `-d` outstanding | `retire -Branch <name> -Apply` again |
+| `PARK_DETACHED_PENDING_CLOSE` | Worktree already detached at the recorded SHA, run not yet archived | `park -RepoRoot <target> -Apply` again |
 | `SYNC_CONFLICT` | The merge left conflicts for a human | Resolve by hand, then `sync prepare -Apply` — or `abort` |
 
-`abort` is refused from the three pending states and says so. `SYNC_CONFLICT` is *not*
+`abort` is refused from the pending states and says so. `SYNC_CONFLICT` is *not*
 pending — nothing is published — so it can also be aborted.
 
 ---
@@ -140,6 +154,10 @@ Remote-relative verdicts (`SYNC_REQUIRED`, `RETIREMENT_ELIGIBLE`, `UPSTREAM_STAT
 - **`-Fetch` is refused while a run is non-IDLE** and the refusal is the answer
   (`BLOCKED`/2): a fetch would move `origin/master` under proofs the run already
   recorded. The run-bound state is shown instead.
+- `park -Apply` also fetches, so **any non-IDLE run blocks park** before that fetch.
+  Policy refusals (unregistered worktree, dirty porcelain, merge/rebase/in-progress
+  Git, non-IDLE) are `BLOCKED` and mutate nothing. Fetch/resolve/checkout operational
+  failure is `ERROR`.
 
 Freshness is never implied. A fetch that ran is evidence; elapsed time is not.
 
@@ -172,9 +190,15 @@ migrates it by name.
 
 ## 7. `abort`
 
-`abort` is not journal deletion. It runs `git merge --abort` (tolerated when no merge is
-open), switches to the **recorded** return branch, then **proves** the tip equals the
-recorded pre-run SHA and the worktree is clean. Only then is the run closed and archived.
+`abort` is not journal deletion. For integrate/sync it runs `git merge --abort` (tolerated
+when no merge is open), switches to the **recorded** return branch, then **proves** the
+tip equals the recorded pre-run SHA and the worktree is clean. Only then is the run
+closed and archived.
+
+Park abort is the exception: it is valid only from `PARKING`, before the detach, and it
+closes the run **without** switching back onto the vacated branch. After detach,
+`PARK_DETACHED_PENDING_CLOSE` is pending — `abort` is refused; `park -Apply` on the same
+`-RepoRoot` proves clean detached HEAD at the recorded SHA and closes.
 
 Any failure of that proof leaves the control state in place and returns `BLOCKED` — the
 state a recovery needs to still be able to read.
@@ -185,6 +209,13 @@ state a recovery needs to still be able to read.
 
 Real limits, so nobody discovers them at 2 a.m.
 
+- **`park` detaches; it does not delete.** `-RepoRoot` must be a registered non-bare
+  worktree. The target ref is fixed `origin/master`. There is no worktree/target-ref
+  parameter and no `-ForceActive`. Re-parking a worktree already detached at the
+  freshly fetched `origin/master` is idempotent `PASS`. Parking the primary worktree
+  leaves it detached and integration-ineligible until a valid successor/non-master
+  branch is assigned or checked out. `retire` stays occupancy-detection-only and never
+  auto-parks.
 - **`retire` is grammar-only.** It refuses any branch that does not match
   `Lane<n>_<Type>_BL<number>_<Name>`. Branches created before that grammar existed are
   **explicit PL manual work** — the tool will not delete them, by design.
@@ -192,11 +223,14 @@ Real limits, so nobody discovers them at 2 a.m.
   needs `-Gate -Lane -CanonicalPython -EvidencePlanPath -BatchId -AttestationOutput
   -ExecutionOwner`. The D9 handoff removes transported values from the **T3 integrate**
   path only, because it is bound to a run's control state and a development gate has no
-  run. Closing this rides on BL-135's environment work.
+  run.
 - **`release` prints its return switch, it does not run it.** After `RELEASED` the tool
   prints `git switch <return branch>`; leaving master is the operator's step.
-- **There is no `selfcheck` command.** Nothing verifies the controller against its own
-  documented surface. That andock sits with BL-136.
+- **`selfcheck` is a cross-check, not an authority.** It compares the production status
+  derivation with an independent plain-Git derivation and stops at technical Git/controller
+  facts. It does not fetch, does not mutate, and does not infer or assert PM assignment,
+  BL ownership, Maintenance authorization, or operating-mode policy. A named disagreement
+  is `BLOCKED` / 2, never `FAIL`.
 - **The controller never commits or pushes on the integration path.** The merge commit,
   the master push and `release` stay human — that is the accountability point.
 
@@ -216,15 +250,16 @@ git commit -m "<type>(<scope>): <subject>"
 git push
 ```
 
-**2 — prove the worktree is clean and the branch is level**
+**2 — confirm `status` projection: clean, level, idle**
 
 ```powershell
 cd D:\Gepetto_Os
-git status --porcelain          # must print nothing
 .\tools\dev-lanes.ps1 status -RepoRoot D:\Gepetto_Os
 ```
 
-`WORKTREE_STATE: CLEAN`, `UPSTREAM_STATE: LEVEL`, `PHASE: IDLE`.
+`WORKTREE_STATE: CLEAN`, `UPSTREAM_STATE: LEVEL`, `PHASE: IDLE`. `status` derives WORKTREE_STATE; there is no separate `git status --porcelain` Golden-Path step. `integrate start` independently re-proves a clean worktree in binding preflight.
+
+Controller-owned Python children (provenance, dep_surface, T3) are launched through `Invoke-CanonicalPython`, which prepends the lane root on the child's PYTHONPATH and restores the parent environment afterwards. No manual `$env:PYTHONPATH` bootstrap.
 
 **3 — start the run**
 

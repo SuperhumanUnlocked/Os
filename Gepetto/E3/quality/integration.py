@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -77,6 +76,11 @@ from .identity import (
     strict_object,
     validate_digest,
 )
+from .member_coverage import (
+    enforce_bound_member_coverage,
+    prepare_node_trace,
+    provider_environment,
+)
 from .planner import plan_development
 from .source import collect_development_changeset
 
@@ -91,8 +95,7 @@ def _default_runner(
     argv: tuple[str, ...], cwd: Path
 ) -> subprocess.CompletedProcess[str]:
     """Run T3 evidence without inheriting a foreign development-gate policy."""
-    environment = dict(os.environ)
-    environment.pop("PYTEST_ADDOPTS", None)
+    environment = provider_environment(cwd, inherit_addopts=False)
     return subprocess.run(
         argv,
         cwd=cwd,
@@ -483,6 +486,7 @@ def execute_integration_batch(
         parallel_pytest=True,
         pytest_basetemp=pytest_basetemp,
     )
+    prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR
     detail = "provider did not execute"
     try:
@@ -504,6 +508,7 @@ def execute_integration_batch(
     if not after or integration_identity(after, catalog.digest) != plan.source_identity:
         outcome = ProviderOutcome.EXECUTION_ERROR
         detail = "prepared candidate changed during provider execution"
+    enforce_bound_member_coverage(plan, batch, outcome)
     result = ProviderResult(
         SCHEMA_VERSION, batch.id, batch.provider, invocation.identity, outcome, detail
     )

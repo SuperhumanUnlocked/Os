@@ -83,8 +83,7 @@ _AUTHOR_EMAIL = "drill@example.invalid"
 
 LANE_ROOT = Path(__file__).resolve().parents[3]
 
-# The controller under drill. Named once: three modules used to spell this
-# same path out for themselves.
+# The controller under drill. Named once so every drill module shares the path.
 CONTROLLER = LANE_ROOT / "tools" / "dev-lanes.ps1"
 
 # What dev-lanes.ps1 actually reaches for inside the repo it is pointed at: the
@@ -105,6 +104,8 @@ MIRRORED_MODULES: tuple[str, ...] = (
     "Gepetto/E3/quality/execution.py",
     "Gepetto/E3/quality/identity.py",
     "Gepetto/E3/quality/integration.py",
+    "Gepetto/E3/quality/gepetto_node_trace.py",
+    "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/source.py",
 )
@@ -695,6 +696,8 @@ class DrillRepo:
         # around its own repository's guards would be drilling nothing.
         if provider_stub:
             self.write(PROVIDER_STUB_PATH, PROVIDER_STUB_SOURCE)
+            from Gepetto.E3.quality.member_coverage import plant_member_stubs
+            plant_member_stubs(self.root)
 
         hooks_dir = self.root / HOOKS_PATH
         if hooks:
@@ -737,6 +740,18 @@ class DrillRepo:
             tip=tip,
         )
 
+    def add_worktree(self, name: str, branch: str) -> Path:
+        """Link a second worktree on ``branch``. ``branch`` must not already be
+        checked out in this repo -- git refuses a double occupancy."""
+        path = self.base / name
+        self.git(self.root, "worktree", "add", str(path), branch)
+        return path
+
+    def is_detached(self, *, repo: Path | None = None) -> bool:
+        cwd = self.root if repo is None else repo
+        result = self.git(cwd, "symbolic-ref", "-q", "HEAD", check=False)
+        return result.returncode != 0
+
     def _dev_lanes_invocation(
         self,
         command: str,
@@ -744,6 +759,7 @@ class DrillRepo:
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
         edition: ShellEdition | None = None,
+        repo_root: Path | None = None,
     ) -> tuple[list[str], dict[str, str]]:
         """The exact argv and environment a controller drill runs with.
 
@@ -756,10 +772,11 @@ class DrillRepo:
         env.pop("GEPETTO_HOOK_SELFTEST", None)
         if env_extra:
             env.update(env_extra)
+        root = self.root if repo_root is None else repo_root
         argv = [
             str(chosen.path), "-NoProfile", "-NonInteractive",
             "-ExecutionPolicy", "Bypass", "-File", str(tool),
-            command, "-RepoRoot", str(self.root), *extra,
+            command, "-RepoRoot", str(root), *extra,
         ]
         return argv, env
 
@@ -769,6 +786,7 @@ class DrillRepo:
         *extra: str,
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
+        repo_root: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Drive the live ``dev-lanes.ps1`` against this temp repo.
 
@@ -777,7 +795,7 @@ class DrillRepo:
         modules -- not the lane root's -- are the ones under test.
         """
         argv, env = self._dev_lanes_invocation(
-            command, *extra, env_extra=env_extra, tool=tool,
+            command, *extra, env_extra=env_extra, tool=tool, repo_root=repo_root,
         )
         return subprocess.run(
             argv, capture_output=True, text=True, cwd=str(self.root), env=env,
@@ -791,6 +809,7 @@ class DrillRepo:
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
         edition: ShellEdition | None = None,
+        repo_root: Path | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         """The same run as :meth:`run_dev_lanes`, captured as raw bytes.
 
@@ -801,21 +820,32 @@ class DrillRepo:
         """
         argv, env = self._dev_lanes_invocation(
             command, *extra, env_extra=env_extra, tool=tool, edition=edition,
+            repo_root=repo_root,
         )
         return subprocess.run(
             argv, capture_output=True, cwd=str(self.root), env=env, check=False,
         )
 
-    def snapshot_refs(self) -> dict[str, str]:
-        """Every ref plus HEAD and worktree state -- the mutation-freeness oracle."""
-        listed = self.out(self.root, "for-each-ref", "--format=%(refname) %(objectname)")
+    def snapshot_refs(self, *, repo: Path | None = None) -> dict[str, str]:
+        """Every ref plus HEAD, porcelain and in-progress Git -- the mutation-freeness oracle."""
+        cwd = self.root if repo is None else repo
+        listed = self.out(cwd, "for-each-ref", "--format=%(refname) %(objectname)")
         snapshot = {
             line.split(" ", 1)[0]: line.split(" ", 1)[1]
             for line in listed.splitlines() if " " in line
         }
-        snapshot["HEAD"] = self.sha("HEAD")
-        snapshot["@checked-out"] = self.checked_out
-        snapshot["@status"] = self.out(self.root, "status", "--porcelain")
+        snapshot["HEAD"] = self.sha("HEAD", repo=cwd)
+        abbrev = self.git(cwd, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+        snapshot["@checked-out"] = abbrev.stdout.strip() if abbrev.returncode == 0 else ""
+        snapshot["@status"] = self.out(cwd, "status", "--porcelain")
+        git_dir = Path(self.out(cwd, "rev-parse", "--absolute-git-dir"))
+        for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+            path = git_dir / name
+            snapshot[f"@{name}"] = (
+                path.read_text(encoding="utf-8") if path.is_file() else ""
+            )
+        for name in ("rebase-merge", "rebase-apply"):
+            snapshot[f"@{name}"] = "yes" if (git_dir / name).is_dir() else ""
         return snapshot
 
     def fetch_record(self) -> str:
@@ -1104,6 +1134,18 @@ class DrillRepo:
                 f"{sys.version_info.major}.{sys.version_info.minor}"
             ),
         )
+        batch = next((item for item in plan.batches if item.id == batch_id), None)
+        if batch is None:
+            raise DrillError(f"plan has no batch {batch_id}")
+        from Gepetto.E3.quality.member_coverage import write_covering_trace_from_argv
+
+        def runner(argv, cwd):
+            if returncode == 0:
+                write_covering_trace_from_argv(argv, batch)
+            return subprocess.CompletedProcess(
+                list(argv), returncode, "provider stand-in", ""
+            )
+
         receipt = execute_integration_batch(
             plan=plan,
             catalog=_catalog(root, execution_owner),
@@ -1114,9 +1156,7 @@ class DrillRepo:
             lane_root=root,
             canonical_python=Path(canonical_python).resolve(),
             powershell_path=Path(_first_edition().path),
-            runner=lambda argv, cwd: subprocess.CompletedProcess(
-                list(argv), returncode, "provider stand-in", ""
-            ),
+            runner=runner,
         )
         target = self.receipt_path(batch_id)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1169,11 +1209,9 @@ def build_drill_repo(tmp_path: Path, *, name: str = "work", commits: int = 3) ->
 # ============================================================================
 # shared drill helpers
 # ============================================================================
-# Every drill module in this package needs the same handful of operations, and
-# each used to carry its own byte-identical copy: five of `output`, four
-# of `result_block`, three of the mutation-freeness pair. They live here because
-# this is the module all of them already import, and because a contract parser
-# that exists five times is five places for the contract to drift apart.
+# Shared by every drill module in this package. They live here because this is
+# the module all of them already import, and because a contract parser that
+# exists in each caller is several places for the D8 block to drift apart.
 
 
 def output(result) -> str:
@@ -1271,8 +1309,16 @@ def restore_push(repo: DrillRepo) -> None:
     repo.git(repo.root, "config", "--local", "--unset", "remote.origin.pushurl")
 
 
+def controller_paths() -> tuple[Path, ...]:
+    """Facade plus every dotted sibling. Static greps must cover this set."""
+    tools = LANE_ROOT / "tools"
+    facade = tools / "dev-lanes.ps1"
+    siblings = tuple(sorted(tools.glob("dev-lanes.*.ps1")))
+    return (facade, *siblings)
+
+
 def controller_source() -> str:
-    return CONTROLLER.read_text(encoding="utf-8")
+    return "\n".join(path.read_text(encoding="utf-8") for path in controller_paths())
 
 
 _MESSAGE_LINE = re.compile(

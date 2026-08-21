@@ -791,7 +791,7 @@ def test_apply_is_refused_on_the_integration_commands(lane: DrillRepo) -> None:
     text = _output(result)
 
     assert result.returncode == EXIT_ILLEGAL, text
-    assert "-Apply is valid only for: assign, sync, retire, recover" in text
+    assert "-Apply is valid only for: assign, sync, retire, park, recover" in text
 
 
 @pytest.mark.parametrize(
@@ -884,15 +884,6 @@ def test_every_new_terminal_path_emits_the_result_block(
 
 # --- (i) D17 as a static property of the implementation -------------------
 
-# Lines that PRODUCE OPERATOR TEXT rather than run git. The tool legitimately
-# reports 'clean' as a worktree verdict and prints `commit`/`push` command lines
-# for the operator to read, so a grep that did not separate code from prose would
-# fail on the tool's own messages and prove nothing about its behaviour.
-_MESSAGE_LINE = re.compile(
-    r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
-)
-
-
 def test_git_is_only_reachable_through_the_single_wrapper() -> None:
     """What makes the grep below exhaustive rather than a sample.
 
@@ -937,9 +928,9 @@ def test_the_publication_verbs_appear_only_where_the_matrix_allows_them() -> Non
 def test_the_header_states_the_d17_mutation_matrix() -> None:
     header = _tool_source().split("#>", 1)[0]
     assert "MUTATION MATRIX (D17)" in header
-    for command in ("status", "preflight", "assign", "sync prepare", "sync finalize",
-                    "prepare", "verify", "abort", "release", "retire",
-                    "recover lock", "recover resume", "recover abort"):
+    for command in ("status", "selfcheck", "preflight", "assign", "sync prepare",
+                    "sync finalize", "prepare", "verify", "abort", "release",
+                    "retire", "park", "recover lock", "recover resume", "recover abort"):
         assert re.search(rf"^\s+{re.escape(command)}\s{{2,}}", header, re.MULTILINE), command
     assert "FORBIDDEN FOR EVERY COMMAND, without exception:" in header
     assert "reset --hard | clean | stash | unleased force-push | branch -D" in header
