@@ -122,9 +122,9 @@ pytestmark = [
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/lane-exec.ps1 missing"),
 ]
 
-# The wrapper shells out to `python -m Gepetto.E3.devtools.provenance` with
-# PYTHONPATH pinned to the lane root, so a disposable lane needs a real (tiny)
-# copy of that package to be a genuine lane at all.
+# PYTHONPATH is the lane root. Provenance and T1 provider execution both import
+# Gepetto from here, so the disposable tree must carry the production modules
+# those paths load, including execution's member-coverage import closure.
 _MIRRORED = (
     "Gepetto/__init__.py",
     "Gepetto/E3/__init__.py",
@@ -142,6 +142,8 @@ _MIRRORED = (
     "Gepetto/E3/quality/catalog_shared.py",
     "Gepetto/E3/quality/planner.py",
     "Gepetto/E3/quality/execution.py",
+    "Gepetto/E3/quality/gepetto_node_trace.py",
+    "Gepetto/E3/quality/member_coverage.py",
     "Gepetto/E3/quality/source.py",
     "Gepetto/E3/quality/integration.py",
 )
