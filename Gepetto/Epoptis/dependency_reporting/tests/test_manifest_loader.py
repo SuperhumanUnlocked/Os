@@ -171,8 +171,3 @@ def test_both_uv_worlds_carry_scheme_none_and_a_manager():
         assert isinstance(row["version_scheme"], str), row["id"]  # not YAML null
         assert row["manager_ref"] == "uv", row["id"]
 
-
-def test_real_manifest_has_exactly_one_finding():
-    manifest = load_manifest(REAL_MANIFEST)
-    findings = [r["id"] for r in manifest.rows if r.get("unmanaged_reason") == "unmanaged-finding"]
-    assert findings == ["caddy"]

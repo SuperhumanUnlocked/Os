@@ -122,7 +122,7 @@ def _fake_uv(stdout="uv 0.12.1\n", returncode=0, stderr=""):
     return run
 
 
-def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.11.28"\n'):
+def _pyproject(tmp_path, tool_uv='[tool.uv]\nrequired-version = ">=0.11.29"\n'):
     p = tmp_path / "pyproject.toml"
     p.write_text(
         '[project]\nname = "gepetto-device-agent"\nversion = "0.0.0"\n' + tool_uv,
@@ -138,12 +138,12 @@ def _gate(tmp_path, monkeypatch, installed, tool_uv=None, returncode=0):
     return bv.main(["check-uv-version", "--pyproject", str(py), "--uv-bin", "/usr/bin/uv"])
 
 
-# 0.11.9 and 0.11.28 are the pair a string compare gets wrong; 0.12.1 is what
+# 0.11.9 and 0.11.29 are the pair a string compare gets wrong; 0.12.1 is what
 # the device actually reports and what this gate exists to let through.
 @pytest.mark.parametrize("installed, expected", [
     ("uv 0.11.9\n", 1),
     ("uv 0.11.27\n", 1),
-    ("uv 0.11.28\n", 0),
+    ("uv 0.11.28\n", 1),   # previous floor, now below policy (BL-132 AP-3)
     ("uv 0.11.29\n", 0),
     ("uv 0.12.1\n", 0),
     ("uv 1.0.0\n", 0),
@@ -151,7 +151,7 @@ def _gate(tmp_path, monkeypatch, installed, tool_uv=None, returncode=0):
 def test_check_uv_version_floor(tmp_path, monkeypatch, capsys, installed, expected):
     assert _gate(tmp_path, monkeypatch, installed) == expected
     if expected:
-        assert "below the bundle policy >=0.11.28" in capsys.readouterr().err
+        assert "below the bundle policy >=0.11.29" in capsys.readouterr().err
 
 
 def test_check_uv_version_accepts_version_with_build_suffix(tmp_path, monkeypatch):
@@ -172,7 +172,7 @@ def test_check_uv_version_policy_key_missing(tmp_path, monkeypatch, capsys):
     assert "no [tool.uv] required-version" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("spec", ['"==0.11.28"', '"<0.12"', '"~=0.11.28"', '">=0.11"'])
+@pytest.mark.parametrize("spec", ['"==0.11.29"', '"<0.12"', '"~=0.11.29"', '">=0.11"'])
 def test_check_uv_version_rejects_non_minimum_operator(tmp_path, monkeypatch, capsys, spec):
     tool_uv = "[tool.uv]\nrequired-version = %s\n" % spec
     # Fail-closed even though the installed uv is far above any of these.
@@ -217,7 +217,7 @@ def test_activate_sh_delegates_the_uv_gate():
     text = (Path(bv.__file__).parent / "activate.sh").read_text(encoding="utf-8")
     assert "check-uv-version" in text
     assert "--pyproject" in text
-    assert "0.11.28" not in text, "activate.sh must read the floor from pyproject, not pin it"
+    assert "0.11.29" not in text, "activate.sh must read the floor from pyproject, not pin it"
 
 
 # === health polling (mocked opener; zero real I/O) ===

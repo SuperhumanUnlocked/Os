@@ -479,9 +479,17 @@ def test_a_stale_lock_is_reported_as_not_current(tmp_path):
     shutil.copyfile(REPO_ROOT / "uv.lock", world / "uv.lock")
     shutil.copyfile(REPO_ROOT / ".python-version", world / ".python-version")
     text = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    (world / "pyproject.toml").write_text(
-        text.replace('"packaging>=24,<27",', '"packaging>=24,<27",\n    "rich>=13,<14",'), encoding="utf-8"
+    # Inject a dependency the copied lock cannot satisfy. Anchored on the
+    # dependencies-table opening, not on any one specifier string: anchoring on a
+    # specifier made this fixture silently degrade into a no-op the moment BL-132
+    # AP-3 rewrote that declaration, and a no-op here reports "conforms".
+    staged = text.replace(
+        "dependencies = [" + chr(10),
+        'dependencies = [' + chr(10) + '    "rich>=13,<14",' + chr(10),
+        1,
     )
+    assert staged != text, "stale-lock fixture failed to inject its extra dependency"
+    (world / "pyproject.toml").write_text(staged, encoding="utf-8")
 
     before = fingerprint()
     check = w.check_lock_currency(world, Path(sys.executable))

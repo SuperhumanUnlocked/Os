@@ -610,7 +610,7 @@ if ($CheckUpdates -and $WingetAvailable) {
 
 Write-Host "[8/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
-$UvRequiredMin = "0.11.28"
+$UvRequiredMin = "0.11.29"
 $UvVersion = $null
 try {
     $uvOut = & uv --version 2>$null
