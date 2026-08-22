@@ -327,10 +327,10 @@ def test_both_views_show_a_capped_row(tmp_path):
     report = _stub_report(tmp_path, capped=True)
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
     capped = dec.capped_declarations(declarations)
-    assert [d["name"] for d in capped] == ["mcp"]
+    assert [d["name"] for d in capped] == ["fastmcp"]
 
     # JSON view: the existing note field carries it.
-    note = next(d for d in declarations if d["name"] == "mcp")["upstream_note"]
+    note = next(d for d in declarations if d["name"] == "fastmcp")["upstream_note"]
     assert "ceiling is its own declaration" in note
 
     # Markdown view: the row is marked and called out separately.
@@ -352,7 +352,7 @@ def _next_micro(installed: str | None) -> str:
     every declaration with an upper bound come out capped and the test look like
     a bug in the containment check. It was a bug in the fixture: `99.0.0` really
     does violate `<1.0`. Bumping the micro keeps every row behind-but-permitted,
-    so `mcp` is the only capped row and the test measures what it claims to.
+    so `fastmcp` is the only capped row and the test measures what it claims to.
     """
     from packaging.version import InvalidVersion, Version
 
@@ -372,7 +372,7 @@ def _stub_report(tmp_path, capped=False):
             return ad.UpstreamResult(status=ad.STATUS_SOURCE_UNAVAILABLE, error="offline")
 
         def lookup_package(self, package, installed=None):  # noqa: ARG002
-            version = "2.0.0" if (capped and package == "mcp") else _next_micro(installed)
+            version = "4.0.0" if (capped and package == "fastmcp") else _next_micro(installed)
             slim = ad.slim_simple_payload(
                 _payload([version], files=[(f"{package}-{version}-py3-none-any.whl", False, "2024-03-04T05:06:07Z")])
             )
@@ -512,7 +512,7 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 23
+    assert len(declarations) == 24
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)
