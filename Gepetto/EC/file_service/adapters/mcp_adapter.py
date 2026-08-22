@@ -23,7 +23,7 @@
 #   - "Gepetto.M2.Flow.OperationRouter"
 #   - "Gepetto.M2.Flow.ConfirmationHub"
 # DependsOn:
-#   - "pip:mcp"
+#   - "pip:fastmcp"
 # ---
 
 """MCP server adapter for external LLM clients (Claude/ChatGPT Desktop).
@@ -41,12 +41,14 @@ import logging
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Literal, Optional
 
-# FastMCP
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
+# FastMCP -- the standalone framework, not the MCP SDK's bundled copy. The SDK
+# stays a transitive dependency of FastMCP; nothing here imports it directly.
+from fastmcp import FastMCP
+from fastmcp.tools import Tool
 from pydantic import Field, WithJsonSchema
 
 # Tool text+hints from shared catalog (single source with worker schema).
@@ -92,17 +94,20 @@ from ..identity_resolver import resolve_identity
 _logger = logging.getLogger(__name__)
 
 
-# hint->ToolAnnotations mapping lives here (not the catalog leaf) to keep
-# the leaf stdlib-only.
-_READ_ONLY_ANNOTATION = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
-_WRITE_ANNOTATION = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=False,
-    idempotentHint=False, openWorldHint=False,
-)
-_DESTRUCTIVE_ANNOTATION = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=True,
-    idempotentHint=False, openWorldHint=False,
-)
+# hint->annotations mapping lives here (not the catalog leaf) to keep the leaf
+# stdlib-only. Declared as plain dicts: FastMCP accepts the mapping form on its
+# public registration API and builds the ToolAnnotations model itself, so the
+# MCP SDK's type is never imported here. Wire-equivalent -- the emitted
+# annotations block is byte-identical either way.
+_READ_ONLY_ANNOTATION = {"readOnlyHint": True, "openWorldHint": False}
+_WRITE_ANNOTATION = {
+    "readOnlyHint": False, "destructiveHint": False,
+    "idempotentHint": False, "openWorldHint": False,
+}
+_DESTRUCTIVE_ANNOTATION = {
+    "readOnlyHint": False, "destructiveHint": True,
+    "idempotentHint": False, "openWorldHint": False,
+}
 
 
 # --- canonical declarations consumed by the handlers (BL-122 AP-5, C=P=R) ---
@@ -158,7 +163,7 @@ def _env_truthy(value: Optional[str]) -> bool:
     return value is not None and value.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _annotations_for(hint: str) -> ToolAnnotations:
+def _annotations_for(hint: str) -> dict:
     """Project a catalog mcp_hint into MCP ToolAnnotations."""
     if hint == "read_only":
         return _READ_ONLY_ANNOTATION
@@ -167,11 +172,30 @@ def _annotations_for(hint: str) -> ToolAnnotations:
     return _DESTRUCTIVE_ANNOTATION  # "destructive"
 
 
+# FastMCP registration settings this server pins for EVERY tool, independent of
+# any catalog text. Sourced from one object so the production seam and any
+# probe that registers through it cannot disagree.
+#
+#   output_schema=None   The `-> dict` return annotation is a Python-side
+#                        declaration, not a wire contract. Left to FastMCP it
+#                        derives an `outputSchema` no catalog entry declares.
+#   run_in_thread=False  FastMCP dispatches a sync tool on an anyio worker
+#                        thread by default. Access handlers reach SQLite-backed
+#                        governance state through one process-static
+#                        OperationRouter, so they stay on the caller thread and
+#                        the serial execution model is unchanged.
+_REGISTRATION_SETTINGS: dict[str, object] = {
+    "output_schema": None,
+    "run_in_thread": False,
+}
+
+
 def _catalog_meta(name: str) -> dict:
-    """description + annotations for one tool, both from the catalog."""
+    """Registration kwargs for one tool: catalog text + the pinned settings."""
     return {
         "description": mcp_docstring(name),
         "annotations": _annotations_for(mcp_hint(name)),
+        **_REGISTRATION_SETTINGS,
     }
 
 
@@ -923,17 +947,26 @@ def _strip_titles(node: object) -> None:
     _strip_titles(node.get("items"))
 
 
-def apply_schema_policy(mcp: FastMCP) -> None:
+def apply_schema_policy(tools: Sequence[Tool]) -> None:
     """Apply wire-shaping policy to every registered tool's inputSchema.
 
     The single site where the emitted schema is shaped after pydantic builds
     it. Today that is D6 title suppression; it runs post-registration because
     the root title comes from the generated arg model, which neither Field nor
     WithJsonSchema can reach.
+
+    Takes the Tool handles registration returned, not the server: FastMCP's own
+    tool inventory is reachable only through an async accessor, and the handle
+    IS the object the server serves -- mutating `tool.parameters` here is what
+    reaches the wire.
+
+    The root `additionalProperties: false` FastMCP emits is NOT stripped. It is
+    a true statement about this server: the generated arg model rejects an
+    undeclared argument, so the wire and the runtime agree.
     """
     if not _SUPPRESS_TITLES:
         return
-    for tool in mcp._tool_manager.list_tools():
+    for tool in tools:
         _strip_titles(tool.parameters)
 
 
@@ -994,12 +1027,14 @@ def _make_dispatch(handler):
     return lambda **kwargs: handler(**kwargs)
 
 
-def tools_list_projection(mcp: FastMCP) -> list[dict]:
+def tools_list_projection(tools: Sequence[Tool]) -> list[dict]:
     """The registered tools as a canonically ordered, JSON-ready structure.
 
     Tool order and every mapping are sorted, and nothing time- or
     environment-dependent is included, so two builds of the same declared
     state produce byte-identical output.
+
+    `tools` is what registration returned -- see `apply_schema_policy`.
     """
     return [
         {
@@ -1007,11 +1042,11 @@ def tools_list_projection(mcp: FastMCP) -> list[dict]:
             "description": tool.description,
             "inputSchema": tool.parameters,
         }
-        for tool in sorted(mcp._tool_manager.list_tools(), key=lambda t: t.name)
+        for tool in sorted(tools, key=lambda t: t.name)
     ]
 
 
-def schema_fingerprint(mcp: FastMCP) -> str:
+def schema_fingerprint(tools: Sequence[Tool]) -> str:
     """sha256 over the canonically serialized tools/list projection.
 
     Identifies WHICH projection this server build is serving -- a stable
@@ -1021,28 +1056,44 @@ def schema_fingerprint(mcp: FastMCP) -> str:
     nothing may treat it as a cache key or an invalidation signal.
     """
     blob = json.dumps(
-        tools_list_projection(mcp), sort_keys=True, separators=(",", ":")
+        tools_list_projection(tools), sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
 
-def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> None:
-    """Register Gepetto access tools on a FastMCP server. All tools register
-    through the one manifest-driven seam (_mcp_signature_tool_fn); text/
-    annotations stay catalog-fed via _catalog_meta."""
-    for name, cap in MANIFEST.items():
-        handler = getattr(adapter, _DISPATCH[name])
-        mcp.tool(**_catalog_meta(name))(
-            _mcp_signature_tool_fn(cap, _make_dispatch(handler))
+def register_capability(mcp: FastMCP, cap, dispatch, meta: dict) -> Tool:
+    """Register ONE capability on `mcp` and hand back its Tool handle.
+
+    The single registration seam. `Tool.from_function` + `add_tool` are
+    FastMCP's supported public registration path and the only one that yields
+    the Tool synchronously -- the decorator form returns the undecorated
+    function, and the server's own inventory is async-only. Everything that
+    has to read or shape the emitted schema works from the returned handle.
+    """
+    return mcp.add_tool(Tool.from_function(_mcp_signature_tool_fn(cap, dispatch), **meta))
+
+
+def register_tools(mcp: FastMCP, adapter: MCPAdapter) -> list[Tool]:
+    """Register Gepetto access tools on a FastMCP server and return the Tool
+    handles. All tools register through the one manifest-driven seam
+    (_mcp_signature_tool_fn); text/annotations stay catalog-fed via
+    _catalog_meta."""
+    tools = [
+        register_capability(
+            mcp, cap, _make_dispatch(getattr(adapter, _DISPATCH[name])),
+            _catalog_meta(name),
         )
-    apply_schema_policy(mcp)
+        for name, cap in MANIFEST.items()
+    ]
+    apply_schema_policy(tools)
     # One line, at the point the projection is complete: which schema this
     # build serves. Never a cache key -- see schema_fingerprint.
     _logger.info(
         "MCP schema fingerprint: sha256=%s tools=%d",
-        schema_fingerprint(mcp),
+        schema_fingerprint(tools),
         len(MANIFEST),
     )
+    return tools
 
 
 def main():

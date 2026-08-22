@@ -39,7 +39,7 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 from Gepetto.EC.contracts import capability_manifest, facet_model, tool_catalog
 from Gepetto.EC.contracts import tool_failure_contract as tfc
@@ -71,20 +71,13 @@ class _Spy:
 
 
 def _mcp_properties() -> dict[str, dict]:
-    mcp = FastMCP("conformance")
-    mcp_adapter.register_tools(mcp, _Spy())
-    return {
-        t.name: t.parameters.get("properties", {})
-        for t in mcp._tool_manager.list_tools()
-    }
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    return {t.name: t.parameters.get("properties", {}) for t in tools}
 
 
 def _mcp_required() -> dict[str, list]:
-    mcp = FastMCP("conformance")
-    mcp_adapter.register_tools(mcp, _Spy())
-    return {
-        t.name: t.parameters.get("required", []) for t in mcp._tool_manager.list_tools()
-    }
+    tools = mcp_adapter.register_tools(FastMCP("conformance"), _Spy())
+    return {t.name: t.parameters.get("required", []) for t in tools}
 
 
 def _worker_properties() -> dict[str, dict]:
@@ -382,15 +375,14 @@ def _rebuilt_mcp_properties() -> dict[str, dict]:
     """MCP properties from a manifest rebuilt against the CURRENT catalog."""
     manifest = capability_manifest.build_manifest()
     mcp = FastMCP("varied")
-    for name, cap in manifest.items():
-        mcp.tool(**mcp_adapter._catalog_meta(name))(
-            mcp_adapter._mcp_signature_tool_fn(cap, lambda **kw: {})
+    tools = [
+        mcp_adapter.register_capability(
+            mcp, cap, lambda **kw: {}, mcp_adapter._catalog_meta(name)
         )
-    mcp_adapter.apply_schema_policy(mcp)
-    return {
-        t.name: t.parameters.get("properties", {})
-        for t in mcp._tool_manager.list_tools()
-    }
+        for name, cap in manifest.items()
+    ]
+    mcp_adapter.apply_schema_policy(tools)
+    return {t.name: t.parameters.get("properties", {}) for t in tools}
 
 
 VARIATION_CASES = [
@@ -470,12 +462,14 @@ def _synthetic_mcp_property(schema: dict, required: bool = True) -> dict:
     cap = dataclasses.replace(
         capability_manifest.MANIFEST["access_read"], mcp_signature=(mp,)
     )
-    mcp = FastMCP("synthetic")
-    mcp.tool(name="synthetic", description="synthetic")(
-        mcp_adapter._mcp_signature_tool_fn(cap, lambda **kw: {})
+    tool = mcp_adapter.register_capability(
+        FastMCP("synthetic"), cap, lambda **kw: {},
+        # Catalog text is irrelevant here; the pinned registration settings are
+        # not -- this must go through the seam the real tools go through.
+        {"name": "synthetic", "description": "synthetic",
+         **mcp_adapter._REGISTRATION_SETTINGS},
     )
-    mcp_adapter.apply_schema_policy(mcp)
-    tool = next(iter(mcp._tool_manager.list_tools()))
+    mcp_adapter.apply_schema_policy([tool])
     return tool.parameters["properties"]["p"]
 
 

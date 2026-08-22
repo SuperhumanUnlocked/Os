@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.capability_manifest import MANIFEST
@@ -104,9 +104,8 @@ def _route_inventory(router) -> set[tuple[str, str]]:
 
 
 def _registered_mcp_tools() -> set[str]:
-    mcp = FastMCP("Gepetto Access Service")
-    register_tools(mcp, _AdapterStub())
-    return {tool.name for tool in mcp._tool_manager.list_tools()}
+    tools = register_tools(FastMCP("Gepetto Access Service"), _AdapterStub())
+    return {tool.name for tool in tools}
 
 
 def _catalog_http_routes() -> set[tuple[str, str]]:

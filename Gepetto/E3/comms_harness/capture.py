@@ -14,7 +14,9 @@
 # Summary: >
 #   Assembles the REAL payloads sent to local LLMs, via the live code paths
 #   only: the four static worker segments exactly as worker_loop.py assembles
-#   them, and the MCP tools/list objects from an in-process FastMCP server.
+#   them, and the MCP tools/list views from an in-process FastMCP server:
+#   Gepetto-controlled content, canonical projection, and the real wire as
+#   FastMCP itself serializes it.
 #   No text is re-authored here. Emits a segments JSON with capture provenance.
 # DocID: "gepetto-e3-commsharness-capture-v1"
 # Visibility: "Visible"
@@ -26,7 +28,7 @@
 #   - "Gepetto.M2.Service"
 #   - "Gepetto.M2.Policy.WorkerPolicy"
 # DependsOn:
-#   - "pip:mcp"
+#   - "pip:fastmcp"
 # ---
 
 """Segment capture for the BL-123 communication budget.
@@ -49,8 +51,23 @@ from `worker_instructions.yaml` (`execution_router.py:208-212`): system_prompt
 
 MCP channel: an in-process FastMCP server with the production `register_tools`
 (which itself applies the wire-shaping policy and is therefore the projection
-the server serves). Both the repo projection and the annotations-inclusive full
-wire object are captured -- the wire figure is the one BL-123 reports.
+the server serves). Three views are captured, and the budget they belong to is
+the difference between them (BL-132 AP-6, policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET):
+
+  content          the Gepetto-controlled tool contract data -- name,
+                   description, inputSchema minus framework-owned keys. This is
+                   the only MCP view BL-123 gates; the frozen 6 806 B ceiling
+                   applies to it and to nothing else.
+  repo_projection  the server's own canonical projection, the object
+                   `schema_fingerprint` hashes. Observation only.
+  wire             the REAL `tools/list` payload, serialized by FastMCP itself
+                   via `Tool.to_mcp_tool()`. Observation only.
+
+`wire` is produced by the framework's own serializer, never hand-assembled: a
+field the server does not emit must never appear in a measurement. Verified
+byte-identical to a real stdio `initialize -> tools/list` at BL-132 AP-6 WO-4
+(8 740 B). Framework structure is therefore `wire - content`, reported and
+never gated.
 
 Catalog channel: the shared content sources behind both wires, captured so a
 condensation diff can attribute a byte delta to the text that moved. The
@@ -65,11 +82,13 @@ import argparse
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
+from fastmcp.tools import Tool
 
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.contracts.tool_failure_contract import _REMEDIATION
@@ -100,14 +119,18 @@ _WORKSPACE_ROOT_TEMPLATE = "The workspace root is: {workspace_root}\n\n"
 # same value the Governance panel shows.
 _GOVERNANCE_DB = REPO_ROOT / "Gepetto" / "MK" / "governance" / "data" / "governance.db"
 
-# MCP ToolAnnotations fields carried on the wire, in the MCP field order.
-_ANNOTATION_KEYS: tuple[str, ...] = (
-    "title",
-    "readOnlyHint",
-    "destructiveHint",
-    "idempotentHint",
-    "openWorldHint",
-)
+# The `tools/list` keys the Gepetto tool contract authors. Declared by
+# INCLUSION, not exclusion: any key the framework adds to the wire lands in the
+# structure figure by construction and becomes visible, instead of being
+# silently absorbed into a content budget nothing in this repo controls.
+_CONTENT_WIRE_KEYS: tuple[str, ...] = ("name", "description", "inputSchema")
+
+# Root inputSchema keys FastMCP emits that no Gepetto source authors.
+# `additionalProperties: false` is KEPT on the wire (PL ruling, BL-132 AP-6) --
+# it is a true statement about this server, whose generated arg model rejects an
+# undeclared argument. It is excluded from the CONTENT view only, because it is
+# framework structure: no catalog entry, manifest signature or facet produces it.
+_FRAMEWORK_SCHEMA_KEYS: tuple[str, ...] = ("additionalProperties",)
 
 # Segment kinds -- how `measure`/`tokenize` must treat `content`.
 KIND_PROSE = "prose"
@@ -127,8 +150,21 @@ WORKER_STATIC_SEGMENTS: tuple[str, ...] = (
     "codebase_overview",
 )
 
-# The annotations-inclusive wire object. BL-123 always reports this figure.
-MCP_WIRE_SEGMENT = "full_wire"
+# The Gepetto-controlled contract data -- the only MCP view BL-123 gates.
+MCP_CONTENT_SEGMENT = "content"
+
+# The server's own canonical projection (`schema_fingerprint` input). Observed.
+MCP_REPO_PROJECTION_SEGMENT = "repo_projection"
+
+# The REAL `tools/list` payload as FastMCP serializes it. Observed, never gated.
+MCP_WIRE_SEGMENT = "wire"
+
+# Capture completeness for the MCP channel is tested against this tuple.
+MCP_SEGMENTS: tuple[str, ...] = (
+    MCP_CONTENT_SEGMENT,
+    MCP_REPO_PROJECTION_SEGMENT,
+    MCP_WIRE_SEGMENT,
+)
 
 
 def _segment(channel: str, segment: str, kind: str, content: Any) -> dict[str, Any]:
@@ -140,17 +176,19 @@ def _segment(channel: str, segment: str, kind: str, content: Any) -> dict[str, A
 # ============================================================================
 
 
-def build_mcp_server() -> FastMCP:
-    """An in-process FastMCP server carrying the production registration.
+def build_mcp_server() -> list[Tool]:
+    """The production registration, performed on an in-process FastMCP server.
 
     `register_tools` applies the wire-shaping policy and logs the schema
-    fingerprint, so what this server holds is what the real server serves. The
+    fingerprint, so what it returns is what the real server serves. The
     dispatch target is a stub: registration builds signatures and schemas, it
     never invokes a handler, and the harness must not reach the filesystem.
+
+    Returns the registered Tool handles rather than the server, because that is
+    the only synchronous view FastMCP supports of its own registration -- and
+    it is exactly what the projection functions consume.
     """
-    mcp = FastMCP("Gepetto Access Service")
-    register_tools(mcp, _StubAdapter())
-    return mcp
+    return register_tools(FastMCP("Gepetto Access Service"), _StubAdapter())
 
 
 class _StubAdapter:
@@ -220,34 +258,58 @@ def worker_segments(
 # ============================================================================
 
 
-def _annotations_dict(tool: Any) -> dict[str, Any] | None:
-    """The tool's annotations as they serialize onto the wire."""
-    annotations = getattr(tool, "annotations", None)
-    if annotations is None:
-        return None
-    return {key: getattr(annotations, key) for key in _ANNOTATION_KEYS}
+def wire_projection(tools: Sequence[Tool]) -> list[dict[str, Any]]:
+    """The REAL `tools/list` payload, serialized by FastMCP's own model.
 
+    `Tool.to_mcp_tool()` is the same conversion the server performs to answer
+    `tools/list`, and the dump arguments are the MCP serialization contract:
+    `by_alias` emits `_meta` under its wire name, `exclude_none` is why the
+    annotations block is SPARSE -- a hint the catalog does not set is absent
+    from the wire, not present as null. Nothing here adds a key: if FastMCP
+    stops emitting a field, this view stops carrying it, which is the point.
 
-def full_wire_projection(mcp: FastMCP) -> list[dict[str, Any]]:
-    """The repo projection plus the annotations block -- the whole wire object.
-
-    `tools_list_projection` is the server's own canonical projection and stays
-    the authority for name/description/inputSchema and for ordering; this adds
-    the fourth wire key it omits.
+    Ordering is by name, for capture determinism. The live server answers in
+    MANIFEST order; the two are byte-identical in total (same element set) and
+    the difference is a reported finding, not a measurement error.
     """
-    by_name = {tool.name: tool for tool in mcp._tool_manager.list_tools()}
     return [
-        {**entry, "annotations": _annotations_dict(by_name[entry["name"]])}
-        for entry in tools_list_projection(mcp)
+        tool.to_mcp_tool().model_dump(by_alias=True, exclude_none=True, mode="json")
+        for tool in sorted(tools, key=lambda t: t.name)
     ]
 
 
+def content_projection(tools: Sequence[Tool]) -> list[dict[str, Any]]:
+    """The Gepetto-controlled contract data inside the served wire.
+
+    Derived FROM `wire_projection`, not rebuilt beside it, so the gated figure
+    is provably a sub-view of what the server actually sends. Everything the
+    framework owns -- annotations, `_meta`, and the root schema keys in
+    `_FRAMEWORK_SCHEMA_KEYS` -- is dropped here and counted as structure.
+    """
+    projected: list[dict[str, Any]] = []
+    for entry in wire_projection(tools):
+        content = {key: entry[key] for key in _CONTENT_WIRE_KEYS}
+        content["inputSchema"] = {
+            key: value
+            for key, value in content["inputSchema"].items()
+            if key not in _FRAMEWORK_SCHEMA_KEYS
+        }
+        projected.append(content)
+    return projected
+
+
 def mcp_segments() -> list[dict[str, Any]]:
-    """The MCP `tools/list` payload, as repo projection and as full wire."""
-    mcp = build_mcp_server()
+    """The MCP channel: gated content, canonical projection, real wire."""
+    tools = build_mcp_server()
     return [
-        _segment(CHANNEL_MCP, "repo_projection", KIND_JSON, tools_list_projection(mcp)),
-        _segment(CHANNEL_MCP, MCP_WIRE_SEGMENT, KIND_JSON, full_wire_projection(mcp)),
+        _segment(CHANNEL_MCP, MCP_CONTENT_SEGMENT, KIND_JSON, content_projection(tools)),
+        _segment(
+            CHANNEL_MCP,
+            MCP_REPO_PROJECTION_SEGMENT,
+            KIND_JSON,
+            tools_list_projection(tools),
+        ),
+        _segment(CHANNEL_MCP, MCP_WIRE_SEGMENT, KIND_JSON, wire_projection(tools)),
     ]
 
 
