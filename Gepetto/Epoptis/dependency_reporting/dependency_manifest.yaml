@@ -284,17 +284,6 @@ dependencies:
       - source: "Gepetto/EC/device_agents/pyproject.toml"
         anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
-      # ESCALATED to PM, BL-133 AP-2: this entry's FACT no longer exists, which is
-      # a different failure from a stale anchor form. BL-132 AP-4 (D13) removed the
-      # system-Python bootstrap step; setup.ps1 now states outright that there is
-      # none and that uv owns interpreter acquisition. There is therefore no
-      # Test-MinVersion floor for Python to anchor to, and inventing a snippet for
-      # a declaration that was deleted would be worse than the line number was.
-      # The line number is gone as required; the entry is left UNANCHORED and
-      # reports as such, and whether it is removed outright or re-pointed at the
-      # D13 statement is a content ruling this AP is not authorised to make.
-      - source: "Gepetto/setup.ps1"
-        field: "bootstrap floor checked by Test-MinVersion"
     # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
     # under the reporter's own launcher it found the Winget interpreter, and under
     # tools\lane-exec.ps1 — which puts the root world's Scripts directory first —
