@@ -430,16 +430,132 @@ function New-ControlStateAcquisition($state) {
     return $true
 }
 
+<# Windows keeps a handle open on a file for a few milliseconds after it is
+   written - real-time scanning and the search indexer both do it - and a rename
+   over a file under such a handle is refused outright. Measured against this
+   repository's own git common dir over 400 consecutive rewrites, ReplaceFile
+   (File.Replace) lost 49 that way and MoveFileEx (File.Move) lost 7, and every
+   one of those cleared within a single retry. So the primitive below is the one
+   that loses least, and this budget is sized for the window that was actually
+   observed rather than for "retry until something works". A failure that is NOT
+   contention - a revoked ACL, a read-only file - burns the same handful of
+   milliseconds and then fails carrying its own message, which is the whole
+   reason the budget is this small. #>
+$STATE_REWRITE_ATTEMPTS = 5
+$STATE_REWRITE_BACKOFF_MS = 10
+<# The Win32 codes that mean "another handle is on this file right now", and no
+   others. ACCESS_DENIED is among them because MoveFileEx reports a contended
+   destination that way; it is also how a genuine permission failure reports,
+   and the budget above is what makes sharing one code between the two safe. #>
+$STATE_CONTENDED_CODES = @(5, 32, 33, 1175, 1224)
+<# The canonical shell exposes MoveFileEx as File.Move's overwriting overload.
+   The .NET Framework the compatibility edition runs on has no such overload, and
+   its only atomic replace is ReplaceFile - the contended one. Both are
+   same-volume atomic renames, so the invariant is identical on both editions and
+   only the contention profile differs, which is precisely what the budget above
+   exists to absorb. Asked once: this is a reflection call, and a state machine
+   does not need to re-derive its own runtime on every transition. #>
+$STATE_MOVE_CAN_OVERWRITE = $null -ne [System.IO.File].GetMethod(
+    'Move', [type[]]@([string], [string], [bool]))
+
+function Get-Win32FailureCode($errorRecord) {
+    <# The Win32 code behind a failed file operation, or 0 when the failure was
+       not a Win32 one. PowerShell wraps a .NET method's exception in a
+       MethodInvocationException, so the outer HResult is always PowerShell's own
+       0x80131501 and the code that decides anything sits further down the chain. #>
+    $exception = $errorRecord.Exception
+    while ($null -ne $exception) {
+        if ((($exception.HResult -shr 16) -band 0xFFFF) -eq 0x8007) {
+            return ($exception.HResult -band 0xFFFF)
+        }
+        $exception = $exception.InnerException
+    }
+    return 0
+}
+
+function Invoke-ContendedFileOperation([string]$What, [scriptblock]$Operation) {
+    <# One file operation run against the budget above. Anything that is not a
+       contention code fails on the first attempt untouched - a bounded retry is
+       for a handle that is about to close, not for a condition that will still
+       be true in a hundred milliseconds. Exhausting the budget rethrows naming
+       the operation and the code, so a failure that survives is diagnosable
+       instead of anonymous. #>
+    for ($attempt = 1; $attempt -le $STATE_REWRITE_ATTEMPTS; $attempt++) {
+        try {
+            & $Operation
+            return
+        } catch {
+            $code = Get-Win32FailureCode $_
+            if ($STATE_CONTENDED_CODES -notcontains $code) { throw }
+            if ($attempt -eq $STATE_REWRITE_ATTEMPTS) {
+                throw ("$What failed after $STATE_REWRITE_ATTEMPTS attempts " +
+                       "(win32 $code): $($_.Exception.Message)")
+            }
+            Start-Sleep -Milliseconds ($STATE_REWRITE_BACKOFF_MS * $attempt)
+        }
+    }
+}
+
+function Write-DurableFile([string]$Path, [string]$Text) {
+    <# The bytes reach the disk before the caller renames this file into place.
+       Without the flush the rename can outlive its own contents across a power
+       loss and leave a control state of zeros - which reads as corrupt rather
+       than as absent, and blocks the next run instead of yielding to it.
+       New-ControlStateAcquisition has always written this way; the rewrite path
+       had not, and the two write the same file. #>
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($Text)
+    $stream = [System.IO.File]::Open(
+        $Path, [System.IO.FileMode]::Create,
+        [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Flush($true)
+    } finally {
+        $stream.Dispose()
+    }
+}
+
 function Write-ControlState($state) {
-    <# Atomic rewrite of an already-acquired state: write beside it, then replace
-       in one filesystem operation, so a reader never sees a half-written run. #>
+    <# Atomic rewrite of an already-acquired state: write beside it, then rename
+       over it in one filesystem operation, so a reader never sees a half-written
+       run.
+
+       Where the runtime offers it the rename is MoveFileEx
+       (MOVEFILE_REPLACE_EXISTING) through File.Move, not ReplaceFile through
+       File.Replace. ReplaceFile has to open the file it is replacing and unlink
+       it, and that unlink is what a scanner's handle refuses - "Unable to remove
+       the file to be replaced" - whereas MoveFileEx needs only to swap a
+       directory entry. Both are atomic and both are same-volume; one simply has
+       far less that can be refused, and the edition that has only the other one
+       is carried by the retry budget instead.
+
+       The temporary is a sibling of the state file BY CONSTRUCTION, which is
+       what keeps this same-volume: File.Move falls back to a NON-ATOMIC copy
+       across volumes, and a temporary built anywhere but beside its destination
+       would open that door. #>
     $state.timestamps.updated = Get-UtcStamp
     $temporary = $script:StatePath + '.' + $PID + '.tmp'
-    [System.IO.File]::WriteAllText($temporary, (ConvertTo-StateJson $state) + [Environment]::NewLine)
-    if (Test-Path -LiteralPath $script:StatePath) {
-        [System.IO.File]::Replace($temporary, $script:StatePath, [NullString]::Value)
-    } else {
-        [System.IO.File]::Move($temporary, $script:StatePath)
+    $text = (ConvertTo-StateJson $state) + [Environment]::NewLine
+    try {
+        Invoke-ContendedFileOperation "control state staging write beside $script:StatePath" {
+            Write-DurableFile $temporary $text
+        }
+        Invoke-ContendedFileOperation "control state rewrite of $script:StatePath" {
+            if ($STATE_MOVE_CAN_OVERWRITE) {
+                [System.IO.File]::Move($temporary, $script:StatePath, $true)
+            } elseif (Test-Path -LiteralPath $script:StatePath) {
+                [System.IO.File]::Replace($temporary, $script:StatePath, [NullString]::Value)
+            } else {
+                [System.IO.File]::Move($temporary, $script:StatePath)
+            }
+        }
+    } catch {
+        <# The rename never half-happened, so the state file still holds the run
+           the last successful write left there and the caller is told the
+           rewrite did not land. The staging file goes: leaving it would hand the
+           next attempt someone else's half of this one. #>
+        Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
+        throw
     }
 }
 
@@ -497,9 +613,17 @@ function Close-ControlState($state, [string]$TerminalPhase) {
     }
     $safeRun = ([string]$state.run_id) -replace '[^0-9A-Za-z._-]', '-'
     $archive = Join-Path $archiveDir ($safeRun + '.json')
-    [System.IO.File]::WriteAllText($archive, (ConvertTo-StateJson $state) + [Environment]::NewLine)
+    <# Durable BEFORE the active slot is released, in that order and for that
+       reason: the archive is the only remaining record of a closed run, and a
+       release that outran its own evidence would lose the run it just closed. #>
+    Write-DurableFile $archive ((ConvertTo-StateJson $state) + [Environment]::NewLine)
     if (Test-Path -LiteralPath $script:StatePath) {
-        Remove-Item -LiteralPath $script:StatePath -Force
+        <# Same contention, same file, same budget as the rewrite: the archive
+           above is on disk, so a scanner's handle must not be what leaves a
+           terminal run sitting in the active slot blocking every run after it. #>
+        Invoke-ContendedFileOperation "control state release of $script:StatePath" {
+            Remove-Item -LiteralPath $script:StatePath -Force
+        }
     }
     Write-Ok "run $($state.run_id) closed $TerminalPhase and archived: $archive"
     return $archive

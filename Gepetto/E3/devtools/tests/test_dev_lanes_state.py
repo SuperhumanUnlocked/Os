@@ -279,6 +279,276 @@ class TestControlStateLifecycle:
         assert recorded in released.stdout
         assert lanes.state()["phase"] == "VERIFIED"
 
+class TestControlStateRewrite:
+    """The rewrite primitive itself, on the platform that broke it.
+
+    Windows keeps a handle open on a just-written file for a few milliseconds
+    at a time, and the rewrite used ReplaceFile, whose unlink of the file being
+    replaced is exactly what such a handle refuses. Two consecutive real
+    `integrate start` runs died on it. These cases hold the repaired primitive
+    to the three things the phase model rests on: a rewrite that repeats, a
+    rewrite that fails leaving the previous run intact and saying so, and a
+    retry budget narrow enough that it cannot hide anything else.
+    """
+
+    def _emit(self, result):
+        """`KEY=value` lines the controller printed, for the assertions below."""
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        return dict(
+            line.split("=", 1)
+            for line in result.stdout.splitlines()
+            if line.startswith("PROBE_")
+        )
+
+    def test_repeated_rewrites_stay_complete_and_current(self, lanes):
+        """MUST 3. Two hundred consecutive rewrites of one acquired state, each
+        one read back before the next is written. This is the case that fails
+        against the old primitive: it needs only one refused unlink anywhere in
+        the sequence, and the measured rate was better than one in ten."""
+        lanes.write_state()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+                "$torn = 0",
+                "for ($i = 1; $i -le 200; $i++) {",
+                "    $state.state_hashes.index_state = \"MARK-$i\"",
+                "    Write-ControlState $state",
+                "    $back = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+                "    if ([string]$back.state_hashes.index_state -ne \"MARK-$i\") { $torn++ }",
+                "    if ([string]$back.run_id -ne [string]$state.run_id) { $torn++ }",
+                "}",
+                "Write-Host \"PROBE_TORN=$torn\"",
+            ])
+        )
+
+        probe = self._emit(result)
+        assert probe["PROBE_TORN"] == "0", result.stdout + result.stderr
+        assert lanes.state()["state_hashes"]["index_state"] == "MARK-200"
+        assert lanes.staging_litter() == []
+
+    def test_a_refused_rewrite_keeps_the_previous_run_and_names_itself(self, lanes):
+        """MUST 2. A destination held open by a handle that does not share
+        delete is the exact shape of the interference that broke the runs, and
+        it is the one condition under which no primitive can succeed. So this
+        is what a failed rewrite has to look like: the run that was already
+        recorded is still there, unmodified and readable; nothing claims the
+        rewrite happened; the staging file does not survive to be mistaken for
+        state; and the message names the control state rather than whatever the
+        caller happened to be doing at the time."""
+        planted = lanes.write_state()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+                "$state.phase = 'NEVER-LANDS'",
+                # No FileShare.Delete: the rename cannot proceed while this lives.
+                "$held = [System.IO.File]::Open($script:StatePath,",
+                "    [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,",
+                "    [System.IO.FileShare]::Read)",
+                "$failed = 'no'; $message = ''",
+                "try { Write-ControlState $state }",
+                "catch { $failed = 'yes'; $message = $_.Exception.Message }",
+                "$held.Dispose()",
+                "Write-Host \"PROBE_FAILED=$failed\"",
+                "Write-Host \"PROBE_MESSAGE=$message\"",
+                # The budget is spent, not the mechanism: once the handle is
+                # gone the very next rewrite must land.
+                "$state.phase = 'LANDS-AFTER'",
+                "Write-ControlState $state",
+                "Write-Host 'PROBE_AFTER=ok'",
+            ])
+        )
+
+        probe = self._emit(result)
+        assert probe["PROBE_FAILED"] == "yes", result.stdout + result.stderr
+        assert "control state rewrite" in probe["PROBE_MESSAGE"]
+        assert str(lanes.state_path) in probe["PROBE_MESSAGE"]
+        assert "win32" in probe["PROBE_MESSAGE"]
+        assert probe["PROBE_AFTER"] == "ok"
+        assert lanes.state()["phase"] == "LANDS-AFTER"
+        assert lanes.state()["run_id"] == planted["run_id"]
+        assert lanes.staging_litter() == []
+
+    def test_the_refused_rewrite_leaves_the_prior_state_byte_for_byte(self, lanes):
+        """The same refusal, asked the narrower question: not "is the file still
+        parseable" but "is it still the same file". A rewrite that half-landed
+        would pass the case above and fail this one."""
+        lanes.write_state()
+        before = lanes.state_path.read_bytes()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+                "$state.phase = 'NEVER-LANDS'",
+                "$held = [System.IO.File]::Open($script:StatePath,",
+                "    [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,",
+                "    [System.IO.FileShare]::Read)",
+                "try { Write-ControlState $state } catch { }",
+                "$held.Dispose()",
+                "Write-Host 'PROBE_DONE=ok'",
+            ])
+        )
+
+        assert self._emit(result)["PROBE_DONE"] == "ok"
+        assert lanes.state_path.read_bytes() == before
+        assert lanes.staging_litter() == []
+
+    def test_contention_that_clears_inside_the_budget_is_absorbed(self, lanes):
+        """MUST 1, first half. The budget exists because the interfering handle
+        is about to close -- so an operation refused twice with a contention
+        code and then free must be run three times and reported as a success,
+        not surfaced to the operator as a failed run."""
+        lanes.write_state()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$script:tries = 0",
+                # 0x80070020 -- ERROR_SHARING_VIOLATION, the code a scanner's
+                # handle produces, raised here rather than waited for so the
+                # case proves the budget instead of racing it.
+                "Invoke-ContendedFileOperation 'probe' {",
+                "    $script:tries++",
+                "    if ($script:tries -lt 3) {",
+                "        throw [System.IO.IOException]::new('held', -2147024864)",
+                "    }",
+                "}",
+                "Write-Host \"PROBE_TRIES=$($script:tries)\"",
+            ])
+        )
+
+        assert self._emit(result)["PROBE_TRIES"] == "3", result.stdout + result.stderr
+
+    def test_a_failure_that_is_not_contention_is_never_retried(self, lanes):
+        """MUST 1, second half, and the reason this is a budget and not a
+        blanket retry. A missing directory, a revoked ACL, a bad path: none of
+        them become true by being asked again, and a rewrite that retried them
+        would be converting a diagnosable fault into a slow one. Exactly one
+        attempt, and the original message survives."""
+        lanes.write_state()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$script:tries = 0",
+                "$failed = 'no'; $message = ''",
+                "try {",
+                # 0x80070003 -- ERROR_PATH_NOT_FOUND. A Win32 failure, and not
+                # one of the contention codes.
+                "    Invoke-ContendedFileOperation 'probe' {",
+                "        $script:tries++",
+                "        throw [System.IO.IOException]::new('gone for good', -2147024893)",
+                "    }",
+                "} catch { $failed = 'yes'; $message = $_.Exception.Message }",
+                "Write-Host \"PROBE_TRIES=$($script:tries)\"",
+                "Write-Host \"PROBE_FAILED=$failed\"",
+                "Write-Host \"PROBE_MESSAGE=$message\"",
+            ])
+        )
+
+        probe = self._emit(result)
+        assert probe["PROBE_TRIES"] == "1", result.stdout + result.stderr
+        assert probe["PROBE_FAILED"] == "yes"
+        assert "gone for good" in probe["PROBE_MESSAGE"]
+        assert "attempts" not in probe["PROBE_MESSAGE"]
+
+    def test_the_rewrite_publishes_by_rename_from_a_sibling_staging_file(self, lanes):
+        """The atomicity the phase model actually depends on. A reader never
+        sees a partial control state because the bytes are complete in a
+        separate file before anything publishes them, and publishing is one
+        rename within one directory -- never a truncate-in-place and never a
+        delete followed by a move. The staging file must therefore be a sibling
+        of its destination: File.Move degrades to a non-atomic copy across
+        volumes, and a staging path anywhere else would license that."""
+        lanes.write_state()
+        result = lanes.drive_controller(
+            "\n".join([
+                "$state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+                "$seen = ''",
+                "$state.phase = 'STAGED'",
+                # Fail the publish, and the staging file is what is left behind
+                # mid-rewrite -- which is how the case can name it at all.
+                "$held = [System.IO.File]::Open($script:StatePath,",
+                "    [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,",
+                "    [System.IO.FileShare]::Read)",
+                "try { Write-ControlState $state } catch { }",
+                "$held.Dispose()",
+                "$expected = $script:StatePath + '.' + $PID + '.tmp'",
+                "$seen = [System.IO.Path]::GetDirectoryName($expected)",
+                "Write-Host \"PROBE_STAGING_DIR=$seen\"",
+                "Write-Host \"PROBE_STATE_DIR=$([System.IO.Path]::GetDirectoryName($script:StatePath))\"",
+            ])
+        )
+
+        probe = self._emit(result)
+        assert probe["PROBE_STAGING_DIR"] == probe["PROBE_STATE_DIR"]
+        assert lanes.staging_litter() == []
+
+
+class TestT3PlanErrorBoundary:
+    """MUST 4. `Invoke-T3Plan` read the plan and recorded the run inside one try
+    block, so the first real control-state failure in the field was reported as
+    `created T3 plan is unreadable` -- a diagnosis naming the wrong file, the
+    wrong process and the wrong remedy, which is how the first of the two failed
+    runs was misread. The two failures are unrelated and now say so."""
+
+    _SIBLINGS = ("dev-lanes.core.ps1", "dev-lanes.integrate.ps1")
+
+    def _harness(self, lanes, plan_text):
+        plan = lanes.repo.parent / "boundary-plan.json"
+        plan.write_text(plan_text, encoding="utf-8")
+        return "\n".join([
+            "$script:PlanPath = '%s'" % plan.as_posix(),
+            # The child that writes the plan is not what either case is about,
+            # and it is the only piece stubbed: the plan file it would have
+            # produced is planted above, and everything downstream of it --
+            # the parse, the payload, the rewrite -- is the shipped code.
+            "function Invoke-CanonicalPython {",
+            "    param([string[]]$Arguments, [switch]$Quiet)",
+            "    return [pscustomobject]@{ Code = 0; Lines = @() }",
+            "}",
+            "$state = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json",
+        ])
+
+    def test_a_control_state_failure_is_not_reported_as_an_unreadable_plan(self, lanes):
+        """The regression proper. The plan is perfectly readable; the control
+        state is the thing that cannot be written."""
+        lanes.write_state(phase="INTEGRATING")
+        body = self._harness(lanes, '{"plan_digest":"sha256:aa","catalog_digest":"sha256:bb","batches":[]}')
+        result = lanes.drive_controller(
+            body + "\n" + "\n".join([
+                "$held = [System.IO.File]::Open($script:StatePath,",
+                "    [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,",
+                "    [System.IO.FileShare]::Read)",
+                "$ok = Invoke-T3Plan $state",
+                "$held.Dispose()",
+                "Write-Host \"PROBE_OK=$ok\"",
+            ]),
+            siblings=self._SIBLINGS,
+        )
+
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "PROBE_OK=False" in result.stdout
+        assert "could not record it" in result.stdout, result.stdout + result.stderr
+        assert "T3 plan is unreadable" not in result.stdout, result.stdout
+        # The run is still the one that was there: a persistence failure that
+        # rewrote nothing must not have rewritten anything.
+        assert lanes.state()["phase"] == "INTEGRATING"
+        assert lanes.staging_litter() == []
+
+    def test_an_unreadable_plan_is_still_reported_as_an_unreadable_plan(self, lanes):
+        """The other side of the same boundary -- separating the two failures is
+        only worth anything if the original one still lands where it did."""
+        lanes.write_state(phase="INTEGRATING")
+        body = self._harness(lanes, "{ this is not json")
+        result = lanes.drive_controller(
+            body + "\n" + "\n".join([
+                "$ok = Invoke-T3Plan $state",
+                "Write-Host \"PROBE_OK=$ok\"",
+            ]),
+            siblings=self._SIBLINGS,
+        )
+
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "PROBE_OK=False" in result.stdout
+        assert "created T3 plan is unreadable" in result.stdout, result.stdout
+        assert "could not record it" not in result.stdout
+
+
 class TestMergeFailure:
     """The conflict path is unreachable behind D14, but
     the restore machinery it guarded is not dead: every non-conflict merge

@@ -61,6 +61,12 @@ function Invoke-T3Plan($state) {
         Write-Bad "candidate-bound T3 plan creation failed (exit $($run.Code))"
         return $false
     }
+    <# Two failures with nothing in common, so two boundaries. Reading the plan
+       is a statement about the file the child just wrote; recording the run is a
+       statement about this repository's control state. They were one try block,
+       and a control-state rewrite that failed was therefore reported as a plan
+       that could not be read - a diagnosis pointing at the wrong file, the wrong
+       process and the wrong remedy. #>
     try {
         $plan = Get-Content -LiteralPath $script:PlanPath -Raw | ConvertFrom-Json
         $payload.plan = [pscustomobject]@{
@@ -70,9 +76,15 @@ function Invoke-T3Plan($state) {
         }
         $payload.policy = $PRODUCTION_T3_POLICY
         $payload.batches = (Get-PlanBatchRecord $plan)
-        Write-ControlState $state
     } catch {
         Write-Bad "created T3 plan is unreadable: $($_.Exception.Message)"
+        return $false
+    }
+    try {
+        Write-ControlState $state
+    } catch {
+        Write-Bad "T3 plan created but the run could not record it: $($_.Exception.Message)"
+        Write-Host "        The plan itself is intact at $script:PlanPath." -ForegroundColor Yellow
         return $false
     }
     Write-Ok "fresh T3 plan $($payload.plan.plan_digest.Substring(0,19))"

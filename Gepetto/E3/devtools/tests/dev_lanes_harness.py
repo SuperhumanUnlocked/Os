@@ -336,6 +336,54 @@ class Lanes:
         state = self.state()
         return "IDLE" if state is None else state["phase"]
 
+    def drive_controller(self, body, *, siblings=("dev-lanes.core.ps1",)):
+        """Run `body` with the controller's own sources dot-sourced.
+
+        The named siblings are THE shipped files -- the same ones
+        tools/dev-lanes.ps1 loads, not a copy -- with $script:StatePath and
+        $script:Root already pointing at this lane, so a case about the
+        control-state primitives can drive them directly instead of standing up
+        the whole git ladder of a run just to reach one rewrite. Everything the
+        facade would have assigned but a bare dot-source does not is set here,
+        because Set-StrictMode 2.0 makes an unassigned read a crash, not a blank.
+        """
+        preamble = [
+            "Set-StrictMode -Version 2.0",
+            "$ErrorActionPreference = 'Stop'",
+        ]
+        preamble += [
+            ". '%s'" % (_REPO_ROOT / "tools" / name).as_posix()
+            for name in siblings
+        ]
+        preamble += [
+            # Native separators, not as_posix(): the facade assigns these from
+            # Resolve-Path, and a helper that handed the controller a shape it
+            # never sees in production would let a message assertion pass here
+            # and fail there.
+            "$script:Root = '%s'" % self.repo,
+            "$script:StatePath = '%s'" % self.state_path,
+            "$script:PlanPath = ''",
+            "$MasterRef = 'master'",
+            "$Remote = 'origin'",
+            "$ExecutionOwner = 'PL/Operator'",
+        ]
+        script = self.repo.parent / "drive-controller.ps1"
+        script.write_text("\n".join(preamble) + "\n" + body, encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(self.repo)
+        return subprocess.run(
+            [self.shell.path, "-NoProfile", "-ExecutionPolicy", "Bypass",
+             "-File", str(script)],
+            capture_output=True, text=True, cwd=str(self.repo), env=env,
+        )
+
+    def staging_litter(self):
+        """Half-written control states left lying beside the real one. Expected
+        empty always: a rewrite that fails takes its own staging file with it."""
+        return sorted(
+            entry.name for entry in self.common_dir.glob("gepetto-run-state.json.*")
+        )
+
     def archived_states(self):
         """Every closed run, keyed by archive file name."""
         if not self.archive_dir.is_dir():
