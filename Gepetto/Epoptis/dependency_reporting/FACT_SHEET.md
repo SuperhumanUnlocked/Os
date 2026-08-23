@@ -1,9 +1,9 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.0.0
-**Describes Code Version:** BL-121 (AP-1 … AP-4d-ADD)
-**Last Updated:** 2026-08-17
+**Fact Sheet Version:** v1.1.0
+**Describes Code Version:** BL-121 (AP-1 … AP-4d-ADD) + BL-133 AP-1
+**Last Updated:** 2026-08-23
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
 
@@ -74,6 +74,15 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 | Environment | Do installed packages match the uv-native projection of the frozen lock? |
 | Interpreter conformity | Does `.python-version` match the interpreter the environment actually runs? `pyvenv.cfg` corroborates; a contradiction between the two is reported. |
 
+### Runtime Context (BL-133 AP-1, `runtime_context` in `latest.json`)
+| Block | What it holds | Read from |
+|---|---|---|
+| `governed_runtimes` | one per uv world: the interpreter that world's environment actually runs, plus key-addressed declaration provenance | the interpreter itself; `.python-version` (whole file), `pyproject.toml` `project.requires-python` and `tool.uv.required-version`, `.venv/pyvenv.cfg` `version` |
+| `host_inventory` | manifest interpreter rows restated as bootstrap inventory, each verified against the governed set | the row's existing observation — no second probe |
+| `embedded_capabilities` | `runtime-bundled` capabilities, gated on positive repository evidence; SQLite is the first registered case | the module inside each governed interpreter (`sqlite3.sqlite_version`); the floor from the consuming code's own comparison |
+
+A capability with no consumer import edge is **not probed at all** and carries `probe_performed: false`. Absence is `none-found`, never `unused`.
+
 ### Upstream Scope
 | Population | Upstream observed |
 |---|---|
@@ -99,6 +108,11 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 - **world_state:** per-uv-world container for the three world checks.
 - **upstream_liveness:** `latest_release_date`, `recent_release_dates[]`, `deprecation_signals[]`.
 - **unmanaged_reason:** typed reason for `manager_ref: null` — `os-delivered | external-manager-no-row | manual-vendor-drop | unmanaged-finding`.
+- **runtime_context:** additive top-level block — `governed_runtimes`, `host_inventory`, `embedded_capabilities`. Nothing above it changed shape; `observations` still holds exactly the manifest's rows.
+- **Governed runtime:** the uv-world interpreter code in that world executes under. Authoritative per BL-132 AP-4, and the only context a bundled capability is read from.
+- **`host-bootstrap-inventory`:** category for a manifest interpreter row that is not a governed runtime. Verified, not asserted: the row's probe binary is resolved and compared against every governed interpreter, and a match is reported as a contradiction.
+- **`runtime-bundled`:** management class for a capability nobody acquires — it moves only when its runtime moves. No upstream axis by design.
+- **Declared floor:** the minimum capability version the consuming code itself enforces, extracted from its comparison against the capability's `*_version_info`. The strictest floor found binds. `contract_conformity` is `conforms | violates | unknown`.
 - **Coverage block:** per-run statement of what was NOT observed — `covered_surfaces`, `explicitly_deferred`, `unresolved_discoveries`, `discovery_errors`, `conflicting_sources`.
 
 ---
@@ -106,6 +120,9 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 ## Gotchas
 
 - **A green report is not a green system.** It holds for the named surfaces at the named time, minus the coverage block's omissions.
+- **The host `python` row is not the runtime.** It can report the same Python version as the governed interpreters and still bundle a different SQLite; on this host it does. Never read a capability version, floor comparison or world verdict off it.
+- **A capability floor is only as current as the code it was read from.** It is re-extracted every run, so a renamed constant or a rewritten comparison changes `floor_status` to `version-dependent-usage-without-parsable-floor` rather than silently keeping the old number.
+- **The capability registry is code, not manifest.** A runtime-bundled capability has no acquisition kind and no upstream channel, so it does not fit a manifest row without a governed schema extension. Adding one is a `capabilities.py` registry entry plus its evidence proof — never a special case in the mechanism.
 - **`uv-world-device-agents` observed on ProArt says nothing about Spark.** `uv.lock` resolves universally; the installed set follows from the projection for platform and interpreter, so a Linux target differs by construction.
 - **Bootstrap limit.** Environment observation holds only while the reporter's own runtime prerequisites remain executable. A failed start is a failed observation, never proof of conformity.
 - **The reporter cannot observe itself.** Its runtime dependencies live in the observed `uv-world-root`; a defect in them appears as a crash, not as a row.

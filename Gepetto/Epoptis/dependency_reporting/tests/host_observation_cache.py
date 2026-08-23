@@ -59,6 +59,7 @@ from typing import Any
 # takings instead of ~500, and they overlap.
 _PROBE_RESULTS: dict[str, tuple] = {}
 _CONSUMER_FACTS: dict[str, Any] = {}
+_CAPABILITY_EVIDENCE: dict[str, Any] = {}
 
 
 def _rows_key(rows: Any, repo_root: Any) -> str:
@@ -69,7 +70,14 @@ def _rows_key(rows: Any, repo_root: Any) -> str:
 
 def install(monkeypatch) -> None:
     """Replay this process's first real observation instead of retaking it."""
-    from Gepetto.Epoptis.dependency_reporting import adapters, probes, report, worlds
+    from Gepetto.Epoptis.dependency_reporting import (
+        adapters,
+        capabilities,
+        probes,
+        report,
+        runtimes,
+        worlds,
+    )
 
     real_run_argv = probes.run_argv
 
@@ -80,10 +88,11 @@ def install(monkeypatch) -> None:
         # A 3-tuple of immutables, so handing back the same object is safe.
         return _PROBE_RESULTS[key]
 
-    # `run_argv` is imported by value into three namespaces (`adapters:60`,
-    # `worlds:74`, and its own module), so patching only where it is defined
-    # would leave two live callers still spawning.
-    for module in (probes, adapters, worlds):
+    # `run_argv` is imported by value into four namespaces besides its own
+    # (`adapters`, `worlds`, and since BL-133 AP-1 `capabilities` and
+    # `runtimes`), so patching only where it is defined would leave live callers
+    # still spawning.
+    for module in (probes, adapters, worlds, capabilities, runtimes):
         if getattr(module, "run_argv", None) is not None:
             monkeypatch.setattr(module, "run_argv", cached_run_argv)
 
@@ -98,3 +107,17 @@ def install(monkeypatch) -> None:
         return copy.deepcopy(_CONSUMER_FACTS[key])
 
     monkeypatch.setattr(report, "scan_consumers", cached_scan)
+
+    # The capability evidence scan is a second full walk of the tree, asking a
+    # different question of each file. Same reasoning, same treatment: taken once
+    # per process, replayed after. Deep-copied on the way out because the records
+    # carry mutable lists that a caller's report is free to touch.
+    real_evidence = report.scan_capability_evidence
+
+    def cached_evidence(repo_root, capabilities_=capabilities.REGISTRY):
+        key = f"{repo_root}|{'|'.join(c.capability_id for c in capabilities_)}"
+        if key not in _CAPABILITY_EVIDENCE:
+            _CAPABILITY_EVIDENCE[key] = real_evidence(repo_root, capabilities_)
+        return copy.deepcopy(_CAPABILITY_EVIDENCE[key])
+
+    monkeypatch.setattr(report, "scan_capability_evidence", cached_evidence)
