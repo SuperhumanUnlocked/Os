@@ -22,7 +22,11 @@
 
 from __future__ import annotations
 
-from .catalog_devinfra import DEV_LANES_HARNESS, DEV_LANES_HOOKS
+from .catalog_devinfra import (
+    DEPENDENCY_CONTRACT_TRIGGERS,
+    DEV_LANES_HARNESS,
+    DEV_LANES_HOOKS,
+)
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -33,6 +37,13 @@ from .contracts import (
 )
 
 PYTEST_PROVIDER = "pytest"
+
+# The lockfiles, derived from the one dependency-contract set rather than
+# restated: filtered, so a world added to `dep_surface` arrives here too and
+# cannot be forgotten. Only the locks — see the comment on the Family below.
+LOCKFILES: tuple[str, ...] = tuple(
+    path for path in DEPENDENCY_CONTRACT_TRIGGERS if path.rsplit("/", 1)[-1] == "uv.lock"
+)
 
 SCOPED_FAMILY_IDS: tuple[str, ...] = (
     "dev.lifecycle_drill_surface",
@@ -199,7 +210,7 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
         ),
         _family(
             "epoptis.dependency_reporting",
-            "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference.",
+            "Dependency observation, declaration loading, world state, and rendering stay contract-bound and free of observation interference; a lockfile change re-proves declaration truth, lock currency, environment population and interpreter conformity in both worlds, and proves nothing about the consumer impact of the versions it moved.",
             "dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting",
             (
@@ -212,5 +223,14 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 # node-level only where a file mixes the two (D22-b).
                 *(f"{_WORLD_STATE}::{name}" for name in _WORLD_STATE_OFFLINE),
             ),
+            # The two lockfiles, exactly — not the whole dependency-contract set.
+            # This Family answers "do both worlds still read consistently", and a
+            # lock is the file that decides that: `test_world_state.py` checks lock
+            # currency, environment population and interpreter conformity, and
+            # `test_declarations.py` checks declaration truth against the real
+            # worlds. `pyproject.toml` and `.python-version` are carried by
+            # `dev.dependency_surface_preflight`; naming them here too would claim
+            # evidence this Family does not hold.
+            extra_triggers=LOCKFILES,
         ),
     )

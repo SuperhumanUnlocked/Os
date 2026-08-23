@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from ..devtools.dep_surface import DEPENDENCY_CONTRACT_FILES
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -30,6 +31,13 @@ from .contracts import (
     MemberDerivation,
     MemberRole,
 )
+
+# The six dependency-contract artifacts, imported rather than restated. A second
+# copy of this list is how the catalog and the preflight guard would come to
+# disagree about what a dependency contract is, so `dep_surface` stays the one
+# definition and the catalog reads it. Sorted here only because
+# `EvidenceFamily.triggers` is order-normalised anyway.
+DEPENDENCY_CONTRACT_TRIGGERS: tuple[str, ...] = tuple(sorted(DEPENDENCY_CONTRACT_FILES))
 
 PYTEST_PROVIDER = "pytest"
 ELEVATED_PYTEST_PROVIDER = "pytest_elevated"
@@ -327,11 +335,20 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
         ),
         _family(
             "dev.dependency_surface_preflight",
-            "Dependency-contract changes are detected from the intended branch and require declared maintenance authority.",
+            # The artifacts themselves are triggers, not only the tooling that
+            # detects them: a dependency contract that changes must re-prove the
+            # control surface that governs such changes. What this mapping proves
+            # is dependency-contract and world consistency. It does NOT prove
+            # consumer impact, and a bounded plan here is NOT a claim that a
+            # package update has a small blast radius — consumer and effect
+            # breadth is determined by Research → Compare → Decide and the Test
+            # Scope Envelope that decision approves.
+            "Dependency-contract changes are detected from the intended branch and require declared maintenance authority; a dependency-contract artifact re-proves that control surface, never the consumer impact of the change it carries.",
             "dependency_surface_preflight",
             (
                 "Gepetto/E3/devtools/dep_surface.py",
                 "Gepetto/E3/devtools/tests/test_dep_surface.py",
+                *DEPENDENCY_CONTRACT_TRIGGERS,
                 *DEV_LANES_CONTROLLER,
                 DEV_LANES_HARNESS,
                 DEV_LANES_DEPENDENCY,

@@ -30,6 +30,7 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.E3.devtools.dep_surface import DEPENDENCY_CONTRACT_FILES
 from Gepetto.E3.quality import (
     DESELECTABLE_MARKERS,
     DEV_INFRA_FAMILY_IDS,
@@ -59,6 +60,7 @@ from Gepetto.E3.quality import (
 )
 from Gepetto.E3.quality import execution as execution_module
 from Gepetto.E3.quality.catalog_devinfra import (
+    DEPENDENCY_CONTRACT_TRIGGERS,
     DEV_LANES_CONTROLLER,
     DEV_LANES_FACT_SHEET_TESTS,
     DEV_LANES_HARNESS,
@@ -66,6 +68,7 @@ from Gepetto.E3.quality.catalog_devinfra import (
     DEV_LANES_MATRIX_MODULES,
     DEV_LANES_MUTATION,
 )
+from Gepetto.E3.quality.catalog_scoped import LOCKFILES
 from Gepetto.E3.quality.tests import (
     assert_global_substitution_shape,
     marker_exempt_members,
@@ -271,6 +274,125 @@ class TestDevInfraPlanning:
             "pytest", "pytest_elevated"
         }
         assert not any(batch.provider == "full_pytest" for batch in contained.batches)
+
+
+class TestDependencyContractMapping:
+    """BL-132 AP-8 F10. The dependency-contract artifacts are triggers, not just
+    the tooling that detects them.
+
+    What these assertions protect is a *bounded* plan, not a *small* one. The two
+    Families named here prove that the dependency-maintenance control surface and
+    both uv worlds still read consistently. They prove nothing about whether the
+    versions a lock moved are safe for their consumers: that breadth comes from
+    the dependency-change process and the Test Scope Envelope it gets approved,
+    never from the changed path.
+    """
+
+    LOCKFILES = ("uv.lock", "Gepetto/EC/device_agents/uv.lock")
+
+    def test_the_catalog_reads_the_one_dependency_contract_set(self, catalog):
+        # Imported from `dep_surface`, never restated: a second copy is how the
+        # catalog and the preflight guard would come to disagree.
+        assert DEPENDENCY_CONTRACT_TRIGGERS == tuple(sorted(DEPENDENCY_CONTRACT_FILES))
+        assert set(LOCKFILES) == set(self.LOCKFILES)
+        assert set(LOCKFILES) <= set(DEPENDENCY_CONTRACT_TRIGGERS)
+
+        preflight = catalog.family("dev.dependency_surface_preflight")
+        assert set(DEPENDENCY_CONTRACT_TRIGGERS) <= set(preflight.triggers)
+        assert preflight.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+
+        reporting = catalog.family("epoptis.dependency_reporting")
+        assert set(self.LOCKFILES) <= set(reporting.triggers)
+        assert reporting.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+        # Only the locks. `pyproject.toml` and `.python-version` are carried by
+        # the preflight Family; claiming them here would claim evidence this
+        # Family does not hold.
+        assert not {
+            "pyproject.toml",
+            ".python-version",
+            "Gepetto/EC/device_agents/pyproject.toml",
+            "Gepetto/EC/device_agents/.python-version",
+        } & set(reporting.triggers)
+
+    @pytest.mark.parametrize("path", LOCKFILES)
+    @pytest.mark.parametrize("kind", [ChangeKind.MODIFIED, ChangeKind.UNTRACKED])
+    def test_a_lockfile_change_is_bounded_to_exactly_two_families(
+        self, catalog, path, kind
+    ):
+        """MUST A. Both lockfiles, both change kinds, no UNMAPPED_CHANGED_PATH."""
+        plan = plan_development(changeset(catalog, entry(path, kind=kind)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == (
+            "dev.dependency_surface_preflight",
+            "epoptis.dependency_reporting",
+        )
+        assert plan.reasons == ()
+        assert plan.triggered_family_ids == plan.family_ids
+        assert not any(batch.provider == "full_pytest" for batch in plan.batches)
+
+    def test_both_lockfiles_together_stay_bounded(self, catalog):
+        plan = plan_development(
+            changeset(catalog, *(entry(path) for path in self.LOCKFILES)), catalog
+        )
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == (
+            "dev.dependency_surface_preflight",
+            "epoptis.dependency_reporting",
+        )
+        assert plan.reasons == ()
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "Gepetto/EC/device_agents/pyproject.toml",
+            ".python-version",
+            "Gepetto/EC/device_agents/.python-version",
+        ],
+    )
+    def test_the_other_dependency_contract_artifacts_are_bounded_to_the_preflight(
+        self, catalog, path
+    ):
+        """They were UNMAPPED before AP-8; the control surface now owns them.
+
+        Root `pyproject.toml` is deliberately absent: it is `_GLOBAL_TEST_INFRA`,
+        which the planner resolves before it ever reads a trigger, so it stays
+        GLOBAL by a rule this WO does not touch. See the test below.
+        """
+        plan = plan_development(changeset(catalog, entry(path)), catalog)
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("dev.dependency_surface_preflight",)
+        assert plan.reasons == ()
+
+    def test_root_pyproject_still_broadens_as_global_test_infra(self, catalog):
+        """The higher-priority rule wins, and provenance still names the Family.
+
+        A trigger must not be able to demote a path the planner has already
+        classified as global test infrastructure. It does not: the reason stands,
+        every Family is selected — and because provenance is measured outside the
+        selection loop, the preflight Family is still recorded as *triggered*,
+        which is exactly what that separation exists for.
+        """
+        plan = plan_development(changeset(catalog, entry("pyproject.toml")), catalog)
+        assert plan.requested_gate is GateLevel.T2
+        assert tuple(reason.code for reason in plan.reasons) == (
+            ReasonCode.GLOBAL_TEST_INFRA_CHANGE,
+        )
+        assert set(plan.family_ids) == {family.id for family in catalog.families}
+        assert "dev.dependency_surface_preflight" in plan.triggered_family_ids
+
+    def test_an_unrelated_unmapped_path_still_fails_closed(self, catalog):
+        """MUST B. The fallback is untouched; the lockfiles simply stopped using it."""
+        for path in (
+            "some/unmapped/neighbour.txt",
+            "vendor.lock",
+            "Gepetto/EC/device_agents/uv.lock.bak",
+        ):
+            plan = plan_development(changeset(catalog, entry(path)), catalog)
+            assert plan.requested_gate is GateLevel.T2, path
+            assert tuple(reason.code for reason in plan.reasons) == (
+                ReasonCode.UNMAPPED_CHANGED_PATH,
+            ), path
+            assert set(plan.family_ids) == {family.id for family in catalog.families}, path
 
 
 class TestAssessmentContractMapping:
