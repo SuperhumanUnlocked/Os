@@ -277,7 +277,7 @@ def test_the_world_row_no_longer_reads_its_own_declaration_source():
     assert worlds
 
     for row in worlds:
-        cited = {str(c["source"]).split(":")[0] for c in row["declared_constraints"]}
+        cited = {str(c["source"]) for c in row["declared_constraints"]}
         check = row["version_check"]
         assert check["strategy"] == "cli_regex", row["id"]
         reads = check["bin"]
@@ -374,7 +374,9 @@ def _drift_manifest(good_doc: dict) -> dict:
             "world_id": "fixture",
             "acquisition_kind": "uv",
             "install_location": "%GEPETTO_OS_ROOT%",
-            "declared_constraints": [{"source": ".python-version:1", "field": "interpreter pin"}],
+            "declared_constraints": [
+                {"source": ".python-version", "anchor": {"whole_file": True}, "field": "interpreter pin"}
+            ],
             "version_check": {
                 "strategy": "cli_regex",
                 "bin": "%GEPETTO_OS_ROOT%/.venv/Scripts/python.exe",

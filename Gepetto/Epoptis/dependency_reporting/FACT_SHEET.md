@@ -1,8 +1,8 @@
 # Dependency Reporting - Fact Sheet
 
 **Component:** Gepetto.Epoptis.dependency_reporting
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** BL-121 (AP-1 … AP-4d-ADD) + BL-133 AP-1
+**Fact Sheet Version:** v1.2.0
+**Describes Code Version:** BL-121 (AP-1 … AP-4d-ADD) + BL-133 AP-1, AP-2
 **Last Updated:** 2026-08-23
 **Maintainer:** Mirko Kubin
 **Status:** Production-Ready
@@ -32,6 +32,7 @@ cd D:\Gepetto_Os
 | `--repo-root` | derived from module location | Observation root; drives all fixture-based tests |
 | `--reports-dir` | module `reports/` | Output directory |
 | `--print-md` | off | Also render the markdown view to stdout |
+| `--verify-anchors` | off | Prove every provenance anchor still holds, then exit. Writes no report, makes no network call. Non-zero if any anchor failed. |
 
 ### Launcher Exit Codes
 | Code | Meaning |
@@ -62,7 +63,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 
 | Axis | Scope | Network |
 |---|---|---|
-| Declared | Installed value vs the system's own declaration, with file and line | no |
+| Declared | Installed value vs the system's own declaration, read live through a durable anchor | no |
 | Upstream | Installed value vs latest observable stable release | yes |
 | Integrity | SHA match where a digest is published | yes |
 | Liveness | Last release date, recent release dates, deprecation signals | yes |
@@ -102,6 +103,8 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 ## Key Concepts
 
+- **Provenance anchor (BL-133 AP-2, OD3):** how a `declared_constraints` entry cites where a constraint is declared. Never a line number. One of `anchor: {key: "<dotted.path>"}` (TOML/JSON), `anchor: {text: "<verbatim>"}` (must match exactly one line), `anchor: {whole_file: true}`, or no anchor at all when the fact is the file's existence. `expected_sha.provenance` is an anchor too, located by `artifact_name`.
+- **Anchor verdicts:** `verified | unanchored | failed`. `unanchored` is not a failure — it marks a whole-file citation or a source outside this repository, neither of which this check can prove. Only `failed` is red.
 - **observation_status:** `ok | source-unavailable | manager-failed | parse-failed`. Any `unknown` comparison MUST carry a non-ok status.
 - **comparison_declared / comparison_upstream:** the two comparison axes, reported separately per row.
 - **Declaration-capped row:** the latest published version does not satisfy the declared specifier. Distinct from a plain `behind`, where a lock refresh suffices.
@@ -119,6 +122,9 @@ A capability with no consumer import edge is **not probed at all** and carries `
 
 ## Gotchas
 
+- **A line number into a foreign file is banned, and the loader enforces it.** Check 10 rejects any `source` or `expected_sha.provenance` ending in a position. The form was false in five of twenty-one entries when BL-132 audited it: a wrong line number does not break, it points confidently at unrelated text.
+- **A text anchor must match exactly one line.** Two matches is a failure, never a first-match — "the first of several" is the same quiet wrong answer the line numbers gave. Anchor snippets deliberately exclude the declared value, so the manifest still stores no constraint text.
+- **`version_check.bin` is absolute wherever the row's identity depends on which copy answers.** A bare name is resolved through PATH, so the reading follows the launching shell: that is how the `python` row reported the root world's uv interpreter under `lane-exec` and the Winget one under the reporter's own launcher (BL-133 AP-1 F1, repaired in AP-2).
 - **A green report is not a green system.** It holds for the named surfaces at the named time, minus the coverage block's omissions.
 - **The host `python` row is not the runtime.** It can report the same Python version as the governed interpreters and still bundle a different SQLite; on this host it does. Never read a capability version, floor comparison or world verdict off it.
 - **A capability floor is only as current as the code it was read from.** It is re-extracted every run, so a renamed constant or a rewritten comparison changes `floor_status` to `version-dependent-usage-without-parsable-floor` rather than silently keeping the old number.

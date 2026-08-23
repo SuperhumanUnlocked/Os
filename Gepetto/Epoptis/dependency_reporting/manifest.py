@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of nine checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
+# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of ten checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
 # DocID: "7f8b0a27577792514df4b34d34c544eb"
 # Visibility: "Visible"
 # Calls: []
@@ -19,10 +19,11 @@
 # ---
 """Manifest loading with a hard-fail validation contract.
 
-The nine checks below are the AP-4a validation set promoted from hand-run
-commands into load-time enforcement. They are deliberately *errors*, not
-warnings: a manifest that fails any of them describes a dependency graph that
-does not exist, and a report generated from it would be confidently wrong.
+The ten checks below are the AP-4a validation set promoted from hand-run
+commands into load-time enforcement, plus the BL-133 AP-2 anchor check. They are
+deliberately *errors*, not warnings: a manifest that fails any of them describes
+a dependency graph that does not exist, and a report generated from it would be
+confidently wrong.
 
 Comparison capability per version scheme is read from ``meta.version_schemes``,
 never from a constant in this module. That is the point of the meta block: a
@@ -38,6 +39,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .constraints import AnchorError, anchor_of
+
+# A citation that ends in a position rather than a name. Banned since BL-133
+# AP-2: the form was false in five of twenty-one entries when BL-132 audited it,
+# and a wrong line number points confidently at unrelated text instead of failing.
+_LINE_ANCHOR = re.compile(r":\d+(?:[-,]\d+)*$")
 
 # Terms that assert a dependency ought to change. They are forbidden in the
 # manifest and in every report this package emits (BL-121 AP-4a).
@@ -101,7 +109,7 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------
-# the nine checks
+# the ten checks
 # --------------------------------------------------------------------------
 
 
@@ -234,6 +242,36 @@ def _check_9_location_tokens(rows: list[dict[str, Any]], meta: dict[str, Any]) -
                 )
 
 
+def _check_10_anchors_well_formed(rows: list[dict[str, Any]]) -> None:
+    """Every provenance anchor is one of the declared kinds, and none is a line.
+
+    A load-time check rather than a report-time degradation, for the same reason
+    the other nine are: a malformed anchor describes provenance that does not
+    exist, and a report built on it would cite a location nobody can check. The
+    line-number ban is enforced here too — the form is gone from the manifest
+    (BL-133 AP-2), and this is what stops it coming back one entry at a time.
+    """
+    for row in rows:
+        for entry in row.get("declared_constraints", []):
+            source = str(entry.get("source", ""))
+            if _LINE_ANCHOR.search(source):
+                raise ManifestError(
+                    "10-anchors",
+                    f"{row['id']}: source {source!r} carries a line number; anchors are key, text or "
+                    "whole_file, never a position in a file this manifest does not own",
+                )
+            try:
+                anchor_of(entry)
+            except AnchorError as exc:
+                raise ManifestError("10-anchors", f"{row['id']}: {source}: {exc}") from exc
+        provenance = (row.get("expected_sha") or {}).get("provenance")
+        if provenance and _LINE_ANCHOR.search(str(provenance)):
+            raise ManifestError(
+                "10-anchors",
+                f"{row['id']}: expected_sha.provenance {provenance!r} carries a line number",
+            )
+
+
 CHECKS = (
     "1-yaml-parse",
     "2-unique-ids",
@@ -244,6 +282,7 @@ CHECKS = (
     "7-unmanaged-reason-iff",
     "8-enum-values",
     "9-location-tokens",
+    "10-anchors",
 )
 
 
@@ -270,5 +309,6 @@ def load_manifest(path: str | Path) -> Manifest:
     _check_7_unmanaged_reason_iff(rows, {u["value"] for u in meta["unmanaged_reasons"]})
     _check_8_enum_values(rows, meta)
     _check_9_location_tokens(rows, meta)
+    _check_10_anchors_well_formed(rows)
 
     return Manifest(path=path, meta=meta, rows=tuple(rows))

@@ -75,6 +75,7 @@ import json
 import os
 import platform
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -91,6 +92,8 @@ from .cache import ResponseCache
 from .capabilities import REGISTRY as CAPABILITY_REGISTRY
 from .capabilities import observe_capability
 from .capabilities import scan_evidence as scan_capability_evidence
+from .constraints import ANCHOR_FAILED, ANCHOR_VERIFIED
+from .constraints import verify_all as verify_anchors
 from .consumers import scan as scan_consumers
 from .declarations import (
     PEP440,
@@ -502,6 +505,41 @@ def write_report(report: dict[str, Any], reports_dir: Path) -> dict[str, Path]:
     return {"latest_json": latest_json, "latest_md": latest_md}
 
 
+def _verify_anchors(manifest_path: Path | None, repo_root: Path | None) -> int:
+    """Anchor verification as its own answer, separate from a report run.
+
+    It writes nothing and observes nothing: the question is whether the manifest's
+    citations still hold, and that is answerable from files alone. Keeping it out
+    of the report run means it can be asked cheaply — in a gate, or by hand before
+    an edit — without a network round trip or a single subprocess.
+
+    ``unanchored`` is not a failure. Those entries name a whole-file property or a
+    source outside this repository, and reporting them as broken would train a
+    reader to skim past the one line that matters.
+    """
+    root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
+    mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
+    try:
+        manifest = load_manifest(mpath)
+    except ManifestError as exc:
+        print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
+        return 2
+
+    verdicts = verify_anchors(manifest.rows, root)
+    width = max((len(v["source"]) for v in verdicts), default=10)
+    for verdict in verdicts:
+        anchor = verdict["anchor"] if verdict["anchor"] is not None else "—"
+        print(f"{verdict['status']:<10} {verdict['row']:<24} {verdict['source']:<{width}}  {anchor}")
+        if verdict["status"] != ANCHOR_VERIFIED:
+            print(f"{'':<10} {'':<24} {verdict['detail']}")
+
+    counts = Counter(v["status"] for v in verdicts)
+    print(f"\nanchors       : {len(verdicts)} — " + ", ".join(f"{k}={counts[k]}" for k in sorted(counts)))
+    failed = counts[ANCHOR_FAILED]
+    print(f"result        : {'FAIL' if failed else 'PASS'}")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="Invoke-DependencyReport.ps1",
@@ -522,7 +560,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
+    parser.add_argument(
+        "--verify-anchors",
+        action="store_true",
+        help=(
+            "Prove every provenance anchor still points at what it names, then exit. "
+            "Writes no report, makes no network call. Non-zero if any anchor failed."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.verify_anchors:
+        return _verify_anchors(
+            Path(args.manifest) if args.manifest else None,
+            Path(args.repo_root) if args.repo_root else None,
+        )
 
     try:
         report = generate_report(

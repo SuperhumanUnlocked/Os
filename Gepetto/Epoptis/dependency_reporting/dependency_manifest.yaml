@@ -94,6 +94,47 @@
 #   never absolute, so the manifest stays portable across machines. Declared
 #   token vocabulary is `meta.location_tokens` below.
 #
+#   `version_check.bin` names an ABSOLUTE token path wherever the row's identity
+#   depends on WHICH copy of a binary answers. A bare name is resolved through
+#   PATH, so the reading follows whatever the launching shell put first — which
+#   is how the `python` row came to report the root world's uv interpreter under
+#   `tools\lane-exec.ps1` and the Winget interpreter under the reporter's own
+#   launcher (BL-133 AP-1 F1). A bare name stays correct only where every copy
+#   on PATH is the same claim, as for `uv`, `git` and `pwsh`.
+#
+# PROVENANCE ANCHORS (BL-133 AP-2, OD3)
+#   A `declared_constraints` entry cites WHERE a constraint is declared. It never
+#   stores the value: `constraints.py` opens the cited file at report time and
+#   reads what is there now.
+#
+#   The citation is a path plus an `anchor`, and an anchor is one of three kinds.
+#   None of them is a line number. Line numbers were the previous form and they
+#   were false in five of twenty-one entries by the time BL-132 audited them:
+#   a line number is a claim about a file's SHAPE, it goes stale silently when
+#   anything above it is edited, and a stale one points confidently at the wrong
+#   text rather than failing.
+#
+#     anchor: {key: "<dotted.key.path">}   structured read of a TOML or JSON file.
+#                                          Survives any reformatting; the strongest
+#                                          form, used wherever the file parses.
+#     anchor: {text: "<verbatim>"}         a verbatim substring that must occur
+#                                          EXACTLY ONCE in the cited file. Used for
+#                                          files nothing parses (.ps1, .md). The
+#                                          snippet identifies the declaration site
+#                                          and deliberately excludes the declared
+#                                          VALUE, so the manifest still stores no
+#                                          constraint text. Ambiguity is a failure,
+#                                          not a first-match.
+#     anchor: {whole_file: true}           the file's entire content IS the value
+#                                          (`.python-version`).
+#     no `anchor` key                      the fact is the file's existence or a
+#                                          whole-file property with no single value
+#                                          to read. Reported `unanchored`, never
+#                                          verified.
+#
+#   Every anchor is machine-verifiable and is verified: see `constraints.py`
+#   `verify_anchor` and `--verify-anchors` on the reporter CLI.
+#
 # VERIFICATION
 #   Every row in this file was probed live on the ASUS ProArt host on
 #   2026-08-16; per-row evidence is in the AP-4a lane-1 report. Values here are
@@ -201,9 +242,11 @@ dependencies:
     acquisition_kind: winget
     install_location: "%USERPROFILE%/AppData/Local/Microsoft/WinGet/Packages/astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe"
     declared_constraints:
-      - source: "pyproject.toml:31"
+      - source: "pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
         field: "[tool.uv] required-version"
-      - source: "Gepetto/EC/device_agents/pyproject.toml:20"
+      - source: "Gepetto/EC/device_agents/pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
         field: "[tool.uv] required-version"
     version_check:
       strategy: cli_regex
@@ -219,7 +262,7 @@ dependencies:
     aliases: ["astral-sh.uv", "uvx"]
     source_annotation: >
       Declared as a floor in both worlds, never an exact pin. Rationale is
-      recorded at Gepetto/EC/device_agents/FACT_SHEET.md:53 (D28): winget keeps
+      recorded at Gepetto/EC/device_agents/FACT_SHEET.md (D28): winget keeps
       uv current and reproducibility comes from uv.lock, not from the uv binary
       version. Observation only — this manifest takes no position on it.
 
@@ -229,26 +272,48 @@ dependencies:
     acquisition_kind: winget
     install_location: "%USERPROFILE%/AppData/Local/Programs/Python/Python314"
     declared_constraints:
-      - source: ".python-version:1"
+      - source: ".python-version"
+        anchor: {whole_file: true}
         field: "interpreter pin, root world"
-      - source: "Gepetto/EC/device_agents/.python-version:1"
+      - source: "Gepetto/EC/device_agents/.python-version"
+        anchor: {whole_file: true}
         field: "interpreter pin, device-agent world"
-      - source: "pyproject.toml:4"
+      - source: "pyproject.toml"
+        anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
-      - source: "Gepetto/EC/device_agents/pyproject.toml:4"
+      - source: "Gepetto/EC/device_agents/pyproject.toml"
+        anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
-      - source: "Gepetto/setup.ps1:290"
+      # ESCALATED to PM, BL-133 AP-2: this entry's FACT no longer exists, which is
+      # a different failure from a stale anchor form. BL-132 AP-4 (D13) removed the
+      # system-Python bootstrap step; setup.ps1 now states outright that there is
+      # none and that uv owns interpreter acquisition. There is therefore no
+      # Test-MinVersion floor for Python to anchor to, and inventing a snippet for
+      # a declaration that was deleted would be worse than the line number was.
+      # The line number is gone as required; the entry is left UNANCHORED and
+      # reports as such, and whether it is removed outright or re-pointed at the
+      # D13 statement is a content ruling this AP is not authorised to make.
+      - source: "Gepetto/setup.ps1"
         field: "bootstrap floor checked by Test-MinVersion"
+    # BL-133 AP-2, F1 repair. This was a bare `python`, resolved through PATH:
+    # under the reporter's own launcher it found the Winget interpreter, and under
+    # tools\lane-exec.ps1 — which puts the root world's Scripts directory first —
+    # it found the uv-managed interpreter instead. The row then reported a governed
+    # runtime while being categorised as host inventory, and the reading changed
+    # with the shell rather than with the host. The absolute token path is the same
+    # location this row already declares in `install_location`, so the probe and
+    # the location can no longer disagree, and the reading is the host's under
+    # every invocation context.
     version_check:
       strategy: cli_regex
-      bin: python
+      bin: "%USERPROFILE%/AppData/Local/Programs/Python/Python314/python.exe"
       args: ["--version"]
       regex: '^Python (\d+\.\d+\.\d+)'
     latest_source: "winget:Python.Python.3.14"
     version_scheme: semver
     prerequisite_notes:
       - "Base interpreter for both uv worlds; each world's .venv resolves against it."
-      - "The py launcher (Python.Launcher) is installed but is never consulted by repo code — Gepetto/setup.ps1:285 probes python3 then python only. Not inventoried as its own row."
+      - "The py launcher (Python.Launcher) is installed but is never consulted by repo code — since BL-132 AP-4 (D13) Gepetto/setup.ps1 has no system-Python step at all, and states so: uv provisions the interpreter each world pins. Not inventoried as its own row."
     aliases: ["Python.Python.3.14", "python3", "CPython"]
     source_annotation: >
       A known pin/installed divergence exists on this host and is operator-
@@ -261,9 +326,12 @@ dependencies:
     acquisition_kind: winget
     install_location: "%USERPROFILE%/AppData/Local/Microsoft/WindowsApps"
     declared_constraints:
-      - source: "Gepetto/setup.ps1:40"
+      - source: "Gepetto/setup.ps1"
+        anchor: {text: "#Requires -Version"}
         field: "#Requires -Version"
-      - source: "tools/lane-exec.ps1:369"
+      # The floor is the refusal, not the comment that describes it.
+      - source: "tools/lane-exec.ps1"
+        anchor: {text: "$PwshMajor -lt"}
         field: "major-version floor enforced on the resolved pwsh"
     version_check:
       strategy: cli_regex
@@ -273,7 +341,7 @@ dependencies:
     latest_source: "winget:Microsoft.PowerShell"
     version_scheme: semver
     prerequisite_notes:
-      - "Canonical automation shell (operator ruling 2026-08-06, tools/lane-exec.ps1:339); lane-exec fails closed with no fallback to 5.1."
+      - "Canonical automation shell (operator ruling 2026-08-06, tools/lane-exec.ps1); lane-exec fails closed with no fallback to 5.1."
       - "install_location is the stable WindowsApps alias directory. The real MSIX payload path is version-stamped and therefore not recorded as a location."
     aliases: ["Microsoft.PowerShell", "pwsh"]
     source_annotation: >
@@ -288,7 +356,10 @@ dependencies:
     acquisition_kind: os
     install_location: "%SYSTEMROOT%/System32/WindowsPowerShell/v1.0"
     declared_constraints:
-      - source: "tools/dev-lanes.ps1:44"
+      # Anchored on the prohibition list rather than on the version string: the
+      # snippet must identify the site without copying the declared value here.
+      - source: "tools/dev-lanes.ps1"
+        anchor: {text: "compatible: no ternary"}
         field: "declared 5.1-compatible authoring constraint"
     version_check:
       strategy: cli_regex
@@ -299,10 +370,10 @@ dependencies:
     version_scheme: os-build
     prerequisite_notes:
       - "Presence and version only. Shipped with the OS; there is no upstream release channel to point at, hence latest_source null."
-      - "Consumers: tools/dev-lanes.ps1 (deliberate compatibility target) and Gepetto/Start_Gepetto_Workbench.ps1:350,515 (implicit — spawns services under 5.1 regardless of invoking shell)."
+      - "Consumers: tools/dev-lanes.ps1 (deliberate compatibility target) and Gepetto/Start_Gepetto_Workbench.ps1 (implicit — spawns services under 5.1 regardless of invoking shell)."
     aliases: ["Windows PowerShell", "powershell.exe"]
     source_annotation: >
-      BacklogMaster.md:598 records the per-consumer 7-vs-5.1 decision as still
+      BacklogMaster.md records the per-consumer 7-vs-5.1 decision as still
       open. Recorded here as an observed dependency, not as a resolution.
 
   - id: git
@@ -319,9 +390,9 @@ dependencies:
     latest_source: "winget:Git.Git"
     version_scheme: semver
     prerequisite_notes:
-      - "Bundles its own OpenSSH. core.sshcommand is set globally on this host to the Git-bundled ssh.exe under %PROGRAMFILES%/Git/usr/bin, so git transport does NOT use the System32 OpenSSH that wins on PATH. Two distinct ssh binaries are therefore in play; the System32 one is what Gepetto/EC/device_agents/deploy/ops.py:63 invokes."
+      - "Bundles its own OpenSSH. core.sshcommand is set globally on this host to the Git-bundled ssh.exe under %PROGRAMFILES%/Git/usr/bin, so git transport does NOT use the System32 OpenSSH that wins on PATH. Two distinct ssh binaries are therefore in play; the System32 one is what Gepetto/EC/device_agents/deploy/ops.py invokes."
       - "Bundles the POSIX sh that runs .githooks/pre-push and .githooks/prepare-commit-msg (both #!/bin/sh). That sh is not on PATH; git resolves it internally."
-      - "No version floor is declared anywhere in the repo, although tools/dev-lanes.ps1:263,268 uses `git hook run`, which is not available in arbitrarily old git."
+      - "No version floor is declared anywhere in the repo, although tools/dev-lanes.ps1 uses `git hook run`, which is not available in arbitrarily old git."
     aliases: ["Git.Git", "Git for Windows"]
     source_annotation: >
       E3 fact check 2026-08-16: winget show --id Git.Git --exact resolves;
@@ -346,11 +417,14 @@ dependencies:
     # repo-owned control files (Caddyfile) and docs (README.md), so a portable
     # install can never overwrite tracked content (BL-132 AP-2 WO-2).
     declared_constraints:
-      - source: "Gepetto/setup.ps1:848"
+      - source: "Gepetto/setup.ps1"
+        anchor: {text: "$CaddyPinnedVersion ="}
         field: "$CaddyPinnedVersion (exact version provisioning pins to)"
-      - source: "Gepetto/EC/caddy/README.md:33"
+      - source: "Gepetto/EC/caddy/README.md"
+        anchor: {text: "**Caddy Version:**"}
         field: "documented installed version"
-      - source: "Gepetto/config/runtime.json:5"
+      - source: "Gepetto/config/runtime.json"
+        anchor: {key: "paths.caddy_bin"}
         field: "paths.caddy_bin (location contract, not a version constraint)"
     version_check:
       strategy: cli_regex
@@ -414,7 +488,10 @@ dependencies:
       value: "2a2804933924e38a502d62b61f0266cb80d56d65744f4c29876b2bf9c1544356"
       artifact_kind: archive
       artifact_name: "tunnel-client-v0.0.12-windows-amd64.zip"
-      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt:18"
+      # Located by `artifact_name` above, which must occur exactly once in the
+      # cited file. That is what the anchor verifier checks; the line number this
+      # replaced would have moved the moment the vendor added a platform.
+      provenance: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
       # THE INSTALLED EXECUTABLE IS NOT PINNED, AND CANNOT BE.
       # SHA256SUMS.txt digests archives only. EX1 re-check of the upstream
       # v0.0.12 release assets (2026-08-21) confirms this is still a property
@@ -455,15 +532,20 @@ dependencies:
     world_id: root
     install_location: "%GEPETTO_OS_ROOT%"
     declared_constraints:
+      # No anchor: the fact is the whole declaration block, not one value.
       - source: "pyproject.toml"
         field: "[project] dependencies and [dependency-groups]"
-      - source: "pyproject.toml:4"
+      - source: "pyproject.toml"
+        anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
-      - source: "pyproject.toml:31"
+      - source: "pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
         field: "[tool.uv] required-version"
-      - source: "uv.lock:3"
+      - source: "uv.lock"
+        anchor: {key: "requires-python"}
         field: "resolved requires-python"
-      - source: ".python-version:1"
+      - source: ".python-version"
+        anchor: {whole_file: true}
         field: "interpreter pin"
     # AP-4c: this WAS a file_read of .python-version — the same file the row's
     # own declared_constraints cite one block above. A reading taken from a
@@ -486,8 +568,8 @@ dependencies:
     # is that the reading is now evidence rather than an echo.
     version_scheme: "none"
     prerequisite_notes:
-      - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1:689). The lock is authoritative; this row deliberately carries no package inventory."
-      - "One of the six dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py:39-49, which is the repo's own authoritative definition of a dependency world."
+      - "Synchronised by `uv sync --locked` (Gepetto/setup.ps1). The lock is authoritative; this row deliberately carries no package inventory."
+      - "One of the six dependency-contract files enumerated at Gepetto/E3/devtools/dep_surface.py, which is the repo's own authoritative definition of a dependency world."
     aliases: ["gepetto-os", "world-1", "root world"]
     source_annotation: >
       Package-level truth belongs to uv.lock alone. Adding any package row to
@@ -501,15 +583,20 @@ dependencies:
     world_id: device-agents
     install_location: "%GEPETTO_OS_ROOT%/Gepetto/EC/device_agents"
     declared_constraints:
+      # No anchor: the fact is the whole declaration block, not one value.
       - source: "Gepetto/EC/device_agents/pyproject.toml"
         field: "[project] dependencies and [dependency-groups]"
-      - source: "Gepetto/EC/device_agents/pyproject.toml:4"
+      - source: "Gepetto/EC/device_agents/pyproject.toml"
+        anchor: {key: "project.requires-python"}
         field: "[project] requires-python"
-      - source: "Gepetto/EC/device_agents/pyproject.toml:20"
+      - source: "Gepetto/EC/device_agents/pyproject.toml"
+        anchor: {key: "tool.uv.required-version"}
         field: "[tool.uv] required-version"
-      - source: "Gepetto/EC/device_agents/uv.lock:3"
+      - source: "Gepetto/EC/device_agents/uv.lock"
+        anchor: {key: "requires-python"}
         field: "resolved requires-python"
-      - source: "Gepetto/EC/device_agents/.python-version:1"
+      - source: "Gepetto/EC/device_agents/.python-version"
+        anchor: {whole_file: true}
         field: "interpreter pin"
     # See uv-world-root: same AP-4c change, same reason.
     version_check:
@@ -521,9 +608,9 @@ dependencies:
     # See uv-world-root: same reasoning, same scheme.
     version_scheme: "none"
     prerequisite_notes:
-      - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1:745), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh:171-174."
-      - "The device-side uv binary path is a deploy-time input, not a host property: Gepetto/EC/device_agents/deployment_targets.local.yaml:12."
-      - "The other three of the six dependency-contract files at Gepetto/E3/devtools/dep_surface.py:44-48."
+      - "Synchronised on the host by `uv sync --locked` (Gepetto/setup.ps1), and on the deployment target by Gepetto/EC/device_agents/deploy/remote/activate.sh."
+      - "The device-side uv binary path is a deploy-time input, not a host property: Gepetto/EC/device_agents/deployment_targets.local.yaml, key `uv_bin`."
+      - "The other three of the six dependency-contract files at Gepetto/E3/devtools/dep_surface.py."
     aliases: ["gepetto-device-agent", "world-2", "device-agent world"]
     source_annotation: >
       Same no-package-rows rule as uv-world-root. This world is locked
@@ -550,12 +637,12 @@ dependencies:
     latest_source: "npm:@cyanheads/git-mcp-server"
     version_scheme: semver
     prerequisite_notes:
-      - "Requires the system Node.js install (%PROGRAMFILES%/nodejs). Node is UNMANAGED by this repo: it is a hard prerequisite in Gepetto/setup.ps1:346-388 but has no consumer inside either root — the UI is dependency-free static JS and there is no package.json anywhere."
-      - "Consumed by an external MCP host whose configuration is machine-local and outside both roots; the host-side command and args are not visible from the repo. Referenced indirectly at Gepetto/setup.ps1:385."
+      - "Requires the system Node.js install (%PROGRAMFILES%/nodejs). Node is UNMANAGED by this repo: it is a hard prerequisite in Gepetto/setup.ps1 but has no consumer inside either root — the UI is dependency-free static JS and there is no package.json anywhere."
+      - "Consumed by an external MCP host whose configuration is machine-local and outside both roots; the host-side command and args are not visible from the repo. Referenced indirectly at Gepetto/setup.ps1."
       - "Published under the scoped name @cyanheads/git-mcp-server; the console shim installed on PATH is the unscoped `git-mcp-server`."
     aliases: ["@cyanheads/git-mcp-server", "git-local"]
     source_annotation: >
-      Gepetto/setup.ps1:385 names this server "git-local", which is the host-
+      Gepetto/setup.ps1 names this server "git-local", which is the host-
       side alias, not the package identity. The package identity was resolved
       live from the global npm tree on 2026-08-16; recording both prevents the
       alias from being mistaken for a package name.
@@ -586,9 +673,9 @@ dependencies:
     version_scheme: os-build
     prerequisite_notes:
       - "Manager hub: acquires and updates uv, python, powershell-7 and git (4 inbound manager_ref edges). It is itself unmanaged — manager_ref null, and correctly so."
-      - "Not a hard prerequisite. Gepetto/setup.ps1:247 probes for it and Gepetto/setup.ps1:255 degrades the whole bootstrap to Diagnostic Mode when it is absent: every check still runs, only auto-install is withdrawn."
+      - "Not a hard prerequisite. Gepetto/setup.ps1 probes for it and degrades the whole bootstrap to Diagnostic Mode when it is absent: every check still runs, only auto-install is withdrawn."
       - "Delivered as part of the App Installer MSIX package (Microsoft.AppInstaller / Microsoft.DesktopAppInstaller), not as a standalone install, which is why acquisition_kind is os."
-      - "Gepetto/setup.ps1:161-162 tracks a keyword list of winget-managed tools for its update check; that list is bootstrap UX, not a dependency contract, and is deliberately not mirrored here."
+      - "Gepetto/setup.ps1 tracks a keyword list of winget-managed tools for its update check; that list is bootstrap UX, not a dependency contract, and is deliberately not mirrored here."
     aliases: ["Microsoft.AppInstaller", "Microsoft.DesktopAppInstaller", "App Installer", "Windows Package Manager", "winget.exe"]
     source_annotation: >
       Hand-maintained row. Presence and version only: there is no upstream
@@ -617,14 +704,14 @@ dependencies:
     latest_source: null
     version_scheme: os-build
     prerequisite_notes:
-      - "Presence and version only. Optional at bootstrap: Gepetto/setup.ps1:526-531 downgrades absence to an Info, not a warning."
-      - "Consumed by Gepetto/Start_Gepetto_Workbench.ps1:513-517, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
+      - "Presence and version only. Optional at bootstrap: Gepetto/setup.ps1 downgrades absence to an Info, not a warning."
+      - "Consumed by Gepetto/Start_Gepetto_Workbench.ps1, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
       - "wt.exe exposes no version flag, so the package manager is the only version surface — hence manager_query rather than cli_regex."
     aliases: ["Microsoft.WindowsTerminal", "wt", "wt.exe"]
     source_annotation: >
       acquisition_kind is recorded as os on observed evidence: the package
       SignatureKind is Store and it is delivered as an MSIX. Two qualifications
-      belong on the record. First, Gepetto/setup.ps1:517 offers a winget
+      belong on the record. First, Gepetto/setup.ps1 offers a winget
       install path (Microsoft.WindowsTerminal) when wt is absent, so a managed
       acquisition path exists for a fresh host. Second, distinguishing an inbox
       provisioned package from a winget-installed one requires

@@ -466,100 +466,11 @@ def test_a_host_row_that_is_actually_a_governed_interpreter_is_contradicted(tmp_
     assert "not host truth on this run" in entries[0]["conflicting_sources"][0]
 
 
-# --------------------------------------------------------------------------
-# the live report: additive, and true on this host
-# --------------------------------------------------------------------------
+# The live counterparts of these tests -- the ones that generate a real report
+# against this host -- live in `test_live_smoke.py`, which is wholly live and is
+# named nowhere in the evidence catalog. Splitting them out is not tidiness: a
+# module that mixes the two can only be a catalog member at node granularity, and
+# the family's shape (BL-129 D22-b) keeps exactly one such module. This one is
+# offline end to end, so it is a file-level member and nothing it holds can be
+# silently dropped by `-m "not live"`.
 
-
-@pytest.mark.live
-def test_live_report_carries_the_runtime_context_block(tmp_path):
-    from Gepetto.Epoptis.dependency_reporting.report import generate_report
-
-    from .fingerprint import REPO_ROOT
-
-    report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
-    context = report["runtime_context"]
-
-    worlds = {r["world_id"] for r in context["governed_runtimes"]}
-    assert worlds == {"root", "device-agents"}
-    for runtime in context["governed_runtimes"]:
-        assert runtime["observation_status"] == STATUS_OK
-        assert runtime["interpreter_version"]
-        assert runtime["is_virtual_environment"] is True
-
-    sqlite = [c for c in context["embedded_capabilities"] if c["capability_id"] == "sqlite"][0]
-    assert sqlite["management_class"] == "runtime-bundled"
-    assert sqlite["evidence"]["status"] == "positive"
-    assert sqlite["evidence"]["declared_floor"] == "3.35.0"
-    assert {r["world_id"] for r in sqlite["runtime_observations"]} == worlds
-    for reading in sqlite["runtime_observations"]:
-        assert reading["observation_status"] == STATUS_OK
-        assert reading["version"]
-        assert reading["bundled_with_runtime"] is True
-        assert reading["contract_conformity"] == "conforms"
-
-    # The host row is categorised and CHECKED, and the check is asserted rather
-    # than its outcome. That outcome is launcher-dependent by construction: the
-    # manifest declares a bare `python`, so the row observes whichever interpreter
-    # led PATH — the host one under the canonical launcher, the root world's under
-    # a wrapper that puts .venv\\Scripts first. What must hold either way is that
-    # the verdict matches the evidence and never stands unexplained.
-    host = context["host_inventory"][0]
-    assert host["row_id"] == "python"
-    assert host["category"] == "host-bootstrap-inventory"
-    assert host["probe_binary_resolution"].startswith("PATH lookup")
-    located = Path(host["resolved_probe_binary"]).resolve() if host["resolved_probe_binary"] else None
-    expected = located in {Path(p).resolve() for p in host["governed_interpreter_paths"]}
-    assert host["is_governed_runtime"] is expected
-    assert bool(host["conflicting_sources"]) is expected
-
-
-@pytest.mark.live
-def test_the_pre_existing_report_shape_is_unchanged(tmp_path):
-    """Additive means additive: every key an earlier consumer read is still there."""
-    from Gepetto.Epoptis.dependency_reporting.manifest import load_manifest
-    from Gepetto.Epoptis.dependency_reporting.report import MODULE_DIR, generate_report
-
-    from .fingerprint import REPO_ROOT
-
-    report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
-
-    assert set(report) == {"run", "observations", "coverage", "runtime_context"}
-    assert {
-        "bl", "ap", "generated_at", "manifest_path", "repo_root_token", "host", "python", "status",
-        "row_count", "observation_status_counts", "manager_failed_rows", "world_checks",
-        "direct_declaration_counts",
-    } <= set(report["run"])
-    assert set(report["coverage"]) == {
-        "covered_surfaces", "explicitly_deferred", "unresolved_discoveries", "discovery_errors",
-        "conflicting_sources",
-    }
-
-    manifest = load_manifest(MODULE_DIR / "dependency_manifest.yaml")
-    assert [o["id"] for o in report["observations"]] == [r["id"] for r in manifest.rows]
-    assert report["run"]["row_count"] == len(manifest.rows)
-
-
-@pytest.mark.live
-def test_the_governed_runtimes_are_asked_not_the_host(tmp_path):
-    """The reason the split exists, proven on this host.
-
-    Both interpreters report the same Python version here. If they also bundled
-    the same SQLite this test would prove nothing, so it asserts the mechanism —
-    the reading's origin is the governed interpreter's own standard library, not
-    the host's — rather than asserting a difference that may not hold forever.
-    """
-    from Gepetto.Epoptis.dependency_reporting.report import generate_report
-
-    from .fingerprint import REPO_ROOT
-
-    report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
-    context = report["runtime_context"]
-    prefixes = {
-        r["world_id"]: Path(r["base_prefix"]) for r in context["governed_runtimes"] if r["base_prefix"]
-    }
-    sqlite = [c for c in context["embedded_capabilities"] if c["capability_id"] == "sqlite"][0]
-
-    for reading in sqlite["runtime_observations"]:
-        origin = Path(reading["module_origin"])
-        assert prefixes[reading["world_id"]] in origin.parents
