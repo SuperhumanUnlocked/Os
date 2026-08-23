@@ -199,6 +199,18 @@ _STATE_MACHINE_EVIDENCE: tuple[str, ...] = (
     f"{DEV_LANES_STATE}::TestReturnBranchFreshness::test_divergent_return_blocks_without_mutation",
     f"{DEV_LANES_STATE}::TestRunContention",
     f"{DEV_LANES_STATE}::TestControlStateLifecycle",
+    # The rewrite primitive under the phases above: repeated rewrite, refusal
+    # leaving the prior run intact, and the bounded contention budget. It is the
+    # mechanism the whole state machine is written through, so it is owned here
+    # rather than beside the gate. Named whole-class, as its neighbours are --
+    # every case in it proves one property of that one rewrite.
+    f"{DEV_LANES_STATE}::TestControlStateRewrite",
+    # Same property seen from the T3 plan boundary: a control state that could
+    # not be recorded must be reported as that and must leave the run unchanged,
+    # never as an unreadable plan. The claim is about the control state, so it
+    # belongs to the Family that owns it; the gate Family draws only on
+    # test_dev_lanes_gate.py.
+    f"{DEV_LANES_STATE}::TestT3PlanErrorBoundary",
     f"{DEV_LANES_STATE}::TestMergeFailure",
     f"{DEV_LANES_STATE}::TestIllegalPhase::test_release_without_verify",
     f"{DEV_LANES_STATE}::TestIllegalPhase::test_abort_without_a_lock",
