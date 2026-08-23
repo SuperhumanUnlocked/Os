@@ -126,17 +126,33 @@ function Request-UserApproval([string]$Prompt) {
     return ($response -match '^[Yy]')
 }
 
-function Invoke-WingetInstall([string]$PackageId) {
+function Invoke-WingetInstall([string]$PackageId, [string]$Location, [string]$Version) {
     Write-Host "  [..] Installing $PackageId..." -ForegroundColor Yellow
     Write-Host "       (If winget hangs: Ctrl+C, then re-run setup.ps1)" -ForegroundColor Gray
     Write-Log "winget install: $PackageId"
 
-    $proc = Start-Process -FilePath "winget" -ArgumentList @(
+    $wgArgs = @(
         "install", "--id", $PackageId,
         "--accept-source-agreements",
         "--accept-package-agreements",
         "--silent"
-    ) -NoNewWindow -Wait -PassThru
+    )
+    # Portable packages (e.g. CaddyServer.Caddy) must land on the path Gepetto already
+    # resolves from runtime.json, not wherever winget would default to. Callers that
+    # pass no -Location keep the previous behaviour unchanged.
+    if ($Location) {
+        $wgArgs += @("--location", $Location)
+        Write-Log "winget install location: $Location"
+    }
+    # Pinning the version makes provisioning reproducible: a fresh machine gets the
+    # version this repo was verified against, not whatever is current that day.
+    # Callers that pass no -Version keep resolving to the package's latest.
+    if ($Version) {
+        $wgArgs += @("--version", $Version)
+        Write-Log "winget install version: $Version"
+    }
+
+    $proc = Start-Process -FilePath "winget" -ArgumentList $wgArgs -NoNewWindow -Wait -PassThru
 
     $exitCode = $proc.ExitCode
     Write-Log "winget exit code: $exitCode for $PackageId"
@@ -159,7 +175,8 @@ function Show-AvailableUpdates {
     # No automatic parsing/matching — just honest, transparent output.
     # Returns $true if winget ran successfully, $false otherwise.
     $trackedKeywords = @("Python.Python", "OpenJS.NodeJS", "Git.Git",
-                         "Microsoft.WindowsTerminal", "Microsoft.PowerShell")
+                         "Microsoft.WindowsTerminal", "Microsoft.PowerShell",
+                         "CaddyServer.Caddy")
 
     try {
         Write-Host "  [..] Checking for available updates..." -ForegroundColor Yellow
@@ -229,7 +246,7 @@ function Show-AvailableUpdates {
 # Section B — Pre-Flight Checks
 # ============================================================================
 
-$TotalSteps = 13
+$TotalSteps = 12
 
 if ($ConfigOnly) {
     Write-Host "  [MODE] -ConfigOnly: steps 1-11 skipped (no prerequisite checks, no uv sync)." -ForegroundColor Yellow
@@ -259,7 +276,7 @@ if ($WingetAvailable) {
     $script:Infos += "winget not found — running in Diagnostic Mode (no auto-install)"
 }
 
-# --- [1/13] Execution Policy ----------------------------------------------
+# --- [1/12] Execution Policy ----------------------------------------------
 
 Write-Host "[1/$TotalSteps] Checking Execution Policy..." -ForegroundColor White
 
@@ -276,74 +293,17 @@ if ($ExecPolicy -eq "Restricted") {
     Write-Host "  [OK] Execution Policy: $ExecPolicy" -ForegroundColor Green
 }
 
-# --- [2/13] Python --------------------------------------------------------
+# --- Python -----------------------------------------------------------------
+#
+# There is no system-Python step (BL-132 AP-4, D13). uv owns interpreter
+# acquisition and each project's .python-version owns the patch; the syncs below
+# pass --managed-python so uv provisions the pinned interpreter itself. Nothing
+# in this script, and no productive Windows consumer, runs an interpreter other
+# than the canonical per-project .venv.
 
-Write-Host "[2/$TotalSteps] Checking Python..." -ForegroundColor White
+# --- [2/12] Node.js -------------------------------------------------------
 
-$PythonCmd = $null
-$PythonVersion = $null
-foreach ($cmd in @("python3", "python")) {
-    try {
-        $ver = & $cmd -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
-        if ($LASTEXITCODE -eq 0 -and $ver) {
-            $majorMinor = ($ver.Split(".")[0..1]) -join "."
-            if (Test-MinVersion $majorMinor "3.12") {
-                $PythonCmd = $cmd
-                $PythonVersion = $ver
-                break
-            } else {
-                Write-Host "  [!!] $cmd $ver found, but need >= 3.12" -ForegroundColor Yellow
-            }
-        }
-    } catch { }
-}
-
-if ($PythonCmd) {
-    Write-Host "  [OK] $PythonCmd $PythonVersion" -ForegroundColor Green
-    Write-Host "       Path: $((Get-Command $PythonCmd).Source)" -ForegroundColor Gray
-    Write-Log "Python: $PythonCmd $PythonVersion ($((Get-Command $PythonCmd).Source))"
-    $script:EnvReport["Python"] = $PythonVersion
-} else {
-    Write-Host "  [!!] Python >= 3.12 not found." -ForegroundColor Red
-    if ($WingetAvailable) {
-        if (Request-UserApproval "Install Python via winget?") {
-            $installed = Invoke-WingetInstall "Python.Python.3.14"
-            if ($installed) {
-                foreach ($cmd in @("python3", "python")) {
-                    try {
-                        $ver = & $cmd -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')" 2>$null
-                        if ($LASTEXITCODE -eq 0 -and $ver) {
-                            $PythonCmd = $cmd
-                            $PythonVersion = $ver
-                            break
-                        }
-                    } catch { }
-                }
-            }
-            if ($PythonCmd) {
-                Write-Host "  [OK] $PythonCmd $PythonVersion installed successfully." -ForegroundColor Green
-                Write-Log "Python installed: $PythonCmd $PythonVersion"
-                $script:EnvReport["Python"] = $PythonVersion
-            } else {
-                Write-Host "  [FATAL] Python installation failed. Close shell, reopen, re-run setup." -ForegroundColor Red
-                Write-Log "FATAL: Python install failed (PATH may need new shell)"
-                exit 1
-            }
-        } else {
-            Write-Host "  [FATAL] Python is required. Cannot continue." -ForegroundColor Red
-            Write-Log "FATAL: Python declined by user"
-            exit 1
-        }
-    } else {
-        Write-Host "  [FATAL] Python >= 3.12 required. Install: winget install Python.Python.3.14" -ForegroundColor Red
-        Write-Log "FATAL: Python not found (Diagnostic Mode)"
-        exit 1
-    }
-}
-
-# --- [3/13] Node.js -------------------------------------------------------
-
-Write-Host "[3/$TotalSteps] Checking Node.js..." -ForegroundColor White
+Write-Host "[2/$TotalSteps] Checking Node.js..." -ForegroundColor White
 
 $NodeVersion = $null
 try {
@@ -390,9 +350,9 @@ if ($NodeVersion -and (Test-MinVersion ($NodeVersion.Split(".")[0..1] -join ".")
     }
 }
 
-# --- [4/13] Git -----------------------------------------------------------
+# --- [3/12] Git -----------------------------------------------------------
 
-Write-Host "[4/$TotalSteps] Checking Git..." -ForegroundColor White
+Write-Host "[3/$TotalSteps] Checking Git..." -ForegroundColor White
 
 $GitVersion = $null
 try {
@@ -443,9 +403,9 @@ if ($GitVersion) {
     }
 }
 
-# --- [5/13] SSH Client ----------------------------------------------------
+# --- [4/12] SSH Client ----------------------------------------------------
 
-Write-Host "[5/$TotalSteps] Checking SSH Client..." -ForegroundColor White
+Write-Host "[4/$TotalSteps] Checking SSH Client..." -ForegroundColor White
 
 $SshAvailable = $null -ne (Get-Command ssh -ErrorAction SilentlyContinue)
 
@@ -498,9 +458,9 @@ if ($SshAvailable) {
     }
 }
 
-# --- [6/13] Windows Terminal -----------------------------------------------
+# --- [5/12] Windows Terminal -----------------------------------------------
 
-Write-Host "[6/$TotalSteps] Checking Windows Terminal..." -ForegroundColor White
+Write-Host "[5/$TotalSteps] Checking Windows Terminal..." -ForegroundColor White
 
 $WtAvailable = $null -ne (Get-Command wt -ErrorAction SilentlyContinue)
 
@@ -532,9 +492,9 @@ if ($WtAvailable) {
     }
 }
 
-# --- [7/13] Long Paths Registry -------------------------------------------
+# --- [6/12] Long Paths Registry -------------------------------------------
 
-Write-Host "[7/$TotalSteps] Checking Long Paths..." -ForegroundColor White
+Write-Host "[6/$TotalSteps] Checking Long Paths..." -ForegroundColor White
 
 $LongPathsEnabled = $false
 try {
@@ -589,11 +549,13 @@ if ($CheckUpdates -and $WingetAvailable) {
 # Section C — Workbench Setup
 # ============================================================================
 
-# --- [8/13] uv toolchain --------------------------------------------------
+# --- [7/12] uv toolchain --------------------------------------------------
 
-Write-Host "[8/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
+Write-Host "[7/$TotalSteps] Checking uv toolchain..." -ForegroundColor White
 
-$UvRequiredMin = "0.11.28"
+# No setup-local uv floor (BL-132 AP-4, D13). The minimum lives in each
+# project's [tool.uv] required-version, and uv enforces it itself on every
+# project command below -- a second copy here could only drift from it.
 $UvVersion = $null
 try {
     $uvOut = & uv --version 2>$null
@@ -606,7 +568,7 @@ if (-not $UvVersion) {
     Write-Host "  [!!] uv not found." -ForegroundColor Red
     Write-Log "uv: not found"
     if ($WingetAvailable) {
-        if (Request-UserApproval "Install uv (minimum $UvRequiredMin) via winget?") {
+        if (Request-UserApproval "Install uv via winget?") {
             $installed = Invoke-WingetInstall "astral-sh.uv"
             if ($installed) {
                 try {
@@ -625,20 +587,16 @@ if (-not $UvVersion) {
     }
 }
 
-if ([version]$UvVersion -lt [version]$UvRequiredMin) {
-    Write-Host "  [FATAL] uv $UvVersion found, but minimum $UvRequiredMin is required." -ForegroundColor Red
-    Write-Host "         Update: winget upgrade --id astral-sh.uv" -ForegroundColor Gray
-    Write-Log "FATAL: uv version too old (found $UvVersion, need >= $UvRequiredMin)"
-    exit 1
-}
-
+# Version adequacy is NOT checked here. Every uv project command run below
+# validates [tool.uv] required-version and fails closed with uv's own message,
+# naming the project that set the bound.
 Write-Host "  [OK] uv $UvVersion" -ForegroundColor Green
 Write-Log "uv: $UvVersion"
 $script:EnvReport["uv"] = $UvVersion
 
-# --- [9/13] Project Files -------------------------------------------------
+# --- [8/12] Project Files -------------------------------------------------
 
-Write-Host "[9/$TotalSteps] Checking project files..." -ForegroundColor White
+Write-Host "[8/$TotalSteps] Checking project files..." -ForegroundColor White
 
 # Both dependency worlds must be complete BEFORE any sync: a missing lock or
 # interpreter pin makes `uv sync --locked` fail with a message that reads like
@@ -680,19 +638,61 @@ Write-Host "  [OK] Both dependency worlds present (pinned Python $PinnedPython).
 Write-Log "Project files OK; .python-version = $PinnedPython"
 $script:EnvReport["PyPin"] = $PinnedPython
 
-# --- [10/13] Dependencies (root uv sync) -----------------------------------
+# --- Interpreter conformity helper -----------------------------------------
+#
+# Asserts the version the venv's interpreter REPORTS, not the version its
+# pyvenv.cfg records. The two diverge: a system base upgraded in place under a
+# venv leaves version_info stale while the interpreter moves (observed on this
+# machine, BL-132 AP-4 WO-1A). Only the executed value is evidence.
+function Assert-VenvPython {
+    param(
+        [Parameter(Mandatory)][string]$VenvDir,
+        [Parameter(Mandatory)][string]$Pin,
+        [Parameter(Mandatory)][string]$Label
+    )
+    $venvPy = Join-Path (Join-Path $VenvDir "Scripts") "python.exe"
+    if (-not (Test-Path $venvPy -PathType Leaf)) {
+        Write-Host "  [FATAL] $Label - uv sync reported success but $venvPy is missing." -ForegroundColor Red
+        Write-Log "FATAL: $Label venv interpreter missing after successful sync"
+        exit 1
+    }
 
-Write-Host "[10/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
+    $actual = & $venvPy -c "import sys; print('{}.{}.{}'.format(*sys.version_info[:3]))" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $actual) {
+        Write-Host "  [FATAL] $Label - could not run $venvPy to read its version." -ForegroundColor Red
+        Write-Log "FATAL: $Label venv interpreter unrunnable"
+        exit 1
+    }
+    $actual = $actual.Trim()
+
+    if ($actual -ne $Pin) {
+        Write-Host "  [FATAL] $Label - venv Python $actual does not match .python-version $Pin." -ForegroundColor Red
+        Write-Host "         Recreate: Remove-Item -Recurse -Force `"$VenvDir`" then re-run setup.ps1" -ForegroundColor Gray
+        Write-Log "FATAL: $Label venv $actual != pin $Pin"
+        exit 1
+    }
+
+    Write-Host "  [OK] $Label venv Python $actual matches the pin." -ForegroundColor Green
+    Write-Log "$Label venv Python $actual matches .python-version"
+    return $actual
+}
+
+# --- [9/12] Dependencies (root uv sync) -----------------------------------
+
+Write-Host "[9/$TotalSteps] Syncing dependencies (uv sync)..." -ForegroundColor White
 
 $syncLog = Join-Path $LogDir "uv_sync.log"
 Push-Location $RepoRoot
-& uv sync --locked --python $PythonCmd 2>&1 | Out-File -FilePath $syncLog -Encoding UTF8
+# --managed-python: uv provisions the interpreter its .python-version pins,
+# downloading it if absent, instead of adopting whatever CPython happens to be
+# on PATH. One patch truth per project (D13).
+& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $syncLog -Encoding UTF8
 $syncExit = $LASTEXITCODE
 Pop-Location
 
 if ($syncExit -ne 0) {
     Write-Host "  [FATAL] uv sync failed. See: $syncLog" -ForegroundColor Red
-    Write-Host "         Or run manually from ${RepoRoot}: uv sync --locked" -ForegroundColor Yellow
+    Write-Host "         Or run manually from ${RepoRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
     Write-Log "FATAL: uv sync failed (exit $syncExit) — details in $syncLog"
     exit 1
 }
@@ -702,53 +702,24 @@ Write-Log "uv sync completed successfully"
 
 # The env must match the pin, not merely exist: a .venv left over from an older
 # pin still imports, then fails at runtime on version-specific behavior.
-$VenvCfg = Join-Path (Join-Path $RepoRoot ".venv") "pyvenv.cfg"
-if (-not (Test-Path $VenvCfg -PathType Leaf)) {
-    Write-Host "  [FATAL] uv sync reported success but $VenvCfg is missing." -ForegroundColor Red
-    Write-Log "FATAL: .venv/pyvenv.cfg missing after successful sync"
-    exit 1
-}
-
-$VenvPyVersion = $null
-foreach ($line in Get-Content -Path $VenvCfg) {
-    if ($line -match '^\s*version_info\s*=\s*(\d+\.\d+\.\d+)') {
-        $VenvPyVersion = $Matches[1]
-        break
-    }
-}
-
-if (-not $VenvPyVersion) {
-    Write-Host "  [FATAL] Could not read version_info from $VenvCfg." -ForegroundColor Red
-    Write-Log "FATAL: version_info unreadable in pyvenv.cfg"
-    exit 1
-}
-
-if ($VenvPyVersion -ne $PinnedPython) {
-    Write-Host "  [FATAL] .venv Python $VenvPyVersion does not match .python-version $PinnedPython." -ForegroundColor Red
-    Write-Host "         Recreate: Remove-Item -Recurse -Force `"$RepoRoot\.venv`" then re-run setup.ps1" -ForegroundColor Gray
-    Write-Log "FATAL: .venv $VenvPyVersion != pin $PinnedPython"
-    exit 1
-}
-
-Write-Host "  [OK] .venv Python $VenvPyVersion matches the pin." -ForegroundColor Green
-Write-Log ".venv Python $VenvPyVersion matches .python-version"
+$VenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $RepoRoot ".venv") -Pin $PinnedPython -Label "root"
 $script:EnvReport["Venv"] = $VenvPyVersion
 
-# --- [11/13] Device-Agent Dependencies -------------------------------------
+# --- [10/12] Device-Agent Dependencies -------------------------------------
 
-Write-Host "[11/$TotalSteps] Syncing Device-Agent dependencies (uv sync)..." -ForegroundColor White
+Write-Host "[10/$TotalSteps] Syncing Device-Agent dependencies (uv sync)..." -ForegroundColor White
 
 # Second canonical environment: the device-agent is its own uv project (own
 # pyproject + lock), never a workspace member of the root project.
 $daSyncLog = Join-Path $LogDir "uv_sync_device_agent.log"
 Push-Location $DaRoot
-& uv sync --locked 2>&1 | Out-File -FilePath $daSyncLog -Encoding UTF8
+& uv sync --locked --managed-python 2>&1 | Out-File -FilePath $daSyncLog -Encoding UTF8
 $daSyncExit = $LASTEXITCODE
 Pop-Location
 
 if ($daSyncExit -ne 0) {
     Write-Host "  [FATAL] Device-Agent uv sync failed. See: $daSyncLog" -ForegroundColor Red
-    Write-Host "         Or run manually from ${DaRoot}: uv sync --locked" -ForegroundColor Yellow
+    Write-Host "         Or run manually from ${DaRoot}: uv sync --locked --managed-python" -ForegroundColor Yellow
     Write-Log "FATAL: device-agent uv sync failed (exit $daSyncExit) — details in $daSyncLog"
     exit 1
 }
@@ -756,11 +727,18 @@ if ($daSyncExit -ne 0) {
 Write-Host "  [OK] Device-Agent dependencies synced." -ForegroundColor Green
 Write-Log "device-agent uv sync completed successfully"
 
+# Same conformity gate as the root world. Its absence is why a stale device venv
+# went unnoticed until BL-132 AP-4 WO-1A; each project owns its own pin, so each
+# is read from its own .python-version.
+$DaPinnedPython = (Get-Content -Path (Join-Path $DaRoot ".python-version") -TotalCount 1).Trim()
+$DaVenvPyVersion = Assert-VenvPython -VenvDir (Join-Path $DaRoot ".venv") -Pin $DaPinnedPython -Label "Device-Agent"
+$script:EnvReport["DaVenv"] = $DaVenvPyVersion
+
 }  # end if (-not $ConfigOnly)
 
-# --- [12/13] Config Template ----------------------------------------------
+# --- [11/12] Config Template ----------------------------------------------
 
-Write-Host "[12/$TotalSteps] Config files..." -ForegroundColor White
+Write-Host "[11/$TotalSteps] Config files..." -ForegroundColor White
 
 $LocalConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.json"
 $TemplateConfig = Join-Path (Join-Path $BundleRoot "config") "runtime.local.template.json"
@@ -801,9 +779,9 @@ if (Test-Path $LocalTopology) {
     $script:Warns += "client_topology.local.template.json not found"
 }
 
-# --- [13/13] Runtime Directories + Caddy + Ports --------------------------
+# --- [12/12] Runtime Directories + Caddy + Ports --------------------------
 
-Write-Host "[13/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
+Write-Host "[12/$TotalSteps] Runtime directories & prerequisites..." -ForegroundColor White
 
 # Runtime dirs
 $DirsToCreate = @(
@@ -819,20 +797,51 @@ foreach ($dir in $DirsToCreate) {
 }
 Write-Host "  [OK] var/log/, var/data/ exist." -ForegroundColor Green
 
-# Caddy binary
-$CaddyBin = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "caddy.exe"
+# Caddy binary + Caddyfile.
+# Both come from runtime.json (the marker file already validated above), which is the
+# single source of truth for these locations. Rebuilding the paths here would create a
+# second truth that silently drifts the next time the layout moves.
+$RuntimeConfig   = Get-Content $MarkerFile -Raw | ConvertFrom-Json
+$CaddyBin        = Join-Path $BundleRoot $RuntimeConfig.paths.caddy_bin
+$CaddyRuntimeDir = Split-Path $CaddyBin
+# Version this repo is verified against (BL-132 AP-2). Bump deliberately, together
+# with Gepetto/EC/caddy/README.md and the Epoptis caddy row.
+$CaddyPinnedVersion = "2.11.4"
 if (Test-Path $CaddyBin) {
     Write-Host "  [OK] Caddy binary found." -ForegroundColor Green
     Write-Log "Caddy binary: $CaddyBin"
 } else {
     Write-Host "  [WARN] Caddy not found: $CaddyBin" -ForegroundColor Yellow
-    Write-Host "         Download from https://caddyserver.com/download" -ForegroundColor Gray
     Write-Log "WARN: Caddy binary not found at $CaddyBin"
-    $script:Warns += "Caddy binary not found (download from caddyserver.com)"
+
+    # Caddy is a winget-managed portable package (BL-132 AP-2). The whole package
+    # payload is installed into paths.caddy_bin's directory (EC/caddy/runtime/), which
+    # winget owns outright — the repo owns only Caddyfile and README.md one level up.
+    # A portable install extracts the entire archive, so sharing that directory with
+    # tracked files lets vendor members overwrite them. Version is pinned so a fresh
+    # machine reproduces the version this repo was verified against.
+    $caddyResolved = $false
+    if ($WingetAvailable) {
+        if (Request-UserApproval "Install Caddy $CaddyPinnedVersion via winget into $CaddyRuntimeDir?") {
+            $installed = Invoke-WingetInstall "CaddyServer.Caddy" $CaddyRuntimeDir $CaddyPinnedVersion
+            if ($installed -and (Test-Path $CaddyBin)) {
+                $caddyVer = (& $CaddyBin version 2>$null | Select-Object -First 1)
+                Write-Host "  [OK] Caddy installed: $caddyVer" -ForegroundColor Green
+                Write-Log "Caddy installed via winget: $caddyVer"
+                $caddyResolved = $true
+            }
+        }
+    }
+    if (-not $caddyResolved) {
+        if (-not $WingetAvailable) {
+            Write-Host "         Install: winget install --id CaddyServer.Caddy --exact --version $CaddyPinnedVersion --location $CaddyRuntimeDir" -ForegroundColor Gray
+        }
+        $script:Warns += "Caddy binary not found (winget install --id CaddyServer.Caddy)"
+    }
 }
 
 # Caddyfile
-$Caddyfile = Join-Path (Join-Path (Join-Path $BundleRoot "EC") "caddy") "Caddyfile"
+$Caddyfile = Join-Path $BundleRoot $RuntimeConfig.paths.caddyfile
 if (Test-Path $Caddyfile) {
     Write-Host "  [OK] Caddyfile found." -ForegroundColor Green
     Write-Log "Caddyfile: $Caddyfile"

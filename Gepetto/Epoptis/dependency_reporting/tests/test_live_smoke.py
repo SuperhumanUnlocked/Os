@@ -103,7 +103,7 @@ def test_live_run_observes_the_declared_packages_upstream(tmp_path):
     report = generate_report(repo_root=REPO_ROOT)
     worlds = {o["id"]: o for o in report["observations"] if o["direct_declarations"] is not None}
     assert set(worlds) == {"uv-world-root", "uv-world-device-agents"}
-    assert len(worlds["uv-world-root"]["direct_declarations"]) == 16
+    assert len(worlds["uv-world-root"]["direct_declarations"]) == 17
     assert len(worlds["uv-world-device-agents"]["direct_declarations"]) == 7
 
     for observation in worlds.values():
@@ -159,7 +159,24 @@ def test_live_run_writes_both_views(tmp_path):
     assert "This view is" not in md
     assert "minutes old" not in md
 
-    assert "unmanaged-finding" in md or "FINDING" in md
+    # What is asserted is the SPLIT, not a particular verdict. `caddy` was the
+    # one `unmanaged-finding` row until BL-132 AP-2 put it under winget, and
+    # the old form of this line hard-coded that answer -- so it kept passing
+    # only for as long as the finding existed, and became a red live smoke the
+    # moment the repository fixed the thing it was watching. Derived from the
+    # report, it stays true either way and still fails if the section vanishes.
+    findings = [
+        o for o in report["observations"]
+        if o.get("unmanaged_reason") == "unmanaged-finding"
+    ]
+    factual = [
+        o for o in report["observations"]
+        if o.get("unmanaged_reason")
+        and o.get("unmanaged_reason") != "unmanaged-finding"
+    ]
+    assert "## Unmanaged rows" in md
+    assert ("### Findings —" in md) == bool(findings)
+    assert ("### Facts —" in md) == bool(factual)
     assert "Dependency tree" in md
     assert "uv world state" in md
     assert "lossy view" in md

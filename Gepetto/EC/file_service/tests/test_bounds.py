@@ -34,7 +34,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.test_support import (
@@ -65,19 +64,8 @@ def http_client():
     (workspace / "data").mkdir()
     apply_access_migrations(workspace / "data" / "access.db")
 
-    service_config = {
-        "service": {"name": "Test Access Service", "version": "1.0.0"},
-        "http": {
-            "enabled": True,
-            "host": "0.0.0.0",
-            "port": 8100,
-        },
-        "logging": {"level": "INFO"},
-        "sessions": {"timeout_minutes": 240},
-        "confirmations": {"default_timeout_minutes": 60},
-    }
-    with open(config_dir / "service.yaml", "w") as f:
-        yaml.dump(service_config, f)
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
+    # config_dir still anchors the ephemeral data dir holding access.db.
 
     governance_db = provision_test_governance_db(
         workspace,

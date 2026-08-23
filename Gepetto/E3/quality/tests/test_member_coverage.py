@@ -212,6 +212,7 @@ class TestZeroReportedMember:
                 canonical_python=Path(sys.executable),
                 powershell_path=Path("pwsh"),
                 source_probe=lambda: plan.source_identity,
+                pytest_basetemp=tmp_path / "basetemp",
                 runner=_repo_pythonpath_runner,
             )
 
@@ -267,6 +268,7 @@ class TestTraceFailureClosed:
                 canonical_python=Path(sys.executable),
                 powershell_path=Path("pwsh"),
                 source_probe=lambda: plan.source_identity,
+                pytest_basetemp=tmp_path / "basetemp",
                 runner=lambda argv, cwd: type(
                     "Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""}
                 )(),
@@ -294,6 +296,7 @@ class TestTraceFailureClosed:
                 canonical_python=Path(sys.executable),
                 powershell_path=Path("pwsh"),
                 source_probe=lambda: plan.source_identity,
+                pytest_basetemp=tmp_path / "basetemp",
                 runner=runner,
             )
 
@@ -350,6 +353,7 @@ class TestCoveringMockStillPass:
             canonical_python=Path(sys.executable),
             powershell_path=Path("pwsh"),
             source_probe=lambda: plan.source_identity,
+            pytest_basetemp=tmp_path / "basetemp",
             runner=lambda argv, cwd: (
                 write_covering_trace_from_argv(argv, batch)
                 or type("Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()

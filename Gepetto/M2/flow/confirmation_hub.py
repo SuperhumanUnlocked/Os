@@ -89,32 +89,41 @@ def _normalize_root(root: str) -> str:
     return os.path.normcase(os.path.normpath(root))
 
 
+# Canonical owner of the confirmation-request timeout. Previously this value
+# arrived through a service.yaml dict (confirmations.default_timeout_minutes)
+# whose only production writer always set 60; BL-132 AP-2A retired that file and
+# made the default explicit here. This module is the single place it lives.
+DEFAULT_CONFIRMATION_TIMEOUT_MINUTES = 60
+
+
 class ConfirmationHub:
     """SQLite-backed state machine for pending write/append/edit/delete requests, with payload-hash integrity."""
 
     def __init__(self,
                  db_file: Path,
                  payload_dir: Path,
-                 config: dict,
                  write_executor,  # WriteExecutor instance
                  *,
+                 timeout_minutes: int = DEFAULT_CONFIRMATION_TIMEOUT_MINUTES,
                  stale_approved_grace_seconds: Optional[int] = None):
         """Initialize the hub. db_file's pending_writes table is provisioned
         via Persistence migration 002_pending_writes.sql.
 
-        stale_approved_grace_seconds (keyword-only): the config-resolved
-        stale-approved window, injected by AccessService (the composition root)
-        so the Hub does NOT import the EC reaper's constant (Hub->EC forbidden).
-        When None (direct construction without the value, e.g. unit tests that
-        do not exercise the projection), the read-path stale projection is
-        disabled and get_request keeps its plain pending/approved behavior --
-        there is deliberately no Hub-side default (the single canonical default
-        lives in pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS).
+        timeout_minutes (keyword-only): confirmation-request timeout; defaults to
+        this module's DEFAULT_CONFIRMATION_TIMEOUT_MINUTES.
+
+        stale_approved_grace_seconds (keyword-only): the stale-approved window,
+        injected by AccessService (the composition root) so the Hub does NOT
+        import the EC reaper's constant (Hub->EC forbidden). When None (direct
+        construction without the value, e.g. unit tests that do not exercise the
+        projection), the read-path stale projection is disabled and get_request
+        keeps its plain pending/approved behavior -- there is deliberately no
+        Hub-side default (the single canonical default lives in
+        pending_maintenance.DEFAULT_STALE_APPROVED_GRACE_SECONDS).
         """
         self.db_file = db_file
         self.payload_dir = payload_dir
-        confirmations_config = config.get('confirmations', {})
-        self.timeout_minutes = confirmations_config.get('default_timeout_minutes', 60)
+        self.timeout_minutes = timeout_minutes
         self._stale_approved_grace_seconds = stale_approved_grace_seconds
         self.write_executor = write_executor
 

@@ -759,6 +759,7 @@ class TestBundleValidation:
             canonical_python=Path(r"D:\python.exe"),
             powershell_path=Path("pwsh.exe"),
             source_probe=lambda: development.source_identity,
+            pytest_basetemp=Path(r"D:\Temp\pytest-exec-lane-1"),
             runner=lambda argv, cwd: (
                 write_covering_trace_from_argv(argv, dev_batch)
                 or SimpleNamespace(returncode=0, stdout="ok", stderr="")

@@ -33,7 +33,8 @@ import json
 import logging
 
 import pytest
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
+from fastmcp.tools import Tool
 
 from Gepetto.EC.contracts import tool_catalog
 from Gepetto.EC.file_service.adapters import mcp_adapter
@@ -44,10 +45,9 @@ class _Spy:
         return lambda *a, **k: {}
 
 
-def _built() -> FastMCP:
-    mcp = FastMCP("Gepetto Access Service")
-    mcp_adapter.register_tools(mcp, _Spy())
-    return mcp
+def _built() -> list[Tool]:
+    """The registered Tool handles -- what the projection functions consume."""
+    return mcp_adapter.register_tools(FastMCP("Gepetto Access Service"), _Spy())
 
 
 def _param_schema(tool: str, param: str) -> dict:
@@ -143,11 +143,11 @@ def test_fingerprint_returns_after_the_variation_is_reverted() -> None:
 
 def test_registration_logs_exactly_one_fingerprint_line(caplog) -> None:
     with caplog.at_level(logging.INFO, logger=mcp_adapter.__name__):
-        mcp = _built()
+        tools = _built()
     lines = [r for r in caplog.records if "schema fingerprint" in r.getMessage()]
     assert len(lines) == 1, f"expected one fingerprint line, got {len(lines)}"
     message = lines[0].getMessage()
-    assert mcp_adapter.schema_fingerprint(mcp) in message
+    assert mcp_adapter.schema_fingerprint(tools) in message
     assert "tools=15" in message
 
 

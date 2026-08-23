@@ -87,8 +87,9 @@ the bootstrap mapping in `execution_router.py:208-212`, the projection in
 | `worker` | `tools_block` | the `tools=` argument | `worker_loop.py:171-172` |
 | `worker` | `workspace_root_line` | prefix of `messages[1]` | `worker_loop.py:186-190` |
 | `worker` | `codebase_overview` | prefix of `messages[1]` | `worker_loop.py:192-196` |
-| `mcp` | `repo_projection` | `tools/list` name/description/inputSchema | `mcp_adapter.py:998-1012` |
-| `mcp` | `full_wire` | the above **plus annotations** | `capture.full_wire_projection` |
+| `mcp` | `content` | **gated** — Gepetto-controlled contract data | `capture.content_projection` |
+| `mcp` | `repo_projection` | the server's canonical projection (`schema_fingerprint` input) | `mcp_adapter.tools_list_projection` |
+| `mcp` | `wire` | the REAL `tools/list`, as FastMCP serializes it | `capture.wire_projection` |
 | `catalog` | `worker_descriptions` | 14 tool-level worker strings | `tool_catalog._CATALOG` |
 | `catalog` | `mcp_docstrings` | 15 MCP docstrings | `tool_catalog._CATALOG` |
 | `catalog` | `param_descriptions` | **34**, incl. `mcp_extra_params` | `tool_catalog._CATALOG` |
@@ -124,7 +125,7 @@ delta can be attributed to the text that moved. It has no payload total.
 
 ## The frozen method
 
-Concept §2.5, identical to `schema_fingerprint()` (`mcp_adapter.py:1024-1026`):
+Concept §2.5, identical to `schema_fingerprint()` in `mcp_adapter.py`:
 
 ```python
 # structured
@@ -136,11 +137,15 @@ len(s.encode("utf-8"))
 The **method** is the contract, not the figures. `measure` re-derives three
 baseline anchors on every run:
 
-| Anchor | Bytes |
-|---|---|
-| `mcp.repo_projection` | 6 806 |
-| `mcp.full_wire` | 8 555 |
-| `worker.tools_block` | 7 038 |
+| Anchor | Bytes | Gated? |
+|---|---|---|
+| `mcp.content` | 6 766 | **yes** |
+| `mcp.repo_projection` | 7 201 | no |
+| `mcp.wire` | 8 740 | no |
+| `worker.tools_block` | 6 784 | yes |
+
+The frozen section 2.5 ceiling is a separate table and does **not** move with
+these: `mcp.content` ≤ 6 806, `worker.tools_block` ≤ 7 038.
 
 A mismatch exits `2` and prints what moved. **Never adjust the method to
 reproduce an anchor** — a mismatch means the payload changed (a finding) or the
@@ -148,22 +153,41 @@ harness stopped mirroring it (a bug). `--no-verify-anchors` downgrades the stop
 to a record, and is for post-condensation captures where the anchors are
 *expected* to move.
 
-Channel payload totals never double-count: `mcp.repo_projection` is a sub-view
-of `mcp.full_wire`, not an addend.
+Channel payload totals never double-count. The MCP channel total is
+`mcp.content` alone; `repo_projection` and `wire` are super-views of it that
+carry framework structure, reported beside the gate and never added to it.
 
-### Annotations marginal split (D7 dock)
+### Two budgets, one wire
 
-`measure` emits three figures, each the marginal cost of removing exactly that
-part from the wire:
+BL-132 AP-6 established the split (PL policy
+`SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET`) after the MCP boundary moved from the
+SDK-bundled FastMCP 1 to standalone FastMCP 3:
 
-| Figure | Bytes | Meaning |
+| | Bytes | Status |
 |---|---|---|
-| `block_total` | 1 749 | the whole annotations block over the bare projection |
-| `title_null_share` | 195 | the 15 all-null `title` keys inside it |
-| `remaining_keys` | 1 554 | the four behavioural hints — the irreducible part |
+| **content** — name, description, inputSchema minus framework keys | 6 766 | **gated**, ceiling 6 806 |
+| **structure** — what the framework adds | 1 974 | observed |
+| **real wire** — what `tools/list` actually returns | 8 740 | observed |
 
-They sum by construction. D7 accepts the block as load in this BL and docks the
-null-omission as a projection follow-up; these are the numbers for that dock.
+`measure` emits the structure per field in `mcp_framework_structure`; each
+figure is the marginal cost of removing exactly that field from the wire:
+
+| Field | Bytes | Note |
+|---|---|---|
+| `annotations` | 1 059 | sparse — FastMCP 3 omits unset hints entirely |
+| `_meta` | 480 | `{"fastmcp":{"tags":[]}}` × 15, an empty tag list per tool |
+| `additionalProperties` | 435 | `"additionalProperties":false,` × 15 |
+| `unattributed` | **0** | the tripwire — nonzero means FastMCP emits a field this table does not name |
+
+What the migration actually cost: content `6 806 → 6 766` (**−40**, no
+model-facing text moved), structure `1 749 → 1 974` (**+225**), wire
+`8 555 → 8 740` (**+185**). The apparent ceiling breach was entirely
+structural, which is why the ceiling now gates content and only content.
+
+**The D7 null-omission dock is closed by the framework, not by BL-123.**
+FastMCP 3 serializes with `exclude_none`, so the 15 all-null `title` keys —
+and every unset hint — are already absent from the wire. The pre-AP-6 harness
+model materialized them anyway and measured an object no server ever sent.
 
 ---
 
@@ -172,11 +196,19 @@ null-omission as a projection follow-up; these are the numbers for that dock.
 Both are hard errors — `diff` refuses a mis-shaped measurement rather than
 comparing it. Exit `2`.
 
-**H1 — the MCP figure is always annotations-inclusive.** The channel is
-reported from `mcp.full_wire` (8 555 B), and the diff carries it at the top
-level as `mcp_wire_bytes` so no consumer can read an MCP figure that is not the
-wire object. The bare repo projection (6 806 B) understates the wire by the
-entire annotations block.
+**H1 — the MCP verdict is always the content figure.** The channel is gated on
+`mcp.content` (6 766 B), and the diff carries it at the top level as
+`mcp_content_bytes` so no consumer can read the MCP verdict off a view that
+includes framework structure. Missing *or* malformed (`bytes: null`) is the
+same refusal: a diff must never read an unmeasured figure as "no change".
+
+**H1b — the real wire must be present as evidence.** `mcp.wire` is what
+`mcp.content` is a sub-view of. Without it nothing proves the content figure
+came off a payload a server actually sends, and the structure delta is not
+computable. The diff reports `mcp_wire_bytes` and
+`mcp_framework_structure_bytes` beside the verdict, plus
+`framework_only_growth` — true when the wire grew and the content did not.
+**Framework-only growth is never a content regression and never a breach.**
 
 **H2 — parameter descriptions are the 34-item sweep.** Including
 `mcp_extra_params`: 34 strings / 1 375 B. The parameters-only sweep (32 / 1 301 B)

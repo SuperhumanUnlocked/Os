@@ -50,7 +50,6 @@ gate; here it is the *value* that is under test.
 from pathlib import Path
 from typing import Iterable
 
-import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.file_service.adapters.http_adapter import create_app
@@ -68,22 +67,6 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 WORKSPACE_ROOT = r"D:\AP2F_Root"
 
 
-def _write_service_yaml(config_dir: Path) -> None:
-    cfg = {
-        "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "sessions": {"timeout_minutes": 240},
-        "confirmations": {"default_timeout_minutes": 60},
-        "logging": {"level": "INFO"},
-        "http": {
-            "enabled": True,
-            "host": "127.0.0.1",
-            "port": 8100,
-            "ops": {"enabled": True},
-        },
-    }
-    (config_dir / "service.yaml").write_text(yaml.dump(cfg))
-
-
 def _make_client(
     tmp_path: Path,
     activations: Iterable[SlotActivation],
@@ -97,7 +80,7 @@ def _make_client(
     config_dir.mkdir()
     (workspace / "data").mkdir()
     apply_access_migrations(workspace / "data" / "access.db")
-    _write_service_yaml(config_dir)
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
 
     governance_db = provision_test_governance_db(
         tmp_path,

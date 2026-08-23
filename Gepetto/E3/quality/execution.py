@@ -25,8 +25,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
+import tempfile
 import traceback
 import uuid
 from dataclasses import dataclass
@@ -608,6 +610,117 @@ def build_provider_invocation(
 Runner = Callable[[tuple[str, ...], Path], Any]
 SourceProbe = Callable[[], str]
 
+# --- development basetemp isolation --------------------------------------
+#
+# `tools/lane-exec.ps1` is the canonical development execution boundary and it
+# OWNS the basetemp: it derives the name from lane + privilege, removes the
+# directory before the run, and hands the path over as PYTEST_ADDOPTS. This
+# module deliberately does not become a second owner of that policy -- two
+# owners of one name is how the lane/privilege separation quietly stops
+# holding.
+#
+# What this module does owe is that the ownership is real on EVERY supported
+# path. It was not: `execute_plan_batch` passed no basetemp at all and let the
+# child re-read PYTEST_ADDOPTS. Inside the wrapper that works. Outside it the
+# run falls back to pytest's shared default root, where `pytest-current` is a
+# symlink owned by whichever run wrote it last -- an elevated run leaves a link
+# a standard run cannot replace, and teardown then fails with WinError 5 AFTER
+# the tests have passed. A green suite reported red, decided by the launcher
+# rather than by the code under test.
+#
+# So the basetemp is now RESOLVED, validated, and restated on the command line
+# where it beats any inherited value, and a pytest-family batch that has no
+# owned basetemp is REFUSED rather than executed. The wrapper stays the owner;
+# this module stops depending on the handover being invisible.
+#
+# T3 is untouched: `integration.py` always derived its own explicit basetemp
+# and never inherited addopts.
+
+_BASETEMP_FLAG = "--basetemp"
+
+
+def _inherited_basetemp() -> Path | None:
+    """The basetemp the canonical wrapper handed over, if it handed one over.
+
+    Parsed with shlex in POSIX mode because that is exactly how pytest reads
+    PYTEST_ADDOPTS; reading it any other way could resolve a different
+    directory than the child actually uses, which is worse than not reading it.
+    """
+    raw = os.environ.get("PYTEST_ADDOPTS", "").strip()
+    if not raw:
+        return None
+    try:
+        tokens = shlex.split(raw, posix=True)
+    except ValueError as error:
+        raise ContractError(
+            "PYTEST_ADDOPTS is not parseable, so the owned basetemp cannot be "
+            "resolved; clear it and re-run through tools/lane-exec.ps1"
+        ) from error
+    for index, token in enumerate(tokens):
+        value = ""
+        if token == _BASETEMP_FLAG:
+            value = tokens[index + 1] if index + 1 < len(tokens) else ""
+        elif token.startswith(_BASETEMP_FLAG + "="):
+            value = token.partition("=")[2]
+        else:
+            continue
+        return Path(value) if value else None
+    return None
+
+
+def _validate_isolated_basetemp(basetemp: Path, *, origin: str) -> Path:
+    """An owned basetemp is absolute and is not a shared rotation root.
+
+    Two directories are refused and only two: the system temp root, and a
+    `<tmp>/pytest-of-<user>` directory under it. Those are the trees pytest
+    rotates -- they carry the numbered `pytest-N` runs and the `pytest-current`
+    symlink whose last writer owns it. Anything BELOW them is private to one
+    run and perfectly safe, which is why the check names the roots rather than
+    banning the subtree: a per-test `tmp_path / "basetemp"` is legitimate
+    isolation and must keep working.
+    """
+    resolved = Path(basetemp).expanduser()
+    if not resolved.is_absolute():
+        raise ContractError(
+            f"{origin} basetemp {str(basetemp)!r} is not absolute"
+        )
+    resolved = Path(os.path.abspath(resolved))
+    default_root = Path(os.path.abspath(Path(tempfile.gettempdir())))
+    if resolved == default_root or resolved in default_root.parents:
+        raise ContractError(
+            f"{origin} basetemp {str(resolved)!r} is the shared temp root itself"
+        )
+    if resolved.parent == default_root and resolved.name.startswith("pytest-of-"):
+        raise ContractError(
+            f"{origin} basetemp {str(resolved)!r} is pytest's shared default root; "
+            "that tree owns the rotating pytest-current symlink"
+        )
+    return resolved
+
+
+def resolve_provider_basetemp(
+    provider: str, explicit: Path | None = None
+) -> Path | None:
+    """Decide the basetemp for one provider batch, fail-closed.
+
+    Order: an explicit caller basetemp (standalone isolation, and what T3
+    uses), otherwise the one the canonical wrapper owns and exported,
+    otherwise refusal. Non-pytest providers write no basetemp and need none.
+    """
+    if provider not in _PYTEST_PROVIDERS and provider != FULL_PYTEST_PROVIDER:
+        return None
+    if explicit is not None:
+        return _validate_isolated_basetemp(explicit, origin="caller-supplied")
+    inherited = _inherited_basetemp()
+    if inherited is not None:
+        return _validate_isolated_basetemp(inherited, origin="wrapper-owned")
+    raise ContractError(
+        f"provider {provider!r} has no owned basetemp: run through "
+        "tools/lane-exec.ps1, which owns the lane- and privilege-separated "
+        "basetemp, or pass pytest_basetemp explicitly. Executing without one "
+        "would fall back to pytest's shared default root."
+    )
+
 
 def _default_runner(argv: tuple[str, ...], cwd: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -638,8 +751,14 @@ def execute_plan_batch(
     powershell_path: Path,
     source_probe: SourceProbe,
     runner: Runner = _default_runner,
+    pytest_basetemp: Path | None = None,
 ) -> ExecutionReceipt:
-    """Execute one authorized batch and invalidate it on any source mutation."""
+    """Execute one authorized batch and invalidate it on any source mutation.
+
+    ``pytest_basetemp`` establishes isolation standalone. Omitted, the batch
+    uses the basetemp the canonical wrapper owns; with neither, a pytest-family
+    batch is refused rather than run against the shared default temp root.
+    """
     validate_development_plan(plan, catalog)
     gate = invocation_gate if isinstance(invocation_gate, GateLevel) else GateLevel.parse(
         invocation_gate, field="invocation gate"
@@ -665,6 +784,8 @@ def execute_plan_batch(
     if before != plan.source_identity:
         raise ContractError("EvidencePlan source identity is stale before execution")
 
+    # Resolved BEFORE the run, not left to the child's environment: the argv
+    # this receipt attests must itself carry the isolation it claims.
     invocation = build_provider_invocation(
         plan=plan,
         batch=batch,
@@ -673,6 +794,7 @@ def execute_plan_batch(
         canonical_python=canonical_python,
         powershell_path=powershell_path,
         parallel_pytest=False,
+        pytest_basetemp=resolve_provider_basetemp(batch.provider, pytest_basetemp),
     )
     prepare_node_trace(plan, batch)
     outcome = ProviderOutcome.EXECUTION_ERROR

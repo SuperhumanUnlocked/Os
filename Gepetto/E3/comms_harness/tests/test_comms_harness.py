@@ -11,10 +11,12 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   T1 guards for the BL-123 measurement harness: the three section 2.5
-#   serialization anchors reproduce exactly, both diff hazard rules are
-#   enforced, capture is complete (four static worker segments + the MCP wire),
-#   and the workspace-root literal still mirrors worker_loop.py.
+#   T1 guards for the BL-123 measurement harness: the serialization anchors
+#   reproduce exactly, the frozen content ceiling gates content and nothing
+#   else, the real FastMCP-3 wire is pinned as the framework itself serializes
+#   it (sparse annotations, _meta, no invented keys), every diff hazard rule is
+#   enforced, capture is complete (four static worker segments + three MCP
+#   views), and the workspace-root literal still mirrors worker_loop.py.
 # DocID: "gepetto-e3-commsharness-tests-v1"
 # Visibility: "Visible"
 # Calls:
@@ -32,6 +34,12 @@ The anchors are the point of the suite: the figures this tree serves, reproduced
 end-to-end through the live code paths. If one moves without a WO declaring it,
 either the payload changed or the harness stopped mirroring it -- both findings.
 The frozen section 2.5 ceiling is asserted separately and never rebased.
+
+Two budgets (BL-132 AP-6, SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET): the ceiling
+gates `mcp.content`, the Gepetto-controlled tool contract. The framework's own
+structure -- sparse annotations, `_meta`, root `additionalProperties` -- is
+pinned field by field as an observation, so a FastMCP release that changes it
+is a visible finding rather than a failed content gate.
 """
 
 from __future__ import annotations
@@ -56,14 +64,29 @@ WORKER_LOOP_PATH = (
 # D10 unification) and again at BL-077 AP-7.1 (access_find states its new
 # case-insensitive matching: worker +158 B, MCP +125 B; see measure.py for the
 # declared reason). Exact-match: an undeclared payload move still fails the gate.
-ANCHOR_MCP_REPO_PROJECTION = 6766
-ANCHOR_MCP_FULL_WIRE = 8515
+# Rebased again at BL-132 AP-6: standalone FastMCP 3 emits a root
+# `additionalProperties: false` per tool (accepted as MCP projection truth,
+# +435 B) and a `_meta.fastmcp.tags` block (+480 B), while its annotations block
+# is SPARSE (1059 B, no null keys) where the SDK-bundled FastMCP 1 harness model
+# materialized all five (1749 B). Reshaped at AP-6 WO-4 under the PL policy
+# SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET: three MCP views, one of them gated.
+ANCHOR_MCP_CONTENT = 6766
+ANCHOR_MCP_REPO_PROJECTION = 7201
+ANCHOR_MCP_WIRE = 8740
 ANCHOR_WORKER_TOOLS_BLOCK = 6784
 
+# The framework structure between the gated content and the real wire, by field.
+STRUCTURE_TOTAL = 1974
+STRUCTURE_ANNOTATIONS = 1059
+STRUCTURE_META = 480
+STRUCTURE_ADDITIONAL_PROPERTIES = 435
+
 # Concept section 2.5, frozen. D1 makes these the BL byte ceiling; they never
-# move, so an AP-5 measurement stays comparable to the AP-2 baseline.
-CEILING_MCP_REPO_PROJECTION = 6806
-CEILING_MCP_FULL_WIRE = 8555
+# move, so an AP-5 measurement stays comparable to the AP-2 baseline. The MCP
+# figure is the section 2.5 number UNCHANGED, re-pointed at the content view:
+# under FastMCP 1 the projection carried no framework keys, so 6806 was already
+# a pure content figure.
+CEILING_MCP_CONTENT = 6806
 CEILING_WORKER_TOOLS_BLOCK = 7038
 
 
@@ -89,45 +112,68 @@ def _segment(measurement: dict, channel: str, segment: str) -> dict:
 
 
 # ============================================================================
-# Serialization anchors -- the three section 2.5 figures, exact
+# Serialization anchors -- what this tree serves today, exact
 # ============================================================================
 
 
 class TestSerializationAnchors:
+    def test_mcp_content_matches_the_anchor(self, measured: dict) -> None:
+        assert _segment(measured, "mcp", "content")["bytes"] == ANCHOR_MCP_CONTENT
+
     def test_mcp_repo_projection_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "mcp", "repo_projection")["bytes"] == (
             ANCHOR_MCP_REPO_PROJECTION
         )
 
-    def test_mcp_full_wire_matches_the_anchor(self, measured: dict) -> None:
-        assert _segment(measured, "mcp", "full_wire")["bytes"] == ANCHOR_MCP_FULL_WIRE
+    def test_mcp_wire_matches_the_anchor(self, measured: dict) -> None:
+        assert _segment(measured, "mcp", "wire")["bytes"] == ANCHOR_MCP_WIRE
 
     def test_worker_tools_block_matches_the_anchor(self, measured: dict) -> None:
         assert _segment(measured, "worker", "tools_block")["bytes"] == (
             ANCHOR_WORKER_TOOLS_BLOCK
         )
 
-    def test_all_three_anchors_verify_exact(self, measured: dict) -> None:
+    def test_all_anchors_verify_exact(self, measured: dict) -> None:
         assert measure_mod.anchor_failures(measured) == []
         assert all(rec["exact"] for rec in measured["anchor_verification"].values())
 
     def test_anchor_table_matches_the_asserted_figures(self) -> None:
         # The table `measure` verifies against and the figures this suite
-        # asserts are the same three numbers, so neither can drift alone.
+        # asserts are the same numbers, so neither can drift alone.
         assert measure_mod.BASELINE_ANCHORS == {
+            ("mcp", "content"): ANCHOR_MCP_CONTENT,
             ("mcp", "repo_projection"): ANCHOR_MCP_REPO_PROJECTION,
-            ("mcp", "full_wire"): ANCHOR_MCP_FULL_WIRE,
+            ("mcp", "wire"): ANCHOR_MCP_WIRE,
             ("worker", "tools_block"): ANCHOR_WORKER_TOOLS_BLOCK,
         }
 
     def test_section_2_5_ceiling_is_frozen(self) -> None:
         # D1: the pre-condensation figures are the BL ceiling and must not be
         # rebased with the anchors — AP-5 compares against these, not against
-        # whatever the tree happened to serve last.
+        # whatever the tree happened to serve last. The MCP number is section
+        # 2.5's own 6806, re-pointed at the content view, NOT rebased.
         assert measure_mod.SECTION_2_5_CEILING == {
-            ("mcp", "repo_projection"): 6806,
-            ("mcp", "full_wire"): 8555,
+            ("mcp", "content"): 6806,
             ("worker", "tools_block"): 7038,
+        }
+
+    def test_the_ceiling_gates_content_and_never_the_wire(self) -> None:
+        # BL-132 AP-6 policy SEPARATE_CONTENT_AND_FRAMEWORK_BUDGET. The wire and
+        # the canonical projection carry framework structure no Gepetto source
+        # authors; putting either under the ceiling would fail a content gate on
+        # a framework release.
+        gated = {segment for _channel, segment in measure_mod.SECTION_2_5_CEILING}
+        assert "wire" not in gated
+        assert "repo_projection" not in gated
+        assert measure_mod.PAYLOAD_SEGMENTS["mcp"] == ("content",)
+
+    def test_the_historical_fastmcp1_figures_are_preserved_verbatim(self) -> None:
+        # Old BL-123 evidence stays readable in its own terms. These are a
+        # record of a framework this tree no longer runs, never a gate.
+        assert measure_mod.SECTION_2_5_HISTORICAL_FASTMCP1 == {
+            "repo_projection": 6806,
+            "annotations_inclusive_wire": 8555,
+            "worker_tools_block": 7038,
         }
 
     def test_every_static_channel_is_at_or_under_the_ceiling(
@@ -140,6 +186,13 @@ class TestSerializationAnchors:
                 f"{channel}.{segment} = {actual} B exceeds the section 2.5 "
                 f"ceiling of {ceiling} B"
             )
+
+    def test_content_still_has_its_bl_077_headroom(self, measured: dict) -> None:
+        # The migration cost 225 B of framework structure and moved no text at
+        # all: content is still the BL-077 AP-7.1 figure, 40 B under the frozen
+        # ceiling. If this drifts, a content WO moved something.
+        content = _segment(measured, "mcp", "content")["bytes"]
+        assert CEILING_MCP_CONTENT - content == 40
 
 
 class TestFrozenMethod:
@@ -169,31 +222,56 @@ class TestFrozenMethod:
             measure_mod.segment_bytes({"kind": "guess", "content": "x"})
 
 
-class TestAnnotationsMarginalSplit:
-    def test_split_parts_sum_to_the_block_total(self, measured: dict) -> None:
-        split = measured["annotations_split"]
-        assert split["title_null_share"] + split["remaining_keys"] == (
-            split["block_total"]
+class TestFrameworkStructure:
+    def test_structure_is_the_wire_minus_the_content(self, measured: dict) -> None:
+        assert measured["mcp_framework_structure"]["total"] == (
+            ANCHOR_MCP_WIRE - ANCHOR_MCP_CONTENT
+        )
+        assert measured["mcp_framework_structure"]["total"] == STRUCTURE_TOTAL
+
+    def test_every_structure_byte_is_attributed_to_a_named_field(
+        self, measured: dict
+    ) -> None:
+        # `unattributed` is the tripwire: it is 0 while every framework field on
+        # the wire is one this table names, and becomes a finding the moment
+        # FastMCP emits something new. It must never be silently absorbed.
+        structure = measured["mcp_framework_structure"]
+        assert structure["unattributed"] == 0
+        assert structure["annotations"] == STRUCTURE_ANNOTATIONS
+        assert structure["_meta"] == STRUCTURE_META
+        assert structure["additionalProperties"] == STRUCTURE_ADDITIONAL_PROPERTIES
+        named = sum(v for k, v in structure.items() if k not in ("total", "unattributed"))
+        assert named == structure["total"]
+
+    def test_additional_properties_costs_exactly_its_literal(
+        self, measured: dict
+    ) -> None:
+        # 15 tools x '"additionalProperties":false,'. KEPT on the wire by PL
+        # ruling; excluded from content because no Gepetto source authors it.
+        assert measured["mcp_framework_structure"]["additionalProperties"] == 15 * len(
+            '"additionalProperties":false,'
         )
 
-    def test_block_total_is_the_wire_minus_repo_projection(self, measured: dict) -> None:
-        assert measured["annotations_split"]["block_total"] == (
-            ANCHOR_MCP_FULL_WIRE - ANCHOR_MCP_REPO_PROJECTION
+    def test_meta_costs_exactly_its_literal(self, measured: dict) -> None:
+        # 15 tools x ',"_meta":{"fastmcp":{"tags":[]}}' -- an empty tag list on
+        # every tool. Observed cost, not stripped (PL ruling); reported as a
+        # BL-132 finding rather than optimized here.
+        assert measured["mcp_framework_structure"]["_meta"] == 15 * len(
+            ',"_meta":{"fastmcp":{"tags":[]}}'
         )
 
-    def test_title_share_is_the_all_null_title_keys(self, measured: dict) -> None:
-        # 15 tools x len('"title":null,') -- every title is null (D7), so the
-        # share is pure key overhead and nothing is lost by omitting it.
-        assert measured["annotations_split"]["title_null_share"] == 15 * len(
-            '"title":null,'
-        )
+    def test_wire_bytes_are_reported_beside_the_gated_figure(
+        self, measured: dict
+    ) -> None:
+        assert measured["mcp_wire_bytes"] == ANCHOR_MCP_WIRE
+        assert measured["channel_payload_bytes"]["mcp"] == ANCHOR_MCP_CONTENT
 
-    def test_split_is_absent_when_the_wire_segment_is(self, captured: dict) -> None:
+    def test_structure_is_absent_when_the_wire_segment_is(self, captured: dict) -> None:
         stripped = copy.deepcopy(captured)
         stripped["segments"] = [
-            s for s in stripped["segments"] if s["segment"] != "full_wire"
+            s for s in stripped["segments"] if s["segment"] != "wire"
         ]
-        assert measure_mod.measure(stripped)["annotations_split"] is None
+        assert measure_mod.measure(stripped)["mcp_framework_structure"] is None
 
 
 # ============================================================================
@@ -206,9 +284,9 @@ class TestCaptureCompleteness:
         worker = [s["segment"] for s in captured["segments"] if s["channel"] == "worker"]
         assert worker == list(capture_mod.WORKER_STATIC_SEGMENTS)
 
-    def test_mcp_wire_segment_present(self, captured: dict) -> None:
+    def test_every_mcp_view_is_captured(self, captured: dict) -> None:
         mcp = {s["segment"] for s in captured["segments"] if s["channel"] == "mcp"}
-        assert capture_mod.MCP_WIRE_SEGMENT in mcp
+        assert mcp == set(capture_mod.MCP_SEGMENTS)
 
     def test_no_segment_is_empty(self, captured: dict) -> None:
         for segment in captured["segments"]:
@@ -325,13 +403,79 @@ class TestCaptureMirrorsLiveCodePaths:
         )["content"]
         assert captured_projection == expected
 
-    def test_full_wire_is_the_repo_projection_plus_annotations(
+    def test_the_wire_is_what_fastmcp_itself_serializes(self, captured: dict) -> None:
+        # The wire view must come out of the framework's own conversion, not out
+        # of a hand-assembled model of it. This is the pin that broke under
+        # FastMCP 3 before AP-6 WO-4: the old synthetic view invented 690 B of
+        # null annotation keys and omitted 480 B of _meta.
+        tools = capture_mod.build_mcp_server()
+        expected = [
+            tool.to_mcp_tool().model_dump(
+                by_alias=True, exclude_none=True, mode="json"
+            )
+            for tool in sorted(tools, key=lambda t: t.name)
+        ]
+        wire = next(
+            s for s in captured["segments"] if s["segment"] == "wire"
+        )["content"]
+        assert wire == expected
+
+    def test_the_wire_annotations_are_sparse_never_null_padded(
+        self, captured: dict
+    ) -> None:
+        # FastMCP 3 omits an unset hint entirely (`exclude_none`). A key that is
+        # not on the real wire must never appear in a measurement -- least of
+        # all `title`, which the catalog never sets and which the pre-WO-4
+        # harness materialized as null on all 15 tools.
+        wire = next(
+            s for s in captured["segments"] if s["segment"] == "wire"
+        )["content"]
+        read_only = {"readOnlyHint", "openWorldHint"}
+        write = read_only | {"destructiveHint", "idempotentHint"}
+        for entry in wire:
+            annotations = entry["annotations"]
+            assert None not in annotations.values()
+            assert "title" not in annotations
+            assert set(annotations) in (read_only, write)
+        assert sum(len(e["annotations"]) == 4 for e in wire) == 4
+
+    def test_the_wire_carries_the_framework_meta_block(self, captured: dict) -> None:
+        # Observed, not stripped (PL ruling). Every tool carries it and every
+        # tag list is empty -- the reported overhead finding.
+        wire = next(
+            s for s in captured["segments"] if s["segment"] == "wire"
+        )["content"]
+        assert all(e["_meta"] == {"fastmcp": {"tags": []}} for e in wire)
+
+    def test_content_is_a_strict_sub_view_of_the_real_wire(
+        self, captured: dict
+    ) -> None:
+        # The gated figure must be derived from what the server actually sends,
+        # so a content number can never describe a payload nobody serves.
+        by_name = {s["segment"]: s["content"] for s in captured["segments"]}
+        content, wire = by_name["content"], by_name["wire"]
+        assert [e["name"] for e in content] == [e["name"] for e in wire]
+        for got, served in zip(content, wire, strict=True):
+            assert set(got) == set(capture_mod._CONTENT_WIRE_KEYS)
+            assert got["name"] == served["name"]
+            assert got["description"] == served["description"]
+            assert got["inputSchema"] == {
+                k: v
+                for k, v in served["inputSchema"].items()
+                if k not in capture_mod._FRAMEWORK_SCHEMA_KEYS
+            }
+
+    def test_content_excludes_the_framework_schema_key_the_wire_keeps(
         self, captured: dict
     ) -> None:
         by_name = {s["segment"]: s["content"] for s in captured["segments"]}
-        wire, repo = by_name["full_wire"], by_name["repo_projection"]
-        assert [{k: v for k, v in e.items() if k != "annotations"} for e in wire] == repo
-        assert all(set(e["annotations"]) == set(capture_mod._ANNOTATION_KEYS) for e in wire)
+        assert all(
+            e["inputSchema"]["additionalProperties"] is False for e in by_name["wire"]
+        )
+        assert all(
+            "additionalProperties" not in e["inputSchema"]
+            for e in by_name["content"]
+        )
 
     def test_param_descriptions_are_the_34_sweep(self, measured: dict) -> None:
         # The hazard population, fixed at capture time so no consumer can pick
@@ -349,8 +493,9 @@ def _measurement(**overrides) -> dict:
     base = {
         "meta": {"git_sha": "abc123"},
         "segments": [
-            {"channel": "mcp", "segment": "repo_projection", "kind": "json", "bytes": 6806},
-            {"channel": "mcp", "segment": "full_wire", "kind": "json", "bytes": 8555},
+            {"channel": "mcp", "segment": "content", "kind": "json", "bytes": 6766},
+            {"channel": "mcp", "segment": "repo_projection", "kind": "json", "bytes": 7201},
+            {"channel": "mcp", "segment": "wire", "kind": "json", "bytes": 8740},
             {"channel": "worker", "segment": "tools_block", "kind": "json", "bytes": 7038},
             {
                 "channel": "catalog",
@@ -360,11 +505,14 @@ def _measurement(**overrides) -> dict:
                 "count": 34,
             },
         ],
-        "channel_payload_bytes": {"worker": 11569, "mcp": 8555},
-        "annotations_split": {
-            "block_total": 1749,
-            "title_null_share": 195,
-            "remaining_keys": 1554,
+        "channel_payload_bytes": {"worker": 11569, "mcp": 6766},
+        "mcp_wire_bytes": 8740,
+        "mcp_framework_structure": {
+            "total": 1974,
+            "annotations": 1059,
+            "_meta": 480,
+            "additionalProperties": 435,
+            "unattributed": 0,
         },
     }
     base.update(overrides)
@@ -372,16 +520,43 @@ def _measurement(**overrides) -> dict:
 
 
 class TestDiffHazardRules:
-    def test_missing_annotations_inclusive_wire_is_refused(self) -> None:
+    def test_a_measurement_without_the_gated_content_is_refused(self) -> None:
         broken = _measurement()
         broken["segments"] = [
-            s for s in broken["segments"] if s["segment"] != "full_wire"
+            s for s in broken["segments"] if s["segment"] != "content"
         ]
         with pytest.raises(diff_mod.HazardRuleViolation, match="H1"):
             diff_mod.diff(broken, _measurement())
 
+    def test_a_measurement_without_real_wire_evidence_is_refused(self) -> None:
+        # H1b: content is a sub-view of the wire. Without the wire nothing shows
+        # the content figure came off a payload a server actually sends.
+        broken = _measurement()
+        broken["segments"] = [s for s in broken["segments"] if s["segment"] != "wire"]
+        with pytest.raises(diff_mod.HazardRuleViolation, match="H1b"):
+            diff_mod.diff(_measurement(), broken)
+
+    @pytest.mark.parametrize("bad", [None, "6766", -1, True])
+    def test_a_malformed_content_figure_is_refused(self, bad) -> None:
+        # Fail closed: a null byte count must never be read as "no change".
+        broken = _measurement()
+        for segment in broken["segments"]:
+            if segment["segment"] == "content":
+                segment["bytes"] = bad
+        with pytest.raises(diff_mod.HazardRuleViolation, match="H1"):
+            diff_mod.diff(_measurement(), broken)
+
+    def test_a_malformed_wire_figure_is_refused(self) -> None:
+        broken = _measurement()
+        for segment in broken["segments"]:
+            if segment["segment"] == "wire":
+                segment["bytes"] = None
+        with pytest.raises(diff_mod.HazardRuleViolation, match="H1b"):
+            diff_mod.diff(_measurement(), broken)
+
     def test_a_repo_projection_only_measurement_is_refused(self) -> None:
-        # The exact mistake H1 exists for: comparing 6 806 as if it were the wire.
+        # The exact mistake H1 exists for: comparing the canonical projection
+        # (7 201 B, framework structure included) as if it were the content.
         broken = _measurement()
         broken["segments"] = [
             s for s in broken["segments"] if s["segment"] == "repo_projection"
@@ -406,15 +581,18 @@ class TestDiffHazardRules:
         with pytest.raises(diff_mod.HazardRuleViolation, match="H2"):
             diff_mod.diff(_measurement(), broken)
 
-    def test_the_wire_figure_is_always_reported(self) -> None:
+    def test_content_wire_and_structure_are_reported_separately(self) -> None:
         result = diff_mod.diff(_measurement(), _measurement())
-        assert result["mcp_wire_bytes"]["baseline"] == 8555
-        assert result["mcp_wire_bytes"]["candidate"] == 8555
-        assert result["channels"]["mcp"]["baseline"] == 8555
+        assert result["mcp_content_bytes"]["baseline"] == 6766
+        assert result["mcp_wire_bytes"]["baseline"] == 8740
+        assert result["mcp_framework_structure_bytes"]["baseline"] == 1974
+        # The gated channel figure is the content, never the wire.
+        assert result["channels"]["mcp"]["baseline"] == 6766
 
     def test_hazard_rules_are_named_in_the_output(self) -> None:
         rules = diff_mod.diff(_measurement(), _measurement())["meta"]["hazard_rules"]
-        assert rules["H1_mcp_figure"] == "mcp.full_wire (annotations-inclusive)"
+        assert rules["H1_mcp_gated_figure"] == "mcp.content (Gepetto-controlled content)"
+        assert rules["H1b_mcp_wire_evidence"] == "mcp.wire (real tools/list payload)"
         assert "34" in rules["H2_param_descriptions"]
 
 
@@ -427,14 +605,14 @@ class TestDiffVerdict:
 
     def test_a_shrunk_channel_holds_the_ceiling(self) -> None:
         candidate = _measurement()
-        candidate["channel_payload_bytes"] = {"worker": 10000, "mcp": 8555}
+        candidate["channel_payload_bytes"] = {"worker": 10000, "mcp": 6766}
         result = diff_mod.diff(_measurement(), candidate)
         assert result["ceiling"]["held"] is True
         assert result["channels"]["worker"]["delta"] == -1569
 
     def test_a_grown_channel_breaches_the_ceiling(self) -> None:
         candidate = _measurement()
-        candidate["channel_payload_bytes"] = {"worker": 11570, "mcp": 8555}
+        candidate["channel_payload_bytes"] = {"worker": 11570, "mcp": 6766}
         result = diff_mod.diff(_measurement(), candidate)
         assert result["ceiling"]["held"] is False
         assert result["ceiling"]["breached_channels"] == ["worker"]
@@ -465,10 +643,45 @@ class TestDiffVerdict:
             "pct": None,
         }
 
-    def test_both_annotation_splits_are_carried_through(self) -> None:
+    def test_both_framework_structures_are_carried_through(self) -> None:
         result = diff_mod.diff(_measurement(), _measurement())
-        assert result["annotations_split"]["baseline"]["block_total"] == 1749
-        assert result["annotations_split"]["candidate"]["block_total"] == 1749
+        assert result["mcp_framework_structure"]["baseline"]["total"] == 1974
+        assert result["mcp_framework_structure"]["candidate"]["total"] == 1974
+
+    def test_framework_only_growth_is_not_a_content_regression(self) -> None:
+        # The case the whole policy exists for: a FastMCP release adds a
+        # protocol field, the wire grows, no Gepetto text moved. This must be
+        # visible and must NOT breach the ceiling.
+        candidate = _measurement()
+        for segment in candidate["segments"]:
+            if segment["segment"] == "wire":
+                segment["bytes"] = 8900
+        candidate["mcp_wire_bytes"] = 8900
+        candidate["mcp_framework_structure"] = {
+            **candidate["mcp_framework_structure"],
+            "total": 2134,
+            "unattributed": 160,
+        }
+        result = diff_mod.diff(_measurement(), candidate)
+        assert result["ceiling"]["held"] is True
+        assert result["ceiling"]["breached_channels"] == []
+        assert result["framework_only_growth"] is True
+        assert result["mcp_wire_bytes"]["delta"] == 160
+        assert result["mcp_framework_structure_bytes"]["delta"] == 160
+        assert result["mcp_content_bytes"]["delta"] == 0
+
+    def test_content_growth_breaches_even_when_the_wire_shrinks(self) -> None:
+        candidate = _measurement()
+        for segment in candidate["segments"]:
+            if segment["segment"] == "content":
+                segment["bytes"] = 6800
+            if segment["segment"] == "wire":
+                segment["bytes"] = 8000
+        candidate["channel_payload_bytes"] = {"worker": 11569, "mcp": 6800}
+        result = diff_mod.diff(_measurement(), candidate)
+        assert result["ceiling"]["held"] is False
+        assert result["ceiling"]["breached_channels"] == ["mcp"]
+        assert result["framework_only_growth"] is False
 
 
 # ============================================================================
@@ -536,7 +749,8 @@ class TestCommandLine:
 
         result = json.loads(diff_out.read_text(encoding="utf-8"))
         assert result["ceiling"]["held"] is True
-        assert result["mcp_wire_bytes"]["baseline"] == ANCHOR_MCP_FULL_WIRE
+        assert result["mcp_wire_bytes"]["baseline"] == ANCHOR_MCP_WIRE
+        assert result["mcp_content_bytes"]["baseline"] == ANCHOR_MCP_CONTENT
 
     def test_measure_stops_on_an_anchor_mismatch(self, tmp_path: Path) -> None:
         payload = capture_mod.capture(workspace_root="/ws", capture_date="2026-08-08")
@@ -554,7 +768,7 @@ class TestCommandLine:
         candidate = tmp_path / "cand.json"
         baseline.write_text(json.dumps(_measurement()), encoding="utf-8")
         grown = _measurement()
-        grown["channel_payload_bytes"] = {"worker": 99999, "mcp": 8555}
+        grown["channel_payload_bytes"] = {"worker": 99999, "mcp": 6766}
         candidate.write_text(json.dumps(grown), encoding="utf-8")
 
         assert diff_mod.main(["--baseline", str(baseline), "--candidate", str(candidate)]) == 1
@@ -565,7 +779,7 @@ class TestCommandLine:
         baseline.write_text(json.dumps(_measurement()), encoding="utf-8")
         broken = _measurement()
         broken["segments"] = [
-            s for s in broken["segments"] if s["segment"] != "full_wire"
+            s for s in broken["segments"] if s["segment"] != "wire"
         ]
         candidate.write_text(json.dumps(broken), encoding="utf-8")
 

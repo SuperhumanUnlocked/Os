@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+from ..devtools.dep_surface import DEPENDENCY_CONTRACT_FILES
 from .contracts import (
     SCHEMA_VERSION,
     EdgeQuality,
@@ -30,6 +31,13 @@ from .contracts import (
     MemberDerivation,
     MemberRole,
 )
+
+# The six dependency-contract artifacts, imported rather than restated. A second
+# copy of this list is how the catalog and the preflight guard would come to
+# disagree about what a dependency contract is, so `dep_surface` stays the one
+# definition and the catalog reads it. Sorted here only because
+# `EvidenceFamily.triggers` is order-normalised anyway.
+DEPENDENCY_CONTRACT_TRIGGERS: tuple[str, ...] = tuple(sorted(DEPENDENCY_CONTRACT_FILES))
 
 PYTEST_PROVIDER = "pytest"
 ELEVATED_PYTEST_PROVIDER = "pytest_elevated"
@@ -191,6 +199,18 @@ _STATE_MACHINE_EVIDENCE: tuple[str, ...] = (
     f"{DEV_LANES_STATE}::TestReturnBranchFreshness::test_divergent_return_blocks_without_mutation",
     f"{DEV_LANES_STATE}::TestRunContention",
     f"{DEV_LANES_STATE}::TestControlStateLifecycle",
+    # The rewrite primitive under the phases above: repeated rewrite, refusal
+    # leaving the prior run intact, and the bounded contention budget. It is the
+    # mechanism the whole state machine is written through, so it is owned here
+    # rather than beside the gate. Named whole-class, as its neighbours are --
+    # every case in it proves one property of that one rewrite.
+    f"{DEV_LANES_STATE}::TestControlStateRewrite",
+    # Same property seen from the T3 plan boundary: a control state that could
+    # not be recorded must be reported as that and must leave the run unchanged,
+    # never as an unreadable plan. The claim is about the control state, so it
+    # belongs to the Family that owns it; the gate Family draws only on
+    # test_dev_lanes_gate.py.
+    f"{DEV_LANES_STATE}::TestT3PlanErrorBoundary",
     f"{DEV_LANES_STATE}::TestMergeFailure",
     f"{DEV_LANES_STATE}::TestIllegalPhase::test_release_without_verify",
     f"{DEV_LANES_STATE}::TestIllegalPhase::test_abort_without_a_lock",
@@ -327,11 +347,20 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
         ),
         _family(
             "dev.dependency_surface_preflight",
-            "Dependency-contract changes are detected from the intended branch and require declared maintenance authority.",
+            # The artifacts themselves are triggers, not only the tooling that
+            # detects them: a dependency contract that changes must re-prove the
+            # control surface that governs such changes. What this mapping proves
+            # is dependency-contract and world consistency. It does NOT prove
+            # consumer impact, and a bounded plan here is NOT a claim that a
+            # package update has a small blast radius — consumer and effect
+            # breadth is determined by Research → Compare → Decide and the Test
+            # Scope Envelope that decision approves.
+            "Dependency-contract changes are detected from the intended branch and require declared maintenance authority; a dependency-contract artifact re-proves that control surface, never the consumer impact of the change it carries.",
             "dependency_surface_preflight",
             (
                 "Gepetto/E3/devtools/dep_surface.py",
                 "Gepetto/E3/devtools/tests/test_dep_surface.py",
+                *DEPENDENCY_CONTRACT_TRIGGERS,
                 *DEV_LANES_CONTROLLER,
                 DEV_LANES_HARNESS,
                 DEV_LANES_DEPENDENCY,

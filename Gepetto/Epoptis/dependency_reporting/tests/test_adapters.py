@@ -314,10 +314,12 @@ def test_broken_manager_gives_children_unknown_plus_manager_failed(tmp_path):
         assert by_id[grandchild]["observation_status"] == ad.STATUS_MANAGER_FAILED, grandchild
         assert by_id[grandchild]["manager_ref"] == "uv", grandchild
 
-    # A row outside the subtree is untouched.
-    assert by_id["caddy"]["observation_status"] != ad.STATUS_MANAGER_FAILED
+    # A row outside the subtree is untouched. `caddy` is no longer such a row:
+    # BL-132 AP-2 gave it `manager_ref: winget`, so it is a winget child now and
+    # belongs in the failed set below. `windows-terminal` has no manager at all.
+    assert by_id["windows-terminal"]["observation_status"] != ad.STATUS_MANAGER_FAILED
     assert report["run"]["manager_failed_rows"] == sorted(
-        ["uv", "python", "git", "powershell-7", "uv-world-root", "uv-world-device-agents"]
+        ["uv", "python", "git", "powershell-7", "caddy", "uv-world-root", "uv-world-device-agents"]
     )
     assert any("winget could not enumerate" in e for e in report["coverage"]["discovery_errors"])
 

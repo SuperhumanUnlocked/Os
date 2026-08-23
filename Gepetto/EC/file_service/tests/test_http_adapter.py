@@ -34,7 +34,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 # Import the factory from the real adapter
@@ -77,7 +76,6 @@ class TestHTTPAdapter:
         apply_access_migrations(self.workspace / "data" / "access.db")
         
         # Create minimal configs
-        self._create_test_configs()
         
         # Build ephemeral governance.db.
         # Legacy-ID → slot mapping:
@@ -122,32 +120,6 @@ class TestHTTPAdapter:
     def teardown_method(self):
         shutil.rmtree(self.temp_dir)
 
-    def _create_test_configs(self):
-        # service.yaml
-        service_config = {
-            "service": {
-                "name": "Test Access Service",
-                "version": "1.0.0"
-            },
-            "http": {
-                "enabled": True,
-                "host": "0.0.0.0",
-                "port": 8100,
-            },
-            "logging": {
-                "level": "INFO"
-            },
-            "sessions": {
-                "timeout_minutes": 240
-            },
-            "confirmations": {
-                "default_timeout_minutes": 60
-            }
-        }
-        
-        with open(self.config_dir / "service.yaml", 'w') as f:
-            yaml.dump(service_config, f)
-        
     # ============================================
     # Tests
     # ============================================
@@ -166,10 +138,7 @@ class TestHTTPAdapter:
             json={"client_id": "internal_2", "path": "test.txt", "lines": 10}
         )
         
-        # Debug: print response on failure
-        if response.status_code != 200:
-            print(f"DEBUG: {response.status_code} - {response.json()}")
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
         assert data["status"] == "success"
         assert "content" in data
@@ -522,34 +491,6 @@ class TestOpsEndpointsStubs:
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
         
-        config_content = """
-service:
-  name: "Test Access Service"
-  version: "1.0.0"
-
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: true
-
-mcp:
-  enabled: false
-
-sessions:
-  timeout_minutes: 240
-  cleanup_interval_minutes: 60
-
-confirmations:
-  default_timeout_minutes: 60
-
-logging:
-  level: "INFO"
-        """
-        
-        (config_dir / "service.yaml").write_text(config_content)
-        
         # Ephemeral governance.db.
         # Legacy-ID → slot mapping (bodies use slot IDs directly):
         #   gepetto_ui     → internal_0 (admin, both auto)
@@ -586,8 +527,13 @@ logging:
 
         return config_dir, governance_db
     
-    def test_ops_routes_mounted_when_enabled(self, config_with_ops_enabled):
-        """[SEMANTIC] All 4 Ops routes are mounted when ops.enabled: true."""
+    def test_ops_routes_mounted(self, config_with_ops_enabled):
+        """[SEMANTIC] All 4 Ops routes are mounted.
+
+        Mounting is unconditional (BL-132 AP-2A): the retired service.yaml
+        http.ops.enabled flag never gated the production app, which always
+        mounted them. Authorization stays per-request from governance.db.
+        """
         config_dir, governance_db = config_with_ops_enabled
         
         app = create_app(
@@ -602,69 +548,6 @@ logging:
         assert client.get("/health").status_code != 404
         assert client.get("/ops/pending").status_code != 404, "/ops/pending not mounted when enabled"
     
-    def test_ops_routes_not_mounted_when_disabled(self, tmp_path):
-        """[SEMANTIC] No Ops routes are mounted when ops.enabled: false."""
-        # Config with ops.enabled: false
-        config_dir = tmp_path / "config_ops_disabled"
-        config_dir.mkdir()
-        
-        (tmp_path / "data").mkdir(exist_ok=True)
-        apply_access_migrations(tmp_path / "data" / "access.db")
-        
-        config_content = """
-service:
-  name: "Test Access Service"
-  version: "1.0.0"
-
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: false
-
-mcp:
-  enabled: false
-
-sessions:
-  timeout_minutes: 240
-
-confirmations:
-  default_timeout_minutes: 60
-
-logging:
-  level: "INFO"
-        """
-        
-        (config_dir / "service.yaml").write_text(config_content)
-        
-        # Ephemeral governance.db.
-        # This test only checks route mounting; gepetto_ui (→ internal_0)
-        # is activated so AccessService can start cleanly.
-        governance_db = provision_test_governance_db(
-            tmp_path,
-            default_workspace_root=tmp_path,
-            activate=[
-                SlotActivation(
-                    slot="internal_0",
-                    read_auto_approve=True,
-                    write_auto_approve=True,
-                ),
-            ],
-            filename="governance_ops_disabled.db",
-        )
-        seed_ip_bindings(governance_db, {"internal_0": ["127.0.0.1"]})
-
-        app = create_app(
-            config_dir,
-            mk_db_path=governance_db,
-        )
-        
-        # Functional check (see enabled test): app serves, but /ops is not mounted.
-        client = TestClient(app, raise_server_exceptions=False, client=TESTCLIENT_ADDR)
-        assert client.get("/health").status_code != 404
-        assert client.get("/ops/pending").status_code == 404, "/ops/pending should not be mounted when disabled"
-
 
 class TestOpsReadEndpoints:
     """
@@ -681,33 +564,6 @@ class TestOpsReadEndpoints:
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
-        
-        config_content = """
-service:
-  name: "Test Access Service"
-  version: "1.0.0"
-
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: true
-
-mcp:
-  enabled: false
-
-sessions:
-  timeout_minutes: 240
-
-confirmations:
-  default_timeout_minutes: 60
-
-logging:
-  level: "INFO"
-        """
-        
-        (config_dir / "service.yaml").write_text(config_content)
         
         # Ephemeral governance.db.
         # Slot mapping for this fixture:
@@ -826,27 +682,6 @@ logging:
         config_dir.mkdir()
         (tmp_path / "data").mkdir(exist_ok=True)
         apply_access_migrations(tmp_path / "data" / "access.db")
-        
-        config_content = """
-service:
-  name: "Test"
-  version: "1.0.0"
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: true
-mcp:
-  enabled: false
-sessions:
-  timeout_minutes: 240
-confirmations:
-  default_timeout_minutes: 60
-logging:
-  level: "INFO"
-        """
-        (config_dir / "service.yaml").write_text(config_content)
         
         # Ephemeral governance.db.
         # This test verifies /ops/pending returns empty list; gepetto_ui
@@ -1059,28 +894,6 @@ def app_with_pending(tmp_path):
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     apply_access_migrations(data_dir / "access.db")
-    
-    # service.yaml with Ops config
-    config_content = """
-service:
-  name: "Test Access Service"
-  version: "1.0.0"
-http:
-  enabled: true
-  host: "127.0.0.1"
-  port: 8100
-  ops:
-    enabled: true
-mcp:
-  enabled: false
-sessions:
-  timeout_minutes: 240
-confirmations:
-  default_timeout_minutes: 60
-logging:
-  level: "INFO"
-    """
-    (config_dir / "service.yaml").write_text(config_content)
     
     # Ephemeral governance.db.
     # Slot mapping for this fixture (Action endpoints):

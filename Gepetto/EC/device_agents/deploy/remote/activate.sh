@@ -168,10 +168,14 @@ stage_part "$BUNDLE/profiles" "$STAGED_PROFILES" "$BUNDLE/profiles/profile-manif
 
 # --- Step 5: uv sync into the staged release (dirname stays "venv" via
 # UV_PROJECT_ENVIRONMENT; --locked = uv.lock is authoritative) + chmod scripts ---
-"$UV_BIN" python install 3.14.6
+# No Python version literal here (BL-132 AP-4). uv discovers the staged
+# project and provisions the interpreter its own .python-version pins; the
+# bundle carries that pin, so the patch has exactly one truth and this
+# script cannot override it.
+"$UV_BIN" python install --project "$STAGED_AGENT"
 UV_PROJECT_ENVIRONMENT=venv UV_CACHE_DIR="$AGENT_ROOT/cache/uv-deploy" \
   "$UV_BIN" sync --project "$STAGED_AGENT" \
-  --locked --python 3.14.6 --managed-python --no-build --no-dev
+  --locked --managed-python --no-build --no-dev
 chmod +x "$STAGED_PROFILES"/scripts/*.sh
 find "$STAGED_AGENT" -maxdepth 1 -name '*.sh' -exec chmod +x {} +
 

@@ -107,6 +107,12 @@ MODULE_DIR = Path(__file__).resolve().parent
 # Surfaces this report deliberately does not cover, with the ruling that
 # excluded them. Recorded in every report so a reader never has to guess
 # whether an absence is a gap or a decision.
+#
+# Two entries carry declaration counts and are written as `{...}` templates
+# filled per run by `_coverage_prose`. They used to be literals, and they drifted
+# the moment a declaration was added (BL-132 AP-5 took the root world from 16 to
+# 17), leaving a generated document that contradicted its own tables. Counts
+# belong to the worlds the run just observed, not to prose written months ago.
 DEFERRED = (
     "R1 — LLM runtimes and models (Ollama, HuggingFace CLI, vLLM/TRT-LLM): out of scope by operator ruling.",
     "R2 — Spark device state (targets/dgx_spark scripts and specs, on-target activate.sh): out of scope by operator ruling.",
@@ -116,7 +122,7 @@ DEFERRED = (
     "Upstream versions for TRANSITIVE packages in either uv world: not observed, and deliberately not reported as "
     "unknown either. A transitive package is chosen by the resolver to satisfy a direct declaration and pinned by "
     "uv.lock; nobody can upgrade it on its own, so a behind/ahead verdict on it would be unactionable, and 100+ such "
-    "rows would bury the 23 that are actionable. Their presence and installed version ARE observed — see world_state.",
+    "rows would bury the {actionable} that are actionable. Their presence and installed version ARE observed — see world_state.",
     "Whether anything ought to be adopted, and any judgement about maintenance — stale, abandoned, replace, a score, "
     "or how long a gap has stood: not computed anywhere. The report states installed, latest observed, and the date "
     "that release was published. What follows from those is the reader's call.",
@@ -130,7 +136,7 @@ DEFERRED = (
 COVERED = (
     "All manifest rows: resolved location, installed version via typed version_check, declared constraints joined live.",
     "Upstream: winget (one enumeration), GitHub Releases (stable only), npm dist-tags.",
-    "Upstream for DIRECT declarations of both uv worlds (16 root, 7 device-agent): the PEP 691 simple API of the "
+    "Upstream for DIRECT declarations of both uv worlds ({per_world}): the PEP 691 simple API of the "
     "default index, stable releases only, fully yanked releases and prereleases recorded and never compared. "
     "Compared under version_scheme pep440, whose caps are declared in the manifest like every other scheme.",
     "upstream_liveness per direct declaration: the upload date of the newest stable release, the dates of the five "
@@ -147,6 +153,37 @@ COVERED = (
     "Integrity: governed expected_sha digests for vendor-binary rows.",
     "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
 )
+
+
+_WORLD_PROSE_LABEL = {
+    "uv-world-root": "root",
+    "uv-world-device-agents": "device-agent",
+}
+
+
+def _coverage_prose(
+    template: tuple[str, ...], observations: list[dict[str, Any]]
+) -> list[str]:
+    """Fill the coverage templates from the worlds this run actually observed.
+
+    A world contributes only if it produced direct declarations; one that could
+    not be read states that through its own observation_status and must not
+    silently lower a count here. Unknown world ids fall back to their id, so a
+    third world added later appears rather than disappearing.
+    """
+    per_world = {
+        o["id"]: len(o["direct_declarations"])
+        for o in observations
+        if o["direct_declarations"] is not None
+    }
+    values = {
+        "actionable": sum(per_world.values()),
+        "per_world": ", ".join(
+            f"{count} {_WORLD_PROSE_LABEL.get(world_id, world_id)}"
+            for world_id, count in sorted(per_world.items())
+        ),
+    }
+    return [item.format(**values) for item in template]
 
 
 class ObservationInvariantError(Exception):
@@ -331,8 +368,8 @@ def generate_report(
         },
         "observations": observations,
         "coverage": {
-            "covered_surfaces": list(COVERED),
-            "explicitly_deferred": list(DEFERRED),
+            "covered_surfaces": _coverage_prose(COVERED, observations),
+            "explicitly_deferred": _coverage_prose(DEFERRED, observations),
             "unresolved_discoveries": unresolved,
             "discovery_errors": discovery_errors,
             "conflicting_sources": conflicting,

@@ -37,10 +37,10 @@ import yaml
 def pytest_configure(config: pytest.Config) -> None:
     """Register the ``live`` marker locally.
 
-    Declared here rather than in the repo-root pytest.ini because that file is
-    outside this work order's fence. The effect is the same for anyone running
-    this package's tests, and it keeps the offline suite selectable with
-    ``-m "not live"``.
+    Declared here rather than in the repo-root pytest.ini so the marker travels
+    with the package that uses it: anyone running this package's tests gets it,
+    and the offline suite stays selectable with ``-m "not live"`` without the
+    root configuration having to know about it.
     """
     config.addinivalue_line(
         "markers", "live: touches the real host (network, installed tools); excluded from the offline suite"

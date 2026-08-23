@@ -57,7 +57,6 @@ from pathlib import Path
 from typing import Iterable, Optional, Tuple
 
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 from Gepetto.EC.contracts.governance_vocab import (
@@ -84,40 +83,6 @@ from Gepetto.MK.governance.testing import SlotActivation, provision_test_governa
 # Test Helpers
 # ============================================
 
-def _write_service_yaml(
-    config_dir: Path,
-    workspace: Path,
-    *,
-    extra_ip_clients: Optional[Iterable[str]] = None,
-) -> None:
-    """extra_ip_clients binds extra callers to loopback (cross-client isolation
-    test). Default binding roster: internal_0/internal_2/external_1 (mirrors
-    test_ops_authz.py).
-    """
-    bindings = ["internal_0", "internal_2", "external_1"]
-    if extra_ip_clients:
-        for c in extra_ip_clients:
-            if c not in bindings:
-                bindings.append(c)
-
-    cfg = {
-        "service": {"name": "Test Access Service", "version": "0.1.0"},
-        "sessions": {"timeout_minutes": 240},
-        "confirmations": {"default_timeout_minutes": 60},
-        "logging": {
-            "level": "INFO",
-        },
-        "http": {
-            "enabled": True,
-            "host": "127.0.0.1",
-            "port": 8100,
-            "ops": {"enabled": True},
-            "mcp": {"enabled": False},
-        },
-    }
-    (config_dir / "service.yaml").write_text(yaml.dump(cfg))
-
-
 def _make_workspace(tmp_path: Path, name: str = "workspace") -> Path:
     """Create a workspace directory with a sample file inside."""
     ws = tmp_path / name
@@ -131,7 +96,6 @@ def _make_app(
     activations: Iterable[SlotActivation],
     *,
     workspace: Optional[Path] = None,
-    extra_ip_clients: Optional[Iterable[str]] = None,
 ) -> Tuple[TestClient, AccessService]:
     """Build a TestClient + return its AccessService so service-layer tests can
     bypass HTTP and call apply_/preview_workspace_root_change_for_client directly.
@@ -144,11 +108,7 @@ def _make_app(
     (workspace / "data").mkdir()
     apply_access_migrations(workspace / "data" / "access.db")
 
-    _write_service_yaml(
-        config_dir,
-        workspace,
-        extra_ip_clients=extra_ip_clients,
-    )
+    # No service.yaml: AccessService has no file-backed config (BL-132 AP-2A).
 
     # Fixed roster -> deterministic /ops/clients count. Covers every slot
     # these tests treat as existing: internal_1/2/3 (loopback-bound below) +
@@ -238,7 +198,7 @@ class TestStep0PerClientEnforcement:
         config_dir.mkdir()
         (workspace / "data").mkdir()
         apply_access_migrations(workspace / "data" / "access.db")
-        _write_service_yaml(config_dir, workspace)
+        # No service.yaml (BL-132 AP-2A).
         governance_db = provision_test_governance_db(
             tmp_path,
             # default_workspace_root intentionally omitted → NULL stays NULL
@@ -1327,9 +1287,9 @@ class TestApprovalModeOutcome:
 
 # ============================================
 # TestGlobalRootAndConfigRetirement (2 tests)
-# The global workspace root and its config block are fully retired:
-# GEPETTO_WORKSPACE_ROOT is inert, AccessService holds no workspace_root,
-# and a service.yaml without a `workspace:` block boots and serves.
+# The global workspace root and the whole file-backed config surface are
+# retired: GEPETTO_WORKSPACE_ROOT is inert, AccessService holds no
+# workspace_root, and the service boots and serves with NO service.yaml at all.
 # ============================================
 
 class TestGlobalRootAndConfigRetirement:
@@ -1376,9 +1336,9 @@ class TestGlobalRootAndConfigRetirement:
         assert outside.reason is not None
         assert "workspace_boundary_violation" in outside.reason
 
-    def test_service_boots_without_workspace_block(self, tmp_path):
-        """A service.yaml with no `workspace:` block boots cleanly and serves
-        a per-client read end-to-end.
+    def test_service_boots_without_service_yaml(self, tmp_path):
+        """The service boots cleanly with no service.yaml on disk and serves a
+        per-client read end-to-end (BL-132 AP-2A).
         """
         workspace = _make_workspace(tmp_path)
         client, svc = _make_app(
@@ -1386,9 +1346,14 @@ class TestGlobalRootAndConfigRetirement:
             [_OCCUPIED_EXTERNAL_AUTHORIZED],
             workspace=workspace,
         )
-        # _write_service_yaml emits no workspace block — the booted config
-        # carries no such key, yet the service came up.
-        assert "workspace" not in client.app.state.config
+        # No fixture wrote one, and nothing created one on construction.
+        config_dir = workspace / "config"
+        assert not (config_dir / "service.yaml").exists()
+
+        # The file-backed config transport is gone for good (zombie guard):
+        # neither the service nor the app carries a config dict any more.
+        assert not hasattr(svc, "service_config")
+        assert not hasattr(client.app.state, "config")
 
         # And it actually serves: a read inside the per-client root works.
         decision = svc.check_access(

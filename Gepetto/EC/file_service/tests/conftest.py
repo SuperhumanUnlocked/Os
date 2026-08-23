@@ -23,7 +23,6 @@
 from unittest.mock import patch
 
 import pytest
-import yaml
 
 from Gepetto.EC.file_service.adapters.mcp_adapter import MCPAdapter
 from Gepetto.EC.file_service.test_support import (
@@ -63,21 +62,10 @@ def temp_workspace(tmp_path):
     # M² stores no longer create their schema in _init_db().
     apply_access_migrations(workspace / "data" / "access.db")
 
-    service_config = {
-        'service': {
-            'name': 'Test Access Service',
-            'version': '0.1.0'
-        },
-        'sessions': {
-            'timeout_minutes': 240
-        },
-        'logging': {
-            'level': 'INFO',
-        }
-    }
-    with open(config_dir / 'service.yaml', 'w') as f:
-        yaml.dump(service_config, f)
-    
+    # No service.yaml is written: AccessService has no file-backed config
+    # (BL-132 AP-2A). config_dir still matters -- it anchors the ephemeral
+    # data dir (config_dir.parent / "data") that holds access.db.
+
     # Ephemeral governance.db with slot activations for fixture clients:
     #   external_1 = Claude  (no auto-approve, read+write require confirmation)
     #   internal_2 = Spark   (read auto-approve, write requires confirmation)
@@ -121,7 +109,7 @@ def mcp_adapter(temp_workspace):
         'ACCESS_ADAPTER_ANCHOR': _EXTERNAL_1_ANCHOR,
     }
     # an external client resolves via a process_anchor binding matching
-    # ACCESS_ADAPTER_ANCHOR (sourced from client_bindings, not service.yaml).
+    # ACCESS_ADAPTER_ANCHOR (sourced from client_bindings).
     seed_anchor_binding(
         temp_workspace['governance_db'], 'external_1', _EXTERNAL_1_ANCHOR,
     )

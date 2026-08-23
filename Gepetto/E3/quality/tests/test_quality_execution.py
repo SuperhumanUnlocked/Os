@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -170,7 +171,17 @@ def covering_pass(batch, returncode=0, stdout="ok", stderr=""):
     return runner
 
 
-def execute(plan, catalog, batch=None, *, actual=None, probe=None, runner=None, gate=None):
+# Every test here supplies its own basetemp rather than borrowing whatever the
+# surrounding pytest run happens to export. That is the point of the isolation
+# contract under test: these cases must decide the same way whether they are
+# launched through tools/lane-exec.ps1 or bare.
+OWNED_BASETEMP = Path(r"D:\Temp\pytest-exec-lane-2")
+
+
+def execute(
+    plan, catalog, batch=None, *, actual=None, probe=None, runner=None, gate=None,
+    basetemp=OWNED_BASETEMP,
+):
     selected = batch or plan.batches[0]
     return execute_plan_batch(
         plan=plan,
@@ -183,6 +194,7 @@ def execute(plan, catalog, batch=None, *, actual=None, probe=None, runner=None, 
         powershell_path=Path("pwsh.exe"),
         source_probe=probe or (lambda: plan.source_identity),
         runner=runner or covering_pass(selected),
+        pytest_basetemp=basetemp,
     )
 
 
@@ -661,6 +673,142 @@ class TestResultBlock:
         first, second = execution_module.mint_run_id(), execution_module.mint_run_id()
         assert first != second
         assert first.startswith("run:") and len(first) > len("run:")
+
+
+class TestDevelopmentBasetempIsolation:
+    """A planned run carries its own basetemp, or it does not run.
+
+    The failure this closes is not a red test: it is a GREEN suite reported
+    red. pytest's default basetemp root keeps a `pytest-current` symlink owned
+    by whichever run wrote it last, so an elevated run leaves behind a link a
+    standard run cannot replace, and teardown raises WinError 5 after every
+    test has already passed. Whether that happened used to depend on the
+    launcher -- `lane-exec.ps1` exported a basetemp, a bare pytest did not.
+
+    These cases pin the decision to the code instead. They never read the
+    ambient PYTEST_ADDOPTS: each one states the environment it is testing.
+    """
+
+    def basetemp_of(self, argv):
+        prefix = f"{execution_module._BASETEMP_FLAG}="
+        return [item[len(prefix):] for item in argv if item.startswith(prefix)]
+
+    def argv_of(self, plan, catalog, monkeypatch, *, addopts=None, basetemp=None):
+        if addopts is None:
+            monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+        else:
+            monkeypatch.setenv("PYTEST_ADDOPTS", addopts)
+        calls = []
+        execute(
+            plan, catalog, basetemp=basetemp,
+            runner=lambda argv, cwd: (
+                calls.append(argv)
+                or write_covering_trace_from_argv(argv, plan.batches[0])
+                or passing()
+            ),
+        )
+        return calls[0]
+
+    def test_a_pytest_batch_without_any_owned_basetemp_is_refused(
+        self, catalog, monkeypatch
+    ):
+        """The hole itself: no wrapper, no explicit value, no execution."""
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+        plan = plan_for(catalog)
+        with pytest.raises(ContractError, match="no owned basetemp"):
+            execute(plan, catalog, basetemp=None)
+
+    def test_the_wrapper_basetemp_is_restated_on_the_command_line(
+        self, catalog, monkeypatch
+    ):
+        """Inheritance is resolved, not trusted.
+
+        The wrapper stays the owner of the NAME -- this asserts the same
+        directory it exported, not one this module invented -- but the child no
+        longer has to re-read the environment to land there.
+        """
+        plan = plan_for(catalog)
+        argv = self.argv_of(
+            plan, catalog, monkeypatch,
+            addopts='--basetemp="D:\\Temp\\pytest-exec-lane-1" -n auto',
+            basetemp=None,
+        )
+        assert self.basetemp_of(argv) == [str(Path(r"D:\Temp\pytest-exec-lane-1"))]
+
+    def test_an_explicit_basetemp_overrides_a_foreign_inherited_one(
+        self, catalog, monkeypatch
+    ):
+        """Standalone isolation does not negotiate with an ambient value."""
+        plan = plan_for(catalog)
+        argv = self.argv_of(
+            plan, catalog, monkeypatch,
+            addopts='--basetemp="D:\\Temp\\someone-elses-run"',
+            basetemp=Path(r"D:\Temp\pytest-exec-lane-2"),
+        )
+        assert self.basetemp_of(argv) == [str(Path(r"D:\Temp\pytest-exec-lane-2"))]
+
+    def test_a_planned_run_never_lands_in_the_shared_pytest_current_tree(
+        self, catalog, monkeypatch
+    ):
+        """The immunity claim, stated against the real default root.
+
+        `<tmp>/pytest-of-<user>` is the directory that carries the rotating
+        `pytest-N` runs and the contested `pytest-current` link. Neither an
+        explicit nor an inherited value may point at it, and a run that is
+        given nothing is refused rather than defaulting into it.
+        """
+        plan = plan_for(catalog)
+        shared = Path(tempfile.gettempdir()) / "pytest-of-someone"
+        with pytest.raises(ContractError, match="shared default root"):
+            execute(plan, catalog, basetemp=shared)
+        monkeypatch.setenv("PYTEST_ADDOPTS", f'--basetemp="{shared}"')
+        with pytest.raises(ContractError, match="shared default root"):
+            execute(plan, catalog, basetemp=None)
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-n auto")
+        with pytest.raises(ContractError, match="no owned basetemp"):
+            execute(plan, catalog, basetemp=None)
+
+    def test_the_temp_root_itself_and_a_relative_path_are_refused(self, catalog):
+        plan = plan_for(catalog)
+        with pytest.raises(ContractError, match="shared temp root itself"):
+            execute(plan, catalog, basetemp=Path(tempfile.gettempdir()))
+        with pytest.raises(ContractError, match="not absolute"):
+            execute(plan, catalog, basetemp=Path("relative-basetemp"))
+
+    def test_a_run_below_the_shared_root_stays_legitimate(self, catalog, tmp_path):
+        """Only the rotation roots are refused, not everything beneath them.
+
+        A per-test `tmp_path` subdirectory is private to one run and is exactly
+        how the other suites isolate themselves; banning the whole subtree
+        would break real isolation in the name of protecting it.
+        """
+        plan = plan_for(catalog)
+        argv = execution_module.build_provider_invocation(
+            plan=plan, batch=plan.batches[0],
+            actual_context=plan.batches[0].required_context,
+            lane_root=tmp_path, canonical_python=Path("python"),
+            powershell_path=Path("pwsh"),
+            pytest_basetemp=execution_module.resolve_provider_basetemp(
+                plan.batches[0].provider, tmp_path / "basetemp"
+            ),
+        ).argv
+        assert self.basetemp_of(argv) == [str((tmp_path / "basetemp").resolve())]
+
+    def test_a_non_pytest_provider_needs_no_basetemp(self, catalog, monkeypatch):
+        """The PowerShell smoke provider writes no basetemp, so it owes none."""
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+        assert execution_module.resolve_provider_basetemp(
+            POWERSHELL_SMOKE_PROVIDER
+        ) is None
+
+    def test_an_unparseable_addopts_is_refused_rather_than_ignored(
+        self, catalog, monkeypatch
+    ):
+        """A value we cannot read is not the same as a value that is absent."""
+        monkeypatch.setenv("PYTEST_ADDOPTS", '--basetemp="unterminated')
+        plan = plan_for(catalog)
+        with pytest.raises(ContractError, match="not parseable"):
+            execute(plan, catalog, basetemp=None)
 
 
 def test_public_serialization_remains_deterministic(catalog):

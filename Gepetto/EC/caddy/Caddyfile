@@ -18,6 +18,11 @@
 # CRITICAL: Handler order matters! API handlers MUST come before file_server.
 
 :{$GEPETTO_CADDY_PORT} {
+	# Listener scope must match the configured host (services.caddy.host).
+	# Without this, the site address ':PORT' binds every interface
+	# (0.0.0.0 + [::]) while the contract says 127.0.0.1.
+	bind {$GEPETTO_CADDY_HOST}
+
 	log {
 		output stdout
 		format console
