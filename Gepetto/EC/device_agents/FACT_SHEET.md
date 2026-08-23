@@ -55,5 +55,8 @@ curl http://192.168.50.151:8000/info
 ## Device state (spark-509a, 2026-07-14)
 Unit `gepetto-device-agent.service` (enabled/active), agent 1.0.2 @ bundle 2026.07.14.1, **Python 3.14.6 under uv** (BL-111). Loop = uvloop 0.22.1 interim, `GEPETTO_LOOP=auto` (one-line asyncio fallback via `config/agent.env`); `PYTHONASYNCIODEBUG` unset by the unit (uvloop#715 debug-path barred). Layout: `/opt/gepetto/device-agent/{releases,current,previous,config,cache}`, `/opt/gepetto/profiles/{releases,current}`. Run manifests: `/tmp/gepetto_run_<container>.json` (ephemeral).
 
+### Delta since that snapshot (2026-08-21, BL-132 AP-4)
+The interpreter moved: a **TEST**-provenance deployment took the productive Agent from uv-managed **3.14.6 to 3.14.7**, discovered through uv's own project semantics from the bundled `.python-version` rather than a duplicated patch literal, with device uv upgraded `0.12.1 → 0.12.5` to supply it. The prior 3.14.6 release and its interpreter remain on the device as the rollback target, so both are present under `releases/`. Only this delta is evidenced — the snapshot above keeps its own date because agent/bundle identity and the rest of the device state were not re-observed; refreshing those needs a live device observation, not an edit here.
+
 ## Invariants
 IDs formed at assignment, never derived after (device_id ≠ hostname mechanism; conventions owned by BL-106). identity.json = EC-owned advisory, never authorization. Uniform unit name across all devices (C-12); host selects the device, not the service name. New tool for worker clients ≠ this component (see worker_policy). σ-Pivot honored: every artifact here has a live consumer.

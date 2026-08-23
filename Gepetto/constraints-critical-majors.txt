@@ -1,4 +1,0 @@
-# Temporary guardrail for controlled dependency refresh (BL-080).
-# Only passed via -c during refresh; NOT part of normal runtime install.
-pytest<9
-pytest-cov<7

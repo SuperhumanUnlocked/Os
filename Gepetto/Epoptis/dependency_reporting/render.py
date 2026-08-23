@@ -38,15 +38,19 @@ names is a table nobody reads, and a report nobody reads reports nothing.
 it.
 
 **The direct-declaration table is not lossy, and the contrast is the design.**
-Sixteen declarations in the root world, seven in the device-agent world — every
-one a line somebody wrote and can change. Those are the only rows on the page
-anyone can act on, so all of them are printed, and the ones that could not be
-observed get a second list saying why rather than an unexplained dash.
+Every direct declaration in both uv worlds — each one a line somebody wrote and
+can change — is printed, because those are the only rows on the page anyone can
+act on, and the ones that could not be observed get a second list saying why
+rather than an unexplained dash. The counts are not restated here: they move
+whenever a declaration is added, and the report derives them from the worlds it
+observed.
 
-The unmanaged section is split by ``unmanaged_reason`` on purpose. Five of the
-six unmanaged rows are ordinary facts about how software arrives on a Windows
-host; exactly one is a BL-121 finding. Rendering them as one list would lose
-the only distinction the field exists to preserve.
+The unmanaged section is split by ``unmanaged_reason`` on purpose: most
+unmanaged rows are ordinary facts about how software arrives on a Windows host,
+while ``unmanaged-finding`` marks one recorded as a defect. Rendering them as
+one list would lose the only distinction the field exists to preserve. Each
+subsection appears only when it has rows, so a repository that has fixed its
+findings prints no findings section.
 
 No bare ``?`` is ever printed. Every comparison mark that is not ``ok`` carries
 its ``observation_status`` inline, and the incomplete-observations table repeats

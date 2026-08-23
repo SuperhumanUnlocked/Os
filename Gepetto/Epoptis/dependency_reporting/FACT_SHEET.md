@@ -77,7 +77,7 @@ Version drift is NOT an exit condition. The launcher starts, the reporter record
 ### Upstream Scope
 | Population | Upstream observed |
 |---|---|
-| 23 direct declarations (16 distinct packages) | yes, via PyPI PEP 691 JSON simple API |
+| Every direct declaration of both uv worlds (24 today: 17 root + 7 device-agent, 17 distinct package names) | yes, via PyPI PEP 691 JSON simple API |
 | Transitive packages | no — resolved, not independently upgradable |
 | Toolchain rows | yes, per row adapter |
 

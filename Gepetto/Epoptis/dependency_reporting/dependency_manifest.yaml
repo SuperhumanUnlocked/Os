@@ -58,13 +58,16 @@
 #     winget -> uv, python, powershell-7, git   (4 edges)
 #     uv     -> the two uv-world rows           (2 edges)
 #   A null `manager_ref` is a positive statement, not a gap. It says this
-#   dependency has no managing row — and because six rows say it for four
-#   different reasons, every null row MUST also carry `unmanaged_reason`, and
+#   dependency has no managing row — and because a null row says it for more
+#   than one reason, every null row MUST also carry `unmanaged_reason`, and
 #   no managed row may carry it. That field exists so a consumer rendering
-#   "unmanaged dependencies" cannot flatten the list: five of the six nulls are
-#   ordinary facts about how software arrives on a Windows host, and exactly
-#   one — `caddy`, typed `unmanaged-finding` — is a BL-121 finding (F14) that
-#   must stay visible. Values are declared in `meta.unmanaged_reasons`.
+#   "unmanaged dependencies" cannot flatten the list: most nulls are ordinary
+#   facts about how software arrives on a Windows host, while
+#   `unmanaged-finding` marks one that is a recorded defect and must stay
+#   visible. `caddy` held that type until BL-132 AP-2 moved acquisition to
+#   winget; no row carries it today, and the renderer prints the findings
+#   section only when one does. Values are declared in
+#   `meta.unmanaged_reasons`.
 #   Rows are grouped by class, so a manager may be defined below the rows that
 #   reference it. That is fine: YAML mappings are unordered and resolution is
 #   by id, never by position.
