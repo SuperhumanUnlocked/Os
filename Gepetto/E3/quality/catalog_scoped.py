@@ -219,7 +219,15 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 f"{_REPORTING_TESTS}/test_liveness_and_output.py",
                 f"{_REPORTING_TESTS}/test_manifest_loader.py",
                 f"{_REPORTING_TESTS}/test_observation.py",
-                # File-level for the five modules that carry no live tests;
+                # BL-133 AP-2. The runtime-context module arrived in AP-1 carrying
+                # three live tests of its own, which would have forced a second
+                # node-level member set. They were moved into `test_live_smoke.py`
+                # instead — wholly live, named nowhere here — leaving this module
+                # offline end to end and file-level like its five neighbours. One
+                # mixed module is a documented exception (D22-b); two would be a
+                # shape.
+                f"{_REPORTING_TESTS}/test_runtime_context.py",
+                # File-level for the six modules that carry no live tests;
                 # node-level only where a file mixes the two (D22-b).
                 *(f"{_WORLD_STATE}::{name}" for name in _WORLD_STATE_OFFLINE),
             ),
