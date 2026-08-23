@@ -153,7 +153,6 @@ Gepetto/MK/governance/config/client_topology.local.json
 
 # Access Service / File Service (Phase 2.20: EC/file_service)
 Gepetto/EC/file_service/data/
-Gepetto/EC/file_service/config/service.yaml
 Gepetto/EC/file_service/config/claude_desktop_mcp.json
 
 # ============================================

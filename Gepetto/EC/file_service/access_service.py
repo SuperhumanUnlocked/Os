@@ -245,14 +245,10 @@ class AccessService:
                 / "MK" / "governance" / "data" / "governance.db"
             )
         
-        # No file-backed service config (BL-132 AP-2A). Network topology lives in
-        # config/runtime.json, identity/auth/workspace in governance.db, and the
-        # remaining timing defaults each have one explicit code owner.
-        # MKStore is the source of truth for client identity, authz flags,
-        # approvals, and limits (no zone-based policy).
-        # Data directory setup (BEFORE component init)
-        # relative to config_dir parent (not code location!)
-        # This makes paths testable - tests can use temp config_dir
+        # The data directory hangs off config_dir's PARENT, not this file's
+        # location, so pointing config_dir at a temp dir relocates the whole
+        # tree for tests. Must happen before component init: the stores below
+        # open their database inside it.
         config_path = Path(config_dir)
         data_dir = config_path.parent / "data"
         data_dir.mkdir(exist_ok=True)

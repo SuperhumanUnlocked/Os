@@ -138,10 +138,7 @@ class TestHTTPAdapter:
             json={"client_id": "internal_2", "path": "test.txt", "lines": 10}
         )
         
-        # Debug: print response on failure
-        if response.status_code != 200:
-            print(f"DEBUG: {response.status_code} - {response.json()}")
-        assert response.status_code == 200
+        assert response.status_code == 200, response.text
         data = response.json()
         assert data["status"] == "success"
         assert "content" in data
