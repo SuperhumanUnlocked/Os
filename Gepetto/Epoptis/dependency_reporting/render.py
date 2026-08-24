@@ -45,6 +45,14 @@ rather than an unexplained dash. The counts are not restated here: they move
 whenever a declaration is added, and the report derives them from the worlds it
 observed.
 
+**The runtime-context section states a distinction the tables cannot.** Two
+interpreters on this host report the same Python version and bundle different
+SQLite builds; a reader who could not tell the governed runtime from the host
+inventory would have no way to know which number applies to Gepetto. The three
+subsections therefore stay together — governed runtimes, host inventory, and the
+capabilities read out of the former — because separately they read as unrelated
+tables and the point disappears.
+
 The unmanaged section is split by ``unmanaged_reason`` on purpose: most
 unmanaged rows are ordinary facts about how software arrives on a Windows host,
 while ``unmanaged-finding`` marks one recorded as a defect. Rendering them as
@@ -204,6 +212,162 @@ def _world_section(observations: list[dict[str, Any]]) -> list[str]:
     return out
 
 
+
+def _provenance_value(entry: dict[str, Any]) -> str:
+    if entry["value"] is None:
+        return f"— ({entry['note'] or 'unresolved'})"
+    return f"`{entry['value']}`"
+
+
+def _runtime_context_section(report: dict[str, Any]) -> list[str]:
+    """What Gepetto runs, what is merely installed, and what rides along inside.
+
+    The three subsections are one section because they are one argument. The
+    governed interpreter is the runtime; the host interpreter is inventory; a
+    runtime-bundled capability is read from the first and never the second. Split
+    across the page they would read as three unrelated tables, and the reason the
+    distinction exists — two interpreters on this host report the same Python
+    version and bundle different SQLite builds — would be invisible.
+    """
+    context = report.get("runtime_context")
+    if not context:
+        return []
+
+    out = ["## Runtime context — the interpreters that run this system, and what ships inside them", ""]
+    out.append(
+        "A governed runtime is what code in that world actually executes under. A host interpreter is inventory: "
+        "it exists on the machine, and nothing here is derived from it. Every capability version below was read "
+        "inside a governed interpreter."
+    )
+    out.append("")
+
+    runtimes = context.get("governed_runtimes") or []
+    if runtimes:
+        out.append("### Governed runtimes — one per uv world")
+        out.append("")
+        out.append("| world | interpreter version | implementation | venv | interpreter | status |")
+        out.append("|---|---|---|---|---|---|")
+        for runtime in runtimes:
+            reason = _STATUS_MARK.get(runtime["observation_status"], runtime["observation_status"])
+            out.append(
+                f"| `{runtime['world_id']}` | `{runtime['interpreter_version'] or '—'}` | "
+                f"{runtime['implementation'] or '—'} | "
+                f"{'yes' if runtime['is_virtual_environment'] else '—'} | "
+                f"`{runtime['interpreter_path'] or '—'}` | {reason or 'ok'} |"
+            )
+        out.append("")
+        out.append(
+            "**Declared provenance is addressed by key, never by line.** A key path survives an edit above it; "
+            "a line number is a claim about a file's shape that goes stale in silence."
+        )
+        out.append("")
+        for runtime in runtimes:
+            if not runtime["declared_provenance"]:
+                continue
+            out.append(f"**`{runtime['world_id']}`** declares:")
+            out.append("")
+            for entry in runtime["declared_provenance"]:
+                out.append(f"- `{entry['source']}` → `{entry['key']}` = {_provenance_value(entry)}")
+            out.append("")
+
+    inventory = context.get("host_inventory") or []
+    if inventory:
+        out.append("### Host inventory — installed on this machine, not the Gepetto runtime")
+        out.append("")
+        out.append("| row | category | installed | probe binary resolved to | is a governed interpreter |")
+        out.append("|---|---|---|---|---|")
+        for entry in inventory:
+            out.append(
+                f"| `{entry['row_id']}` | `{entry['category']}` | `{entry['installed_version'] or '—'}` | "
+                f"`{entry['resolved_probe_binary'] or '—'}` | "
+                f"{'YES — CONTRADICTED' if entry['is_governed_runtime'] else 'no'} |"
+            )
+        out.append("")
+        contradictions = [
+            f"- **`{entry['row_id']}`** — {conflict}"
+            for entry in inventory
+            for conflict in entry["conflicting_sources"]
+        ]
+        if contradictions:
+            out.extend(contradictions)
+            out.append("")
+
+    capabilities = context.get("embedded_capabilities") or []
+    if capabilities:
+        out.append("### Embedded runtime capabilities — bundled, never acquired")
+        out.append("")
+        out.append(
+            "`runtime-bundled` is a management class, not a dependency row: nothing acquires these, and they move "
+            "only when their runtime moves. Each is observed only where the repository proves it is used. The "
+            "floor it is judged against is read from the repository — from the single canonical definition where "
+            "one is named, otherwise from the consuming code itself — and the source is stated per capability below."
+        )
+        out.append("")
+        out.append("| capability | provider | consumers | declared floor | world | version | bundled | conformity |")
+        out.append("|---|---|---|---|---|---|---|---|")
+        for capability in capabilities:
+            evidence = capability["evidence"]
+            floor = evidence["declared_floor"] or f"— ({evidence['floor_status']})"
+            if not capability["runtime_observations"]:
+                out.append(
+                    f"| `{capability['capability_id']}` | `{capability['version_source']}` | "
+                    f"{evidence['consumer_count']} | `{floor}` | — | — | — | not probed |"
+                )
+                continue
+            for reading in capability["runtime_observations"]:
+                mark = _WORLD_VERDICT_MARK.get(reading["contract_conformity"], reading["contract_conformity"])
+                reason = _STATUS_MARK.get(reading["observation_status"], reading["observation_status"])
+                out.append(
+                    f"| `{capability['capability_id']}` | `{capability['version_source']}` | "
+                    f"{evidence['consumer_count']} | `{floor}` | `{reading['world_id']}` | "
+                    f"`{reading['version'] or '—'}` | "
+                    f"{'yes' if reading['bundled_with_runtime'] else '—'} | "
+                    f"{mark + (f' ({reason})' if reason else '')} |"
+                )
+        out.append("")
+
+        for capability in capabilities:
+            evidence = capability["evidence"]
+            if not capability["probe_performed"]:
+                out.append(
+                    f"- **`{capability['capability_id']}`** — not probed: {capability['probe_skipped_reason']}"
+                )
+                continue
+            provenance = evidence.get("floor_provenance")
+            if provenance:
+                out.append(
+                    f"**`{capability['capability_id']}` — where the floor comes from "
+                    "(one canonical definition):**"
+                )
+                out.append("")
+                out.append(
+                    f"- `{provenance['path']}` → `{provenance['symbol']}`"
+                    + (f" (line {provenance['line']})" if provenance.get("line") else "")
+                    + f" — floor `{evidence['declared_floor'] or '—'}`"
+                )
+                out.append(f"  - {provenance['detail']}")
+                out.append("")
+
+            sites = [site for site in evidence["contract_sites"] if site["declared_floor"]]
+            if sites and not provenance:
+                out.append(
+                    f"**`{capability['capability_id']}` — where the floor comes from "
+                    f"({len(sites)} site(s), the strictest binds):**"
+                )
+                out.append("")
+                for site in sites:
+                    out.append(f"- `{site['path']}:{site['line']}` — `{site['snippet']}` → floor `{site['declared_floor']}`")
+                out.append("")
+            out.append(
+                f"`{capability['capability_id']}` consumer edges are counted, not listed here: "
+                f"{evidence['consumer_count']} file(s) import `{capability['provider_module']}`. "
+                "`latest.json` carries every path and the quoted line that proves it."
+            )
+            out.append("")
+
+    return out
+
+
 def _last_published(declaration: dict[str, Any]) -> str:
     """The upload date of the newest published release. A date, never an age.
 
@@ -226,8 +390,8 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
 
     This table is NOT lossy, and the contrast with the world table above it is
     the design. A world holds 110 packages and one line is the honest summary of
-    them; a world declares 16, every one of them is a line somebody wrote and can
-    change, and all 16 fit. Compressing this table would be hiding the only rows
+    them; a world declares 15, every one of them is a line somebody wrote and can
+    change, and all 15 fit. Compressing this table would be hiding the only rows
     on the page anyone can act on.
     """
     worlds = [o for o in observations if o.get("direct_declarations") is not None]
@@ -355,6 +519,50 @@ def _tree(observations: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+_WATCH_KIND_LABEL = {
+    "release-threshold": "release threshold",
+    "component-threshold": "embedded-component threshold",
+    "transitive-retirement": "transitive retirement",
+    "maturity": "maturity observation",
+}
+
+
+def _watchlist_section(report: dict[str, Any]) -> list[str]:
+    """Declared watch conditions, rendered as declared.
+
+    Deliberately not joined against `observations`. Printing "condition: >= 2.11.5"
+    beside "installed: 2.11.4" would render a verdict without ever storing one,
+    and a reader would take the juxtaposition for a finding — which is exactly
+    the recommendation P1 forbids. The entries say what is being watched for; the
+    drift table above already says what is installed, and connecting the two is
+    the reader's judgement to make, not this renderer's.
+    """
+    entries: list[dict[str, Any]] = report.get("watchlist") or []
+    if not entries:
+        return []
+
+    out = ["## Watchlist — conditions, not conclusions", ""]
+    out.append(
+        f"{len(entries)} recorded watch condition(s). Each states what would END the watch. "
+        "Nothing here evaluates whether that has happened: this section is observation-only, "
+        "and the manifest loader rejects any entry that carries a verdict field."
+    )
+    out.append("")
+    out.append("| watch | subject | kind | condition ends the watch when… |")
+    out.append("|---|---|---|---|")
+    for entry in sorted(entries, key=lambda e: e["id"]):
+        subject = f"`{entry['subject']}`" if entry.get("subject") else "— (no row)"
+        kind = _WATCH_KIND_LABEL.get(entry["kind"], entry["kind"])
+        out.append(f"| `{entry['id']}` | {subject} | {kind} | {entry['condition']} |")
+    out.append("")
+    for entry in sorted(entries, key=lambda e: e["id"]):
+        out.append(f"**`{entry['id']}`** — recorded {entry['recorded']}")
+        out.append("")
+        out.append(f"> {' '.join(str(entry['rationale']).split())}")
+        out.append("")
+    return out
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     obs: list[dict[str, Any]] = report["observations"]
     meta = report["run"]
@@ -416,6 +624,9 @@ def render_markdown(report: dict[str, Any]) -> str:
     # --- uv world state ---------------------------------------------------
     out.extend(_world_section(obs))
 
+    # --- runtime context: governed vs host, and what rides inside ---------
+    out.extend(_runtime_context_section(report))
+
     # --- direct declarations, upstream axis -------------------------------
     out.extend(_declaration_section(obs))
 
@@ -454,6 +665,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| `{o['installed_version'] or '—'}` |"
             )
         out.append("")
+
+    # --- watchlist: declared questions, never answers ---------------------
+    out.extend(_watchlist_section(report))
 
     # --- coverage ---------------------------------------------------------
     cov = report["coverage"]

@@ -64,7 +64,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from Gepetto.persistence._db import connect_read, connect_write
+from Gepetto.persistence._db import (
+    connect_read,
+    connect_write,
+    require_sqlite_floor,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -360,7 +364,17 @@ class MigrationRunner:
 
         Returns:
             List of applied version numbers (or planned, if ``dry_run``).
+
+        Raises:
+            SQLiteVersionError: runtime SQLite is below the floor. Checked
+                here as well as in the connection helpers so the failure names
+                the migration path — the DDL that forces the floor
+                (``ALTER TABLE ... DROP COLUMN``, governance 004/005) is
+                applied from exactly this method, and the guard must fire
+                before the pre-migration snapshot hook, not after.
         """
+        require_sqlite_floor("MigrationRunner.migrate_up")
+
         pending = self.pending_migrations(target=target)
         if dry_run or not pending:
             return [m.version for m in pending]

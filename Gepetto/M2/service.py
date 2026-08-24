@@ -31,7 +31,7 @@
 #   - "pip:fastapi"
 #   - "pip:uvicorn"
 #   - "pip:pyyaml"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -55,7 +55,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-import httpx
+import httpx2
 import uvicorn
 import yaml
 from fastapi import FastAPI, Request, Response
@@ -720,7 +720,7 @@ async def execute(
 
         # --- Step 5: Forward (store closed, only HTTP calls from here) ---
         if decision.target == "s5":
-            # forward_to_s5 blocks (sync httpx up to S5_RUN_TIMEOUT); off-thread it so
+            # forward_to_s5 blocks (sync httpx2 up to S5_RUN_TIMEOUT); off-thread it so
             # a worker run never freezes the M2 event loop for other requests.
             result = await asyncio.to_thread(
                 forward_to_s5,
@@ -990,7 +990,7 @@ async def get_profiles() -> list[UnifiedProfileDTO]:
     agent_url = getattr(app.state, "agent_url", None)
     if agent_url:
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx2.AsyncClient(timeout=3.0) as client:
                 resp = await client.get(f"{agent_url}/runtime/ollama/models")
                 if resp.status_code == 200:
                     data = resp.json()

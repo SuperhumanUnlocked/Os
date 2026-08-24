@@ -287,6 +287,32 @@ class PendingStore(Protocol):
         """
         ...
 
+    def purge_terminal_older_than(
+        self,
+        now_utc: Optional[datetime] = None,
+        retention_days: int = 3,
+    ) -> list[str]:
+        """Hard-delete terminal records older than the retention window.
+
+        Ruled retention (PL 2026-08-24): a row in a TERMINAL state
+        (executed / rejected / expired / failed) is deleted once it has been
+        terminal for more than ``retention_days``. A PENDING row is NEVER
+        age-deleted — stale pendings belong to ``expire_overdue``. An APPROVED
+        row is never age-deleted either; it is in-flight, not terminal.
+
+        Backends measure age from the resolution time, falling back to
+        creation time for rows predating that invariant.
+
+        Args:
+            now_utc:        Test seam (see approve()).
+            retention_days: Window; the backend's own constant is the default.
+
+        Returns:
+            List of request_ids deleted by this call. Empty list if nothing
+            was old enough.
+        """
+        ...
+
     def get(self, request_id: str) -> Optional[PendingWriteRecord]:
         """Fetch a single record by request_id, or None if missing."""
         ...
@@ -311,6 +337,9 @@ class PendingStore(Protocol):
 
         Backends invoke expire_overdue() before returning so that
         lazily-overdue records are not reported as active. This is the
-        primary read path that triggers lazy expiration.
+        primary read path that triggers lazy expiration, and therefore also
+        where a backend runs the ruled retention sweep
+        (``purge_terminal_older_than``) — after the expire trigger, so a
+        freshly expired row is never deleted in the same pass.
         """
         ...

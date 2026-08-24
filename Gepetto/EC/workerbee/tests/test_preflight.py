@@ -13,7 +13,7 @@
 # Summary: >
 #   Unit tests for preflight verification: S1 health, vLLM health,
 #   execution profile match, context budget (AD-3.4). Network checks
-#   use httpx mocking; offline checks test profile + budget directly.
+#   use httpx2 mocking; offline checks test profile + budget directly.
 # DocID: "wb-test-preflight-001"
 # Visibility: "Visible"
 # Calls:
@@ -28,7 +28,7 @@ Preflight coverage: profile_not_found; context budget mismatch → preflight_fai
 
 from unittest.mock import MagicMock, patch
 
-import httpx
+import httpx2
 
 from Gepetto.EC.workerbee.execution_profiles import ExecutionProfile
 from Gepetto.EC.workerbee.preflight import (
@@ -88,7 +88,7 @@ class TestS1Health:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"status": "healthy", "workspace_root": "D:\\Lab"}
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is True
         assert ws_root == "D:\\Lab"
@@ -97,7 +97,7 @@ class TestS1Health:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"status": "healthy"}
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is True
         assert ws_root is None
@@ -106,7 +106,7 @@ class TestS1Health:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"status": "degraded"}
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert ws_root is None
@@ -114,21 +114,21 @@ class TestS1Health:
     def test_http_error(self):
         mock_resp = MagicMock()
         mock_resp.status_code = 503
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert "503" in result.detail
         assert ws_root is None
 
     def test_timeout(self):
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", side_effect=httpx.TimeoutException("timeout")):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", side_effect=httpx2.TimeoutException("timeout")):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert "timeout" in result.detail
         assert ws_root is None
 
     def test_connection_error(self):
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", side_effect=ConnectionError("refused")):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", side_effect=ConnectionError("refused")):
             result, ws_root = check_s1_health("http://127.0.0.1:8100")
         assert result.passed is False
         assert ws_root is None
@@ -140,7 +140,7 @@ class TestVllmHealth:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"data": [{"id": "nvidia/Qwen3-8B-FP4"}]}
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result = check_vllm_health("http://spark:8001/v1", "nvidia/Qwen3-8B-FP4")
         assert result.passed is True
 
@@ -148,13 +148,13 @@ class TestVllmHealth:
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"data": [{"id": "nvidia/Llama-3.1-8B"}]}
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", return_value=mock_resp):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", return_value=mock_resp):
             result = check_vllm_health("http://spark:8001/v1", "nvidia/Qwen3-8B-FP4")
         assert result.passed is False
         assert "not found" in result.detail
 
     def test_vllm_down(self):
-        with patch("Gepetto.EC.workerbee.preflight.httpx.get", side_effect=httpx.TimeoutException("timeout")):
+        with patch("Gepetto.EC.workerbee.preflight.httpx2.get", side_effect=httpx2.TimeoutException("timeout")):
             result = check_vllm_health("http://spark:8001/v1", "nvidia/Qwen3-8B-FP4")
         assert result.passed is False
 

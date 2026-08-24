@@ -512,8 +512,77 @@ def test_an_offline_run_still_succeeds_with_liveness_null(tmp_path):
     )
     assert report["run"]["status"] == "SUCCESS"
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 24
+    assert len(declarations) == 22
     for d in declarations:
         assert d["upstream_liveness"] is None, d["name"]
     md = render_markdown(report)
     assert "Direct declarations" in md
+
+
+# --------------------------------------------------------------------------
+# watchlist rendering — a question on the page, never an answer
+# --------------------------------------------------------------------------
+
+
+def _report_with_watchlist(entries):
+    """The minimum report shape the renderer needs, plus a watchlist."""
+    return {
+        "run": {
+            "generated_at": "2026-08-24T12:00:00+00:00",
+            "manifest_path": "m.yaml",
+            "host": "h",
+            "status": "SUCCESS",
+            "world_checks": [],
+            "direct_declaration_counts": {},
+        },
+        "observations": [],
+        "runtime_context": {"governed_runtimes": [], "host_inventory": [], "embedded_capabilities": []},
+        "watchlist": entries,
+        "coverage": {
+            "covered_surfaces": [], "explicitly_deferred": [],
+            "unresolved_discoveries": [], "discovery_errors": [], "conflicting_sources": [],
+        },
+    }
+
+
+_WATCH = {
+    "id": "caddy-2-11-5",
+    "subject": "caddy",
+    "kind": "release-threshold",
+    "condition": "a caddy release at or above 2.11.5 exists",
+    "rationale": "the advisory names a patched version that has not shipped",
+    "recorded": "2026-08-24",
+}
+
+
+def test_the_watchlist_renders_what_was_declared():
+    md = render_markdown(_report_with_watchlist([_WATCH]))
+    assert "## Watchlist" in md
+    assert "`caddy-2-11-5`" in md
+    assert "a caddy release at or above 2.11.5 exists" in md
+    assert "release threshold" in md
+    assert "recorded 2026-08-24" in md
+
+
+def test_the_watchlist_section_is_absent_when_nothing_is_watched():
+    """No empty ceremony: a section with nothing in it trains readers to skip it."""
+    assert "## Watchlist" not in render_markdown(_report_with_watchlist([]))
+
+
+def test_the_watchlist_render_states_no_verdict():
+    """P1 at the output boundary.
+
+    The renderer must not do by juxtaposition what the schema forbids by field.
+    Printing an installed version beside a threshold would let a reader take the
+    pairing for a finding, which is the recommendation Epoptis may not make — so
+    the section renders the declaration and nothing joined to it.
+    """
+    md = render_markdown(_report_with_watchlist([_WATCH]))
+    section = md.split("## Watchlist", 1)[1]
+    for word in ("met", "satisfied", "overdue", "action required", "should", "must upgrade", "outdated"):
+        assert word not in section.lower(), f"watchlist section renders a verdict word: {word!r}"
+
+
+def test_a_watchlist_entry_with_no_subject_renders_without_inventing_one():
+    md = render_markdown(_report_with_watchlist([{**_WATCH, "id": "httpxr-maturity", "subject": None}]))
+    assert "— (no row)" in md

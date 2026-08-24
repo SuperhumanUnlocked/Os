@@ -11,9 +11,9 @@
 # Status: "Active"
 # Summary: >
 #   Proves tools/lane-exec.ps1 runs -Command under one explicitly resolved
-#   PowerShell 7, identically whatever edition launched the wrapper, blocks
-#   fail-closed when no 7 is available, and leaves the canonical-Python PATH
-#   binding and child exit codes intact. Also proves the execution-context
+#   PowerShell 7 - the only supported interpreter - blocks fail-closed when no 7
+#   is available, and leaves the canonical-Python PATH binding and child exit
+#   codes intact. Also proves the execution-context
 #   guard: a declared gate and lane, the basetemp map the wrapper owns -
 #   separated per lane AND privilege level so no two contexts share one - both
 #   directions of the lane/-NonPrimary consistency rule, and the refusal of
@@ -50,34 +50,29 @@ from Gepetto.E3.quality import (
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TOOL = _REPO_ROOT / "tools" / "lane-exec.ps1"
 
-# The wrapper must stay runnable under 5.1 while starting a 7 child, so both
-# editions are used as LAUNCHERS here. That is a different axis from the child:
-# the child is always 7, and proving it is the point of this module.
-_LAUNCHER_EDITIONS = ("powershell", "pwsh")
+# PowerShell 7 is the only supported interpreter, for the wrapper and for the
+# child alike (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7). The wrapper used to
+# be proven runnable from Windows PowerShell 5.1 as well; that dual-launcher axis
+# is retired, and `_PWSH` is now both the launcher and the asserted child.
 
 
-def _installed(names):
-    """Resolved absolute paths for the named commands, deduplicated."""
-    found, seen = [], set()
-    for name in names:
-        path = shutil.which(name)
-        if path is None:
-            continue
-        path = str(Path(path).resolve())
-        key = os.path.normcase(path)
-        if key in seen:
-            continue
-        seen.add(key)
-        found.append((name, path))
-    return found
+def _which(name):
+    """The resolved absolute path for a command, or None."""
+    found = shutil.which(name)
+    return str(Path(found).resolve()) if found else None
 
 
-_LAUNCHERS = _installed(_LAUNCHER_EDITIONS)
-_PWSH = next((path for name, path in _installed(("pwsh",))), None)
-_WINDOWS_POWERSHELL = next((path for name, path in _installed(("powershell",))), None)
+_PWSH = _which("pwsh")
 
-_LAUNCHER_PARAMS = [pytest.param(p, id=n) for n, p in _LAUNCHERS] \
-    or [pytest.param(None, id="no-powershell")]
+# A MEASUREMENT INSTRUMENT, not a platform. PL ruling of record (BL-133 AP-4.7
+# WO-2): retiring Windows PowerShell 5.1 covered the platform promise -- the test
+# matrix, the `powershell-5-1` manifest row, governed observation -- and not the
+# tools in the test kit. Two cases need a runnable non-7 PowerShell, which is the
+# only thing this name is ever used for: the floor guard must be seen refusing
+# one, and the shell-discovery branch is unmeasurable from pwsh by design (see
+# TestNoFallback). Nothing else is proven under it, and both cases skip when it
+# is absent.
+_WINDOWS_POWERSHELL = _which("powershell")
 
 
 # The gate cases run at WHATEVER privilege the suite was launched with, and
@@ -99,12 +94,6 @@ _ELEVATED = _elevated()
 # tool would agree with it by construction.
 _BASETEMP_ROOT = Path(r"D:\Temp")
 
-# One launcher is enough for the execution-context cases: the wrapper's gate,
-# lane and basetemp logic does not branch on the edition that started it. The
-# 5.1-vs-7 axis is kept where it is actually a rule - shell resolution, and one
-# case proving both editions BIND the new parameters the same way.
-_CANONICAL_LAUNCHER = _PWSH or (_LAUNCHERS[0][1] if _LAUNCHERS else None)
-
 
 def expected_basetemp(gate, lane_no, elevated=None):
     """The directory policy entitles this gate, lane and privilege level to."""
@@ -118,7 +107,7 @@ def expected_basetemp(gate, lane_no, elevated=None):
 
 
 pytestmark = [
-    pytest.mark.skipif(not _LAUNCHERS, reason="no PowerShell edition available"),
+    pytest.mark.skipif(_PWSH is None, reason="PowerShell 7 (pwsh) not available"),
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/lane-exec.ps1 missing"),
 ]
 
@@ -218,12 +207,6 @@ def make_plan(lane, tmp_path, *, serialized=False):
         encoding="utf-8",
     )
     return plan, plan_path
-
-
-@pytest.fixture(params=_LAUNCHER_PARAMS)
-def launcher(request):
-    """The edition used to START the wrapper - never the one it must run under."""
-    return request.param
 
 
 def _tool_invocation(launcher, lane, command, *extra, gate="NoTest", lane_no=None,
@@ -403,20 +386,20 @@ def owned_basetemps(tmp_path_factory):
 # === the child is always PowerShell 7 ===
 
 class TestChildEdition:
-    def test_child_reports_psedition_core(self, launcher, lane):
-        r = run_tool(launcher, lane, "$PSVersionTable.PSEdition")
+    def test_child_reports_psedition_core(self, lane):
+        r = run_tool(_PWSH, lane, "$PSVersionTable.PSEdition")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert "Core" in r.stdout
 
-    def test_child_major_version_is_seven_or_higher(self, launcher, lane):
-        r = run_tool(launcher, lane, "$PSVersionTable.PSVersion.Major")
+    def test_child_major_version_is_seven_or_higher(self, lane):
+        r = run_tool(_PWSH, lane, "$PSVersionTable.PSVersion.Major")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         reported = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().isdigit()]
         assert reported, r.stdout
         assert int(reported[-1]) >= 7
 
-    def test_resolved_shell_path_and_version_are_reported(self, launcher, lane):
-        r = run_tool(launcher, lane, "$PSVersionTable.PSEdition")
+    def test_resolved_shell_path_and_version_are_reported(self, lane):
+        r = run_tool(_PWSH, lane, "$PSVersionTable.PSEdition")
         line = shell_line(r)
         assert line is not None, r.stdout + r.stderr
         assert "pwsh" in line.lower()
@@ -427,24 +410,34 @@ class TestChildEdition:
         assert Path(quoted).is_file()
 
 
-@pytest.mark.skipif(len(_LAUNCHERS) < 2, reason="needs both PowerShell editions installed")
-def test_every_launcher_selects_the_same_shell(lane):
-    """The wrapper must not inherit the caller's edition: the same work order has
-    to run under the same interpreter from 5.1 and from 7."""
-    selected = []
-    for _name, path in _LAUNCHERS:
-        r = run_tool(path, lane, "$PSVersionTable.PSEdition")
-        assert r.returncode == EXIT_OK, r.stdout + r.stderr
-        line = shell_line(r)
-        assert line is not None, r.stdout + r.stderr
-        selected.append(line)
-    assert len(set(selected)) == 1, selected
-
-
 # === fail-closed: no silent downgrade to Windows PowerShell ===
 
 class TestNoFallback:
+    @pytest.mark.skipif(
+        _WINDOWS_POWERSHELL is None,
+        reason="needs a PowerShell that does not put its own $PSHOME on the child PATH",
+    )
     def test_missing_pwsh_blocks_before_the_command(self, lane, tmp_path):
+        """The DISCOVERY branch: no pwsh reachable at all, so `Get-Command pwsh`
+        finds nothing and the run must block before the command.
+
+        Launched from Windows PowerShell rather than from pwsh, and that is a
+        measurement rather than a preference: pwsh prepends its own `$PSHOME` to
+        the environment of every child it starts, so a child launched from pwsh
+        resolves pwsh however thoroughly the parent strips PATH. This branch is
+        therefore UNMEASURABLE FROM PWSH BY DESIGN, and Windows PowerShell is
+        simply the shell a Windows host is guaranteed to have that does not do
+        it.
+
+        This is not a survival of the retired dual-edition matrix (BL-133 AP-4.7
+        WO-2). PL ruling of record: that retirement covered the PLATFORM PROMISE
+        -- the test matrix, the `powershell-5-1` manifest row, and governed
+        observation -- and not the tools in the test kit. Windows PowerShell
+        appears here as a MEASUREMENT INSTRUMENT, never as a supported platform
+        and never as a launcher anything else is proven under; the case skips
+        where the instrument is absent. The `-PowerShellPath` branch needs no
+        such instrument and is proven separately by the two cases below.
+        """
         sentinel = tmp_path / "ran.txt"
         stripped = os.pathsep.join(
             p for p in os.environ.get("PATH", "").split(os.pathsep)
@@ -454,8 +447,7 @@ class TestNoFallback:
         env["PATH"] = stripped
         # Launch with an absolute path so removing pwsh from PATH cannot also
         # remove the launcher itself.
-        r = run_tool(_WINDOWS_POWERSHELL or _PWSH, lane,
-                     sentinel_command(sentinel), env=env)
+        r = run_tool(_WINDOWS_POWERSHELL, lane, sentinel_command(sentinel), env=env)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists(), "the command ran despite no PowerShell 7"
         assert "(pwsh) not found" in r.stdout
@@ -463,26 +455,25 @@ class TestNoFallback:
         assert shell_line(r) is None
 
     @pytest.mark.skipif(_WINDOWS_POWERSHELL is None, reason="Windows PowerShell not installed")
-    def test_override_pointing_at_windows_powershell_is_refused(self, launcher, lane, tmp_path):
+    def test_override_pointing_at_windows_powershell_is_refused(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel),
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                      "-PowerShellPath", _WINDOWS_POWERSHELL)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
-        assert not sentinel.exists(), "5.1 ran the command through the override"
+        assert not sentinel.exists(), "a non-7 override ran the command"
         assert "Not a usable PowerShell 7" in r.stdout
 
-    def test_override_with_a_missing_file_blocks(self, launcher, lane, tmp_path):
+    def test_override_with_a_missing_file_blocks(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel),
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                      "-PowerShellPath", str(tmp_path / "nowhere" / "pwsh.exe"))
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-PowerShellPath not found" in r.stdout
 
 
-@pytest.mark.skipif(_PWSH is None, reason="PowerShell 7 not installed")
 def test_override_selects_the_given_executable(lane):
-    r = run_tool(_LAUNCHERS[0][1], lane, "$PSVersionTable.PSEdition",
+    r = run_tool(_PWSH, lane, "$PSVersionTable.PSEdition",
                  "-PowerShellPath", _PWSH)
     assert r.returncode == EXIT_OK, r.stdout + r.stderr
     line = shell_line(r)
@@ -492,27 +483,27 @@ def test_override_selects_the_given_executable(lane):
 # === the wrapper's existing contract is untouched ===
 
 class TestWrapperContract:
-    def test_canonical_python_still_precedes_path_for_the_child(self, launcher, lane):
-        r = run_tool(launcher, lane, "(Get-Command python).Source")
+    def test_canonical_python_still_precedes_path_for_the_child(self, lane):
+        r = run_tool(_PWSH, lane, "(Get-Command python).Source")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert os.path.normcase(sys.executable) in os.path.normcase(r.stdout)
 
-    def test_lane_binding_reaches_the_child(self, launcher, lane):
-        r = run_tool(launcher, lane, "$env:PYTHONPATH")
+    def test_lane_binding_reaches_the_child(self, lane):
+        r = run_tool(_PWSH, lane, "$env:PYTHONPATH")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert os.path.normcase(str(lane.resolve())) in os.path.normcase(r.stdout)
 
     @pytest.mark.parametrize("code", [0, 1, 3, 7])
-    def test_child_exit_code_propagates_unchanged(self, launcher, lane, code):
-        r = run_tool(launcher, lane, "exit %d" % code)
+    def test_child_exit_code_propagates_unchanged(self, lane, code):
+        r = run_tool(_PWSH, lane, "exit %d" % code)
         assert r.returncode == code, r.stdout + r.stderr
 
-    def test_provenance_failure_blocks_before_shell_resolution(self, launcher, lane, tmp_path):
+    def test_provenance_failure_blocks_before_shell_resolution(self, lane, tmp_path):
         """Ordering is the contract: provenance gate, PATH binding, shell, child.
         A lane that fails provenance must never reach the shell resolution."""
         (lane / ".venv").mkdir()          # forbidden for a non-primary lane (D23)
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel), "-NonPrimary")
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel), "-NonPrimary")
         assert r.returncode == EXIT_PROVENANCE, r.stdout + r.stderr
         assert not sentinel.exists()
         assert shell_line(r) is None, "shell was resolved despite a provenance FAIL"
@@ -522,12 +513,11 @@ class TestWrapperContract:
 # === the gate is declared, never defaulted ===
 
 class TestGateDeclaration:
-    def test_missing_gate_blocks(self, launcher, lane, tmp_path):
-        """Kept on BOTH launcher editions: the new parameters are bound by the
-        edition that starts the wrapper, and an omitted one must refuse rather
-        than prompt, identically from 5.1 and from 7."""
+    def test_missing_gate_blocks(self, lane, tmp_path):
+        """An omitted mandatory parameter must refuse rather than prompt: a
+        wrapper that stopped for input would hang a gate instead of failing it."""
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(launcher, lane, sentinel_command(sentinel), gate=None)
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel), gate=None)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Gate is mandatory" in r.stdout
@@ -540,7 +530,7 @@ class TestGateDeclaration:
     @pytest.mark.parametrize("gate", ["T3", ""])
     def test_unknown_gate_blocks(self, lane, gate, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate=gate)
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel), gate=gate)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Gate" in r.stdout
@@ -548,7 +538,7 @@ class TestGateDeclaration:
 
     def test_lane_is_mandatory_for_a_test_gate(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate="T1")
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel), gate="T1")
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
         assert "-Lane is mandatory" in r.stdout
@@ -560,7 +550,7 @@ class TestGateDeclaration:
     def test_lane_beyond_two_is_rejected(self, lane, lane_no, tmp_path):
         """Lane 3+ is deferred: it owns no basetemp, so it cannot be run."""
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                      gate="T1", lane_no=lane_no)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
@@ -572,7 +562,7 @@ class TestEvidencePlanCutover:
     @pytest.mark.parametrize("gate", ["T1", "T2"])
     def test_t1_t2_without_plan_fail_closed(self, lane, gate):
         args = [
-            _CANONICAL_LAUNCHER, "-NoProfile", "-ExecutionPolicy", "Bypass",
+            _PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", str(_TOOL), "-LaneRoot", str(lane),
             "-CanonicalPython", sys.executable, "-Gate", gate, "-Lane", "1",
         ]
@@ -587,7 +577,7 @@ class TestEvidencePlanCutover:
     def test_free_form_command_is_forbidden_for_t1_t2(self, lane, tmp_path, gate):
         sentinel = tmp_path / "ran.txt"
         r = run_tool(
-            _CANONICAL_LAUNCHER,
+            _PWSH,
             lane,
             sentinel_command(sentinel),
             "-EvidencePlanPath", str(tmp_path / "plan.json"),
@@ -605,7 +595,7 @@ class TestEvidencePlanCutover:
     def test_t0_and_notest_cannot_claim_plan_bound_evidence(self, lane, tmp_path):
         for gate, lane_no in (("T0", 1), ("NoTest", None)):
             r = run_tool(
-                _CANONICAL_LAUNCHER,
+                _PWSH,
                 lane,
                 "exit 0",
                 "-EvidencePlanPath", str(tmp_path / "plan.json"),
@@ -625,7 +615,7 @@ class TestEvidencePlanCutover:
         output = tmp_path / "receipt.json"
         extra = ("-Serialized",) if serialized else ()
         r = run_plan_tool(
-            _CANONICAL_LAUNCHER, lane, plan_path, plan.batches[0].id, output, *extra
+            _PWSH, lane, plan_path, plan.batches[0].id, output, *extra
         )
         assert "found in sys.modules" not in r.stderr
         assert basetemp_reported(r) == str(expected)
@@ -647,10 +637,10 @@ class TestEvidencePlanCutover:
 def result_block(result):
     """The D8 block as a dict, or None if the run never emitted one.
 
-    Whitespace is normalized per line before matching: Windows PowerShell 5.1
-    hard-wraps a child's output at console width, and a marker that arrives split
-    across two lines has cost half a day before now. Each D8 line is short enough to
-    survive on its own, and this reader does not assume it.
+    Whitespace is normalized per line before matching: a console that hard-wraps
+    a child's output at its width splits a marker across two lines, and that has
+    cost half a day before now. Each D8 line is short enough to survive on its
+    own, and this reader does not assume it.
     """
     fields = {}
     for raw in result.stdout.splitlines():
@@ -671,11 +661,10 @@ _RECORDED_RESULT_LINE = {
     "BLOCKED": b"RESULT=BLOCKED",
     "ERROR": b"RESULT=ERROR",
 }
-# PowerShell 7 terminates a redirected host line with CRLF and 5.1 with LF. That
-# is the launcher edition's choice, not the wrapper's, so both are recorded - but
-# the terminator must still be one of them, which an escape sequence appended to
-# the line would not be.
-_RECORDED_TERMINATORS = (b"\r\n", b"\n")
+# PowerShell 7 terminates a redirected host line with CRLF. Recorded rather than
+# assumed: what this guards is that the block ends on a real newline, which an
+# escape sequence appended to the line would not be.
+_RECORDED_TERMINATORS = (b"\r\n",)
 _ESCAPE = b"\x1b"
 
 
@@ -712,8 +701,8 @@ class TestResultContract:
     execution module printed nothing at all on PASS or FAIL - a silent exit 1
     was indistinguishable from a silent exit 0 unless you read $LASTEXITCODE."""
 
-    def test_a_successful_run_ends_in_pass_with_a_run_id(self, launcher, lane):
-        r = run_tool(launcher, lane, "python -V")
+    def test_a_successful_run_ends_in_pass_with_a_run_id(self, lane):
+        r = run_tool(_PWSH, lane, "python -V")
         block = result_block(r)
         assert block is not None, r.stdout + r.stderr
         assert block["RESULT"] == "PASS"
@@ -722,18 +711,18 @@ class TestResultContract:
         assert len(block["RUN_ID"]) > len("run:")
         assert r.returncode == EXIT_OK
 
-    def test_a_failing_command_is_reported_as_fail_not_silence(self, launcher, lane):
-        r = run_tool(launcher, lane, "exit 1")
+    def test_a_failing_command_is_reported_as_fail_not_silence(self, lane):
+        r = run_tool(_PWSH, lane, "exit 1")
         block = result_block(r)
         assert block is not None, r.stdout + r.stderr
         assert block["RESULT"] == "FAIL"
         assert block["EXIT_CODE"] == "1"
         assert r.returncode == 1
 
-    def test_a_refusal_is_blocked_and_names_no_receipt(self, launcher, lane):
+    def test_a_refusal_is_blocked_and_names_no_receipt(self, lane):
         # An argument refusal happens long before any provider could run, so a
         # receipt path here would point at a file that was never written.
-        r = run_tool(launcher, lane, "python -V", gate="T0")
+        r = run_tool(_PWSH, lane, "python -V", gate="T0")
         block = result_block(r)
         assert block is not None, r.stdout + r.stderr
         assert block["RESULT"] == "BLOCKED"
@@ -741,37 +730,34 @@ class TestResultContract:
         assert block["RECEIPT_PATH"] == ""
         assert r.returncode == EXIT_FATAL
 
-    def test_the_block_is_the_last_thing_the_wrapper_says(self, launcher, lane):
-        r = run_tool(launcher, lane, "python -V")
+    def test_the_block_is_the_last_thing_the_wrapper_says(self, lane):
+        r = run_tool(_PWSH, lane, "python -V")
         lines = [ln for ln in (raw.strip() for raw in r.stdout.splitlines()) if ln]
         assert [ln.split("=")[0] for ln in lines[-4:]] == [
             "RESULT", "EXIT_CODE", "RUN_ID", "RECEIPT_PATH"
         ], r.stdout
 
-    def test_the_captured_block_is_byte_identical_under_both_editions(
-        self, launcher, lane,
-    ):
+    def test_the_captured_block_is_byte_identical(self, lane):
         """AP-11.5: the RESULT line renders coloured, and captures uncoloured.
 
         Colour is console state here, never bytes -- a `-ForegroundColor`
         rendering or a second `Write-Host` line would land in exactly this
-        capture and break every reader of the block. The launcher parameter is
-        the axis that matters: the wrapper emits the block from the edition it
-        was started under, so both of them are measured.
+        capture and break every reader of the block. Measured on the PASS, FAIL
+        and BLOCKED paths, because each renders its own colour.
         """
-        assert_block_bytes(run_tool_bytes(launcher, lane, "python -V"), "PASS", 0)
-        assert_block_bytes(run_tool_bytes(launcher, lane, "exit 1"), "FAIL", 1)
+        assert_block_bytes(run_tool_bytes(_PWSH, lane, "python -V"), "PASS", 0)
+        assert_block_bytes(run_tool_bytes(_PWSH, lane, "exit 1"), "FAIL", 1)
         # An argument refusal: BLOCKED long before a child could run.
         assert_block_bytes(
-            run_tool_bytes(launcher, lane, "python -V", gate="T0"),
+            run_tool_bytes(_PWSH, lane, "python -V", gate="T0"),
             "BLOCKED", EXIT_FATAL,
         )
 
-    def test_no_non_terminal_line_can_be_read_as_the_verdict(self, launcher, lane):
+    def test_no_non_terminal_line_can_be_read_as_the_verdict(self, lane):
         """The live confusion this fixes: the provenance child printed a bare
         'PASS' immediately before a failing run ended, and it was read as the
         result twice."""
-        r = run_tool(launcher, lane, "exit 1")
+        r = run_tool(_PWSH, lane, "exit 1")
         lines = [" ".join(raw.split()) for raw in r.stdout.splitlines()]
         assert "[*] Provenance: OK" in lines, r.stdout
         verdict_words = {"PASS", "FAIL", "BLOCKED", "ERROR"}
@@ -787,7 +773,7 @@ class TestLaneConsistency:
 
     def test_lane_one_with_nonprimary_blocks(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                      "-NonPrimary", gate="T1", lane_no=1)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
@@ -796,7 +782,7 @@ class TestLaneConsistency:
 
     def test_lane_two_without_nonprimary_blocks(self, lane, tmp_path):
         sentinel = tmp_path / "ran.txt"
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                      gate="T1", lane_no=2)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert not sentinel.exists()
@@ -824,7 +810,7 @@ class TestBasetempOwnership:
         expected = owned_basetemps(expected_basetemp(gate, lane_no))
         other_privilege = expected_basetemp(gate, lane_no, elevated=not _ELEVATED)
         extra = ("-NonPrimary",) if lane_no == 2 else ()
-        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS", *extra,
+        r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS", *extra,
                      gate=gate, lane_no=lane_no)
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
 
@@ -856,7 +842,7 @@ class TestBasetempOwnership:
         env = dict(os.environ)
         env.pop("PYTEST_ADDOPTS", None)
         r = subprocess.run(
-            [_CANONICAL_LAUNCHER, "-NoProfile", "-ExecutionPolicy", "Bypass",
+            [_PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-Command", script],
             capture_output=True, text=True, env=env,
         )
@@ -877,7 +863,7 @@ class TestBasetempOwnership:
         try:
             held.write("in use")
             held.flush()
-            r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel),
+            r = run_tool(_PWSH, lane, sentinel_command(sentinel),
                          "-NonPrimary", gate="T0", lane_no=2)
             assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
             assert not sentinel.exists()
@@ -894,7 +880,7 @@ class TestBasetempOwnership:
 class TestBasetempCollisions:
     def test_basetemp_in_command_is_rejected(self, lane):
         """A CLI --basetemp beats PYTEST_ADDOPTS, so it is refused, not merged."""
-        r = run_tool(_CANONICAL_LAUNCHER, lane,
+        r = run_tool(_PWSH, lane,
                      "python -m pytest Gepetto\\M2 -q --basetemp=D:\\Temp\\elsewhere",
                      gate="T0", lane_no=1)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
@@ -905,7 +891,7 @@ class TestBasetempCollisions:
     @pytest.mark.parametrize("option", ["-n auto", "--numprocesses=2"])
     def test_t1_rejects_commands_even_when_they_name_xdist(self, lane, option):
         r = run_tool(
-            _CANONICAL_LAUNCHER,
+            _PWSH,
             lane,
             f"python -m pytest Gepetto\\M2 -q {option}",
             gate="T1",
@@ -920,7 +906,7 @@ class TestBasetempCollisions:
     # ANY inherited value is refused, and only the second param can prove it.
     @pytest.mark.parametrize("inherited", ['--basetemp="D:\\Temp\\elsewhere"', "-q"])
     def test_inherited_pytest_addopts_is_rejected(self, lane, inherited):
-        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS",
+        r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS",
                      gate="T0", lane_no=1, addopts=inherited)
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "Inherited PYTEST_ADDOPTS" in r.stdout
@@ -932,7 +918,7 @@ class TestBasetempCollisions:
         """The mirror image of the rule above: over-blocking here would refuse
         runs that carry nothing at all."""
         expected = owned_basetemps(expected_basetemp("T0", 1))
-        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS",
+        r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS",
                      gate="T0", lane_no=1, addopts="   ")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert basetemp_reported(r) == str(expected)
@@ -949,7 +935,7 @@ class TestNoTestDeclaration:
         "python -m pytest",
     ])
     def test_obvious_pytest_invocations_are_refused(self, lane, command):
-        r = run_tool(_CANONICAL_LAUNCHER, lane, command, gate="NoTest")
+        r = run_tool(_PWSH, lane, command, gate="NoTest")
         assert r.returncode == EXIT_FATAL, r.stdout + r.stderr
         assert "looks like a pytest invocation" in r.stdout
         assert not provenance_ran(r)
@@ -960,12 +946,12 @@ class TestNoTestDeclaration:
         of this suite writes to one."""
         sentinel = tmp_path / "pytest-exec-lane-9" / "ran.txt"
         sentinel.parent.mkdir(parents=True, exist_ok=True)
-        r = run_tool(_CANONICAL_LAUNCHER, lane, sentinel_command(sentinel), gate="NoTest")
+        r = run_tool(_PWSH, lane, sentinel_command(sentinel), gate="NoTest")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert sentinel.exists()
 
     def test_notest_owns_no_basetemp(self, lane):
-        r = run_tool(_CANONICAL_LAUNCHER, lane, "$env:PYTEST_ADDOPTS", gate="NoTest")
+        r = run_tool(_PWSH, lane, "$env:PYTEST_ADDOPTS", gate="NoTest")
         assert r.returncode == EXIT_OK, r.stdout + r.stderr
         assert basetemp_reported(r) is None
         assert addopts_reported(r) is None

@@ -58,19 +58,17 @@ _MESSAGE_LINE = re.compile(
     r"Write-(Host|Ok|Bad|Warn|Step|Field|Verdict|GitDetail|PlannedCommands)\b"
 )
 
-# PowerShell 7 is the canonical automation shell; Windows PowerShell 5.1 stays a
-# tested compatibility platform (operator ruling 2026-08-06). Both get the whole
-# matrix, so a guard that works by hand under one edition cannot be silently
-# broken under the other.
-_EDITIONS = ("powershell", "pwsh")   # exactly these two -- never a broader scan,
-                                     # or a future preview install would quietly
-                                     # become a mandatory platform.
+# PowerShell 7 is the canonical automation shell and the only supported one
+# (PL SYSTEM DECISION 2026-08-24, BL-133 AP-4.7). Windows PowerShell 5.1 was a
+# tested compatibility platform under the 2026-08-06 operator ruling; that ruling
+# is superseded and the dual-edition matrix it required is retired. Resolved by
+# name and never scanned, so a future preview install cannot quietly become a
+# mandatory platform.
 
 
 class Shell(NamedTuple):
-    name: str      # the command as invoked: "powershell" (5.1) or "pwsh" (7+)
     path: str      # resolved absolute path, what subprocess actually runs
-    version: str   # $PSVersionTable.PSVersion, so a failure names the edition
+    version: str   # $PSVersionTable.PSVersion, so a failure names the interpreter
 
 
 def _shell_version(path: str) -> str:
@@ -88,28 +86,21 @@ def _shell_version(path: str) -> str:
     return lines[-1] if lines else "unknown"
 
 
-def _installed_shells():
-    """Every installed edition, deduplicated by resolved path (one binary reached
-    under two names is one platform, not two)."""
-    shells, seen = [], set()
-    for name in _EDITIONS:
-        found = shutil.which(name)
-        if found is None:
-            continue
-        path = str(Path(found).resolve())
-        key = os.path.normcase(path)
-        if key in seen:
-            continue
-        seen.add(key)
-        shells.append(Shell(name, path, _shell_version(path)))
-    return shells
+def _resolve_pwsh() -> Shell | None:
+    """The one supported interpreter, or None when it is not installed.
+
+    None rather than a raise: collection must stay well-formed on a host without
+    pwsh, and the module-level skipif beside each matrix file is what turns that
+    into a skip.
+    """
+    found = shutil.which("pwsh")
+    if found is None:
+        return None
+    path = str(Path(found).resolve())
+    return Shell(path, _shell_version(path))
 
 
-_SHELLS = _installed_shells()
-# A placeholder keeps collection well-formed when nothing is installed; the
-# module-level skipif below is what actually skips those cases.
-_SHELL_PARAMS = [pytest.param(s, id="%s-%s" % (s.name, s.version)) for s in _SHELLS] \
-    or [pytest.param(None, id="no-powershell")]
+_PWSH = _resolve_pwsh()
 
 def controller_paths() -> tuple[Path, ...]:
     """Facade plus every dotted sibling. Static greps must cover this set."""
@@ -564,9 +555,9 @@ class Lanes:
         return bundle_path
 
 
-@pytest.fixture(params=_SHELL_PARAMS)
-def shell(request):
-    return request.param
+@pytest.fixture
+def shell():
+    return _PWSH
 
 
 @pytest.fixture
@@ -576,7 +567,7 @@ def lanes(tmp_path, shell):
 
 @pytest.fixture
 def production_lanes(tmp_path):
-    return Lanes(tmp_path, _SHELLS[-1]).build(bounded_candidate=True)
+    return Lanes(tmp_path, _PWSH).build(bounded_candidate=True)
 
 
 class LinkedLanes(Lanes):

@@ -25,7 +25,7 @@ Calls:
   - "Gepetto.EC.Router.Core.AgentHelpers"
   - "Gepetto.EC.Registry.Store"
 DependsOn:
-  - "pip:httpx"
+  - "pip:httpx2"
 ---
 
 """
@@ -36,7 +36,7 @@ import os
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
-import httpx
+import httpx2
 
 from ..config.runtimes_loader import _instance_to_profile
 from ..config.runtimes_schema import (
@@ -348,7 +348,7 @@ class RuntimeManager:
                 self._registry_write_status(profile_id, "RUNNING")
                 logger.info("Profile %s is READY", profile_id)
 
-            except httpx.HTTPError as e:
+            except httpx2.HTTPError as e:
                 logger.exception("Agent2 HTTP error loading profile %s", profile_id)
                 self._set_error(f"Agent2 error: {e}")
                 self._registry_write_status(profile_id, "ERROR")
@@ -631,7 +631,7 @@ class RuntimeManager:
                     f"Stop script returned {result.get('returncode')}: "
                     f"{result.get('stderr', '')[:100]}"
                 )
-        except httpx.HTTPError as e:
+        except httpx2.HTTPError as e:
             logger.warning(f"Agent2 stop error (continuing): {e}")
         except Exception as e:
             # Catch-all for JSON decode errors etc.

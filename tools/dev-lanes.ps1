@@ -167,7 +167,10 @@
     is a refusal rather than a foreign execution.
 
 .NOTES
-    PowerShell 5.1 compatible: no ternary, no ?? operator, no && chaining.
+    PowerShell 7 is the only supported interpreter (PL SYSTEM DECISION
+    2026-08-24, BL-133 AP-4.7). The Windows PowerShell 5.1 authoring
+    prohibition this file used to declare - no ternary, no ?? operator, no
+    && chaining - is lifted with it.
 #>
 
 param(

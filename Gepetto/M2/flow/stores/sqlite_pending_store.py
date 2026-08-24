@@ -29,8 +29,14 @@ Framework migration 002_pending_writes.sql against access.db. This
 module owns no DDL.
 
 SQLite version requirement: 3.35+ (for the RETURNING clause used in
-expire_overdue). Enforced as a hard assertion at __init__ time with an
-explicit error message.
+expire_overdue and purge_terminal_older_than). Enforced at __init__ time by
+delegating to the Persistence framework's single floor definition
+(``Gepetto.persistence.require_sqlite_floor``) — this module no longer states
+a version number of its own.
+
+Retention (PL ruling 2026-08-24): terminal rows are hard-deleted once they
+have been terminal for longer than RETENTION_DAYS. Pending rows are NEVER
+age-deleted. See purge_terminal_older_than for the full policy statement.
 
 Connection strategy: per-call context manager (mirrors the existing
 identity/stores pattern, see sqlite_session_store.py / sqlite_session_
@@ -48,7 +54,7 @@ import json
 import logging
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
@@ -58,11 +64,24 @@ from Gepetto.M2.flow.stores.pending_store import (
     PendingWriteRecord,
     PendingWriteRequest,
 )
+from Gepetto.persistence import require_sqlite_floor
 
-# SQLite version requirement — RETURNING (used by expire_overdue) is
-# available from SQLite 3.35 (released 2021-03). Python 3.11+ ships
-# with SQLite >= 3.37 in its built-in sqlite3 module.
-_MIN_SQLITE = (3, 35, 0)
+# ---------------------------------------------------------------------------
+# Retention policy — PL ruling 2026-08-24 (BL-133 AP-4.5)
+# ---------------------------------------------------------------------------
+# A terminal row is deleted once it has been terminal for longer than this.
+# A PENDING row is never age-deleted, at any age: stale pendings are owned by
+# expire_overdue, which turns them into `expired` (terminal) and starts this
+# clock. `approved` is likewise never age-deleted — it is in-flight, not
+# terminal, and is owned by pending_maintenance.reconcile_stale_approved.
+RETENTION_DAYS = 3
+
+# The terminal states, as the store itself defines them: list_active() reads
+# "non-terminal" positively as (pending, approved), so terminal is exactly the
+# complement. The ruling names "applied/rejected/expired"; `applied` is the
+# ruling's word for this schema's `executed`, and `failed` is terminal by the
+# same definition (a failed row is resolved and never transitions again).
+TERMINAL_STATUSES = ("executed", "rejected", "expired", "failed")
 
 # Truncation contract for result_json.
 # FIELD_MAX:    per-string-field hard cap, suffix included.
@@ -153,16 +172,14 @@ class SQLitePendingStore:
         """Initialise against an existing access.db (pending_writes table
         provisioned by Persistence migration 002_pending_writes.sql).
 
-        Raises RuntimeError if runtime SQLite < 3.35 — expire_overdue needs
-        the RETURNING clause.
+        Raises SQLiteVersionError if runtime SQLite is below the framework
+        floor — expire_overdue and purge_terminal_older_than both need the
+        RETURNING clause. The floor value and the error live in
+        Gepetto.persistence so migrations and stores cannot drift apart;
+        SQLiteVersionError is a RuntimeError, so the previously documented
+        exception type still holds for callers.
         """
-        if sqlite3.sqlite_version_info < _MIN_SQLITE:
-            raise RuntimeError(
-                f"SQLitePendingStore requires SQLite >= "
-                f"{'.'.join(str(p) for p in _MIN_SQLITE)} because "
-                f"expire_overdue uses RETURNING; runtime SQLite is "
-                f"{sqlite3.sqlite_version}."
-            )
+        require_sqlite_floor("SQLitePendingStore")
         self.db_file = Path(db_file)
 
     @contextmanager
@@ -541,6 +558,54 @@ class SQLitePendingStore:
             )
             return [row["request_id"] for row in cur.fetchall()]
 
+    def purge_terminal_older_than(
+        self,
+        now_utc: Optional[datetime] = None,
+        retention_days: int = RETENTION_DAYS,
+    ) -> list[str]:
+        """Hard-delete terminal records older than the retention window.
+
+        Policy (PL ruling 2026-08-24, BL-133 AP-4.5):
+
+          * A row in a TERMINAL state (executed / rejected / expired / failed)
+            is deleted once it has been terminal for more than
+            ``retention_days``.
+          * A PENDING row is NEVER age-deleted, at any age. Stale pendings are
+            owned by ``expire_overdue``, which turns them into ``expired`` —
+            that transition, not the row's age, starts the retention clock.
+          * An APPROVED row is likewise never age-deleted: it is in-flight,
+            not terminal (``list_active`` defines non-terminal as pending OR
+            approved), and belongs to
+            ``pending_maintenance.reconcile_stale_approved``.
+
+        Age is measured from ``COALESCE(resolved_at, created_at)`` — "how long
+        has this been finished", not "how long since it was created". Every
+        terminal transition sets ``resolved_at`` (and it is preserved across
+        approved -> executed/failed), so the COALESCE is a guard for rows
+        predating that invariant rather than a normal path. It is also the
+        conservative choice: ``resolved_at >= created_at``, so this never
+        deletes anything earlier than a created_at-based rule would.
+
+        Single atomic DELETE with RETURNING, mirroring ``expire_overdue``.
+        Returns the deleted request_ids so a caller can drop anything keyed on
+        them; payload files are already removed at transition time, and
+        ``pending_maintenance.sweep_orphan_payloads`` remains the backstop for
+        any that were not.
+        """
+        now = now_utc if now_utc is not None else _utc_now()
+        cutoff_iso = _iso(now - timedelta(days=retention_days))
+
+        placeholders = ", ".join("?" for _ in TERMINAL_STATUSES)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"DELETE FROM pending_writes "
+                f"WHERE status IN ({placeholders}) "
+                f"AND COALESCE(resolved_at, created_at) < ? "
+                f"RETURNING request_id",
+                (*TERMINAL_STATUSES, cutoff_iso),
+            )
+            return [row["request_id"] for row in cur.fetchall()]
+
     def list_by_status(
         self,
         status: str,
@@ -584,9 +649,19 @@ class SQLitePendingStore:
         Active status filter is positive (pending OR approved), not a
         negation against terminal states. Adding a new non-terminal
         status in the future will require this filter to be extended.
+
+        Retention runs here too, immediately after the expire trigger. This is
+        the store's existing lazy-maintenance point and the only one on a live
+        code path, so hooking retention here keeps the policy zero-ops — no
+        scheduler, no daemon, no startup-only window. Ordering is deliberate:
+        expire_overdue first, so a row that just became `expired` is measured
+        from that moment and cannot be deleted in the same pass. Both return
+        values are discarded; this method's contract is the active list.
         """
         # Lazy-expire trigger; return value intentionally discarded
         self.expire_overdue()
+        # Ruled retention sweep; return value intentionally discarded
+        self.purge_terminal_older_than()
 
         if client_id is None:
             sql = (

@@ -189,13 +189,13 @@ assessment = ["openai>=2.45.0"]
 
 
 def test_the_real_worlds_declare_the_counts_the_work_order_states(tmp_path):
-    """17 and 7. A drift in either is a change nobody announced."""
+    """15 and 7. A drift in either is a change nobody announced."""
     root = dec.enumerate_declarations(REPO_ROOT)
     device = dec.enumerate_declarations(REPO_ROOT / "Gepetto" / "EC" / "device_agents")
-    assert len(root) == 17
+    assert len(root) == 15
     assert len(device) == 7
-    assert len([d for d in root if d.group is None]) == 8
-    assert len([d for d in root if d.group == "dev"]) == 6
+    assert len([d for d in root if d.group is None]) == 7
+    assert len([d for d in root if d.group == "dev"]) == 5
     assert len([d for d in root if d.group == "assessment"]) == 3
 
 
@@ -589,14 +589,14 @@ def test_an_offline_run_reports_every_declaration_as_unknown_with_a_reason(tmp_p
     assert report["run"]["status"] == "SUCCESS"
 
     declarations = [d for o in report["observations"] for d in (o["direct_declarations"] or [])]
-    assert len(declarations) == 24
+    assert len(declarations) == 22
     for d in declarations:
         assert d["comparison_upstream"] == "unknown"
         assert d["observation_status"] != "ok", d["name"]
         assert d["upstream_error"], d["name"]
 
     counts = report["run"]["direct_declaration_counts"]
-    assert counts["uv-world-root"]["unknown"] == 17
+    assert counts["uv-world-root"]["unknown"] == 15
     assert counts["uv-world-device-agents"]["unknown"] == 7
 
 

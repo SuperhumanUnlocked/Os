@@ -19,7 +19,7 @@
 #   - "Gepetto.EC.Router.API.Ollama"
 # DependsOn:
 #   - "pip:pytest"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """S2 Ollama lifecycle endpoints:
@@ -37,7 +37,7 @@ warning on persist failure). status/models remain pure Agent2 proxies.
 
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 from fastapi import HTTPException
 
@@ -81,7 +81,7 @@ def _mock_httpx_response(status_code=200, json_data=None):
     resp.status_code = status_code
     resp.json.return_value = json_data or {}
     if status_code >= 400:
-        resp.raise_for_status.side_effect = httpx.HTTPStatusError(
+        resp.raise_for_status.side_effect = httpx2.HTTPStatusError(
             message=f"HTTP {status_code}",
             request=MagicMock(),
             response=resp,
@@ -126,7 +126,7 @@ async def test_start_ollama_success(desired_store):
     order = MagicMock()
     order.attach_mock(desired_store.write_desired_state, "persist")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         order.attach_mock(mock_client.post, "agent_post")
         result = await start_ollama(req)
@@ -157,7 +157,7 @@ async def test_stop_ollama_success(desired_store):
     order = MagicMock()
     order.attach_mock(desired_store.write_desired_state, "persist")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         order.attach_mock(mock_client.post, "agent_post")
         result = await stop_ollama(req)
@@ -179,7 +179,7 @@ async def test_start_persist_failure_aborts_before_agent(desired_store):
     req = _mock_request()
     desired_store.write_desired_state.side_effect = RuntimeError("disk full")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         with pytest.raises(HTTPException) as exc_info:
             await start_ollama(req)
 
@@ -200,7 +200,7 @@ async def test_stop_persist_failure_returns_200_with_warning(desired_store):
     mock_client.post.return_value = mock_resp
     desired_store.write_desired_state.side_effect = RuntimeError("disk full")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await stop_ollama(req)
 
@@ -226,7 +226,7 @@ async def test_ollama_status_strict_active():
     mock_client = AsyncMock()
     mock_client.get.return_value = mock_resp
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await ollama_status(req)
 
@@ -247,7 +247,7 @@ async def test_ollama_status_extras_filtered():
     mock_client = AsyncMock()
     mock_client.get.return_value = mock_resp
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await ollama_status(req)
 
@@ -271,7 +271,7 @@ async def test_ollama_status_invalid_shape_502(agent_data):
     mock_client = AsyncMock()
     mock_client.get.return_value = mock_resp
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         with pytest.raises(HTTPException) as exc_info:
             await ollama_status(req)
@@ -289,9 +289,9 @@ async def test_start_ollama_agent_unreachable(desired_store):
     req = _mock_request()
 
     mock_client = AsyncMock()
-    mock_client.post.side_effect = httpx.ConnectError("Connection refused")
+    mock_client.post.side_effect = httpx2.ConnectError("Connection refused")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         with pytest.raises(HTTPException) as exc_info:
             await start_ollama(req)
@@ -319,7 +319,7 @@ async def test_get_models_returns_installed():
     mock_client = AsyncMock()
     mock_client.get.return_value = mock_resp
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         result = await get_models(req)
 
@@ -337,9 +337,9 @@ async def test_get_models_agent_unreachable():
     req = _mock_request()
 
     mock_client = AsyncMock()
-    mock_client.get.side_effect = httpx.ConnectError("Connection refused")
+    mock_client.get.side_effect = httpx2.ConnectError("Connection refused")
 
-    with patch("Gepetto.EC.router.api.ollama.httpx.AsyncClient") as MockClient:
+    with patch("Gepetto.EC.router.api.ollama.httpx2.AsyncClient") as MockClient:
         MockClient.return_value.__aenter__.return_value = mock_client
         with pytest.raises(HTTPException) as exc_info:
             await get_models(req)

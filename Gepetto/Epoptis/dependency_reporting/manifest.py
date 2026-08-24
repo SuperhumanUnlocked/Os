@@ -11,7 +11,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of nine checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
+# Summary: "Loads dependency_manifest.yaml behind a hard-fail contract of ten checks. Every check is a load error, never a warning, so no consumer can read a manifest that lies about itself."
 # DocID: "7f8b0a27577792514df4b34d34c544eb"
 # Visibility: "Visible"
 # Calls: []
@@ -19,10 +19,11 @@
 # ---
 """Manifest loading with a hard-fail validation contract.
 
-The nine checks below are the AP-4a validation set promoted from hand-run
-commands into load-time enforcement. They are deliberately *errors*, not
-warnings: a manifest that fails any of them describes a dependency graph that
-does not exist, and a report generated from it would be confidently wrong.
+The ten checks below are the AP-4a validation set promoted from hand-run
+commands into load-time enforcement, plus the BL-133 AP-2 anchor check. They are
+deliberately *errors*, not warnings: a manifest that fails any of them describes
+a dependency graph that does not exist, and a report generated from it would be
+confidently wrong.
 
 Comparison capability per version scheme is read from ``meta.version_schemes``,
 never from a constant in this module. That is the point of the meta block: a
@@ -38,6 +39,42 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from .constraints import AnchorError, anchor_of
+
+# A citation that ends in a position rather than a name. Banned since BL-133
+# AP-2: the form was false in five of twenty-one entries when BL-132 audited it,
+# and a wrong line number points confidently at unrelated text instead of failing.
+_LINE_ANCHOR = re.compile(r":\d+(?:[-,]\d+)*$")
+
+# The same ban, applied to PROSE (BL-133 AP-4.6). AP-2 migrated the structured
+# citations and the form promptly survived in two `prerequisite_notes` entries,
+# one of which — `.gitignore:166-168` — pointed at unrelated lines. A rule that
+# only guards the structured fields teaches the habit to move into free text, so
+# it is enforced everywhere the manifest cites a file.
+#
+# The extension list is an allowlist on purpose. A bare `<word>:<digits>` rule
+# cannot be used here: this manifest legitimately writes `127.0.0.1:8085` and
+# `api.openai.com:443`, and both would match it. Only the file kinds this
+# manifest actually cites are treated as citations.
+_CITED_FILE_KINDS = (
+    "ps1", "psm1", "py", "json", "yaml", "yml", "toml", "cmd", "bat", "vbs",
+    "md", "txt", "lock", "cfg", "ini", "gitignore", "gitattributes",
+)
+_PROSE_LINE_ANCHOR = re.compile(
+    r"[\w./\\-]*\.(?:" + "|".join(_CITED_FILE_KINDS) + r"):\d+(?:[-,]\d+)*"
+)
+
+# Keys a watchlist entry may never carry. The watchlist observes; it does not
+# grade. Each of these would turn a recorded question into a recorded answer,
+# and the instrument would become a recommendation engine one merge at a time.
+_VERDICT_KEYS = frozenset(
+    {"status", "verdict", "met", "satisfied", "triggered", "action", "due", "priority", "severity"}
+)
+
+_WATCHLIST_REQUIRED = ("id", "subject", "kind", "condition", "rationale", "recorded")
+
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 
 # Terms that assert a dependency ought to change. They are forbidden in the
 # manifest and in every report this package emits (BL-121 AP-4a).
@@ -80,6 +117,10 @@ class Manifest:
     path: Path
     meta: dict[str, Any]
     rows: tuple[dict[str, Any], ...]
+    # Additive since BL-133 AP-4.6, and optional: a manifest with no watch
+    # conditions is a valid manifest, so this defaults to empty rather than
+    # making every existing test fixture declare a section it does not use.
+    watchlist: tuple[dict[str, Any], ...] = ()
 
     @property
     def by_id(self) -> dict[str, dict[str, Any]]:
@@ -101,7 +142,7 @@ class Manifest:
 
 
 # --------------------------------------------------------------------------
-# the nine checks
+# the ten checks
 # --------------------------------------------------------------------------
 
 
@@ -234,6 +275,127 @@ def _check_9_location_tokens(rows: list[dict[str, Any]], meta: dict[str, Any]) -
                 )
 
 
+def _check_10_anchors_well_formed(rows: list[dict[str, Any]]) -> None:
+    """Every provenance anchor is one of the declared kinds, and none is a line.
+
+    A load-time check rather than a report-time degradation, for the same reason
+    the other nine are: a malformed anchor describes provenance that does not
+    exist, and a report built on it would cite a location nobody can check. The
+    line-number ban is enforced here too — the form is gone from the manifest
+    (BL-133 AP-2), and this is what stops it coming back one entry at a time.
+    """
+    for row in rows:
+        for entry in row.get("declared_constraints", []):
+            source = str(entry.get("source", ""))
+            if _LINE_ANCHOR.search(source):
+                raise ManifestError(
+                    "10-anchors",
+                    f"{row['id']}: source {source!r} carries a line number; anchors are key, text or "
+                    "whole_file, never a position in a file this manifest does not own",
+                )
+            try:
+                anchor_of(entry)
+            except AnchorError as exc:
+                raise ManifestError("10-anchors", f"{row['id']}: {source}: {exc}") from exc
+        for block in ("expected_sha",):
+            provenance = (row.get(block) or {}).get("provenance")
+            if provenance and _LINE_ANCHOR.search(str(provenance)):
+                raise ManifestError(
+                    "10-anchors",
+                    f"{row['id']}: {block}.provenance {provenance!r} carries a line number",
+                )
+        # The two evidence classes added in AP-4.6 are provenance-bearing too,
+        # so they are held to the same rule rather than inheriting an exemption
+        # by being newer than the check.
+        for block in ("vendor_attested_digests", "local_witness_digests"):
+            for entry in row.get(block) or []:
+                provenance = entry.get("provenance")
+                if provenance and _LINE_ANCHOR.search(str(provenance)):
+                    raise ManifestError(
+                        "10-anchors",
+                        f"{row['id']}: {block} provenance {provenance!r} carries a line number",
+                    )
+
+        # Prose citations. Same ban, the place it actually reappeared.
+        for field in ("prerequisite_notes", "aliases"):
+            for note in row.get(field) or []:
+                hit = _PROSE_LINE_ANCHOR.search(str(note))
+                if hit:
+                    raise ManifestError(
+                        "10-anchors",
+                        f"{row['id']}: {field} cites {hit.group(0)!r} by line number; describe the fact or "
+                        "anchor it in declared_constraints, where it can be verified",
+                    )
+        hit = _PROSE_LINE_ANCHOR.search(str(row.get("source_annotation") or ""))
+        if hit:
+            raise ManifestError(
+                "10-anchors",
+                f"{row['id']}: source_annotation cites {hit.group(0)!r} by line number",
+            )
+
+
+def _check_11_watchlist_observes_only(watchlist: Any, meta: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    """The watchlist is well-formed, and structurally cannot carry a verdict.
+
+    The shape rules are ordinary. The verdict-key ban is the one that matters:
+    P1 says Epoptis observes and does not recommend, and a watch entry is the
+    single most natural place for that boundary to erode — one ``status: met``
+    field looks harmless and turns the section into a to-do list with a
+    conclusion attached. Rejecting the key at load time means the erosion cannot
+    happen quietly; it has to be argued for by editing this check.
+    """
+    if watchlist is None:
+        return
+    if not isinstance(watchlist, list):
+        raise ManifestError("11-watchlist", "'watchlist' must be a list when present")
+
+    kinds = {k["value"] for k in meta.get("watchlist_kinds", [])}
+    if watchlist and not kinds:
+        raise ManifestError("11-watchlist", "meta.watchlist_kinds is not declared but watch entries exist")
+    row_ids = {r["id"] for r in rows}
+    seen: set[str] = set()
+
+    for entry in watchlist:
+        if not isinstance(entry, dict):
+            raise ManifestError("11-watchlist", f"entry {entry!r} is not a mapping")
+
+        wid = entry.get("id")
+        if not isinstance(wid, str) or not _KEBAB.match(wid):
+            raise ManifestError("11-watchlist", f"watch id {wid!r} is missing or not kebab-case")
+        if wid in seen:
+            raise ManifestError("11-watchlist", f"duplicate watch id {wid!r}")
+        seen.add(wid)
+
+        for field in _WATCHLIST_REQUIRED:
+            if field not in entry:
+                raise ManifestError("11-watchlist", f"{wid}: required field {field!r} is absent")
+
+        forbidden = sorted(set(entry) & _VERDICT_KEYS)
+        if forbidden:
+            raise ManifestError(
+                "11-watchlist",
+                f"{wid}: carries verdict field(s) {forbidden}. A watch entry records what is being "
+                "watched for, never whether it happened — that judgement is not this instrument's to make",
+            )
+
+        if entry["kind"] not in kinds:
+            raise ManifestError("11-watchlist", f"{wid}: kind {entry['kind']!r} undeclared in meta.watchlist_kinds")
+
+        subject = entry["subject"]
+        if subject is not None and subject not in row_ids:
+            raise ManifestError(
+                "11-watchlist",
+                f"{wid}: subject {subject!r} resolves to no row (use null for a watch with no row)",
+            )
+
+        for field in ("condition", "rationale"):
+            if not str(entry.get(field) or "").strip():
+                raise ManifestError("11-watchlist", f"{wid}: {field} is empty")
+
+        if not _ISO_DATE.match(str(entry["recorded"])):
+            raise ManifestError("11-watchlist", f"{wid}: recorded {entry['recorded']!r} is not an ISO date")
+
+
 CHECKS = (
     "1-yaml-parse",
     "2-unique-ids",
@@ -244,6 +406,8 @@ CHECKS = (
     "7-unmanaged-reason-iff",
     "8-enum-values",
     "9-location-tokens",
+    "10-anchors",
+    "11-watchlist",
 )
 
 
@@ -270,5 +434,12 @@ def load_manifest(path: str | Path) -> Manifest:
     _check_7_unmanaged_reason_iff(rows, {u["value"] for u in meta["unmanaged_reasons"]})
     _check_8_enum_values(rows, meta)
     _check_9_location_tokens(rows, meta)
+    _check_10_anchors_well_formed(rows)
+    _check_11_watchlist_observes_only(doc.get("watchlist"), meta, rows)
 
-    return Manifest(path=path, meta=meta, rows=tuple(rows))
+    return Manifest(
+        path=path,
+        meta=meta,
+        rows=tuple(rows),
+        watchlist=tuple(doc.get("watchlist") or ()),
+    )

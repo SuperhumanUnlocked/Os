@@ -17,6 +17,30 @@
 #
 # CRITICAL: Handler order matters! API handlers MUST come before file_server.
 
+# ------------------------------------------------------------------
+# Global options. MUST be the first block in a Caddyfile.
+#
+# admin off — Caddy's admin API is ON BY DEFAULT. With no global block Caddy
+# binds localhost:2019 and serves an unauthenticated endpoint with full
+# config-reload authority (POST /load replaces the running config outright).
+#
+# Nothing in Gepetto uses it. Verified before removal, not assumed: every caddy
+# invocation in this repository is `caddy run --config <Caddyfile>` from
+# Start_Gepetto_Workbench.ps1 (both launch modes), plus `caddy version` in
+# setup.ps1 and the Epoptis version probe. Shutdown is taskkill, never
+# `caddy stop` — which WOULD have needed this endpoint. No health check, test
+# or script addresses port 2019.
+#
+# Least capability: a config-reload surface that nothing calls should not be
+# listening on a workstation that also browses the web. CVE-2026-27589 is the
+# precedent for why that combination matters — a page in the operator's browser
+# reaching the local admin API — and it is cited as precedent, not as a live
+# vulnerability: it was fixed in 2.11.1 and this deployment runs 2.11.4.
+# ------------------------------------------------------------------
+{
+	admin off
+}
+
 :{$GEPETTO_CADDY_PORT} {
 	# Listener scope must match the configured host (services.caddy.host).
 	# Without this, the site address ':PORT' binds every interface

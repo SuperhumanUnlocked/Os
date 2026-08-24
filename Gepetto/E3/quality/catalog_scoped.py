@@ -49,7 +49,10 @@ SCOPED_FAMILY_IDS: tuple[str, ...] = (
     "dev.lifecycle_drill_surface",
     "dev.master_guard_hooks",
     "epoptis.dependency_reporting",
+    "persistence.managed_database_lifecycle",
 )
+
+_PERSISTENCE_TESTS = "Gepetto/persistence/tests"
 
 _REPORTING_TESTS = "Gepetto/Epoptis/dependency_reporting/tests"
 _LIFECYCLE_DRILLS = "Gepetto/E3/tests/test_lifecycle_drills.py"
@@ -149,10 +152,12 @@ def _family(
 
 
 def scoped_families() -> tuple[EvidenceFamily, ...]:
-    """Three Families whose trigger is a prefix, with deliberately different evidence shapes.
+    """Four Families whose trigger is a prefix, with deliberately different evidence shapes.
 
     The drill Family selects its whole directory, so a drill written later is covered the
     moment it lands -- no catalog edit, therefore no `CATALOG_CHANGE` broadening. The
+    persistence Family takes the same directory-level shape, for the same reason and on
+    the same evidence: that tree carries no marker at all (§ the Family below). The
     reporting Family enumerates its modules instead, because that directory also holds a
     `live`-marked host smoke that must never be pulled into a routine gate.
 
@@ -219,7 +224,15 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
                 f"{_REPORTING_TESTS}/test_liveness_and_output.py",
                 f"{_REPORTING_TESTS}/test_manifest_loader.py",
                 f"{_REPORTING_TESTS}/test_observation.py",
-                # File-level for the five modules that carry no live tests;
+                # BL-133 AP-2. The runtime-context module arrived in AP-1 carrying
+                # three live tests of its own, which would have forced a second
+                # node-level member set. They were moved into `test_live_smoke.py`
+                # instead — wholly live, named nowhere here — leaving this module
+                # offline end to end and file-level like its five neighbours. One
+                # mixed module is a documented exception (D22-b); two would be a
+                # shape.
+                f"{_REPORTING_TESTS}/test_runtime_context.py",
+                # File-level for the six modules that carry no live tests;
                 # node-level only where a file mixes the two (D22-b).
                 *(f"{_WORLD_STATE}::{name}" for name in _WORLD_STATE_OFFLINE),
             ),
@@ -232,5 +245,30 @@ def scoped_families() -> tuple[EvidenceFamily, ...]:
             # `dev.dependency_surface_preflight`; naming them here too would claim
             # evidence this Family does not hold.
             extra_triggers=LOCKFILES,
+        ),
+        # BL-133 AP-4.5 WO-3. The shared persistence framework — the one engine
+        # over all three managed DBs (registry, governance, access) — owned no
+        # Family at all. Every change under it planned `UNMAPPED_CHANGED_PATH`
+        # and fell closed to GLOBAL; that is what the WO-2 gate did, and what
+        # every persistence WO would have kept doing.
+        #
+        # Directory-level, like the drill Family and unlike the reporting one.
+        # The reason enumeration exists is D22-b: a member must not be credited
+        # for tests a marker deselection silently drops. This tree gives that
+        # nothing to protect against — it carries no `live` and no `process`
+        # marker, no `pytestmark`, and 17 of its 18 modules drive everything
+        # through `tmp_path` (the 18th, `test_db_registry_guard.py`, only reads
+        # source). Measured, not assumed: the full 382-test suite leaves all
+        # three live DB files byte-identical. So the member set and the executed
+        # set are already the same set, and the directory selector buys what
+        # enumeration cannot — a persistence test written later is covered the
+        # moment it lands, with no catalog edit and therefore no CATALOG_CHANGE
+        # gate to pay for it.
+        _family(
+            "persistence.managed_database_lifecycle",
+            "The managed-database lifecycle stays contract-bound end to end: migrations apply linearly, one transaction per file, and never below the SQLite version floor; bootstrap, identity and classification read a DB without mutating it; seed and baseline round-trip only through the export gate; snapshot and recovery restore a verified DB under the MK resilience policy; and every framework connection carries the floor, the FK pragma and the WAL journal mode that the single-file copy paths depend on.",
+            "managed_database_lifecycle",
+            "Gepetto/persistence",
+            (_PERSISTENCE_TESTS,),
         ),
     )

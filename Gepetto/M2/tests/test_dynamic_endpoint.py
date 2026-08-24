@@ -200,7 +200,7 @@ class TestGetSparkHost:
 
 class TestForwardToS5Payload:
 
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
+    @patch("Gepetto.M2.flow.execution_router.httpx2.post")
     def test_payload_includes_llm_endpoint(self, mock_post):
         from Gepetto.M2.flow.execution_router import forward_to_s5
 
@@ -222,7 +222,7 @@ class TestForwardToS5Payload:
         payload = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
         assert payload["llm_endpoint"] == "http://192.168.50.151:8001/v1"
 
-    @patch("Gepetto.M2.flow.execution_router.httpx.post")
+    @patch("Gepetto.M2.flow.execution_router.httpx2.post")
     def test_payload_omits_llm_endpoint_when_none(self, mock_post):
         from Gepetto.M2.flow.execution_router import forward_to_s5
 

@@ -394,8 +394,8 @@ class TestWritePollGovernanceVocabulary:
     def test_transport_timeout_loops_does_not_escalate(self):
         """Transport (timeout) keeps looping to WRITE_APPROVAL_TIMEOUT, never
         S1_UNAVAILABLE -- the transport path is unchanged."""
-        import httpx
-        fake_get = _FakeTransport(httpx.TimeoutException("poll timed out"))
+        import httpx2
+        fake_get = _FakeTransport(httpx2.TimeoutException("poll timed out"))
         result = poll_write_approval(
             "req-1", "http://s1", "tc-1", 10000, get_fn=fake_get, sleep_fn=_no_sleep,
         ).result

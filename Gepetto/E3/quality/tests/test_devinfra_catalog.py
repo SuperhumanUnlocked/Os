@@ -80,6 +80,7 @@ EXPECTED_IDS = (
     "dev.gate_declaration",
     "dev.basetemp_privilege_isolation",
     "dev.child_sequencing",
+    "dev.run_result_contract",
     "dev.dependency_surface_preflight",
     "dev.environment_mutation",
     "dev.integration_candidate_state_machine",
@@ -148,9 +149,9 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
-    def test_exact_frozen_eleven_family_set_and_e3_ownership(self, catalog):
+    def test_exact_frozen_twelve_family_set_and_e3_ownership(self, catalog):
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 11
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 12
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3"}
 
@@ -227,6 +228,7 @@ class TestDevInfraPlanning:
             "dev.basetemp_privilege_isolation",
             "dev.child_sequencing",
             "dev.gate_declaration",
+            "dev.run_result_contract",
             "dev.shell_python_identity",
         )
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
@@ -742,6 +744,72 @@ class TestDirectoryScopedFamilies:
         }
         assert mixed not in selectors, "the mixed module must not also be named whole"
 
+    def test_persistence_family_selects_its_whole_directory(self, catalog):
+        """Directory-level, like the drill Family: a persistence test written
+        later is covered the moment it lands, with no catalog edit and therefore
+        no CATALOG_CHANGE gate to pay for it."""
+        members = catalog.family("persistence.managed_database_lifecycle").members
+        assert [member.id for member in members] == ["pytest:Gepetto/persistence/tests"]
+        assert Path("Gepetto/persistence/tests").is_dir()
+        assert members[0].deselected_markers == ()
+
+    def test_the_persistence_tree_carries_no_marker_to_deselect(self, catalog):
+        """Why the directory member is safe, measured rather than asserted.
+
+        D22-b exists because a member must not be credited for tests a marker
+        deselection silently drops. Enumeration is the remedy only where a
+        directory mixes marked and unmarked tests. This tree mixes nothing: no
+        node under it carries any deselectable marker, so what the member
+        attests and what the provider executes are the same set under every
+        provider in the catalog -- `pytest` and the `-m "not live"` substitution
+        alike.
+        """
+        directory = "Gepetto/persistence/tests"
+        everything = collect(directory)
+        assert everything, "the persistence tree must still collect, or this proves nothing"
+
+        for marker in DESELECTABLE_MARKERS:
+            marked = collect(directory, "-m", marker)
+            assert marked == set(), f"{marker}-marked persistence tests: {sorted(marked)[:5]}"
+            # ...and the complement is therefore the whole tree: nothing is
+            # dropped by any deselection the providers can apply.
+            assert collect(directory, "-m", f"not {marker}") == everything
+
+    def test_a_persistence_only_change_plans_bounded_not_global(self, catalog):
+        """The defect this Family was registered to close (BL-133 AP-4.5 WO-2).
+
+        Before registration every path under the framework planned
+        UNMAPPED_CHANGED_PATH and fell closed to GLOBAL -- 56 of 56 Families and
+        a full-pytest batch, for a change to one connection helper. The WO-2
+        change is replayed here as the regression case.
+        """
+        wo2 = (
+            "Gepetto/persistence/_db.py",
+            "Gepetto/persistence/runner.py",
+            "Gepetto/persistence/recovery.py",
+            "Gepetto/persistence/__init__.py",
+            "Gepetto/persistence/tests/test_sqlite_floor_and_wal.py",
+        )
+        plan = plan_development(
+            changeset(catalog, *(entry(path) for path in wo2)), catalog
+        )
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+        assert plan.reasons == ()
+        assert not any(
+            reason.code is ReasonCode.UNMAPPED_CHANGED_PATH for reason in plan.reasons
+        )
+
+    def test_a_persistence_module_that_does_not_exist_yet_is_already_bounded(
+        self, catalog
+    ):
+        """The point of the glob over enumeration: coverage without a catalog edit."""
+        plan = plan_development(
+            changeset(catalog, entry("Gepetto/persistence/future/brand_new.py")), catalog
+        )
+        assert plan.requested_gate is GateLevel.T1
+        assert plan.family_ids == ("persistence.managed_database_lifecycle",)
+
     def test_glob_triggers_reach_paths_that_do_not_exist_yet(self, catalog):
         expected = {
             "Gepetto/E3/tests/drill_harness.py": "dev.lifecycle_drill_surface",
@@ -751,6 +819,9 @@ class TestDirectoryScopedFamilies:
             "Gepetto/Epoptis/dependency_reporting/observe.py": "epoptis.dependency_reporting",
             "Gepetto/Epoptis/dependency_reporting/tests/test_future.py":
                 "epoptis.dependency_reporting",
+            "Gepetto/persistence/_db.py": "persistence.managed_database_lifecycle",
+            "Gepetto/persistence/nested/future_engine.py":
+                "persistence.managed_database_lifecycle",
         }
         for path, family_id in expected.items():
             matched = {

@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -41,7 +41,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 # The one governance identity S5 acts as, owned by approval_polling (the same
 # constant the tool executor and the approval pollers send on every S1 call).
@@ -97,7 +97,7 @@ def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
     """
     url = f"{s1_base_url}/health"
     try:
-        resp = httpx.get(
+        resp = httpx2.get(
             url,
             timeout=PREFLIGHT_TIMEOUT,
             headers={"X-Access-Client-Id": ACCESS_CLIENT_ID},
@@ -112,7 +112,7 @@ def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
                 )
             return PreflightCheck("s1_health", False, f"unhealthy: {data}"), None
         return PreflightCheck("s1_health", False, f"HTTP {resp.status_code}"), None
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return PreflightCheck("s1_health", False, f"timeout ({PREFLIGHT_TIMEOUT}s)"), None
     except Exception as e:
         return PreflightCheck("s1_health", False, str(e)[:200]), None
@@ -121,7 +121,7 @@ def check_s1_health(s1_base_url: str) -> tuple[PreflightCheck, str | None]:
 def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCheck:
     url = f"{vllm_base_url}/models"
     try:
-        resp = httpx.get(url, timeout=PREFLIGHT_TIMEOUT)
+        resp = httpx2.get(url, timeout=PREFLIGHT_TIMEOUT)
         if resp.status_code != 200:
             return PreflightCheck("vllm_health", False, f"HTTP {resp.status_code}")
         data = resp.json()
@@ -132,7 +132,7 @@ def check_vllm_health(vllm_base_url: str, expected_model_id: str) -> PreflightCh
             "vllm_health", False,
             f"model '{expected_model_id}' not found. Available: {models}"
         )
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return PreflightCheck("vllm_health", False, f"timeout ({PREFLIGHT_TIMEOUT}s)")
     except Exception as e:
         return PreflightCheck("vllm_health", False, str(e)[:200])

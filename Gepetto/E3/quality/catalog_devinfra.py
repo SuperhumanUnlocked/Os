@@ -48,6 +48,7 @@ DEV_INFRA_FAMILY_IDS: tuple[str, ...] = (
     "dev.gate_declaration",
     "dev.basetemp_privilege_isolation",
     "dev.child_sequencing",
+    "dev.run_result_contract",
     "dev.dependency_surface_preflight",
     "dev.environment_mutation",
     "dev.integration_candidate_state_machine",
@@ -149,7 +150,7 @@ QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
 # The lane-lifecycle Families are enumerated against two evidence bodies
-# and nothing else. The split test_dev_lanes_*.py modules are the PS 5.1/7.x
+# and nothing else. The split test_dev_lanes_*.py modules are the PowerShell 7
 # subprocess matrix; the drills under Gepetto/E3/tests reach the states the
 # matrix cannot reproduce in place -- a stale target, a foreign upstream, a
 # legacy lock, a dead lock owner, an injected merge failure, out-of-band
@@ -344,6 +345,23 @@ def devinfra_families() -> tuple[EvidenceFamily, ...]:
             (_member(
                 f"{lane_exec}::TestWrapperContract::test_provenance_failure_blocks_before_shell_resolution"
             ),),
+        ),
+        _family(
+            # D8. The block is the wrapper's only machine-readable output -- the
+            # orchestrator and `result_block` both parse it -- and its property is
+            # neither shell identity nor gate declaration nor sequencing, which is
+            # why it is owned here rather than folded into a neighbour. Before this
+            # Family the class proving it was owned by nothing: `test_lane_exec.py`
+            # sits outside the dev-lanes matrix partition proof, so a change that
+            # thinned or broke this evidence would have been caught by no guard.
+            "dev.run_result_contract",
+            "Every wrapper run ends in exactly one terminal, uncoloured result "
+            "block naming its verdict, exit code, run id and receipt, and no "
+            "earlier line can be read as that verdict.",
+            "run_result_contract",
+            ("tools/lane-exec.ps1", lane_exec),
+            EdgeQuality.DERIVABLE_COMPLETE,
+            (_member(f"{lane_exec}::TestResultContract"),),
         ),
         _family(
             "dev.dependency_surface_preflight",

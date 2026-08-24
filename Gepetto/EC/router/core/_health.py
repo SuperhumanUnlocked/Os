@@ -22,7 +22,7 @@
 #   - "Agent2 HTTP API (/runtime/container/*/running)"
 #   - "LLM endpoint (/v1/chat/completions)"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -33,7 +33,7 @@ import asyncio
 import logging
 from typing import Callable, Optional
 
-import httpx
+import httpx2
 
 from ._agent_helpers import agent_get
 
@@ -71,7 +71,7 @@ async def is_container_running(
             return False
         logger.debug("Alive-Guard: unexpected response: %s", result)
         return None
-    except httpx.HTTPError as e:
+    except httpx2.HTTPError as e:
         logger.debug("Alive-Guard: Agent2 check failed (non-fatal): %s", e)
         return None
     except Exception as e:
@@ -131,7 +131,7 @@ async def health_poll(
             i + 1, len(backoff), health_url,
         )
         try:
-            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+            async with httpx2.AsyncClient(timeout=5.0, trust_env=False) as client:
                 response = await client.get(health_url)
                 if response.status_code == 200:
                     logger.info("Health check passed after %d attempts", i + 1)
@@ -139,10 +139,10 @@ async def health_poll(
                 else:
                     last_error = f"HTTP {response.status_code}"
                     logger.info("Health check %d: HTTP %d", i + 1, response.status_code)
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             last_error = "timeout"
             logger.info("Health check %d: timeout", i + 1)
-        except httpx.ConnectError as e:
+        except httpx2.ConnectError as e:
             last_error = f"ConnectError: {e}"
             logger.info("Health check %d: ConnectError: %s", i + 1, e)
         except Exception as e:
@@ -179,7 +179,7 @@ async def warmup(
     Uses OpenAI-compatible chat endpoint.
     """
     try:
-        async with httpx.AsyncClient(timeout=timeout_sec) as client:
+        async with httpx2.AsyncClient(timeout=timeout_sec) as client:
             response = await client.post(
                 f"{endpoint}/v1/chat/completions",
                 json={
@@ -224,7 +224,7 @@ async def warmup(
             logger.warning("Warmup failed: HTTP %d", response.status_code)
             return False
 
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Warmup timed out")
         return False
     except Exception as e:

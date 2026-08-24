@@ -33,7 +33,9 @@ Semantic owner: M2 Flow — transient operational capture, not audit/governance.
 Sole writer of the table.
 
 SQLite version requirement: 3.35+ (for the RETURNING clause used in
-expire_overdue). Enforced as a hard assertion at __init__ time.
+expire_overdue). Enforced at __init__ time by delegating to the Persistence
+framework's single floor definition (``Gepetto.persistence.require_sqlite_floor``)
+— this module states no version number of its own.
 
 Connection strategy, timestamp mechanism, and expire_overdue are mirrored from
 the sqlite_pending_store.py precedent (UTC ISO-8601 via _utc_now()/_iso();
@@ -52,9 +54,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-# SQLite version requirement — RETURNING (used by expire_overdue) is available
-# from SQLite 3.35 (2021-03). Python 3.11+ ships SQLite >= 3.37.
-_MIN_SQLITE = (3, 35, 0)
+from Gepetto.persistence import require_sqlite_floor
 
 # TTL for a captured result, pending or completed (1 hour).
 RESULT_TTL_SECONDS = 3600
@@ -98,16 +98,13 @@ class SQLiteResultStore:
         """Initialise against an existing access.db (execution_results table
         provisioned by Persistence migration 005_execution_results.sql).
 
-        Raises RuntimeError if runtime SQLite < 3.35 — expire_overdue needs the
-        RETURNING clause.
+        Raises SQLiteVersionError if runtime SQLite is below the framework
+        floor — expire_overdue needs the RETURNING clause. The floor value and
+        the error live in Gepetto.persistence so migrations and stores cannot
+        drift apart; SQLiteVersionError is a RuntimeError, so the previously
+        documented exception type still holds for callers.
         """
-        if sqlite3.sqlite_version_info < _MIN_SQLITE:
-            raise RuntimeError(
-                f"SQLiteResultStore requires SQLite >= "
-                f"{'.'.join(str(p) for p in _MIN_SQLITE)} because "
-                f"expire_overdue uses RETURNING; runtime SQLite is "
-                f"{sqlite3.sqlite_version}."
-            )
+        require_sqlite_floor("SQLiteResultStore")
         self.db_file = Path(db_file)
 
     @contextmanager

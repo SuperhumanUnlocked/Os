@@ -30,7 +30,7 @@
 #   - "Gepetto.EC.Contracts.ToolFailureContract"
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -63,7 +63,7 @@ import logging
 import time
 from typing import Any, Callable
 
-import httpx
+import httpx2
 
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
 
@@ -89,7 +89,7 @@ logger = logging.getLogger(__name__)
 
 # GetFn/SleepFn are public in approval_polling and imported above; PostFn is
 # local to the executor (the pollers take no post_fn).
-PostFn = Callable[..., httpx.Response]
+PostFn = Callable[..., httpx2.Response]
 
 
 def execute_tool_call(
@@ -101,8 +101,8 @@ def execute_tool_call(
     reason_map_override: dict[str, str] | None = None,
     allow_session_poll: bool = True,
     *,
-    post_fn: PostFn = httpx.post,
-    get_fn: GetFn = httpx.get,
+    post_fn: PostFn = httpx2.post,
+    get_fn: GetFn = httpx2.get,
     sleep_fn: SleepFn = time.sleep,
 ) -> dict[str, Any]:
     """Execute a tool call against S1 Access Service, returning a result dict.
@@ -222,7 +222,7 @@ def execute_tool_call(
                 remediation=decoded.remediation,
             )
             return envelope_to_result(envelope)
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return typed_error_result(
             trace_ref=trace_ref,
             error_type=ToolErrorType.TOOL_TIMEOUT.value,

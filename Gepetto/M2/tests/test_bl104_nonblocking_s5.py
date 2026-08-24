@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   Pins the BL-104 invariant: execute() forwards to S5 via a blocking sync
-#   httpx call wrapped in asyncio.to_thread, so a worker run never freezes the
+#   httpx2 call wrapped in asyncio.to_thread, so a worker run never freezes the
 #   M2 event loop. With S5 mocked to a 0.5s blocking sleep, a concurrent 0.05s
 #   coroutine must complete FIRST. Reverting the to_thread wrap (direct blocking
 #   call in the async handler) freezes the loop and fails this test.

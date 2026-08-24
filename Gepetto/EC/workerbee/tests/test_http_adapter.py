@@ -21,7 +21,7 @@
 # DependsOn:
 #   - "pip:pytest"
 #   - "pip:fastapi"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """

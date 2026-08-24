@@ -201,9 +201,10 @@ function Complete-Run {
         batch were told apart only by an exit code nobody could see, and the last
         line on screen was a *progress* line that operators read as the verdict.
 
-        Four short, self-contained lines. Windows PowerShell 5.1 hard-wraps child
-        output mid-phrase, so no fact may share a line with another; the exit code
-        and the receipt remain the machine truth behind them.
+        Four short, self-contained lines. A console that hard-wraps child output
+        mid-phrase must not be able to split one fact across two lines, so no fact
+        shares a line with another; the exit code and the receipt remain the
+        machine truth behind them.
     #>
     param(
         [Parameter(Mandatory = $true)]

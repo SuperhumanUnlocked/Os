@@ -22,7 +22,7 @@
 # DependsOn:
 #   - "pip:fastapi"
 #   - "pip:uvicorn"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 #   - "pip:pydantic"
 #   - "pip:pyyaml"
 # ---

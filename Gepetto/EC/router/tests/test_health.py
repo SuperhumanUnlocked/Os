@@ -22,7 +22,7 @@ DependsOn:
   - "Gepetto.EC.Router.Core.Health"
   - "pip:pytest"
   - "pip:pytest-asyncio"
-  - "pip:httpx"
+  - "pip:httpx2"
 ---
 """
 
@@ -31,7 +31,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 
 from Gepetto.EC.registry.ollama_desired_state_store import OllamaDesiredStateStore
@@ -54,9 +54,9 @@ async def test_refresh_timeout_retries_and_fails():
     """Timeout → healthy=False, error mentions timeout, 1 retry, checked_via set."""
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
-    with patch('httpx.AsyncClient') as mock_client_class:
+    with patch('httpx2.AsyncClient') as mock_client_class:
         mock_client = AsyncMock()
-        mock_client.get = AsyncMock(side_effect=httpx.TimeoutException("Timeout"))
+        mock_client.get = AsyncMock(side_effect=httpx2.TimeoutException("Timeout"))
         mock_client_class.return_value.__aenter__.return_value = mock_client
 
         await prober.refresh_backend_health(
@@ -77,7 +77,7 @@ async def test_refresh_no_retry_on_http_4xx():
     """HTTP 404 → unhealthy, NO retry (backend responded)."""
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
-    with patch('httpx.AsyncClient') as mock_client_class:
+    with patch('httpx2.AsyncClient') as mock_client_class:
         mock_client = AsyncMock()
         mock_response = MagicMock()
         mock_response.status_code = 404
@@ -100,7 +100,7 @@ async def test_refresh_no_retry_on_http_5xx():
     """HTTP 500 → unhealthy, NO retry (backend responded)."""
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
-    with patch('httpx.AsyncClient') as mock_client_class:
+    with patch('httpx2.AsyncClient') as mock_client_class:
         mock_client = AsyncMock()
         mock_response = MagicMock()
         mock_response.status_code = 500
@@ -129,7 +129,7 @@ async def test_gate_desired_stopped_skips_probe(caplog):
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
     with caplog.at_level(logging.DEBUG, logger="Gepetto.EC.router.core.health"):
-        with patch("httpx.AsyncClient") as mock_client_class:
+        with patch("httpx2.AsyncClient") as mock_client_class:
             await prober.refresh_backend_health(
                 "spark-ollama", "http://localhost:11434", "/api/tags",
                 required=True, desired_state="stopped",
@@ -151,9 +151,9 @@ async def test_gate_desired_running_required_down_errors(caplog):
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
     with caplog.at_level(logging.DEBUG, logger="Gepetto.EC.router.core.health"):
-        with patch("httpx.AsyncClient") as mock_client_class:
+        with patch("httpx2.AsyncClient") as mock_client_class:
             mock_client = AsyncMock()
-            mock_client.get = AsyncMock(side_effect=httpx.ConnectError("refused"))
+            mock_client.get = AsyncMock(side_effect=httpx2.ConnectError("refused"))
             mock_client_class.return_value.__aenter__.return_value = mock_client
 
             await prober.refresh_backend_health(
@@ -174,7 +174,7 @@ async def test_gate_unmanaged_none_probes():
     """desired_state=None (unmanaged) -> probes normally (byte-identical)."""
     prober = HealthProber(cache_ttl_s=30, http_timeout_s=5, retry_backoff_s=2)
 
-    with patch("httpx.AsyncClient") as mock_client_class:
+    with patch("httpx2.AsyncClient") as mock_client_class:
         mock_client = AsyncMock()
         mock_response = MagicMock()
         mock_response.status_code = 200

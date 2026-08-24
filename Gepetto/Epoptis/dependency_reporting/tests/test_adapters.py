@@ -251,7 +251,10 @@ def test_offline_run_succeeds_with_unknown_upstream(tmp_path):
         world_observer=NullWorldObserver(),
     )
     assert report["run"]["status"] == "SUCCESS"
-    assert report["run"]["row_count"] >= 12
+    # 11 since BL-133 AP-4.7 WO-2 retired the `powershell-5-1` row with the
+    # dual-edition matrix it governed. A floor, not an equality: it catches a
+    # manifest that silently lost rows, and an addition never trips it.
+    assert report["run"]["row_count"] >= 11
     # Every row is either uncomparable-by-delegation or unknown-with-a-reason.
     for o in report["observations"]:
         assert o["comparison_upstream"] in ("unknown", "manager-delegated"), o["id"]

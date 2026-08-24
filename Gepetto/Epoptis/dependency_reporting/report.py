@@ -75,6 +75,7 @@ import json
 import os
 import platform
 import sys
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -88,6 +89,11 @@ from .adapters import (
     manager_subtree,
 )
 from .cache import ResponseCache
+from .capabilities import REGISTRY as CAPABILITY_REGISTRY
+from .capabilities import observe_capability
+from .capabilities import scan_evidence as scan_capability_evidence
+from .constraints import ANCHOR_FAILED, ANCHOR_VERIFIED
+from .constraints import verify_all as verify_anchors
 from .consumers import scan as scan_consumers
 from .declarations import (
     PEP440,
@@ -100,6 +106,7 @@ from .manifest import Manifest, ManifestError, load_manifest
 from .observe import observe_row
 from .probes import default_roots
 from .render import render_markdown
+from .runtimes import observe_governed_runtimes, observe_host_inventory
 from .worlds import UvWorldObserver
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -131,6 +138,17 @@ DEFERRED = (
     "removed in AP-4d-ADD because nothing ever read it; files already on disk from it are left untouched.",
     "World state remains a local observation: the uv calls that read a world still carry --offline and the AP-4c verb "
     "allowlist is unchanged. The upstream axis reaches the index over HTTP through the adapter layer, never through uv.",
+    "Runtime-bundled capabilities with no positive consumer evidence: not enumerated at all, and deliberately not "
+    "listed as absent either. This report carries no negative capability inventory — a capability missing from "
+    "runtime_context is one the evidence scan did not prove is used, never one proven unused.",
+    "Upstream for runtime-bundled capabilities: not observed. A bundled capability has no acquisition channel of "
+    "its own — it moves when its runtime moves — so a behind/ahead verdict against a published SQLite release "
+    "would name an upgrade nobody in this system can perform.",
+    "Any judgement that a governed interpreter or a bundled capability ought to move: not computed. Conformity "
+    "states whether the runtime satisfies the floor the code already refuses to run below, and stops there.",
+    "Host inventory as runtime truth: nothing is derived from it. No capability version, no floor comparison and "
+    "no world verdict reads the host interpreter, which on this machine reports the same Python version as the "
+    "governed runtimes while bundling a different SQLite.",
 )
 
 COVERED = (
@@ -152,6 +170,16 @@ COVERED = (
     "the interpreter that actually runs the world's environment, with pyvenv.cfg as corroboration).",
     "Integrity: governed expected_sha digests for vendor-binary rows.",
     "Consumer edges: repository-wide grep over scripts, configs, Python and markdown, excluding caches and vendored trees.",
+    "Governed runtimes, one per uv world: the interpreter that world's own environment runs, asked directly, "
+    "carrying its declarations as key-addressed provenance — .python-version as a whole file, "
+    "[project] requires-python and [tool.uv] required-version as TOML key paths. No line-number anchor and no "
+    "version literal originates in this reporter; every value was read from the file on this run.",
+    "Embedded runtime capabilities, gated on positive repository evidence: SQLite through "
+    "sqlite3.sqlite_version, read INSIDE each governed interpreter and compared against the floor the consuming "
+    "code itself declares. The floor is extracted from that code, so it moves when the code moves.",
+    "Host interpreter rows, restated as bootstrap inventory and verified rather than labelled: each one's probe "
+    "binary is resolved and compared against every governed interpreter, and a row that turned out to be one "
+    "would be reported as a contradiction.",
 )
 
 
@@ -285,6 +313,23 @@ def generate_report(
     ]
     _enforce_status_invariant(observations)
 
+    # --- runtime context (BL-133 AP-1) ------------------------------------
+    #
+    # Three additive blocks, and the split between them is the point. The
+    # governed runtimes are the interpreters Gepetto actually runs; the host
+    # inventory is what is merely installed on the machine; the embedded
+    # capabilities are read from the former and never from the latter. On this
+    # host both interpreters report the same Python version while bundling
+    # different SQLite builds, so a report that had only one "python" row could
+    # state a capability version that no governed code would ever see.
+    governed_runtimes = observe_governed_runtimes(manifest.rows, roots, root)
+    host_inventory = observe_host_inventory(manifest.rows, observations, governed_runtimes, roots)
+    capability_evidence = scan_capability_evidence(root, CAPABILITY_REGISTRY)
+    embedded_capabilities = [
+        observe_capability(capability, capability_evidence[capability.capability_id], governed_runtimes)
+        for capability in CAPABILITY_REGISTRY
+    ]
+
     conflicting = [
         f"{o['id']}: {c}" for o in observations for c in o["conflicting_sources"]
     ]
@@ -345,6 +390,39 @@ def generate_report(
                     "the index attributed no upload time to any version of this project"
                 )
 
+    # A governed runtime that could not be asked, and a capability a runtime could
+    # not answer for, are discovery errors for the same reason a failed upstream
+    # lookup is: the observation was attempted and did not land. A capability that
+    # was never probed because nothing consumes it is NOT an error — the evidence
+    # gate declining to probe is the mechanism working, and it is recorded on the
+    # capability entry itself.
+    for runtime in governed_runtimes:
+        if runtime["observation_status"] != STATUS_OK:
+            discovery_errors.append(
+                f"governed runtime '{runtime['world_id']}': not observed "
+                f"({runtime['observation_status']}) — {runtime['observation_error']}"
+            )
+    for capability in embedded_capabilities:
+        for reading in capability["runtime_observations"]:
+            if reading["observation_status"] != STATUS_OK:
+                discovery_errors.append(
+                    f"capability '{capability['capability_id']}' in runtime '{reading['world_id']}': "
+                    f"not read ({reading['observation_status']}) — {reading['error']}"
+                )
+    for entry in host_inventory:
+        conflicting.extend(f"{entry['row_id']}: {c}" for c in entry["conflicting_sources"])
+
+    # Per capability, per world, the conformity verdict — the same compact shape
+    # `world_checks` uses, so a consumer reading the run block gets every verdict
+    # without walking the detail structures.
+    capability_conformity = {
+        capability["capability_id"]: {
+            reading["world_id"]: reading["contract_conformity"]
+            for reading in capability["runtime_observations"]
+        }
+        for capability in embedded_capabilities
+    }
+
     status_counts: dict[str, int] = {s: 0 for s in OBSERVATION_STATUSES}
     for o in observations:
         status_counts[o["observation_status"]] += 1
@@ -365,8 +443,24 @@ def generate_report(
             "manager_failed_rows": manager_failed_ids,
             "world_checks": world_checks,
             "direct_declaration_counts": declaration_counts,
+            "governed_runtimes": [r["world_id"] for r in governed_runtimes],
+            "embedded_capability_conformity": capability_conformity,
+            "watchlist_count": len(manifest.watchlist),
         },
         "observations": observations,
+        # Additive since BL-133 AP-1. Nothing above changed shape: `observations`
+        # still holds exactly the manifest's rows, and every key a previous
+        # consumer read is still where it was.
+        "runtime_context": {
+            "governed_runtimes": governed_runtimes,
+            "host_inventory": host_inventory,
+            "embedded_capabilities": embedded_capabilities,
+        },
+        # Additive since BL-133 AP-4.6. A verbatim projection of the manifest's
+        # declared watch conditions — no evaluation, no join against the
+        # observations above, no verdict. The reporter carries the question
+        # forward; answering it is a decision, and P1 puts decisions elsewhere.
+        "watchlist": [dict(entry) for entry in manifest.watchlist],
         "coverage": {
             "covered_surfaces": _coverage_prose(COVERED, observations),
             "explicitly_deferred": _coverage_prose(DEFERRED, observations),
@@ -417,6 +511,41 @@ def write_report(report: dict[str, Any], reports_dir: Path) -> dict[str, Path]:
     return {"latest_json": latest_json, "latest_md": latest_md}
 
 
+def _verify_anchors(manifest_path: Path | None, repo_root: Path | None) -> int:
+    """Anchor verification as its own answer, separate from a report run.
+
+    It writes nothing and observes nothing: the question is whether the manifest's
+    citations still hold, and that is answerable from files alone. Keeping it out
+    of the report run means it can be asked cheaply — in a gate, or by hand before
+    an edit — without a network round trip or a single subprocess.
+
+    ``unanchored`` is not a failure. Those entries name a whole-file property or a
+    source outside this repository, and reporting them as broken would train a
+    reader to skim past the one line that matters.
+    """
+    root = Path(repo_root) if repo_root else repo_root_from(MODULE_DIR)
+    mpath = Path(manifest_path) if manifest_path else MODULE_DIR / MANIFEST_FILENAME
+    try:
+        manifest = load_manifest(mpath)
+    except ManifestError as exc:
+        print(f"MANIFEST REJECTED: {exc}", file=sys.stderr)
+        return 2
+
+    verdicts = verify_anchors(manifest.rows, root)
+    width = max((len(v["source"]) for v in verdicts), default=10)
+    for verdict in verdicts:
+        anchor = verdict["anchor"] if verdict["anchor"] is not None else "—"
+        print(f"{verdict['status']:<10} {verdict['row']:<24} {verdict['source']:<{width}}  {anchor}")
+        if verdict["status"] != ANCHOR_VERIFIED:
+            print(f"{'':<10} {'':<24} {verdict['detail']}")
+
+    counts = Counter(v["status"] for v in verdicts)
+    print(f"\nanchors       : {len(verdicts)} — " + ", ".join(f"{k}={counts[k]}" for k in sorted(counts)))
+    failed = counts[ANCHOR_FAILED]
+    print(f"result        : {'FAIL' if failed else 'PASS'}")
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="Invoke-DependencyReport.ps1",
@@ -437,7 +566,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--reports-dir", default=None, help="Output directory (default: module reports/).")
     parser.add_argument("--print-md", action="store_true", help="Print the rendered markdown to stdout.")
+    parser.add_argument(
+        "--verify-anchors",
+        action="store_true",
+        help=(
+            "Prove every provenance anchor still points at what it names, then exit. "
+            "Writes no report, makes no network call. Non-zero if any anchor failed."
+        ),
+    )
     args = parser.parse_args(argv)
+
+    if args.verify_anchors:
+        return _verify_anchors(
+            Path(args.manifest) if args.manifest else None,
+            Path(args.repo_root) if args.repo_root else None,
+        )
 
     try:
         report = generate_report(
@@ -470,6 +613,31 @@ def main(argv: list[str] | None = None) -> int:
         total = sum(counts.values())
         summary = ", ".join(f"{verdict}={n}" for verdict, n in counts.items() if n)
         print(f"{world_id[:14]:14}: {total} direct declarations upstream — {summary or 'none observed'}")
+
+    context = report.get("runtime_context") or {}
+    for runtime in context.get("governed_runtimes", []):
+        print(
+            f"{runtime['world_id'][:14]:14}: governed interpreter {runtime['interpreter_version'] or '?'} "
+            f"({runtime['observation_status']}) at {runtime['interpreter_path'] or 'not resolved'}"
+        )
+    for capability in context.get("embedded_capabilities", []):
+        evidence = capability["evidence"]
+        if not capability["probe_performed"]:
+            print(f"{capability['capability_id'][:14]:14}: not probed — no positive consumer evidence")
+            continue
+        readings = ", ".join(
+            f"{r['world_id']}={r['version'] or '?'}/{r['contract_conformity']}"
+            for r in capability["runtime_observations"]
+        )
+        print(
+            f"{capability['capability_id'][:14]:14}: runtime-bundled, {evidence['consumer_count']} consumers, "
+            f"floor {evidence['declared_floor'] or evidence['floor_status']} — {readings}"
+        )
+    for entry in context.get("host_inventory", []):
+        print(
+            f"{entry['row_id'][:14]:14}: {entry['category']} {entry['installed_version'] or '?'} "
+            f"(not the Gepetto runtime)"
+        )
 
     # Derived at print time from what the report already holds — no run-level
     # field was added for any of this.

@@ -23,7 +23,7 @@ import pytest
 
 from Gepetto.E3.devtools.tests.dev_lanes_harness import (
     _MESSAGE_LINE,
-    _SHELLS,
+    _PWSH,
     _TOOL,
     controller_paths,
     controller_source,
@@ -31,7 +31,7 @@ from Gepetto.E3.devtools.tests.dev_lanes_harness import (
 
 pytestmark = [
     pytest.mark.process,
-    pytest.mark.skipif(not _SHELLS, reason="no PowerShell edition available"),
+    pytest.mark.skipif(_PWSH is None, reason="PowerShell 7 (pwsh) not available"),
     pytest.mark.skipif(shutil.which("git") is None, reason="git not available"),
     pytest.mark.skipif(not _TOOL.is_file(), reason="tools/dev-lanes.ps1 missing"),
 ]
