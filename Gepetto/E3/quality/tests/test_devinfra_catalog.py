@@ -80,6 +80,7 @@ EXPECTED_IDS = (
     "dev.gate_declaration",
     "dev.basetemp_privilege_isolation",
     "dev.child_sequencing",
+    "dev.run_result_contract",
     "dev.dependency_surface_preflight",
     "dev.environment_mutation",
     "dev.integration_candidate_state_machine",
@@ -148,9 +149,9 @@ def complete_e3_boundary(catalog: EvidenceCatalog) -> EvidenceCatalog:
 
 
 class TestDevInfraFamilies:
-    def test_exact_frozen_eleven_family_set_and_e3_ownership(self, catalog):
+    def test_exact_frozen_twelve_family_set_and_e3_ownership(self, catalog):
         assert DEV_INFRA_FAMILY_IDS == EXPECTED_IDS
-        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 11
+        assert len(DEV_INFRA_FAMILY_IDS) == len(set(DEV_INFRA_FAMILY_IDS)) == 12
         assert all(catalog.family(family_id).owner == "E3" for family_id in EXPECTED_IDS)
         assert {family.owner for family in catalog.families} == {"S1", "M2", "E3"}
 
@@ -227,6 +228,7 @@ class TestDevInfraPlanning:
             "dev.basetemp_privilege_isolation",
             "dev.child_sequencing",
             "dev.gate_declaration",
+            "dev.run_result_contract",
             "dev.shell_python_identity",
         )
         assert {batch.provider for batch in plan.batches} == {"pytest", "pytest_elevated"}
