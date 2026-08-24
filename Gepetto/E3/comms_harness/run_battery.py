@@ -23,7 +23,7 @@
 # Calls:
 #   - "Gepetto.E3.CommsHarness.Capture"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """BL-123 campaign runner (AP-2 baseline / AP-5 validation).
@@ -58,7 +58,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 
 from Gepetto.E3.comms_harness.capture import (
     DEFAULT_CLIENT_ID,
@@ -211,7 +211,7 @@ def load_battery(path: Path = BATTERY_PATH) -> dict[str, Any]:
 def check_s2_reachable(s2_base_url: str = S2_BASE_URL) -> dict[str, Any]:
     """S2 must answer /api/heavy/status — the runner's lifecycle surface."""
     try:
-        resp = httpx.get(f"{s2_base_url}/api/heavy/status", timeout=CONTROL_TIMEOUT)
+        resp = httpx2.get(f"{s2_base_url}/api/heavy/status", timeout=CONTROL_TIMEOUT)
     except Exception as exc:
         raise PreconditionFailed(
             f"S2 Router not reachable at {s2_base_url}: {exc}. Start the "
@@ -252,7 +252,7 @@ def resolve_profile(profile_id: str, s2_base_url: str = S2_BASE_URL) -> dict[str
     `model_id` (runtimes_loader._instance_to_profile), so this is the same
     identifier M2 looks the instance up by.
     """
-    resp = httpx.get(f"{s2_base_url}/api/heavy/profiles", timeout=CONTROL_TIMEOUT)
+    resp = httpx2.get(f"{s2_base_url}/api/heavy/profiles", timeout=CONTROL_TIMEOUT)
     resp.raise_for_status()
     profiles = resp.json().get("profiles", [])
     for profile in profiles:
@@ -276,7 +276,7 @@ def load_model(
     sleep_fn=time.sleep,
 ) -> dict[str, Any]:
     """POST /load then poll /status to READY. Raises PreconditionFailed."""
-    resp = httpx.post(
+    resp = httpx2.post(
         f"{s2_base_url}/api/heavy/load",
         json={"profile_id": profile_id, "overrides": {}},
         timeout=CONTROL_TIMEOUT,
@@ -295,7 +295,7 @@ def load_model(
     waited = 0
     last: dict[str, Any] = {}
     while waited < budget_seconds:
-        status = httpx.get(
+        status = httpx2.get(
             f"{s2_base_url}/api/heavy/status", timeout=CONTROL_TIMEOUT
         ).json()
         last = status
@@ -319,7 +319,7 @@ def stop_model(s2_base_url: str = S2_BASE_URL) -> dict[str, Any] | None:
     """Idempotent stop. A failure here is reported, never raised — the campaign
     data is already on disk and must not be lost to a teardown error."""
     try:
-        resp = httpx.post(f"{s2_base_url}/api/heavy/stop", timeout=CONTROL_TIMEOUT)
+        resp = httpx2.post(f"{s2_base_url}/api/heavy/stop", timeout=CONTROL_TIMEOUT)
         return resp.json() if resp.status_code == 200 else {"http_status": resp.status_code}
     except Exception as exc:
         return {"error": str(exc)[:300]}
@@ -351,7 +351,7 @@ def execute_task(
         "correlation_id": correlation_id,
         "client_slot": client_slot,
     }
-    resp = httpx.post(f"{m2_base_url}/execute", json=body, timeout=EXECUTE_TIMEOUT)
+    resp = httpx2.post(f"{m2_base_url}/execute", json=body, timeout=EXECUTE_TIMEOUT)
     try:
         payload = resp.json()
     except Exception:

@@ -22,7 +22,7 @@
 # DependsOn:
 #   - "pip:pytest"
 #   - "pip:fastapi"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -234,7 +234,7 @@ class TestS5HealthCheck:
         mock_resp.status_code = 200
         mock_client = AsyncMock()
         mock_client.get.return_value = mock_resp
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             assert await check_s5_available("http://s5") is True
 
@@ -242,7 +242,7 @@ class TestS5HealthCheck:
     async def test_unhealthy(self):
         mock_client = AsyncMock()
         mock_client.get.side_effect = Exception("down")
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             assert await check_s5_available("http://s5") is False
 
@@ -521,8 +521,8 @@ class TestGovernanceBundleContent:
 class TestForwardToS5Errors:
 
     def test_s5_timeout_returns_error(self):
-        import httpx as _httpx
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", side_effect=_httpx.TimeoutException("timeout")):
+        import httpx2 as _httpx2
+        with patch("Gepetto.M2.flow.execution_router.httpx2.post", side_effect=_httpx2.TimeoutException("timeout")):
             result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
             assert result["error"] == "s5_timeout"
             assert result["error_category"] == "timeout"
@@ -531,7 +531,7 @@ class TestForwardToS5Errors:
         mock_resp = MagicMock()
         mock_resp.status_code = 500
         mock_resp.text = "Internal Server Error"
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp):
+        with patch("Gepetto.M2.flow.execution_router.httpx2.post", return_value=mock_resp):
             result = forward_to_s5("http://s5", "test", "nvidia/X", "corr", {"profile": {}})
             assert result["error"] == "s5_error"
             assert result["error_category"] == "upstream_error"
@@ -549,7 +549,7 @@ class TestBootstrapInForward:
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"termination": "final_answer"}
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.post", return_value=mock_resp) as mock_post:
             forward_to_s5(
                 s5_base_url="http://s5",
                 task="test",
@@ -568,7 +568,7 @@ class TestBootstrapInForward:
         mock_resp.status_code = 200
         mock_resp.json.return_value = {"termination": "final_answer"}
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.post", return_value=mock_resp) as mock_post:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.post", return_value=mock_resp) as mock_post:
             forward_to_s5(
                 s5_base_url="http://s5",
                 task="test",
@@ -587,7 +587,7 @@ class TestBootstrapInForward:
 
 
 class TestForwardToS2Payload:
-    """forward_to_s2 is async with httpx.AsyncClient."""
+    """forward_to_s2 is async with httpx2.AsyncClient."""
 
     def test_payload_matches_heavy_chat_request_schema(self):
         import asyncio
@@ -599,7 +599,7 @@ class TestForwardToS2Payload:
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_resp
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             asyncio.run(
                 forward_to_s2("http://localhost:8000", "Test message", "corr-123")
@@ -622,7 +622,7 @@ class TestForwardToS2Payload:
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_resp
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(
                 forward_to_s2("http://localhost:8000", "Test", "corr-456")

@@ -28,7 +28,7 @@
 #   - "Gepetto.EC.Contracts.ToolFailureContract"
 #   - "Gepetto.EC.FileService.HttpAdapter"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -63,7 +63,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Callable
 
-import httpx
+import httpx2
 
 from Gepetto.EC.contracts.tool_failure_contract import FailureClass
 
@@ -84,7 +84,7 @@ logger = logging.getLogger(__name__)
 
 # Transport seams (mirror the executor's aliases; this module must not import
 # the loop module, so the type aliases are declared locally).
-GetFn = Callable[..., httpx.Response]
+GetFn = Callable[..., httpx2.Response]
 SleepFn = Callable[[float], None]
 
 # Transport constants owned here (single source): the tool executor imports both
@@ -158,7 +158,7 @@ def poll_write_approval(
     reason_map_override: dict[str, str] | None = None,
     *,
     tool_name: str | None = None,
-    get_fn: GetFn = httpx.get,
+    get_fn: GetFn = httpx2.get,
     sleep_fn: SleepFn = time.sleep,
 ) -> ApprovalDecision:
     """
@@ -484,7 +484,7 @@ def poll_write_approval(
                     failure_class=decoded.failure_class,
                 ))
 
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             logger.warning("Write poll: poll request timeout after %ds", elapsed)
         except Exception as e:
             logger.warning("Write poll: error after %ds: %s", elapsed, e)
@@ -512,7 +512,7 @@ def poll_read_session(
     max_result_chars: int,
     reason_map_override: dict[str, str] | None = None,
     *,
-    get_fn: GetFn = httpx.get,
+    get_fn: GetFn = httpx2.get,
     sleep_fn: SleepFn = time.sleep,
 ) -> ApprovalDecision:
     """
@@ -644,7 +644,7 @@ def poll_read_session(
                     failure_class=FailureClass.S1_UNAVAILABLE.value,
                 ))
 
-        except httpx.TimeoutException:
+        except httpx2.TimeoutException:
             logger.warning("Read session: poll request timeout after %ds", elapsed)
         except Exception as e:
             logger.warning("Read session: poll error after %ds: %s", elapsed, e)

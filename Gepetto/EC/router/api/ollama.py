@@ -20,7 +20,7 @@ Visibility: "Visible"
 Calls: []
 DependsOn:
   - "pip:fastapi"
-  - "pip:httpx"
+  - "pip:httpx2"
 ---
 
 """
@@ -28,7 +28,7 @@ DependsOn:
 import logging
 from typing import Optional
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
@@ -110,7 +110,7 @@ async def get_models(request: Request):
     """
     agent_url = _get_agent_url(request)
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx2.AsyncClient(timeout=5.0) as client:
             resp = await client.get(f"{agent_url}/runtime/ollama/models")
             resp.raise_for_status()
         data = resp.json()
@@ -123,7 +123,7 @@ async def get_models(request: Request):
             for m in raw_models
         ]
         return OllamaModelsResponse(models=models)
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         raise HTTPException(status_code=e.response.status_code, detail="Agent2 error") from e
     except Exception as e:
         logger.warning(f"Failed to fetch Ollama models from Agent2: {e}")
@@ -145,7 +145,7 @@ async def chat(request: OllamaChatRequest):
     endpoint = config.runtimes.ollama.endpoint
     
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx2.AsyncClient(timeout=120.0) as client:
             response = await client.post(
                 f"{endpoint}/api/chat",
                 json={
@@ -180,11 +180,11 @@ async def chat(request: OllamaChatRequest):
             }
         )
     
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Ollama timeout")
         raise HTTPException(status_code=504, detail="Ollama timeout") from None
     
-    except httpx.ConnectError as e:
+    except httpx2.ConnectError as e:
         logger.warning(f"Ollama connection error: {e}")
         raise HTTPException(status_code=502, detail="Ollama not reachable") from e
     
@@ -238,21 +238,21 @@ async def start_ollama(request: Request):
 
     agent_url = _get_agent_url(request)
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx2.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{agent_url}/runtime/ollama/start")
             resp.raise_for_status()
         logger.info("Ollama daemon started via Agent2")
         return OllamaDaemonStartResponse(status="started")
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         logger.warning("Agent2 Ollama start failed: %s", e.response.status_code)
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
         ) from e
-    except httpx.ConnectError:
+    except httpx2.ConnectError:
         logger.warning("Agent2 unreachable for Ollama start")
         raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Agent2 timeout for Ollama start")
         raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 
@@ -268,19 +268,19 @@ async def stop_ollama(request: Request):
     store = _get_desired_state_store()
     agent_url = _get_agent_url(request)
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx2.AsyncClient(timeout=10.0) as client:
             resp = await client.post(f"{agent_url}/runtime/ollama/stop")
             resp.raise_for_status()
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         logger.warning("Agent2 Ollama stop failed: %s", e.response.status_code)
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
         ) from e
-    except httpx.ConnectError:
+    except httpx2.ConnectError:
         logger.warning("Agent2 unreachable for Ollama stop")
         raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Agent2 timeout for Ollama stop")
         raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 
@@ -312,7 +312,7 @@ async def stop_ollama(request: Request):
 async def ollama_status(request: Request):
     agent_url = _get_agent_url(request)
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx2.AsyncClient(timeout=3.0) as client:
             resp = await client.get(f"{agent_url}/runtime/ollama/status")
             resp.raise_for_status()
         payload = resp.json()
@@ -332,16 +332,16 @@ async def ollama_status(request: Request):
                     "message": "Agent2 status response did not contain required boolean field 'active'.",
                 },
             ) from None
-    except httpx.HTTPStatusError as e:
+    except httpx2.HTTPStatusError as e:
         logger.warning("Agent2 Ollama status failed: %s", e.response.status_code)
         raise HTTPException(
             status_code=502,
             detail=f"Agent2 returned {e.response.status_code}",
         ) from e
-    except httpx.ConnectError:
+    except httpx2.ConnectError:
         logger.warning("Agent2 unreachable for Ollama status")
         raise HTTPException(status_code=503, detail="Agent2 unreachable") from None
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Agent2 timeout for Ollama status")
         raise HTTPException(status_code=504, detail="Agent2 timeout") from None
 

@@ -143,7 +143,7 @@ class TestForwardToS2Ollama:
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_resp
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             asyncio.run(forward_to_s2_ollama(
                 "http://localhost:8000", "Hello", "qwen2.5:32b", "corr-010", max_tokens=1024,
@@ -164,7 +164,7 @@ class TestForwardToS2Ollama:
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_resp
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(forward_to_s2_ollama(
                 "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-011",
@@ -172,11 +172,11 @@ class TestForwardToS2Ollama:
         assert result["error"] == "s2_ollama_error"
 
     def test_timeout(self):
-        import httpx
+        import httpx2
         mock_client = AsyncMock()
-        mock_client.post.side_effect = httpx.TimeoutException("timeout")
+        mock_client.post.side_effect = httpx2.TimeoutException("timeout")
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(forward_to_s2_ollama(
                 "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-012",
@@ -187,7 +187,7 @@ class TestForwardToS2Ollama:
         mock_client = AsyncMock()
         mock_client.post.side_effect = ConnectionError("refused")
 
-        with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+        with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
             MockAC.return_value.__aenter__.return_value = mock_client
             result = asyncio.run(forward_to_s2_ollama(
                 "http://localhost:8000", "Hi", "qwen2.5:32b", "corr-013",

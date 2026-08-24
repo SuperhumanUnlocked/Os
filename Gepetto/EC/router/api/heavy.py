@@ -21,7 +21,7 @@ Calls:
   - "Gepetto.EC.Router.Core.RuntimeManager"
 DependsOn:
   - "pip:fastapi"
-  - "pip:httpx"
+  - "pip:httpx2"
 ---
 
 """
@@ -30,7 +30,7 @@ import asyncio
 import logging
 from typing import Optional
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException
 
 from ..config.runtimes_schema import (
@@ -357,7 +357,7 @@ async def chat(request: HeavyChatRequest):
     )
     
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx2.AsyncClient(timeout=120.0) as client:
             response = await client.post(
                 f"{profile.endpoint}/v1/chat/completions",
                 json={
@@ -398,11 +398,11 @@ async def chat(request: HeavyChatRequest):
             messages_dropped=dropped_count,
         )
     
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         logger.warning("Upstream timeout")
         raise HTTPException(status_code=504, detail="Upstream timeout") from None
     
-    except httpx.ConnectError as e:
+    except httpx2.ConnectError as e:
         logger.warning(f"Upstream connection error: {e}")
         raise HTTPException(status_code=502, detail="Upstream connection failed") from e
     

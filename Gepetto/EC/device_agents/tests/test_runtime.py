@@ -12,7 +12,7 @@
 # Status: "Active"
 # Summary: >
 #   Unit tests for device-agent runtime endpoints (exec-script, container
-#   status, Ollama lifecycle/discovery). Mocks subprocess.run and httpx for
+#   status, Ollama lifecycle/discovery). Mocks subprocess.run and httpx2 for
 #   isolation; no real systemctl/docker invocation.
 # DocID: "da-test-runtime-001"
 # Visibility: "Visible"
@@ -20,12 +20,12 @@
 #   - "Gepetto.EC.DeviceAgents.App.API.Runtime"
 # DependsOn:
 #   - "pip:pytest"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 #   - "pip:fastapi"
 # ---
 """
 Tests for Agent2 runtime endpoints.
-Mocks subprocess.run and httpx for isolation.
+Mocks subprocess.run and httpx2 for isolation.
 """
 
 import os
@@ -33,7 +33,7 @@ import subprocess
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
@@ -257,7 +257,7 @@ def test_ollama_status_inactive(mock_to_thread):
 
 # === ollama models ===
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.httpx.AsyncClient")
+@patch("Gepetto.EC.device_agents.app.api.runtime.httpx2.AsyncClient")
 def test_ollama_models_with_models(mock_client_cls):
     """Ollama reachable with models → 200 + list."""
     mock_resp = MagicMock()
@@ -283,7 +283,7 @@ def test_ollama_models_with_models(mock_client_cls):
     assert len(data["models"]) == 2
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.httpx.AsyncClient")
+@patch("Gepetto.EC.device_agents.app.api.runtime.httpx2.AsyncClient")
 def test_ollama_models_empty_list(mock_client_cls):
     """IC-11: reachable + empty list → 200, reachable=true."""
     mock_resp = MagicMock()
@@ -304,11 +304,11 @@ def test_ollama_models_empty_list(mock_client_cls):
     assert data["models"] == []
 
 
-@patch("Gepetto.EC.device_agents.app.api.runtime.httpx.AsyncClient")
+@patch("Gepetto.EC.device_agents.app.api.runtime.httpx2.AsyncClient")
 def test_ollama_models_unreachable(mock_client_cls):
     """IC-11: Ollama unreachable → 503, reachable=false."""
     mock_client = AsyncMock()
-    mock_client.get.side_effect = httpx.ConnectError("Connection refused")
+    mock_client.get.side_effect = httpx2.ConnectError("Connection refused")
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=False)
     mock_client_cls.return_value = mock_client

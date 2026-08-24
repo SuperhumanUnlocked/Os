@@ -20,7 +20,7 @@
 # Calls:
 #   - "Gepetto.M2.Policy.GovernanceBundle"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 """
@@ -56,7 +56,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+import httpx2
 
 from Gepetto.EC.registry.models import RuntimeInstance
 
@@ -96,7 +96,7 @@ class RoutingDecision:
 async def check_s5_available(s5_base_url: str) -> bool:
     """Quick health check on S5. Returns True if reachable and healthy."""
     try:
-        async with httpx.AsyncClient(timeout=S5_HEALTH_TIMEOUT) as client:
+        async with httpx2.AsyncClient(timeout=S5_HEALTH_TIMEOUT) as client:
             resp = await client.get(f"{s5_base_url}/health")
             return resp.status_code == 200
     except Exception:
@@ -217,7 +217,7 @@ def forward_to_s5(
         payload["llm_endpoint"] = llm_endpoint
 
     try:
-        resp = httpx.post(
+        resp = httpx2.post(
             f"{s5_base_url}/run",
             json=payload,
             timeout=S5_RUN_TIMEOUT,
@@ -230,7 +230,7 @@ def forward_to_s5(
                 "error_category": "upstream_error",
                 "detail": f"S5 returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return {
             "error": "s5_timeout",
             "error_category": "timeout",
@@ -315,7 +315,7 @@ async def forward_to_s2(
     """
     Forward message to S2 Router for Heavy chat.
 
-    Async via httpx.AsyncClient (IC-12). The `messages` parameter carries
+    Async via httpx2.AsyncClient (IC-12). The `messages` parameter carries
     optional conversation history. Payload must match HeavyChatRequest
     (messages: list[dict], not message: str).
     """
@@ -327,7 +327,7 @@ async def forward_to_s2(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
+        async with httpx2.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
             resp = await client.post(
                 f"{s2_base_url}/api/heavy/chat",
                 json=payload,
@@ -340,7 +340,7 @@ async def forward_to_s2(
                 "error_category": "upstream_error",
                 "detail": f"S2 returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return {
             "error": "s2_timeout",
             "error_category": "timeout",
@@ -372,7 +372,7 @@ async def forward_to_s2_ollama(
 
     Endpoint: /api/ollama/chat (OllamaChatRequest schema).
     Unlike Heavy, Ollama requires explicit model selection per request.
-    Async via httpx.AsyncClient (IC-12). The `messages` parameter
+    Async via httpx2.AsyncClient (IC-12). The `messages` parameter
     carries optional conversation history.
     """
     chat_messages = messages if messages else [{"role": "user", "content": message}]
@@ -384,7 +384,7 @@ async def forward_to_s2_ollama(
     }
 
     try:
-        async with httpx.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
+        async with httpx2.AsyncClient(timeout=S2_FORWARD_TIMEOUT) as client:
             resp = await client.post(
                 f"{s2_base_url}/api/ollama/chat",
                 json=payload,
@@ -397,7 +397,7 @@ async def forward_to_s2_ollama(
                 "error_category": "upstream_error",
                 "detail": f"S2 Ollama returned HTTP {resp.status_code}: {resp.text[:500]}",
             }
-    except httpx.TimeoutException:
+    except httpx2.TimeoutException:
         return {
             "error": "s2_ollama_timeout",
             "error_category": "timeout",

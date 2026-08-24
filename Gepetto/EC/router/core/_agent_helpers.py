@@ -21,14 +21,14 @@
 # Calls:
 #   - "Agent2 HTTP API (/runtime/*, /resolve, /report-failure)"
 # DependsOn:
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 import asyncio
 import logging
 from dataclasses import dataclass
 
-import httpx
+import httpx2
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +55,9 @@ async def agent_post(
     """
     POST to Agent2 with JSON body and JSON response.
 
-    Raises httpx.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
+    Raises httpx2.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
     """
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx2.AsyncClient(timeout=timeout) as client:
         resp = await client.post(f"{agent_url}{path}", json=json_data)
         resp.raise_for_status()
         try:
@@ -75,9 +75,9 @@ async def agent_get(
     """
     GET from Agent2 with JSON response.
 
-    Raises httpx.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
+    Raises httpx2.HTTPError on network/timeout/status; ValueError if response is not valid JSON.
     """
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx2.AsyncClient(timeout=timeout) as client:
         resp = await client.get(f"{agent_url}{path}")
         resp.raise_for_status()
         try:
@@ -99,7 +99,7 @@ async def resolve_via_agent(
     (see dataclass for the ok / agent_down / error state combos).
     """
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx2.AsyncClient(timeout=5.0) as client:
             response = await client.post(
                 f"{agent_url}/resolve",
                 json={
@@ -122,7 +122,7 @@ async def resolve_via_agent(
 
             return AgentResolveResult(ok=True, payload=response.json())
 
-    except httpx.RequestError as e:
+    except httpx2.RequestError as e:
         logger.warning("Agent unreachable: %s", e)
         return AgentResolveResult(
             ok=False,
@@ -134,7 +134,7 @@ async def resolve_via_agent(
 async def post_failure_report(agent_url: str, payload: dict) -> None:
     """Async HTTP POST to Agent /report-failure. Called as fire-and-forget task."""
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx2.AsyncClient(timeout=15.0) as client:
             resp = await client.post(
                 f"{agent_url}/report-failure", json=payload
             )

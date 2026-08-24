@@ -31,7 +31,7 @@ DependsOn:
 ---
 
 Run: python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
-Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx
+Dependencies: FastAPI, uvicorn, pydantic, pyyaml, httpx2
 Environment: Optional ROUTER_* env vars override router.yaml config
 """
 

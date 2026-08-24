@@ -19,7 +19,7 @@
 #   - "Gepetto.M2.Flow.ExecutionRouter"
 # DependsOn:
 #   - "pip:pytest"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 # ---
 
 import asyncio
@@ -49,7 +49,7 @@ def test_forward_to_s2_uses_provided_messages():
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_resp
 
-    with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+    with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
         MockAC.return_value.__aenter__.return_value = mock_client
         asyncio.run(forward_to_s2(
             "http://localhost:8000", "What is 2+2?", "corr-100",
@@ -73,7 +73,7 @@ def test_forward_to_s2_ollama_uses_provided_messages():
     mock_client = AsyncMock()
     mock_client.post.return_value = mock_resp
 
-    with patch("Gepetto.M2.flow.execution_router.httpx.AsyncClient") as MockAC:
+    with patch("Gepetto.M2.flow.execution_router.httpx2.AsyncClient") as MockAC:
         MockAC.return_value.__aenter__.return_value = mock_client
         asyncio.run(forward_to_s2_ollama(
             "http://localhost:8000", "What is 2+2?", "qwen2.5:32b", "corr-101",

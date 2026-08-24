@@ -170,7 +170,7 @@ class TestHealthWorkspaceRoot:
 
 class TestPreflightLiftsTheRoot:
     def _patched_get(self, client: TestClient):
-        """Route preflight's httpx.get at the in-process app."""
+        """Route preflight's httpx2.get at the in-process app."""
         def _get(url, timeout=None, headers=None):
             path = url.split("/", 3)[-1]
             return client.get(f"/{path}", headers=headers or {})
@@ -179,7 +179,7 @@ class TestPreflightLiftsTheRoot:
     def test_check_s1_health_returns_the_real_root(self, tmp_path, monkeypatch):
         client = _make_client(tmp_path, [_WORKER_SELF])
         monkeypatch.setattr(
-            "Gepetto.EC.workerbee.preflight.httpx.get", self._patched_get(client)
+            "Gepetto.EC.workerbee.preflight.httpx2.get", self._patched_get(client)
         )
         check, workspace_root = check_s1_health("http://127.0.0.1:8100")
         assert check.passed is True
@@ -196,7 +196,7 @@ class TestPreflightLiftsTheRoot:
             seen.update(headers or {})
             return inner(url, timeout=timeout, headers=headers)
 
-        monkeypatch.setattr("Gepetto.EC.workerbee.preflight.httpx.get", _get)
+        monkeypatch.setattr("Gepetto.EC.workerbee.preflight.httpx2.get", _get)
         check_s1_health("http://127.0.0.1:8100")
         assert seen.get("X-Access-Client-Id") == ACCESS_CLIENT_ID
         assert ACCESS_CLIENT_ID == "internal_2"
@@ -213,7 +213,7 @@ class TestFirstMessageCarriesTheRoot:
     ):
         client = _make_client(tmp_path, [_WORKER_SELF])
         monkeypatch.setattr(
-            "Gepetto.EC.workerbee.preflight.httpx.get",
+            "Gepetto.EC.workerbee.preflight.httpx2.get",
             TestPreflightLiftsTheRoot()._patched_get(client),
         )
         _check, workspace_root = check_s1_health("http://127.0.0.1:8100")

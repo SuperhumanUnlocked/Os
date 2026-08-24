@@ -21,7 +21,7 @@
 #   - "Gepetto.EC.DeviceAgents.App.Core.Models"
 # DependsOn:
 #   - "pip:fastapi"
-#   - "pip:httpx"
+#   - "pip:httpx2"
 #   - "system:docker-cli"
 #   - "system:systemctl"
 # ---
@@ -43,7 +43,7 @@ import os
 import subprocess
 from pathlib import Path
 
-import httpx
+import httpx2
 from fastapi import APIRouter, HTTPException
 
 from ..core.models import (
@@ -166,7 +166,7 @@ async def ollama_models() -> OllamaModelsResponse:
     - reachable=false → HTTP 503
     """
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx2.AsyncClient(timeout=5.0) as client:
             resp = await client.get(f"{OLLAMA_BASE_URL}/api/tags")
             resp.raise_for_status()
             data = resp.json()

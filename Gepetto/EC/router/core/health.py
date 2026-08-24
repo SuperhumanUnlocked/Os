@@ -22,9 +22,9 @@ Summary: >
 DocID: "e5f67890abcdef1234567890a1b3c4d5"
 Visibility: "Visible"
 Calls:
-  - "httpx.AsyncClient"
+  - "httpx2.AsyncClient"
 DependsOn:
-  - "pip:httpx"
+  - "pip:httpx2"
 ---
 """
 
@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Dict, Literal, Optional
 
-import httpx
+import httpx2
 
 logger = logging.getLogger(__name__)
 
@@ -200,7 +200,7 @@ class HealthProber:
         """
         url = f"{base_url}{health_endpoint}"
         
-        async with httpx.AsyncClient() as client:
+        async with httpx2.AsyncClient() as client:
             for attempt in [1, 2]:  # Initial + 1 retry
                 try:
                     start = datetime.now(UTC)
@@ -226,13 +226,13 @@ class HealthProber:
                             checked_via="health_endpoint"
                         )
                 
-                except (httpx.TimeoutException, httpx.ConnectError) as e:
+                except (httpx2.TimeoutException, httpx2.ConnectError) as e:
                     if attempt == 1:
                         logger.warning(f"Probe attempt {attempt} failed: {e}, retrying in {self.retry_backoff_s}s")
                         await asyncio.sleep(self.retry_backoff_s)
                         continue
                     else:
-                        error_msg = f"Connection timeout after {self.http_timeout_s}s" if isinstance(e, httpx.TimeoutException) else str(e).lower()
+                        error_msg = f"Connection timeout after {self.http_timeout_s}s" if isinstance(e, httpx2.TimeoutException) else str(e).lower()
                         logger.error(f"Health probe failed after retry: {error_msg}")
                         return HealthProbe(
                             healthy=False,

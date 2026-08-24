@@ -25,7 +25,7 @@
 
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 
 from Gepetto.EC.workerbee.llm_client import LLM_REQUEST_TIMEOUT, call_llm
 
@@ -97,7 +97,7 @@ class TestCallLlmFailures:
 
     def test_timeout_is_error_envelope(self):
         def fake_post(url, **kwargs):
-            raise httpx.TimeoutException("read timed out")
+            raise httpx2.TimeoutException("read timed out")
 
         result = call_llm([], [], "http://vllm", "m", 0.0, 10, post_fn=fake_post)
         assert result["error"] is True
