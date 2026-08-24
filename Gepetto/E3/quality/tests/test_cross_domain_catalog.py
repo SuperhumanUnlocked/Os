@@ -306,7 +306,11 @@ class TestCrossDomainCatalogInvariants:
         e3 = catalog.boundary("E3")
         assert (len(s1.blocking_family_ids), s1.complete) == (13, False)
         assert (len(m2.blocking_family_ids), m2.complete) == (27, False)
-        assert (len(e3.blocking_family_ids), e3.complete) == (15, False)
+        # 16 since BL-133 AP-4.5 WO-3: `persistence.managed_database_lifecycle`
+        # joined the E3-owned scoped set. The invariant this test guards is the
+        # second half of the tuple -- a boundary may grow, it may not quietly
+        # start claiming completeness it has not earned.
+        assert (len(e3.blocking_family_ids), e3.complete) == (16, False)
         assert {
             family_id for family_id, owner in EXPECTED_OWNERS.items() if owner == "S1"
         }.issubset(s1.blocking_family_ids)
