@@ -200,7 +200,7 @@ REGISTRY: tuple[EmbeddedCapability, ...] = (
             r"^[ \t]*from\s+sqlite3\s+import\b",
         ),
         # The floor has ONE definition (PL ruling, AP-4.5 mini-wave MUST-1), and a
-        # persistence test forbids the M2-local constants that used to shadow it.
+        # persistence test forbids the M2-local constants that would shadow it.
         # This names that definition; it does not restate it.
         floor_source=CanonicalFloor(
             path="Gepetto/persistence/_db.py",

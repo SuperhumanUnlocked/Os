@@ -192,8 +192,8 @@ def resolve_constraint(entry: dict[str, Any], repo_root: Path) -> DeclaredConstr
             return DeclaredConstraint(source, field, None, False, f"key {anchor!r} is absent")
         return DeclaredConstraint(source, field, str(value), True)
 
-    # kind == "text". The whole matched line is the value, exactly as the line
-    # read used to return it — but located by content rather than by position.
+    # kind == "text". The whole matched line is the value — located by content
+    # rather than by position.
     matches = _text_matches(path, str(anchor))
     if not matches:
         return DeclaredConstraint(source, field, None, False, f"anchor text {anchor!r} is not in the file")

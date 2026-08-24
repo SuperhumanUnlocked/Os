@@ -507,13 +507,9 @@ dependencies:
     declared_constraints:
       - source: "Gepetto/EC/Tools/OpenAITunnelclient/SHA256SUMS.txt"
         field: "vendor-published archive digests for the pinned release"
-      # AP-4.6: this fact used to live in prose as a line-number citation into
-      # .gitignore, and that citation was FALSE — the lines it named held the
-      # AI-tool scaffolding block, not this drop. Migrated to a text anchor on
-      # the entry itself, which --verify-anchors now proves on every run instead
-      # of it being a claim nobody could check. The old form is described rather
-      # than quoted here on purpose: a grep for line-number citations over this
-      # file must return zero, and an example in a comment would answer it.
+      # A text anchor on the entry itself, which --verify-anchors proves on
+      # every run. Line-number citations are never used in this file: a grep for
+      # them must return zero, so one may not appear even as an example.
       - source: ".gitignore"
         anchor: {text: "Gepetto/EC/Tools/OpenAITunnelclient/"}
         field: "gitignore coverage of the whole drop (a custody fact, not a version constraint)"
@@ -840,7 +836,7 @@ watchlist:
     kind: transitive-retirement
     condition: "nothing in the root resolution pulls httpx any more — today inspect-ai, mcp, fastmcp-slim, huggingface-hub and datasets each still do"
     rationale: >
-      Own code moved to httpx2 in wave 1 and declares no httpx. What remains is
+      Own code moved to httpx2 and declares no httpx. What remains is
       entirely third-party pull-through, so the row cannot be retired by a
       decision of ours — only by the last puller dropping it. Watched because
       the end state is reachable without anyone here acting, and would otherwise

@@ -150,7 +150,7 @@ QUALITY_EXECUTION = "Gepetto/E3/quality/execution.py"
 QUALITY_INTEGRATION = "Gepetto/E3/quality/integration.py"
 
 # The lane-lifecycle Families are enumerated against two evidence bodies
-# and nothing else. The split test_dev_lanes_*.py modules are the PS 5.1/7.x
+# and nothing else. The split test_dev_lanes_*.py modules are the PowerShell 7
 # subprocess matrix; the drills under Gepetto/E3/tests reach the states the
 # matrix cannot reproduce in place -- a stale target, a foreign upstream, a
 # legacy lock, a dead lock owner, an injected merge failure, out-of-band
