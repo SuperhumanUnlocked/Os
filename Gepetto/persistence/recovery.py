@@ -61,7 +61,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
-from Gepetto.persistence._db import applied_schema_version, connect_read
+from Gepetto.persistence._db import (
+    applied_schema_version,
+    checkpoint_wal,
+    connect_read,
+    remove_wal_sidecars,
+)
 from Gepetto.persistence.identity import stamp_identity, verify_identity
 from Gepetto.persistence.resilience_policy import BootDecision, ResiliencePolicy
 from Gepetto.persistence.runner import MigrationRunner
@@ -496,9 +501,25 @@ def _safe_replace(
     revalidate the temp -> atomically replace the target -> re-verify the
     target. Returns the preserved path (``None`` if nothing live to preserve).
     Raises ``RecoveryMechanicError`` on any failure, live file already saved.
+
+    WAL awareness: the preserve step is a single-file ``copy2``, so the live
+    ``-wal`` is checkpointed into the main file first — otherwise the
+    preserved copy silently loses every transaction still sitting in the WAL.
+    Not fatal when the checkpoint cannot complete (a concurrent reader can
+    block it): the preserved file is a best-effort forensic artefact, and
+    failing recovery because a rollback point is slightly short would be the
+    worse outcome. It is logged. The ``source`` copy needs no such care:
+    snapshots are produced by ``VACUUM INTO``, which always writes a
+    standalone, fully-checkpointed file with no sidecars.
     """
     preserved: Path | None = None
     if target.exists() and target.stat().st_size > 0:
+        if not checkpoint_wal(target):
+            logger.warning(
+                "WAL checkpoint incomplete before preserving %s; the "
+                "preserved copy may omit un-checkpointed transactions",
+                target,
+            )
         suffix = "corrupt" if corruption else "pre-recover"
         preserved = target.with_name(f"{target.name}.{suffix}.{_ts(now)}")
         shutil.copy2(target, preserved)
@@ -522,6 +543,11 @@ def _safe_replace(
 
     os.replace(tmp, target)  # atomic on the same filesystem
 
+    # The replaced-away file may have left a -wal/-shm pair behind. They belong
+    # to the OLD database; beside the restored one they are at best noise and
+    # at worst a stale-WAL hazard. Drop them before anything reopens the DB.
+    remove_wal_sidecars(target)
+
     final = revalidate_snapshot(
         target, expected_version=expected_version,
         expected_role=expected_role, expected_owner=expected_owner,
@@ -543,14 +569,25 @@ def _seed_fallback(
     migrated DB is unstamped and the seed import enforces L0 identity, so the
     DB is stamped before the import. Raises ``RecoveryMechanicError`` on any
     stage failure (live file already preserved).
+
+    WAL awareness: same as ``_safe_replace`` — checkpoint before the
+    single-file preserve copy, and clear the sidecars after unlinking the main
+    file so ``migrate_up`` builds the fresh DB with no stale WAL beside it.
     """
     db_path = context.db_path
     preserved: Path | None = None
     if db_path.exists() and db_path.stat().st_size > 0:
+        if not checkpoint_wal(db_path):
+            logger.warning(
+                "WAL checkpoint incomplete before preserving %s; the "
+                "preserved copy may omit un-checkpointed transactions",
+                db_path,
+            )
         suffix = "corrupt" if corruption else "pre-recover"
         preserved = db_path.with_name(f"{db_path.name}.{suffix}.{_ts(now)}")
         shutil.copy2(db_path, preserved)
     _safe_unlink(db_path)  # fresh start so migrate builds a clean schema
+    remove_wal_sidecars(db_path)
 
     # Stage 1: schema. Fresh DB -> no pre-migration snapshot is taken.
     try:
