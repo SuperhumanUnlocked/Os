@@ -266,7 +266,11 @@ def test_the_pre_existing_report_shape_is_unchanged(tmp_path):
 
     report = generate_report(repo_root=REPO_ROOT, cache_dir=tmp_path / "cache")
 
-    assert set(report) == {"run", "observations", "coverage", "runtime_context"}
+    # `watchlist` joined `runtime_context` as an additive top-level key
+    # (BL-133 AP-4.6). The assertion stays exact on purpose: additive means a
+    # key may APPEAR here, and this line is where that has to be stated out
+    # loud. What it forbids is a key silently going away.
+    assert set(report) == {"run", "observations", "coverage", "runtime_context", "watchlist"}
     assert {
         "bl", "ap", "generated_at", "manifest_path", "repo_root_token", "host", "python", "status",
         "row_count", "observation_status_counts", "manager_failed_rows", "world_checks",

@@ -503,6 +503,50 @@ def _tree(observations: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+_WATCH_KIND_LABEL = {
+    "release-threshold": "release threshold",
+    "component-threshold": "embedded-component threshold",
+    "transitive-retirement": "transitive retirement",
+    "maturity": "maturity observation",
+}
+
+
+def _watchlist_section(report: dict[str, Any]) -> list[str]:
+    """Declared watch conditions, rendered as declared.
+
+    Deliberately not joined against `observations`. Printing "condition: >= 2.11.5"
+    beside "installed: 2.11.4" would render a verdict without ever storing one,
+    and a reader would take the juxtaposition for a finding — which is exactly
+    the recommendation P1 forbids. The entries say what is being watched for; the
+    drift table above already says what is installed, and connecting the two is
+    the reader's judgement to make, not this renderer's.
+    """
+    entries: list[dict[str, Any]] = report.get("watchlist") or []
+    if not entries:
+        return []
+
+    out = ["## Watchlist — conditions, not conclusions", ""]
+    out.append(
+        f"{len(entries)} recorded watch condition(s). Each states what would END the watch. "
+        "Nothing here evaluates whether that has happened: this section is observation-only, "
+        "and the manifest loader rejects any entry that carries a verdict field."
+    )
+    out.append("")
+    out.append("| watch | subject | kind | condition ends the watch when… |")
+    out.append("|---|---|---|---|")
+    for entry in sorted(entries, key=lambda e: e["id"]):
+        subject = f"`{entry['subject']}`" if entry.get("subject") else "— (no row)"
+        kind = _WATCH_KIND_LABEL.get(entry["kind"], entry["kind"])
+        out.append(f"| `{entry['id']}` | {subject} | {kind} | {entry['condition']} |")
+    out.append("")
+    for entry in sorted(entries, key=lambda e: e["id"]):
+        out.append(f"**`{entry['id']}`** — recorded {entry['recorded']}")
+        out.append("")
+        out.append(f"> {' '.join(str(entry['rationale']).split())}")
+        out.append("")
+    return out
+
+
 def render_markdown(report: dict[str, Any]) -> str:
     obs: list[dict[str, Any]] = report["observations"]
     meta = report["run"]
@@ -605,6 +649,9 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| `{o['installed_version'] or '—'}` |"
             )
         out.append("")
+
+    # --- watchlist: declared questions, never answers ---------------------
+    out.extend(_watchlist_section(report))
 
     # --- coverage ---------------------------------------------------------
     cov = report["coverage"]

@@ -445,6 +445,7 @@ def generate_report(
             "direct_declaration_counts": declaration_counts,
             "governed_runtimes": [r["world_id"] for r in governed_runtimes],
             "embedded_capability_conformity": capability_conformity,
+            "watchlist_count": len(manifest.watchlist),
         },
         "observations": observations,
         # Additive since BL-133 AP-1. Nothing above changed shape: `observations`
@@ -455,6 +456,11 @@ def generate_report(
             "host_inventory": host_inventory,
             "embedded_capabilities": embedded_capabilities,
         },
+        # Additive since BL-133 AP-4.6. A verbatim projection of the manifest's
+        # declared watch conditions — no evaluation, no join against the
+        # observations above, no verdict. The reporter carries the question
+        # forward; answering it is a decision, and P1 puts decisions elsewhere.
+        "watchlist": [dict(entry) for entry in manifest.watchlist],
         "coverage": {
             "covered_surfaces": _coverage_prose(COVERED, observations),
             "explicitly_deferred": _coverage_prose(DEFERRED, observations),

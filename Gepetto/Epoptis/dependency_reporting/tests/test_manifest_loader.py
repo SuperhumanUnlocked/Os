@@ -166,9 +166,137 @@ def test_check_10_covers_integrity_provenance_too(good_doc, manifest_factory):
     _expect(manifest_factory(good_doc), "10-anchors")
 
 
-def test_all_ten_checks_have_a_test():
-    """Guards the guard: an eleventh check must arrive with its own fixture."""
-    assert len(CHECKS) == 10
+def test_check_10_rejects_a_line_number_in_prose(good_doc, manifest_factory):
+    """The ban covers free text, because free text is where it came back.
+
+    AP-2 migrated the structured citations and the form promptly survived in two
+    ``prerequisite_notes`` entries — one of them naming lines that held entirely
+    unrelated content. A rule enforced only on the fields that were already
+    cleaned teaches the habit to move somewhere the check cannot see.
+    """
+    good_doc["dependencies"][0]["prerequisite_notes"] = [
+        "Gitignored machine-local drop (.gitignore:166-168); not restored by clone."
+    ]
+    _expect(manifest_factory(good_doc), "10-anchors")
+
+
+def test_check_10_leaves_host_and_port_alone(good_doc, manifest_factory):
+    """The other half of the rule: ``host:port`` is not a citation.
+
+    A bare ``<word>:<digits>`` ban would have made this manifest unable to state
+    the two facts it most needs to state about a networked vendor binary — the
+    address it dials out to, and the port its health surface would collide with.
+    The check therefore matches only the file kinds this manifest actually cites.
+    """
+    good_doc["dependencies"][0]["prerequisite_notes"] = [
+        "Outbound only to api.openai.com:443; the health default 127.0.0.1:8080 collides with the proxy port.",
+    ]
+    load_manifest(manifest_factory(good_doc))
+
+
+# --------------------------------------------------------------------------
+# check 11 — the watchlist observes, and cannot be made to grade
+# --------------------------------------------------------------------------
+
+
+def _watch(**overrides):
+    entry = {
+        "id": "some-watch",
+        "subject": None,
+        "kind": "release-threshold",
+        "condition": "a release at or above 9.9.9 exists",
+        "rationale": "because the advisory names a version that has not shipped",
+        "recorded": "2026-08-24",
+    }
+    entry.update(overrides)
+    return entry
+
+
+@pytest.fixture
+def watch_doc(good_doc):
+    good_doc["meta"]["watchlist_kinds"] = [
+        {"value": "release-threshold", "meaning": "watch for a release at or above a named version"},
+    ]
+    good_doc["watchlist"] = [_watch()]
+    return good_doc
+
+
+def test_check_11_accepts_a_well_formed_watchlist(watch_doc, manifest_factory):
+    manifest = load_manifest(manifest_factory(watch_doc))
+    assert len(manifest.watchlist) == 1
+    assert manifest.watchlist[0]["id"] == "some-watch"
+
+
+def test_check_11_watchlist_is_optional(good_doc, manifest_factory):
+    """A manifest with no watch conditions is a valid manifest."""
+    manifest = load_manifest(manifest_factory(good_doc))
+    assert manifest.watchlist == ()
+
+
+@pytest.mark.parametrize(
+    "verdict_key", ["status", "verdict", "met", "satisfied", "triggered", "action", "priority"]
+)
+def test_check_11_rejects_every_verdict_key(watch_doc, manifest_factory, verdict_key):
+    """The P1 boundary, enforced rather than intended.
+
+    This is the check that matters. A watch entry is the most natural place for
+    observation-only to erode: ``status: met`` looks like bookkeeping and turns
+    the section into a to-do list with a conclusion attached. Rejecting the key
+    at load time means the erosion has to be argued for by editing the loader,
+    not slipped in with a row.
+    """
+    watch_doc["watchlist"][0][verdict_key] = "anything at all"
+    error = _expect(manifest_factory(watch_doc), "11-watchlist")
+    assert verdict_key in str(error)
+
+
+def test_check_11_rejects_an_undeclared_kind(watch_doc, manifest_factory):
+    watch_doc["watchlist"][0]["kind"] = "vibes-based"
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+def test_check_11_rejects_a_subject_that_resolves_to_no_row(watch_doc, manifest_factory):
+    watch_doc["watchlist"][0]["subject"] = "no-such-row"
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+def test_check_11_accepts_a_subject_that_names_a_row(watch_doc, manifest_factory):
+    watch_doc["watchlist"][0]["subject"] = "mgr"
+    assert load_manifest(manifest_factory(watch_doc)).watchlist[0]["subject"] == "mgr"
+
+
+def test_check_11_rejects_duplicate_watch_ids(watch_doc, manifest_factory):
+    watch_doc["watchlist"].append(_watch())
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+@pytest.mark.parametrize("field", ["id", "subject", "kind", "condition", "rationale", "recorded"])
+def test_check_11_requires_every_field(watch_doc, manifest_factory, field):
+    del watch_doc["watchlist"][0][field]
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+def test_check_11_rejects_an_empty_condition(watch_doc, manifest_factory):
+    watch_doc["watchlist"][0]["condition"] = "   "
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+def test_check_11_rejects_a_non_iso_recorded_date(watch_doc, manifest_factory):
+    watch_doc["watchlist"][0]["recorded"] = "yesterday"
+    _expect(manifest_factory(watch_doc), "11-watchlist")
+
+
+def test_the_real_watchlist_carries_no_verdict(  # noqa: D103
+):
+    manifest = load_manifest(REAL_MANIFEST)
+    assert manifest.watchlist, "the shipped manifest declares watch conditions"
+    for entry in manifest.watchlist:
+        assert not (set(entry) & {"status", "verdict", "met", "satisfied", "triggered", "action"})
+
+
+def test_all_eleven_checks_have_a_test():
+    """Guards the guard: a twelfth check must arrive with its own fixture."""
+    assert len(CHECKS) == 11
 
 
 # --------------------------------------------------------------------------
