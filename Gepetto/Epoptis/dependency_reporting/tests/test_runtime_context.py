@@ -10,7 +10,7 @@
 # Owner: "Mirko Kubin"
 # Maturity: "2 - Draft"
 # Status: "Active"
-# Summary: "Proves the BL-133 AP-1 additions: the evidence gate refuses to probe without a consumer, floors come from consuming code, capability versions are read per governed runtime, provenance is key-addressed, host rows are checked rather than labelled, and latest.json grew only additively."
+# Summary: "Proves the BL-133 AP-1 additions: the evidence gate refuses to probe without a consumer, floors are derived from the canonical definition where one is named and from consuming code otherwise, capability versions are read per governed runtime, provenance is key-addressed, host rows are checked rather than labelled, and latest.json grew only additively."
 # DocID: "0699eb2ad3f8291cc2b7c8a33f512ea3"
 # Visibility: "Visible"
 # Calls: []
@@ -23,7 +23,8 @@ each claim is the reason a piece of this design exists:
 
 * a capability is observed only where the repository proves it is used, and the
   probe is not merely ignored but never run;
-* the floor is whatever the consuming code enforces, taken from that code;
+* the floor is read from the repository — from the one canonical definition where
+  a capability names one, otherwise from the consuming code that enforces it;
 * a capability version comes from the governed interpreter that was asked, one
   reading per world, with no fallback to the reporter's own runtime;
 * provenance is addressed by key, and no version literal originates in this
@@ -39,6 +40,7 @@ interpreter answers; the rest inject a reader.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -50,7 +52,16 @@ from Gepetto.Epoptis.dependency_reporting.adapters import (
     STATUS_SOURCE_UNAVAILABLE,
 )
 
-SQLITE = caps.REGISTRY[0]
+# The shipped entry, used where the registry's own content is what is under test.
+SQLITE_REGISTERED = caps.REGISTRY[0]
+
+# The same capability with its canonical floor source removed — the shape every
+# scan fixture below needs. Those tests build a synthetic repository in tmp_path
+# and prove the CONSUMING-CODE mechanism, which is still how a capability with no
+# single canonical definition gets its floor. Deriving this by `replace` rather
+# than hand-building one keeps them testing the real entry's probe and import
+# patterns; only the floor SOURCE differs.
+SQLITE = replace(SQLITE_REGISTERED, floor_source=None)
 
 
 def _write(root: Path, rel: str, text: str) -> Path:
@@ -209,6 +220,113 @@ def test_no_floor_anywhere_is_its_own_status(tmp_path):
     verdict, detail = caps.conformity("3.53.1", evidence.declared_floor)
     assert verdict == "unknown"
     assert "nothing to conform to" in detail
+
+
+# --------------------------------------------------------------------------
+# a named canonical definition is the floor, and it fails loudly
+# --------------------------------------------------------------------------
+
+
+CANONICAL = caps.CanonicalFloor(path="lib/_db.py", symbol="SQLITE_MIN_VERSION")
+SQLITE_CANONICAL = replace(SQLITE, floor_source=CANONICAL)
+
+_DEFINITION = "import sqlite3\n\nSQLITE_MIN_VERSION: tuple[int, int, int] = (3, 35, 0)\n"
+
+
+def test_the_canonical_definition_supplies_the_floor(tmp_path):
+    """Named source wins, and it needs no comparison anywhere to be read."""
+    _write(tmp_path, "lib/_db.py", _DEFINITION)
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.declared_floor == "3.35.0"
+    assert evidence.floor_status == caps.FLOOR_DECLARED
+    assert evidence.floor_provenance["path"] == "lib/_db.py"
+    assert evidence.floor_provenance["symbol"] == "SQLITE_MIN_VERSION"
+
+
+def test_the_canonical_definition_survives_how_the_constant_is_compared(tmp_path):
+    """The regression this WO exists for, as a test.
+
+    The floor did not move and did not change; the COMPARISON was rewritten to
+    ``tuple(sqlite3.sqlite_version_info) < SQLITE_MIN_VERSION`` and the old
+    shape-matching extractor stopped seeing it. Reading the assignment cannot be
+    defeated by how the constant is later used, and this pins that.
+    """
+    _write(
+        tmp_path,
+        "lib/_db.py",
+        _DEFINITION
+        + "\ndef require():\n    if tuple(sqlite3.sqlite_version_info) < SQLITE_MIN_VERSION:\n"
+        + "        raise RuntimeError('below floor')\n",
+    )
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.declared_floor == "3.35.0"
+    assert evidence.floor_status == caps.FLOOR_DECLARED
+
+
+def test_a_moved_constant_fails_loudly_and_never_reports_no_floor(tmp_path):
+    """MUST-2, and the whole reason the fourth status exists.
+
+    The previous mechanism answered a moved constant with "this repository
+    declares no floor" — wrong in the direction that reads as reassuring, and it
+    survived a release. A named source that cannot be resolved must accuse the
+    extractor, not exonerate the repository.
+    """
+    _write(tmp_path, "lib/_db.py", "import sqlite3\n\nRENAMED_FLOOR = (3, 35, 0)\n")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.floor_status == caps.FLOOR_SOURCE_UNREADABLE
+    assert evidence.floor_status != caps.FLOOR_ABSENT
+    assert evidence.declared_floor is None
+    assert "SQLITE_MIN_VERSION" in evidence.floor_provenance["detail"]
+
+
+def test_a_missing_canonical_file_fails_loudly(tmp_path):
+    _write(tmp_path, "a/s.py", "import sqlite3\n")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.floor_status == caps.FLOOR_SOURCE_UNREADABLE
+    assert "does not exist" in evidence.floor_provenance["detail"]
+
+
+def test_a_non_literal_floor_is_not_guessed_at(tmp_path):
+    """A computed floor is not something an observation-only tool infers."""
+    _write(tmp_path, "lib/_db.py", "import sqlite3\n\nBASE = (3, 35, 0)\nSQLITE_MIN_VERSION = BASE\n")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.floor_status == caps.FLOOR_SOURCE_UNREADABLE
+    assert evidence.declared_floor is None
+
+
+def test_a_consumer_floor_cannot_override_the_canonical_one(tmp_path):
+    """One definition means one answer.
+
+    A call site declaring something stricter does not raise the floor here: the
+    repository decided where the floor lives, so a second number in a consumer is
+    a defect to notice elsewhere, not an input to average in.
+    """
+    _write(tmp_path, "lib/_db.py", "import sqlite3\n\nSQLITE_MIN_VERSION = (3, 35, 0)\n")
+    _write(tmp_path, "b/s.py", "import sqlite3\nassert sqlite3.sqlite_version_info >= (3, 45, 0)\n")
+    evidence = caps.scan_evidence(tmp_path, (SQLITE_CANONICAL,))["sqlite"]
+    assert evidence.declared_floor == "3.35.0"
+
+
+def test_the_shipped_registry_points_at_a_definition_that_exists():
+    """The pin that makes the next move of this constant fail loudly HERE.
+
+    Asserts against the real repository, not a fixture: the registry names a path
+    and a symbol, and this proves both still resolve and still yield the floor the
+    persistence framework enforces. If the constant is renamed or relocated again,
+    this fails at the rename instead of the reporter going quietly blind.
+    """
+    repo_root = Path(__file__).resolve().parents[4]
+    sqlite = {c.capability_id: c for c in caps.REGISTRY}["sqlite"]
+    assert sqlite.floor_source is not None, "the sqlite floor has one canonical definition; name it"
+
+    floor, line, detail = caps.read_canonical_floor(repo_root, sqlite.floor_source)
+    assert floor == "3.35.0", detail
+    assert line and line > 0
+
+    # And it is the same value the framework itself enforces at runtime.
+    from Gepetto.persistence._db import SQLITE_MIN_VERSION
+
+    assert floor == ".".join(str(part) for part in SQLITE_MIN_VERSION)
 
 
 # --------------------------------------------------------------------------

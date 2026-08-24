@@ -60,6 +60,7 @@ them through :func:`importlib.import_module` in an argv-list subprocess with
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from dataclasses import dataclass, field
@@ -94,6 +95,16 @@ EVIDENCE_NONE = "none-found"
 FLOOR_DECLARED = "declared"
 FLOOR_ABSENT = "no-floor-declared"
 FLOOR_UNPARSED = "version-dependent-usage-without-parsable-floor"
+# The fourth exists because of how the third failed. When the SQLite floor moved
+# to a single canonical constant (BL-133 AP-4.5), the scan stopped finding it and
+# reported FLOOR_ABSENT — "this repository declares no floor" — about a repository
+# that declares one in one obvious place. The reading was not merely wrong, it was
+# wrong in the direction that reads as reassuring, and it survived a release.
+#
+# A capability that names a canonical definition can therefore never fall back to
+# ABSENT: if the named source cannot be read, that is a fact about THIS EXTRACTOR
+# being out of date, and it says so.
+FLOOR_SOURCE_UNREADABLE = "canonical-floor-source-unreadable"
 
 CAPABILITY_TIMEOUT_SEC = 120
 
@@ -113,6 +124,26 @@ class RegistryError(ValueError):
     that registry data is inert; an entry that could carry punctuation into the
     probe source would end that argument, so it is rejected before anything runs.
     """
+
+
+@dataclass(frozen=True)
+class CanonicalFloor:
+    """Where a capability's floor is DEFINED, when exactly one place defines it.
+
+    The R-rule in one field: derive from the authoritative source, never
+    re-encode it. ``path`` is repo-relative and ``symbol`` is a module-level
+    constant in it; together they are an OD3-shaped anchor — a path plus a name,
+    never a position — so any reformatting of the cited file leaves them intact
+    and only the constant genuinely going away can invalidate them.
+
+    Declaring one changes where the floor comes from. The consuming-code scan
+    still runs and still records where consumers branch on the version, but it no
+    longer SUPPLIES the number: a capability with one canonical definition has one
+    answer, and reading it from five call sites is how the answer drifts.
+    """
+
+    path: str
+    symbol: str
 
 
 @dataclass(frozen=True)
@@ -136,6 +167,9 @@ class EmbeddedCapability:
     import_patterns: tuple[str, ...]
     evidence_suffixes: tuple[str, ...] = (".py",)
     note: str = ""
+    # Optional, and absent for a capability whose floor genuinely lives in the
+    # consuming code. When present it is authoritative — see :class:`CanonicalFloor`.
+    floor_source: CanonicalFloor | None = None
 
     def __post_init__(self) -> None:
         for label, value in (
@@ -165,10 +199,18 @@ REGISTRY: tuple[EmbeddedCapability, ...] = (
             r"^[ \t]*import\s+sqlite3\b",
             r"^[ \t]*from\s+sqlite3\s+import\b",
         ),
+        # The floor has ONE definition (PL ruling, AP-4.5 mini-wave MUST-1), and a
+        # persistence test forbids the M2-local constants that used to shadow it.
+        # This names that definition; it does not restate it.
+        floor_source=CanonicalFloor(
+            path="Gepetto/persistence/_db.py",
+            symbol="SQLITE_MIN_VERSION",
+        ),
         note=(
             "Registered because the repository proves the dependency: productive sqlite3 consumers in "
-            "Persistence, MK Governance, M2 and Registry, and M2's flow stores refuse to construct below a "
-            "declared floor. The floor is read from that code, never from this entry."
+            "Persistence, MK Governance, M2 and Registry, and every framework DB open calls "
+            "require_sqlite_floor(), which refuses below the floor. The floor is read from the single "
+            "definition named in floor_source, never from this entry and never from a call site."
         ),
     ),
 )
@@ -200,6 +242,11 @@ class CapabilityEvidence:
     contract_sites: list[dict[str, Any]] = field(default_factory=list)
     declared_floor: str | None = None
     floor_status: str = FLOOR_ABSENT
+    # Where the floor came from, when it came from a named definition. Path plus
+    # symbol are the durable half and are what a reader verifies; `line` is a
+    # convenience for jumping there and is regenerated every run — the same split
+    # `EvidenceSite` makes between its snippet and its line number.
+    floor_provenance: dict[str, Any] | None = None
     scanned_suffixes: tuple[str, ...] = (".py",)
 
     def to_dict(self) -> dict[str, Any]:
@@ -211,6 +258,7 @@ class CapabilityEvidence:
             "contract_sites": self.contract_sites,
             "declared_floor": self.declared_floor,
             "floor_status": self.floor_status,
+            "floor_provenance": self.floor_provenance,
             "scanned_suffixes": list(self.scanned_suffixes),
             "search_limit": (
                 "positive evidence only: files under the repository root with these suffixes, minus caches, "
@@ -260,6 +308,77 @@ def _tuple_assignment(name: str) -> re.Pattern[str]:
         rf"^[ \t]*{re.escape(name)}\s*(?::[^=]+)?=\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?(?:,\s*(\d+)\s*)?\)",
         re.MULTILINE,
     )
+
+
+def _int_tuple(node: ast.AST) -> tuple[int, ...] | None:
+    """The value of a literal tuple of ints, or ``None`` for anything else.
+
+    Deliberately narrow. A floor is a tuple of integers written out in full; a
+    computed one, or one assembled from other names, is not something this
+    reporter should be inferring, and returning ``None`` routes it to the loud
+    status rather than to a guess.
+    """
+    if not isinstance(node, ast.Tuple) or not node.elts:
+        return None
+    parts: list[int] = []
+    for element in node.elts:
+        if not isinstance(element, ast.Constant) or not isinstance(element.value, int):
+            return None
+        if isinstance(element.value, bool):
+            return None
+        parts.append(element.value)
+    return tuple(parts)
+
+
+def read_canonical_floor(repo_root: Path, source: CanonicalFloor) -> tuple[str | None, int | None, str]:
+    """Read the floor from the one file that defines it. Returns ``(floor, line, detail)``.
+
+    **Parsed, never imported**, and the choice is load-bearing twice over. The
+    reporter is pointed at a repository root that need not be the tree it is
+    itself running from, so an import would answer with the floor of whichever
+    copy happened to be on ``sys.path`` — the observation would silently describe
+    the wrong repository. And importing a scanned tree means executing it, which
+    an observation-only tool has no business doing to code it is inspecting.
+
+    ``ast`` rather than a regex for the same reason this function exists at all:
+    the previous mechanism matched the SHAPE of a comparison, and it broke when
+    the comparison was rewritten to ``tuple(sqlite3.sqlite_version_info) <
+    SQLITE_MIN_VERSION`` — a change that altered nothing about the floor. A parse
+    of the assignment cannot be defeated by how the constant is later used.
+    """
+    path = repo_root / source.path
+    if not path.is_file():
+        return None, None, f"canonical floor source {source.path} does not exist"
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as exc:
+        return None, None, f"canonical floor source {source.path} could not be parsed: {exc}"
+
+    for node in tree.body:
+        targets: list[ast.AST] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if not any(isinstance(t, ast.Name) and t.id == source.symbol for t in targets):
+            continue
+        if node.value is None:
+            continue
+        parts = _int_tuple(node.value)
+        if parts is None:
+            return (
+                None,
+                node.lineno,
+                f"{source.path}:{source.symbol} is not a literal tuple of integers",
+            )
+        padded = [str(p) for p in parts][:3]
+        while len(padded) < 3:
+            padded.append("0")
+        return ".".join(padded), node.lineno, "read from the canonical definition"
+
+    return None, None, f"{source.path} declares no module-level {source.symbol}"
 
 
 def _line_of(text: str, offset: int) -> int:
@@ -325,12 +444,13 @@ def scan_evidence(
             imports, floors = compiled[capability.capability_id]
             _attribute_file(evidence[capability.capability_id], rel, text, imports, floors)
 
+    by_id = {capability.capability_id: capability for capability in capabilities}
     for record in evidence.values():
         record.consumer_files = sorted(set(record.consumer_files))
         record.consumer_sites = sorted(record.consumer_sites, key=lambda s: (s.path, s.line))
         record.contract_sites = sorted(record.contract_sites, key=lambda s: (s["path"], s["line"]))
         record.status = EVIDENCE_POSITIVE if record.consumer_files else EVIDENCE_NONE
-        _settle_floor(record)
+        _settle_floor(record, repo_root, by_id[record.capability_id].floor_source)
     return evidence
 
 
@@ -378,14 +498,33 @@ def _attribute_file(
             )
 
 
-def _settle_floor(record: CapabilityEvidence) -> None:
-    """The binding floor is the highest one any consumer declares.
+def _settle_floor(
+    record: CapabilityEvidence,
+    repo_root: Path | None = None,
+    floor_source: CanonicalFloor | None = None,
+) -> None:
+    """Settle the floor: from the canonical definition if one is named, else from consumers.
 
-    Highest, not first: a floor is a refusal to run below a version, so two
-    consumers with different floors leave the system bound by the stricter one. A
-    site whose floor could not be read never lowers the answer — it downgrades the
-    *status* instead, so an unreadable floor cannot pass as no floor.
+    Two mechanisms, never two answers — a capability uses exactly one. Naming a
+    canonical definition says "this repository decided where the floor lives", and
+    from then on the consuming code is evidence of USE, not a second opinion about
+    the value.
     """
+    if floor_source is not None and repo_root is not None:
+        floor, line, detail = read_canonical_floor(repo_root, floor_source)
+        record.floor_provenance = {
+            "path": floor_source.path,
+            "symbol": floor_source.symbol,
+            "line": line,
+            "detail": detail,
+        }
+        record.declared_floor = floor
+        # No fallback to the consumer scan, and no fallback to ABSENT. Falling
+        # back would recreate the exact defect this replaces: a floor that exists
+        # and is not being read, reported as a floor that does not exist.
+        record.floor_status = FLOOR_DECLARED if floor else FLOOR_SOURCE_UNREADABLE
+        return
+
     parsed: list[tuple[Version, str]] = []
     unparsed = False
     for site in record.contract_sites:
@@ -506,8 +645,13 @@ def conformity(observed: str | None, floor: str | None) -> tuple[str, str]:
     already refuses to run below, which is the same kind of statement the three
     world checks make. Nothing here says a version ought to change.
     """
+    # Wording is deliberately neutral about WHERE the floor was read. Since
+    # AP-4.6 WO-3 a floor may come from a canonical definition rather than from
+    # the consumers, and a detail line that still said "consumers declare" would
+    # be citing the wrong source in exactly the report that exists to get
+    # provenance right. `floor_provenance` on the evidence names the source.
     if floor is None:
-        return UNKNOWN, "no consumer declares a floor for this capability; there is nothing to conform to"
+        return UNKNOWN, "no floor is declared for this capability; there is nothing to conform to"
     if observed is None:
         return UNKNOWN, f"the runtime did not report a version; the declared floor {floor} could not be applied"
     try:
@@ -515,8 +659,8 @@ def conformity(observed: str | None, floor: str | None) -> tuple[str, str]:
     except InvalidVersion:
         return UNKNOWN, f"observed {observed!r} or declared floor {floor!r} is not an orderable version"
     if left >= right:
-        return CONFORMS, f"runtime provides {observed}; consumers declare a floor of {floor}"
-    return VIOLATES, f"runtime provides {observed} but consumers refuse to run below {floor}"
+        return CONFORMS, f"runtime provides {observed}; the repository declares a floor of {floor}"
+    return VIOLATES, f"runtime provides {observed} but the repository refuses to run below {floor}"
 
 
 def observe_capability(

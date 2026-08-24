@@ -298,8 +298,9 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
         out.append("")
         out.append(
             "`runtime-bundled` is a management class, not a dependency row: nothing acquires these, and they move "
-            "only when their runtime moves. Each is observed only where the repository proves it is used, and the "
-            "floor it is judged against is read from that same consuming code."
+            "only when their runtime moves. Each is observed only where the repository proves it is used. The "
+            "floor it is judged against is read from the repository — from the single canonical definition where "
+            "one is named, otherwise from the consuming code itself — and the source is stated per capability below."
         )
         out.append("")
         out.append("| capability | provider | consumers | declared floor | world | version | bundled | conformity |")
@@ -332,8 +333,23 @@ def _runtime_context_section(report: dict[str, Any]) -> list[str]:
                     f"- **`{capability['capability_id']}`** — not probed: {capability['probe_skipped_reason']}"
                 )
                 continue
+            provenance = evidence.get("floor_provenance")
+            if provenance:
+                out.append(
+                    f"**`{capability['capability_id']}` — where the floor comes from "
+                    "(one canonical definition):**"
+                )
+                out.append("")
+                out.append(
+                    f"- `{provenance['path']}` → `{provenance['symbol']}`"
+                    + (f" (line {provenance['line']})" if provenance.get("line") else "")
+                    + f" — floor `{evidence['declared_floor'] or '—'}`"
+                )
+                out.append(f"  - {provenance['detail']}")
+                out.append("")
+
             sites = [site for site in evidence["contract_sites"] if site["declared_floor"]]
-            if sites:
+            if sites and not provenance:
                 out.append(
                     f"**`{capability['capability_id']}` — where the floor comes from "
                     f"({len(sites)} site(s), the strictest binds):**"
