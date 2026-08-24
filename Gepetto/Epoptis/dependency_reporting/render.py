@@ -374,8 +374,8 @@ def _declaration_section(observations: list[dict[str, Any]]) -> list[str]:
 
     This table is NOT lossy, and the contrast with the world table above it is
     the design. A world holds 110 packages and one line is the honest summary of
-    them; a world declares 16, every one of them is a line somebody wrote and can
-    change, and all 16 fit. Compressing this table would be hiding the only rows
+    them; a world declares 15, every one of them is a line somebody wrote and can
+    change, and all 15 fit. Compressing this table would be hiding the only rows
     on the page anyone can act on.
     """
     worlds = [o for o in observations if o.get("direct_declarations") is not None]
