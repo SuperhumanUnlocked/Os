@@ -36,10 +36,8 @@ import pytest
 from Gepetto.E3.tests.drill_harness import (
     CONTROL_STATE_ARCHIVE_DIRNAME,
     DEFAULT_BRANCH,
-    POWERSHELL_EDITIONS,
     DrillRepo,
     OwnerIdentity,
-    ShellEdition,
     build_drill_repo,
     current_owner,
     foreign_owner,
@@ -445,11 +443,10 @@ _RECORDED_RESULT_LINE: dict[str, bytes] = {
     "BLOCKED": b"RESULT=BLOCKED",
     "ERROR": b"RESULT=ERROR",
 }
-# PowerShell 7 terminates a redirected host line with CRLF and 5.1 with LF. That
-# is the edition's choice, not the controller's, so both are recorded - but the
-# terminator must still be one of them, which an escape sequence appended to the
-# line would not be.
-_RECORDED_TERMINATORS = (b"\r\n", b"\n")
+# PowerShell 7 terminates a redirected host line with CRLF. Recorded rather than
+# assumed: what this guards is that the block ends on a real newline, which an
+# escape sequence appended to the line would not be.
+_RECORDED_TERMINATORS = (b"\r\n",)
 _ESCAPE = b"\x1b"
 
 
@@ -486,12 +483,7 @@ def _assert_block_bytes(
     assert captured.stdout.endswith(_RECORDED_TERMINATORS), captured.stdout[-16:]
 
 
-@pytest.mark.parametrize(
-    "edition", POWERSHELL_EDITIONS, ids=lambda edition: edition.name,
-)
-def test_the_captured_block_is_byte_identical_under_both_editions(
-    lane: DrillRepo, edition: ShellEdition,
-) -> None:
+def test_the_captured_block_is_byte_identical(lane: DrillRepo) -> None:
     """AP-11.5: the RESULT line renders coloured, and captures uncoloured.
 
     Colour is console state here, never bytes -- a `-ForegroundColor` rendering
@@ -501,10 +493,10 @@ def test_the_captured_block_is_byte_identical_under_both_editions(
     made on the raw bytes of a PASS, a BLOCKED and an ERROR path.
     """
     _assert_block_bytes(
-        lane.run_dev_lanes_bytes("status", edition=edition), "PASS", EXIT_OK,
+        lane.run_dev_lanes_bytes("status"), "PASS", EXIT_OK,
     )
     _assert_block_bytes(
-        lane.run_dev_lanes_bytes("abort", edition=edition), "BLOCKED", EXIT_ILLEGAL,
+        lane.run_dev_lanes_bytes("abort"), "BLOCKED", EXIT_ILLEGAL,
     )
 
     assert _prepare(lane).returncode == EXIT_OK
@@ -514,7 +506,7 @@ def test_the_captured_block_is_byte_identical_under_both_editions(
         "not a dir", encoding="utf-8",
     )
     _assert_block_bytes(
-        lane.run_dev_lanes_bytes("abort", edition=edition), "ERROR", EXIT_ERROR,
+        lane.run_dev_lanes_bytes("abort"), "ERROR", EXIT_ERROR,
     )
 
 

@@ -166,8 +166,9 @@ function Exit-Controller {
         instead of guessing from prose, and a refusal is distinguishable from a
         red run by more than an exit code nobody sees.
 
-        Four short self-contained lines: Windows PowerShell 5.1 hard-wraps
-        console output mid-phrase, so no fact may share a line with another.
+        Four short self-contained lines: a console that hard-wraps output
+        mid-phrase must not be able to split one fact across two lines, so no
+        fact ever shares a line with another.
 
         RESULT and the exit code now say the same thing: 0 PASS, 2 BLOCKED,
         3 ERROR, with 1 (FAIL) reserved for a rendered verdict this tool never

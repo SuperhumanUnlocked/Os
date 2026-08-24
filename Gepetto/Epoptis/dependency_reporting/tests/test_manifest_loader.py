@@ -324,7 +324,10 @@ def test_comparison_caps_come_from_meta(good_doc, manifest_factory):
 
 def test_real_manifest_passes_all_nine():
     manifest = load_manifest(REAL_MANIFEST)
-    assert len(manifest.rows) >= 12
+    # 11 since BL-133 AP-4.7 WO-2 retired the `powershell-5-1` row with the
+    # dual-edition matrix it governed. A floor, not an equality: it catches a
+    # manifest that silently lost rows, and an addition never trips it.
+    assert len(manifest.rows) >= 11
     assert manifest.comparison_caps("os-build") == frozenset({"equal", "incomparable"})
     assert manifest.comparison_caps("semver") == frozenset({"equal", "behind", "ahead", "incomparable"})
 

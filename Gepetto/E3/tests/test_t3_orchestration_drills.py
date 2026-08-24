@@ -52,7 +52,7 @@ from Gepetto.E3.tests.drill_harness import (
     BUNDLE_NAME,
     CONTROL_STATE_FILENAME,
     DEFAULT_BRANCH,
-    POWERSHELL_EDITIONS,
+    PWSH,
     DrillRepo,
     build_drill_repo,
     current_owner,
@@ -174,9 +174,8 @@ def _run_out_of_band(repo: DrillRepo, command: str):
     the run, given nothing but the line the run printed -- no PYTHONPATH, no
     working directory inside the lane, no arguments this side composed.
     """
-    edition = POWERSHELL_EDITIONS[0]
     return subprocess.run(
-        [str(edition.path), "-NoProfile", "-NonInteractive",
+        [str(PWSH), "-NoProfile", "-NonInteractive",
          "-ExecutionPolicy", "Bypass", "-Command", command],
         capture_output=True, text=True, cwd=str(repo.base), env=repo.env, check=False,
     )

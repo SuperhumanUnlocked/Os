@@ -52,7 +52,10 @@ def test_live_run_succeeds_and_mutates_nothing(tmp_path):
     assert not moved, f"live run mutated machine state: {moved}"
 
     assert report["run"]["status"] == "SUCCESS"
-    assert report["run"]["row_count"] >= 12
+    # 11 since BL-133 AP-4.7 WO-2 retired the `powershell-5-1` row with the
+    # dual-edition matrix it governed. A floor, not an equality: it catches a
+    # manifest that silently lost rows, and an addition never trips it.
+    assert report["run"]["row_count"] >= 11
     assert all(o["observed_at"] for o in report["observations"])
 
     blob = json.dumps(report)

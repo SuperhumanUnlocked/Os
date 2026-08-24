@@ -34,14 +34,14 @@ from Gepetto.E3.tests.drill_harness import (
     CONTROL_STATE_COMMON_KEYS,
     CONTROL_STATE_SCHEMA_VERSION,
     DEFAULT_BRANCH,
-    POWERSHELL_EDITIONS,
+    PWSH,
     DrillError,
     DrillRepo,
     Upstream,
     build_drill_repo,
     current_owner,
     foreign_owner,
-    powershell_editions,
+    resolve_pwsh,
     requires_git,
 )
 
@@ -291,11 +291,10 @@ def test_builders_leave_cwd_and_environment_unchanged(tmp_path: Path) -> None:
 
 # --- PowerShell probe -----------------------------------------------------
 
-def test_powershell_probe_reports_resolvable_editions() -> None:
-    editions = powershell_editions()
-    assert editions == POWERSHELL_EDITIONS
-    assert len({edition.name for edition in editions}) == len(editions)
-    for edition in editions:
-        assert edition.path.is_file()
-    if not editions:
-        pytest.skip("no PowerShell edition installed; the drills that need one skip")
+def test_powershell_probe_resolves_the_one_supported_interpreter() -> None:
+    resolved = resolve_pwsh()
+    assert resolved == PWSH
+    if resolved is None:
+        pytest.skip("pwsh not installed; the drills that need it skip")
+    assert resolved.is_file()
+    assert resolved.is_absolute()

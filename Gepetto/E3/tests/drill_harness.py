@@ -144,9 +144,6 @@ _SCOPE_PLACEHOLDERS: tuple[str, ...] = (
     "Gepetto/Epoptis/dependency_reporting/tests",
 )
 
-# A fixed name list, never a scan: a future preview install must not silently
-# become a mandatory drill platform.
-_EDITIONS = ("pwsh", "powershell")
 
 git_path = shutil.which("git")
 requires_git = pytest.mark.skipif(git_path is None, reason="git not available")
@@ -255,48 +252,28 @@ class LaneRootFacts:
     tip: str
 
 
-@dataclass(frozen=True, slots=True)
-class ShellEdition:
-    """An installed PowerShell edition, deduplicated by resolved path.
+def resolve_pwsh() -> Path | None:
+    """The one supported interpreter, or None when it is not installed.
 
-    The drills run on the first one; the tuple exists so `requires_powershell`
-    can tell "none installed" from "one installed under two names".
+    PowerShell 7 is the only shell the drills run under (PL SYSTEM DECISION
+    2026-08-24, BL-133 AP-4.7); Windows PowerShell 5.1 was a second tested
+    platform until then. Resolved by name and never scanned, so a future preview
+    install cannot quietly become a mandatory drill platform.
     """
-
-    name: str
-    path: Path
-
-
-def powershell_editions() -> tuple[ShellEdition, ...]:
-    """Installed PowerShell editions, deduplicated by resolved path.
-
-    One binary reached under two names is one platform, not two.
-    """
-    found: list[ShellEdition] = []
-    seen: set[str] = set()
-    for name in _EDITIONS:
-        resolved = shutil.which(name)
-        if resolved is None:
-            continue
-        path = Path(resolved).resolve()
-        key = os.path.normcase(str(path))
-        if key in seen:
-            continue
-        seen.add(key)
-        found.append(ShellEdition(name, path))
-    return tuple(found)
+    resolved = shutil.which("pwsh")
+    return Path(resolved).resolve() if resolved else None
 
 
-POWERSHELL_EDITIONS = powershell_editions()
+PWSH = resolve_pwsh()
 requires_powershell = pytest.mark.skipif(
-    not POWERSHELL_EDITIONS, reason="no PowerShell edition available"
+    PWSH is None, reason="PowerShell 7 (pwsh) not available"
 )
 
 
-def _first_edition() -> ShellEdition:
-    if not POWERSHELL_EDITIONS:
-        raise DrillError("no PowerShell edition available")
-    return POWERSHELL_EDITIONS[0]
+def _pwsh() -> Path:
+    if PWSH is None:
+        raise DrillError("PowerShell 7 (pwsh) not available")
+    return PWSH
 
 
 def _process_start_time(pid: int) -> str:
@@ -758,7 +735,6 @@ class DrillRepo:
         *extra: str,
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
-        edition: ShellEdition | None = None,
         repo_root: Path | None = None,
     ) -> tuple[list[str], dict[str, str]]:
         """The exact argv and environment a controller drill runs with.
@@ -767,14 +743,14 @@ class DrillRepo:
         run: a byte-identity drill that built its own command line would be
         comparing two different invocations and calling the difference a defect.
         """
-        chosen = edition or _first_edition()
+        chosen = _pwsh()
         env = {**self._env, "PYTHONPATH": str(self.root)}
         env.pop("GEPETTO_HOOK_SELFTEST", None)
         if env_extra:
             env.update(env_extra)
         root = self.root if repo_root is None else repo_root
         argv = [
-            str(chosen.path), "-NoProfile", "-NonInteractive",
+            str(chosen), "-NoProfile", "-NonInteractive",
             "-ExecutionPolicy", "Bypass", "-File", str(tool),
             command, "-RepoRoot", str(root), *extra,
         ]
@@ -808,19 +784,16 @@ class DrillRepo:
         *extra: str,
         env_extra: dict[str, str] | None = None,
         tool: Path = CONTROLLER,
-        edition: ShellEdition | None = None,
         repo_root: Path | None = None,
     ) -> subprocess.CompletedProcess[bytes]:
         """The same run as :meth:`run_dev_lanes`, captured as raw bytes.
 
         Text mode is the wrong instrument for a byte question: it decodes, and it
         collapses CRLF to LF, so an escape sequence smuggled into the result block
-        could survive the assertion that says there is none. The edition is a
-        parameter here because the block is captured by both of them.
+        could survive the assertion that says there is none.
         """
         argv, env = self._dev_lanes_invocation(
-            command, *extra, env_extra=env_extra, tool=tool, edition=edition,
-            repo_root=repo_root,
+            command, *extra, env_extra=env_extra, tool=tool, repo_root=repo_root,
         )
         return subprocess.run(
             argv, capture_output=True, cwd=str(self.root), env=env, check=False,
@@ -1155,7 +1128,7 @@ class DrillRepo:
             actual_context=context,
             lane_root=root,
             canonical_python=Path(canonical_python).resolve(),
-            powershell_path=Path(_first_edition().path),
+            powershell_path=_pwsh(),
             runner=runner,
         )
         target = self.receipt_path(batch_id)

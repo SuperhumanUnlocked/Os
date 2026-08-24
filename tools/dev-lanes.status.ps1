@@ -82,8 +82,9 @@ function Get-BranchType([string]$branch) {
 }
 
 function Write-Field([string]$key, [string]$value) {
-    <# One short KEY: value per line. Windows PowerShell 5.1 hard-wraps long
-       output mid-phrase, so no two facts ever share a line. #>
+    <# One short KEY: value per line. A console that hard-wraps long output
+       mid-phrase must never be able to merge or split a fact, so no two facts
+       ever share a line. #>
     Write-Host ("  {0}: {1}" -f $key, $value)
 }
 
