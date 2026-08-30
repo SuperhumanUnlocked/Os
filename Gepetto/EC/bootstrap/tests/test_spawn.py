@@ -1,0 +1,331 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Bootstrap Pane Spawn Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Tests.Spawn"
+# FilePath: "Gepetto/EC/bootstrap/tests/test_spawn.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Unit tests for pane spawn: script generation (tee to the transition log,
+#   pane holds open, no interactive read in the bootstrap), the argv-list
+#   wt.exe invocation with no shell, quoting, and the honest exit-code gap of
+#   the pane seam. One end-to-end check runs a generated script under pwsh.
+# DocID: "ec-bootstrap-test-spawn-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.Bootstrap.Spawn"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from Gepetto.EC.bootstrap.spawn import (
+    DirectSpawner,
+    ServiceLaunch,
+    SpawnResult,
+    WindowsTerminalSpawner,
+    pane_script,
+    quote_ps,
+    resolve_shell,
+    windows_terminal_argv,
+    write_pane_scripts,
+)
+
+
+def launch(identity="access", log="", **overrides) -> ServiceLaunch:
+    payload = {
+        "identity": identity,
+        "display_name": f"{identity.title()} Service",
+        "argv": (r"D:\repo\.venv\Scripts\python.exe", "-m", f"pkg.{identity}"),
+        "cwd": r"D:\repo",
+        "env": {"GEPETTO_ACCESS_PORT": "8100"},
+        "log_path": log,
+    }
+    payload.update(overrides)
+    return ServiceLaunch(**payload)
+
+
+class TestPaneScript:
+    def test_the_argv_appears_in_full(self):
+        script = pane_script(launch())
+        assert "python.exe" in script
+        assert "-m" in script and "pkg.access" in script
+
+    def test_env_is_written_into_the_pane(self):
+        assert "$env:GEPETTO_ACCESS_PORT = '8100'" in pane_script(launch())
+
+    def test_the_working_directory_is_set(self):
+        assert "Set-Location -LiteralPath 'D:\\repo'" in pane_script(launch())
+
+    def test_output_tees_rather_than_redirects(self):
+        # P2 + AC5 together: a plain redirect would satisfy the file minimum
+        # and silently destroy the operator's live pane.
+        script = pane_script(launch(log=r"D:\logs\access.log"))
+        assert "Tee-Object" in script
+        assert "*>&1" in script
+        assert ">" not in script.replace("*>&1", "")
+
+    def test_without_a_log_path_there_is_no_tee(self):
+        assert "Tee-Object" not in pane_script(launch())
+
+    def test_the_pane_holds_open_after_the_service_exits(self):
+        # P2: pane lifetime owns service lifetime; window-close is the stop path.
+        script = pane_script(launch())
+        assert "Start-Sleep" in script
+        assert "close the window" in script
+
+    def test_the_pane_never_asks_for_input(self):
+        # Legacy panes ended in Read-Host. The pane holds itself open with a
+        # sleep instead, so nothing waits on a keystroke.
+        assert "Read-Host" not in pane_script(launch())
+
+    def test_the_exit_code_is_echoed_for_the_operator(self):
+        assert "$LASTEXITCODE" in pane_script(launch())
+
+    def test_the_window_title_is_the_display_name(self):
+        assert "WindowTitle = 'Access Service'" in pane_script(launch())
+
+    def test_identity_is_used_when_no_display_name_exists(self):
+        assert "WindowTitle = 'access'" in pane_script(launch(display_name=""))
+
+
+class TestQuoting:
+    @pytest.mark.parametrize(
+        ("raw", "quoted"),
+        [
+            ("plain", "'plain'"),
+            (r"D:\path with space\x", r"'D:\path with space\x'"),
+            ("it's", "'it''s'"),
+            ("", "''"),
+        ],
+    )
+    def test_values_are_single_quoted_and_escaped(self, raw, quoted):
+        assert quote_ps(raw) == quoted
+
+    def test_a_path_with_a_quote_cannot_break_out_of_the_script(self):
+        script = pane_script(launch(cwd="D:\\a'; Remove-Item C:\\ ;'"))
+        # The injected quote is doubled, so it stays inside the string literal.
+        assert "''" in script
+        assert "Remove-Item" in script  # present as data...
+        assert "\n Remove-Item" not in script  # ...never as a statement
+
+
+class TestWindowsTerminalArgv:
+    def _argv(self, count=3):
+        launches = [launch(f"svc{i}") for i in range(count)]
+        scripts = [Path(f"D:/logs/pane-svc{i}.ps1") for i in range(count)]
+        return windows_terminal_argv(scripts, launches, shell=r"C:\pwsh.exe"), launches
+
+    def test_it_is_an_argv_list_not_a_command_string(self):
+        argv, _ = self._argv()
+        assert isinstance(argv, tuple)
+        assert all(isinstance(item, str) for item in argv)
+
+    def test_no_shell_sits_between_the_bootstrap_and_wt(self):
+        # The legacy `cmd /c wt.exe "...long string..."` is where the genesis
+        # quoting fragility lived.
+        argv, _ = self._argv()
+        assert "cmd" not in argv
+        assert "/c" not in argv
+        assert argv[0] == "wt.exe"
+
+    def test_the_first_service_opens_a_tab_and_the_rest_split(self):
+        argv, _ = self._argv(3)
+        assert argv.count("new-tab") == 1
+        assert argv.count("split-pane") == 2
+
+    def test_separators_are_their_own_arguments(self):
+        argv, _ = self._argv(3)
+        assert argv.count(";") == 2
+
+    def test_every_pane_runs_the_resolved_shell_not_a_bare_name(self):
+        argv, launches = self._argv(2)
+        # The genesis defect was the literal "powershell.exe", which silently
+        # meant 5.1 no matter who launched the tool.
+        assert argv.count(r"C:\pwsh.exe") == len(launches)
+        assert "powershell.exe" not in argv
+
+    def test_every_pane_gets_its_own_script(self):
+        argv, launches = self._argv(3)
+        files = [item for item in argv if item.endswith(".ps1")]
+        assert len(files) == len(launches)
+        assert len(set(files)) == len(launches)
+
+    def test_single_service_needs_no_separator(self):
+        argv, _ = self._argv(1)
+        assert ";" not in argv
+        assert "split-pane" not in argv
+
+    def test_mismatched_inputs_are_refused(self):
+        with pytest.raises(ValueError, match="exactly one pane script"):
+            windows_terminal_argv([Path("a.ps1")], [launch(), launch("b")], shell="p")
+
+    def test_an_empty_campaign_is_refused(self):
+        with pytest.raises(ValueError, match="at least one service"):
+            windows_terminal_argv([], [], shell="p")
+
+
+class TestWriteScripts:
+    def test_one_script_per_service_named_by_identity(self, tmp_path):
+        written = write_pane_scripts([launch("access"), launch("router")], tmp_path)
+        assert {path.name for path in written} == {"pane-access.ps1", "pane-router.ps1"}
+        assert all(path.read_text(encoding="utf-8") for path in written)
+
+    def test_the_directory_is_created(self, tmp_path):
+        write_pane_scripts([launch()], tmp_path / "deep" / "nested")
+        assert (tmp_path / "deep" / "nested" / "pane-access.ps1").is_file()
+
+
+class TestWindowsTerminalSpawner:
+    def test_a_successful_launch_reports_every_service_started(self, tmp_path):
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        spawner = WindowsTerminalSpawner(tmp_path, shell="pwsh.exe", runner=runner)
+        results = spawner.spawn([launch("a", log="a.log"), launch("b", log="b.log")])
+        assert [item.identity for item in results] == ["a", "b"]
+        assert all(item.started for item in results)
+        assert len(calls) == 1  # one window, all panes
+
+    def test_the_pane_seam_cannot_observe_a_service_exit_code(self, tmp_path):
+        # Honest by construction: wt.exe returns as soon as the panes exist.
+        spawner = WindowsTerminalSpawner(
+            tmp_path,
+            shell="pwsh.exe",
+            runner=lambda argv, **kw: subprocess.CompletedProcess(argv, 0, "", ""),
+        )
+        assert all(item.exit_code is None for item in spawner.spawn([launch()]))
+
+    def test_a_failing_wt_marks_every_service_not_started(self, tmp_path):
+        spawner = WindowsTerminalSpawner(
+            tmp_path,
+            shell="pwsh.exe",
+            runner=lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "boom"),
+        )
+        results = spawner.spawn([launch("a"), launch("b")])
+        assert not any(item.started for item in results)
+        assert all("boom" in item.detail for item in results)
+
+    def test_an_os_error_is_classified_not_raised(self, tmp_path):
+        def runner(argv, **kwargs):
+            raise OSError("wt.exe missing")
+
+        spawner = WindowsTerminalSpawner(tmp_path, shell="pwsh.exe", runner=runner)
+        results = spawner.spawn([launch()])
+        assert not results[0].started
+        assert "wt.exe missing" in results[0].detail
+
+    def test_a_missing_shell_fails_every_service_with_a_named_cause(self, tmp_path):
+        spawner = WindowsTerminalSpawner(
+            tmp_path, shell=None, runner=lambda *a, **k: None, terminal="wt.exe"
+        )
+        spawner._shell = None  # force resolution
+        import Gepetto.EC.bootstrap.spawn as module
+
+        original = module.shutil.which
+        module.shutil.which = lambda name: None
+        try:
+            results = spawner.spawn([launch()])
+        finally:
+            module.shutil.which = original
+        assert not results[0].started
+        assert "PowerShell 7" in results[0].detail
+
+    def test_no_services_means_no_invocation(self, tmp_path):
+        called = []
+        spawner = WindowsTerminalSpawner(
+            tmp_path, shell="pwsh.exe", runner=lambda *a, **k: called.append(a)
+        )
+        assert spawner.spawn([]) == ()
+        assert called == []
+
+
+class TestResolveShell:
+    def test_an_explicit_shell_is_returned_unchanged(self):
+        assert resolve_shell(r"C:\custom\pwsh.exe") == r"C:\custom\pwsh.exe"
+
+    def test_a_missing_pwsh_raises_with_no_silent_downgrade(self, monkeypatch):
+        monkeypatch.setattr(shutil, "which", lambda name: None)
+        with pytest.raises(FileNotFoundError, match="no fallback"):
+            resolve_shell()
+
+
+class TestDirectSpawner:
+    def test_it_reports_a_pid_and_can_observe_an_exit_code(self, tmp_path):
+        class Handle:
+            pid = 4242
+
+            def poll(self):
+                return None
+
+        spawner = DirectSpawner(runner=lambda *a, **k: Handle())
+        result = spawner.spawn([launch()])[0]
+        assert result.started
+        assert result.pid == 4242
+
+    def test_a_failed_spawn_is_classified(self, tmp_path):
+        def runner(*args, **kwargs):
+            raise OSError("no such file")
+
+        result = DirectSpawner(runner=runner).spawn([launch()])[0]
+        assert not result.started
+        assert "no such file" in result.detail
+
+
+class TestServiceLaunchContract:
+    def test_an_empty_argv_is_refused(self):
+        with pytest.raises(ValueError, match="non-empty argv"):
+            ServiceLaunch(identity="x", display_name="X", argv=(), cwd="D:/")
+
+    def test_spawn_results_are_frozen(self):
+        from dataclasses import FrozenInstanceError
+
+        result = SpawnResult("a", True, "ok")
+        with pytest.raises(FrozenInstanceError):
+            result.started = False  # type: ignore[misc]
+
+
+@pytest.mark.skipif(
+    shutil.which("pwsh") is None, reason="PowerShell 7 is required for the pane script"
+)
+def test_a_generated_pane_script_really_tees_to_the_transition_log(tmp_path):
+    """The AC5 file-capture minimum, proven rather than asserted.
+
+    Runs a generated pane script for real -- no Windows Terminal, no ports, a
+    trivial inner command -- and checks the output reached the log file. The
+    pane tail is stripped first so the script terminates.
+    """
+    log = tmp_path / "svc.log"
+    spec = ServiceLaunch(
+        identity="svc",
+        display_name="Probe Service",
+        argv=("cmd.exe", "/c", "echo", "hello-from-service"),
+        cwd=str(tmp_path),
+        env={"GEPETTO_PROBE": "1"},
+        log_path=str(log),
+    )
+    body = pane_script(spec).split("Write-Host '[exit] '")[0]
+    script = tmp_path / "pane.ps1"
+    script.write_text(body, encoding="utf-8")
+
+    subprocess.run(
+        [shutil.which("pwsh"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert log.is_file()
+    assert "hello-from-service" in log.read_text(encoding="utf-8", errors="replace")

@@ -22,7 +22,7 @@
 **Describes Code Version:** v0.1.0-dev
 **Last Updated:** 2026-08-29
 **Maintainer:** Mirko Kubin
-**Status:** Draft — decision core only (BL-085 AP-1). Apply/lock/wrappers NOT present.
+**Status:** Draft — decision core (AP-1) + apply (AP-2). Entry wrappers NOT present (AP-3).
 
 ---
 
@@ -44,6 +44,13 @@
 | `probes.collect_persistence_dry_run(interpreter=None, *, timeout=120.0)` | **impure** | Run `preflight --dry-run` | `PersistenceDryRun` |
 | `probes.prove_port_usable(port, host="127.0.0.1", *, attempts=3, timeout=0.25)` | **impure** | Bounded bind proof | `PortUsabilityProof` |
 | `probes.spark_warning()` | **impure** | Loader degraded-provisioning signal | `str \| None` |
+| `apply(plan, runtime, *, facts=None)` | **impure** | Execute the plan; terminal report | `CampaignReport` |
+| `campaign_outcome(transitions, facts=None)` | pure | Aggregate per-service outcomes (L4) | `(verdict, cause, detail)` |
+| `export_env(env_map, environ)` | **impure** | Write the L3 map; invents nothing | `dict[str, str]` |
+| `render(report)` | pure | Final report text | `str` |
+| `default_runtime(...)` | **impure** | Wire WT panes + real DB preflight | `Runtime` |
+| `probes.probe_startup_evidence(fact, context)` | **impure** | Declared evidence, read-only | `(bool, str)` |
+| `probes.observe_ports(ports)` | **impure** | Listeners + TIME_WAIT, tree-aware | `dict[int, PortObservation]` |
 
 ### Quick Example
 
@@ -172,16 +179,42 @@ Module is EC-owned at `Gepetto/EC/bootstrap/`. The stable entry wrappers (AP-3) 
 
 ---
 
+## Apply (AP-2)
+
+Fixed order in `campaign.apply`, every step a constraint:
+
+| # | Step | Why it sits here |
+|---|---|---|
+| 1 | acquire campaign lock | before anything mutates, so a second invocation refuses instead of racing (L1) |
+| 2 | mutating `Gepetto.persistence preflight` | the pre-spawn DB step, semantics unchanged, relocated into apply where mutation belongs |
+| 3 | ENV export from `plan.env_map` | P5: the Caddyfile dereferences `GEPETTO_*` at process start |
+| 4 | pane spawns for `PlanAction.START` only | one `wt.exe` argv list, all panes, no shell |
+| 5 | bounded startup-evidence waits | `evidence_requires` gated; no monitor, no unbounded poll |
+| 6 | final report → release lock → return | release on **every** terminal outcome |
+
+**Service outcomes** (Frame §9 state concepts, a third vocabulary distinct from plan actions and campaign terminals): `READY`, `ALREADY_RUNNING`, `STARTUP_FAILURE`, `BLOCKED`, `CONFLICT`, `NOT_STARTED`.
+
+**Campaign lock**: `<logs_dir>/bootstrap-campaign.lock`, JSON, created with `O_CREAT|O_EXCL`. Stale = recorded pid not live → cleared and reported as a warning. Live foreign holder → `FAILED(cause=CONFLICT)` with nothing else touched. `release()` never removes a lock that is no longer ours.
+
+**Capture**: `<logs_dir>/bootstrap/<service>.log` (truncated per campaign — that truncation *is* the current/last retention policy) plus `<logs_dir>/bootstrap/campaign.json`. Pane scripts tee, so output reaches the file **and** stays live on screen.
+
+**Exit codes**: `CampaignReport.exit_code` is 0 for `READY` and `DEGRADED_USABLE`, 1 for `FAILED`. A service exit code is recorded only when the seam can observe one — the WT seam cannot (`wt.exe` returns before the service does) and honestly reports `None`.
+
+---
+
 ## Constraints
 
 | ID | Constraint |
 |---|---|
 | D2 | No resident monitor, no STOP/RESTART lifecycle. After campaign exit **no lifecycle authority exists**; window-close is uncategorized operator destruction, not a `REQUESTED` transition. No later AP may grow a mini-monitor here. |
+| D2 | **Nothing is ever torn down.** A failed campaign leaves what it started running; the report names those services, their ports and `window-close = stop`. There is no teardown path in this module and adding one is a design change, not a fix. |
+| P2 | Panes hold themselves open after a service exits, and the bootstrap process contains **no** interactive read. The pane-side hold is the service-lifetime model; a `Read-Host` in the bootstrap would be the legacy defect returning. |
 | P5 | config -> ENV export **before** Caddy spawn; Caddy verified **after** backends |
 | P6 | Caddy keeps no admin endpoint; evidence is proxied |
 | AC8 | Config read only via the three loader callables; no ENV precedence knowledge |
+| L3 | Apply writes only the keys in `plan.env_map`, values unchanged. It derives nothing. |
 | — | `plan()` never calls `exit()`, never spawns, never touches the OS |
-| — | No service-name-specific branch outside `facts.py` |
+| — | No service-name-specific branch outside `facts.py` — asserted by test over `campaign.py`'s source |
 
 ---
 
@@ -191,4 +224,16 @@ Module is EC-owned at `Gepetto/EC/bootstrap/`. The stable entry wrappers (AP-3) 
 - Absent evidence is **not** success: `OWNED_BY_EXPECTED` without an evidence observation is `BLOCKED`, never `ALREADY_RUNNING`.
 - `prove_port_usable` does **not** set `SO_REUSEADDR` — on Windows that would answer a different question than the service's own bind.
 - Adding a `conftest.py` under `tests/` would mark this module as global test infrastructure to the evidence planner; shared builders live in `tests/support.py` for that reason.
-- `probes.py` is the only module here that touches the machine. Keep it that way or the purity test in `test_plan.py` fails.
+- **Never use `os.kill(pid, 0)` on Windows.** CPython maps signal 0 to `CTRL_C_EVENT` and calls
+  `GenerateConsoleCtrlEvent`, delivering a Ctrl+C to the whole console process group — it does not
+  ask whether a process exists, it interrupts the caller's own toolchain. `lock.process_is_live`
+  splits on platform: Win32 `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetExitCodeProcess`
+  via stdlib `ctypes`. No `psutil` — it is dev-group only and promoting it touches the MX surface.
+  A regression test asserts `os.kill` is never reached on win32.
+- Lock staleness needs **pid + `start_marker`** (process creation time). Pid alone is reused by the
+  OS. When identity cannot be confirmed the lock reads as **live**: one refused campaign is the
+  safe failure, two concurrent campaigns is not.
+- `probes.py` is the only module here that touches the machine **in the decision core**. Keep it that way or the purity test in `test_plan.py` fails. Apply (`campaign`/`spawn`/`lock`/`capture`) is impure by design and is excluded from that guard.
+- The pane seam reports `exit_code=None` **always**. That is honest, not missing: `wt.exe` returns as soon as the panes exist. Do not "fix" it by inventing a code.
+- `wt.exe` is invoked with an **argv list**, never a command string through `cmd /c`. The string form is where the genesis quoting defect lived.
+- Pane shell is a resolved absolute `pwsh` (PowerShell 7), never the literal `"powershell.exe"` — that literal is why every legacy service ran under 5.1 regardless of the invoking edition.

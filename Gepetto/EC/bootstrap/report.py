@@ -1,0 +1,220 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Bootstrap Final Report"
+# DocType: "Code"
+# CodeType: "Module"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Report"
+# FilePath: "Gepetto/EC/bootstrap/report.py"
+# Layer: "Execution"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The campaign's final report (amended L4): READY | DEGRADED_USABLE |
+#   FAILED(cause), per-service outcomes with classified causes, the living
+#   services a failed campaign leaves running, and the authority-vacuum
+#   statement (D2). Rendering is pure; nothing here stops anything.
+# DocID: "ec-bootstrap-report-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""The final report — the campaign's only externally meaningful output.
+
+Two statements in here are load-bearing rather than decorative.
+
+**Living services on a failed campaign.** The legacy launcher's `finally` tore
+everything down when any required service failed. D2 reverses that: already-
+started services stay running in their panes, and the report must therefore
+name them, with their ports, and say plainly how to stop them. A failed
+campaign that silently left processes behind would be worse than the teardown
+it replaced.
+
+**The authority vacuum.** After the bootstrap exits, nothing supervises these
+services. Window-close is the operator destroying them, not a lifecycle
+transition anybody recorded. Saying so in the report is what keeps a later AP
+from quietly growing a mini-monitor to fill the gap.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from .capture import TransitionRecord
+from .plan import CampaignCause, CampaignVerdict
+
+# Stated verbatim in every report, terminal or not. D2 makes this an invariant
+# of the design, not a courtesy note.
+AUTHORITY_VACUUM = (
+    "No lifecycle authority exists after this process exits. These services are "
+    "not supervised: nothing will restart, stop or observe them. Closing a "
+    "service's pane window is the operator destroying that process -- it is not "
+    "a recorded lifecycle transition."
+)
+
+STOP_HINT = "window-close = stop"
+
+
+@dataclass(frozen=True, slots=True)
+class LivingService:
+    """A service left running when the campaign ends."""
+
+    identity: str
+    display_name: str
+    port: int | None
+    started_by_this_campaign: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CampaignReport:
+    """The complete outcome of one campaign. Terminal by construction."""
+
+    verdict: CampaignVerdict
+    cause: CampaignCause
+    detail: str
+    transitions: tuple[TransitionRecord, ...] = ()
+    living: tuple[LivingService, ...] = ()
+    lock_detail: str = ""
+    campaign_path: str = ""
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+
+    def __post_init__(self) -> None:
+        # The same invariant StartPlan carries, restated where the campaign
+        # actually terminates: a FAILED report without a cause is the
+        # unexplained collapse P10 forbids.
+        if (self.verdict is CampaignVerdict.FAILED) != (self.cause is not CampaignCause.NONE):
+            raise ValueError(
+                f"campaign verdict {self.verdict.value} with cause {self.cause.value}: "
+                "FAILED requires a classified cause, and only FAILED may carry one"
+            )
+        if self.verdict is CampaignVerdict.PROCEED:
+            # PROCEED is an internal planner decision (L4) and may never be
+            # reported as a campaign outcome.
+            raise ValueError("PROCEED is not a campaign outcome and cannot be reported")
+
+    @property
+    def exit_code(self) -> int:
+        """0 for a usable system, 1 for a failed campaign.
+
+        DEGRADED_USABLE is a success: the complete required set is up and only
+        non-required services are missing. Reporting it as failure would
+        recreate the very behaviour AC9 removed.
+        """
+        return 1 if self.verdict is CampaignVerdict.FAILED else 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "verdict": self.verdict.value,
+            "cause": self.cause.value,
+            "detail": self.detail,
+            "lock": self.lock_detail,
+            "warnings": list(self.warnings),
+            "transitions": [record.to_dict() for record in self.transitions],
+            "living": [
+                {
+                    "identity": item.identity,
+                    "display_name": item.display_name,
+                    "port": item.port,
+                    "started_by_this_campaign": item.started_by_this_campaign,
+                }
+                for item in self.living
+            ],
+            "authority_vacuum": AUTHORITY_VACUUM,
+        }
+
+
+def _headline(report: CampaignReport) -> str:
+    if report.verdict is CampaignVerdict.FAILED:
+        return f"FAILED(cause={report.cause.value})"
+    return report.verdict.value
+
+
+def render(report: CampaignReport) -> str:
+    """Human-readable final report. Pure; stops nothing, starts nothing."""
+    width = 64
+    lines: list[str] = [
+        "=" * width,
+        f" Gepetto Workbench bootstrap -- {_headline(report)}",
+        "=" * width,
+        report.detail,
+        "",
+    ]
+
+    if report.transitions:
+        lines.append("Services:")
+        for record in report.transitions:
+            name = record.display_name or record.identity
+            port = f":{record.port}" if record.port is not None else ""
+            head = f"  [{record.outcome}] {name}{port}"
+            if record.cause:
+                head += f" -- {record.cause}"
+            lines.append(head)
+            if record.detail:
+                lines.append(f"      {record.detail}")
+            if record.exit_code is not None:
+                lines.append(f"      exit code: {record.exit_code}")
+            if record.argv:
+                lines.append(f"      argv: {record.argv_identity}")
+            if record.log_path:
+                lines.append(f"      log:  {record.log_path}")
+            for line in record.output_tail:
+                lines.append(f"      | {line}")
+        lines.append("")
+
+    if report.living:
+        # D2: a failed campaign leaves what it started running. Naming it is
+        # the whole point -- an unnamed leftover process is worse than a
+        # teardown.
+        started = [item for item in report.living if item.started_by_this_campaign]
+        lines.append(
+            "Still running (NOT stopped by this campaign — " + STOP_HINT + "):"
+        )
+        for item in report.living:
+            port = f":{item.port}" if item.port is not None else ""
+            origin = "started here" if item.started_by_this_campaign else "already running"
+            lines.append(f"  {item.display_name or item.identity}{port}  ({origin})")
+        if started and report.verdict is CampaignVerdict.FAILED:
+            lines.append(
+                "  The campaign failed but these were NOT torn down. Close their "
+                "pane windows to stop them."
+            )
+        lines.append("")
+
+    if report.warnings:
+        lines.append("Warnings:")
+        lines.extend(f"  {item}" for item in report.warnings)
+        lines.append("")
+
+    if report.lock_detail:
+        lines.append(f"Campaign lock: {report.lock_detail}")
+    if report.campaign_path:
+        lines.append(f"Campaign record: {report.campaign_path}")
+    lines.append("")
+    lines.append(AUTHORITY_VACUUM)
+    lines.append("=" * width)
+    return "\n".join(lines)
+
+
+def living_from(
+    transitions: Sequence[TransitionRecord],
+    running_outcomes: frozenset[str],
+    started_outcomes: frozenset[str],
+    ports: dict[str, int | None] | None = None,
+) -> tuple[LivingService, ...]:
+    """Which services are still up when the campaign ends, and how they got there."""
+    ports = ports or {}
+    return tuple(
+        LivingService(
+            identity=record.identity,
+            display_name=record.display_name,
+            port=record.port if record.port is not None else ports.get(record.identity),
+            started_by_this_campaign=record.outcome in started_outcomes,
+        )
+        for record in transitions
+        if record.outcome in running_outcomes
+    )

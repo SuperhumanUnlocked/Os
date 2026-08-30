@@ -34,11 +34,14 @@ measure bindability.
 
 from __future__ import annotations
 
+import functools
 import shutil
 import socket
 import subprocess
 import sys
-from collections.abc import Mapping
+import urllib.error
+import urllib.request
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +51,13 @@ from Gepetto.config.loader import (
     spark_defaulted_warning,
 )
 
-from .observations import EnvironmentObservation, PersistenceDryRun, PortUsabilityProof
+from .observations import (
+    EnvironmentObservation,
+    PersistenceDryRun,
+    PortObservation,
+    PortUsabilityProof,
+    ProcessObservation,
+)
 
 _MARKER = Path("config") / "runtime.json"
 
@@ -184,3 +193,146 @@ def prove_port_usable(
     return PortUsabilityProof(
         port=port, usable=False, attempts=max(1, attempts), detail=detail
     )
+
+
+def probe_startup_evidence(
+    fact, context: Mapping[str, Any], *, timeout: float = 2.0
+) -> tuple[bool, str]:
+    """Ask one service's declared startup evidence whether it answers yet.
+
+    Read-only: an HTTP GET against a health endpoint, or a listen check for a
+    `PORT_LISTEN` service. The bootstrap consumes the evidence each service
+    already publishes and defines no readiness contract of its own (D3 fence) --
+    notably S2's 200, which is process liveness and not a backend verdict.
+    """
+    from .facts import EvidenceKind, resolve_placeholders
+
+    evidence = fact.startup_evidence
+    if evidence.kind is EvidenceKind.PORT_LISTEN:
+        port = int(resolve_placeholders("{" + fact.port + "}", dict(context)))
+        proof = prove_port_usable(port, attempts=1)
+        # A port that can still be bound is a port nothing is listening on.
+        return (not proof.usable), (
+            f"port {port} listening" if not proof.usable else f"port {port} still free"
+        )
+
+    url = resolve_placeholders(evidence.target, dict(context))
+    request = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            status = response.status
+            body = response.read(400).decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as exc:
+        return False, f"{url} -> HTTP {exc.code}"
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        return False, f"{url} -> {type(exc).__name__}: {exc}"
+    return status == 200, f"{url} -> {status} {body[:160]}"
+
+
+def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
+    """Observe listeners and server-side TIME_WAIT for each port. Read-only.
+
+    Listener ownership is resolved tree-aware (F4): the uv trampoline means the
+    process holding the socket is the spawn's grandchild, so each listener
+    carries its ancestor command lines and the classifier matches against the
+    whole chain rather than one pid.
+    """
+    wanted = {int(port) for port in ports}
+    listeners: dict[int, list[ProcessObservation]] = {port: [] for port in wanted}
+    time_wait: dict[int, int] = dict.fromkeys(wanted, 0)
+
+    for local_port, state, pid in _tcp_rows():
+        if local_port not in wanted:
+            continue
+        if state == "LISTEN" and pid:
+            listeners[local_port].append(_process_observation(pid))
+        elif state == "TIME_WAIT":
+            time_wait[local_port] += 1
+
+    return {
+        port: PortObservation(
+            port=port,
+            listeners=tuple(listeners[port]),
+            time_wait=time_wait[port],
+        )
+        for port in sorted(wanted)
+    }
+
+
+def _tcp_rows() -> list[tuple[int, str, int]]:
+    """(local_port, state, pid) for every IPv4/IPv6 TCP row `netstat` reports."""
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["netstat", "-ano", "-p", "TCP"],
+            capture_output=True, text=True, timeout=30.0, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows: list[tuple[int, str, int]] = []
+    for line in completed.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 4 or not parts[0].upper().startswith("TCP"):
+            continue
+        local, state = parts[1], parts[3].upper()
+        pid = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
+        _, _, port_text = local.rpartition(":")
+        if not port_text.isdigit():
+            continue
+        rows.append((int(port_text), state, pid))
+    return rows
+
+
+def _process_observation(pid: int) -> ProcessObservation:
+    command_lines = _command_lines()
+    parents = _parent_map()
+    chain: list[str] = []
+    seen: set[int] = set()
+    current = parents.get(pid, 0)
+    while current and current not in seen:
+        seen.add(current)
+        chain.append(command_lines.get(current, ""))
+        current = parents.get(current, 0)
+    return ProcessObservation(
+        pid=pid,
+        command_line=command_lines.get(pid, ""),
+        ancestor_command_lines=tuple(line for line in chain if line),
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _process_table() -> tuple[dict[int, str], dict[int, int]]:
+    """One CIM query for every process: command line and parent pid."""
+    script = (
+        "Get-CimInstance Win32_Process | "
+        "ForEach-Object { '{0}`t{1}`t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
+    )
+    command_lines: dict[int, str] = {}
+    parents: dict[int, int] = {}
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        return command_lines, parents
+    try:
+        completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            [shell, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=60.0, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return command_lines, parents
+    for line in completed.stdout.splitlines():
+        pid_text, _, rest = line.partition("\t")
+        parent_text, _, cmdline = rest.partition("\t")
+        if not pid_text.strip().isdigit():
+            continue
+        pid = int(pid_text.strip())
+        command_lines[pid] = cmdline.strip()
+        if parent_text.strip().isdigit():
+            parents[pid] = int(parent_text.strip())
+    return command_lines, parents
+
+
+def _command_lines() -> dict[int, str]:
+    return _process_table()[0]
+
+
+def _parent_map() -> dict[int, int]:
+    return _process_table()[1]

@@ -53,6 +53,14 @@ Boundary:
 
 from __future__ import annotations
 
+from .campaign import (
+    Runtime,
+    apply,
+    campaign_outcome,
+    default_runtime,
+    export_env,
+)
+from .capture import CaptureStore, TransitionRecord
 from .facts import (
     SERVICE_FACTS,
     CwdAnchor,
@@ -64,6 +72,7 @@ from .facts import (
     fact_for,
     resolve_placeholders,
 )
+from .lock import CampaignLock, LockHolder, LockOutcome
 from .observations import (
     CampaignObservations,
     EnvironmentObservation,
@@ -91,23 +100,47 @@ from .preflight import (
     required_env_keys,
     run_preflight,
 )
+from .report import AUTHORITY_VACUUM, CampaignReport, LivingService, render
+from .spawn import (
+    DirectSpawner,
+    ServiceLaunch,
+    Spawner,
+    SpawnResult,
+    WindowsTerminalSpawner,
+)
 
 __version__ = "0.1.0-dev"
 
 __all__ = [
-    "SERVICE_FACTS",
+    "apply",
+    "AUTHORITY_VACUUM",
     "BlockReason",
+    "caddyfile_env_keys",
+    "campaign_outcome",
     "CampaignCause",
+    "CampaignLock",
     "CampaignObservations",
+    "CampaignReport",
     "CampaignVerdict",
+    "CaptureStore",
     "CheckStatus",
+    "classify_port",
     "CwdAnchor",
+    "default_runtime",
+    "DirectSpawner",
     "EnvironmentObservation",
     "EvidenceKind",
     "EvidenceObservation",
+    "export_env",
+    "fact_for",
     "LaunchKind",
     "LaunchSpec",
+    "LivingService",
+    "LockHolder",
+    "LockOutcome",
+    "owner_signature",
     "PersistenceDryRun",
+    "plan",
     "PlanAction",
     "PortClass",
     "PortClassification",
@@ -116,16 +149,19 @@ __all__ = [
     "PreflightCheck",
     "PreflightResult",
     "ProcessObservation",
-    "ServiceFact",
-    "ServicePlan",
-    "StartPlan",
-    "StartupEvidence",
-    "caddyfile_env_keys",
-    "classify_port",
-    "fact_for",
-    "owner_signature",
-    "plan",
+    "render",
     "required_env_keys",
     "resolve_placeholders",
     "run_preflight",
+    "Runtime",
+    "SERVICE_FACTS",
+    "ServiceFact",
+    "ServiceLaunch",
+    "ServicePlan",
+    "Spawner",
+    "SpawnResult",
+    "StartPlan",
+    "StartupEvidence",
+    "TransitionRecord",
+    "WindowsTerminalSpawner",
 ]
