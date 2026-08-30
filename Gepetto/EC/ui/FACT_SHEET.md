@@ -164,8 +164,8 @@ Gepetto/EC/ui/
 ## Smoke Test
 
 ```powershell
-cd D:\Gepetto_Os\Gepetto
-.\Start_Gepetto_Workbench.ps1
+cd D:\Gepetto_Os
+Gepetto\bin\gepetto.cmd start
 ```
 
 | # | Test | Expected |

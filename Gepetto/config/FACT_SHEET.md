@@ -48,7 +48,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 1. `runtime.json` — committed defaults (safe for all machines)
 2. `runtime.local.json` — gitignored, machine-specific overrides
-3. `GEPETTO_*` ENV variables — highest priority, set by `Start_Gepetto_Workbench.ps1`
+3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
 
 ### runtime.json Keys
 
@@ -102,7 +102,7 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 **Requires:** Python stdlib only (`json`, `os`, `pathlib`, `copy`).
 **Used By:**
-- `Gepetto/Start_Gepetto_Workbench.ps1` (ENV export to child services)
+- `Gepetto/EC/bootstrap/` (L3 ENV export to child services)
 - `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
 - `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
 
@@ -114,7 +114,7 @@ S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the s
 
 - **`runtime.local.json` gitignored** — must be created per machine from `runtime.local.template.json`.
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
-- **ENV wins** — `Start_Gepetto_Workbench.ps1` exports ENV from config; ENV overrides everything.
+- **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
 
 ---

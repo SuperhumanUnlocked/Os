@@ -202,11 +202,22 @@ class TestEnvMappingL3:
         assert "GEPETTO_SPARK_HOST" in required_env_keys()
 
     def test_spark_host_comes_from_its_loader_path_and_not_from_the_endpoint(self):
-        # The fence is about the derivation, not the key. The legacy launcher
-        # re-parsed the Spark endpoint URL in PowerShell -- a second
-        # ENV-semantics authority (AC8, BL-139). The value must come from the
-        # `spark.host` config path the loader declares, so a config whose host
-        # and endpoint disagree resolves to the host.
+        """Pins the derivation -- and with it a KNOWN HAZARD (Addendum E).
+
+        The fence is about the derivation, not the key: the legacy launcher
+        re-parsed the Spark endpoint URL in PowerShell, a second ENV-semantics
+        authority (AC8, BL-139). So the value comes from the `spark.host` path
+        the loader declares, and a config whose host and endpoint disagree
+        resolves to the host.
+
+        That is correct behaviour for this module and a live defect for the
+        system: `runtime.local.json` provisions only `spark.endpoint`, so
+        `spark.host` stays on its `127.0.0.1` default and the Router is pointed
+        at loopback. The disagreement asserted below is exactly the shape that
+        broke the Runtime Launcher. Resolving it means making one of the two
+        declarations derived, which is config's call, not this module's -- so
+        this test documents the trap rather than pretending it is closed.
+        """
         config = copy.deepcopy(make_config())
         config["spark"] = {"host": "10.9.9.9", "endpoint": "http://192.168.0.1:8000"}
         result = preflight(config=config)

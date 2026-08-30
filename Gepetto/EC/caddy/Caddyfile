@@ -26,7 +26,7 @@
 #
 # Nothing in Gepetto uses it. Verified before removal, not assumed: every caddy
 # invocation in this repository is `caddy run --config <Caddyfile>` from
-# Start_Gepetto_Workbench.ps1 (both launch modes), plus `caddy version` in
+# the bootstrap campaign (Gepetto.EC.bootstrap), plus `caddy version` in
 # setup.ps1 and the Epoptis version probe. Shutdown is taskkill, never
 # `caddy stop` — which WOULD have needed this endpoint. No health check, test
 # or script addresses port 2019.

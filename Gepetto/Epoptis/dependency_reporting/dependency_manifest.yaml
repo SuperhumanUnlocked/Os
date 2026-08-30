@@ -475,7 +475,7 @@ dependencies:
     prerequisite_notes:
       - "Machine-local install output, not repository content: .gitignore covers the whole Gepetto/EC/caddy/runtime/ directory rather than individual vendor files, so a changed archive payload cannot leak into tracked state. The former Gepetto/tools/caddy/caddy.exe entry named a path that never existed and was removed (BL-121 F03, resolved under BL-132 AP-2)."
       - "Provisioned by Gepetto/setup.ps1 when missing, via winget --version $CaddyPinnedVersion --location (Split-Path paths.caddy_bin). setup.ps1 derives both paths from runtime.json rather than restating them. Gepetto launches Caddy by absolute path and never through the winget PATH alias."
-      - "Started by Gepetto/Start_Gepetto_Workbench.ps1; requires the GEPETTO_* environment variables listed in Gepetto/EC/caddy/README.md, including GEPETTO_CADDY_HOST, which the Caddyfile bind directive consumes."
+      - "Started by the bootstrap campaign (Gepetto/EC/bootstrap); requires the GEPETTO_* environment variables listed in Gepetto/EC/caddy/README.md, including GEPETTO_CADDY_HOST, which the Caddyfile bind directive consumes."
     aliases: ["CaddyServer.Caddy", "Caddy"]
     # The BL-121 F14 null-edge ruling ended here. It permitted exactly one exit:
     # "a new PM ruling that also changes how the artifact is actually acquired."
@@ -762,7 +762,7 @@ dependencies:
     version_scheme: os-build
     prerequisite_notes:
       - "Presence and version only. Optional at bootstrap: Gepetto/setup.ps1 downgrades absence to an Info, not a warning."
-      - "Consumed by Gepetto/Start_Gepetto_Workbench.ps1, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
+      - "Consumed by Gepetto/EC/bootstrap/spawn.py, which builds a five-pane wt.exe command string and dispatches it through cmd /c to survive semicolon parsing."
       - "wt.exe exposes no version flag, so the package manager is the only version surface — hence manager_query rather than cli_regex."
     aliases: ["Microsoft.WindowsTerminal", "wt", "wt.exe"]
     source_annotation: >

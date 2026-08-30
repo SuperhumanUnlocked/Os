@@ -169,7 +169,8 @@ Tests in `Gepetto/persistence/tests/` deliberately keep direct `sqlite3.connect`
 **Requires:** Python stdlib only (`sqlite3`, `argparse`, `pathlib`, `re`, `difflib`, `tempfile`, `shutil`, `datetime`, `dataclasses`, `enum`, `contextlib`, `logging`).
 **Used By:**
 - `python -m Gepetto.persistence` CLI (operator-driven)
-- `Gepetto/Start_Gepetto_Workbench.ps1` calls `status` as startup preflight
+- the bootstrap campaign (`Gepetto/EC/bootstrap`) calls `preflight --dry-run` to
+  inform the start plan, then `preflight` as the mutating pre-spawn step
 - Test fixtures across `Gepetto/EC/registry/tests/`, `Gepetto/MK/governance/tests/` consume `DEFAULT_DB_REGISTRY` + `expected_version()` to avoid hardcoded version literals.
 
 ---

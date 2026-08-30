@@ -183,8 +183,8 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ```powershell
 # Via Workbench (recommended)
-cd D:\Gepetto_Os\Gepetto
-.\Start_Gepetto_Workbench.ps1
+cd D:\Gepetto_Os
+Gepetto\bin\gepetto.cmd start
 
 # Standalone
 cd D:\Gepetto_Os\Gepetto
