@@ -297,7 +297,14 @@ def resolve_shell(explicit: str | None = None) -> str:
             "PowerShell 7 (pwsh) not found; the pane model requires it and there "
             "is deliberately no fallback to Windows PowerShell"
         )
-    return found
+    # `pwsh` on PATH is usually the App Execution Alias, and which PATH we see
+    # depends on who launched us: a console parent finds the real executable,
+    # an Explorer-launched parent finds the alias. Handing the alias to a pane
+    # makes the pane activate a packaged app, which is refused in that context --
+    # measured, from a real Explorer parent: identical wt.exe dispatch, rc=0
+    # either way, pane runs with the resolved path and never runs with the alias.
+    # That was the double-click failure; the terminal dispatch was never at fault.
+    return appexeclink_target(found) or found
 
 
 class WindowsTerminalSpawner:

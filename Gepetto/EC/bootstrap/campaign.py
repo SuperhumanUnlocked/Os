@@ -567,10 +567,12 @@ def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str)
     if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
         return detail
     return (
-        f"{detail} — and the transition log is empty, so the pane never ran: "
-        "the Windows Terminal window never materialised. Check that Windows "
-        "Terminal is installed and launchable from this parent context "
-        "(an Explorer or Run-box parent can be refused where a console is not)."
+        f"{detail} — and the service wrote nothing to its transition log, so the "
+        "pane never ran its script. The service itself was never reached. The "
+        "known cause is a pane shell or terminal that resolves to an App "
+        "Execution Alias instead of a real executable: alias activation is "
+        "refused from an Explorer or Run-box parent while succeeding from a "
+        "console, which is why this can appear only on a double-click start."
     )
 
 
