@@ -80,6 +80,10 @@ class CampaignReport:
     transitions: tuple[TransitionRecord, ...] = ()
     living: tuple[LivingService, ...] = ()
     lock_detail: str = ""
+    # The lock file this campaign tried to claim. Carried separately from
+    # `lock_detail` because a lock failure is unactionable without it: the
+    # operator has to be able to go and look at the path that failed.
+    lock_path: str = ""
     campaign_path: str = ""
     warnings: tuple[str, ...] = field(default_factory=tuple)
 
@@ -113,6 +117,7 @@ class CampaignReport:
             "cause": self.cause.value,
             "detail": self.detail,
             "lock": self.lock_detail,
+            "lock_path": self.lock_path,
             "warnings": list(self.warnings),
             "transitions": [record.to_dict() for record in self.transitions],
             "living": [
@@ -192,6 +197,8 @@ def render(report: CampaignReport) -> str:
 
     if report.lock_detail:
         lines.append(f"Campaign lock: {report.lock_detail}")
+        if report.lock_path:
+            lines.append(f"  lock file: {report.lock_path}")
     if report.campaign_path:
         lines.append(f"Campaign record: {report.campaign_path}")
     lines.append("")

@@ -477,7 +477,13 @@ class TestOperatorWrapperReachesTheInterpreter:
         assert "cannot resolve" not in result.stderr
 
     def test_pythonpath_and_root_are_exported_to_the_child(self):
-        """The wrapper's other job: make `Gepetto.*` importable without cwd luck."""
+        """The wrapper's other job: make `Gepetto.*` importable without cwd luck.
+
+        `PYTHONPATH` is the repo root because imports are `Gepetto.<sub>`.
+        `GEPETTO_ROOT` is a *different* directory -- the BundleRoot -- and
+        conflating the two broke the AP-4 smoke; `test_smoke_regression.py`
+        owns that contract in detail.
+        """
         text = OPERATOR_WRAPPER.read_text()
-        assert 'set "PYTHONPATH=%GEPETTO_ROOT%"' in text
-        assert 'set "GEPETTO_ROOT=' in text or "GEPETTO_ROOT=%%~fI" in text
+        assert 'set "PYTHONPATH=%GEPETTO_REPO%"' in text
+        assert 'set "GEPETTO_ROOT=' in text

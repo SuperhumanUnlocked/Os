@@ -25,19 +25,19 @@ rem instead of choking on it.
 rem ---------------------------------------------------------------------------
 
 rem Repo root = two levels up from this file; correct from any CWD, any shell.
-for %%I in ("%~dp0..\..") do set "GEPETTO_ROOT=%%~fI"
+for %%I in ("%~dp0..\..") do set "GEPETTO_REPO=%%~fI"
 
 rem AC6(a).1 -- repo root resolvable.
-if not exist "%GEPETTO_ROOT%\pyproject.toml" (
+if not exist "%GEPETTO_REPO%\pyproject.toml" (
     >&2 echo gepetto-mcp: cannot resolve the Gepetto repository root.
-    >&2 echo   expected root marker: "%GEPETTO_ROOT%\pyproject.toml"
+    >&2 echo   expected root marker: "%GEPETTO_REPO%\pyproject.toml"
     >&2 echo   resolved from wrapper: "%~f0"
     >&2 echo   the wrapper must stay at ^<repo^>\Gepetto\bin\ -- moving or copying it
     >&2 echo   elsewhere breaks the only thing it knows about its own location.
     exit /b 2
 )
 
-set "GEPETTO_PYTHON=%GEPETTO_ROOT%\.venv\Scripts\python.exe"
+set "GEPETTO_PYTHON=%GEPETTO_REPO%\.venv\Scripts\python.exe"
 
 rem AC6(a).2 -- interpreter exists.
 if not exist "%GEPETTO_PYTHON%" (
@@ -55,6 +55,17 @@ if exist "%GEPETTO_PYTHON%\" (
     exit /b 2
 )
 
-set "PYTHONPATH=%GEPETTO_ROOT%"
+rem PYTHONPATH is the REPO root: imports are `Gepetto.<subpackage>`.
+rem GEPETTO_ROOT is the BUNDLE root, and they are NOT the same directory.
+rem The config loader treats GEPETTO_ROOT as an override for its marker walk
+rem and requires `config\runtime.json` directly inside it (see
+rem Gepetto/config/FACT_SHEET.md). Exporting the repo root here made the
+rem loader raise and cost the AP-4 smoke a whole campaign: config failed to
+rem load, the logs directory fell back to a relative path, and the resulting
+rem unwritable lock was reported to the operator as a lock conflict.
+set "PYTHONPATH=%GEPETTO_REPO%"
+set "GEPETTO_ROOT=%GEPETTO_REPO%\Gepetto"
+rem Internal only; the child has no consumer for it and must not inherit it.
+set "GEPETTO_REPO="
 "%GEPETTO_PYTHON%" -m Gepetto.EC.file_service.adapters.mcp_adapter %*
 exit /b %ERRORLEVEL%

@@ -311,7 +311,19 @@ class CampaignLock:
         cleared: LockHolder | None = None
 
         for attempt in (1, 2):
-            if self._write_exclusive(holder):
+            created, obstruction = self._write_exclusive(holder)
+            if obstruction:
+                # The lock file is not what stopped us, so none of the
+                # contention handling below applies: there is no holder to
+                # read, nothing to clear, and a retry would fail identically.
+                # Name the real error and the path -- an operator cannot act on
+                # "could not be read or cleared" for a file that never existed.
+                return LockOutcome(
+                    False,
+                    str(self.path),
+                    f"campaign lock could not be created at {self.path} — {obstruction}",
+                )
+            if created:
                 self._held = holder
                 detail = f"campaign lock acquired by pid {self._pid}"
                 if cleared is not None:
@@ -375,23 +387,40 @@ class CampaignLock:
         self._held = None
         return removed
 
-    def _write_exclusive(self, holder: LockHolder) -> bool:
-        """Create the lockfile or fail. O_EXCL is what makes acquire atomic."""
+    def _write_exclusive(self, holder: LockHolder) -> tuple[bool, str]:
+        """Create the lockfile or fail. O_EXCL is what makes acquire atomic.
+
+        Returns ``(created, obstruction)``. `obstruction` is empty when the
+        existing lock file is what stopped us -- the ordinary contended case
+        the retry loop above knows how to resolve. Any other `OSError` means
+        the lock could not be created *at all*: no permission, an unwritable or
+        unreachable directory, a bad path. Those must not be folded into the
+        contended case; doing so produced a report telling the operator a lock
+        existed when the directory itself was never writable.
+        """
+        # Deliberately separate from the create below. `mkdir` raises
+        # FileExistsError too -- when something that is not a directory sits on
+        # the parent path -- and folding the two together would put that back
+        # into the "a lock file is already there" branch, which is the exact
+        # misreading this repair exists to remove. Only O_EXCL may claim that.
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            return False, f"{type(error).__name__}: {error}"
+        try:
             handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
-            return False
-        except OSError:
-            return False
+            return False, ""
+        except OSError as error:
+            return False, f"{type(error).__name__}: {error}"
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
                 json.dump(holder.to_dict(), stream, indent=2, sort_keys=True)
                 stream.write("\n")
-        except OSError:
+        except OSError as error:
             self._clear()
-            return False
-        return True
+            return False, f"{type(error).__name__}: {error}"
+        return True, ""
 
     def _clear(self) -> bool:
         try:

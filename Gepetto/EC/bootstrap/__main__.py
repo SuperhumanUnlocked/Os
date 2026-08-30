@@ -185,17 +185,31 @@ def run_campaign() -> CampaignReport:
     )
 
 
-def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
-    """Where the campaign writes its transition log and pane capture.
+# This module's own position, which is knowledge it is allowed to have: the
+# bundle root is two directories above `Gepetto/EC/bootstrap/`. Used only as the
+# last-resort logs anchor, so that a campaign whose config failed to load still
+# writes somewhere real instead of somewhere relative.
+_BUNDLE_ROOT = Path(__file__).resolve().parents[2]
 
-    Config owns the answer; the fallback exists so a campaign that is already
+
+def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
+    """Where the campaign writes its transition log, lock and pane capture.
+
+    Config owns the answer; the fallbacks exist so a campaign that is already
     going to fail preflight still has somewhere to record why.
+
+    **Always absolute.** A relative answer here becomes a lock path under
+    whatever directory the operator happened to be in -- and the operator is
+    routinely in `C:\\Windows\\System32`, because a wrapper invoked from a
+    shortcut or a foreign shell does not change directory. That produced the
+    AP-4 smoke failure: an unwritable `.\\var\\log`, reported as a lock
+    conflict. `resolve()` is what makes the answer independent of the CWD.
     """
     if config:
         paths = config.get("paths")
         if isinstance(paths, Mapping) and paths.get("logs_dir"):
-            return Path(str(paths["logs_dir"]))
-    return Path(bundle_root or ".") / "var" / "log"
+            return Path(str(paths["logs_dir"])).resolve()
+    return (Path(bundle_root).resolve() if bundle_root else _BUNDLE_ROOT) / "var" / "log"
 
 
 # --- dispatch ---------------------------------------------------------------

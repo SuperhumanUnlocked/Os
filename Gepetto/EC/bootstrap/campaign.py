@@ -162,6 +162,7 @@ def apply(
                     for fact in slice_
                 ),
                 lock_detail=outcome.detail,
+                lock_path=outcome.path,
             ),
         )
     if outcome.cleared_stale is not None:
@@ -171,7 +172,7 @@ def apply(
         )
 
     try:
-        report = _run(plan, runtime, slice_, capture, warnings, outcome.detail)
+        report = _run(plan, runtime, slice_, capture, warnings, outcome.detail, outcome.path)
     finally:
         # Release on EVERY terminal outcome (L1), including the ones reported
         # rather than raised. A lock that outlives its campaign is the failure
@@ -187,6 +188,7 @@ def _run(
     capture: CaptureStore,
     warnings: list[str],
     lock_detail: str,
+    lock_path: str,
 ) -> CampaignReport:
     by_identity = {fact.identity: fact for fact in slice_}
     context = dict(plan.preflight.context) if plan.preflight is not None else {}
@@ -202,6 +204,7 @@ def _run(
             ),
             living=_living(plan, ()),
             lock_detail=lock_detail,
+            lock_path=lock_path,
             warnings=tuple(warnings),
         )
 
@@ -222,6 +225,7 @@ def _run(
             ),
             living=_living(plan, ()),
             lock_detail=lock_detail,
+            lock_path=lock_path,
             warnings=tuple(warnings),
         )
 
@@ -338,6 +342,7 @@ def _run(
         transitions=tuple(transitions),
         living=living_from(transitions, _RUNNING_OUTCOMES, _STARTED_HERE),
         lock_detail=lock_detail,
+        lock_path=lock_path,
         warnings=tuple(warnings),
     )
 
@@ -509,6 +514,7 @@ def _finish(capture: CaptureStore, report: CampaignReport) -> CampaignReport:
         transitions=report.transitions,
         living=report.living,
         lock_detail=report.lock_detail,
+        lock_path=report.lock_path,
         campaign_path=str(path),
         warnings=report.warnings,
     )
