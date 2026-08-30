@@ -420,11 +420,14 @@ class TestCwdIndependence:
 class TestOperatorWrapperReachesTheInterpreter:
     """Entry-agnostic proof for the operator wrapper.
 
-    What the bootstrap module entry *does* is not this AP's business and does
-    not exist yet. What is provable and permanent is that the wrapper clears
-    AC6(a) against the real repository and hands control to the real
-    interpreter -- so the day the module entry lands, the wrapper needs no
-    change to work.
+    What the bootstrap module entry *does* is not this AP's business. What is
+    provable and permanent is that the wrapper clears AC6(a) against the real
+    repository and hands control to the real interpreter, adding nothing and
+    losing nothing on the way.
+
+    Written this way while the module entry did not yet exist (AP-3), and left
+    exactly as it was when AP-4 delivered it: the cases below passed unchanged
+    across that landing, which is the property the design was for.
     """
 
     def test_ac6a_passes_against_the_real_repository(self):
@@ -433,21 +436,45 @@ class TestOperatorWrapperReachesTheInterpreter:
         assert "the Gepetto interpreter is missing" not in result.stderr
         assert result.returncode != ENTRY_CHECK_EXIT
 
-    def test_control_reaches_the_configured_interpreter(self):
+    # Only `--help`-class argv is compared: calls the entry answers by printing
+    # and returning. `start` is deliberately absent -- it runs a real campaign,
+    # and the differential proof does not need one to show that argv, streams
+    # and exit code cross the wrapper untouched.
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            pytest.param([], id="no-args"),
+            pytest.param(["--help"], id="help"),
+            pytest.param(["start", "--help"], id="start-help"),
+            pytest.param(["bogus"], id="unknown-verb"),
+        ],
+    )
+    def test_control_reaches_the_configured_interpreter(self, argv: list[str]):
         """Whatever the module entry answers, the answer comes from our venv.
 
         Compared against a direct interpreter invocation of the same module
         spec: identical exit code and identical streams means the wrapper added
-        nothing and lost nothing.
+        nothing and lost nothing -- including for argv it forwards verbatim.
         """
         interpreter = REPO_ROOT / INTERPRETER_FRAGMENT
         direct = _run(
-            [str(interpreter), "-m", "Gepetto.EC.bootstrap", "--help"], cwd=REPO_ROOT
+            [str(interpreter), "-m", "Gepetto.EC.bootstrap", *argv], cwd=REPO_ROOT
         )
-        through = via_cmd(OPERATOR_WRAPPER, "--help")
+        through = via_cmd(OPERATOR_WRAPPER, *argv)
         assert through.returncode == direct.returncode
         assert through.stdout == direct.stdout
         assert through.stderr == direct.stderr
+
+    def test_the_wrapper_forwards_argv_rather_than_interpreting_it(self):
+        """The wrapper adds no verb of its own (AP-3 F4, AP-4 F3).
+
+        Proven by consequence: an argument the *entry* rejects comes back as the
+        entry's usage error, not as anything the wrapper invented.
+        """
+        result = via_cmd(OPERATOR_WRAPPER, "bogus")
+        assert result.returncode == 2
+        assert "unknown verb 'bogus'" in result.stderr
+        assert "cannot resolve" not in result.stderr
 
     def test_pythonpath_and_root_are_exported_to_the_child(self):
         """The wrapper's other job: make `Gepetto.*` importable without cwd luck."""

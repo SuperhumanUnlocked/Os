@@ -1,0 +1,258 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Bootstrap Operator CLI Tests"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Tests.Main"
+# FilePath: "Gepetto/EC/bootstrap/tests/test_main.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   The ruled CLI contract: the closed verb set, usage on stdout for --help and
+#   on stderr for every misuse, and the campaign terminal mapped onto exit codes
+#   0/3/1 with 2 for entry and usage errors. The campaign itself is injected, so
+#   no case here observes a port, spawns a pane or touches the live stack.
+# DocID: "ec-bootstrap-test-main-001"
+# Visibility: "Visible"
+# Calls:
+#   - "Gepetto.EC.Bootstrap.Main"
+# DependsOn:
+#   - "pip:pytest"
+# ---
+
+"""Evidence for `python -m Gepetto.EC.bootstrap` (BL-085 AP-4).
+
+Every case drives `main()` with an injected `campaign` callable. That seam is
+the whole reason the exit-code contract is testable at all: the productive
+composition observes ports and spawns Windows Terminal panes, and the WO
+forbids either near a running stack. Nothing in this file constructs a
+`Runtime`, and the one case that touches the real composition
+(`test_help_never_runs_a_campaign`) proves it is *not* reached.
+"""
+
+from __future__ import annotations
+
+import io
+
+import pytest
+
+from Gepetto.EC.bootstrap import __main__ as cli
+from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict
+from Gepetto.EC.bootstrap.report import CampaignReport
+
+TERMINALS = [
+    pytest.param(CampaignVerdict.READY, CampaignCause.NONE, cli.EXIT_READY, id="READY-0"),
+    pytest.param(
+        CampaignVerdict.DEGRADED_USABLE, CampaignCause.NONE,
+        cli.EXIT_DEGRADED_USABLE, id="DEGRADED_USABLE-3",
+    ),
+    pytest.param(
+        CampaignVerdict.FAILED, CampaignCause.STARTUP_FAILURE,
+        cli.EXIT_FAILED, id="FAILED-startup-1",
+    ),
+    pytest.param(
+        CampaignVerdict.FAILED, CampaignCause.CONFLICT, cli.EXIT_FAILED, id="FAILED-conflict-1",
+    ),
+    pytest.param(
+        CampaignVerdict.FAILED, CampaignCause.PREFLIGHT_FAILED,
+        cli.EXIT_FAILED, id="FAILED-preflight-1",
+    ),
+    pytest.param(
+        CampaignVerdict.FAILED, CampaignCause.BLOCKED, cli.EXIT_FAILED, id="FAILED-blocked-1",
+    ),
+]
+
+
+def report(verdict: CampaignVerdict, cause: CampaignCause = CampaignCause.NONE) -> CampaignReport:
+    return CampaignReport(verdict=verdict, cause=cause, detail=f"synthetic {verdict.value}")
+
+
+def run(*args: str, campaign=None):
+    """Drive main() with captured streams and an injected campaign."""
+    out, err = io.StringIO(), io.StringIO()
+    calls: list[int] = []
+
+    def default_campaign() -> CampaignReport:
+        calls.append(1)
+        return report(CampaignVerdict.READY)
+
+    code = cli.main(
+        list(args), stdout=out, stderr=err,
+        campaign=campaign or default_campaign,
+    )
+    return code, out.getvalue(), err.getvalue(), len(calls)
+
+
+# --------------------------------------------------------------------------- #
+# F1 -- exit-code mapping
+# --------------------------------------------------------------------------- #
+
+class TestExitCodeMapping:
+    @pytest.mark.parametrize("verdict,cause,expected", TERMINALS)
+    def test_every_terminal_maps_to_its_ruled_code(self, verdict, cause, expected):
+        code, _, _, _ = run("start", campaign=lambda: report(verdict, cause))
+        assert code == expected
+
+    @pytest.mark.parametrize("verdict,cause,expected", TERMINALS)
+    def test_the_mapping_function_agrees_with_the_dispatched_run(self, verdict, cause, expected):
+        assert cli.exit_code_for(verdict) == expected
+
+    def test_degraded_usable_is_not_collapsed_into_success(self):
+        """The distinction the ruling exists to make.
+
+        DEGRADED_USABLE is a success -- the required set is up -- but it is not
+        READY, and an operator scripting against the entry must be able to tell
+        them apart without parsing the report.
+        """
+        assert cli.EXIT_DEGRADED_USABLE != cli.EXIT_READY
+        degraded, _, _, _ = run("start", campaign=lambda: report(CampaignVerdict.DEGRADED_USABLE))
+        ready, _, _, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
+        assert (degraded, ready) == (3, 0)
+
+    def test_usage_code_is_the_wrappers_entry_code(self):
+        """One meaning, one code (F1): AC6(a) failure and usage failure agree."""
+        assert cli.EXIT_USAGE == 2
+
+    def test_every_terminal_verdict_is_mapped(self):
+        """No terminal may fall through to somebody's default."""
+        terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
+        assert set(cli._EXIT_BY_VERDICT) == terminals
+
+    def test_a_non_terminal_verdict_is_a_defect_not_an_exit_code(self):
+        with pytest.raises(ValueError, match="not a campaign terminal"):
+            cli.exit_code_for(CampaignVerdict.PROCEED)
+
+
+# --------------------------------------------------------------------------- #
+# M1 -- the closed verb set
+# --------------------------------------------------------------------------- #
+
+class TestHelpVerb:
+    def test_help_prints_usage_to_stdout_and_exits_zero(self):
+        code, out, err, _ = run("--help")
+        assert code == 0
+        assert "usage:" in out
+        assert err == ""
+
+    def test_help_stdout_is_the_only_stream_used(self):
+        _, out, err, _ = run("--help")
+        assert out.strip() != ""
+        assert err == ""
+
+    def test_help_never_runs_a_campaign(self):
+        """Proven against the *productive* composition, not a stub.
+
+        If `--help` ever fell through to `start`, this case would observe real
+        ports and try to spawn panes. It passes because dispatch returns first.
+        """
+        out = io.StringIO()
+        assert cli.main(["--help"], stdout=out, stderr=io.StringIO()) == 0
+        assert "usage:" in out.getvalue()
+
+    def test_help_documents_every_ruled_exit_code(self):
+        _, out, _, _ = run("--help")
+        for code in ("0", "1", "2", "3"):
+            assert code in out
+        for terminal in ("READY", "DEGRADED_USABLE", "FAILED"):
+            assert terminal in out
+
+
+class TestStartVerb:
+    def test_start_runs_exactly_one_campaign(self):
+        _, _, _, calls = run("start")
+        assert calls == 1
+
+    def test_start_prints_the_final_report_to_stdout(self):
+        """M2: the L4 report surfaces on the console, not only in the log."""
+        code, out, err, _ = run("start", campaign=lambda: report(CampaignVerdict.READY))
+        assert code == 0
+        assert "Gepetto Workbench bootstrap" in out
+        assert "READY" in out
+        assert err == ""
+
+    def test_a_failed_campaign_still_reports_before_exiting(self):
+        code, out, _, _ = run(
+            "start",
+            campaign=lambda: report(CampaignVerdict.FAILED, CampaignCause.CONFLICT),
+        )
+        assert code == 1
+        assert "FAILED(cause=CONFLICT)" in out
+        assert "synthetic FAILED" in out
+
+
+class TestUsageErrors:
+    def test_unknown_verb_goes_to_stderr_with_code_two(self):
+        code, out, err, calls = run("restart")
+        assert code == cli.EXIT_USAGE
+        assert "unknown verb 'restart'" in err
+        assert "usage:" in err
+        assert out == ""
+        assert calls == 0
+
+    def test_missing_verb_goes_to_stderr_with_code_two(self):
+        code, out, err, calls = run()
+        assert code == cli.EXIT_USAGE
+        assert "no verb given" in err
+        assert out == ""
+        assert calls == 0
+
+    @pytest.mark.parametrize("extra", [["start", "--help"], ["start", "now"], ["--help", "start"]])
+    def test_a_ruled_verb_with_arguments_is_still_a_usage_error(self, extra):
+        """F1 closes the set at two verbs and no flags.
+
+        `start --help` in particular must not quietly become either verb.
+        """
+        code, out, err, calls = run(*extra)
+        assert code == cli.EXIT_USAGE
+        assert "takes no arguments" in err
+        assert out == ""
+        assert calls == 0
+
+    @pytest.mark.parametrize("verb", ["stop", "restart", "status", "-h", "help", "START"])
+    def test_no_verb_beyond_the_ruled_two_exists(self, verb):
+        """Including the ones an operator will reasonably try.
+
+        `stop`/`restart` are D2 non-goals, `-h` is the argparse habit the manual
+        dispatch deliberately does not inherit, and the match is case-sensitive.
+        """
+        code, _, err, calls = run(verb)
+        assert code == cli.EXIT_USAGE
+        assert calls == 0
+        assert "usage:" in err
+
+    def test_usage_errors_never_write_to_stdout(self):
+        for args in ([], ["bogus"], ["start", "extra"], ["-h"]):
+            _, out, _, _ = run(*args)
+            assert out == "", f"{args} wrote to stdout: {out!r}"
+
+
+# --------------------------------------------------------------------------- #
+# M2 / D2 -- what the entry must never do
+# --------------------------------------------------------------------------- #
+
+class TestEntryDiscipline:
+    def test_the_entry_never_prompts(self):
+        """No Read-Host and no input(): nobody may be watching this process."""
+        source = (cli.__file__ and open(cli.__file__, encoding="utf-8").read()) or ""
+        assert "input(" not in source
+        assert "Read-Host" not in source
+
+    def test_main_returns_a_code_and_does_not_exit(self):
+        """`sys.exit` belongs to the `__main__` guard, not to dispatch.
+
+        A `main()` that exits cannot be tested and cannot be composed.
+        """
+        assert isinstance(cli.main(["--help"], stdout=io.StringIO()), int)
+
+    def test_the_entry_adds_no_service_knowledge(self):
+        """Cap-B: the CLI transports verdicts, it does not form them.
+
+        A service name appearing here would mean the entry had started making a
+        decision that `facts.py` owns.
+        """
+        source = open(cli.__file__, encoding="utf-8").read()
+        for service in ("workerbee", "caddy", "uvicorn", "8080"):
+            assert service not in source, f"the entry knows about {service!r}"
