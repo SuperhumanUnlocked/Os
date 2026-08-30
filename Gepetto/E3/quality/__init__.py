@@ -33,6 +33,7 @@ from .catalog import (
     ProviderContext,
     representative_catalog,
 )
+from .catalog_bootstrap import BOOTSTRAP_FAMILY_IDS
 from .contracts import (
     DESELECTABLE_MARKERS,
     PLAN_SCHEMA_VERSION,
@@ -99,7 +100,7 @@ __all__ = [
     "DESELECTABLE_MARKERS", "PLAN_SCHEMA_VERSION", "member_is_bound",
     "selector_path", "trigger_covers_member", "trigger_matches",
     "SCHEMA_VERSION", "Attestation", "ChangeKind", "ChangeSet", "ContractError",
-    "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
+    "BOOTSTRAP_FAMILY_IDS", "CROSS_DOMAIN_FAMILY_IDS", "DEV_INFRA_FAMILY_IDS", "EdgeQuality", "EvidenceCatalog", "EvidenceFamily", "EvidenceMember", "EvidencePlan",
     "ExecutionContext", "ExecutionReceipt", "IntegrationBundle", "IntegrationPolicy",
     "GateLevel", "MemberDerivation", "MemberRef", "MemberRole", "PlanLifecycle",
     "PlanReason", "PrivilegeLevel", "ProviderBatch", "ProviderInvocation", "ProviderOutcome", "ProviderResult",

@@ -25,6 +25,11 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Self
 
+from .catalog_bootstrap import (
+    BOOTSTRAP_OWNER,
+    BOOTSTRAP_PREFIX,
+    bootstrap_families,
+)
 from .catalog_devinfra import (
     DEV_INFRA_FAMILY_IDS,
     ELEVATED_PYTEST_PROVIDER,
@@ -936,9 +941,10 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     assessment_families = _assessment_families()
     directory_scoped = scoped_families()
     shared_families = cross_domain_families()
+    ec_bootstrap_families = bootstrap_families()
     all_families = (
         families + m2_families + dev_families + assessment_families
-        + directory_scoped + shared_families
+        + directory_scoped + shared_families + ec_bootstrap_families
     )
     blocking_families = tuple(
         family for family in all_families
@@ -947,6 +953,9 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
     s1_blocking = tuple(family.id for family in blocking_families if family.owner == "S1")
     m2_blocking = tuple(family.id for family in blocking_families if family.owner == "M2")
     e3_blocking = tuple(family.id for family in blocking_families if family.owner == "E3")
+    bootstrap_blocking = tuple(
+        family.id for family in blocking_families if family.owner == BOOTSTRAP_OWNER
+    )
     return EvidenceCatalog(
         schema_version=SCHEMA_VERSION,
         families=all_families,
@@ -971,6 +980,16 @@ def representative_catalog(required_context: ExecutionContext) -> EvidenceCatalo
             OwnerBoundary(
                 "E3", ("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"),
                 e3_blocking, (), False,
+            ),
+            # complete=True, and unlike its three neighbours that claim is
+            # provable: the Family's trigger is the whole prefix and its member
+            # selects the whole module, so every path this boundary owns is
+            # both mapped and executed by construction. The partition proof
+            # lives in tests/test_bootstrap_catalog.py and fails if that ever
+            # stops being true.
+            OwnerBoundary(
+                BOOTSTRAP_OWNER, (BOOTSTRAP_PREFIX,),
+                bootstrap_blocking, (), True,
             ),
         ),
         irrelevant_surfaces=("Gepetto/EC/file_service/README.md",),

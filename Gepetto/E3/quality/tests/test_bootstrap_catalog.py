@@ -1,0 +1,390 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "EC.Bootstrap Boundary Completeness Proofs"
+# DocType: "Code"
+# CodeType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.E3.BootstrapCatalogTests"
+# FilePath: "Gepetto/E3/quality/tests/test_bootstrap_catalog.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: "The independent completeness proof behind EC.Bootstrap's complete=True: a two-directional partition check that no collected node under the boundary is unowned and no owned path is unmapped, plus the containment demonstration and the neighbour-boundary fence."
+# DocID: "bl085-e3-bootstrap-catalog-tests-v1"
+# Visibility: "Visible"
+# Calls: ["Gepetto.E3.QualityCatalog", "Gepetto.E3.QualityPlanner"]
+# DependsOn: ["pip:pytest"]
+# ---
+
+"""Why `EC.Bootstrap` may carry `complete=True`.
+
+`complete=True` is a promise the planner acts on: it is what lets an affected
+owner contain a gate instead of falling back to GLOBAL. The rule this file
+exists to satisfy is that the promise is never asserted, only proved.
+
+The proof is a **partition in both directions**, measured rather than declared:
+
+  * nothing owned is unmapped -- every git-tracked path under the boundary
+    prefix matches a trigger of a Family the boundary blocks on;
+  * nothing collected is unowned -- every pytest node id under the boundary is
+    picked up by a required member of one of those Families.
+
+Either direction alone is satisfiable by a catalog that lies. A Family could
+trigger on the whole prefix while selecting one file (paths mapped, evidence
+absent), or select the whole tree while triggering on one file (evidence
+present, changes unmapped). Only the conjunction is completeness.
+
+Collection is a real `--collect-only` run, not a parse: what a selector picks up
+is whatever pytest says it picks up, and decorators, parametrisation and marker
+inheritance are not readable from source text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from Gepetto.E3.quality import (
+    BOOTSTRAP_FAMILY_IDS,
+    ChangeKind,
+    ChangeSet,
+    EdgeQuality,
+    ExecutionContext,
+    GateLevel,
+    PrivilegeLevel,
+    ReasonCode,
+    SnapshotArea,
+    SnapshotEntry,
+    plan_development,
+    representative_catalog,
+    trigger_matches,
+)
+from Gepetto.E3.quality.catalog_bootstrap import (
+    BOOTSTRAP_OWNER,
+    BOOTSTRAP_PREFIX,
+    BOOTSTRAP_ROOT,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+# The three boundaries this AP must leave alone (BL-138 fence). Their repair is
+# BL-138 scope; pinned here so a well-meant edit to one of them fails in the AP
+# that introduced the fence rather than silently later.
+FENCED_BOUNDARIES = {
+    "S1": (("Gepetto/EC/file_service/",), False),
+    "M2": (("Gepetto/M2/",), False),
+    "E3": (("Gepetto/E3/assessment/", "Gepetto/E3/devtools/", "tools/"), False),
+}
+
+
+def context() -> ExecutionContext:
+    return ExecutionContext(
+        lane_id="1",
+        worktree_identity="wt",
+        privilege=PrivilegeLevel.STANDARD,
+        interpreter_identity="py",
+        execution_owner="EX1",
+        serialized=False,
+    )
+
+
+@pytest.fixture(scope="module")
+def catalog():
+    return representative_catalog(context())
+
+
+@pytest.fixture(scope="module")
+def collected_nodes() -> set[str]:
+    """Every node id pytest collects under the boundary, measured."""
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q",
+         "-p", "no:cacheprovider", BOOTSTRAP_ROOT],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+    nodes = {
+        line.strip().replace("\\", "/")
+        for line in completed.stdout.splitlines()
+        if "::" in line and not line.startswith(" ")
+    }
+    assert nodes, (
+        "collected no nodes under the boundary; the proof would be vacuous.\n"
+        f"stdout:\n{completed.stdout[-2000:]}\nstderr:\n{completed.stderr[-2000:]}"
+    )
+    return nodes
+
+
+def tracked_paths() -> tuple[str, ...]:
+    """Git-tracked files under the boundary prefix.
+
+    Tracked only: `.venv` lives inside the repo tree, and an untracked scratch
+    file is not a surface the planner will ever see.
+    """
+    completed = subprocess.run(
+        ["git", "ls-files", "--", BOOTSTRAP_ROOT],
+        cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+    )
+    return tuple(
+        line.strip().replace("\\", "/")
+        for line in completed.stdout.splitlines()
+        if line.strip()
+    )
+
+
+def owner_families(catalog):
+    """The Families the EC.Bootstrap boundary blocks on."""
+    boundary = catalog.boundary(BOOTSTRAP_OWNER)
+    return tuple(catalog.family(family_id) for family_id in boundary.blocking_family_ids)
+
+
+def selects(selector: str, node: str) -> bool:
+    """Whether a catalog selector picks up one collected node id.
+
+    Separator always required, so `.../tests` can never swallow `.../testsuite`.
+    """
+    return (
+        node == selector
+        or node.startswith(selector + "::")
+        or node.startswith(selector + "[")
+        or node.startswith(selector + "/")
+    )
+
+
+class TestBoundaryRegistration:
+    def test_boundary_exists_and_is_declared_complete(self, catalog):
+        boundary = catalog.boundary(BOOTSTRAP_OWNER)
+        assert boundary is not None
+        assert boundary.complete is True
+
+    def test_boundary_owns_exactly_the_bootstrap_prefix(self, catalog):
+        assert catalog.boundary(BOOTSTRAP_OWNER).path_prefixes == (BOOTSTRAP_PREFIX,)
+
+    def test_prefix_keeps_its_trailing_slash(self):
+        # owner_for_path is a plain startswith; without the slash a sibling
+        # `Gepetto/EC/bootstrapper/` would be silently claimed by this owner.
+        assert BOOTSTRAP_PREFIX.endswith("/")
+
+    def test_a_sibling_directory_is_not_claimed(self, catalog):
+        assert catalog.owner_for_path("Gepetto/EC/bootstrapper/thing.py") != BOOTSTRAP_OWNER
+
+    def test_bootstrap_paths_resolve_to_the_new_owner(self, catalog):
+        for path in ("plan.py", "tests/test_plan.py", "FACT_SHEET.md"):
+            assert catalog.owner_for_path(f"{BOOTSTRAP_PREFIX}{path}") == BOOTSTRAP_OWNER
+
+    def test_boundary_blocks_only_its_own_families(self, catalog):
+        for family in owner_families(catalog):
+            assert family.owner == BOOTSTRAP_OWNER
+
+    def test_declared_family_ids_match_the_catalog(self, catalog):
+        assert tuple(
+            family.id for family in catalog.families if family.owner == BOOTSTRAP_OWNER
+        ) == BOOTSTRAP_FAMILY_IDS
+
+    def test_the_family_set_is_the_smallest_sufficient_one(self, catalog):
+        # One Family, one required member. Recorded as a decision, not an
+        # accident: splitting would multiply Families without changing a single
+        # test that executes.
+        assert len(BOOTSTRAP_FAMILY_IDS) == 1
+        family = catalog.family(BOOTSTRAP_FAMILY_IDS[0])
+        assert len([m for m in family.members if m.required]) == 1
+
+
+class TestCompletenessPartition:
+    """The two-directional proof. Neither half alone is completeness."""
+
+    def test_nothing_owned_is_unmapped(self, catalog):
+        triggers = [
+            trigger for family in owner_families(catalog) for trigger in family.triggers
+        ]
+        paths = tracked_paths()
+        assert paths, "no tracked files under the boundary; the proof would be vacuous"
+        unmapped = [
+            path for path in paths
+            if not any(trigger_matches(trigger, path) for trigger in triggers)
+        ]
+        assert unmapped == [], (
+            f"{len(unmapped)} path(s) the boundary owns match no Family trigger: {unmapped}"
+        )
+
+    def test_nothing_collected_is_unowned(self, catalog, collected_nodes):
+        selectors = [
+            member.id.removeprefix("pytest:").replace("\\", "/")
+            for family in owner_families(catalog)
+            for member in family.members
+            if member.required and member.provider == "pytest"
+        ]
+        unowned = [
+            node for node in sorted(collected_nodes)
+            if not any(selects(selector, node) for selector in selectors)
+        ]
+        assert unowned == [], (
+            f"{len(unowned)} collected node(s) under the boundary are owned by no "
+            f"required member: {unowned[:10]}"
+        )
+
+    def test_every_owned_selector_lies_inside_the_boundary(self, catalog):
+        # The mirror of the two checks above: evidence that wanders outside the
+        # prefix would make the partition true by importing foreign coverage.
+        for family in owner_families(catalog):
+            for member in family.members:
+                path = member.id.removeprefix("pytest:").replace("\\", "/")
+                assert path == BOOTSTRAP_ROOT or path.startswith(BOOTSTRAP_PREFIX)
+
+    def test_the_collected_set_is_not_trivially_small(self, collected_nodes):
+        # A partition over an empty or near-empty collection proves nothing.
+        # The AP-1 suite stands at 132; this guards the proof, not the count.
+        assert len(collected_nodes) >= 100
+
+
+class TestStructuralCompleteness:
+    """`complete=True` must not decay on the next file added to the module."""
+
+    def test_the_trigger_is_a_prefix_not_an_enumeration(self, catalog):
+        for family in owner_families(catalog):
+            assert family.triggers == (f"{BOOTSTRAP_ROOT}/**",)
+
+    def test_the_member_selects_the_module_root_not_just_the_test_directory(self, catalog):
+        selectors = {
+            member.id.removeprefix("pytest:")
+            for family in owner_families(catalog)
+            for member in family.members
+        }
+        # The whole tree: a suite added in a future subpackage is then covered
+        # without a catalog edit, and therefore without a CATALOG_CHANGE gate.
+        assert selectors == {BOOTSTRAP_ROOT}
+
+    @pytest.mark.parametrize(
+        "future_path",
+        [
+            f"{BOOTSTRAP_PREFIX}lock.py",
+            f"{BOOTSTRAP_PREFIX}apply/spawn.py",
+            f"{BOOTSTRAP_PREFIX}apply/tests/test_spawn.py",
+            f"{BOOTSTRAP_PREFIX}report/render.py",
+        ],
+    )
+    def test_a_file_added_later_is_mapped_without_a_catalog_edit(self, catalog, future_path):
+        triggers = [t for family in owner_families(catalog) for t in family.triggers]
+        assert any(trigger_matches(trigger, future_path) for trigger in triggers)
+
+    def test_the_family_edge_is_derivable_complete(self, catalog):
+        # Only EXPLICIT / DERIVABLE_COMPLETE avoid broadening in the planner.
+        for family in owner_families(catalog):
+            assert family.edge_quality is EdgeQuality.DERIVABLE_COMPLETE
+
+    def test_no_conftest_is_required_under_the_boundary(self):
+        # The bootstrap suite deliberately uses tests/support.py: a conftest is
+        # GLOBAL_TEST_INFRA_CHANGE to the planner and would broaden every future
+        # plan that touched it. The registration must not force one into being.
+        conftests = [p for p in tracked_paths() if p.endswith("/conftest.py")]
+        assert conftests == []
+
+    def test_no_member_carries_undeclared_marker_exemption(self, catalog):
+        # The suite is pure unit evidence. If a live/process case is ever added
+        # it must be declared, or a substituting run would drop it and still
+        # attest the member as passed.
+        for family in owner_families(catalog):
+            for member in family.members:
+                assert member.deselected_markers == ()
+
+
+class TestContainment:
+    """M6: the reason this registration exists."""
+
+    @staticmethod
+    def _plan(catalog, paths, kind=ChangeKind.MODIFIED):
+        entries = tuple(
+            SnapshotEntry(
+                path=path,
+                area=SnapshotArea.WORKTREE,
+                kind=kind,
+                content_digest="sha256:" + hashlib.sha256(path.encode()).hexdigest(),
+                file_mode="100644",
+            )
+            for path in paths
+        )
+        changeset = ChangeSet.create(
+            base_identity="base",
+            head_identity="head",
+            entries=entries,
+            catalog_digest=catalog.digest,
+        )
+        return plan_development(changeset, catalog)
+
+    def test_modifying_a_bootstrap_source_file_plans_bounded(self, catalog):
+        plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
+        assert plan.requested_gate is GateLevel.T1
+        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+        assert plan.reasons == ()
+
+    def test_adding_a_new_bootstrap_module_plans_bounded(self, catalog):
+        # The AP-1 case: this exact shape planned GLOBAL 58/58 before.
+        plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}lock.py"], ChangeKind.ADDED)
+        assert plan.requested_gate is GateLevel.T1
+        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+
+    def test_adding_a_nested_subpackage_plans_bounded(self, catalog):
+        plan = self._plan(
+            catalog,
+            [f"{BOOTSTRAP_PREFIX}apply/spawn.py", f"{BOOTSTRAP_PREFIX}apply/tests/test_spawn.py"],
+            ChangeKind.ADDED,
+        )
+        assert plan.requested_gate is GateLevel.T1
+        assert tuple(plan.family_ids) == BOOTSTRAP_FAMILY_IDS
+
+    def test_a_bounded_plan_selects_one_ordinary_pytest_batch(self, catalog):
+        plan = self._plan(catalog, [f"{BOOTSTRAP_PREFIX}plan.py"])
+        assert [batch.provider for batch in plan.batches] == ["pytest"]
+
+    def test_no_unmapped_changed_path_reason_can_arise_under_the_boundary(self, catalog):
+        for path in (f"{BOOTSTRAP_PREFIX}plan.py", f"{BOOTSTRAP_PREFIX}tests/support.py"):
+            plan = self._plan(catalog, [path])
+            codes = {reason.code for reason in plan.reasons}
+            assert ReasonCode.UNMAPPED_CHANGED_PATH not in codes
+
+    def test_a_structurally_named_new_file_still_broadens(self, catalog):
+        # The documented, deliberate limit: a prefix trigger cannot satisfy the
+        # planner's introduced-completeness check. Fail-closed, and asserted so
+        # the limit is known rather than discovered.
+        plan = self._plan(
+            catalog, [f"{BOOTSTRAP_PREFIX}adapters/wt_adapter.py"], ChangeKind.ADDED
+        )
+        assert plan.requested_gate is GateLevel.T2
+        assert ReasonCode.STRUCTURAL_EXPANSION in {r.code for r in plan.reasons}
+
+
+class TestNeighbourBoundaryFence:
+    """M4/BL-138: this AP registers one boundary and repairs none."""
+
+    @pytest.mark.parametrize(("owner", "expected"), sorted(FENCED_BOUNDARIES.items()))
+    def test_existing_boundaries_are_untouched(self, catalog, owner, expected):
+        boundary = catalog.boundary(owner)
+        prefixes, complete = expected
+        assert boundary.path_prefixes == prefixes
+        assert boundary.complete is complete
+
+    def test_exactly_four_boundaries_exist(self, catalog):
+        assert {b.owner for b in catalog.owner_boundaries} == {
+            *FENCED_BOUNDARIES, BOOTSTRAP_OWNER
+        }
+
+    def test_bootstrap_is_the_only_complete_boundary(self, catalog):
+        complete = {b.owner for b in catalog.owner_boundaries if b.complete}
+        assert complete == {BOOTSTRAP_OWNER}
+
+    def test_no_prefix_authority_overlaps_the_new_boundary(self, catalog):
+        others = [
+            prefix
+            for boundary in catalog.owner_boundaries
+            if boundary.owner != BOOTSTRAP_OWNER
+            for prefix in boundary.path_prefixes
+        ]
+        for prefix in others:
+            assert not BOOTSTRAP_PREFIX.startswith(prefix)
+            assert not prefix.startswith(BOOTSTRAP_PREFIX)

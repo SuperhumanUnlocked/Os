@@ -173,7 +173,7 @@ class TestCrossDomainFamilies:
     def test_no_cross_domain_pseudo_owner_is_introduced(self, catalog):
         forbidden = {"Shared", "CrossDomain", "Cross-Domain", "DevelopmentInfrastructure"}
         assert not forbidden.intersection(family.owner for family in catalog.families)
-        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3"}
+        assert {family.owner for family in catalog.families} == {"S1", "M2", "E3", "EC.Bootstrap"}
 
     def test_all_required_members_resolve_to_current_evidence(self, catalog):
         for family_id in CROSS_DOMAIN_FAMILY_IDS:
