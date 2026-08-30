@@ -1,0 +1,456 @@
+# ---
+# Header_Standard: "V1.4"
+# Title: "Entry Wrapper Evidence"
+# DocType: "Test"
+# System: "Gepetto"
+# Component: "Gepetto.EC.Bootstrap.Tests.EntryWrappers"
+# FilePath: "Gepetto/EC/bootstrap/tests/test_entry_wrappers.py"
+# Layer: "Test"
+# C4_Level: "Component"
+# Owner: "Mirko Kubin"
+# Maturity: "2 - Draft"
+# Status: "Active"
+# Summary: >
+#   Evidence for the D1 entry boundary: the two tracked wrappers in Gepetto/bin/
+#   are the single tracked place that binds the interpreter, they own only the
+#   AC6(a) mechanical entry check, they behave identically from every shell and
+#   every CWD, and the MCP wrapper never writes a byte to stdout.
+#   Deliberately NOT conftest.py and deliberately unmarked -- see the module
+#   docstring for why both of those are load-bearing.
+# DocID: "ec-bootstrap-entry-wrappers-test-001"
+# Visibility: "Visible"
+# Calls: []
+# DependsOn: []
+# ---
+
+"""Evidence for the stable entry wrappers (BL-085 AP-3).
+
+**Why these tests are unmarked.** `catalog_bootstrap.py` states that the
+EC.Bootstrap member carries no marker deselection because the suite is pure
+unit evidence, and that adding a `live`/`process` case obliges a catalog
+declaration -- otherwise a substituting full-pytest run silently deselects it
+and attests it as passed. These cases spawn subprocesses, so they would be
+exactly that kind of case *if they were marked*. They are left unmarked on
+purpose: an unmarked test is executed by every batch that selects this Family,
+which keeps the claim and the execution the same set without a catalog edit.
+Cataloguing `Gepetto/bin/` is routed to BL-138; nothing here anticipates it.
+
+**Why no conftest.py.** Same reason `support.py` gives: a conftest is global
+test infrastructure to the evidence planner (`GLOBAL_TEST_INFRA_CHANGE`) and
+would broaden every future plan that touches it.
+
+**What is deliberately not asserted.** Nothing here depends on what
+`-m Gepetto.EC.bootstrap` does. That module entry is AP-2/AP-4 territory and is
+absent from the current tree (reported as an in-WO discovery); asserting its
+`--help` would either fail today or fail the day it lands. The wrapper contract
+-- resolve, check, exec, pass the code back -- is provable without it, and the
+MCP adapter supplies a real, stable, non-productive exec target for the
+end-to-end passthrough proof.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+BIN_DIR = REPO_ROOT / "Gepetto" / "bin"
+OPERATOR_WRAPPER = BIN_DIR / "gepetto.cmd"
+MCP_WRAPPER = BIN_DIR / "gepetto-mcp.cmd"
+
+# The interpreter binding this AP is about. Written as a fragment and joined at
+# runtime so that this evidence file does not itself become a second tracked
+# place that spells out the productive interpreter path (M4/D1).
+INTERPRETER_FRAGMENT = str(Path(".venv") / "Scripts" / "python.exe")
+
+# AC6(a) failures are the wrapper's own verdict and share one exit code, chosen
+# so an operator can tell "the entry is unusable" from "the program ran and
+# failed".
+ENTRY_CHECK_EXIT = 2
+
+pytestmark = pytest.mark.skipif(
+    os.name != "nt",
+    reason="the .cmd entry boundary is a Windows address by construction (D1)",
+)
+
+
+# --------------------------------------------------------------------------- #
+# invocation helpers -- one per shell, so the matrix is data, not duplication
+# --------------------------------------------------------------------------- #
+
+def _run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        argv,
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        # A clean slate: the adapter's identity must come from the caller, never
+        # from whatever the developer happened to export (see stdio tests).
+        env={k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"},
+    )
+
+
+def via_cmd(wrapper: Path, *args: str, cwd: Path | None = None):
+    return _run(["cmd.exe", "/c", str(wrapper), *args], cwd=cwd)
+
+
+def _via_powershell(exe: str, wrapper: Path, *args: str, cwd: Path | None = None):
+    quoted = " ".join(f"'{arg}'" for arg in args)
+    script = f"& '{wrapper}' {quoted}; exit $LASTEXITCODE"
+    return _run([exe, "-NoProfile", "-NonInteractive", "-Command", script], cwd=cwd)
+
+
+def via_pwsh(wrapper: Path, *args: str, cwd: Path | None = None):
+    return _via_powershell("pwsh.exe", wrapper, *args, cwd=cwd)
+
+
+def via_windows_powershell(wrapper: Path, *args: str, cwd: Path | None = None):
+    return _via_powershell("powershell.exe", wrapper, *args, cwd=cwd)
+
+
+def _available(exe: str) -> bool:
+    return shutil.which(exe) is not None
+
+
+# The shell matrix. cmd.exe is the double-click path too: double-clicking a
+# .cmd is `cmd /c <file>` with the CWD set to the file's own directory, which
+# `test_cwd_independence` covers explicitly.
+SHELLS = [
+    pytest.param(via_cmd, id="cmd"),
+    pytest.param(
+        via_pwsh, id="pwsh",
+        marks=pytest.mark.skipif(not _available("pwsh.exe"), reason="pwsh absent"),
+    ),
+    pytest.param(
+        via_windows_powershell, id="powershell-5.1",
+        marks=pytest.mark.skipif(
+            not _available("powershell.exe"), reason="Windows PowerShell absent"
+        ),
+    ),
+]
+
+WRAPPERS = [
+    pytest.param(OPERATOR_WRAPPER, "gepetto", id="operator"),
+    pytest.param(MCP_WRAPPER, "gepetto-mcp", id="mcp"),
+]
+
+
+@pytest.fixture
+def sandbox(tmp_path: Path):
+    """A wrapper transplanted into a synthetic root, for the failure branches.
+
+    Returns a builder so each test states exactly which AC6(a) precondition it
+    breaks. The sandbox never contains a real interpreter, so no test in this
+    file can reach a productive campaign even if a check regressed.
+    """
+    def build(wrapper: Path, *, root_marker: bool, interpreter: str | None) -> Path:
+        root = tmp_path / "sandbox root"          # the space is the point
+        (root / "Gepetto" / "bin").mkdir(parents=True, exist_ok=True)
+        if root_marker:
+            (root / "pyproject.toml").write_text("[project]\nname='sandbox'\n")
+        target = root / "Gepetto" / "bin" / wrapper.name
+        shutil.copyfile(wrapper, target)
+        if interpreter == "file":
+            scripts = root / ".venv" / "Scripts"
+            scripts.mkdir(parents=True, exist_ok=True)
+            (scripts / "python.exe").write_bytes(b"not a real interpreter")
+        elif interpreter == "directory":
+            (root / ".venv" / "Scripts" / "python.exe").mkdir(parents=True)
+        return target
+    return build
+
+
+# --------------------------------------------------------------------------- #
+# D1 / M4 -- the wrappers ARE the single tracked place
+# --------------------------------------------------------------------------- #
+
+class TestSingleTrackedPlace:
+    def test_both_wrappers_exist_at_the_stable_address(self):
+        assert OPERATOR_WRAPPER.is_file()
+        assert MCP_WRAPPER.is_file()
+
+    def test_the_address_is_the_repo_root_bin_not_a_module_subdirectory(self):
+        # D1: the address is layout-independent, so it hangs off the package
+        # root and not off whatever directory currently owns the code.
+        assert OPERATOR_WRAPPER.parent == REPO_ROOT / "Gepetto" / "bin"
+        assert MCP_WRAPPER.parent == REPO_ROOT / "Gepetto" / "bin"
+
+    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
+    def test_wrapper_binds_the_interpreter(self, wrapper: Path, _name: str):
+        assert INTERPRETER_FRAGMENT in wrapper.read_text()
+
+    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
+    def test_wrapper_hardcodes_no_absolute_repo_root(self, wrapper: Path, _name: str):
+        """The defect D1 exists to end.
+
+        The untracked precedent wrapper pins `D:\\Gepetto_Os`, which is why it
+        cannot survive a lane, a worktree or a second machine. A wrapper that
+        derives its root from `%~dp0` has no drive letter in it at all.
+        """
+        text = wrapper.read_text()
+        assert ":\\" not in text, "wrapper pins an absolute path; it must derive its root"
+        assert "%~dp0" in text, "wrapper must resolve its root from its own location"
+
+    def test_no_other_tracked_launcher_binds_the_interpreter(self):
+        """Exactly these two tracked launchers, and no third (M4).
+
+        Measured against git rather than the filesystem: an untracked operator
+        scratch file is not a surface this invariant is about. The existing
+        tracked `.ps1` dev tooling under `tools/` is a different class -- it
+        binds the interpreter to *run the test harness*, not to start Gepetto --
+        so the assertion is scoped to launcher-class files.
+        """
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z", "*.cmd", "*.bat"],
+            cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+        ).stdout
+        launchers = {item for item in tracked.split("\0") if item}
+        binding = {
+            path for path in launchers
+            if INTERPRETER_FRAGMENT in (REPO_ROOT / path).read_text(errors="ignore")
+        }
+        expected = {"Gepetto/bin/gepetto.cmd", "Gepetto/bin/gepetto-mcp.cmd"}
+        # Before the AP-3 commit the wrappers are untracked, so the tracked set
+        # is empty; after it, it is exactly the two. Never a third.
+        assert binding <= expected, f"a third tracked launcher binds the interpreter: {binding - expected}"
+
+    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
+    def test_wrapper_is_not_gitignored(self, wrapper: Path, _name: str):
+        """The precedent is invisible to git; these must not be.
+
+        `Gepetto/EC/Tools/OpenAITunnelclient/` is ignored wholesale, which is
+        how the interpreter binding escaped tracking in the first place.
+        """
+        ignored = subprocess.run(
+            ["git", "check-ignore", str(wrapper)],
+            cwd=str(REPO_ROOT), capture_output=True, text=True,
+        )
+        assert ignored.returncode != 0, f"{wrapper.name} is gitignored and could never be the tracked place"
+
+
+# --------------------------------------------------------------------------- #
+# AC6(a) -- the only decision the wrapper owns
+# --------------------------------------------------------------------------- #
+
+class TestEntryCheckFailureModes:
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_missing_root_marker_is_explicit_and_nonzero(self, sandbox, wrapper, name):
+        target = sandbox(wrapper, root_marker=False, interpreter=None)
+        result = via_cmd(target)
+        assert result.returncode == ENTRY_CHECK_EXIT
+        assert f"{name}: cannot resolve the Gepetto repository root" in result.stderr
+        # An explicit message names what was looked for and where it looked.
+        assert "pyproject.toml" in result.stderr
+        assert str(target) in result.stderr
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_missing_interpreter_is_explicit_and_nonzero(self, sandbox, wrapper, name):
+        target = sandbox(wrapper, root_marker=True, interpreter=None)
+        result = via_cmd(target)
+        assert result.returncode == ENTRY_CHECK_EXIT
+        assert f"{name}: the Gepetto interpreter is missing" in result.stderr
+        assert INTERPRETER_FRAGMENT in result.stderr
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_interpreter_that_is_a_directory_is_rejected(self, sandbox, wrapper, name):
+        """`if exist` answers yes for a directory; "executable" means a file."""
+        target = sandbox(wrapper, root_marker=True, interpreter="directory")
+        result = via_cmd(target)
+        assert result.returncode == ENTRY_CHECK_EXIT
+        assert "is a directory, not an executable" in result.stderr
+
+    @pytest.mark.parametrize("wrapper,_name", WRAPPERS)
+    def test_entry_check_failure_never_writes_to_stdout(self, sandbox, wrapper, _name):
+        """Holds for both wrappers, not just the MCP one.
+
+        stdout purity is a hard requirement for the MCP entry (F3) and simply
+        correct behaviour for the operator entry: a diagnostic is not output.
+        """
+        for interpreter, marker in (("directory", True), (None, True), (None, False)):
+            target = sandbox(wrapper, root_marker=marker, interpreter=interpreter)
+            result = via_cmd(target)
+            assert result.stdout == "", f"wrote to stdout on an AC6(a) failure: {result.stdout!r}"
+
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_the_check_owns_nothing_beyond_the_entry(self, sandbox, wrapper, name):
+        """AC6(a) is mechanical only (F2): no lifecycle, no config policy.
+
+        A wrapper that started deciding config would have to mention config to
+        do it. The failure text stays inside "where is the root, where is the
+        interpreter".
+        """
+        target = sandbox(wrapper, root_marker=True, interpreter=None)
+        stderr = via_cmd(target).stderr.lower()
+        for forbidden in ("port", "service", "campaign", "already running", "config value"):
+            assert forbidden not in stderr
+
+
+# --------------------------------------------------------------------------- #
+# F3 -- the MCP wrapper's stdout belongs to the protocol
+# --------------------------------------------------------------------------- #
+
+class TestMcpStdioDiscipline:
+    def test_no_banner_or_echo_on_the_success_path(self):
+        """The real adapter, on its documented no-op surface.
+
+        `ACCESS_CLIENT_ID` unset makes the adapter print its own guidance to
+        stderr and exit 1 without starting a server or touching the file
+        service. That is a real end-to-end wrapper execution -- root resolved,
+        interpreter found, module imported and run -- with nothing productive
+        started, and it is stable regardless of what AP-4 does to the entry.
+        """
+        result = via_cmd(MCP_WRAPPER)
+        assert result.stdout == "", f"stdout must carry only JSON-RPC, got {result.stdout!r}"
+        assert "ACCESS_CLIENT_ID" in result.stderr
+
+    def test_the_wrapper_itself_contributes_nothing_to_stdout(self):
+        """Everything on stdout came from the adapter, never from the wrapper.
+
+        Proven by difference: invoking the module directly and through the
+        wrapper must produce byte-identical stdout.
+        """
+        interpreter = REPO_ROOT / INTERPRETER_FRAGMENT
+        direct = _run(
+            [str(interpreter), "-m", "Gepetto.EC.file_service.adapters.mcp_adapter"],
+            cwd=REPO_ROOT,
+        )
+        through = via_cmd(MCP_WRAPPER)
+        assert through.stdout == direct.stdout == ""
+        assert through.returncode == direct.returncode
+
+    def test_wrapper_does_not_bind_a_client_identity(self):
+        """ACCESS_CLIENT_ID is the client's config, not the shared address's.
+
+        The precedent wrapper bakes in `external_2`; that is correct for a
+        single client's private launcher and wrong for the one stable address
+        every client binds to. Baking it here would also be a config-policy
+        decision, which AC6(a) forbids.
+        """
+        # Scanned over executable lines only: the file *documents* this choice
+        # in a `rem` block, and the documentation is not the binding.
+        executable = [
+            line for line in MCP_WRAPPER.read_text().splitlines()
+            if not line.strip().lower().startswith("rem")
+        ]
+        assigned = [line for line in executable if "ACCESS_CLIENT_ID" in line]
+        assert not assigned, f"wrapper binds a client identity: {assigned}"
+
+    def test_echo_is_off_so_no_command_text_can_leak(self):
+        text = MCP_WRAPPER.read_text()
+        assert text.lstrip().startswith("@echo off")
+        # Every diagnostic redirects before it prints.
+        for line in text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("echo ") or stripped == "echo":
+                pytest.fail(f"unredirected echo would reach stdout: {line!r}")
+
+
+# --------------------------------------------------------------------------- #
+# M2/M3 -- same behaviour from every shell and every CWD
+# --------------------------------------------------------------------------- #
+
+class TestShellMatrix:
+    @pytest.mark.parametrize("invoke", SHELLS)
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_entry_check_verdict_is_identical_in_every_shell(
+        self, sandbox, invoke, wrapper, name
+    ):
+        target = sandbox(wrapper, root_marker=True, interpreter=None)
+        result = invoke(target)
+        assert result.returncode == ENTRY_CHECK_EXIT
+        assert f"{name}: the Gepetto interpreter is missing" in result.stderr
+
+    @pytest.mark.parametrize("invoke", SHELLS)
+    def test_exit_code_passes_through_the_shell_unchanged(self, invoke):
+        """The adapter exits 1; every shell must report 1, not its own code.
+
+        PowerShell in particular will happily report success for a failed native
+        child unless the exit code is propagated deliberately.
+        """
+        assert invoke(MCP_WRAPPER).returncode == 1
+
+    @pytest.mark.parametrize("invoke", SHELLS)
+    def test_spaced_path_survives_every_shell(self, sandbox, invoke):
+        target = sandbox(MCP_WRAPPER, root_marker=True, interpreter=None)
+        assert " " in str(target), "the sandbox must actually exercise a spaced path"
+        result = invoke(target)
+        assert result.returncode == ENTRY_CHECK_EXIT
+        # The resolved root is reported with its space intact and unsplit.
+        assert "sandbox root" in result.stderr
+
+
+class TestCwdIndependence:
+    @pytest.mark.parametrize("wrapper,name", WRAPPERS)
+    def test_verdict_does_not_depend_on_the_working_directory(
+        self, sandbox, tmp_path, wrapper, name
+    ):
+        target = sandbox(wrapper, root_marker=True, interpreter=None)
+        elsewhere = tmp_path / "unrelated"
+        elsewhere.mkdir()
+        results = [
+            via_cmd(target, cwd=REPO_ROOT),
+            via_cmd(target, cwd=elsewhere),
+            via_cmd(target, cwd=target.parent),   # the double-click CWD
+            via_cmd(target, cwd=Path(os.environ.get("SystemRoot", "C:\\Windows"))),
+        ]
+        codes = {result.returncode for result in results}
+        assert codes == {ENTRY_CHECK_EXIT}, f"CWD changed the verdict: {codes}"
+        roots = {
+            line for result in results
+            for line in result.stderr.splitlines() if "expected:" in line
+        }
+        assert len(roots) == 1, f"CWD changed the resolved root: {roots}"
+
+    def test_real_wrapper_resolves_the_real_root_from_anywhere(self, tmp_path):
+        """The productive address, exercised for real from a foreign CWD.
+
+        Uses the MCP no-op surface so nothing productive starts.
+        """
+        result = via_cmd(MCP_WRAPPER, cwd=tmp_path)
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert "ACCESS_CLIENT_ID" in result.stderr
+
+
+class TestOperatorWrapperReachesTheInterpreter:
+    """Entry-agnostic proof for the operator wrapper.
+
+    What the bootstrap module entry *does* is not this AP's business and does
+    not exist yet. What is provable and permanent is that the wrapper clears
+    AC6(a) against the real repository and hands control to the real
+    interpreter -- so the day the module entry lands, the wrapper needs no
+    change to work.
+    """
+
+    def test_ac6a_passes_against_the_real_repository(self):
+        result = via_cmd(OPERATOR_WRAPPER, "--help")
+        assert "cannot resolve the Gepetto repository root" not in result.stderr
+        assert "the Gepetto interpreter is missing" not in result.stderr
+        assert result.returncode != ENTRY_CHECK_EXIT
+
+    def test_control_reaches_the_configured_interpreter(self):
+        """Whatever the module entry answers, the answer comes from our venv.
+
+        Compared against a direct interpreter invocation of the same module
+        spec: identical exit code and identical streams means the wrapper added
+        nothing and lost nothing.
+        """
+        interpreter = REPO_ROOT / INTERPRETER_FRAGMENT
+        direct = _run(
+            [str(interpreter), "-m", "Gepetto.EC.bootstrap", "--help"], cwd=REPO_ROOT
+        )
+        through = via_cmd(OPERATOR_WRAPPER, "--help")
+        assert through.returncode == direct.returncode
+        assert through.stdout == direct.stdout
+        assert through.stderr == direct.stderr
+
+    def test_pythonpath_and_root_are_exported_to_the_child(self):
+        """The wrapper's other job: make `Gepetto.*` importable without cwd luck."""
+        text = OPERATOR_WRAPPER.read_text()
+        assert 'set "PYTHONPATH=%GEPETTO_ROOT%"' in text
+        assert 'set "GEPETTO_ROOT=' in text or "GEPETTO_ROOT=%%~fI" in text
