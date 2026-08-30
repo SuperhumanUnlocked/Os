@@ -11,7 +11,7 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The concept-v1.4 operational amendments and their WO-3 revisions: a
+#   The concept-v1.4 operational amendments as revised: a
 #   terminally-failed plan is answered without taking the lock, the Workbench UI
 #   opens only when the campaign actually started something, the observe phase
 #   probes only ports that can use the answer and does so concurrently, each
@@ -26,7 +26,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Evidence for the v1.4 operational amendments (BL-085 AP-4 WO-2 + WO-3).
+"""Evidence for the v1.4 operational amendments.
 
 Each class answers one smoke finding:
 
@@ -34,10 +34,10 @@ Each class answers one smoke finding:
   the top of the real `PREFLIGHT_FAILED`. A plan that already failed mutates
   nothing, so it is answered before the lock is touched.
 * **browser parity** — the launcher opened the UI after health success; the new
-  path did not, leaving the operator with a `READY` and no way in. WO-3
-  narrowed it further: only a campaign that actually started something.
+  path did not, leaving the operator with a `READY` and no way in. Narrowed
+  since: only a campaign that actually started something opens it.
 * **observe cost** — five serial 2s evidence probes against ports with no
-  listener were the whole fresh-start latency gap (WO-3 D1).
+  listener were the whole fresh-start latency gap.
 * **progress** — the pre-spawn phases ran silently for seconds, and a start that
   looks hung is indistinguishable from one that is.
 * **exit-code authority** — two places answered "what code is this terminal".
@@ -437,7 +437,7 @@ class TestProgressVisibility:
 
 
 # --------------------------------------------------------------------------- #
-# WO-3 D1 -- the observe phase must not pay for answers nobody reads
+# The observe phase must not pay for answers nobody reads
 # --------------------------------------------------------------------------- #
 
 class TestObserveCost:

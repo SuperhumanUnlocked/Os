@@ -49,9 +49,9 @@ used", and one meaning should not need two codes.
 
 The verdict -> code map is **not** here. `CampaignReport.exit_code` owns it and
 this module consumes it: a campaign terminal and its exit code are one fact, and
-WO-1 briefly shipped two places that answered it differently. `2` stays on this
-side because it means "the entry could not be used", which no campaign that
-produced a report can be.
+two places answering it is how they drift apart. `2` stays on this side because
+it means "the entry could not be used", which no campaign that produced a
+report can be.
 
 After a successful terminal this module also opens the Workbench UI in the
 default browser -- parity with the launcher it replaces. Config owns both the
@@ -86,9 +86,11 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_DEGRADED_USABLE = 3
 
-# Verdict -> code is NOT decided here. `CampaignReport.exit_code` is the single
-# authority (M4); these names exist because `--help` and the usage errors are
-# the CLI's own answers, and because the wrapper shares the meaning of 2.
+# The four names state the ruled operator contract in one readable place, which
+# `USAGE` below prints verbatim. Only two of them are *decided* here -- `--help`
+# returns READY and a misuse returns USAGE; the terminal codes belong to
+# `CampaignReport.exit_code`, which is the single authority for mapping a
+# verdict, and this module consumes it rather than repeating it.
 
 USAGE = """Gepetto Workbench bootstrap
 
@@ -246,8 +248,8 @@ def _should_open_ui(report: CampaignReport) -> bool:
 
     A successful terminal is necessary but not sufficient: the campaign must
     also have actually started something. An operator running `start` against a
-    stack that is already up is converging, and already has the UI open -- WO-2
-    opened a second window at them for it, and the ruling reversed that.
+    stack that is already up is converging, and already has the UI open; opening
+    a second window at them is noise, not service.
     """
     if report.verdict not in _UI_TERMINALS:
         return False

@@ -108,7 +108,7 @@ class TestDeclaredContract:
 
     def test_only_the_services_that_need_env_declare_it(self):
         # Caddy dereferences its keys in the Caddyfile; the Router reads
-        # GEPETTO_SPARK_HOST straight out of os.environ (AP-4 WO-3). Nobody else.
+        # GEPETTO_SPARK_HOST straight out of os.environ. Nobody else.
         declaring = {item.identity for item in SERVICE_FACTS if item.env_requirements}
         assert declaring == {"caddy", "router"}
 

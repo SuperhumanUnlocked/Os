@@ -24,14 +24,14 @@
 #   - "pip:pytest"
 # ---
 
-"""Regression evidence for the double-click spawn failure (AP-4 Addendum F).
+"""Regression evidence for the double-click spawn failure.
 
 Operator evidence: double-click and Run-box starts produced UAC prompts, an
 `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App` activation error, and five
 `STARTUP_FAILURE`s whose transition logs were empty — the panes never existed.
 The same command from a console worked.
 
-**The measured cause (Addendum G), which is not where it first looked.** Both
+**The measured cause, which is not where it first looked.** Both
 `wt.exe` and `pwsh` on `PATH` are zero-byte App Execution Aliases, and *which*
 PATH a process sees depends on its parent: a console parent finds the real
 executables, an Explorer-launched parent finds the aliases. Handing an alias to
@@ -302,7 +302,7 @@ class TestMissingPaneDetail:
 
 
 # --------------------------------------------------------------------------- #
-# Addendum G -- the measured cause: the PANE SHELL, not the terminal dispatch
+# The measured cause: the PANE SHELL, not the terminal dispatch
 # --------------------------------------------------------------------------- #
 
 class TestPaneShellIsNeverAnAlias:

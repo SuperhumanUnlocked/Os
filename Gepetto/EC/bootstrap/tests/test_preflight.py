@@ -196,13 +196,13 @@ class TestEnvMappingL3:
         assert "no ENV_OVERRIDES entry" in check(result, "env_derivable").detail
 
     def test_spark_host_is_required_and_derived_like_every_other_key(self):
-        # AP-4 WO-3 corrected the earlier reading: the Router reads this key
-        # directly from `os.environ` in three places, so it IS a requirement.
-        # D-8's "no consumer" finding surveyed loader-mediated consumers only.
+        # The Router reads this key directly from `os.environ` in three places,
+        # so it IS a requirement. D-8's "no consumer" finding surveyed
+        # loader-mediated consumers only, which is how it was missed.
         assert "GEPETTO_SPARK_HOST" in required_env_keys()
 
     def test_spark_host_comes_from_its_loader_path_and_not_from_the_endpoint(self):
-        """Pins the derivation -- and with it a KNOWN HAZARD (Addendum E).
+        """Pins the derivation -- and with it a KNOWN HAZARD.
 
         The fence is about the derivation, not the key: the legacy launcher
         re-parsed the Spark endpoint URL in PowerShell, a second ENV-semantics

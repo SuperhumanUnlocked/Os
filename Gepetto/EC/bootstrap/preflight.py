@@ -43,12 +43,11 @@ derivable, and preflight FAILS.
 every other key, from its `ENV_OVERRIDES` path `spark.host`. The fence is about
 the *derivation*, not the key: the legacy launcher produced this value by
 re-parsing the endpoint URL in PowerShell, a second silent source of ENV
-semantics (AC8, BL-139), and that is what stays forbidden. AP-4 WO-3 corrects
-the earlier reading of D-8, which concluded "no consumer" from a survey of
-loader-mediated consumers; the Router reads this key directly from `os.environ`
-in three places, which that survey did not cover.
+semantics (AC8, BL-139), and that is what stays forbidden. D-8's earlier "no
+consumer" finding surveyed loader-mediated consumers only; the Router reads this
+key directly from `os.environ` in three places, which that survey did not cover.
 
-**Known hazard, owned by config and NOT resolved here (AP-4 Addendum E).**
+**Known hazard, owned by config and NOT resolved here.**
 `spark.host` and `spark.endpoint` are two independently editable spellings of
 one fact, and nothing keeps them in agreement. A deployment that provisions only
 `spark.endpoint` -- which is what `runtime.local.json` does, and what the

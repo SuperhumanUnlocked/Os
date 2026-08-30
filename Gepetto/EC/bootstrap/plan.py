@@ -141,9 +141,9 @@ class CampaignCause(StrEnum):
     STARTUP_FAILURE = "STARTUP_FAILURE"
     # Produced by the apply-level exception boundary: the campaign hit something
     # nobody classified. It is still a *classified* terminal, because the
-    # alternative -- what BL-085 AP-4 actually shipped -- is a raw traceback on
-    # the operator's console, no report, and no released verdict. An unexplained
-    # collapse violates P10; naming it INTERNAL is how it stops being one.
+    # alternative is a raw traceback on the operator's console, no report and no
+    # released verdict. An unexplained collapse violates P10; naming it INTERNAL
+    # is how it stops being one.
     INTERNAL = "INTERNAL"
 
 

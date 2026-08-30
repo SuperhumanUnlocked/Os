@@ -52,6 +52,7 @@ has terminated and the code is observable*, and here it is not. The direct seam
 
 from __future__ import annotations
 
+import ctypes
 import shutil
 import subprocess
 import sys
@@ -206,7 +207,9 @@ _FSCTL_GET_REPARSE_POINT = 0x000900A8
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
 _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _OPEN_EXISTING = 3
-_INVALID_HANDLE = -1
+# INVALID_HANDLE_VALUE, pointer-sized: with a HANDLE restype the returned
+# value is unsigned, so a bare -1 would never compare equal.
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
 _REPARSE_BUFFER_BYTES = 16 * 1024
 # APPEXECLINK payload: a DWORD version, then NUL-separated UTF-16 strings --
 # package family name, package-relative app id, target path, alias name.
@@ -224,25 +227,30 @@ def appexeclink_target(path: Path | str) -> str | None:
     if sys.platform != "win32":
         return None
     try:
-        import ctypes
         from ctypes import wintypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        # restype MUST be set. ctypes defaults a foreign function's return to
+        # `c_int`, which silently truncates a 64-bit HANDLE to 32 bits; the
+        # comparison against INVALID_HANDLE_VALUE still works by sign extension,
+        # so the bug hides until the truncated value is handed back to
+        # DeviceIoControl or CloseHandle and addresses the wrong object.
+        kernel32.CreateFileW.restype = wintypes.HANDLE
         handle = kernel32.CreateFileW(
             str(path), 0, 0, None, _OPEN_EXISTING,
             _FILE_FLAG_OPEN_REPARSE_POINT | _FILE_FLAG_BACKUP_SEMANTICS, None,
         )
-        if handle == _INVALID_HANDLE:
+        if not handle or handle == _INVALID_HANDLE:
             return None
         try:
             buffer = ctypes.create_string_buffer(_REPARSE_BUFFER_BYTES)
             returned = wintypes.DWORD()
             ok = kernel32.DeviceIoControl(
-                wintypes.HANDLE(handle), _FSCTL_GET_REPARSE_POINT, None, 0,
+                handle, _FSCTL_GET_REPARSE_POINT, None, 0,
                 buffer, _REPARSE_BUFFER_BYTES, ctypes.byref(returned), None,
             )
         finally:
-            kernel32.CloseHandle(wintypes.HANDLE(handle))
+            kernel32.CloseHandle(handle)
         if not ok:
             return None
 
@@ -266,8 +274,11 @@ def appexeclink_target(path: Path | str) -> str | None:
 def resolve_terminal(explicit: str | None = None) -> str:
     """Absolute Windows Terminal path, preferring the packaged executable.
 
-    Returns the alias when it cannot do better, so a machine whose layout this
-    does not understand behaves exactly as before rather than failing to start.
+    Falls back to the alias when it cannot do better, so a machine whose layout
+    this does not understand behaves as it did before rather than failing to
+    start. `resolve_shell` deliberately does the opposite and raises: a missing
+    terminal is a degraded start, a wrong PowerShell edition is the genesis
+    defect, so only one of the two may guess.
 
     This changes *which file* is executed and nothing else: the caller still
     passes an argv list to `CreateProcess` with no shell, so the quoting class

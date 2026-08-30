@@ -70,9 +70,9 @@ class LivingService:
     started_by_this_campaign: bool
 
 
-# The ruled CLI mapping (BL-085 AP-4 F1/F5). It lives here, on the report, and
-# not in `__main__`: a campaign terminal and its exit code are one fact, and
-# WO-1 shipped two places that answered it differently.
+# The ruled CLI mapping. It lives here, on the report, and not in `__main__`:
+# a campaign terminal and its exit code are one fact, and two places answering
+# it is how they drift apart.
 _EXIT_BY_VERDICT: Mapping[CampaignVerdict, int] = {
     CampaignVerdict.READY: 0,
     CampaignVerdict.DEGRADED_USABLE: 3,

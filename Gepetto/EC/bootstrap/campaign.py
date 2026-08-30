@@ -548,21 +548,19 @@ _BOOTSTRAP_LINE = "[bootstrap]"
 def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str) -> str:
     """Name the likelier cause when a pane never produced a byte.
 
-    "pane started" is a dispatch claim, not a truth: the pane seam reports what
+    "pane started" is a dispatch claim, not a truth: the seam reports what
     `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
-    the request. If the window never materialised -- the Windows Terminal alias
-    refusing to activate from an Explorer-launched parent is the case that
-    prompted this -- every service then fails its evidence wait and the operator
-    is handed five probe timeouts describing a symptom two steps downstream.
+    the request. A pane that then fails to start its own shell leaves every
+    service failing its evidence wait, and the operator holding five probe
+    timeouts that describe a symptom two steps downstream of the cause.
 
-    The cheap signal is the transition log -- but only the part of it the
-    *service* wrote. The campaign has already noted its own `[bootstrap] spawn:
-    …` line into that file by this point, so "the file is non-empty" would
-    always be true and would never fire. What distinguishes the two cases is
-    service-authored output: the pane script writes a banner before it runs
-    anything, so its absence means the script never ran, which means no pane.
-    A log carrying real output and a failed probe is an ordinary startup
-    failure and is left to say so.
+    The signal is the transition log -- but only the part the *service* wrote.
+    The campaign has already noted its own `[bootstrap] spawn: …` line into
+    that file by this point, so "the file is non-empty" is always true and
+    would never fire. Service-authored output is what distinguishes the two
+    cases: the pane script writes a banner before it runs anything, so its
+    absence means the script never ran. A log carrying real output plus a
+    failed probe is an ordinary startup failure and is left to say so.
     """
     if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
         return detail
