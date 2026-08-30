@@ -106,9 +106,14 @@ class TestDeclaredContract:
         assert caddy.depends_on == ()
         assert caddy.startup_evidence.evidence_requires == ("access",)
 
-    def test_only_caddy_declares_env_requirements(self):
-        declaring = [item.identity for item in SERVICE_FACTS if item.env_requirements]
-        assert declaring == ["caddy"]
+    def test_only_the_services_that_need_env_declare_it(self):
+        # Caddy dereferences its keys in the Caddyfile; the Router reads
+        # GEPETTO_SPARK_HOST straight out of os.environ (AP-4 WO-3). Nobody else.
+        declaring = {item.identity for item in SERVICE_FACTS if item.env_requirements}
+        assert declaring == {"caddy", "router"}
+
+    def test_router_declares_only_the_key_it_reads_directly(self):
+        assert set(fact_for("router").env_requirements) == {"GEPETTO_SPARK_HOST"}
 
     def test_caddy_env_requirements_are_the_caddyfile_keys(self):
         assert set(fact_for("caddy").env_requirements) == {

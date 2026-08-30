@@ -11,11 +11,12 @@
 # Maturity: "2 - Draft"
 # Status: "Active"
 # Summary: >
-#   The four concept-v1.4 operational amendments: a terminally-failed plan is
-#   answered without taking the lock, the Workbench UI opens on every successful
-#   terminal including convergence, each pre-spawn phase announces itself and is
-#   timed into the campaign record, and the report is the single exit-code
-#   authority.
+#   The concept-v1.4 operational amendments and their WO-3 revisions: a
+#   terminally-failed plan is answered without taking the lock, the Workbench UI
+#   opens only when the campaign actually started something, the observe phase
+#   probes only ports that can use the answer and does so concurrently, each
+#   pre-spawn phase announces itself and is timed into the campaign record, and
+#   the report is the single exit-code authority.
 # DocID: "ec-bootstrap-test-smoke-polish-001"
 # Visibility: "Visible"
 # Calls:
@@ -25,7 +26,7 @@
 #   - "pip:pytest"
 # ---
 
-"""Evidence for the v1.4 operational amendments (BL-085 AP-4 WO-2).
+"""Evidence for the v1.4 operational amendments (BL-085 AP-4 WO-2 + WO-3).
 
 Each class answers one smoke finding:
 
@@ -33,7 +34,10 @@ Each class answers one smoke finding:
   the top of the real `PREFLIGHT_FAILED`. A plan that already failed mutates
   nothing, so it is answered before the lock is touched.
 * **browser parity** — the launcher opened the UI after health success; the new
-  path did not, leaving the operator with a `READY` and no way in.
+  path did not, leaving the operator with a `READY` and no way in. WO-3
+  narrowed it further: only a campaign that actually started something.
+* **observe cost** — five serial 2s evidence probes against ports with no
+  listener were the whole fresh-start latency gap (WO-3 D1).
 * **progress** — the pre-spawn phases ran silently for seconds, and a start that
   looks hung is indistinguishable from one that is.
 * **exit-code authority** — two places answered "what code is this terminal".
@@ -55,12 +59,27 @@ from Gepetto.EC.bootstrap.capture import Progress
 from Gepetto.EC.bootstrap.facts import WORKBENCH_UI
 from Gepetto.EC.bootstrap.lock import CampaignLock
 from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict, PlanAction
-from Gepetto.EC.bootstrap.report import CampaignReport
+from Gepetto.EC.bootstrap.report import CampaignReport, LivingService
 from Gepetto.EC.bootstrap.tests.test_campaign import PORTS, runtime_for, start_plan
 
 
-def report(verdict: CampaignVerdict, cause: CampaignCause = CampaignCause.NONE) -> CampaignReport:
-    return CampaignReport(verdict=verdict, cause=cause, detail=f"synthetic {verdict.value}")
+def report(
+    verdict: CampaignVerdict,
+    cause: CampaignCause = CampaignCause.NONE,
+    *,
+    started_here: bool = True,
+) -> CampaignReport:
+    """A terminal report. `started_here` decides whether this campaign started
+    anything, which is what the browser ruling now turns on."""
+    return CampaignReport(
+        verdict=verdict, cause=cause, detail=f"synthetic {verdict.value}",
+        living=(
+            LivingService(
+                identity="access", display_name="Access", port=8100,
+                started_by_this_campaign=started_here,
+            ),
+        ),
+    )
 
 
 def drive(verdict: CampaignVerdict, cause=CampaignCause.NONE, *, open_ui=None):
@@ -166,20 +185,23 @@ class TestBrowserParity:
         _, _, _, opened = drive(CampaignVerdict.FAILED, CampaignCause.BLOCKED)
         assert opened == []
 
-    def test_convergence_also_opens_the_ui(self, tmp_path):
-        """The EX decision, pinned.
+    def test_convergence_does_not_open_the_ui(self, tmp_path):
+        """Operator ruling (WO-3 D2), reversing the WO-2 pin.
 
-        A converged READY started nothing, but `gepetto start` means "give me a
-        working Workbench" -- whether this run had to start anything to get
-        there is an implementation detail the operator did not ask about. It
-        also keeps the two runs indistinguishable from the operator's side,
-        which is the whole point of convergence.
+        A converging operator is already looking at the Workbench; WO-2 opened a
+        second window at them for it. The trigger is therefore "did this
+        campaign actually start something", not "did it end well".
+
+        Driven from a REAL converged campaign, so the `living` records carry the
+        genuine `started_by_this_campaign=False` rather than a hand-built flag.
         """
         converged = apply(
             start_plan(dict.fromkeys(PORTS, PlanAction.ALREADY_RUNNING)),
             runtime_for(tmp_path),
         )
         assert converged.verdict is CampaignVerdict.READY
+        assert converged.living, "the converged report names no living service"
+        assert not any(item.started_by_this_campaign for item in converged.living)
 
         opened: list[str] = []
         cli.main(
@@ -187,7 +209,35 @@ class TestBrowserParity:
             campaign=lambda: converged,
             open_ui=lambda: opened.append("opened") or "",
         )
+        assert opened == [], "opened a browser at an operator who already had one"
+
+    def test_a_real_fresh_start_does_open_the_ui(self, tmp_path):
+        """The other half of the ruling, from a real campaign that spawned."""
+        fresh = apply(start_plan(), runtime_for(tmp_path))
+        assert fresh.verdict is CampaignVerdict.READY
+        assert any(item.started_by_this_campaign for item in fresh.living)
+
+        opened: list[str] = []
+        cli.main(
+            ["start"], stdout=io.StringIO(), stderr=io.StringIO(),
+            campaign=lambda: fresh,
+            open_ui=lambda: opened.append("opened") or "",
+        )
         assert opened == ["opened"]
+
+    def test_a_partly_converged_start_still_opens(self, tmp_path):
+        """One service started is enough: something new is up to look at."""
+        mixed = dict.fromkeys(PORTS, PlanAction.ALREADY_RUNNING)
+        mixed["m2"] = PlanAction.START
+        result = apply(start_plan(mixed), runtime_for(tmp_path))
+
+        assert cli._should_open_ui(result) is True
+
+    def test_a_success_that_started_nothing_never_opens(self):
+        """The rule stated directly, for both successful terminals."""
+        for verdict in (CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE):
+            assert cli._should_open_ui(report(verdict, started_here=False)) is False
+            assert cli._should_open_ui(report(verdict, started_here=True)) is True
 
     def test_the_ui_opens_after_the_report_is_rendered(self):
         """Order matters: a browser stealing focus first hides the verdict."""
@@ -384,3 +434,116 @@ class TestProgressVisibility:
         )
         assert calls == [1], "the campaign ran twice"
         assert code == cli.EXIT_FAILED
+
+
+# --------------------------------------------------------------------------- #
+# WO-3 D1 -- the observe phase must not pay for answers nobody reads
+# --------------------------------------------------------------------------- #
+
+class TestObserveCost:
+    """Measured cause: `observing ports` was 10.06s fresh against 0.68s
+    converged. Not the TIME_WAIT reuse-proofs -- zero of those ran -- but five
+    serial `probe_startup_evidence` calls, each burning its full 2s connect
+    timeout against a port with nothing behind it.
+    """
+
+    def context(self):
+        from Gepetto.EC.bootstrap.tests.support import make_config
+        config = make_config()
+        return {**config, "_repo_root": r"D:\repo", "_bundle_root": r"D:\repo\Gepetto",
+                "_interpreter": "py"}
+
+    def observed(self, listening_ports, time_wait_ports=()):
+        from Gepetto.EC.bootstrap.observations import (
+            PortObservation,
+            ProcessObservation,
+        )
+
+        def build(ports):
+            return {
+                port: PortObservation(
+                    port=port,
+                    listeners=(
+                        (ProcessObservation(pid=1, command_line="x"),)
+                        if port in listening_ports else ()
+                    ),
+                    time_wait=1 if port in time_wait_ports else 0,
+                )
+                for port in ports
+            }
+        return build
+
+    def run_observe(self, monkeypatch, listening, time_wait=()):
+        calls = {"evidence": [], "proof": []}
+        context = self.context()
+
+        def fake_observe_ports(ports):
+            return self.observed(listening, time_wait)(ports)
+
+        def fake_evidence(fact, ctx, **kw):
+            calls["evidence"].append(fact.identity)
+            return True, "ok"
+
+        def fake_proof(port, *a, **kw):
+            from Gepetto.EC.bootstrap.observations import PortUsabilityProof
+            calls["proof"].append(port)
+            return PortUsabilityProof(port=port, usable=True)
+
+        monkeypatch.setattr(cli.probes, "observe_ports", fake_observe_ports)
+        monkeypatch.setattr(cli.probes, "probe_startup_evidence", fake_evidence)
+        monkeypatch.setattr(cli.probes, "prove_port_usable", fake_proof)
+        return cli.observe(context), calls
+
+    def test_nothing_listening_costs_no_evidence_probe(self, monkeypatch):
+        """The fresh-start case: 10.06s of answers the planner never reads."""
+        result, calls = self.run_observe(monkeypatch, listening=set())
+        assert calls["evidence"] == []
+        assert result.evidence == {}
+
+    def test_a_listening_port_is_still_probed(self, monkeypatch):
+        """The short-circuit must not blind the converged case.
+
+        Evidence is what turns OWNED_BY_EXPECTED into ALREADY_RUNNING, and a
+        listener is the only way to reach that classification at all.
+        """
+        _, calls = self.run_observe(monkeypatch, listening={8100, 8000})
+        assert set(calls["evidence"]) == {"access", "router"}
+
+    def test_only_the_listening_services_are_probed(self, monkeypatch):
+        result, calls = self.run_observe(monkeypatch, listening={8200})
+        assert calls["evidence"] == ["m2"]
+        assert set(result.evidence) == {"m2"}
+
+    def test_proofs_are_taken_only_for_time_wait_without_a_listener(self, monkeypatch):
+        _, calls = self.run_observe(monkeypatch, listening={8100}, time_wait={8100, 8000})
+        assert calls["proof"] == [8000], "proved a port that already had a listener"
+
+    def test_the_probes_run_concurrently(self, monkeypatch):
+        """Wall time must be one timeout, not the sum of five.
+
+        Each probe sleeps a fixed slice; serial execution would take 5x that,
+        and the assertion leaves generous headroom for a loaded machine while
+        still failing outright if concurrency is lost.
+        """
+        import time
+
+        slice_seconds = 0.30
+        context = self.context()
+        monkeypatch.setattr(
+            cli.probes, "observe_ports", lambda ports: self.observed(set(ports))(ports)
+        )
+
+        def slow_evidence(fact, ctx, **kw):
+            time.sleep(slice_seconds)
+            return True, "ok"
+
+        monkeypatch.setattr(cli.probes, "probe_startup_evidence", slow_evidence)
+
+        started = time.monotonic()
+        result = cli.observe(context)
+        elapsed = time.monotonic() - started
+
+        assert len(result.evidence) == 5
+        assert elapsed < slice_seconds * 3, (
+            f"{elapsed:.2f}s for 5 x {slice_seconds}s probes; they ran serially"
+        )

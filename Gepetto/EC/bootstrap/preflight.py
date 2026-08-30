@@ -37,9 +37,16 @@ invents no key or value semantics. Every required `GEPETTO_*` key is looked up
 in the loader's own `ENV_OVERRIDES` table to find the config path it overrides,
 and the value is read from loader output at that path. There is no defaulting
 and no precedence rule here: a required key whose config path is absent is not
-derivable, and preflight FAILS. That is deliberately stricter than the legacy
-launcher, which derived `GEPETTO_SPARK_HOST` by re-parsing the endpoint URL in
-PowerShell -- a second, silent source of ENV semantics (AC8, BL-139 fence).
+derivable, and preflight FAILS.
+
+`GEPETTO_SPARK_HOST` is required (declared by the Router fact) and derived like
+every other key, from its `ENV_OVERRIDES` path `spark.host`. The fence is about
+the *derivation*, not the key: the legacy launcher produced this value by
+re-parsing the endpoint URL in PowerShell, a second silent source of ENV
+semantics (AC8, BL-139), and that is what stays forbidden. AP-4 WO-3 corrects
+the earlier reading of D-8, which concluded "no consumer" from a survey of
+loader-mediated consumers; the Router reads this key directly from `os.environ`
+in three places, which that survey did not cover.
 """
 
 from __future__ import annotations

@@ -65,6 +65,7 @@ import inspect
 import sys
 import webbrowser
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
@@ -124,22 +125,43 @@ def observe(context: Mapping[str, Any]) -> CampaignObservations:
     # A proof is worth taking for exactly one shape: TIME_WAIT sockets and no
     # listener. Anything else is already decidable, and binding a port we do not
     # need to bind would be a side effect for nothing.
-    proofs = {
-        port: probes.prove_port_usable(port)
-        for port, observation in observed.items()
+    candidates = [
+        port for port, observation in observed.items()
         if not observation.listeners and observation.time_wait > 0
-    }
+    ]
 
-    # Evidence only decides the OWNED_BY_EXPECTED case, but which case a service
-    # is in is the planner's call, not ours -- so ask every service and let the
-    # planner ignore what it does not need. `probe_startup_evidence` is bounded
-    # and read-only, and answers False rather than raising when nothing listens.
-    evidence = {}
-    for fact in SERVICE_FACTS:
-        satisfied, detail = probes.probe_startup_evidence(fact, resolution)
-        evidence[fact.identity] = EvidenceObservation(
-            service=fact.identity, satisfied=satisfied, detail=detail
-        )
+    # Evidence decides exactly one case: OWNED_BY_EXPECTED, which the classifier
+    # can only reach for a port that HAS a listener. Asking a port with no
+    # listener produces an answer the planner never reads -- and pays a full
+    # 2s connect timeout for it. Five of those in series was the 10.06s
+    # `observing ports` phase on a fresh start, against 0.68s converged.
+    listening = {port for port, observation in observed.items() if observation.listeners}
+    to_probe = [
+        fact for fact in SERVICE_FACTS if expected_port(fact, resolution) in listening
+    ]
+
+    # Whatever survives the two filters runs concurrently: each item is an
+    # independent bounded wait on a different port, so the phase costs one
+    # timeout rather than the sum of them. Read-only either way -- concurrency
+    # changes when these answers arrive, never what they say.
+    proofs: dict[int, Any] = {}
+    evidence: dict[str, EvidenceObservation] = {}
+    workers = len(candidates) + len(to_probe)
+    if workers:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            proof_futures = {
+                port: pool.submit(probes.prove_port_usable, port) for port in candidates
+            }
+            evidence_futures = {
+                fact.identity: pool.submit(probes.probe_startup_evidence, fact, resolution)
+                for fact in to_probe
+            }
+            proofs = {port: future.result() for port, future in proof_futures.items()}
+            for identity, future in evidence_futures.items():
+                satisfied, detail = future.result()
+                evidence[identity] = EvidenceObservation(
+                    service=identity, satisfied=satisfied, detail=detail
+                )
 
     return CampaignObservations(ports=observed, port_proofs=proofs, evidence=evidence)
 
@@ -217,6 +239,19 @@ def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
 # DEGRADED_USABLE is included because it is a success: the required set is up,
 # the UI works, and one optional service is missing.
 _UI_TERMINALS = frozenset({CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE})
+
+
+def _should_open_ui(report: CampaignReport) -> bool:
+    """Whether this campaign should put a Workbench in front of the operator.
+
+    A successful terminal is necessary but not sufficient: the campaign must
+    also have actually started something. An operator running `start` against a
+    stack that is already up is converging, and already has the UI open -- WO-2
+    opened a second window at them for it, and the ruling reversed that.
+    """
+    if report.verdict not in _UI_TERMINALS:
+        return False
+    return any(service.started_by_this_campaign for service in report.living)
 
 
 def workbench_url(config: Mapping[str, Any] | None) -> str:
@@ -318,7 +353,7 @@ def main(
         # for convergence too -- `gepetto start` means "give me a working
         # Workbench", and whether this run had to start anything to get there
         # is an implementation detail the operator did not ask about.
-        if report.verdict in _UI_TERMINALS:
+        if _should_open_ui(report):
             warning = open_ui()
             if warning:
                 print(f"[!] {warning}", file=err)

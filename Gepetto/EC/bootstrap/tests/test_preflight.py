@@ -195,11 +195,23 @@ class TestEnvMappingL3:
         assert not result.ok
         assert "no ENV_OVERRIDES entry" in check(result, "env_derivable").detail
 
-    def test_env_mapping_carries_no_spark_host_derivation_of_its_own(self):
-        # The legacy launcher re-parsed the Spark endpoint URL in PowerShell to
-        # invent GEPETTO_SPARK_HOST -- a second ENV-semantics authority. The
-        # required set is the declared set and nothing more (AC8, BL-139 fence).
-        assert "GEPETTO_SPARK_HOST" not in required_env_keys()
+    def test_spark_host_is_required_and_derived_like_every_other_key(self):
+        # AP-4 WO-3 corrected the earlier reading: the Router reads this key
+        # directly from `os.environ` in three places, so it IS a requirement.
+        # D-8's "no consumer" finding surveyed loader-mediated consumers only.
+        assert "GEPETTO_SPARK_HOST" in required_env_keys()
+
+    def test_spark_host_comes_from_its_loader_path_and_not_from_the_endpoint(self):
+        # The fence is about the derivation, not the key. The legacy launcher
+        # re-parsed the Spark endpoint URL in PowerShell -- a second
+        # ENV-semantics authority (AC8, BL-139). The value must come from the
+        # `spark.host` config path the loader declares, so a config whose host
+        # and endpoint disagree resolves to the host.
+        config = copy.deepcopy(make_config())
+        config["spark"] = {"host": "10.9.9.9", "endpoint": "http://192.168.0.1:8000"}
+        result = preflight(config=config)
+        assert result.ok
+        assert result.env_map["GEPETTO_SPARK_HOST"] == "10.9.9.9"
 
 
 class TestFactResolvability:
