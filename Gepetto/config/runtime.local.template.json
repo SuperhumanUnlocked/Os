@@ -1,5 +1,5 @@
 {
-  "_comment": "Local overrides for runtime.json. Only include keys you want to override.",
+  "_comment": "Local overrides for runtime.json. Copy to runtime.local.json and adjust values. Only include keys you want to override.",
   "services": {
     "access": {
       "port": 8100
@@ -12,7 +12,6 @@
     }
   },
   "spark": {
-    "endpoint": "http://192.168.50.151:8000",
-    "host": "192.168.50.151"
+    "endpoint": "http://127.0.0.1:8000"
   }
 }
