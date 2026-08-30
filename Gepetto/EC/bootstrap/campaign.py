@@ -415,6 +415,8 @@ def _run(
             continue
 
         ok, detail = _await_evidence(fact, context, runtime)
+        if not ok:
+            detail = _explain_missing_pane(capture, fact, detail)
         satisfied[fact.identity] = ok
         evidence_detail[fact.identity] = detail
         capture.note(fact.identity, f"evidence: {detail}")
@@ -536,6 +538,40 @@ def export_env(env_map: Mapping[str, str], environ: dict[str, str]) -> dict[str,
         environ[key] = value
         exported[key] = value
     return exported
+
+
+# The prefix `CaptureStore.note` stamps on every bootstrap-authored line. Named
+# here so "did the SERVICE write anything" stays a real question.
+_BOOTSTRAP_LINE = "[bootstrap]"
+
+
+def _explain_missing_pane(capture: CaptureStore, fact: ServiceFact, detail: str) -> str:
+    """Name the likelier cause when a pane never produced a byte.
+
+    "pane started" is a dispatch claim, not a truth: the pane seam reports what
+    `wt.exe` was asked to do, and `wt.exe` returns as soon as it has accepted
+    the request. If the window never materialised -- the Windows Terminal alias
+    refusing to activate from an Explorer-launched parent is the case that
+    prompted this -- every service then fails its evidence wait and the operator
+    is handed five probe timeouts describing a symptom two steps downstream.
+
+    The cheap signal is the transition log -- but only the part of it the
+    *service* wrote. The campaign has already noted its own `[bootstrap] spawn:
+    …` line into that file by this point, so "the file is non-empty" would
+    always be true and would never fire. What distinguishes the two cases is
+    service-authored output: the pane script writes a banner before it runs
+    anything, so its absence means the script never ran, which means no pane.
+    A log carrying real output and a failed probe is an ordinary startup
+    failure and is left to say so.
+    """
+    if any(not line.startswith(_BOOTSTRAP_LINE) for line in capture.tail(fact.identity)):
+        return detail
+    return (
+        f"{detail} — and the transition log is empty, so the pane never ran: "
+        "the Windows Terminal window never materialised. Check that Windows "
+        "Terminal is installed and launchable from this parent context "
+        "(an Explorer or Run-box parent can be refused where a console is not)."
+    )
 
 
 def _await_evidence(

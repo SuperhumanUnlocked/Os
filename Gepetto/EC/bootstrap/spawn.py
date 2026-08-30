@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -188,6 +189,98 @@ def windows_terminal_argv(
     return tuple(argv)
 
 
+# `wt.exe` on PATH is not Windows Terminal. It is a zero-byte App Execution
+# Alias -- a reparse point that Windows resolves by *activating the packaged
+# app*, the `Microsoft.WindowsTerminal_8wekyb3d8bbwe!App` route. That activation
+# is context-sensitive: it works from an ordinary console and, from an
+# Explorer-launched parent, can demand elevation instead. The legacy launcher
+# never met this because its `cmd /c` hop resolved the alias on the way past;
+# removing that hop to kill the quoting defect exposed it.
+#
+# So resolve the alias ourselves and launch the real executable. The reparse
+# buffer names it outright, which matters because `C:\Program Files\WindowsApps`
+# is not listable by a normal user -- globbing for the package cannot work, and
+# asking `Get-AppxPackage` would cost a PowerShell subprocess per campaign.
+_APPEXECLINK_TAG = 0x8000001B
+_FSCTL_GET_REPARSE_POINT = 0x000900A8
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_OPEN_EXISTING = 3
+_INVALID_HANDLE = -1
+_REPARSE_BUFFER_BYTES = 16 * 1024
+# APPEXECLINK payload: a DWORD version, then NUL-separated UTF-16 strings --
+# package family name, package-relative app id, target path, alias name.
+_APPEXECLINK_TARGET_INDEX = 2
+
+
+def appexeclink_target(path: Path | str) -> str | None:
+    """The real executable behind an App Execution Alias, or None.
+
+    None for every "not applicable" case -- not Windows, not a reparse point,
+    not an APPEXECLINK, unreadable, malformed, or naming a target that is not
+    there. Callers fall back to the alias, so a failure here costs nothing that
+    was not already the status quo.
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle = kernel32.CreateFileW(
+            str(path), 0, 0, None, _OPEN_EXISTING,
+            _FILE_FLAG_OPEN_REPARSE_POINT | _FILE_FLAG_BACKUP_SEMANTICS, None,
+        )
+        if handle == _INVALID_HANDLE:
+            return None
+        try:
+            buffer = ctypes.create_string_buffer(_REPARSE_BUFFER_BYTES)
+            returned = wintypes.DWORD()
+            ok = kernel32.DeviceIoControl(
+                wintypes.HANDLE(handle), _FSCTL_GET_REPARSE_POINT, None, 0,
+                buffer, _REPARSE_BUFFER_BYTES, ctypes.byref(returned), None,
+            )
+        finally:
+            kernel32.CloseHandle(wintypes.HANDLE(handle))
+        if not ok:
+            return None
+
+        data = buffer.raw[: returned.value]
+        if len(data) < 8 or int.from_bytes(data[0:4], "little") != _APPEXECLINK_TAG:
+            return None
+        payload = data[8 : 8 + int.from_bytes(data[4:6], "little")]
+        fields = [
+            item
+            for item in payload[4:].decode("utf-16-le", errors="replace").split("\x00")
+            if item
+        ]
+        if len(fields) <= _APPEXECLINK_TARGET_INDEX:
+            return None
+        target = fields[_APPEXECLINK_TARGET_INDEX]
+        return target if target and Path(target).is_file() else None
+    except Exception:  # noqa: BLE001 - resolution is best-effort by contract
+        return None
+
+
+def resolve_terminal(explicit: str | None = None) -> str:
+    """Absolute Windows Terminal path, preferring the packaged executable.
+
+    Returns the alias when it cannot do better, so a machine whose layout this
+    does not understand behaves exactly as before rather than failing to start.
+
+    This changes *which file* is executed and nothing else: the caller still
+    passes an argv list to `CreateProcess` with no shell, so the quoting class
+    the argv list exists to prevent cannot come back through here.
+    """
+    if explicit:
+        return explicit
+    alias = shutil.which("wt.exe")
+    if not alias:
+        return "wt.exe"
+    return appexeclink_target(alias) or alias
+
+
 def resolve_shell(explicit: str | None = None) -> str:
     """Absolute PowerShell 7 path for the panes.
 
@@ -215,7 +308,7 @@ class WindowsTerminalSpawner:
         script_dir: Path | str,
         *,
         shell: str | None = None,
-        terminal: str = "wt.exe",
+        terminal: str | None = None,
         runner=subprocess.run,
     ) -> None:
         self.script_dir = Path(script_dir)
@@ -234,7 +327,9 @@ class WindowsTerminalSpawner:
             )
 
         scripts = write_pane_scripts(launches, self.script_dir)
-        argv = windows_terminal_argv(scripts, launches, shell=shell, terminal=self._terminal)
+        argv = windows_terminal_argv(
+            scripts, launches, shell=shell, terminal=resolve_terminal(self._terminal)
+        )
         try:
             completed = self._runner(argv, capture_output=True, text=True, check=False)
         except OSError as exc:
