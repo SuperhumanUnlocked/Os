@@ -229,6 +229,15 @@ def probe_startup_evidence(
     return status == 200, f"{url} -> {status} {body[:160]}"
 
 
+# Windows `netstat` prints the listening state as `LISTENING`. This matched
+# `LISTEN` only, so no listener was ever recognised: every managed port looked
+# unoccupied, `OWNED_BY_EXPECTED` / `ALREADY_RUNNING` / `FOREIGN_CONFLICT` were
+# all unreachable, and a convergence run planned START against the live stack --
+# which then tried to truncate a running service's own log. Both spellings are
+# accepted because the classifier must not depend on one tool's vocabulary.
+_LISTEN_STATES = frozenset({"LISTENING", "LISTEN"})
+
+
 def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
     """Observe listeners and server-side TIME_WAIT for each port. Read-only.
 
@@ -244,7 +253,7 @@ def observe_ports(ports: Sequence[int]) -> dict[int, PortObservation]:
     for local_port, state, pid in _tcp_rows():
         if local_port not in wanted:
             continue
-        if state == "LISTEN" and pid:
+        if state in _LISTEN_STATES and pid:
             listeners[local_port].append(_process_observation(pid))
         elif state == "TIME_WAIT":
             time_wait[local_port] += 1
@@ -302,9 +311,17 @@ def _process_observation(pid: int) -> ProcessObservation:
 @functools.lru_cache(maxsize=1)
 def _process_table() -> tuple[dict[int, str], dict[int, int]]:
     """One CIM query for every process: command line and parent pid."""
+    # The separator is a REAL tab, written as `\t` in this Python literal and
+    # therefore already a tab byte by the time PowerShell sees it. It used to be
+    # written as a PowerShell escape inside a SINGLE-quoted string, where `t is
+    # not an escape at all: every row came back as a literal "123`t456`t..." ,
+    # nothing ever split on a tab, every pid failed `isdigit`, and this table was
+    # silently empty for every caller. An empty table means no command line and
+    # no ancestry, which makes owner matching impossible and turns every live
+    # managed port into a FOREIGN_CONFLICT.
     script = (
         "Get-CimInstance Win32_Process | "
-        "ForEach-Object { '{0}`t{1}`t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
+        "ForEach-Object { '{0}\t{1}\t{2}' -f $_.ProcessId, $_.ParentProcessId, $_.CommandLine }"
     )
     command_lines: dict[int, str] = {}
     parents: dict[int, int] = {}

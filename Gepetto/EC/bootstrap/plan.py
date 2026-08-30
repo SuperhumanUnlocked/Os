@@ -139,6 +139,12 @@ class CampaignCause(StrEnum):
     # reached its startup evidence. Declared here so the campaign vocabulary is
     # complete in one place rather than growing a second dialect in AP-2.
     STARTUP_FAILURE = "STARTUP_FAILURE"
+    # Produced by the apply-level exception boundary: the campaign hit something
+    # nobody classified. It is still a *classified* terminal, because the
+    # alternative -- what BL-085 AP-4 actually shipped -- is a raw traceback on
+    # the operator's console, no report, and no released verdict. An unexplained
+    # collapse violates P10; naming it INTERNAL is how it stops being one.
+    INTERNAL = "INTERNAL"
 
 
 @dataclass(frozen=True, slots=True)

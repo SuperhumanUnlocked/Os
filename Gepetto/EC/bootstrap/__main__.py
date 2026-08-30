@@ -62,7 +62,7 @@ from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from . import probes
-from .campaign import apply, default_runtime
+from .campaign import apply, default_runtime, internal_failure
 from .facts import SERVICE_FACTS
 from .observations import CampaignObservations, EvidenceObservation
 from .plan import CampaignVerdict, plan
@@ -236,7 +236,14 @@ def main(
         return EXIT_READY
 
     if args == ["start"]:
-        report = campaign()
+        try:
+            report = campaign()
+        except Exception as exc:  # noqa: BLE001 - the operator path never shows a traceback
+            # `apply()` has its own boundary, so reaching this one means the
+            # failure was earlier: config, probes, preflight, or building the
+            # runtime itself. No runtime exists to release a lock or write a
+            # log, hence the reduced form.
+            report = internal_failure(exc, stage="start")
         # M2/L4: the operator-facing final report goes to the console, in
         # addition to the transition log apply() already wrote. Never a prompt
         # -- this process is one-shot and no one may be watching it.

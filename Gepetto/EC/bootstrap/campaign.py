@@ -57,6 +57,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+import traceback
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -136,6 +137,73 @@ class Runtime:
 
 
 def apply(
+    plan: StartPlan,
+    runtime: Runtime,
+    *,
+    facts: Sequence[ServiceFact] | None = None,
+) -> CampaignReport:
+    """Execute ``plan``. Returns a terminal report; never raises, for anything.
+
+    The boundary is the point: an operator entry that answers an unhandled
+    exception with a raw traceback has produced no verdict, no classified
+    cause and no report -- which is exactly what the AP-4 convergence run did.
+    Whatever goes wrong below, this returns a `CampaignReport`.
+    """
+    try:
+        return _apply(plan, runtime, facts=facts)
+    except Exception as exc:  # noqa: BLE001 - the boundary is the whole point
+        return internal_failure(exc, runtime=runtime)
+
+
+def internal_failure(
+    exc: BaseException,
+    *,
+    runtime: Runtime | None = None,
+    stage: str = "campaign",
+) -> CampaignReport:
+    """Turn an unclassified exception into a classified terminal.
+
+    Best-effort about everything it touches: the lock release and the traceback
+    write are each allowed to fail without displacing the report, because this
+    function runs precisely when the normal paths have already proven unsafe.
+    """
+    summary = f"{type(exc).__name__}: {exc}"
+    lock_path = ""
+    warnings: list[str] = []
+
+    if runtime is not None and runtime.lock is not None:
+        lock_path = str(runtime.lock.path)
+        try:
+            runtime.lock.release()
+        except Exception:  # noqa: BLE001 - never displace the real failure
+            warnings.append(f"the campaign lock at {lock_path} could not be released")
+
+    # The full traceback belongs in the log, not on the operator's console.
+    if runtime is not None:
+        try:
+            CaptureStore(runtime.logs_dir).note(
+                "campaign", "internal failure:\n" + "".join(
+                    traceback.format_exception(type(exc), exc, exc.__traceback__)
+                ),
+            )
+        except Exception:  # noqa: BLE001 - diagnostics never fail a campaign
+            pass
+
+    return CampaignReport(
+        verdict=CampaignVerdict.FAILED,
+        cause=CampaignCause.INTERNAL,
+        detail=(
+            f"the {stage} failed with an unhandled error and was stopped: {summary}. "
+            "Nothing further was started. The full traceback is in the bootstrap "
+            "transition log; this is a defect, so please report it with that log."
+        ),
+        lock_detail=summary,
+        lock_path=lock_path,
+        warnings=tuple(warnings),
+    )
+
+
+def _apply(
     plan: StartPlan,
     runtime: Runtime,
     *,
@@ -235,9 +303,23 @@ def _run(
     # --- spawns -----------------------------------------------------------
     to_start = [item for item in plan.services if item.action is PlanAction.START]
     launches: list[ServiceLaunch] = []
+    blocked_by_capture: dict[str, str] = {}
     for item in to_start:
         fact = by_identity[item.identity]
-        log_path = capture.begin(fact.identity)
+        try:
+            log_path = capture.begin(fact.identity)
+        except OSError as exc:
+            # The log is held by someone else -- on Windows, by a live child of
+            # a previous campaign. Truncating it is impossible AND wrong, so
+            # this is a classified refusal to start rather than a crash. Reached
+            # only if a service was planned START while already running, which
+            # the port classifier is supposed to prevent; keeping it survivable
+            # is what stops the next classifier bug from ending in a traceback.
+            blocked_by_capture[fact.identity] = (
+                f"cannot claim the transition log ({type(exc).__name__}: {exc}); "
+                "it is held by a live process, so this service was not started"
+            )
+            continue
         try:
             argv = launch_argv(fact, context, runtime.interpreter)
             cwd = _cwd_for(fact, context)
@@ -274,6 +356,10 @@ def _run(
     for item in to_start:
         fact = by_identity[item.identity]
         spawn_result = spawned.get(fact.identity)
+        if fact.identity in blocked_by_capture:
+            satisfied[fact.identity] = False
+            evidence_detail[fact.identity] = blocked_by_capture[fact.identity]
+            continue
         if fact.identity not in launch_by_identity:
             satisfied[fact.identity] = False
             evidence_detail[fact.identity] = "launch facts did not resolve; not spawned"
@@ -581,6 +667,7 @@ __all__ = [
     "OUTCOME_STARTUP_FAILURE",
     "Runtime",
     "apply",
+    "internal_failure",
     "campaign_outcome",
     "default_persistence",
     "default_runtime",
