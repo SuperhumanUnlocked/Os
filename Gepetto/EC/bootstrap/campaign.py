@@ -60,11 +60,11 @@ import time
 import traceback
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from .capture import CaptureStore, TransitionRecord
+from .capture import CaptureStore, Progress, TransitionRecord
 from .facts import (
     SERVICE_FACTS,
     CwdAnchor,
@@ -125,6 +125,11 @@ class Runtime:
     poll_interval: float = DEFAULT_POLL_INTERVAL
     interpreter: str = ""
     run_id: str = ""
+    # Phase announcements and timing. Default is silent and records marks
+    # anyway, so every existing caller and every test stays quiet while the
+    # campaign record still carries a timeline. The operator entry passes one
+    # that also writes to the console.
+    progress: Progress = field(default_factory=Progress)
 
     def __post_init__(self) -> None:
         self.logs_dir = Path(self.logs_dir)
@@ -213,8 +218,32 @@ def _apply(
     slice_ = tuple(SERVICE_FACTS if facts is None else facts)
     capture = CaptureStore(runtime.logs_dir)
     warnings: list[str] = []
+    by_identity = {fact.identity: fact for fact in slice_}
+
+    # --- L1 (v1.4): a terminally-failed plan is answered BEFORE the lock -----
+    # The lock exists to guard mutation, and a plan that already failed will
+    # mutate nothing -- so taking it buys no safety and costs the truth. When
+    # acquisition ran first, a lock problem reported FAILED(cause=CONFLICT) over
+    # the top of the real PREFLIGHT_FAILED, and the operator was sent looking
+    # for a rival campaign that did not exist (smoke, 2026-08-29).
+    if plan.verdict is CampaignVerdict.FAILED:
+        return _finish(
+            capture,
+            CampaignReport(
+                verdict=CampaignVerdict.FAILED,
+                cause=plan.cause,
+                detail=plan.detail,
+                transitions=tuple(
+                    _from_plan(by_identity.get(item.identity), item)
+                    for item in plan.services
+                ),
+                living=_living(plan, ()),
+            ),
+            runtime.progress,
+        )
 
     assert runtime.lock is not None  # established in Runtime.__post_init__
+    runtime.progress("acquiring the campaign lock")
     outcome = runtime.lock.acquire(runtime.run_id)
     if not outcome.acquired:
         # A live foreign campaign. Refuse and change nothing: no ENV write, no
@@ -232,6 +261,7 @@ def _apply(
                 lock_detail=outcome.detail,
                 lock_path=outcome.path,
             ),
+            runtime.progress,
         )
     if outcome.cleared_stale is not None:
         warnings.append(
@@ -246,7 +276,7 @@ def _apply(
         # rather than raised. A lock that outlives its campaign is the failure
         # mode that makes the next start refuse for no reason.
         runtime.lock.release()
-    return _finish(capture, report)
+    return _finish(capture, report, runtime.progress)
 
 
 def _run(
@@ -261,22 +291,11 @@ def _run(
     by_identity = {fact.identity: fact for fact in slice_}
     context = dict(plan.preflight.context) if plan.preflight is not None else {}
 
-    # --- the plan may already be terminal -------------------------------
-    if plan.verdict is CampaignVerdict.FAILED:
-        return CampaignReport(
-            verdict=CampaignVerdict.FAILED,
-            cause=plan.cause,
-            detail=plan.detail,
-            transitions=tuple(
-                _from_plan(by_identity.get(item.identity), item) for item in plan.services
-            ),
-            living=_living(plan, ()),
-            lock_detail=lock_detail,
-            lock_path=lock_path,
-            warnings=tuple(warnings),
-        )
+    # A terminally-failed plan never reaches here: `_apply` answers it before
+    # the lock is taken (L1, v1.4).
 
     # --- mutating DB preflight (F3) --------------------------------------
+    runtime.progress("checking the databases")
     code, report_lines = runtime.persistence()
     if code != 0:
         detail = f"database preflight failed (exit {code}); nothing was spawned"
@@ -302,6 +321,10 @@ def _run(
 
     # --- spawns -----------------------------------------------------------
     to_start = [item for item in plan.services if item.action is PlanAction.START]
+    runtime.progress(
+        f"starting {len(to_start)} service(s)" if to_start
+        else "nothing to start; every service is already accounted for"
+    )
     launches: list[ServiceLaunch] = []
     blocked_by_capture: dict[str, str] = {}
     for item in to_start:
@@ -351,6 +374,10 @@ def _run(
         if item.action is PlanAction.ALREADY_RUNNING
     }
     evidence_detail: dict[str, str] = {}
+    if to_start:
+        runtime.progress(
+            f"waiting for startup evidence (up to {runtime.evidence_timeout:.0f}s each)"
+        )
     launch_by_identity = {item.identity: item for item in launches}
 
     for item in to_start:
@@ -588,8 +615,16 @@ def _living(plan: StartPlan, transitions: Sequence[TransitionRecord]):
     )
 
 
-def _finish(capture: CaptureStore, report: CampaignReport) -> CampaignReport:
+def _finish(
+    capture: CaptureStore,
+    report: CampaignReport,
+    progress: Progress | None = None,
+) -> CampaignReport:
     """Persist the campaign record and hand back the report with its path."""
+    if progress is not None and progress.marks:
+        report = replace(report, phases=tuple(progress.marks))
+        for mark in progress.marks:
+            capture.note("campaign", f"phase {mark.elapsed:8.3f}s {mark.at} {mark.name}")
     path = capture.write_campaign(report.to_dict())
     if path is None:
         return report
@@ -603,6 +638,7 @@ def _finish(capture: CaptureStore, report: CampaignReport) -> CampaignReport:
         lock_path=report.lock_path,
         campaign_path=str(path),
         warnings=report.warnings,
+        phases=report.phases,
     )
 
 

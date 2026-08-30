@@ -81,13 +81,34 @@ class TestExitCode:
     def test_ready_exits_zero(self):
         assert report(CampaignVerdict.READY).exit_code == 0
 
-    def test_degraded_usable_exits_zero(self):
-        # AC9: a degraded-but-usable system is a success. Failing here would
-        # recreate exactly the behaviour the monitor abort was removed for.
-        assert report(CampaignVerdict.DEGRADED_USABLE).exit_code == 0
+    def test_degraded_usable_exits_three(self):
+        # AC9: a degraded-but-usable system is still a success -- failing here
+        # would recreate the behaviour the monitor abort was removed for -- but
+        # it is not READY, and the ruled CLI contract gives it its own code so an
+        # operator can tell the two apart without parsing the report.
+        assert report(CampaignVerdict.DEGRADED_USABLE).exit_code == 3
+
+    def test_degraded_usable_is_not_a_failure(self):
+        assert report(CampaignVerdict.DEGRADED_USABLE).exit_code != (
+            report(CampaignVerdict.FAILED, CampaignCause.BLOCKED).exit_code
+        )
 
     def test_failed_exits_one(self):
         assert report(CampaignVerdict.FAILED, CampaignCause.BLOCKED).exit_code == 1
+
+    def test_every_terminal_verdict_has_a_code(self):
+        """No terminal may fall through to somebody's default."""
+        terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
+        for verdict in terminals:
+            cause = CampaignCause.BLOCKED if verdict is CampaignVerdict.FAILED else CampaignCause.NONE
+            assert report(verdict, cause).exit_code in (0, 1, 3)
+
+    def test_two_is_never_a_campaign_answer(self):
+        """`2` means the entry could not be used, which a report disproves."""
+        terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
+        for verdict in terminals:
+            cause = CampaignCause.BLOCKED if verdict is CampaignVerdict.FAILED else CampaignCause.NONE
+            assert report(verdict, cause).exit_code != 2
 
 
 class TestRendering:

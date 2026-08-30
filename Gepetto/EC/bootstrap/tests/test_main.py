@@ -70,18 +70,28 @@ def report(verdict: CampaignVerdict, cause: CampaignCause = CampaignCause.NONE) 
     return CampaignReport(verdict=verdict, cause=cause, detail=f"synthetic {verdict.value}")
 
 
-def run(*args: str, campaign=None):
-    """Drive main() with captured streams and an injected campaign."""
+def run(*args: str, campaign=None, open_ui=None, opened=None):
+    """Drive main() with captured streams and every side effect injected.
+
+    `open_ui` is always stubbed. The default is the real browser opener, and a
+    test suite that let it through would open a window per READY case.
+    """
     out, err = io.StringIO(), io.StringIO()
     calls: list[int] = []
+    opened = [] if opened is None else opened
 
     def default_campaign() -> CampaignReport:
         calls.append(1)
         return report(CampaignVerdict.READY)
 
+    def default_open_ui() -> str:
+        opened.append(1)
+        return ""
+
     code = cli.main(
         list(args), stdout=out, stderr=err,
         campaign=campaign or default_campaign,
+        open_ui=open_ui or default_open_ui,
     )
     return code, out.getvalue(), err.getvalue(), len(calls)
 
@@ -97,8 +107,9 @@ class TestExitCodeMapping:
         assert code == expected
 
     @pytest.mark.parametrize("verdict,cause,expected", TERMINALS)
-    def test_the_mapping_function_agrees_with_the_dispatched_run(self, verdict, cause, expected):
-        assert cli.exit_code_for(verdict) == expected
+    def test_the_report_is_the_authority_the_entry_consumes(self, verdict, cause, expected):
+        """M4: one map, on the report. The entry must not hold a second one."""
+        assert report(verdict, cause).exit_code == expected
 
     def test_degraded_usable_is_not_collapsed_into_success(self):
         """The distinction the ruling exists to make.
@@ -116,14 +127,13 @@ class TestExitCodeMapping:
         """One meaning, one code (F1): AC6(a) failure and usage failure agree."""
         assert cli.EXIT_USAGE == 2
 
-    def test_every_terminal_verdict_is_mapped(self):
-        """No terminal may fall through to somebody's default."""
-        terminals = {v for v in CampaignVerdict if v is not CampaignVerdict.PROCEED}
-        assert set(cli._EXIT_BY_VERDICT) == terminals
+    def test_the_entry_holds_no_verdict_mapping_of_its_own(self):
+        """The CI-2 fix, pinned: two places must not answer one question."""
+        source = open(cli.__file__, encoding="utf-8").read()
+        assert "_EXIT_BY_VERDICT" not in source
+        assert "exit_code_for" not in source
+        assert "report.exit_code" in source
 
-    def test_a_non_terminal_verdict_is_a_defect_not_an_exit_code(self):
-        with pytest.raises(ValueError, match="not a campaign terminal"):
-            cli.exit_code_for(CampaignVerdict.PROCEED)
 
 
 # --------------------------------------------------------------------------- #

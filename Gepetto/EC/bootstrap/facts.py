@@ -246,6 +246,13 @@ _CADDY_ENV: tuple[str, ...] = (
 )
 
 
+# Where the Workbench UI answers, as a placeholder template resolved against
+# loader output like every other declared address. It lives here rather than in
+# the operator entry because "the UI is served through the proxy" is a fact
+# about this system, and the entry is not allowed to know a service name (Cap-B).
+WORKBENCH_UI: str = "http://{services.caddy.host}:{services.caddy.port}/"
+
+
 SERVICE_FACTS: tuple[ServiceFact, ...] = (
     ServiceFact(
         identity="access",

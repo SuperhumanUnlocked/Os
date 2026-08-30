@@ -47,23 +47,31 @@ usage error. `2` is deliberately the same code `gepetto.cmd` returns for a
 failed AC6(a) check: from the operator's side both mean "the entry could not be
 used", and one meaning should not need two codes.
 
-Note that `CampaignReport.exit_code` exists and answers differently -- it
-collapses READY and DEGRADED_USABLE to `0` because both are successes. That
-property predates the ruled CLI contract, has no productive caller, and cannot
-express `3`; this module therefore maps the verdict itself rather than consuming
-it, and the divergence is reported to PM rather than resolved here.
+The verdict -> code map is **not** here. `CampaignReport.exit_code` owns it and
+this module consumes it: a campaign terminal and its exit code are one fact, and
+WO-1 briefly shipped two places that answered it differently. `2` stays on this
+side because it means "the entry could not be used", which no campaign that
+produced a report can be.
+
+After a successful terminal this module also opens the Workbench UI in the
+default browser -- parity with the launcher it replaces. Config owns both the
+address and whether it happens at all, and a browser that will not open is a
+warning on stderr, never a failed campaign.
 """
 
 from __future__ import annotations
 
+import inspect
 import sys
+import webbrowser
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
 from . import probes
 from .campaign import apply, default_runtime, internal_failure
-from .facts import SERVICE_FACTS
+from .capture import Progress
+from .facts import SERVICE_FACTS, WORKBENCH_UI, resolve_placeholders
 from .observations import CampaignObservations, EvidenceObservation
 from .plan import CampaignVerdict, plan
 from .ports import expected_port
@@ -77,14 +85,9 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_DEGRADED_USABLE = 3
 
-# The one place a campaign terminal becomes a process exit code. A dict rather
-# than a chain of ifs so that a verdict added to the enum without a ruling here
-# raises instead of silently inheriting somebody's default.
-_EXIT_BY_VERDICT: Mapping[CampaignVerdict, int] = {
-    CampaignVerdict.READY: EXIT_READY,
-    CampaignVerdict.DEGRADED_USABLE: EXIT_DEGRADED_USABLE,
-    CampaignVerdict.FAILED: EXIT_FAILED,
-}
+# Verdict -> code is NOT decided here. `CampaignReport.exit_code` is the single
+# authority (M4); these names exist because `--help` and the usage errors are
+# the CLI's own answers, and because the wrapper shares the meaning of 2.
 
 USAGE = """Gepetto Workbench bootstrap
 
@@ -102,21 +105,6 @@ The campaign is one-shot: it starts what the plan says to start, reports, and
 exits. It never stops a service, never tears anything down and never waits for
 input. A failed campaign leaves whatever it already started running -- the
 report names those services so you can close their windows."""
-
-
-def exit_code_for(verdict: CampaignVerdict) -> int:
-    """Map one campaign terminal to its ruled process exit code.
-
-    Raises for a non-terminal verdict: `PROCEED` is an internal planner decision
-    (L4) and reaching this function with one means the campaign never
-    terminated, which is a defect and not an exit code.
-    """
-    try:
-        return _EXIT_BY_VERDICT[verdict]
-    except KeyError:
-        raise ValueError(
-            f"{verdict.value} is not a campaign terminal and has no exit code"
-        ) from None
 
 
 # --- the impure edge --------------------------------------------------------
@@ -156,11 +144,17 @@ def observe(context: Mapping[str, Any]) -> CampaignObservations:
     return CampaignObservations(ports=observed, port_proofs=proofs, evidence=evidence)
 
 
-def run_campaign() -> CampaignReport:
+def run_campaign(progress: Progress | None = None) -> CampaignReport:
     """One complete campaign against the real machine. Returns; never exits."""
+    progress = Progress() if progress is None else progress
+
+    progress("reading configuration")
     config, config_error = probes.load_config_safely()
     environment = probes.observe_environment(config)
 
+    # The slow one: preflight runs the persistence dry-run as a subprocess, and
+    # before M3 this stretch produced no output at all.
+    progress("running preflight checks")
     preflight = run_preflight(
         environment=environment,
         config=config,
@@ -172,17 +166,22 @@ def run_campaign() -> CampaignReport:
     # A failed preflight hands back no resolution context, so there is nothing
     # to observe against and nothing to observe for: plan() is total and turns
     # that into a classified terminal on its own.
-    observations = observe(preflight.context) if preflight.context else CampaignObservations()
+    if preflight.context:
+        progress("observing ports and current service state")
+        observations = observe(preflight.context)
+    else:
+        observations = CampaignObservations()
 
     start = plan(preflight=preflight, observations=observations)
-    return apply(
-        start,
-        default_runtime(
-            logs_dir=_logs_dir(config, environment.bundle_root),
-            interpreter=environment.interpreter_path or sys.executable,
-            evidence_probe=probes.probe_startup_evidence,
-        ),
+    runtime = default_runtime(
+        logs_dir=_logs_dir(config, environment.bundle_root),
+        interpreter=environment.interpreter_path or sys.executable,
+        evidence_probe=probes.probe_startup_evidence,
     )
+    # The same recorder carries on through apply, so the campaign record holds
+    # one timeline rather than two halves that cannot be compared.
+    runtime.progress = progress
+    return apply(start, runtime)
 
 
 # This module's own position, which is knowledge it is allowed to have: the
@@ -212,7 +211,67 @@ def _logs_dir(config: Mapping[str, Any] | None, bundle_root: str) -> Path:
     return (Path(bundle_root).resolve() if bundle_root else _BUNDLE_ROOT) / "var" / "log"
 
 
+# --- browser parity (IST 2.2) ----------------------------------------------
+
+# Terminals after which the operator wants a Workbench in front of them.
+# DEGRADED_USABLE is included because it is a success: the required set is up,
+# the UI works, and one optional service is missing.
+_UI_TERMINALS = frozenset({CampaignVerdict.READY, CampaignVerdict.DEGRADED_USABLE})
+
+
+def workbench_url(config: Mapping[str, Any] | None) -> str:
+    """The Workbench UI address, derived from config. Empty if underivable."""
+    if not config:
+        return ""
+    try:
+        return resolve_placeholders(WORKBENCH_UI, dict(config))
+    except (KeyError, ValueError):
+        return ""
+
+
+def open_workbench_ui() -> str:
+    """Open the Workbench UI in the default browser.
+
+    Returns a warning to show the operator, or `""` when there is nothing to
+    say. Never raises: the campaign has already succeeded by the time this runs,
+    and a browser that will not open is an inconvenience, not a failed start
+    (M2). `webbrowser` rather than `os.startfile` because it carries its own
+    platform handling and answers with a bool instead of an exception.
+
+    Config decides whether it happens at all -- `ui.open_browser` is the legacy
+    `-NoBrowser` switch, and it stays the operator's setting, not ours.
+    """
+    config, _ = probes.load_config_safely()
+    ui = (config or {}).get("ui")
+    if isinstance(ui, Mapping) and ui.get("open_browser") is False:
+        return ""
+
+    url = workbench_url(config)
+    if not url:
+        return "could not derive the Workbench UI address from config; not opening a browser"
+    try:
+        if not webbrowser.open(url):
+            return f"could not open a browser for {url} — open it yourself"
+    except Exception as exc:  # noqa: BLE001 - a browser never fails a campaign
+        return f"could not open a browser for {url} ({type(exc).__name__}: {exc})"
+    return ""
+
+
 # --- dispatch ---------------------------------------------------------------
+
+
+def _invoke(campaign: Callable[..., CampaignReport], progress: Progress) -> CampaignReport:
+    """Call the campaign seam, passing the recorder only if it takes one.
+
+    Decided by signature rather than by catching `TypeError`: a genuine
+    `TypeError` raised *inside* a campaign would otherwise look like an arity
+    mismatch and get the whole campaign run a second time.
+    """
+    try:
+        takes_argument = bool(inspect.signature(campaign).parameters)
+    except (TypeError, ValueError):
+        takes_argument = False
+    return campaign(progress) if takes_argument else campaign()
 
 
 def main(
@@ -220,12 +279,14 @@ def main(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
-    campaign: Callable[[], CampaignReport] = run_campaign,
+    campaign: Callable[..., CampaignReport] = run_campaign,
+    open_ui: Callable[[], str] = open_workbench_ui,
 ) -> int:
     """Run one verb. Returns the process exit code; never calls `sys.exit`.
 
-    `campaign` is the seam: the productive composition by default, a stub in
-    tests, so the exit-code contract is provable without spawning anything.
+    `campaign` and `open_ui` are the seams: the productive versions by default,
+    stubs in tests, so the exit-code contract is provable without spawning
+    anything and without a browser window opening during a test run.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     out = sys.stdout if stdout is None else stdout
@@ -236,8 +297,11 @@ def main(
         return EXIT_READY
 
     if args == ["start"]:
+        # One line per phase, on stdout with the report, because the operator is
+        # watching this stream and the pre-spawn phases are otherwise silent.
+        progress = Progress(announce=lambda message: print(f"[*] {message}", file=out, flush=True))
         try:
-            report = campaign()
+            report = _invoke(campaign, progress)
         except Exception as exc:  # noqa: BLE001 - the operator path never shows a traceback
             # `apply()` has its own boundary, so reaching this one means the
             # failure was earlier: config, probes, preflight, or building the
@@ -248,7 +312,19 @@ def main(
         # addition to the transition log apply() already wrote. Never a prompt
         # -- this process is one-shot and no one may be watching it.
         print(render(report), file=out)
-        return exit_code_for(report.verdict)
+
+        # M2: browser parity, AFTER the report is on screen, so the operator
+        # reads the verdict rather than a browser stealing focus first. Opened
+        # for convergence too -- `gepetto start` means "give me a working
+        # Workbench", and whether this run had to start anything to get there
+        # is an implementation detail the operator did not ask about.
+        if report.verdict in _UI_TERMINALS:
+            warning = open_ui()
+            if warning:
+                print(f"[!] {warning}", file=err)
+
+        # M4: the report is the single authority for the terminal -> code map.
+        return report.exit_code
 
     # Everything else is a usage error, on stderr, with the reason first so it
     # is not lost above a wall of usage text.

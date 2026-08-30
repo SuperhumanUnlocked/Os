@@ -38,7 +38,10 @@ per-service log it is about to write.
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 CAPTURE_DIRNAME = "bootstrap"
@@ -47,6 +50,56 @@ CAMPAIGN_FILENAME = "campaign.json"
 # How much of a service's launch-phase output the report quotes inline. The full
 # file is always named; this is the part an operator reads without opening it.
 TAIL_LINES = 12
+
+
+@dataclass(frozen=True, slots=True)
+class PhaseMark:
+    """When one campaign phase began.
+
+    `elapsed` is seconds since the campaign started, so two runs can be
+    compared by subtracting marks without parsing `at`. Marks record starts,
+    not durations: a phase's duration is the next mark's `elapsed` minus its
+    own, and the last one's is the campaign total. That keeps a crashed or
+    truncated campaign's timeline readable instead of leaving a phase with no
+    duration at all.
+    """
+
+    name: str
+    at: str
+    elapsed: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {"name": self.name, "at": self.at, "elapsed": round(self.elapsed, 3)}
+
+
+@dataclass
+class Progress:
+    """Phase announcements and their timing, for one campaign.
+
+    Lives outside `Runtime` because the two slowest phases -- loading config and
+    preflight, the latter running the persistence dry-run as a subprocess --
+    happen before a `Runtime` can be built at all, and a timeline missing them
+    would be a timeline of the fast part.
+
+    Callable, so call sites read as `runtime.progress("…")` rather than as
+    bookkeeping. Silent unless given an `announce`.
+    """
+
+    announce: Callable[[str], None] | None = None
+    clock: Callable[[], float] = time.monotonic
+    timestamp: Callable[[], str] = lambda: datetime.now(UTC).isoformat(timespec="milliseconds")
+    marks: list[PhaseMark] = field(default_factory=list)
+    _started_at: float | None = None
+
+    def __call__(self, message: str) -> None:
+        now = self.clock()
+        if self._started_at is None:
+            self._started_at = now
+        self.marks.append(
+            PhaseMark(name=message, at=self.timestamp(), elapsed=now - self._started_at)
+        )
+        if self.announce is not None:
+            self.announce(message)
 
 
 @dataclass(frozen=True, slots=True)

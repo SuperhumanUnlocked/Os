@@ -41,11 +41,11 @@ from quietly growing a mini-monitor to fill the gap.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .capture import TransitionRecord
+from .capture import PhaseMark, TransitionRecord
 from .plan import CampaignCause, CampaignVerdict
 
 # Stated verbatim in every report, terminal or not. D2 makes this an invariant
@@ -70,6 +70,16 @@ class LivingService:
     started_by_this_campaign: bool
 
 
+# The ruled CLI mapping (BL-085 AP-4 F1/F5). It lives here, on the report, and
+# not in `__main__`: a campaign terminal and its exit code are one fact, and
+# WO-1 shipped two places that answered it differently.
+_EXIT_BY_VERDICT: Mapping[CampaignVerdict, int] = {
+    CampaignVerdict.READY: 0,
+    CampaignVerdict.DEGRADED_USABLE: 3,
+    CampaignVerdict.FAILED: 1,
+}
+
+
 @dataclass(frozen=True, slots=True)
 class CampaignReport:
     """The complete outcome of one campaign. Terminal by construction."""
@@ -85,6 +95,10 @@ class CampaignReport:
     # operator has to be able to go and look at the path that failed.
     lock_path: str = ""
     campaign_path: str = ""
+    # When each phase began, seconds from campaign start. Not rendered on the
+    # console -- the operator already watched them go by -- but kept in the
+    # campaign record so two runs can be compared without a stopwatch.
+    phases: tuple[PhaseMark, ...] = ()
     warnings: tuple[str, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
@@ -103,13 +117,29 @@ class CampaignReport:
 
     @property
     def exit_code(self) -> int:
-        """0 for a usable system, 1 for a failed campaign.
+        """The ruled process exit code for this terminal. Single authority.
 
-        DEGRADED_USABLE is a success: the complete required set is up and only
-        non-required services are missing. Reporting it as failure would
-        recreate the very behaviour AC9 removed.
+        `0` READY · `3` DEGRADED_USABLE · `1` FAILED.
+
+        DEGRADED_USABLE is still a success -- the complete required set is up
+        and only non-required services are missing, and reporting it as failure
+        would recreate the behaviour AC9 removed -- but it is not READY, and an
+        operator scripting against the entry has to be able to tell them apart
+        without parsing this report. Hence its own code rather than a shared 0.
+
+        `2` is deliberately absent: it means "the entry could not be used", is
+        owned jointly by the CLI and the wrapper's AC6(a) check, and no campaign
+        that produced a report can be in that state.
+
+        A dict rather than a chain of ifs, so a verdict added to the enum
+        without a ruling here raises instead of inheriting somebody's default.
         """
-        return 1 if self.verdict is CampaignVerdict.FAILED else 0
+        try:
+            return _EXIT_BY_VERDICT[self.verdict]
+        except KeyError:
+            raise ValueError(
+                f"{self.verdict.value} is not a campaign terminal and has no exit code"
+            ) from None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -129,6 +159,7 @@ class CampaignReport:
                 }
                 for item in self.living
             ],
+            "phases": [mark.to_dict() for mark in self.phases],
             "authority_vacuum": AUTHORITY_VACUUM,
         }
 
