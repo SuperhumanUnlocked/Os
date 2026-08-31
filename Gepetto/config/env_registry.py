@@ -37,9 +37,6 @@ SOURCE_OVERRIDES: dict[str, SourceOverride] = {
     "GEPETTO_WORKERBEE_HOST": SourceOverride("services.workerbee.host", str),
     "GEPETTO_WORKERBEE_PORT": SourceOverride("services.workerbee.port", int),
     "GEPETTO_SPARK_ENDPOINT": SourceOverride("spark.endpoint", str),
-    "GEPETTO_SPARK_HOST": SourceOverride(
-        "spark.host", str, empty_as_unset=True
-    ),
     "GEPETTO_UI_ROOT": SourceOverride(
         "paths.ui_root", str, absolute_only=True
     ),
@@ -55,12 +52,9 @@ DIRECT_ENV_REGISTRY: dict[tuple[str, str], EnvReason] = {
     ("Gepetto/EC/bootstrap/campaign.py", "*"): EnvReason.SNAPSHOT_TRANSPORT,
     ("Gepetto/EC/bootstrap/spawn.py", "*"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/M2/caller_gate.py", "GEPETTO_CADDY_HOST"): EnvReason.PROCESS_BOUNDARY,
-    ("Gepetto/EC/router/config/loader.py", "GEPETTO_SPARK_HOST"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/router/config/loader.py", "ROUTER_*"): EnvReason.PROCESS_BOUNDARY,
-    ("Gepetto/EC/router/config/runtimes_loader.py", "GEPETTO_SPARK_HOST"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/router/config/runtimes_loader.py", "USERPROFILE"): EnvReason.HOST_INTEGRATION,
     ("Gepetto/EC/router/config/runtimes_loader.py", "HOME"): EnvReason.HOST_INTEGRATION,
-    ("Gepetto/EC/router/core/runtime_manager.py", "GEPETTO_SPARK_HOST"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_FIND_MAX_SCANNED_ENTRIES"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_READ_BYTE_CEILING"): EnvReason.PROCESS_BOUNDARY,
     ("Gepetto/EC/file_service/bounds.py", "GEPETTO_BATCH_BYTE_CEILING"): EnvReason.PROCESS_BOUNDARY,

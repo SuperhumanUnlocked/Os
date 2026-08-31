@@ -29,12 +29,12 @@ import logging
 import os
 from pathlib import Path
 from typing import Any, Dict
-from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
 from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.loader import load_config as gepetto_load_config
+from Gepetto.config.models import RuntimeCapability
 
 from .schema import RouterConfig
 
@@ -86,8 +86,6 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
         raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
 
     config_dict = _apply_gepetto_config(config_dict)
-    config_dict = _apply_spark_host_override(config_dict)
-
     try:
         return RouterConfig(**config_dict)
     except Exception as e:
@@ -126,33 +124,12 @@ def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     extras = [origin for origin in yaml_origins if origin != access_origin]
     runtime["cors_origins"] = [access_origin, *extras]
 
-    return config_dict
-
-
-# Transitional AP-3 boundary: preserve current runtime-target mechanics without
-# treating the Spark-named supplier/transport representation as AP-2 authority.
-def _replace_url_host(url: str, new_host: str) -> str:
-    """Replace host in URL, preserving scheme, port, and path."""
-    parsed = urlsplit(url)
-    new_netloc = f"{new_host}:{parsed.port}" if parsed.port else new_host
-    return urlunsplit(parsed._replace(netloc=new_netloc))
-
-
-def _apply_spark_host_override(config_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    ENV Bridge: override Spark backend base_url host via GEPETTO_SPARK_HOST.
-    Config Layer (runtime.local.json) is SSOT; start.ps1 exports the host.
-    Explicit id == SPARK_BACKEND_ID match only (no heuristic); preserves
-    scheme/port/path. Unset -> config_dict unchanged (degraded default).
-    """
-    spark_host = os.environ.get("GEPETTO_SPARK_HOST")
-    if not spark_host:
-        return config_dict
-
     for backend in config_dict.get("backends", []):
         if backend.get("id") == SPARK_BACKEND_ID:
-            original = backend["base_url"]
-            backend["base_url"] = _replace_url_host(original, spark_host)
-            break  # Explicit ID match — at most one hit
+            backend["base_url"] = gepetto.runtime_target.project(
+                RuntimeCapability.OLLAMA_INFERENCE,
+                backend["base_url"],
+            ).endpoint
+            break
 
     return config_dict

@@ -29,6 +29,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from Gepetto.config.models import RuntimeTargetConfig
+
 
 class HeavyState(str, Enum):
     """
@@ -48,15 +50,6 @@ class HeavyState(str, Enum):
     READY = "READY"
     STOPPING = "STOPPING"
     ERROR = "ERROR"
-
-
-class SparkConfig(BaseModel):
-    """Spark host configuration. Agent2 is the sole execution adapter."""
-    host: str = Field(..., description="Spark hostname or IP")
-    agent_port: int = Field(default=8000, description="Spark-Agent HTTP port")
-
-    def get_agent_url(self) -> str:
-        return f"http://{self.host}:{self.agent_port}"
 
 
 class OllamaModelConfig(BaseModel):
@@ -121,7 +114,9 @@ class RuntimesContainerConfig(BaseModel):
 class RuntimesConfig(BaseModel):
     """Root config for runtimes.yaml (primary Multi-Runtime config)."""
     version: int = Field(default=1, description="Config schema version")
-    spark: SparkConfig = Field(..., description="Spark host configuration")
+    runtime_target: RuntimeTargetConfig = Field(
+        ..., description="Device-neutral runtime-target connectivity"
+    )
     runtimes: RuntimesContainerConfig = Field(..., description="Runtime configurations")
 
 

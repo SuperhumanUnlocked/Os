@@ -36,9 +36,6 @@ def _valid() -> dict:
         },
         "spark": {
             "endpoint": "http://127.0.0.1:8000",
-            "timeout_ms": 5000,
-            "host": "127.0.0.1",
-            "agent_port": 8000,
             "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
         },
         "ollama": {
@@ -107,7 +104,7 @@ def test_missing_required_fact_is_named(tmp_path) -> None:
     [
         ("paths", "logz_dir", "mainhost", "paths.logz_dir"),
         ("services", "m22", "mainhost", "services.m22"),
-        ("spark", "timeuot_ms", "spark", "timeuot_ms"),
+        ("spark", "timeuot_ms", "runtime_target", "timeuot_ms"),
         ("ollama", "heath_url", "ollama", "heath_url"),
         ("ui", "open_browzer", "ui", "open_browzer"),
     ],
@@ -175,6 +172,20 @@ def test_unknown_assembled_top_level_key_is_rejected(tmp_path) -> None:
         for issue in raised.value.issues
     )
     assert "9999" not in str(raised.value)
+
+
+def test_invalid_runtime_target_endpoint_is_named_and_sanitized(tmp_path) -> None:
+    value = _valid()
+    secret = "synthetic-secret-not-a-url"
+    value["spark"]["endpoint"] = secret
+    _bundle(tmp_path, value)
+
+    with pytest.raises(ConfigValidationError) as raised:
+        load_config(tmp_path)
+
+    assert raised.value.domain == "runtime_target"
+    assert raised.value.issues[0].path == "endpoint"
+    assert secret not in str(raised.value)
 
 
 def test_fingerprint_is_deterministic_for_equivalent_json(tmp_path) -> None:

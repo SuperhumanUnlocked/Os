@@ -36,7 +36,6 @@ from .runtimes_schema import (
     OllamaConfig,
     ProfileConfig,
     RuntimesConfig,
-    SparkConfig,
 )
 from .schema import RouterConfig
 
@@ -47,7 +46,6 @@ __all__ = [
     # New (runtimes.yaml / Registry)
     "RuntimesConfig",
     "HeavyState",
-    "SparkConfig",
     "OllamaConfig",
     "HeavyConfig",
     "ProfileConfig",

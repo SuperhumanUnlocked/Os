@@ -160,7 +160,7 @@ The required key set is the union of the declared `env_requirements` across
 | Owner | Keys |
 |---|---|
 | `caddy` (`facts._CADDY_ENV`, 9) | `GEPETTO_ACCESS_HOST` · `GEPETTO_ACCESS_PORT` · `GEPETTO_CADDY_HOST` · `GEPETTO_CADDY_PORT` · `GEPETTO_M2_HOST` · `GEPETTO_M2_PORT` · `GEPETTO_ROUTER_HOST` · `GEPETTO_ROUTER_PORT` · `GEPETTO_UI_ROOT` |
-| `router` (`facts._ROUTER_ENV`, 1) | `GEPETTO_SPARK_HOST` |
+| `router` (`facts._ROUTER_ENV`, 0) | none; connectivity travels in the fingerprinted typed config |
 
 Each key resolves via `Gepetto.config.loader.ENV_OVERRIDES[key] -> dotted path
 -> typed config projection`. **No defaulting, no precedence logic, no derivation.**
@@ -176,12 +176,9 @@ it consumes values derived from that same typed snapshot. A mismatch is a
 named startup failure; there is no snapshot store, lock, IPC authority, or
 persistent copy.
 
-> **Known open defect, not this module's to fix:** `spark.host` and
-> `spark.endpoint` are two independently editable spellings of one fact
-> (Coding_Invariants §2.1). `GEPETTO_SPARK_HOST` exports whatever `spark.host`
-> says, which a local override of `spark.endpoint` alone leaves stale. The
-> legacy launcher masked this for its whole life by re-parsing the endpoint.
-> Repair belongs in the config domain — escalated, not patched here.
+Runtime-target connectivity is part of the same fingerprinted static config
+hydrated by every campaign participant. Bootstrap exports no Router
+connectivity ENV and introduces no endpoint parsing or alternate authority.
 
 ---
 

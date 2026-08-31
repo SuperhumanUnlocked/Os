@@ -34,9 +34,13 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from Gepetto.config.models import RuntimeConfig
+from Gepetto.config.models import (
+    OllamaConfig as StaticOllamaConfig,
+    RuntimeCapability,
+    RuntimeConfig,
+    RuntimeTargetConfig,
+)
 
-from .loader import _replace_url_host
 from .runtimes_schema import (
     CapabilitiesConfig,
     HealthConfig,
@@ -46,7 +50,6 @@ from .runtimes_schema import (
     ProfileConfig,
     RuntimesConfig,
     RuntimesContainerConfig,
-    SparkConfig,
     WarmupConfig,
 )
 
@@ -79,7 +82,7 @@ def expand_path(path: str) -> str:
 
 def load_from_registry(
     store: "RegistryStore",
-    runtime_config: RuntimeConfig | dict | None = None,
+    runtime_config: RuntimeConfig | None = None,
 ) -> RuntimesConfig:
     """
     Build RuntimesConfig from Registry DB + runtime.json (YAML fallback retired).
@@ -96,21 +99,18 @@ def load_from_registry(
         except Exception as e:
             raise ConfigurationError(f"Cannot load runtime.json: {e}") from e
 
-    if isinstance(runtime_config, RuntimeConfig):
-        spark_section = runtime_config.spark.model_dump()
-        ollama_section = runtime_config.ollama.model_dump()
-    else:
-        spark_section = runtime_config.get("spark", {})
-        ollama_section = runtime_config.get("ollama", {})
-
-    env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
-
-    spark_config = _build_spark_config(spark_section, env_spark_host)
+    if not isinstance(runtime_config, RuntimeConfig):
+        raise ConfigurationError("typed RuntimeConfig is required")
+    runtime_target = runtime_config.runtime_target
 
     all_instances = store.list_instances()
-    ollama_config = _build_ollama_config(ollama_section, all_instances, env_spark_host)
+    ollama_config = _build_ollama_config(
+        runtime_config.ollama, all_instances, runtime_target
+    )
 
-    heavy_config = _build_heavy_config(spark_section, all_instances, env_spark_host)
+    heavy_config = _build_heavy_config(
+        all_instances, runtime_target
+    )
 
     logger.info(
         "Built RuntimesConfig from Registry: %d Heavy profiles, %d Ollama models",
@@ -119,7 +119,7 @@ def load_from_registry(
     )
 
     return RuntimesConfig(
-        spark=spark_config,
+        runtime_target=runtime_target,
         runtimes=RuntimesContainerConfig(
             ollama=ollama_config,
             heavy=heavy_config,
@@ -127,30 +127,18 @@ def load_from_registry(
     )
 
 
-def _build_spark_config(spark_section: dict, env_spark_host: str | None) -> SparkConfig:
-    """Build SparkConfig from runtime.json spark section (Agent2 HTTP, no SSH)."""
-    host = spark_section.get("host", "127.0.0.1")
-    if env_spark_host:
-        host = env_spark_host
-
-    return SparkConfig(
-        host=host,
-        agent_port=spark_section.get("agent_port", 8000),
-    )
-
-
 def _build_ollama_config(
-    ollama_section: dict,
+    static_ollama: StaticOllamaConfig,
     all_instances: list,
-    env_spark_host: str | None,
+    runtime_target: RuntimeTargetConfig,
 ) -> OllamaConfig:
     """Build OllamaConfig: endpoint from runtime.json, models from Registry."""
-    endpoint = ollama_section.get("endpoint", "http://127.0.0.1:11434")
-    health_url = ollama_section.get("health_url", f"{endpoint}/api/tags")
-
-    if env_spark_host:
-        endpoint = _replace_url_host(endpoint, env_spark_host)
-        health_url = _replace_url_host(health_url, env_spark_host)
+    endpoint = runtime_target.project(
+        RuntimeCapability.OLLAMA_INFERENCE, static_ollama.endpoint
+    ).endpoint
+    health_url = runtime_target.project(
+        RuntimeCapability.OLLAMA_INFERENCE, static_ollama.health_url
+    ).endpoint
 
     models = [
         OllamaModelConfig(id=inst.model_id, display=inst.model_display_name)
@@ -166,24 +154,21 @@ def _build_ollama_config(
 
 
 def _build_heavy_config(
-    spark_section: dict,
     all_instances: list,
-    env_spark_host: str | None,
+    runtime_target: RuntimeTargetConfig,
 ) -> HeavyConfig:
     """Build HeavyConfig: health_defaults from runtime.json, profiles from Registry."""
-    health_dict = spark_section.get("health_defaults", {})
-    try:
-        health_config = HealthConfig(**health_dict) if health_dict else HealthConfig()
-    except ValidationError:
-        logger.warning("Invalid health_defaults in runtime.json, using defaults")
-        health_config = HealthConfig()
+    health_config = HealthConfig(
+        backoff_sec=list(runtime_target.health_defaults.backoff_sec),
+        timeout_sec=runtime_target.health_defaults.timeout_sec,
+    )
 
     # Heavy profiles from Registry (everything that isn't Ollama)
     heavy_instances = [inst for inst in all_instances if inst.runtime != "ollama"]
 
     profiles = []
     for inst in heavy_instances:
-        profile = _instance_to_profile(inst, env_spark_host)
+        profile = _instance_to_profile(inst, runtime_target)
         if profile is not None:
             profiles.append(profile)
 
@@ -193,7 +178,10 @@ def _build_heavy_config(
     )
 
 
-def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | None:
+def _instance_to_profile(
+    inst,
+    runtime_target: RuntimeTargetConfig,
+) -> ProfileConfig | None:
     """Convert a Registry RuntimeInstance to a ProfileConfig.
 
     Returns None if the instance cannot be converted (e.g., unsupported runtime).
@@ -201,10 +189,14 @@ def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | No
     endpoint = inst.endpoint or ""
     health_url = inst.health_url or ""
 
-    if env_spark_host and endpoint:
-        endpoint = _replace_url_host(endpoint, env_spark_host)
-    if env_spark_host and health_url:
-        health_url = _replace_url_host(health_url, env_spark_host)
+    if endpoint:
+        endpoint = runtime_target.project(
+            RuntimeCapability.HEAVY_INFERENCE, endpoint
+        ).endpoint
+    if health_url:
+        health_url = runtime_target.project(
+            RuntimeCapability.HEAVY_INFERENCE, health_url
+        ).endpoint
 
     caps = CapabilitiesConfig()
     try:

@@ -107,13 +107,13 @@ class TestDeclaredContract:
         assert caddy.startup_evidence.evidence_requires == ("access",)
 
     def test_only_the_services_that_need_env_declare_it(self):
-        # Caddy dereferences its keys in the Caddyfile; the Router reads
-        # GEPETTO_SPARK_HOST straight out of os.environ. Nobody else.
+        # Caddy dereferences its keys in the Caddyfile. Router connectivity is
+        # now carried by the typed static config snapshot, not process ENV.
         declaring = {item.identity for item in SERVICE_FACTS if item.env_requirements}
-        assert declaring == {"caddy", "router"}
+        assert declaring == {"caddy"}
 
-    def test_router_declares_only_the_key_it_reads_directly(self):
-        assert set(fact_for("router").env_requirements) == {"GEPETTO_SPARK_HOST"}
+    def test_router_declares_no_connectivity_env_transport(self):
+        assert fact_for("router").env_requirements == ()
 
     def test_caddy_env_requirements_are_the_caddyfile_keys(self):
         assert set(fact_for("caddy").env_requirements) == {

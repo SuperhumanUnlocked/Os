@@ -94,17 +94,17 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
-| `GEPETTO_SPARK_HOST` | Registry spark.host | Spark IP portability |
-| `GEPETTO_SPARK_ENDPOINT` | Agent URL | Full Agent2 URL |
+| `GEPETTO_SPARK_ENDPOINT` | Transitional runtime-target supplier | Full Agent URL and MainHost-routable address |
 
 Router bind host and port are projected exclusively from typed
 `services.router.*`; the Access origin is derived from typed
 `services.access.*`. `router.yaml` cannot declare bind host/port and carries
 only Router-owned backend, engine, health, logging, and additive CORS facts.
 Any legacy `ROUTER_*` variable causes a sanitized `RouterConfigError`; the
-retired namespace is never interpreted or silently ignored. The existing
-`GEPETTO_SPARK_HOST` backend rewrite remains an explicit transitional AP-3
-connectivity boundary and is not MainHost topology authority.
+retired namespace is never interpreted or silently ignored. Runtime
+connectivity is projected through the typed neutral contract. Agent, Ollama,
+and Registry Heavy consumers carry semantic capability plus `mainhost` network
+context; Registry Heavy port/path/health facts remain unchanged.
 
 ---
 

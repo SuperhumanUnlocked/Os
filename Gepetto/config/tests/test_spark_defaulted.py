@@ -43,7 +43,6 @@ from Gepetto.config.loader import (
 def _clear_spark_env(monkeypatch):
     """Every test starts with no Spark ENV override unless it sets one."""
     monkeypatch.delenv("GEPETTO_SPARK_ENDPOINT", raising=False)
-    monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
 
 
 def _bundle(tmp_path, *, base_endpoint="http://127.0.0.1:8000", local=None):
@@ -82,11 +81,6 @@ class TestDefaultedDetection:
         monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://192.168.50.151:8000")
         assert spark_endpoint_is_defaulted(b) is False
 
-    def test_env_host_override_is_quiet(self, tmp_path, monkeypatch):
-        b = _bundle(tmp_path)
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.151")
-        assert spark_endpoint_is_defaulted(b) is False
-
     def test_local_endpoint_override_is_quiet(self, tmp_path):
         b = _bundle(tmp_path, local={"spark": {"endpoint": "http://10.0.0.9:8000"}})
         assert spark_endpoint_is_defaulted(b) is False
@@ -96,9 +90,9 @@ class TestDefaultedDetection:
         b = _bundle(tmp_path, local={"spark": {"endpoint": "http://127.0.0.1:8000"}})
         assert spark_endpoint_is_defaulted(b) is False
 
-    def test_local_host_key_override_is_quiet(self, tmp_path):
+    def test_retired_local_host_does_not_count_as_provisioning(self, tmp_path):
         b = _bundle(tmp_path, local={"spark": {"host": "192.168.50.151"}})
-        assert spark_endpoint_is_defaulted(b) is False
+        assert spark_endpoint_is_defaulted(b) is True
 
     def test_local_without_spark_still_defaulted(self, tmp_path):
         b = _bundle(tmp_path, local={"services": {"router": {"port": 8000}}})

@@ -35,12 +35,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from Gepetto.config.errors import ConfigSourceError
+from Gepetto.config.errors import RuntimeEndpointProjectionError
+from Gepetto.config.models import RuntimeTargetConfig
 
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
-from Gepetto.M2.service import _get_spark_host, _resolve_llm_endpoint
+from Gepetto.M2.service import _resolve_llm_endpoint
 
 TS = "2026-03-22T12:00:00+00:00"
 
@@ -81,64 +82,62 @@ def _seed(store):
                   runtime="ollama", endpoint=None)
 
 
+def _runtime_target(host: str = "192.168.50.151") -> RuntimeTargetConfig:
+    return RuntimeTargetConfig(
+        endpoint=f"http://{host}:8000",
+        health_defaults={"backoff_sec": [1], "timeout_sec": 30},
+    )
+
+
 class TestResolveLlmEndpoint:
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_running_vllm_no_spark_host(self, _mock, store):
-        """Without Spark host config, uses raw Registry endpoint."""
+    def test_running_vllm_projects_target_address(self, store):
         _seed(store)
         store.update_status("vllm-qwen32b-nvfp4", "LOADING")
         store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://127.0.0.1:8001/v1"
-
-    @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_running_vllm_with_spark_host(self, _mock, store):
-        """Spark host substitution: 127.0.0.1 → 192.168.50.151."""
-        _seed(store)
-        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
-        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store)
+        ep = _resolve_llm_endpoint(store, _runtime_target())
         assert ep == "http://192.168.50.151:8001/v1"
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
-    def test_running_trt_port_preserved(self, _mock, store):
-        """Host substituted, port 8002 preserved."""
+    def test_loopback_target_projects_loopback(self, store):
+        _seed(store)
+        store.update_status("vllm-qwen32b-nvfp4", "LOADING")
+        store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
+        ep = _resolve_llm_endpoint(store, _runtime_target("127.0.0.1"))
+        assert ep == "http://127.0.0.1:8001/v1"
+
+    def test_running_trt_port_preserved(self, store):
+        """Registry-owned port 8002 is preserved."""
         _seed(store)
         store.update_status("trt-qwen32b-nvfp4", "LOADING")
         store.update_status("trt-qwen32b-nvfp4", "RUNNING")
-        ep = _resolve_llm_endpoint(store)
+        ep = _resolve_llm_endpoint(store, _runtime_target())
         assert ep == "http://192.168.50.151:8002/v1"
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_no_running_heavy_returns_none(self, _mock, store):
+    def test_no_running_heavy_returns_none(self, store):
         _seed(store)
-        ep = _resolve_llm_endpoint(store)
+        ep = _resolve_llm_endpoint(store, _runtime_target())
         assert ep is None
 
     def test_no_store_returns_none(self):
         ep = _resolve_llm_endpoint(None)
         assert ep is None
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_endpoint_trailing_slash_normalized(self, _mock, store):
+    def test_endpoint_trailing_slash_normalized(self, store):
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="http://127.0.0.1:8001/")
         store.update_status("vllm-test", "LOADING")
         store.update_status("vllm-test", "RUNNING")
-        ep = _resolve_llm_endpoint(store)
-        assert ep == "http://127.0.0.1:8001/v1"
+        ep = _resolve_llm_endpoint(store, _runtime_target())
+        assert ep == "http://192.168.50.151:8001/v1"
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_ollama_running_not_returned(self, _mock, store):
+    def test_ollama_running_not_returned(self, store):
         """Ollama instances are always-on but not returned as LLM endpoint."""
         _seed(store)
-        ep = _resolve_llm_endpoint(store)
+        ep = _resolve_llm_endpoint(store, _runtime_target())
         assert ep is None
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value="192.168.50.151")
     def test_multi_active_returns_deterministic_first_by_profile_id(
-        self, _mock, store,
+        self, store,
     ):
         """Data layer allows multiple RUNNING Heavies per device. M² is
         interim single-Heavy routing and resolves via
@@ -153,7 +152,9 @@ class TestResolveLlmEndpoint:
         _seed(store)
         store.update_status("vllm-qwen32b-nvfp4", "LOADING")
         store.update_status("vllm-qwen32b-nvfp4", "RUNNING")
-        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8001/v1"
+        assert _resolve_llm_endpoint(
+            store, _runtime_target()
+        ) == "http://192.168.50.151:8001/v1"
 
         # Bring trt RUNNING too. Pre-7-α vllm would have been demoted;
         # post-7-α both stay RUNNING.
@@ -162,7 +163,9 @@ class TestResolveLlmEndpoint:
         assert store.get_instance("vllm-qwen32b-nvfp4").runtime_status == "RUNNING"
         assert store.get_instance("trt-qwen32b-nvfp4").runtime_status == "RUNNING"
 
-        assert _resolve_llm_endpoint(store) == "http://192.168.50.151:8002/v1"
+        assert _resolve_llm_endpoint(
+            store, _runtime_target()
+        ) == "http://192.168.50.151:8002/v1"
 
     def test_exception_returns_none(self, store):
         """Store exception → None (fire-and-forget)."""
@@ -171,36 +174,26 @@ class TestResolveLlmEndpoint:
         ep = _resolve_llm_endpoint(broken_store)
         assert ep is None
 
-    @patch("Gepetto.M2.service._get_spark_host", return_value=None)
-    def test_running_instance_no_endpoint_returns_none(self, _mock, store):
+    def test_invalid_registry_endpoint_is_not_target_unavailable(self, store):
+        secret = "synthetic-secret-not-a-url"
+        _add_instance(
+            store, "vllm-invalid", "test/model",
+            runtime="vllm", endpoint=secret,
+        )
+        store.update_status("vllm-invalid", "LOADING")
+        store.update_status("vllm-invalid", "RUNNING")
+
+        with pytest.raises(RuntimeEndpointProjectionError) as raised:
+            _resolve_llm_endpoint(store, _runtime_target())
+
+        assert secret not in str(raised.value)
+
+    def test_running_instance_no_endpoint_returns_none(self, store):
         """Running instance with empty endpoint → None."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", endpoint="")
         ep = _resolve_llm_endpoint(store)
         assert ep is None
-
-
-class TestGetSparkHost:
-
-    def test_env_override_takes_priority(self):
-        with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": "10.0.0.1"}):
-            assert _get_spark_host() == "10.0.0.1"
-
-    def test_no_env_no_config_is_a_named_failure(self, monkeypatch, tmp_path):
-        monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
-        # Point the loader at a bundle root with no marker file so config
-        # resolution fails rather than becoming an absent optional value.
-        monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
-        with pytest.raises(ConfigSourceError):
-            _get_spark_host()
-
-    def test_env_empty_string_skipped_without_masking_source_failure(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("GEPETTO_SPARK_HOST", "")
-        monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
-        with pytest.raises(ConfigSourceError):
-            _get_spark_host()
-
-
 class TestForwardToS5Payload:
 
     @patch("Gepetto.M2.flow.execution_router.httpx2.post")

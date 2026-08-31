@@ -47,7 +47,6 @@ import dataclasses
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
-from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import FastAPI
@@ -56,7 +55,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from Gepetto.config.loader import load_config
-from Gepetto.config.models import RuntimeConfig
+from Gepetto.config.models import RuntimeCapability, RuntimeConfig
 
 from .execution_profiles import load_execution_profiles
 from .result_envelope import (
@@ -95,11 +94,11 @@ def _listen_port(config: RuntimeConfig | None = None) -> int:
 def _load_urls_from_config(config: RuntimeConfig | None = None) -> tuple[str, str]:
     cfg = config or _resolved_config()
     s1_url = cfg.services.access.http_url
-    # Spark endpoint is the agent; vLLM sits on its own port on the same host.
-    spark_host = urlsplit(cfg.spark.endpoint).hostname
-    if not spark_host:
-        raise ValueError("validated spark.endpoint has no hostname")
-    vllm_url = f"http://{spark_host}:{VLLM_PORT}/v1"
+    # Startup-only fallback; M2's per-request Registry endpoint remains primary.
+    fallback = f"http://127.0.0.1:{VLLM_PORT}/v1"
+    vllm_url = cfg.runtime_target.project(
+        RuntimeCapability.HEAVY_INFERENCE, fallback
+    ).endpoint
     return s1_url, vllm_url
 
 

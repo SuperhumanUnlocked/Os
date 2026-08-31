@@ -65,10 +65,7 @@ def make_config(**overrides: Any) -> RuntimeConfig:
             "caddy": {"host": "127.0.0.1", "port": CADDY_PORT},
         },
         "spark": {
-            "host": "127.0.0.1",
             "endpoint": "http://127.0.0.1:8000",
-            "timeout_ms": 5000,
-            "agent_port": 8000,
             "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
         },
         "ollama": {

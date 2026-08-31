@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+
+from .errors import RuntimeEndpointProjectionError
 
 
 Port = Annotated[StrictInt, Field(ge=1, le=65535)]
@@ -48,17 +52,91 @@ class MainHostConfig(_DomainModel):
     services: MainHostServices
 
 
-class SparkHealthDefaults(_DomainModel):
+class RuntimeHealthDefaults(_DomainModel):
     backoff_sec: tuple[Annotated[StrictInt, Field(ge=0)], ...]
     timeout_sec: PositiveInt
 
 
-class SparkConfig(_DomainModel):
+class RuntimeTarget(str, Enum):
+    DEFAULT = "runtime.default"
+
+
+class RuntimeCapability(str, Enum):
+    AGENT_CONTROL = "agent.control"
+    OLLAMA_INFERENCE = "ollama.inference"
+    HEAVY_INFERENCE = "heavy.inference"
+
+
+class NetworkContext(str, Enum):
+    MAINHOST = "mainhost"
+
+
+class RoutableEndpointProjection(_DomainModel):
+    target: RuntimeTarget
+    capability: RuntimeCapability
+    network_context: NetworkContext
     endpoint: NonEmptyString
-    timeout_ms: PositiveInt
-    host: NonEmptyString
-    agent_port: Port
-    health_defaults: SparkHealthDefaults
+
+
+class RuntimeTargetConfig(_DomainModel):
+    """Current supplier input plus device-neutral MainHost projection logic."""
+
+    endpoint: NonEmptyString
+    health_defaults: RuntimeHealthDefaults
+
+    @field_validator("endpoint")
+    @classmethod
+    def _valid_endpoint(cls, value: str) -> str:
+        try:
+            parsed = urlsplit(value)
+            _ = parsed.port
+        except ValueError as exc:
+            raise ValueError("must be a valid HTTP endpoint") from exc
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("must be an absolute HTTP endpoint")
+        return value
+
+    @property
+    def agent(self) -> RoutableEndpointProjection:
+        return self.project(RuntimeCapability.AGENT_CONTROL, self.endpoint)
+
+    def project(
+        self,
+        capability: RuntimeCapability,
+        authority_endpoint: str,
+    ) -> RoutableEndpointProjection:
+        """Project only the supplier address; retain authority port/path facts."""
+        try:
+            source = urlsplit(self.endpoint)
+            authority = urlsplit(authority_endpoint)
+            source_host = source.hostname
+            authority_host = authority.hostname
+            authority_port = authority.port
+        except (TypeError, ValueError) as exc:
+            raise RuntimeEndpointProjectionError(
+                capability.value, "endpoint is not a valid URL"
+            ) from exc
+        if (
+            not source_host
+            or not authority_host
+            or authority.scheme not in {"http", "https"}
+        ):
+            raise RuntimeEndpointProjectionError(
+                capability.value, "endpoint must be an absolute HTTP URL"
+            )
+        projected_host = f"[{source_host}]" if ":" in source_host else source_host
+        netloc = (
+            f"{projected_host}:{authority_port}"
+            if authority_port is not None
+            else projected_host
+        )
+        endpoint = urlunsplit(authority._replace(netloc=netloc))
+        return RoutableEndpointProjection(
+            target=RuntimeTarget.DEFAULT,
+            capability=capability,
+            network_context=NetworkContext.MAINHOST,
+            endpoint=endpoint,
+        )
 
 
 class OllamaConfig(_DomainModel):
@@ -79,7 +157,7 @@ class RuntimeConfig:
     """
 
     mainhost: MainHostConfig
-    spark: SparkConfig
+    runtime_target: RuntimeTargetConfig
     ollama: OllamaConfig
     ui: UiConfig
     bundle_root: Path
@@ -98,7 +176,7 @@ class RuntimeConfig:
         return {
             "paths": self.paths.model_dump(mode="json"),
             "services": self.services.model_dump(mode="json"),
-            "spark": self.spark.model_dump(mode="json"),
+            "spark": self.runtime_target.model_dump(mode="json"),
             "ollama": self.ollama.model_dump(mode="json"),
             "ui": self.ui.model_dump(mode="json"),
             "_bundle_root": str(self.bundle_root),

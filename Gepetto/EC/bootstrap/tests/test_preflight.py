@@ -179,35 +179,8 @@ class TestEnvMappingL3:
         assert not result.ok
         assert "no ENV_OVERRIDES entry" in check(result, "env_derivable").detail
 
-    def test_spark_host_is_required_and_derived_like_every_other_key(self):
-        # The Router reads this key directly from `os.environ` in three places,
-        # so it IS a requirement. D-8's "no consumer" finding surveyed
-        # loader-mediated consumers only, which is how it was missed.
-        assert "GEPETTO_SPARK_HOST" in required_env_keys()
-
-    def test_spark_host_comes_from_its_loader_path_and_not_from_the_endpoint(self):
-        """Pins the derivation -- and with it a KNOWN HAZARD.
-
-        The fence is about the derivation, not the key: the legacy launcher
-        re-parsed the Spark endpoint URL in PowerShell, a second ENV-semantics
-        authority (AC8, BL-139). So the value comes from the `spark.host` path
-        the loader declares, and a config whose host and endpoint disagree
-        resolves to the host.
-
-        That is correct behaviour for this module and a live defect for the
-        system: `runtime.local.json` provisions only `spark.endpoint`, so
-        `spark.host` stays on its `127.0.0.1` default and the Router is pointed
-        at loopback. The disagreement asserted below is exactly the shape that
-        broke the Runtime Launcher. Resolving it means making one of the two
-        declarations derived, which is config's call, not this module's -- so
-        this test documents the trap rather than pretending it is closed.
-        """
-        config = make_config(
-            spark={"host": "10.9.9.9", "endpoint": "http://192.168.0.1:8000"}
-        )
-        result = preflight(config=config)
-        assert result.ok
-        assert result.env_map["GEPETTO_SPARK_HOST"] == "10.9.9.9"
+    def test_retired_spark_host_is_not_a_campaign_env_requirement(self):
+        assert "GEPETTO_SPARK_HOST" not in required_env_keys()
 
 
 class TestFactResolvability:

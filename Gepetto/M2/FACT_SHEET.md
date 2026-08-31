@@ -1,9 +1,9 @@
 # M² Governance - Fact Sheet
 
 **Component:** Gepetto.M2  
-**Fact Sheet Version:** v1.0.0  
+**Fact Sheet Version:** v1.0.1
 **Describes Code Version:** v1.0.0  
-**Last Updated:** 2026-05-12  
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -88,9 +88,12 @@ also verifies `GEPETTO_CONFIG_FINGERPRINT` during hydration.
 |-----|----------|
 | `services.workerbee.{host,port}` | S5 base URL (forward target for worker execution) |
 | `services.router.{host,port}` | S2 base URL (forward target for chat + S2ProfilesClient) |
-| `spark.endpoint` | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
+| Typed runtime-target Agent projection | Agent URL for live Ollama discovery (`/runtime/ollama/models`) |
+| Typed Heavy projection + Registry row | MainHost-routable Heavy endpoint; Registry retains port/path authority |
 
-ENV overrides: `GEPETTO_SPARK_HOST` (Spark IP for endpoint host-substitution; consistent with S2 runtimes_loader and S5).
+There is no direct runtime-target ENV read. A missing Registry/running target
+returns unavailable; malformed static or Registry endpoint data raises a named
+configuration failure.
 
 ---
 

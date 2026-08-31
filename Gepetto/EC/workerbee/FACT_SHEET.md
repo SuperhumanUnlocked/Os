@@ -1,9 +1,9 @@
 # S5 Worker Bee - Fact Sheet
 
 **Component:** Gepetto.EC.WorkerBee  
-**Fact Sheet Version:** v1.0.1  
+**Fact Sheet Version:** v1.0.2
 **Describes Code Version:** v0.1.0  
-**Last Updated:** 2026-05-11  
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin  
 **Status:** Production-Ready
 
@@ -99,11 +99,12 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | Source | Purpose |
 |--------|---------|
 | `profiles/execution_profiles.yaml` | Per-model execution config: parser, vllm_flags, quantization, quirks |
-| Typed `Gepetto.config` projection | S1 URL, Worker bind, and Spark endpoint used to derive startup vLLM URL; invalid static config fails rather than becoming local defaults |
+| Typed `Gepetto.config` projection | S1 URL, Worker bind, and neutral Heavy capability projection for the startup-only fallback; invalid static config fails rather than becoming local defaults |
 | Governance bundle (from M²) | Profile, permissions, limits (per-request, inline AD-3.6) |
 
-`llm_endpoint` remains the explicit per-request vLLM override. Static hydration
-verifies the Bootstrap campaign fingerprint when supplied.
+`llm_endpoint` from M² remains the explicit per-request vLLM transport and
+wins over the startup projection. Static hydration verifies the Bootstrap
+campaign fingerprint when supplied.
 
 ---
 

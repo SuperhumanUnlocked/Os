@@ -133,6 +133,22 @@ class TestRunEndpoint:
         assert data["total_tool_calls"] == 3
 
     @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
+    def test_per_request_llm_endpoint_wins_over_startup_projection(
+        self, mock_run, client
+    ):
+        mock_run.return_value = _mock_worker_result()
+        payload = _run_payload()
+        payload["llm_endpoint"] = "http://runtime-target.test:8002/v1"
+
+        response = client.post("/run", json=payload)
+
+        assert response.status_code == 200
+        assert (
+            mock_run.call_args.kwargs["vllm_base_url"]
+            == "http://runtime-target.test:8002/v1"
+        )
+
+    @patch("Gepetto.EC.workerbee.http_adapter.run_worker_task")
     def test_run_preflight_failed(self, mock_run, client):
         mock_run.return_value = _mock_worker_result(
             termination=Termination.PREFLIGHT_FAILED.value,

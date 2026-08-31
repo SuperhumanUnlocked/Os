@@ -32,7 +32,6 @@ DependsOn:
 
 import asyncio
 import logging
-import os
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
@@ -220,7 +219,7 @@ class RuntimeManager:
         """
         from Gepetto.EC.registry.store import RegistryStore
 
-        env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
+        runtime_target = self.config.runtime_target
         try:
             with RegistryStore() as store:
                 all_instances = store.list_instances()
@@ -232,7 +231,7 @@ class RuntimeManager:
         for inst in all_instances:
             if inst.runtime == "ollama":
                 continue
-            profile = _instance_to_profile(inst, env_spark_host)
+            profile = _instance_to_profile(inst, runtime_target)
             if profile is not None:
                 profiles.append(profile)
         return profiles

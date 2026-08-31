@@ -19,8 +19,8 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.2.1
-**Describes Code Version:** v1.1.1
+**Fact Sheet Version:** v1.3.0
+**Describes Code Version:** BL-139 AP-3 candidate
 **Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin
 **Status:** Stable
@@ -36,7 +36,7 @@ sources, hydrates domain-scoped Pydantic projections, and returns immutable
 ```python
 from Gepetto.config.loader import load_config
 cfg = load_config()
-spark_host = cfg.spark.host
+agent_endpoint = cfg.runtime_target.agent.endpoint
 port = cfg.services.router.port
 ```
 
@@ -73,11 +73,8 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `services.m2.{host,port}` | M² endpoint | `127.0.0.1:8200` |
 | `services.workerbee.{host,port}` | S5 endpoint | `127.0.0.1:8300` |
 | `services.caddy.{host,port}` | Caddy endpoint | `127.0.0.1:8080` |
-| `spark.host` | Spark IP | `127.0.0.1` (safe default) |
-| `spark.agent_port` | Agent port | `8000` |
-| `spark.endpoint` | Full Agent URL | `http://127.0.0.1:8000` (safe default; real Spark IP via runtime.local.json / `GEPETTO_SPARK_ENDPOINT`) |
-| `spark.timeout_ms` | Spark client timeout | `5000` |
-| `spark.health_defaults` | Backoff schedule + timeout | 900s timeout |
+| `spark.endpoint` | Transitional current supplier for the neutral runtime target | `http://127.0.0.1:8000` (safe default; provision via runtime.local.json / `GEPETTO_SPARK_ENDPOINT`) |
+| `spark.health_defaults` | Runtime health backoff schedule + timeout | 900s timeout |
 | `ollama.endpoint` | Ollama URL | `http://127.0.0.1:11434` |
 | `ollama.health_url` | Ollama health probe | `http://127.0.0.1:11434/api/tags` |
 | `ui.open_browser` | Auto-open browser on start | `true` |
@@ -97,7 +94,6 @@ sanitized `ConfigValidationError` failures rather than silently ignored.
 | `GEPETTO_WORKERBEE_HOST` | `services.workerbee.host` | str | |
 | `GEPETTO_WORKERBEE_PORT` | `services.workerbee.port` | int | |
 | `GEPETTO_SPARK_ENDPOINT` | `spark.endpoint` | str | |
-| `GEPETTO_SPARK_HOST` | `spark.host` | str | Read directly from `os.environ` by the Router in three places; see the duplication note below |
 | `GEPETTO_UI_ROOT` | `paths.ui_root` | str | **Must be absolute** (`ENV_ABSOLUTE_ONLY` guard) |
 | `GEPETTO_ROOT` | BundleRoot resolution | path | Bypass marker-file walk; must point at a dir containing `config/runtime.json` — this is the **BundleRoot** (`<repo>\Gepetto`), **not** the repository root. Pointing it at the repo root makes `load_config()` raise. |
 
@@ -132,7 +128,8 @@ independent child hydration must agree with that fingerprint before use.
 - **Safe default `127.0.0.1`** — without Spark connectivity, services run in degraded mode.
 - **ENV wins** — the bootstrap campaign exports ENV from config; ENV overrides everything.
 - **`GEPETTO_UI_ROOT` must be absolute** — relative path raises `ValueError` at load time.
-- **`spark.host` and `spark.endpoint` are two spellings of one fact, and nothing keeps them in agreement.** Overriding only `spark.endpoint` in `runtime.local.json` leaves `spark.host` on its base default, so `GEPETTO_SPARK_HOST` exports a stale host. The deleted PowerShell launcher masked this for its entire life by re-parsing the host out of the endpoint URL — a second ENV-semantics authority that no longer exists, and is deliberately not reproduced in the bootstrap campaign. Open defect (Coding_Invariants §2.1); repair belongs in this layer, either by deriving `spark.host` from `spark.endpoint` or by retiring it as independent truth.
+- **Neutral projection** — admitted consumers use `RuntimeTargetConfig.project()` with semantic target, capability, and `mainhost` network context. Agent uses the supplier endpoint directly; Ollama and Registry Heavy retain their authoritative scheme/port/path while only the routable address is projected.
+- **Retired facts** — `spark.host`, `spark.agent_port`, `spark.timeout_ms`, and `GEPETTO_SPARK_HOST` are rejected/absent rather than reinterpreted or defaulted.
 
 ---
 

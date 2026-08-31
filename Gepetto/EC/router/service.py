@@ -176,7 +176,7 @@ async def lifespan(app: FastAPI):
     lifecycle_store = RuntimeLifecycleStore(registry_store)
 
     # RuntimeManager over Agent2 HTTP (SSH eliminated)
-    agent_url = runtimes_config.spark.get_agent_url()
+    agent_url = runtimes_config.runtime_target.agent.endpoint
     _runtime_manager = RuntimeManager(
         runtimes_config, agent_url,
         registry_store=registry_store,

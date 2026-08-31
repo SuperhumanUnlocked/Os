@@ -75,6 +75,7 @@ def _gepetto_bundle(
     router_host="127.0.0.1",
     access_port=8100,
     access_host="127.0.0.1",
+    runtime_target_host="127.0.0.1",
 ):
     """Valid typed MainHost bundle with caller-selected topology facts."""
     root = tmp_path / f"bundle-{router_port}-{access_host}-{access_port}"
@@ -94,8 +95,7 @@ def _gepetto_bundle(
                 "caddy": {"host": "127.0.0.1", "port": 8080},
             },
             "spark": {
-                "endpoint": "http://127.0.0.1:8000", "host": "127.0.0.1",
-                "timeout_ms": 5000, "agent_port": 8000,
+                "endpoint": f"http://{runtime_target_host}:8000",
                 "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
             },
             "ollama": {
@@ -206,27 +206,19 @@ runtime:
     return str(config_file)
 
 
-@pytest.fixture
-def clean_spark_env(monkeypatch):
-    monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
-
-
-def test_spark_host_not_set_no_override(spark_config_path, clean_env, clean_spark_env):
-    """
-    Without GEPETTO_SPARK_HOST, spark-ollama base_url stays at YAML default.
-    """
+def test_runtime_target_projects_backend(spark_config_path, clean_env):
     config = load_config(spark_config_path)
     
     spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
     assert spark_backend.base_url == "http://127.0.0.1:11434"
 
 
-def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clean_env):
-    """
-    GEPETTO_SPARK_HOST overrides spark-ollama base_url host.
-    Port and scheme preserved.
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+def test_runtime_target_endpoint_projects_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv(
+        "GEPETTO_SPARK_ENDPOINT", "http://192.168.50.197:8000"
+    )
     
     config = load_config(spark_config_path)
     
@@ -234,11 +226,12 @@ def test_spark_host_overrides_spark_backend(spark_config_path, monkeypatch, clea
     assert spark_backend.base_url == "http://192.168.50.197:11434"
 
 
-def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, clean_env):
-    """
-    GEPETTO_SPARK_HOST must NOT affect non-spark backends (explicit ID match).
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "192.168.50.197")
+def test_runtime_target_projection_ignores_other_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv(
+        "GEPETTO_SPARK_ENDPOINT", "http://192.168.50.197:8000"
+    )
 
     config = load_config(spark_config_path)
 
@@ -246,17 +239,26 @@ def test_spark_host_ignores_non_spark_backend(spark_config_path, monkeypatch, cl
     assert other_backend.base_url == "http://127.0.0.1:11434"
 
 
-def test_spark_host_preserves_port(spark_config_path, monkeypatch, clean_env):
-    """
-    Port from YAML must survive host override.
-    """
-    monkeypatch.setenv("GEPETTO_SPARK_HOST", "10.0.0.1")
+def test_runtime_target_projection_preserves_backend_port(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv("GEPETTO_SPARK_ENDPOINT", "http://10.0.0.1:8000")
     
     config = load_config(spark_config_path)
     
     spark_backend = [b for b in config.backends if b.id == "spark-ollama"][0]
     assert ":11434" in spark_backend.base_url
     assert spark_backend.base_url == "http://10.0.0.1:11434"
+
+
+def test_retired_spark_host_env_cannot_change_backend(
+    spark_config_path, monkeypatch, clean_env
+):
+    monkeypatch.setenv("GEPETTO_SPARK_HOST", "synthetic-secret-value")
+    config = load_config(spark_config_path)
+    backend = [b for b in config.backends if b.id == "spark-ollama"][0]
+    assert backend.base_url == "http://127.0.0.1:11434"
+    assert "synthetic-secret-value" not in repr(config)
 
 
 # Port / CORS SSOT: config/runtime.json owns both, router.yaml carries neither.

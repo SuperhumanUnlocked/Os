@@ -39,27 +39,9 @@ and the value is read from loader output at that path. There is no defaulting
 and no precedence rule here: a required key whose config path is absent is not
 derivable, and preflight FAILS.
 
-`GEPETTO_SPARK_HOST` is required (declared by the Router fact) and derived like
-every other key, from its `ENV_OVERRIDES` path `spark.host`. The fence is about
-the *derivation*, not the key: the legacy launcher produced this value by
-re-parsing the endpoint URL in PowerShell, a second silent source of ENV
-semantics (AC8, BL-139), and that is what stays forbidden. D-8's earlier "no
-consumer" finding surveyed loader-mediated consumers only; the Router reads this
-key directly from `os.environ` in three places, which that survey did not cover.
-
-**Known hazard, owned by config and NOT resolved here.**
-`spark.host` and `spark.endpoint` are two independently editable spellings of
-one fact, and nothing keeps them in agreement. A deployment that provisions only
-`spark.endpoint` -- which is what `runtime.local.json` does, and what the
-`SPARK_ENDPOINT_DEFAULTED` guidance tells operators to do -- leaves `spark.host`
-on its committed `127.0.0.1` default. This module then exports that loopback
-value faithfully, the Router rewrites every Heavy endpoint and its Agent2 base
-onto loopback, and the Agent2 base collides with the Router's own port. The
-legacy launcher did not hit this because it derived the value from the endpoint.
-Making this module parse the endpoint would reinstate exactly the second
-authority the fence forbids, so the repair belongs to the config domain: one
-declaration, with the other derived (Coding_Invariants 2.1). Escalated, not
-worked around.
+Runtime-target connectivity is not an ENV campaign requirement. Each child
+hydrates the same fingerprinted typed static config, and consumers obtain
+MainHost-routable capability endpoints from that contract.
 """
 
 from __future__ import annotations

@@ -42,7 +42,7 @@ from pydantic import BaseModel, ValidationError
 
 from .env_registry import CONFIG_FINGERPRINT_ENV, SOURCE_OVERRIDES
 from .errors import ConfigIssue, ConfigSnapshotMismatchError, ConfigSourceError, ConfigValidationError, RuntimeConfigError
-from .models import MainHostConfig, OllamaConfig, RuntimeConfig, SparkConfig, UiConfig
+from .models import MainHostConfig, OllamaConfig, RuntimeConfig, RuntimeTargetConfig, UiConfig
 
 logger = logging.getLogger(__name__)
 
@@ -57,8 +57,7 @@ ENV_ABSOLUTE_ONLY = {name for name, entry in SOURCE_OVERRIDES.items() if entry.a
 
 # ENV overrides where an empty value means "not set" rather than "set to empty".
 # Opt-in per key: the loader's default remains apply-if-not-None.
-# GEPETTO_SPARK_HOST: the launcher exports it unconditionally, so an unresolvable
-# Spark endpoint would otherwise write "" over the configured host.
+# No current registered override opts into empty-as-unset semantics.
 ENV_EMPTY_AS_UNSET: set[str] = {name for name, entry in SOURCE_OVERRIDES.items() if entry.empty_as_unset}
 
 # Keys whose values should be redacted in print_resolved_config()
@@ -273,7 +272,7 @@ def _hydrate_domain(name: str, model: type[_Model], value: object) -> _Model:
 def _fingerprint_payload(config: RuntimeConfig) -> dict[str, Any]:
     return {
         "mainhost": config.mainhost.model_dump(mode="json"),
-        "spark": config.spark.model_dump(mode="json"),
+        "spark": config.runtime_target.model_dump(mode="json"),
         "ollama": config.ollama.model_dump(mode="json"),
         "ui": config.ui.model_dump(mode="json"),
         "bundle_root": str(config.bundle_root),
@@ -314,12 +313,14 @@ def _hydrate_config(config: Mapping[str, Any]) -> RuntimeConfig:
         MainHostConfig,
         {"paths": config.get("paths"), "services": config.get("services")},
     )
-    spark = _hydrate_domain("spark", SparkConfig, config.get("spark"))
+    runtime_target = _hydrate_domain(
+        "runtime_target", RuntimeTargetConfig, config.get("spark")
+    )
     ollama = _hydrate_domain("ollama", OllamaConfig, config.get("ollama"))
     ui = _hydrate_domain("ui", UiConfig, config.get("ui"))
     provisional = RuntimeConfig(
         mainhost=mainhost,
-        spark=spark,
+        runtime_target=runtime_target,
         ollama=ollama,
         ui=ui,
         bundle_root=Path(bundle_root),
@@ -328,7 +329,7 @@ def _hydrate_config(config: Mapping[str, Any]) -> RuntimeConfig:
     fingerprint = _fingerprint(provisional)
     hydrated = RuntimeConfig(
         mainhost=mainhost,
-        spark=spark,
+        runtime_target=runtime_target,
         ollama=ollama,
         ui=ui,
         bundle_root=Path(bundle_root),
@@ -366,9 +367,9 @@ def load_config(
 
 SPARK_DEFAULTED_WARNING = (
     "SPARK_ENDPOINT_DEFAULTED: running on 127.0.0.1 default -- no "
-    "runtime.local.json / ENV Spark host supplied; worker LLM path unavailable "
+    "runtime.local.json / ENV runtime target supplied; worker LLM path unavailable "
     "until provisioned. Set spark.endpoint in config/runtime.local.json or "
-    "GEPETTO_SPARK_ENDPOINT / GEPETTO_SPARK_HOST."
+    "GEPETTO_SPARK_ENDPOINT."
 )
 
 _SPARK_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -393,16 +394,16 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
     Distinguishes "defaulted / unprovisioned" from a legitimately loopback-local
     Spark by checking PROVENANCE, not the value:
 
-      * An ENV override (``GEPETTO_SPARK_ENDPOINT`` or ``GEPETTO_SPARK_HOST``)
+      * An ENV override (GEPETTO_SPARK_ENDPOINT)
         present -> provisioned -> ``False``.
-      * ``runtime.local.json`` with a ``spark.endpoint`` / ``spark.host`` ->
+      * runtime.local.json with a spark.endpoint ->
         provisioned -> ``False`` (even if it points at loopback -- that is a
         deliberate local-Spark choice, not the unprovisioned default).
       * Otherwise the effective endpoint IS the committed base default; return
         ``True`` only when that base host is loopback (so a future non-loopback
         committed default would not falsely warn).
     """
-    if _read_env("GEPETTO_SPARK_ENDPOINT") or _read_env("GEPETTO_SPARK_HOST"):
+    if _read_env("GEPETTO_SPARK_ENDPOINT"):
         return False
 
     if bundle_root is None:
@@ -416,7 +417,7 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
                 local_path, "runtime.local.json", required=False
             )
             spark = local.get("spark") or {}
-            if spark.get("endpoint") or spark.get("host"):
+            if spark.get("endpoint"):
                 return False
         except (OSError, ValueError):
             # Unreadable local file -> treat as no override; fall through.

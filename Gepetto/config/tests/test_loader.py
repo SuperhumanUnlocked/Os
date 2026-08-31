@@ -68,9 +68,6 @@ def bundle_root(tmp_path):
         },
         "spark": {
             "endpoint": "http://192.168.50.197:8000",
-            "timeout_ms": 5000,
-            "host": "192.168.50.197",
-            "agent_port": 8000,
             "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
         },
         "ollama": {
@@ -176,7 +173,7 @@ class TestLoadConfig:
     def test_load_base_only(self, bundle_root, clean_env):
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
         assert config.services.access.port == 8100
-        assert config.spark.endpoint == "http://192.168.50.197:8000"
+        assert config.runtime_target.endpoint == "http://192.168.50.197:8000"
         assert config.bundle_root == bundle_root.resolve()
 
     def test_load_with_local_override(self, bundle_root, clean_env):
@@ -199,7 +196,7 @@ class TestLoadConfig:
         """ENV string override works."""
         os.environ["GEPETTO_SPARK_ENDPOINT"] = "http://10.0.0.1:9000"
         config = load_config(bundle_root=bundle_root, normalize_paths=False)
-        assert config.spark.endpoint == "http://10.0.0.1:9000"
+        assert config.runtime_target.endpoint == "http://10.0.0.1:9000"
 
     def test_env_override_invalid_type(self, bundle_root, clean_env):
         """Invalid ENV value type -> clear error."""
@@ -307,20 +304,6 @@ class TestServiceEnvOverrides:
         os.environ["GEPETTO_M2_PORT"] = "not-a-port"
         with pytest.raises(ConfigSourceError, match="GEPETTO_M2_PORT"):
             load_config(bundle_root=bundle_root)
-
-    def test_spark_host(self, bundle_root, clean_env):
-        os.environ["GEPETTO_SPARK_HOST"] = "192.168.50.151"
-        config = load_config(bundle_root=bundle_root)
-        assert config.spark.host == "192.168.50.151"
-
-    def test_spark_host_empty_is_unset(self, bundle_root, clean_env):
-        """The launcher exports it unconditionally; "" must not overwrite config."""
-        (bundle_root / "config" / "runtime.local.json").write_text(
-            json.dumps({"spark": {"host": "10.9.9.9"}}), encoding="utf-8"
-        )
-        os.environ["GEPETTO_SPARK_HOST"] = ""
-        config = load_config(bundle_root=bundle_root)
-        assert config.spark.host == "10.9.9.9"
 
     def test_env_beats_local_file(self, bundle_root, clean_env):
         (bundle_root / "config" / "runtime.local.json").write_text(

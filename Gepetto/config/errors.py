@@ -48,3 +48,14 @@ class ConfigSnapshotMismatchError(RuntimeConfigError):
             "CONFIG_SNAPSHOT_MISMATCH: hydrated static configuration does not "
             "match the originating Bootstrap campaign"
         )
+
+
+class RuntimeEndpointProjectionError(RuntimeConfigError):
+    """A runtime capability endpoint could not be projected safely."""
+
+    def __init__(self, capability: str, reason: str) -> None:
+        self.capability = capability
+        self.reason = reason
+        super().__init__(
+            f"RUNTIME_ENDPOINT_PROJECTION_ERROR[{capability}]: {reason}"
+        )

@@ -47,8 +47,7 @@ _BASE = {
         "caddy": {"host": "127.0.0.1", "port": 8080},
     },
     "spark": {
-        "endpoint": "http://127.0.0.1:8000", "host": "127.0.0.1",
-        "timeout_ms": 5000, "agent_port": 8000,
+        "endpoint": "http://127.0.0.1:8000",
         "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
     },
     "ollama": {
