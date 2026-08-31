@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
+from Gepetto.config.models import RuntimeConfig
+
 from .loader import _replace_url_host
 from .runtimes_schema import (
     CapabilitiesConfig,
@@ -77,7 +79,7 @@ def expand_path(path: str) -> str:
 
 def load_from_registry(
     store: "RegistryStore",
-    runtime_config: dict | None = None,
+    runtime_config: RuntimeConfig | dict | None = None,
 ) -> RuntimesConfig:
     """
     Build RuntimesConfig from Registry DB + runtime.json (YAML fallback retired).
@@ -94,8 +96,12 @@ def load_from_registry(
         except Exception as e:
             raise ConfigurationError(f"Cannot load runtime.json: {e}") from e
 
-    spark_section = runtime_config.get("spark", {})
-    ollama_section = runtime_config.get("ollama", {})
+    if isinstance(runtime_config, RuntimeConfig):
+        spark_section = runtime_config.spark.model_dump()
+        ollama_section = runtime_config.ollama.model_dump()
+    else:
+        spark_section = runtime_config.get("spark", {})
+        ollama_section = runtime_config.get("ollama", {})
 
     env_spark_host = os.environ.get("GEPETTO_SPARK_HOST")
 
@@ -236,4 +242,3 @@ def _instance_to_profile(inst, env_spark_host: str | None) -> ProfileConfig | No
             inst.runtime_profile_id, e,
         )
         return None
-

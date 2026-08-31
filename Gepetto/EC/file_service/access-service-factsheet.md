@@ -88,7 +88,7 @@
 **Session Requests:** SQLite-backed in `access.db` (pending approval requests from external clients)  
 **Pending Writes:** SQLite-backed in `access.db` (table `pending_writes`, BL-05X) + payload files (see below)  
 **Pending Payloads:** `EC/file_service/data/pending_payloads/req_*.txt` (temp files, cleaned on every terminal state — rejected/expired/executed/failed)  
-**Config:** none. Network topology comes from `config/runtime.json` via the canonical Gepetto config loader; identity/auth/workspace from `governance.db`; timing defaults are code constants (BL-132 AP-2A retired `service.yaml`).
+**Config:** none local. Network topology is a typed projection of canonical `Gepetto.config`; invalid/missing config and campaign-fingerprint mismatch fail startup. Identity/auth/workspace comes from `governance.db`; timing defaults are code constants (BL-132 AP-2A retired `service.yaml`).
 
 **SQLite Tables (access.db):**
 - `sessions`: client_id, session_id, workspace_root_revision, status, expires_at
@@ -132,7 +132,7 @@ There is no Access-local config file. Every value has exactly one owner:
 
 | Value | Owner |
 |-------|-------|
-| Access host/port | `config/runtime.json` `services.access` via `Gepetto.config.loader.load_config()` — `GEPETTO_ACCESS_HOST` / `GEPETTO_ACCESS_PORT` override as usual |
+| Access host/port | typed `load_config().services.access`; source precedence remains base → local → registered ENV |
 | Client identity, auth, per-slot `workspace_root` | `governance.db` (`clients`, `client_bindings`) |
 | Session TTL (240 min) | `Gepetto.M2.identity.session_manager.SessionManager` default `timeout_minutes` |
 | Confirmation timeout (60 min) | `Gepetto.M2.flow.confirmation_hub.DEFAULT_CONFIRMATION_TIMEOUT_MINUTES` |

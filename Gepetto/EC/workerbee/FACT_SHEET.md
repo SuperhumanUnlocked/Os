@@ -99,8 +99,11 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | Source | Purpose |
 |--------|---------|
 | `profiles/execution_profiles.yaml` | Per-model execution config: parser, vllm_flags, quantization, quirks |
-| `config/runtime.json` | `vllm_base_url`, `s1_base_url` defaults (overridable per-request via `llm_endpoint`) |
+| Typed `Gepetto.config` projection | S1 URL, Worker bind, and Spark endpoint used to derive startup vLLM URL; invalid static config fails rather than becoming local defaults |
 | Governance bundle (from M²) | Profile, permissions, limits (per-request, inline AD-3.6) |
+
+`llm_endpoint` remains the explicit per-request vLLM override. Static hydration
+verifies the Bootstrap campaign fingerprint when supplied.
 
 ---
 

@@ -35,6 +35,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from Gepetto.config.errors import ConfigSourceError
+
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
@@ -184,18 +186,19 @@ class TestGetSparkHost:
         with patch.dict("os.environ", {"GEPETTO_SPARK_HOST": "10.0.0.1"}):
             assert _get_spark_host() == "10.0.0.1"
 
-    def test_no_env_no_config_returns_none(self, monkeypatch, tmp_path):
+    def test_no_env_no_config_is_a_named_failure(self, monkeypatch, tmp_path):
         monkeypatch.delenv("GEPETTO_SPARK_HOST", raising=False)
         # Point the loader at a bundle root with no marker file so config
-        # resolution yields {} and the function returns None deterministically.
+        # resolution fails rather than becoming an absent optional value.
         monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
-        assert _get_spark_host() is None
+        with pytest.raises(ConfigSourceError):
+            _get_spark_host()
 
-    def test_env_empty_string_skipped(self, monkeypatch, tmp_path):
-        # Empty string is opt-in "unset" (ENV_EMPTY_AS_UNSET) → config fallback → None.
+    def test_env_empty_string_skipped_without_masking_source_failure(self, monkeypatch, tmp_path):
         monkeypatch.setenv("GEPETTO_SPARK_HOST", "")
         monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
-        assert _get_spark_host() is None
+        with pytest.raises(ConfigSourceError):
+            _get_spark_host()
 
 
 class TestForwardToS5Payload:

@@ -70,7 +70,9 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any
 
+from Gepetto.config.env_registry import CONFIG_FINGERPRINT_ENV
 from Gepetto.config.loader import ENV_OVERRIDES
+from Gepetto.config.models import RuntimeConfig
 
 from .facts import SERVICE_FACTS, ServiceFact, placeholder_paths
 from .observations import EnvironmentObservation, PersistenceDryRun
@@ -140,7 +142,7 @@ def required_env_keys(facts: Sequence[ServiceFact] | None = None) -> tuple[str, 
 
 
 def _derive_env(
-    config: Mapping[str, Any], keys: Iterable[str]
+    config: RuntimeConfig, keys: Iterable[str]
 ) -> tuple[dict[str, str], list[str]]:
     """Map each required key to its loader value. Returns (mapping, undeliverable).
 
@@ -149,13 +151,14 @@ def _derive_env(
     """
     mapping: dict[str, str] = {}
     missing: list[str] = []
+    context = config.as_context()
     for key in keys:
         override = ENV_OVERRIDES.get(key)
         if override is None:
             missing.append(f"{key} (no ENV_OVERRIDES entry in Gepetto.config.loader)")
             continue
         dotted, _cast = override
-        value = _lookup(config, dotted)
+        value = _lookup(context, dotted)
         if value is None:
             missing.append(f"{key} (config path {dotted!r} absent from loader output)")
             continue
@@ -188,7 +191,7 @@ def _fact_placeholders(facts: Sequence[ServiceFact]) -> tuple[str, ...]:
 def run_preflight(
     *,
     environment: EnvironmentObservation,
-    config: Mapping[str, Any] | None,
+    config: RuntimeConfig | None,
     persistence: PersistenceDryRun,
     config_error: str = "",
     facts: Sequence[ServiceFact] | None = None,
@@ -245,16 +248,17 @@ def run_preflight(
         assert config is not None
         keys = required_env_keys(slice_)
         env_map, missing = _derive_env(config, keys)
+        env_map[CONFIG_FINGERPRINT_ENV] = config.fingerprint
         record(
             "env_derivable",
             not missing,
-            f"{len(env_map)}/{len(keys)} required GEPETTO_* keys derived from loader output"
+            f"{len(keys) - len(missing)}/{len(keys)} required GEPETTO_* keys derived from typed config"
             + (f"; not derivable: {', '.join(missing)}" if missing else ""),
         )
 
-        context = dict(config)
+        context = config.as_context()
         context["_repo_root"] = environment.repo_root
-        context["_bundle_root"] = environment.bundle_root or config.get("_bundle_root", "")
+        context["_bundle_root"] = environment.bundle_root or str(config.bundle_root)
         context["_interpreter"] = environment.interpreter_path
 
         unresolved = [

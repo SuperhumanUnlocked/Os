@@ -19,9 +19,9 @@
 # Config Layer — Fact Sheet
 
 **Component:** Gepetto.Config
-**Fact Sheet Version:** v1.1.0
-**Describes Code Version:** v1.0.0
-**Last Updated:** 2026-05-11
+**Fact Sheet Version:** v1.2.1
+**Describes Code Version:** v1.1.1
+**Last Updated:** 2026-08-31
 **Maintainer:** Mirko Kubin
 **Status:** Stable
 
@@ -29,13 +29,15 @@
 
 ## Interface
 
-**Shared library — no HTTP service.** Consumers import `load_config()`.
+**Shared library — no HTTP service.** `load_config()` assembles canonical
+sources, hydrates domain-scoped Pydantic projections, and returns immutable
+`RuntimeConfig`. Raw merged dictionaries are internal to hydration.
 
 ```python
 from Gepetto.config.loader import load_config
 cfg = load_config()
-spark_host = cfg["spark"]["host"]
-port = cfg["services"]["router"]["port"]
+spark_host = cfg.spark.host
+port = cfg.services.router.port
 ```
 
 ---
@@ -49,6 +51,13 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 1. `runtime.json` — committed defaults (safe for all machines)
 2. `runtime.local.json` — gitignored, machine-specific overrides
 3. `GEPETTO_*` ENV variables — highest priority, set by the bootstrap campaign
+
+Parse/object/path-assembly failures are `ConfigSourceError`; typed domain
+failures are `ConfigValidationError`; a child whose deterministic normalized
+fingerprint differs from `GEPETTO_CONFIG_FINGERPRINT` raises
+`ConfigSnapshotMismatchError`. Invalid required values are never substituted
+with defaults. Unknown top-level or domain fields are rejected as named,
+sanitized `ConfigValidationError` failures rather than silently ignored.
 
 ### runtime.json Keys
 
@@ -105,13 +114,15 @@ runtime.json (defaults) → runtime.local.json (overrides) → ENV (highest prio
 
 ## Dependencies
 
-**Requires:** Python stdlib only (`json`, `os`, `pathlib`, `copy`).
+**Requires:** Python stdlib + existing `pydantic` runtime dependency.
 **Used By:**
 - `Gepetto/EC/bootstrap/` (L3 ENV export to child services)
 - `Gepetto/smoke_test.ps1` (ENV export for smoke runs)
 - `Gepetto/EC/router/config/runtimes_loader.py` (Spark endpoint resolution)
 
-S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the bootstrap campaign (`Gepetto/EC/bootstrap/`) and inherited by their panes — they do not import `Gepetto.config.loader` directly. The campaign exports **only** the keys each service declares as an `env_requirement` (currently Caddy's nine plus the Router's `GEPETTO_SPARK_HOST`), resolved through `ENV_OVERRIDES` with no defaulting and no derivation.
+S1 Access, M², S5 Worker, and Router independently hydrate this typed contract.
+Bootstrap exports Caddy/process transport values plus the static fingerprint;
+independent child hydration must agree with that fingerprint before use.
 
 ---
 
@@ -130,11 +141,16 @@ S1 Access, M², S5 Worker, Caddy receive config values via ENV exported by the b
 ```
 Gepetto/config/
 ├── loader.py                     # Config loader (merge, BundleRoot, ENV)
+├── models.py                     # domain-scoped typed projections
+├── errors.py                     # named source/validation/snapshot failures
+├── env_registry.py               # governed source and direct-ENV registry
 ├── runtime.json                  # Committed defaults
 ├── runtime.local.json            # Machine-specific (gitignored)
 ├── runtime.local.template.json   # Template for new installs
 └── tests/
-    └── test_loader.py            # 24 tests
+    ├── test_loader.py            # source precedence/path/redaction
+    ├── test_contract.py          # hydration/failure/fingerprint contract
+    └── test_env_architecture.py  # direct-ENV architecture guard
 ```
 
 ---

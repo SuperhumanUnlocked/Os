@@ -79,6 +79,11 @@ Worker-governance fields (`worker_status`, `default_max_tokens`, `default_temper
 
 ### Runtime Service URLs (`Gepetto/config/runtime.json`)
 
+M² consumes immutable typed projections from `Gepetto.config.loader.load_config()`.
+Missing/invalid source or typed data fails explicitly; M² no longer converts a
+config failure to `{}` or local loopback service defaults. A Bootstrap child
+also verifies `GEPETTO_CONFIG_FINGERPRINT` during hydration.
+
 | Key | Used For |
 |-----|----------|
 | `services.workerbee.{host,port}` | S5 base URL (forward target for worker execution) |
@@ -186,4 +191,3 @@ curl http://127.0.0.1:8200/api/profiles
 curl http://127.0.0.1:8200/api/worker/models
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
-

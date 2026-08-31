@@ -47,13 +47,6 @@ JSON_PARSE_WHITELIST = {"cors_origins"}
 # Explicit backend ID for Spark host override (no heuristic matching)
 SPARK_BACKEND_ID = "spark-ollama"
 
-# Fallbacks when the Gepetto config layer is unreachable. They mirror
-# config/runtime.json services.router.port / services.access.{host,port}; the
-# CORS default must never degrade to empty or the Workbench UI loses Access.
-DEFAULT_RUNTIME_PORT = 8000
-DEFAULT_ACCESS_ORIGIN = "http://127.0.0.1:8100"
-
-
 def load_config(config_path: str = "router.yaml") -> RouterConfig:
     """
     Load router config with precedence: env > Gepetto config layer > YAML > default.
@@ -97,22 +90,9 @@ def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(runtime, dict):
         return config_dict
 
-    try:
-        gepetto = gepetto_load_config()
-    except Exception as e:
-        logger.warning("Gepetto config layer unavailable, using defaults: %s", e)
-        gepetto = {}
-
-    services = gepetto.get("services", {})
-    router_svc = services.get("router") or {}
-    access_svc = services.get("access") or {}
-
-    runtime["port"] = int(router_svc.get("port") or DEFAULT_RUNTIME_PORT)
-
-    if access_svc.get("host") and access_svc.get("port"):
-        access_origin = f"http://{access_svc['host']}:{access_svc['port']}"
-    else:
-        access_origin = DEFAULT_ACCESS_ORIGIN
+    gepetto = gepetto_load_config()
+    runtime["port"] = gepetto.services.router.port
+    access_origin = gepetto.services.access.http_url
     extras = [o for o in runtime.get("cors_origins", []) if o != access_origin]
     runtime["cors_origins"] = [access_origin, *extras]
 

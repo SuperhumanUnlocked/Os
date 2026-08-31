@@ -50,6 +50,8 @@ from Gepetto.config.loader import (
     resolve_bundle_root,
     spark_defaulted_warning,
 )
+from Gepetto.config.errors import RuntimeConfigError
+from Gepetto.config.models import RuntimeConfig
 
 from .observations import (
     EnvironmentObservation,
@@ -63,7 +65,7 @@ from .spawn import NO_WINDOW
 _MARKER = Path("config") / "runtime.json"
 
 
-def load_config_safely() -> tuple[Mapping[str, Any] | None, str]:
+def load_config_safely() -> tuple[RuntimeConfig | None, str]:
     """Load merged config through the canonical loader (AC8).
 
     Returns `(config, error)` rather than raising: an unreadable config is a
@@ -73,7 +75,7 @@ def load_config_safely() -> tuple[Mapping[str, Any] | None, str]:
     """
     try:
         return load_config(), ""
-    except Exception as exc:  # noqa: BLE001 - any loader fault is one verdict
+    except RuntimeConfigError as exc:
         return None, f"{type(exc).__name__}: {exc}"
 
 
@@ -86,7 +88,7 @@ def spark_warning() -> str | None:
 
 
 def observe_environment(
-    config: Mapping[str, Any] | None,
+    config: RuntimeConfig | None,
     *,
     interpreter: str | None = None,
 ) -> EnvironmentObservation:
@@ -113,13 +115,10 @@ def observe_environment(
     )
 
 
-def _config_path(config: Mapping[str, Any] | None, key: str) -> str:
+def _config_path(config: RuntimeConfig | None, key: str) -> str:
     if not config:
         return ""
-    paths = config.get("paths")
-    if not isinstance(paths, Mapping):
-        return ""
-    value = paths.get(key)
+    value = getattr(config.paths, key, None)
     return str(value) if value else ""
 
 

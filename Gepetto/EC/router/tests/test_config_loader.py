@@ -29,6 +29,7 @@ import os
 
 import pytest
 
+from Gepetto.config.errors import ConfigSourceError
 from Gepetto.EC.router.config.loader import load_config
 from Gepetto.EC.router.config.schema import RouterConfig
 
@@ -71,17 +72,33 @@ def clean_env(monkeypatch, tmp_path):
 
 
 def _gepetto_bundle(tmp_path, router_port=8000, access_port=8100, access_host="127.0.0.1"):
-    """Minimal Gepetto bundle root (config/runtime.json marker + services)."""
+    """Valid typed MainHost bundle with caller-selected topology facts."""
     root = tmp_path / f"bundle-{router_port}-{access_host}-{access_port}"
     (root / "config").mkdir(parents=True, exist_ok=True)
     (root / "config" / "runtime.json").write_text(
         json.dumps({
-            "paths": {"ui_root": "EC/ui"},
+            "paths": {
+                "logs_dir": "var/log", "data_dir": "var/data",
+                "caddy_bin": "EC/caddy/caddy.exe",
+                "caddyfile": "EC/caddy/Caddyfile", "ui_root": "EC/ui",
+            },
             "services": {
                 "access": {"host": access_host, "port": access_port},
                 "router": {"host": "127.0.0.1", "port": router_port},
+                "m2": {"host": "127.0.0.1", "port": 8200},
+                "workerbee": {"host": "127.0.0.1", "port": 8300},
+                "caddy": {"host": "127.0.0.1", "port": 8080},
             },
-            "spark": {"endpoint": "http://127.0.0.1:8000"},
+            "spark": {
+                "endpoint": "http://127.0.0.1:8000", "host": "127.0.0.1",
+                "timeout_ms": 5000, "agent_port": 8000,
+                "health_defaults": {"backoff_sec": [1, 2], "timeout_sec": 30},
+            },
+            "ollama": {
+                "endpoint": "http://127.0.0.1:11434",
+                "health_url": "http://127.0.0.1:11434/api/tags",
+            },
+            "ui": {"open_browser": True},
         }),
         encoding="utf-8",
     )
@@ -268,11 +285,12 @@ def test_port_comes_from_gepetto_config_not_yaml(tmp_path, clean_env, monkeypatc
     assert load_config(str(yaml_file)).runtime.port == 9001
 
 
-def test_port_falls_back_when_config_layer_unreachable(tmp_path, clean_env, monkeypatch):
+def test_unreachable_config_layer_is_a_named_failure(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.port == 8000
+    with pytest.raises(ConfigSourceError):
+        load_config(str(yaml_file))
 
 
 def test_local_override_moves_router_port(tmp_path, clean_env, monkeypatch):
@@ -312,12 +330,12 @@ def test_cors_origin_derived_from_access_service(tmp_path, clean_env, monkeypatc
     assert load_config(str(yaml_file)).runtime.cors_origins == ["http://10.0.0.5:9100"]
 
 
-def test_cors_default_never_degrades_to_empty(tmp_path, clean_env, monkeypatch):
-    """UI must keep reaching Access even with no config layer."""
+def test_cors_does_not_mask_an_unreachable_config_layer(tmp_path, clean_env, monkeypatch):
     monkeypatch.setenv("GEPETTO_ROOT", str(tmp_path / "no-bundle"))
     yaml_file = tmp_path / "router.yaml"
     yaml_file.write_text(_MINIMAL_YAML.format(extra=""))
-    assert load_config(str(yaml_file)).runtime.cors_origins == ["http://127.0.0.1:8100"]
+    with pytest.raises(ConfigSourceError):
+        load_config(str(yaml_file))
 
 
 def test_yaml_cors_entries_kept_as_extras(tmp_path, clean_env):

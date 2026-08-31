@@ -66,8 +66,8 @@ def _access_bind() -> tuple[str, int]:
     GEPETTO_ACCESS_PORT ENV overrides. Resolved here once so no caller parses a
     second copy or restates a literal.
     """
-    access = load_config()["services"]["access"]
-    return access["host"], int(access["port"])
+    access = load_config().services.access
+    return access.host, access.port
 
 
 @asynccontextmanager

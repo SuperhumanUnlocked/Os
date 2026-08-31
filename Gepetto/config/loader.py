@@ -30,12 +30,19 @@ marker. Python stdlib only.
 """
 
 import copy
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Mapping, Optional, TypeVar
 from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ValidationError
+
+from .env_registry import CONFIG_FINGERPRINT_ENV, SOURCE_OVERRIDES
+from .errors import ConfigIssue, ConfigSnapshotMismatchError, ConfigSourceError, ConfigValidationError, RuntimeConfigError
+from .models import MainHostConfig, OllamaConfig, RuntimeConfig, SparkConfig, UiConfig
 
 logger = logging.getLogger(__name__)
 
@@ -43,35 +50,29 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # ENV override mapping: ENV variable name -> dotted config path
 # ---------------------------------------------------------------------------
-ENV_OVERRIDES = {
-    "GEPETTO_ACCESS_HOST":     ("services.access.host",   str),
-    "GEPETTO_ACCESS_PORT":     ("services.access.port",   int),
-    "GEPETTO_ROUTER_HOST":     ("services.router.host",   str),
-    "GEPETTO_ROUTER_PORT":     ("services.router.port",   int),
-    "GEPETTO_CADDY_HOST":      ("services.caddy.host",    str),
-    "GEPETTO_CADDY_PORT":      ("services.caddy.port",    int),
-    "GEPETTO_M2_HOST":         ("services.m2.host",       str),
-    "GEPETTO_M2_PORT":         ("services.m2.port",       int),
-    "GEPETTO_WORKERBEE_HOST":  ("services.workerbee.host", str),
-    "GEPETTO_WORKERBEE_PORT":  ("services.workerbee.port", int),
-    "GEPETTO_SPARK_ENDPOINT":  ("spark.endpoint",         str),
-    "GEPETTO_SPARK_HOST":      ("spark.host",             str),
-    "GEPETTO_UI_ROOT":         ("paths.ui_root",          str),
-}
+ENV_OVERRIDES = {name: (entry.config_path, entry.cast) for name, entry in SOURCE_OVERRIDES.items()}
 
 # ENV overrides that must be absolute paths (fail-fast if relative)
-ENV_ABSOLUTE_ONLY = {"GEPETTO_UI_ROOT"}
+ENV_ABSOLUTE_ONLY = {name for name, entry in SOURCE_OVERRIDES.items() if entry.absolute_only}
 
 # ENV overrides where an empty value means "not set" rather than "set to empty".
 # Opt-in per key: the loader's default remains apply-if-not-None.
 # GEPETTO_SPARK_HOST: the launcher exports it unconditionally, so an unresolvable
 # Spark endpoint would otherwise write "" over the configured host.
-ENV_EMPTY_AS_UNSET: set[str] = {"GEPETTO_SPARK_HOST"}
+ENV_EMPTY_AS_UNSET: set[str] = {name for name, entry in SOURCE_OVERRIDES.items() if entry.empty_as_unset}
 
 # Keys whose values should be redacted in print_resolved_config()
 REDACT_PATTERNS = ("secret", "token", "password", "key", "credential")
 
 MARKER_FILE = Path("config") / "runtime.json"
+ADMITTED_TOP_LEVEL_KEYS = frozenset(
+    {"paths", "services", "spark", "ollama", "ui", "_bundle_root"}
+)
+
+
+def _read_env(name: str) -> str | None:
+    """The only process-ENV read in the canonical config implementation."""
+    return os.environ.get(name)
 
 
 # ---------------------------------------------------------------------------
@@ -85,15 +86,12 @@ def resolve_bundle_root(start_path: Optional[Path] = None) -> Path:
       2. Walk up from start_path (default: this file's directory)
     Raises FileNotFoundError if the marker is not found.
     """
-    env_root = os.environ.get("GEPETTO_ROOT")
+    env_root = _read_env("GEPETTO_ROOT")
     if env_root:
         candidate = Path(env_root)
         if (candidate / MARKER_FILE).is_file():
             return candidate.resolve()
-        raise FileNotFoundError(
-            f"GEPETTO_ROOT is set to '{env_root}' but marker file "
-            f"'{MARKER_FILE}' not found there."
-        )
+        raise ConfigSourceError("GEPETTO_ROOT", f"marker {MARKER_FILE} is absent", path=str(candidate))
 
     if start_path is None:
         start_path = Path(__file__).resolve().parent
@@ -107,10 +105,10 @@ def resolve_bundle_root(start_path: Optional[Path] = None) -> Path:
             break
         current = parent
 
-    raise FileNotFoundError(
-        f"BundleRoot not found. Searched upward from '{start_path}' for "
-        f"marker file '{MARKER_FILE}'. Ensure you are running from within "
-        f"the Gepetto directory tree."
+    raise ConfigSourceError(
+        "bundle_root",
+        f"marker {MARKER_FILE} was not found while walking parent directories",
+        path=str(start_path),
     )
 
 
@@ -163,6 +161,8 @@ def _normalize_paths(config: Dict, bundle_root: Path) -> Dict:
     """Convert forward-slash relative paths in 'paths' section to absolute OS-native paths."""
     result = copy.deepcopy(config)
     paths_section = result.get("paths", {})
+    if not isinstance(paths_section, dict):
+        raise ConfigSourceError("assembled", "paths must be a JSON object", path="paths")
     for key, value in paths_section.items():
         if isinstance(value, str) and value:
             # Normalize any slash style to OS-native, then make absolute
@@ -178,66 +178,178 @@ def _normalize_paths(config: Dict, bundle_root: Path) -> Dict:
 # ---------------------------------------------------------------------------
 # Config loading
 # ---------------------------------------------------------------------------
+def _read_json_object(path: Path, source: str, *, required: bool) -> dict[str, Any]:
+    if not path.is_file():
+        if required:
+            raise ConfigSourceError(source, "required file is missing", path=str(path))
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle)
+    except json.JSONDecodeError as exc:
+        raise ConfigSourceError(
+            source,
+            f"invalid JSON at line {exc.lineno}, column {exc.colno}",
+            path=str(path),
+        ) from None
+    except OSError as exc:
+        raise ConfigSourceError(
+            source, f"{type(exc).__name__}: file is unreadable", path=str(path)
+        ) from None
+    if not isinstance(value, dict):
+        raise ConfigSourceError(
+            source, "top-level value must be a JSON object", path=str(path)
+        )
+    return value
+
+
+def _assemble_config(
+    bundle_root: Optional[Path] = None,
+    apply_env: bool = True,
+    normalize_paths: bool = True,
+) -> dict[str, Any]:
+    """Assemble canonical sources. Raw output is private to hydration."""
+    if bundle_root is None:
+        bundle_root = resolve_bundle_root()
+    bundle_root = Path(bundle_root).resolve()
+    config = _read_json_object(
+        bundle_root / "config" / "runtime.json", "runtime.json", required=True
+    )
+    local_path = bundle_root / "config" / "runtime.local.json"
+    if local_path.is_file():
+        config = _deep_merge(
+            config,
+            _read_json_object(local_path, "runtime.local.json", required=False),
+        )
+    if apply_env:
+        for env_var, override in SOURCE_OVERRIDES.items():
+            env_value = _read_env(env_var)
+            if env_value is None:
+                continue
+            if override.empty_as_unset and not env_value.strip():
+                continue
+            if override.absolute_only and not Path(env_value).is_absolute():
+                raise ConfigSourceError(
+                    env_var,
+                    "override must be an absolute path",
+                    path=override.config_path,
+                )
+            try:
+                value = override.cast(env_value)
+            except (ValueError, TypeError):
+                raise ConfigSourceError(
+                    env_var,
+                    f"override must be {override.cast.__name__}",
+                    path=override.config_path,
+                ) from None
+            _set_nested(config, override.config_path, value)
+    config["_bundle_root"] = str(bundle_root)
+    if normalize_paths:
+        config = _normalize_paths(config, bundle_root)
+        config["_bundle_root"] = str(bundle_root)
+    return config
+
+
+_Model = TypeVar("_Model", bound=BaseModel)
+
+
+def _hydrate_domain(name: str, model: type[_Model], value: object) -> _Model:
+    try:
+        return model.model_validate(value)
+    except ValidationError as exc:
+        issues = tuple(
+            ConfigIssue(
+                path=".".join(str(part) for part in item["loc"]),
+                kind=item["type"],
+                message=item["msg"],
+            )
+            for item in exc.errors(
+                include_url=False, include_context=False, include_input=False
+            )
+        )
+        raise ConfigValidationError(name, issues) from None
+
+
+def _fingerprint_payload(config: RuntimeConfig) -> dict[str, Any]:
+    return {
+        "mainhost": config.mainhost.model_dump(mode="json"),
+        "spark": config.spark.model_dump(mode="json"),
+        "ollama": config.ollama.model_dump(mode="json"),
+        "ui": config.ui.model_dump(mode="json"),
+        "bundle_root": str(config.bundle_root),
+    }
+
+
+def _fingerprint(config: RuntimeConfig) -> str:
+    normalized = json.dumps(
+        _fingerprint_payload(config),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    ).encode("utf-8")
+    return hashlib.sha256(normalized).hexdigest()
+
+
+def _hydrate_config(config: Mapping[str, Any]) -> RuntimeConfig:
+    unknown_keys = sorted(set(config) - ADMITTED_TOP_LEVEL_KEYS)
+    if unknown_keys:
+        raise ConfigValidationError(
+            "runtime",
+            tuple(
+                ConfigIssue(
+                    path=str(key),
+                    kind="extra_forbidden",
+                    message="Extra inputs are not permitted",
+                )
+                for key in unknown_keys
+            ),
+        )
+    bundle_root = config.get("_bundle_root")
+    if not isinstance(bundle_root, str) or not bundle_root:
+        raise ConfigSourceError(
+            "assembled", "bundle root metadata is absent", path="_bundle_root"
+        )
+    mainhost = _hydrate_domain(
+        "mainhost",
+        MainHostConfig,
+        {"paths": config.get("paths"), "services": config.get("services")},
+    )
+    spark = _hydrate_domain("spark", SparkConfig, config.get("spark"))
+    ollama = _hydrate_domain("ollama", OllamaConfig, config.get("ollama"))
+    ui = _hydrate_domain("ui", UiConfig, config.get("ui"))
+    provisional = RuntimeConfig(
+        mainhost=mainhost,
+        spark=spark,
+        ollama=ollama,
+        ui=ui,
+        bundle_root=Path(bundle_root),
+        fingerprint="",
+    )
+    fingerprint = _fingerprint(provisional)
+    hydrated = RuntimeConfig(
+        mainhost=mainhost,
+        spark=spark,
+        ollama=ollama,
+        ui=ui,
+        bundle_root=Path(bundle_root),
+        fingerprint=fingerprint,
+    )
+    expected = _read_env(CONFIG_FINGERPRINT_ENV)
+    if expected and expected != fingerprint:
+        raise ConfigSnapshotMismatchError()
+    return hydrated
+
+
 def load_config(
     bundle_root: Optional[Path] = None,
     apply_env: bool = True,
     normalize_paths: bool = True,
-) -> Dict:
-    """Load and merge Gepetto runtime configuration.
+) -> RuntimeConfig:
+    """Assemble and hydrate the static runtime contract.
 
-    Merge order:
-      1. config/runtime.json (defaults, required)
-      2. config/runtime.local.json (local overrides, optional)
-      3. ENV variables (highest priority)
-    Returns the merged dict with '_bundle_root' added; raises FileNotFoundError
-    if runtime.json is missing.
+    Source order remains runtime.json -> runtime.local.json -> registered ENV.
     """
-    if bundle_root is None:
-        bundle_root = resolve_bundle_root()
-    bundle_root = Path(bundle_root).resolve()
-
-    base_path = bundle_root / "config" / "runtime.json"
-    if not base_path.is_file():
-        raise FileNotFoundError(
-            f"Required config file not found: {base_path}\n"
-            f"Ensure 'config/runtime.json' exists in BundleRoot: {bundle_root}"
-        )
-    with open(base_path, "r", encoding="utf-8") as f:
-        config = json.load(f)
-
-    local_path = bundle_root / "config" / "runtime.local.json"
-    if local_path.is_file():
-        with open(local_path, "r", encoding="utf-8") as f:
-            local_config = json.load(f)
-        config = _deep_merge(config, local_config)
-
-    if apply_env:
-        for env_var, (dotted_path, cast_type) in ENV_OVERRIDES.items():
-            env_value = os.environ.get(env_var)
-            if env_value is not None:
-                if env_var in ENV_EMPTY_AS_UNSET and not env_value.strip():
-                    continue
-                if env_var in ENV_ABSOLUTE_ONLY and not Path(env_value).is_absolute():
-                    raise ValueError(
-                        f"ENV override '{env_var}' must be an absolute path, "
-                        f"got relative: '{env_value}'"
-                    )
-                try:
-                    _set_nested(config, dotted_path, cast_type(env_value))
-                except (ValueError, TypeError):
-                    raise ValueError(
-                        f"ENV override '{env_var}' has invalid value '{env_value}' "
-                        f"(expected {cast_type.__name__})."
-                    ) from None
-
-    config["_bundle_root"] = str(bundle_root)
-
-    if normalize_paths:
-        config = _normalize_paths(config, bundle_root)
-        # Preserve _bundle_root after normalization
-        config["_bundle_root"] = str(bundle_root)
-
-    return config
+    return _hydrate_config(_assemble_config(bundle_root, apply_env, normalize_paths))
 
 
 # ---------------------------------------------------------------------------
@@ -290,9 +402,7 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
         ``True`` only when that base host is loopback (so a future non-loopback
         committed default would not falsely warn).
     """
-    if os.environ.get("GEPETTO_SPARK_ENDPOINT") or os.environ.get(
-        "GEPETTO_SPARK_HOST"
-    ):
+    if _read_env("GEPETTO_SPARK_ENDPOINT") or _read_env("GEPETTO_SPARK_HOST"):
         return False
 
     if bundle_root is None:
@@ -302,8 +412,9 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
     local_path = bundle_root / "config" / "runtime.local.json"
     if local_path.is_file():
         try:
-            with open(local_path, "r", encoding="utf-8") as f:
-                local = json.load(f)
+            local = _read_json_object(
+                local_path, "runtime.local.json", required=False
+            )
             spark = local.get("spark") or {}
             if spark.get("endpoint") or spark.get("host"):
                 return False
@@ -313,9 +424,8 @@ def spark_endpoint_is_defaulted(bundle_root: Optional[Path] = None) -> bool:
 
     base_path = bundle_root / "config" / "runtime.json"
     try:
-        with open(base_path, "r", encoding="utf-8") as f:
-            base = json.load(f)
-    except (OSError, ValueError):
+        base = _read_json_object(base_path, "runtime.json", required=True)
+    except ConfigSourceError:
         return False
     endpoint = (base.get("spark") or {}).get("endpoint", "")
     return _spark_endpoint_host(endpoint) in _SPARK_LOOPBACK_HOSTS
@@ -368,11 +478,13 @@ def _format_dict(d: Dict, indent: int = 0) -> str:
     return "\n".join(lines)
 
 
-def print_resolved_config(config: Optional[Dict] = None) -> str:
+def print_resolved_config(config: RuntimeConfig | Mapping[str, Any] | None = None) -> str:
     """Print resolved configuration (human-readable, secrets redacted); loads
     fresh config if none is passed. Returns the formatted string (also to stdout)."""
     if config is None:
         config = load_config()
+    if isinstance(config, RuntimeConfig):
+        config = config.as_context()
 
     header = (
         "=" * 60 + "\n"
@@ -394,6 +506,6 @@ if __name__ == "__main__":
     try:
         cfg = load_config()
         print_resolved_config(cfg)
-    except (FileNotFoundError, ValueError) as e:
+    except RuntimeConfigError as e:
         print(f"ERROR: {e}")
         raise SystemExit(1) from e

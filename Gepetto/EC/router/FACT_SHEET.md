@@ -95,6 +95,11 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 | `GEPETTO_SPARK_HOST` | Registry spark.host | Spark IP portability |
 | `GEPETTO_SPARK_ENDPOINT` | Agent URL | Full Agent2 URL |
 
+MainHost port/CORS projection now consumes typed `Gepetto.config`; an
+unreadable or invalid central config is a named failure and is not replaced by
+Router-local loopback port/origin defaults. Router YAML and general
+`ROUTER_*` precedence remain unchanged in this AP.
+
 ---
 
 ## Dependencies
