@@ -111,30 +111,36 @@ class TestTerminalResolution:
         assert Path(resolved).stat().st_size > 0
 
     @WINDOWS_ONLY
-    def test_the_resolved_executable_launches_from_a_shell_less_parent(self):
-        """The failing condition, as close as it can be reproduced here.
+    def test_the_resolved_executable_is_launchable_from_a_shell_less_parent(self):
+        """The property that made the double-click start work, read not run.
 
-        `DETACHED_PROCESS` strips the console, which is the property an
-        Explorer-launched parent lacks. The resolved executable must accept
-        `CreateProcess` in that state; a raised `OSError` here is the defect.
-        Launched with `--help`, so Windows Terminal prints usage and exits
-        rather than starting anything.
+        What actually distinguishes the two paths is *what the file is*. The
+        alias is a zero-byte APPEXECLINK reparse point: `CreateProcess` on it
+        does not execute anything, it asks Windows to activate a packaged app,
+        and that activation is what an Explorer parent is refused. The resolved
+        target is an ordinary PE image, which `CreateProcess` accepts from any
+        parent because no activation is involved.
+
+        Verified structurally rather than by launching. `wt.exe` is a
+        GUI-subsystem program, so `--help` does not print usage to a pipe -- it
+        opens a window, every time, `DEVNULL` or not. A suite that pops windows
+        at whoever runs it is not paying for the extra confidence: the reparse
+        read below distinguishes the two files exactly, which is the whole
+        claim, and the launch only ever re-confirmed it more expensively.
         """
         alias = shutil.which("wt.exe")
         if alias is None:
             pytest.skip("Windows Terminal is not installed on this host")
-        process = subprocess.Popen(
-            [resolve_terminal(), "--help"],
-            creationflags=subprocess.DETACHED_PROCESS,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-        )
-        try:
-            process.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            pytest.fail("the resolved terminal did not return")
+
+        # The alias half: it IS an activation stub, so this is not vacuous.
+        assert appexeclink_target(alias) is not None, "wt.exe on PATH is not an alias here"
+
+        resolved = Path(resolve_terminal())
+        assert resolved.is_file()
+        assert resolved.stat().st_size > 0, "resolution yielded another zero-byte stub"
+        assert appexeclink_target(resolved) is None, "the resolved target is still an alias"
+        with resolved.open("rb") as handle:
+            assert handle.read(2) == b"MZ", "the resolved target is not a PE image"
 
     def test_an_explicit_terminal_still_wins(self):
         """Injection must survive the resolver, or every test double breaks."""

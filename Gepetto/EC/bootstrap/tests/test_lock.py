@@ -39,6 +39,7 @@ from Gepetto.EC.bootstrap.lock import (
     process_is_live,
     process_start_marker,
 )
+from Gepetto.EC.bootstrap.spawn import NO_WINDOW
 
 
 def lock(tmp_path, *, pid=1000, live=frozenset()):
@@ -242,6 +243,9 @@ class TestLivenessOracle:
             [sys.executable, "-c", "pass"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            # No console for a process whose only job is to exit: from a
+            # console-less parent this would flash a window per run.
+            creationflags=NO_WINDOW,
         )
         pid = handle.pid
         assert process_is_live(pid) is True  # live while it runs
@@ -352,5 +356,15 @@ class TestProcessInstanceMarker:
         # The deliberate asymmetry: when identity cannot be confirmed, a false
         # "live" costs one refused campaign, while a false "stale" would start a
         # second campaign beside a running one. L1 chooses the refusal.
-        holder = LockHolder(4242, "campaign:old", "then", start_marker="111")
+        #
+        # The pid is above `_MAX_PID`, so the marker is unmeasurable by
+        # construction. A real pid here made the test pass only while the OS
+        # happened not to have handed that number out, and invert when it did.
+        # The precondition is asserted rather than assumed, so raising the guard
+        # breaks this test with its own reason instead of silently.
+        unmeasurable_pid = 0xFFFFFFFF + 1
+        assert process_start_marker(unmeasurable_pid) == ""
+        holder = LockHolder(
+            unmeasurable_pid, "campaign:old", "then", start_marker="111"
+        )
         assert holder_is_live(holder, lambda pid: True) is True

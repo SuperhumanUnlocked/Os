@@ -57,6 +57,8 @@ from pathlib import Path
 
 import pytest
 
+from Gepetto.EC.bootstrap.spawn import NO_WINDOW
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 BIN_DIR = REPO_ROOT / "Gepetto" / "bin"
 OPERATOR_WRAPPER = BIN_DIR / "gepetto.cmd"
@@ -92,6 +94,12 @@ def _run(argv: list[str], cwd: Path | None = None) -> subprocess.CompletedProces
         # A clean slate: the adapter's identity must come from the caller, never
         # from whatever the developer happened to export (see stdio tests).
         env={k: v for k, v in os.environ.items() if k != "ACCESS_CLIENT_ID"},
+        # The whole matrix is console programs. Run from a parent that has no
+        # console -- a GUI test runner -- each one allocates its own window and
+        # the suite flashes at whoever started it. The pipes are unaffected:
+        # `capture_output` decides where the bytes go, this decides whether a
+        # console is created to go with them.
+        creationflags=NO_WINDOW,
     )
 
 
@@ -208,6 +216,7 @@ class TestSingleTrackedPlace:
         tracked = subprocess.run(
             ["git", "ls-files", "-z", "*.cmd", "*.bat"],
             cwd=str(REPO_ROOT), capture_output=True, text=True, check=True,
+            creationflags=NO_WINDOW,
         ).stdout
         launchers = {item for item in tracked.split("\0") if item}
         binding = {
@@ -229,6 +238,7 @@ class TestSingleTrackedPlace:
         ignored = subprocess.run(
             ["git", "check-ignore", str(wrapper)],
             cwd=str(REPO_ROOT), capture_output=True, text=True,
+            creationflags=NO_WINDOW,
         )
         assert ignored.returncode != 0, f"{wrapper.name} is gitignored and could never be the tracked place"
 

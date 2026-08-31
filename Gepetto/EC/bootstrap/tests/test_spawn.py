@@ -25,13 +25,17 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from Gepetto.EC.bootstrap import campaign as campaign_module
+from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.spawn import (
+    NO_WINDOW,
     DirectSpawner,
     ServiceLaunch,
     SpawnResult,
@@ -326,6 +330,86 @@ def test_a_generated_pane_script_really_tees_to_the_transition_log(tmp_path):
     subprocess.run(
         [shutil.which("pwsh"), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         capture_output=True, text=True, timeout=60, check=False,
+        # The pane script runs for real -- it just does not need a window to do
+        # it. The tee assertion below is what this test proves, and it reads the
+        # file, not a screen.
+        creationflags=NO_WINDOW,
     )
     assert log.is_file()
     assert "hello-from-service" in log.read_text(encoding="utf-8", errors="replace")
+
+
+# --------------------------------------------------------------------------- #
+# M2b -- helper processes create no console; the pane still does
+# --------------------------------------------------------------------------- #
+
+class TestHelperProcessesCreateNoWindow:
+    """Pinned by the kwargs each spawn actually passes, not by watching a screen.
+
+    A console child inherits its parent's console when there is one and
+    allocates its own window when there is not. A double-clicked shortcut has no
+    console, so every helper the campaign runs during `observe` flashed a window
+    at the operator -- on precisely the path the D1 wrapper exists to serve.
+    `capture_output` does not prevent it: pipes decide where the bytes go, the
+    flag decides whether a console is created alongside them.
+    """
+
+    @staticmethod
+    def _recording(recorder):
+        def run(argv, **kwargs):
+            recorder.append(kwargs)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        return run
+
+    def test_the_flag_is_real_on_windows(self):
+        """Otherwise every assertion below passes against zero and proves nothing."""
+        if os.name != "nt":
+            pytest.skip("CREATE_NO_WINDOW is a Win32 flag")
+        assert NO_WINDOW == subprocess.CREATE_NO_WINDOW
+        assert NO_WINDOW != 0
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            pytest.param(lambda: probes.collect_persistence_dry_run("py"), id="persistence"),
+            pytest.param(lambda: probes._tcp_rows(), id="netstat"),
+            pytest.param(lambda: probes._process_table.__wrapped__(), id="cim"),
+        ],
+    )
+    def test_every_probe_spawn_suppresses_its_console(self, monkeypatch, call):
+        recorded: list[dict] = []
+        monkeypatch.setattr(probes.subprocess, "run", self._recording(recorded))
+        monkeypatch.setattr(probes.shutil, "which", lambda name: "pwsh")
+        call()
+        assert recorded, "the probe did not spawn at all; the pin is vacuous"
+        for kwargs in recorded:
+            assert kwargs.get("creationflags", 0) & NO_WINDOW == NO_WINDOW
+
+    def test_the_mutating_persistence_step_suppresses_its_console(self, monkeypatch):
+        recorded: list[dict] = []
+        monkeypatch.setattr(campaign_module.subprocess, "run", self._recording(recorded))
+        campaign_module.default_persistence("py")()
+        assert recorded
+        assert recorded[0].get("creationflags", 0) & NO_WINDOW == NO_WINDOW
+
+    def test_the_pane_spawn_keeps_its_window(self, tmp_path):
+        """The one place the window IS the product (P2). Suppressing it here
+        would start five invisible services the operator cannot read or close."""
+        recorded: list[dict] = []
+        spawner = WindowsTerminalSpawner(
+            tmp_path,
+            shell="pwsh.exe",
+            terminal="wt.exe",
+            runner=self._recording(recorded),
+        )
+        spawner.spawn([
+            ServiceLaunch(
+                identity="svc",
+                display_name="Svc",
+                argv=("py", "-m", "svc"),
+                cwd=str(tmp_path),
+                log_path=str(tmp_path / "svc.log"),
+            )
+        ])
+        assert recorded
+        assert recorded[0].get("creationflags", 0) & NO_WINDOW == 0

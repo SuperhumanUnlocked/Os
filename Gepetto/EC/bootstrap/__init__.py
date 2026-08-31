@@ -13,9 +13,9 @@
 # Status: "Active"
 # Summary: >
 #   MainHost bootstrap — deterministic, evidence-capable start of the five
-#   managed Workbench services. This package is the PURE DECISION CORE:
-#   service facts as data, preflight, port classification and plan
-#   generation. Spawn/apply, campaign lock and entry wrappers are not here.
+#   managed Workbench services. Holds the pure decision core (service facts,
+#   preflight, port classification, plan) and the impure apply half (spawn,
+#   campaign lock, capture, report) behind the `gepetto.cmd` operator entry.
 # DocID: "ec-bootstrap-pkg-001"
 # Visibility: "Visible"
 # Calls:
@@ -31,17 +31,25 @@ Pipeline (concept D3 "plan/apply", P11 core):
     facts + preflight results + observations   ->  plan()   ->  StartPlan
     StartPlan                                  ->  apply()  ->  campaign outcome
 
-Only the left half lives in this package today. `plan()` is a pure function:
-it never spawns, never touches the OS, never calls `exit()`, and returns a
-result for the caller to act on.
+Both halves live here. `plan()` stays a pure function regardless: it never
+spawns, never touches the OS, never calls `exit()`, and returns a result for
+the caller to act on.
 
-Module map:
+Module map — the pure decision core:
   facts         service knowledge as data (D3) — no orchestration branches
   observations  the injection boundary: what the impure edge must supply
-  probes        the impure edge itself — read-only collectors, no mutation
   preflight     pure prerequisite verdict incl. the L3 ENV mapping
   ports         pure port classifier (AC4 + L2)
   planning      pure plan generation + campaign verdict (L4)
+  report        the terminal report and the single verdict -> exit-code map
+
+...and the impure half, which is allowed to change things:
+  probes        the sanctioned read-only edge — collectors, never mutation
+  campaign      apply(): lock, DB preflight, ENV export, spawns, evidence waits
+  spawn         pane spawn seams + App Execution Alias resolution
+  lock          the campaign lock (L1) and Win32 process liveness
+  capture       transition logs, phase marks, campaign.json
+  __main__      the operator CLI behind `gepetto.cmd` — composes, decides nothing
 
 Boundary:
   - Config is read ONLY through `Gepetto.config.loader` (AC8); this package

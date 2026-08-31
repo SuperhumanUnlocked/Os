@@ -351,10 +351,9 @@ def main(
         print(render(report), file=out)
 
         # M2: browser parity, AFTER the report is on screen, so the operator
-        # reads the verdict rather than a browser stealing focus first. Opened
-        # for convergence too -- `gepetto start` means "give me a working
-        # Workbench", and whether this run had to start anything to get there
-        # is an implementation detail the operator did not ask about.
+        # reads the verdict rather than a browser stealing focus first. Whether
+        # it opens at all is `_should_open_ui`'s decision, not this one: a
+        # converging run already has a Workbench in front of the operator.
         if _should_open_ui(report):
             warning = open_ui()
             if warning:

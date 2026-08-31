@@ -76,7 +76,13 @@ from .lock import LOCK_FILENAME, CampaignLock
 from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
 from .ports import launch_argv
 from .report import CampaignReport, living_from, render
-from .spawn import ServiceLaunch, Spawner, SpawnResult, WindowsTerminalSpawner
+from .spawn import (
+    NO_WINDOW,
+    ServiceLaunch,
+    Spawner,
+    SpawnResult,
+    WindowsTerminalSpawner,
+)
 
 # Per-service startup-evidence budget. 15s matches the legacy launcher's own
 # wait, so a start that was fast enough before stays fast enough now.
@@ -694,6 +700,7 @@ def default_persistence(interpreter: str, *, timeout: float = 300.0):
                 text=True,
                 timeout=timeout,
                 check=False,
+                creationflags=NO_WINDOW,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             return -1, (f"{type(exc).__name__}: {exc}",)

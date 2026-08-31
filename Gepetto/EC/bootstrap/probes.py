@@ -58,6 +58,7 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
 )
+from .spawn import NO_WINDOW
 
 _MARKER = Path("config") / "runtime.json"
 
@@ -145,6 +146,7 @@ def collect_persistence_dry_run(
             text=True,
             timeout=timeout,
             check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return PersistenceDryRun(
@@ -274,6 +276,7 @@ def _tcp_rows() -> list[tuple[int, str, int]]:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             ["netstat", "-ano", "-p", "TCP"],
             capture_output=True, text=True, timeout=30.0, check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return []
@@ -332,6 +335,7 @@ def _process_table() -> tuple[dict[int, str], dict[int, int]]:
         completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
             [shell, "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, text=True, timeout=60.0, check=False,
+            creationflags=NO_WINDOW,
         )
     except (OSError, subprocess.SubprocessError):
         return command_lines, parents

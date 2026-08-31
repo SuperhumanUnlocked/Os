@@ -61,6 +61,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+# For helper processes that produce data, never a surface: netstat, the CIM
+# query, the persistence dry-run. A console child inherits its parent's console
+# when there is one and ALLOCATES ITS OWN WINDOW when there is not -- and a
+# double-clicked shortcut has no console, so the observe phase flashed windows
+# at the operator on exactly the path the whole D1 wrapper exists to serve.
+# `capture_output` does not prevent it: the pipes are where the bytes go, the
+# window is where the console is.
+#
+# This is for helpers ONLY. The pane spawn must NOT carry it -- the window is
+# the product there (P2), not a side effect. Zero off Windows, where the flag
+# does not exist and nothing allocates a console.
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 # Written into every pane script. The pane holds itself open after the service
 # exits so a crash stays readable on screen -- the legacy `Read-Host` behaviour,
 # kept deliberately. It lives HERE, in the child, and never in the bootstrap
