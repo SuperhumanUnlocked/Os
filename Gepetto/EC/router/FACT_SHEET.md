@@ -1,10 +1,10 @@
 # Router vNext - Fact Sheet
 
 **Component:** Gepetto.EC.Router  
-**Fact Sheet Version:** v2.0.0  
-**Describes Code Version:** v1.2.0  
-**Last Updated:** 2026-05-12  
-**Maintainer:** Mirko Kubin  
+**Fact Sheet Version:** v2.1.0
+**Describes Code Version:** v1.3.0
+**Last Updated:** 2026-08-31
+**Maintainer:** Mirko Kubin
 **Status:** Stable
 
 ---
@@ -84,6 +84,8 @@ curl http://127.0.0.1:8000/api/ollama/status
 |-----|---------|
 | `backends[]` | Backend definitions (id, base_url, health_endpoint, required, lifecycle, runtime_id) |
 | `engines[]` | Engine definitions (id, backend, model) |
+| `runtime.cors_origins[]` | Additive Router-owned CORS origins; Access origin is derived first |
+| `runtime.log_level` | Router logging level |
 | `health.*` | cache_ttl_s, http_timeout_s, retry_backoff_s |
 
 ### Registry DB (Heavy + Ollama — primary source)
@@ -95,10 +97,14 @@ Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry
 | `GEPETTO_SPARK_HOST` | Registry spark.host | Spark IP portability |
 | `GEPETTO_SPARK_ENDPOINT` | Agent URL | Full Agent2 URL |
 
-MainHost port/CORS projection now consumes typed `Gepetto.config`; an
-unreadable or invalid central config is a named failure and is not replaced by
-Router-local loopback port/origin defaults. Router YAML and general
-`ROUTER_*` precedence remain unchanged in this AP.
+Router bind host and port are projected exclusively from typed
+`services.router.*`; the Access origin is derived from typed
+`services.access.*`. `router.yaml` cannot declare bind host/port and carries
+only Router-owned backend, engine, health, logging, and additive CORS facts.
+Any legacy `ROUTER_*` variable causes a sanitized `RouterConfigError`; the
+retired namespace is never interpreted or silently ignored. The existing
+`GEPETTO_SPARK_HOST` backend rewrite remains an explicit transitional AP-3
+connectivity boundary and is not MainHost topology authority.
 
 ---
 
@@ -194,5 +200,5 @@ Gepetto\bin\gepetto.cmd start
 # Standalone
 cd D:\Gepetto_Os\Gepetto
 $env:PYTHONPATH = "D:\Gepetto_Os"
-uv run --locked python -m uvicorn Gepetto.EC.router.service:app --host 127.0.0.1 --port 8000
+uv run --locked python -m Gepetto.EC.router.service
 ```

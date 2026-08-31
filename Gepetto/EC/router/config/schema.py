@@ -71,17 +71,14 @@ class HealthConfig(BaseModel):
 
 class RuntimeConfig(BaseModel):
     """Router service runtime settings."""
-    host: str = Field(default="127.0.0.1", description="Host to bind to")
-    port: int = Field(default=8000, description="Port to bind to")
+    host: str = Field(..., description="Projected MainHost bind host")
+    port: int = Field(..., description="Projected MainHost bind port")
     cors_origins: List[str] = Field(default_factory=list, description="Allowed CORS origins")
     log_level: str = Field(default="info", description="Logging level")
 
 
 class RouterConfig(BaseModel):
-    """
-    Root config. Precedence: env var > YAML > code default.
-    Env pattern: ROUTER_<SECTION>_<KEY> (e.g., ROUTER_RUNTIME_PORT).
-    """
+    """Router-owned YAML plus projected MainHost runtime settings."""
     backends: List[BackendConfig] = Field(..., description="Backend configurations")
     engines: List[EngineConfig] = Field(..., description="Engine configurations")
     runtime: RuntimeConfig = Field(..., description="Runtime configuration")

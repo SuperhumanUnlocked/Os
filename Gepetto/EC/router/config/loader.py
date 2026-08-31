@@ -25,7 +25,6 @@ DependsOn:
 ---
 """
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -34,6 +33,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
+from Gepetto.config.errors import RuntimeConfigError
 from Gepetto.config.loader import load_config as gepetto_load_config
 
 from .schema import RouterConfig
@@ -41,18 +41,37 @@ from .schema import RouterConfig
 logger = logging.getLogger(__name__)
 
 
-# Only these keys are JSON-parsed from env; all else stays literal.
-JSON_PARSE_WHITELIST = {"cors_origins"}
-
 # Explicit backend ID for Spark host override (no heuristic matching)
 SPARK_BACKEND_ID = "spark-ollama"
 
+
+class RouterConfigError(RuntimeConfigError):
+    """A sanitized Router-local configuration boundary failure."""
+
+    def __init__(self, source: str, reason: str) -> None:
+        self.source = source
+        self.reason = reason
+        super().__init__(f"ROUTER_CONFIG_ERROR[{source}]: {reason}")
+
+
+def _reject_legacy_router_env() -> None:
+    legacy_keys = sorted(
+        key for key, _value in os.environ.items() if key.startswith("ROUTER_")
+    )
+    if legacy_keys:
+        raise RouterConfigError(
+            "environment",
+            "retired environment key(s) present: " + ", ".join(legacy_keys),
+        )
+
+
 def load_config(config_path: str = "router.yaml") -> RouterConfig:
     """
-    Load router config with precedence: env > Gepetto config layer > YAML > default.
-    Env pattern ROUTER_<SECTION>_<KEY> (e.g. ROUTER_RUNTIME_PORT=8001).
-    JSON parsing only for whitelisted keys (cors_origins); all else literal.
+    Load Router-owned YAML and project MainHost topology from typed config.
+
+    The retired general ROUTER_* source namespace fails before any config use.
     """
+    _reject_legacy_router_env()
     config_file = Path(config_path)
     if not config_file.exists():
         raise FileNotFoundError(f"Config file not found: {config_path}")
@@ -67,7 +86,6 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
         raise ValueError(f"Config file must contain a YAML object, got {type(config_dict)}")
 
     config_dict = _apply_gepetto_config(config_dict)
-    config_dict = _apply_env_overrides(config_dict)
     config_dict = _apply_spark_host_override(config_dict)
 
     try:
@@ -78,71 +96,41 @@ def load_config(config_path: str = "router.yaml") -> RouterConfig:
 
 def _apply_gepetto_config(config_dict: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Source the listen port and the Access CORS origin from the Gepetto config
-    layer (runtime.json -> runtime.local.json -> ENV), which owns every port.
+    Project Router bind topology and the Access origin from typed Gepetto config.
 
-    router.yaml carries neither literal; any cors_origins it does list are kept
-    as extras after the derived Access origin. Applied before the ROUTER_* env
-    pass so an explicit ROUTER_RUNTIME_PORT still wins. A config without a
-    ``runtime`` section is left untouched so schema validation still rejects it.
+    router.yaml may carry additive CORS origins but cannot declare MainHost bind
+    truth. A config without a ``runtime`` section is left for schema validation.
     """
     runtime = config_dict.get("runtime")
     if not isinstance(runtime, dict):
         return config_dict
 
+    yaml_topology = sorted({"host", "port"}.intersection(runtime))
+    if yaml_topology:
+        raise RouterConfigError(
+            "router.yaml",
+            "retired MainHost topology key(s) present: "
+            + ", ".join(f"runtime.{key}" for key in yaml_topology),
+        )
+
+    yaml_origins = runtime.get("cors_origins", [])
+    if not isinstance(yaml_origins, list):
+        raise RouterConfigError(
+            "router.yaml", "runtime.cors_origins must be a YAML list"
+        )
+
     gepetto = gepetto_load_config()
+    runtime["host"] = gepetto.services.router.host
     runtime["port"] = gepetto.services.router.port
     access_origin = gepetto.services.access.http_url
-    extras = [o for o in runtime.get("cors_origins", []) if o != access_origin]
+    extras = [origin for origin in yaml_origins if origin != access_origin]
     runtime["cors_origins"] = [access_origin, *extras]
 
     return config_dict
 
 
-def _apply_env_overrides(config_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Apply ROUTER_* env overrides. Format ROUTER_<SECTION>_<KEY>.
-    e.g. ROUTER_RUNTIME_PORT=9999 -> runtime.port = 9999.
-    JSON parsing only for keys in JSON_PARSE_WHITELIST.
-    """
-    for env_key, env_value in os.environ.items():
-        if not env_key.startswith("ROUTER_"):
-            continue
-        
-        # Parse env key: ROUTER_SECTION_KEY → section.key
-        parts = env_key[7:].lower().split("_", 1)
-
-        if len(parts) != 2:
-            continue
-
-        section, key = parts
-
-        if section not in config_dict:
-            config_dict[section] = {}
-
-        if key in JSON_PARSE_WHITELIST:
-            try:
-                parsed_value = json.loads(env_value)
-                config_dict[section][key] = parsed_value
-            except json.JSONDecodeError:
-                # Fallback to literal string (will likely fail validation)
-                config_dict[section][key] = env_value
-        else:
-            # Infer type: int -> float -> bool -> str.
-            try:
-                config_dict[section][key] = int(env_value)
-            except ValueError:
-                try:
-                    config_dict[section][key] = float(env_value)
-                except ValueError:
-                    if env_value.lower() in ("true", "false"):
-                        config_dict[section][key] = env_value.lower() == "true"
-                    else:
-                        config_dict[section][key] = env_value
-    
-    return config_dict
-
-
+# Transitional AP-3 boundary: preserve current runtime-target mechanics without
+# treating the Spark-named supplier/transport representation as AP-2 authority.
 def _replace_url_host(url: str, new_host: str) -> str:
     """Replace host in URL, preserving scheme, port, and path."""
     parsed = urlsplit(url)
