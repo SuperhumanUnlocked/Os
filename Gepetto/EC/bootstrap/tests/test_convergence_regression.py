@@ -60,7 +60,7 @@ from Gepetto.EC.bootstrap import probes
 from Gepetto.EC.bootstrap.campaign import apply, internal_failure
 from Gepetto.EC.bootstrap.capture import CaptureStore
 from Gepetto.EC.bootstrap.lock import CampaignLock
-from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict, PlanAction
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict, PlanAction
 from Gepetto.EC.bootstrap.tests.test_campaign import (
     PORTS,
     RecordingSpawner,

@@ -41,7 +41,7 @@ Module map:
   probes        the impure edge itself — read-only collectors, no mutation
   preflight     pure prerequisite verdict incl. the L3 ENV mapping
   ports         pure port classifier (AC4 + L2)
-  plan          pure plan generation + campaign verdict (L4)
+  planning      pure plan generation + campaign verdict (L4)
 
 Boundary:
   - Config is read ONLY through `Gepetto.config.loader` (AC8); this package
@@ -82,7 +82,7 @@ from .observations import (
     PortUsabilityProof,
     ProcessObservation,
 )
-from .plan import (
+from .planning import (
     BlockReason,
     CampaignCause,
     CampaignVerdict,

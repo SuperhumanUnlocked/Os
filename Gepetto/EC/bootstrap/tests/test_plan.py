@@ -37,7 +37,7 @@ from Gepetto.EC.bootstrap.facts import (
     StartupEvidence,
 )
 from Gepetto.EC.bootstrap.observations import CampaignObservations
-from Gepetto.EC.bootstrap.plan import (
+from Gepetto.EC.bootstrap.planning import (
     BlockReason,
     CampaignCause,
     CampaignVerdict,
@@ -663,7 +663,7 @@ class TestPlanProperties:
         core = pathlib.Path(__file__).resolve().parent.parent
         forbidden = {"os", "socket", "subprocess", "shutil", "pathlib", "time", "requests"}
         offenders: list[str] = []
-        for name in ("facts.py", "ports.py", "plan.py", "observations.py", "preflight.py"):
+        for name in ("facts.py", "ports.py", "planning.py", "observations.py", "preflight.py"):
             tree = ast.parse((core / name).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):

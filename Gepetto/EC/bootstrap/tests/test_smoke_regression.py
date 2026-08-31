@@ -57,7 +57,7 @@ import pytest
 from Gepetto.EC.bootstrap import __main__ as cli
 from Gepetto.EC.bootstrap.campaign import Runtime
 from Gepetto.EC.bootstrap.lock import CampaignLock
-from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import CampaignReport, render
 
 REPO_ROOT = Path(__file__).resolve().parents[4]

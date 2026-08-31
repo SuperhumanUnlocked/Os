@@ -40,7 +40,7 @@ import io
 import pytest
 
 from Gepetto.EC.bootstrap import __main__ as cli
-from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import CampaignReport
 
 TERMINALS = [

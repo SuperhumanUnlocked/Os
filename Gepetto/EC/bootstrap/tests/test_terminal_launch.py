@@ -73,7 +73,7 @@ from Gepetto.EC.bootstrap import spawn as spawn_module
 from Gepetto.EC.bootstrap.campaign import _explain_missing_pane, apply
 from Gepetto.EC.bootstrap.capture import CaptureStore
 from Gepetto.EC.bootstrap.facts import fact_for
-from Gepetto.EC.bootstrap.plan import CampaignVerdict, PlanAction
+from Gepetto.EC.bootstrap.planning import CampaignVerdict, PlanAction
 from Gepetto.EC.bootstrap.spawn import (
     ServiceLaunch,
     SpawnResult,

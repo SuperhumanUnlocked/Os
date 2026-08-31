@@ -45,7 +45,7 @@ from Gepetto.EC.bootstrap.campaign import (
 from Gepetto.EC.bootstrap.capture import CaptureStore, TransitionRecord
 from Gepetto.EC.bootstrap.facts import SERVICE_FACTS
 from Gepetto.EC.bootstrap.lock import CampaignLock
-from Gepetto.EC.bootstrap.plan import (
+from Gepetto.EC.bootstrap.planning import (
     BlockReason,
     CampaignCause,
     CampaignVerdict,

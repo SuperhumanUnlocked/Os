@@ -73,7 +73,7 @@ from .facts import (
     resolve_placeholders,
 )
 from .lock import LOCK_FILENAME, CampaignLock
-from .plan import CampaignCause, CampaignVerdict, PlanAction, StartPlan
+from .planning import CampaignCause, CampaignVerdict, PlanAction, StartPlan
 from .ports import launch_argv
 from .report import CampaignReport, living_from, render
 from .spawn import ServiceLaunch, Spawner, SpawnResult, WindowsTerminalSpawner

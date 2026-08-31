@@ -74,7 +74,7 @@ from .campaign import apply, default_runtime, internal_failure
 from .capture import Progress
 from .facts import SERVICE_FACTS, WORKBENCH_UI, resolve_placeholders
 from .observations import CampaignObservations, EvidenceObservation
-from .plan import CampaignVerdict, plan
+from .planning import CampaignVerdict, plan
 from .ports import expected_port
 from .preflight import run_preflight
 from .report import CampaignReport, render

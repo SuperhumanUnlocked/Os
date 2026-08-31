@@ -28,7 +28,7 @@ from __future__ import annotations
 import pytest
 
 from Gepetto.EC.bootstrap.capture import TransitionRecord
-from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict
 from Gepetto.EC.bootstrap.report import (
     AUTHORITY_VACUUM,
     STOP_HINT,

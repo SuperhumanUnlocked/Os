@@ -5,7 +5,7 @@
 # CodeType: "Module"
 # System: "Gepetto"
 # Component: "Gepetto.EC.Bootstrap.Plan"
-# FilePath: "Gepetto/EC/bootstrap/plan.py"
+# FilePath: "Gepetto/EC/bootstrap/planning.py"
 # Layer: "Execution"
 # C4_Level: "Component"
 # Owner: "Mirko Kubin"
@@ -23,6 +23,9 @@
 
 """
 Plan generation — the decision core.
+
+Named `planning`, not `plan`, because the package exports a function called
+`plan`: same name, same namespace, and every import becomes a question.
 
     facts + preflight results + observations  ->  plan()  ->  StartPlan
 

@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .capture import PhaseMark, TransitionRecord
-from .plan import CampaignCause, CampaignVerdict
+from .planning import CampaignCause, CampaignVerdict
 
 # Stated verbatim in every report, terminal or not. D2 makes this an invariant
 # of the design, not a courtesy note.

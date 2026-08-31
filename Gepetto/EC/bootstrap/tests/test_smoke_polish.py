@@ -58,7 +58,7 @@ from Gepetto.EC.bootstrap.campaign import apply
 from Gepetto.EC.bootstrap.capture import Progress
 from Gepetto.EC.bootstrap.facts import WORKBENCH_UI
 from Gepetto.EC.bootstrap.lock import CampaignLock
-from Gepetto.EC.bootstrap.plan import CampaignCause, CampaignVerdict, PlanAction
+from Gepetto.EC.bootstrap.planning import CampaignCause, CampaignVerdict, PlanAction
 from Gepetto.EC.bootstrap.report import CampaignReport, LivingService
 from Gepetto.EC.bootstrap.tests.test_campaign import PORTS, runtime_for, start_plan
 
