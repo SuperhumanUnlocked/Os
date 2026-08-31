@@ -79,7 +79,7 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 | `tool_schema.py` | Two-layer schema: canonical tool defs + OpenAI Function Calling formatter (11 tools, write-tool set) |
 | `turn_degeneration.py` | Detects stuck loops: identical calls (3x), consecutive errors (3x), empty turns (2x) |
 | `result_envelope.py` | Domain contracts: ToolResultEnvelope (AD-3.3 pipeline), WorkerResult, GovernanceBundle, error taxonomy |
-| `execution_profiles.py` | Per-model execution config loader (parser, vllm_flags, quantization, quirks) |
+| `execution_profiles.py` | Transitional per-model static profile loader; productive use is profile presence plus `vllm_flags` for the preflight `--max-model-len` ceiling |
 | `http_adapter.py` | FastAPI service (port 8300), Pydantic→domain conversion, lifespan profile loading |
 
 ### Execution Flow
@@ -105,6 +105,14 @@ RECEIVE → Preflight → LOOP (LLM → Tools → Stagnation) → TERMINATE → 
 `llm_endpoint` from M² remains the explicit per-request vLLM transport and
 wins over the startup projection. Static hydration verifies the Bootstrap
 campaign fingerprint when supplied.
+
+`execution_profiles.yaml` remains transitional and is not retired in AP-4.
+Exhaustive production-consumer inspection shows that the loaded profile travels
+only into preflight: its presence selects the model profile, then
+`check_context_budget` reads `vllm_flags` and extracts
+`--max-model-len` as the static runtime ceiling. Parser, FC, quantization,
+dtype, KV-cache, chat-template, and quirk fields have no productive consumer.
+AP-5 replaces this static ceiling dependency with resolved/launched evidence.
 
 ---
 

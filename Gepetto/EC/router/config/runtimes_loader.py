@@ -26,7 +26,6 @@ DependsOn:
 ---
 """
 
-import json
 import logging
 import os
 from pathlib import Path
@@ -34,6 +33,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
+from Gepetto.EC.registry.models import RegistrySemanticError, RuntimeInstance
 from Gepetto.config.models import (
     OllamaConfig as StaticOllamaConfig,
     RuntimeCapability,
@@ -63,6 +63,16 @@ class ConfigurationError(Exception):
     pass
 
 
+class RegistryProfileProjectionError(ConfigurationError):
+    """Named sanitized failure for a Registry row that cannot be projected."""
+
+    def __init__(self, profile_id: str, field: str) -> None:
+        super().__init__(
+            f"REGISTRY_PROFILE_PROJECTION_ERROR[{profile_id}.{field}]: "
+            "invalid Registry profile value"
+        )
+
+
 def expand_path(path: str) -> str:
     """
     Expand path variables to an absolute path.
@@ -87,10 +97,8 @@ def load_from_registry(
     """
     Build RuntimesConfig from Registry DB + runtime.json (YAML fallback retired).
 
-    Config Priority Rule:
-      1. Instance field in Registry DB     (highest — profile data)
-      2. Runtime global default            (runtime.json — infra config)
-      3. System default in code            (lowest)
+    Registry owns profile semantics. Static runtime config supplies only
+    MainHost connectivity and health timing outside the profile row.
     """
     if runtime_config is None:
         try:
@@ -166,11 +174,10 @@ def _build_heavy_config(
     # Heavy profiles from Registry (everything that isn't Ollama)
     heavy_instances = [inst for inst in all_instances if inst.runtime != "ollama"]
 
-    profiles = []
-    for inst in heavy_instances:
-        profile = _instance_to_profile(inst, runtime_target)
-        if profile is not None:
-            profiles.append(profile)
+    profiles = [
+        _instance_to_profile(inst, runtime_target)
+        for inst in heavy_instances
+    ]
 
     return HeavyConfig(
         health_defaults=health_config,
@@ -179,13 +186,10 @@ def _build_heavy_config(
 
 
 def _instance_to_profile(
-    inst,
+    inst: RuntimeInstance,
     runtime_target: RuntimeTargetConfig,
-) -> ProfileConfig | None:
-    """Convert a Registry RuntimeInstance to a ProfileConfig.
-
-    Returns None if the instance cannot be converted (e.g., unsupported runtime).
-    """
+) -> ProfileConfig:
+    """Validate and project one authoritative Registry profile row."""
     endpoint = inst.endpoint or ""
     health_url = inst.health_url or ""
 
@@ -198,15 +202,28 @@ def _instance_to_profile(
             RuntimeCapability.HEAVY_INFERENCE, health_url
         ).endpoint
 
-    caps = CapabilitiesConfig()
+    max_seq_len = inst.max_seq_len
+    if (
+        isinstance(max_seq_len, bool)
+        or not isinstance(max_seq_len, int)
+        or max_seq_len < 1
+    ):
+        raise RegistryProfileProjectionError(
+            inst.runtime_profile_id, "max_seq_len"
+        )
+
     try:
-        raw = json.loads(inst.capabilities) if inst.capabilities else {}
-        # Only pass fields that CapabilitiesConfig knows
-        known = {k: v for k, v in raw.items() if k in CapabilitiesConfig.model_fields}
-        if known:
-            caps = CapabilitiesConfig(**known)
-    except (json.JSONDecodeError, TypeError, ValidationError):
-        pass
+        raw = inst.capabilities_dict
+        known = {
+            key: flag
+            for key, flag in raw.items()
+            if key in CapabilitiesConfig.model_fields
+        }
+        caps = CapabilitiesConfig(**known)
+    except (RegistrySemanticError, ValidationError):
+        raise RegistryProfileProjectionError(
+            inst.runtime_profile_id, "capabilities"
+        ) from None
 
     try:
         return ProfileConfig(
@@ -219,18 +236,19 @@ def _instance_to_profile(
             container_name=inst.container_name or "",
             start_script=inst.start_script or "",
             stop_script=inst.stop_script or "",
-            max_seq_len=inst.max_seq_len or 8192,
+            max_seq_len=max_seq_len,
             warmup=WarmupConfig(
-                prompt=inst.warmup_prompt or "Hi",
-                max_tokens=inst.warmup_max_tokens or 8,
-                timeout_sec=inst.warmup_timeout_sec or 30,
+                prompt=inst.warmup_prompt,
+                max_tokens=inst.warmup_max_tokens,
+                timeout_sec=inst.warmup_timeout_sec,
             ),
             capabilities=caps,
         )
-    except ValidationError as e:
-        # e.g., unsupported runtime type (sglang future)
-        logger.warning(
-            "Skipping instance %s: Pydantic validation failed: %s",
-            inst.runtime_profile_id, e,
+    except ValidationError as error:
+        location = error.errors(include_url=False, include_context=False)[0].get(
+            "loc", ("profile",)
         )
-        return None
+        field = ".".join(str(part) for part in location) or "profile"
+        raise RegistryProfileProjectionError(
+            inst.runtime_profile_id, field
+        ) from None

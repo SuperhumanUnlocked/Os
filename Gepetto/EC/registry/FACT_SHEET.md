@@ -21,7 +21,7 @@
 
 **Component:** `Gepetto.EC.Registry`
 **Path:** `Gepetto/EC/registry/`
-**Last refreshed:** 2026-05-11
+**Last refreshed:** 2026-08-31
 
 ---
 
@@ -49,7 +49,7 @@ Cross-DB import isolation enforced by `tests/test_import_guard.py`:
 
 ---
 
-## Data model — `runtime_instances` (49 columns)
+## Data model — `runtime_instances` (55 columns)
 
 PK = `runtime_profile_id` (e.g. `vllm-qwen32b-fp4`). Dataclass: `RuntimeInstance` in `models.py`, frozen + kw_only.
 
@@ -71,7 +71,29 @@ Field groups, condensed:
 | State | `runtime_status`, `runtime_status_since` | See lifecycle below |
 | Provenance | `created_via` (enum), `created_by`, `created_at` | `created_via ∈ {assessment, admin_bootstrap, admin_hotfix, migration}` |
 
-`RuntimeInstance` exposes parsed dicts via properties: `capabilities_dict`, `cli_flags_dict`, `quirks_dict`, `kv_cache_dtype_allowed_list`.
+`RuntimeInstance` exposes parsed values via `capabilities_dict`,
+`cli_flags_dict`, `quirks_dict`, and `kv_cache_dtype_allowed_list`.
+`capabilities_dict` is the Registry semantic boundary: non-empty capability
+data must be a JSON object whose keys are strings and whose flags are booleans.
+Malformed or wrongly shaped data raises the named, sanitized
+`RegistrySemanticError`; it is not converted to consumer defaults. Empty
+storage values still become `{}` at the Registry read boundary, where the
+existing JSON-string owner default lives.
+
+### AP-4 profile authority boundary
+
+- Registry owns `max_seq_len`, capability flags, and warmup values.
+- Router validates and projects those facts without inventing a sequence
+  length, capability flags, or warmup defaults.
+- Router's known-capability model requires all four current flags
+  (`openai_chat`, `openai_models`, `tools`, `json_mode`); missing or
+  invalid profile facts fail as sanitized
+  `RegistryProfileProjectionError`.
+- Registry read-boundary warmup defaults remain `Hi`, `8`, and `30`;
+  downstream projections carry the resulting values directly.
+- `container_name`, start/stop scripts, effective launch, and runtime ceilings
+  remain AP-5 launch facts. Worker/UI governance and override projections remain
+  AP-6 facts.
 
 ---
 
@@ -130,6 +152,7 @@ External imports of registry classes (all read-only or status-write):
 | `EC/router/api/clients.py` | `RegistryStore` | DTO composition |
 | `EC/router/api/profiles.py` | `RegistryStore` | DTO composition |
 | `EC/router/config/runtimes_loader.py` | `RegistryStore` | Runtime config materialisation |
+| `M2/policy/governance_bundle.py` | `RuntimeInstance` | Read-only semantic capability and worker-governance projection |
 | `EC/router/*` (cutover pending) | `RuntimeLifecycleStore` | Lifecycle writes via facade |
 
 `RegistryTooling` is currently used only by `cli.py`. No production write path beyond CLI exists today.
@@ -160,4 +183,3 @@ Test path: `Gepetto/EC/registry/tests/`. Run from `D:\Gepetto_Os`:
 uv run --locked python -m pytest Gepetto/EC/registry -v --basetemp=D:\Temp\pytest-exec-lane-1
 ```
 Basetemp authority is master.md §3 (lane-private names); the value above is the lane-1 example.
-

@@ -30,8 +30,9 @@ warmup parsing, empty-registry no-crash, and fire-and-forget status write-back
 (never raises).
 """
 
-from pathlib import Path
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -47,7 +48,10 @@ from Gepetto.config.models import (
 from Gepetto.EC.registry.models import RuntimeInstance
 from Gepetto.EC.registry.store import RegistryStore
 from Gepetto.EC.registry.test_support import apply_registry_migrations
-from Gepetto.EC.router.config.runtimes_loader import load_from_registry
+from Gepetto.EC.router.config.runtimes_loader import (
+    RegistryProfileProjectionError,
+    load_from_registry,
+)
 from Gepetto.EC.router.config.runtimes_schema import (
     ProfileConfig,
     RuntimesConfig,
@@ -117,6 +121,17 @@ def _add_instance(store, pid, model_id, runtime="vllm", **kw):
     """
     kw.setdefault("model_display_name", model_id)
     kw.setdefault("client_id", "internal_2")
+    if runtime != "ollama":
+        kw.setdefault("max_seq_len", 32768)
+        kw.setdefault(
+            "capabilities",
+            json.dumps({
+                "openai_chat": True,
+                "openai_models": True,
+                "tools": False,
+                "json_mode": False,
+            }),
+        )
     store.add_instance(RuntimeInstance(
         runtime_profile_id=pid,
         model_id=model_id,
@@ -140,7 +155,10 @@ def _seed(store):
                   start_script="vllm_qwen32b_start.sh",
                   stop_script="vllm_stop.sh",
                   max_seq_len=32768,
-                  capabilities='{"openai_chat": true, "tools": true}',
+                  capabilities=(
+                      '{"openai_chat": true, "openai_models": true, '
+                      '"tools": true, "json_mode": false}'
+                  ),
                   warmup_prompt="Hello",
                   warmup_max_tokens=16,
                   warmup_timeout_sec=45,
@@ -285,14 +303,28 @@ class TestHeavyProfileFields:
         p = _find_profile(cfg, "vllm-qwen32b-fp4")
         assert p.max_seq_len == 32768
 
-    def test_max_seq_len_default(self, store):
-        """Instance with no max_seq_len gets default 8192."""
+    def test_missing_max_seq_len_is_explicit(self, store):
+        """Router must not invent a sequence length for an incomplete row."""
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
                       stop_script="stop.sh", max_seq_len=None)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-test")
-        assert p.max_seq_len == 8192
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
+
+    @pytest.mark.parametrize("invalid", [0, -1])
+    def test_invalid_max_seq_len_is_explicit(self, store, invalid):
+        _add_instance(
+            store, "vllm-test", "test/model", runtime="vllm",
+            max_seq_len=invalid,
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.max_seq_len\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
 
 # =====================================================================
@@ -309,24 +341,56 @@ class TestCapabilitiesParsing:
         assert p.capabilities.openai_chat is True
         assert p.capabilities.tools is True
 
-    def test_default_capabilities(self, store):
-        """Instance with empty capabilities gets defaults."""
-        _seed(store)
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "trt-qwen32b-fp4")
-        # Default: openai_chat=True, tools=False
-        assert p.capabilities.openai_chat is True
-        assert p.capabilities.tools is False
+    def test_missing_known_capabilities_are_not_defaulted(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model",
+            runtime="vllm", capabilities="{}",
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
     def test_invalid_capabilities_json(self, store):
-        """Malformed JSON falls back to defaults."""
+        """Malformed JSON raises a named sanitized projection failure."""
+        secret = "synthetic-secret-invalid-json"
         _add_instance(store, "vllm-test", "test/model",
                       runtime="vllm", container_name="c", start_script="s.sh",
-                      stop_script="stop.sh", capabilities="INVALID_JSON")
-        cfg = load_from_registry(store, RUNTIME_JSON)
-        p = _find_profile(cfg, "vllm-test")
-        assert p.capabilities.openai_chat is True  # default
-        assert p.capabilities.tools is False        # default
+                      stop_script="stop.sh", capabilities=secret)
+        with pytest.raises(RegistryProfileProjectionError) as raised:
+            load_from_registry(store, RUNTIME_JSON)
+        assert "REGISTRY_PROFILE_PROJECTION_ERROR[vllm-test.capabilities]" in str(
+            raised.value
+        )
+        assert secret not in str(raised.value)
+
+    def test_invalid_known_capability_type_is_explicit(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model", runtime="vllm",
+            capabilities=json.dumps({
+                "openai_chat": True,
+                "openai_models": True,
+                "tools": "yes",
+                "json_mode": False,
+            }),
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
+
+    def test_non_object_capabilities_are_explicit(self, store):
+        _add_instance(
+            store, "vllm-test", "test/model",
+            runtime="vllm", capabilities="[]",
+        )
+        with pytest.raises(
+            RegistryProfileProjectionError,
+            match=r"REGISTRY_PROFILE_PROJECTION_ERROR\[vllm-test\.capabilities\]",
+        ):
+            load_from_registry(store, RUNTIME_JSON)
 
 
 # =====================================================================

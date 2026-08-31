@@ -90,7 +90,14 @@ curl http://127.0.0.1:8000/api/ollama/status
 
 ### Registry DB (Heavy + Ollama — primary source)
 
-Heavy profiles and Ollama models from S0 Registry DB (`EC/registry/data/registry.db`). RuntimeManager reads per-request via fresh `RegistryStore`. Status write-back fire-and-forget.
+Heavy profiles and Ollama models come from S0 Registry DB
+(`EC/registry/data/registry.db`). RuntimeManager reads per-request via a fresh
+`RegistryStore`. Registry owns Heavy `max_seq_len`, all four known capability
+flags, and warmup values. Router validates those facts and projects them
+directly: missing/invalid sequence length or capability data raises sanitized
+`RegistryProfileProjectionError`; malformed capability JSON first fails the
+Registry semantic boundary. Router supplies no `8192`, capability, or warmup
+fallback. Status write-back remains fire-and-forget.
 
 | ENV Variable | Overrides | Purpose |
 |---|---|---|
@@ -124,7 +131,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 ## Key Concepts
 
 - **Heavy Slot:** Exclusive GPU slot — only one vLLM/TRT container at a time
-- **ProfileConfig:** Pydantic model with typed fields (WarmupConfig, CapabilitiesConfig, Literal runtime)
+- **ProfileConfig:** strict projection model; Registry-owned `max_seq_len`,
+  `WarmupConfig`, and all known `CapabilitiesConfig` flags are required
 - **Alive-Guard:** Agent2 container liveness check (`/runtime/container/{name}/running`); aborts health poll early if container exited
 - **Context Truncation:** Drops oldest messages (keeps system + last) to fit `max_seq_len`
 - **Agent Resolve:** Agent2 validates/clamps overrides before launch; safe defaults if agent down
@@ -137,6 +145,8 @@ context; Registry Heavy port/path/health facts remain unchanged.
 - Registry DB MUST exist at startup (fail-fast, no YAML fallback)
 - Max 1 Heavy profile active at a time (exclusive slot, S0-enforced)
 - Profile list MUST reflect current Registry state (no stale cache)
+- Registry-owned profile facts MUST fail projection when missing or invalid;
+  Router MUST NOT substitute `max_seq_len`, capabilities, or warmup values
 - Agent2 MUST be sole execution adapter (no SSH, AD-3.18)
 - Ollama lifecycle endpoints MUST NOT update S0 status (thin proxy only)
 - Status write-back to S0 MUST be fire-and-forget

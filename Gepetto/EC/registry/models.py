@@ -31,6 +31,13 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 
+class RegistrySemanticError(ValueError):
+    """Named sanitized failure for invalid Registry-owned semantic fields."""
+
+    def __init__(self, field: str, reason: str) -> None:
+        super().__init__(f"REGISTRY_SEMANTIC_ERROR[{field}]: {reason}")
+
+
 @dataclass(frozen=True, kw_only=True)
 class RuntimeInstance:
     """Single source of truth for a runtime profile row.
@@ -132,8 +139,23 @@ class RuntimeInstance:
 
     @property
     def capabilities_dict(self) -> dict[str, Any]:
-        """Parse capabilities JSON to dict. Empty string treated as {}."""
-        return json.loads(self.capabilities) if self.capabilities else {}
+        """Return Registry-owned capability flags as a validated mapping."""
+        if not self.capabilities:
+            return {}
+        try:
+            value = json.loads(self.capabilities)
+        except (json.JSONDecodeError, TypeError):
+            raise RegistrySemanticError(
+                "capabilities", "must be a JSON object of boolean flags"
+            ) from None
+        if not isinstance(value, dict) or any(
+            not isinstance(key, str) or not isinstance(flag, bool)
+            for key, flag in value.items()
+        ):
+            raise RegistrySemanticError(
+                "capabilities", "must be a JSON object of boolean flags"
+            )
+        return value
 
     @property
     def cli_flags_dict(self) -> dict[str, Any]:
